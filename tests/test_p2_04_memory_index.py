@@ -11,6 +11,7 @@ Verifies:
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +109,52 @@ def test_refresh_idempotent(tmp_path: Path) -> None:
     idx.refresh()
     # Second refresh rebuilds from scratch — count must not double
     assert idx.node_count == 2
+
+
+def test_refresh_clears_index_when_last_og_deleted(tmp_path: Path) -> None:
+    """Deleting the last .og must clear mem_fts/mem_nodes, not leave stale hits."""
+    og = tmp_path / "memory" / "profile.og"
+    _write_og(og, _PROFILE_OG)
+    idx = _index(tmp_path)
+    assert idx.refresh() == 2
+
+    og.unlink()
+    assert idx.refresh() == 0
+    assert idx.node_count == 0
+    assert idx.search("Alice") == []
+
+    # The cleared state must survive reopening the same SQLite index.
+    reopened = _index(tmp_path)
+    assert reopened.node_count == 0
+    assert reopened.search("Alice") == []
+
+
+def test_refresh_clears_index_when_memory_dir_deleted(tmp_path: Path) -> None:
+    """A missing memory dir must also drop previously indexed rows."""
+    _write_og(tmp_path / "memory" / "profile.og", _PROFILE_OG)
+    idx = _index(tmp_path)
+    assert idx.refresh() == 2
+
+    shutil.rmtree(tmp_path / "memory")
+    assert idx.refresh() == 0
+    assert idx.node_count == 0
+    assert idx.search("Alice") == []
+
+    reopened = _index(tmp_path)
+    assert reopened.node_count == 0
+    assert reopened.search("Alice") == []
+
+
+def test_refresh_clears_index_when_all_og_unparseable(tmp_path: Path) -> None:
+    """.og files that parse to zero nodes still trigger a full index rebuild."""
+    _write_og(tmp_path / "memory" / "profile.og", _PROFILE_OG)
+    idx = _index(tmp_path)
+    assert idx.refresh() == 2
+
+    _write_og(tmp_path / "memory" / "profile.og", "not an og file at all\n")
+    assert idx.refresh() == 0
+    assert idx.node_count == 0
+    assert idx.search("Alice") == []
 
 
 # ---------------------------------------------------------------------------

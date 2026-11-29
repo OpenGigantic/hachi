@@ -2303,6 +2303,14 @@ Keep **Avoid:** to a single imperative line: it is what gets injected at session
 - **Avoid:** keep `ProviderKind` in `core/settings.py` in sync with `OnboardingService` providers, and always write `device-permissions.og` during `apply_setup()` whenever it is missing or the tier/paths changed.
 - **Locked by:** `tests/test_setup_engine.py::test_quick_setup_persists_and_reloads_gemini`, `tests/test_setup_engine.py::test_quick_setup_writes_device_permissions_og`.
 
+### BB-103 — `MemoryIndex.refresh()` early returns left deleted `.og` entries searchable
+
+- **Symptom:** after the last `.og` file was deleted from the memory dir, `refresh()` returned 0 but `search()` still returned the deleted node — and the stale row survived reopening the SQLite index.
+- **Root cause:** `refresh()` returned early when `memory_dir` didn't exist and when `rglob("*.og")` was empty, skipping the `DELETE FROM mem_fts` / `DELETE FROM mem_nodes` that only ran on the populated path. The index is a rebuild-from-scratch design; an early return broke that invariant.
+- **Fix:** extracted `_clear()` (the two DELETEs) and call it on both empty paths before returning 0; the populated path now clears via `_clear()` then inserts.
+- **Avoid:** in a rebuild-from-scratch index, every exit path of `refresh()` must leave the tables consistent with the current filesystem — never return early past the clear.
+- **Locked by:** `tests/test_p2_04_memory_index.py::test_refresh_clears_index_when_last_og_deleted`, `::test_refresh_clears_index_when_memory_dir_deleted`, `::test_refresh_clears_index_when_all_og_unparseable`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line **Avoid:**, link the locking test,
 and (if the constraint is subtle) drop a comment next to the code itself — the agent

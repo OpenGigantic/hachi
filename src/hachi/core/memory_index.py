@@ -89,13 +89,21 @@ class MemoryIndex:
     # Indexing
     # ------------------------------------------------------------------
 
+    def _clear(self) -> None:
+        """Drop all indexed rows so stale entries can't outlive their source files."""
+        with self._conn() as conn:
+            conn.execute("DELETE FROM mem_fts")
+            conn.execute("DELETE FROM mem_nodes")
+
     def refresh(self) -> int:
         """Re-scan the memory dir and rebuild the FTS5 index. Returns node count."""
         if not self._memory_dir.exists():
+            self._clear()
             return 0
 
         og_files = list(self._memory_dir.rglob("*.og"))
         if not og_files:
+            self._clear()
             return 0
 
         try:
@@ -131,10 +139,9 @@ class MemoryIndex:
                     }
                 )
 
-        with self._conn() as conn:
-            conn.execute("DELETE FROM mem_fts")
-            conn.execute("DELETE FROM mem_nodes")
-            if nodes:
+        self._clear()
+        if nodes:
+            with self._conn() as conn:
                 conn.executemany(
                     "INSERT OR REPLACE INTO mem_nodes"
                     " (node_id, file_stem, node_type, name, keywords, dense, updated_at)"
