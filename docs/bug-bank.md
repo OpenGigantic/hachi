@@ -2331,6 +2331,13 @@ Keep **Avoid:** to a single imperative line: it is what gets injected at session
 - **Avoid:** derive user-facing file paths from `get_hachi_paths()` — never hard-code a config directory in a message. Shorten with `~` for display, but resolve first.
 - **Locked by:** `tests/test_permissions_path.py::test_permissions_hint_names_the_file_the_gate_actually_reads` (asserts the hint expands to exactly the path the gate reads).
 
+### BB-107 — Cron skipped the repeated hour after daylight saving ended
+
+- **Symptom:** after the first 01:30 in New York, a daily 01:00 cron returned the following day even though the second 01:00 was still ahead.
+- **Root cause:** adding a minute to a local aware datetime advanced wall-clock fields across the fall-back transition without visiting the repeated hour.
+- **Avoid:** iterate UTC instants and convert each candidate to the schedule timezone before matching cron fields.
+- **Locked by:** `tests/test_scheduler_hardening.py::TestCronTimezone::test_fall_back_repeated_hour_remains_scheduled`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line **Avoid:**, link the locking test,
 and (if the constraint is subtle) drop a comment next to the code itself — the agent

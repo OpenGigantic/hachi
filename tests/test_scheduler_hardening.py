@@ -159,6 +159,13 @@ class TestCronTimezone:
         assert nxt.hour == 13, f"Expected 13:00 UTC for 09:00 EDT, got {nxt.isoformat()}"
         assert nxt.tzinfo is not None
 
+    def test_fall_back_repeated_hour_remains_scheduled(self) -> None:
+        """The second 01:00 is still ahead after the first 01:30 in New York."""
+        after = datetime(2026, 11, 1, 5, 30, tzinfo=UTC)
+        assert cron_next("0 1 * * *", after, tz_name="America/New_York") == datetime(
+            2026, 11, 1, 6, 0, tzinfo=UTC
+        )
+
     def test_named_tz_not_naive_utc(self) -> None:
         """Firing hour in a non-UTC timezone must NOT equal the UTC hour."""
         pytest.importorskip("zoneinfo")
