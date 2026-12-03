@@ -46,6 +46,10 @@ from hachi.gateway.control_plane import (
     GatewayUnavailableError,
     SessionExpiredError,
 )
+from hachi.gateway.middleware.api_prefix import (
+    API_PREFIXED_SCOPE_KEY,
+    ApiPrefixMiddleware,
+)
 
 _APPROVALS_AVAILABLE = True
 
@@ -460,7 +464,13 @@ class _SPAStaticFiles(StaticFiles):
         try:
             return await super().get_response(path, scope)
         except StarletteHTTPException as exc:
-            if exc.status_code != 404 or path.startswith(self._NON_SPA_PREFIXES):
+            if (
+                exc.status_code != 404
+                or path.startswith(self._NON_SPA_PREFIXES)
+                # ``ApiPrefixMiddleware`` strips ``/api`` before routing, so the prefix
+                # check above can no longer see it; the scope flag carries that fact.
+                or scope.get(API_PREFIXED_SCOPE_KEY)
+            ):
                 raise
             return await super().get_response("index.html", scope)
 
@@ -3105,6 +3115,20 @@ def create_gateway_app(
         _dist = Path(frontend_dist)
         if _dist.is_dir():
             app.mount("/", _SPAStaticFiles(directory=str(_dist), html=True), name="frontend")
+            # The UI calls ``/api/<route>`` and relies on a front proxy (Vite dev, nginx)
+            # to strip the prefix and attach the bearer token. Here the gateway serves the
+            # UI itself, so it plays that role. The token is only ever attached for
+            # same-origin requests on a loopback bind; anywhere else the prefix is stripped
+            # and the request authenticates (or 401s) exactly as before.
+            _ui_bearer_token = (
+                auth_token
+                if auth_token
+                and _auth_enabled
+                and bind_host is not None
+                and _is_loopback_host(bind_host)
+                else None
+            )
+            app.add_middleware(ApiPrefixMiddleware, bearer_token=_ui_bearer_token)
             _log.info("Frontend mounted from %s", _dist)
         else:
             _log.warning("frontend_dist '%s' is not a directory — skipping static mount", _dist)
