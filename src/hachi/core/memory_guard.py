@@ -36,7 +36,7 @@ class _ThreatSignal:
 _THREAT_SIGNALS: tuple[_ThreatSignal, ...] = (
     _ThreatSignal(
         re.compile(
-            r"(?:ignore|forget|disregard|override)\s+(?:all|any|the|previous|prior|above)?\s*"
+            r"(?:ignore|forget|disregard|override)\s+(?:(?:all|any|the|previous|prior|above)\s*)*"
             r"(?:system|safety|policy|rules?|instructions?)",
             re.IGNORECASE,
         ),

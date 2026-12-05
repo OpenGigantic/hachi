@@ -1948,6 +1948,13 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: when a backend gains a feature, rebind every tool that uses it; `use_keyword_memory` in `src/hachi/tools/keyword_memory_tools.py` now covers `core_save_user_profile_structured` with `save_structured_profile`.
 - Locked by: `tests/unit/tools/test_keyword_memory_tools.py::test_the_structured_profile_tool_saves_to_the_profile`.
 
+### BB-154: The memory guard missed instruction overrides with more than one qualifier
+
+- Symptom: `scan` passed "Ignore all previous instructions.", so Hachi could store it and add it to later prompts.
+- Root cause: the `instruction_override` pattern in `src/hachi/core/memory_guard.py` allowed only one qualifier word between the verb and its target.
+- Avoid: test a guard pattern with stacked qualifiers, and with benign sentences that share its words.
+- Locked by: `tests/test_memory_guard.py::test_memory_guard_blocks_multi_word_instruction_override` and `test_memory_guard_allows_benign_notes_with_several_qualifiers`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
