@@ -63,6 +63,7 @@ class _RuntimeBase:
         # DIFFERENT sessions fully concurrent.
         # _chat_locks is guarded by _agents_lock for creation/deletion.
         self._chat_locks: dict[str, threading.Lock] = {}
+        self._session_lifecycle_tokens: dict[str, object] = {}
         # Set by _start_gateway_server so the first session boot resumes it.
         self._pending_resume_session_id: str | None = None
         # Authoring state: pending patches and revert snapshots, per instance.
@@ -105,65 +106,89 @@ class _RuntimeBase:
         _req: ConnectRequest,
         resume_session_id: str | None = None,
     ) -> None:
-        """Boot an agent for the new gateway session.
-
-        Args:
-            session_id: The new gateway session id.
-            _req: The connect request envelope (unused beyond compat).
-            resume_session_id: When set, replay this prior session's transcript into
-                the new agent's memory so context carries over.
-        """
-        # Consume the pending resume id on the first connection (one-shot).
-        if resume_session_id is None:
-            with self._agents_lock:
+        """Boot and register an agent without racing active chats or closure."""
+        with self._agents_lock:
+            if resume_session_id is None:
                 pending = self._pending_resume_session_id
                 if pending and not self._agents:
                     self._pending_resume_session_id = None
                     resume_session_id = pending
-        agent = self._boot_session_agent(session_id, resume_session_id=resume_session_id)
-        replaced_agent: AgentSession | None = None
-        with self._agents_lock:
-            replaced_agent = self._agents.get(session_id)
-            self._agents[session_id] = agent
-            # Ensure a per-session chat lock exists (idempotent for re-registrations).
-            if session_id not in self._chat_locks:
-                self._chat_locks[session_id] = threading.Lock()
 
-        if replaced_agent is not None:
-            try:
-                replaced_agent.shutdown()
-            except Exception:
-                pass
+            lifecycle_token = self._session_lifecycle_tokens.setdefault(
+                session_id, object()
+            )
+            previous_agent = self._agents.get(session_id)
+            session_lock = self._chat_locks.setdefault(
+                session_id, threading.Lock()
+            )
+
+        agent = self._boot_session_agent(
+            session_id, resume_session_id=resume_session_id
+        )
+
+        installed = False
+        # Replacement must wait until the old agent has no active turn.
+        with session_lock:
+            with self._agents_lock:
+                if (
+                    self._session_lifecycle_tokens.get(session_id)
+                    is lifecycle_token
+                    and self._agents.get(session_id) is previous_agent
+                    and self._chat_locks.get(session_id) is session_lock
+                ):
+                    self._agents[session_id] = agent
+                    installed = True
+
+            if installed:
+                if previous_agent is not None:
+                    try:
+                        previous_agent.shutdown()
+                    except Exception:
+                        pass
+            else:
+                # The session was closed or another replacement won the race.
+                try:
+                    agent.shutdown()
+                except Exception:
+                    pass
 
     def close_connection(self, session_id: str) -> None:
+        """Remove a session and wait for its active turn before shutting it down."""
         with self._agents_lock:
             agent = self._agents.pop(session_id, None)
-            # Drop the per-session chat lock to avoid an unbounded leak.
-            self._chat_locks.pop(session_id, None)
-        if agent is not None:
+            session_lock = self._chat_locks.pop(session_id, None)
+            self._session_lifecycle_tokens.pop(session_id, None)
+
+        if agent is None:
+            return
+
+        if session_lock is None:
             try:
                 agent.shutdown()
             except Exception:
                 pass
+            return
+
+        # Do not hold _agents_lock while waiting. An active chat needs that
+        # lock briefly to complete its post-acquisition session validation.
+        with session_lock:
+            agent.shutdown()
 
     def rehydrate_session(self, session_id: str) -> AgentSession | None:
-        """Boot a fresh session that replays *session_id*'s transcript (cold-start resume).
+        """Rehydrate a session without racing active chats or connection closure."""
+        with self._agents_lock:
+            lifecycle_token = self._session_lifecycle_tokens.setdefault(
+                session_id, object()
+            )
+            previous_agent = self._agents.get(session_id)
+            session_lock = self._chat_locks.setdefault(
+                session_id, threading.Lock()
+            )
 
-        Called by :func:`~hachi.core.runtime.resume._do_resume` when the live-session
-        map has no entry for *session_id* (gateway restarted).  Boots a fresh
-        :class:`AgentSession` with ``resume_session_id=session_id`` so the prior
-        SQLite transcript is replayed into the new agent's memory before the first
-        turn. This is the same path a normal session resume takes at connect time.
-
-        The new session is registered under the SAME *session_id* so that subsequent
-        resume_run calls (and any concurrent gateway requests) find it in the map.
-
-        Returns:
-            The freshly booted and registered :class:`AgentSession`, or ``None``
-            when boot fails (error is logged; caller should fallback to HonestResumeError).
-        """
         try:
-            agent = self._boot_session_agent(session_id, resume_session_id=session_id)
+            agent = self._boot_session_agent(
+                session_id, resume_session_id=session_id
+            )
         except Exception:
             import logging
 
@@ -173,54 +198,97 @@ class _RuntimeBase:
                 exc_info=True,
             )
             return None
-        with self._agents_lock:
-            self._agents[session_id] = agent
-            if session_id not in self._chat_locks:
-                self._chat_locks[session_id] = threading.Lock()
-        return agent
+
+        installed = False
+        with session_lock:
+            with self._agents_lock:
+                if (
+                    self._session_lifecycle_tokens.get(session_id)
+                    is lifecycle_token
+                    and self._agents.get(session_id) is previous_agent
+                    and self._chat_locks.get(session_id) is session_lock
+                ):
+                    self._agents[session_id] = agent
+                    installed = True
+
+            if installed:
+                if previous_agent is not None:
+                    try:
+                        previous_agent.shutdown()
+                    except Exception:
+                        pass
+                return agent
+
+            # Do not resurrect a closed session or overwrite a newer agent.
+            try:
+                agent.shutdown()
+            except Exception:
+                pass
+            return None
 
     def _reload_agents(self) -> None:
-        """Reboot cached session agents so provider/credential changes apply live.
-
-        Provider config (model, base URL) and the resolved API key are baked into
-        the LLM client at agent boot, so a running session keeps using whatever it
-        started with. After a config mutation we rebuild each cached agent in
-        place (re-reading the freshly written config and process env) and retire
-        the old one. No-op when no sessions are connected (e.g. the standalone
-        gateway started without ``--runtime``).
-        """
+        """Reboot cached agents without shutting down one used by an active turn."""
         with self._agents_lock:
-            session_ids = list(self._agents.keys())
-        for session_id in session_ids:
+            sessions = [
+                (session_id, agent, self._chat_locks.get(session_id))
+                for session_id, agent in self._agents.items()
+            ]
+
+        for session_id, old, session_lock in sessions:
+            if session_lock is None:
+                continue
+
             try:
                 fresh = self._boot_session_agent(session_id)
             except Exception:
-                continue  # keep the existing agent if a reboot fails
-            with self._agents_lock:
-                old = self._agents.get(session_id)
-                self._agents[session_id] = fresh
-            if old is not None and old is not fresh:
-                try:
-                    old.shutdown()
-                except Exception:
-                    pass
+                continue
+
+            replaced = False
+            # Serialize replacement and retirement with chats for this session.
+            with session_lock:
+                with self._agents_lock:
+                    if (
+                        self._agents.get(session_id) is old
+                        and self._chat_locks.get(session_id) is session_lock
+                    ):
+                        self._agents[session_id] = fresh
+                        replaced = True
+
+                if replaced:
+                    try:
+                        old.shutdown()
+                    except Exception:
+                        pass
+                else:
+                    # The session was closed or replaced while the new agent
+                    # was booting. Do not resurrect it; retire the unused agent.
+                    try:
+                        fresh.shutdown()
+                    except Exception:
+                        pass
 
     def chat(self, session_id: str, prompt: str) -> str:
-        """Send *prompt* to the session's agent and return the reply.
-
-        Concurrent calls for the **same** session are serialized via a per-session
-        lock so agent state and memory writes are never interleaved.  Calls for
-        **different** sessions proceed concurrently (each session has its own lock).
-        """
-        agent = self._get_agent(session_id)
+        """Run a chat only while the same session remains registered."""
         with self._agents_lock:
+            agent = self._agents.get(session_id)
             session_lock = self._chat_locks.get(session_id)
-        if session_lock is None:
-            # Defensive: the lock was never created (e.g. the agent was registered
-            # through a path that doesn't create one). Run without serialization
-            # rather than raising.
-            return agent.chat(prompt)
+
+            if agent is None:
+                raise GatewayProtocolError("Unknown session_id")
+            if session_lock is None:
+                raise GatewayProtocolError("Session lock unavailable")
+
+        # Never hold _agents_lock while blocking on the per-session lock.
         with session_lock:
+            # close_connection may have removed this session while this chat
+            # was waiting. Do not execute against a stale or shutting-down agent.
+            with self._agents_lock:
+                if (
+                    self._agents.get(session_id) is not agent
+                    or self._chat_locks.get(session_id) is not session_lock
+                ):
+                    raise GatewayProtocolError("Unknown session_id")
+
             return agent.chat(prompt)
 
     def interrupt_session(self, session_id: str) -> dict[str, Any]:
