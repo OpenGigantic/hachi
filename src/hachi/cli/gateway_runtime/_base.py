@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
@@ -13,6 +14,26 @@ from hachi.core.sessions import SessionStore
 from hachi.gateway.control_plane import ConnectRequest, GatewayEvent, GatewayProtocolError
 from hachi.gateway.orchestrator import AgentSession, boot_agent
 from hachi.jobs import ScheduleStore
+
+_logger = logging.getLogger(__name__)
+
+
+def _shutdown_agent(
+    agent: AgentSession,
+    session_id: str | None,
+    reason: str,
+) -> None:
+    """Best-effort agent shutdown with explicit failure logging."""
+    try:
+        agent.shutdown()
+    except Exception:  # noqa: BLE001 - cleanup must not mask lifecycle outcome
+        _logger.warning(
+            "Agent shutdown failed for session %r during %s",
+            session_id,
+            reason,
+            exc_info=True,
+        )
+
 
 if TYPE_CHECKING:
     from hachi.jobs import ResidentWorkerThread
@@ -114,25 +135,18 @@ class _RuntimeBase:
                     self._pending_resume_session_id = None
                     resume_session_id = pending
 
-            lifecycle_token = self._session_lifecycle_tokens.setdefault(
-                session_id, object()
-            )
+            lifecycle_token = self._session_lifecycle_tokens.setdefault(session_id, object())
             previous_agent = self._agents.get(session_id)
-            session_lock = self._chat_locks.setdefault(
-                session_id, threading.Lock()
-            )
+            session_lock = self._chat_locks.setdefault(session_id, threading.Lock())
 
-        agent = self._boot_session_agent(
-            session_id, resume_session_id=resume_session_id
-        )
+        agent = self._boot_session_agent(session_id, resume_session_id=resume_session_id)
 
         installed = False
         # Replacement must wait until the old agent has no active turn.
         with session_lock:
             with self._agents_lock:
                 if (
-                    self._session_lifecycle_tokens.get(session_id)
-                    is lifecycle_token
+                    self._session_lifecycle_tokens.get(session_id) is lifecycle_token
                     and self._agents.get(session_id) is previous_agent
                     and self._chat_locks.get(session_id) is session_lock
                 ):
@@ -141,16 +155,10 @@ class _RuntimeBase:
 
             if installed:
                 if previous_agent is not None:
-                    try:
-                        previous_agent.shutdown()
-                    except Exception:
-                        pass
+                    _shutdown_agent(previous_agent, session_id, "connection replacement")
             else:
                 # The session was closed or another replacement won the race.
-                try:
-                    agent.shutdown()
-                except Exception:
-                    pass
+                _shutdown_agent(agent, session_id, "stale connection registration")
 
     def close_connection(self, session_id: str) -> None:
         """Remove a session and wait for its active turn before shutting it down."""
@@ -163,10 +171,7 @@ class _RuntimeBase:
             return
 
         if session_lock is None:
-            try:
-                agent.shutdown()
-            except Exception:
-                pass
+            _shutdown_agent(agent, session_id, "connection close")
             return
 
         # Do not hold _agents_lock while waiting. An active chat needs that
@@ -177,22 +182,14 @@ class _RuntimeBase:
     def rehydrate_session(self, session_id: str) -> AgentSession | None:
         """Rehydrate a session without racing active chats or connection closure."""
         with self._agents_lock:
-            lifecycle_token = self._session_lifecycle_tokens.setdefault(
-                session_id, object()
-            )
+            lifecycle_token = self._session_lifecycle_tokens.setdefault(session_id, object())
             previous_agent = self._agents.get(session_id)
-            session_lock = self._chat_locks.setdefault(
-                session_id, threading.Lock()
-            )
+            session_lock = self._chat_locks.setdefault(session_id, threading.Lock())
 
         try:
-            agent = self._boot_session_agent(
-                session_id, resume_session_id=session_id
-            )
-        except Exception:
-            import logging
-
-            logging.getLogger(__name__).warning(
+            agent = self._boot_session_agent(session_id, resume_session_id=session_id)
+        except Exception:  # noqa: BLE001 - boot failure must return None
+            _logger.warning(
                 "rehydrate_session: failed to boot agent for session %r",
                 session_id,
                 exc_info=True,
@@ -203,8 +200,7 @@ class _RuntimeBase:
         with session_lock:
             with self._agents_lock:
                 if (
-                    self._session_lifecycle_tokens.get(session_id)
-                    is lifecycle_token
+                    self._session_lifecycle_tokens.get(session_id) is lifecycle_token
                     and self._agents.get(session_id) is previous_agent
                     and self._chat_locks.get(session_id) is session_lock
                 ):
@@ -213,17 +209,11 @@ class _RuntimeBase:
 
             if installed:
                 if previous_agent is not None:
-                    try:
-                        previous_agent.shutdown()
-                    except Exception:
-                        pass
+                    _shutdown_agent(previous_agent, session_id, "rehydration replacement")
                 return agent
 
             # Do not resurrect a closed session or overwrite a newer agent.
-            try:
-                agent.shutdown()
-            except Exception:
-                pass
+            _shutdown_agent(agent, session_id, "stale session rehydration")
             return None
 
     def _reload_agents(self) -> None:
@@ -240,7 +230,12 @@ class _RuntimeBase:
 
             try:
                 fresh = self._boot_session_agent(session_id)
-            except Exception:
+            except Exception:  # noqa: BLE001 - one failed reload must not stop others
+                _logger.warning(
+                    "Failed to reload agent for session %r",
+                    session_id,
+                    exc_info=True,
+                )
                 continue
 
             replaced = False
@@ -255,17 +250,11 @@ class _RuntimeBase:
                         replaced = True
 
                 if replaced:
-                    try:
-                        old.shutdown()
-                    except Exception:
-                        pass
+                    _shutdown_agent(old, session_id, "agent reload replacement")
                 else:
                     # The session was closed or replaced while the new agent
                     # was booting. Do not resurrect it; retire the unused agent.
-                    try:
-                        fresh.shutdown()
-                    except Exception:
-                        pass
+                    _shutdown_agent(fresh, session_id, "stale agent reload")
 
     def chat(self, session_id: str, prompt: str) -> str:
         """Run a chat only while the same session remains registered."""
@@ -312,7 +301,12 @@ class _RuntimeBase:
         try:
             agent.loop.cancel()
             return {"interrupted": True}
-        except Exception:
+        except Exception:  # noqa: BLE001 - cancellation failure maps to False
+            _logger.warning(
+                "Failed to interrupt session %r",
+                session_id,
+                exc_info=True,
+            )
             return {"interrupted": False}
 
     def read_events(self, session_id: str, after: int, limit: int) -> list[GatewayEvent]:
@@ -458,7 +452,4 @@ class _RuntimeBase:
             agents = list(self._agents.values())
             self._agents.clear()
         for agent in agents:
-            try:
-                agent.shutdown()
-            except Exception:
-                pass
+            _shutdown_agent(agent, None, "runtime shutdown")
