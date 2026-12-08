@@ -2140,6 +2140,17 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: save a provider key only through `persist_provider_api_key_with_fallback`; don't write `.env` or `os.environ` by hand, and change the process environment only through `set_env` and its siblings in `hachi.core.config`.
 - Locked by: `tests/test_zero_config_onboarding.py::test_a_typed_key_goes_to_the_secret_store_not_a_plaintext_file` and `tests/test_zero_config_onboarding.py::test_a_gemini_key_is_saved_with_owner_only_access`.
 
+### BB-178: The API-key prompt showed a key cursor and dropped pastes on macOS
+
+- Symptom: in `hachi quickstart` on macOS Terminal, the API-key prompt replaced the cursor with a key icon, and typing or pasting the key was unreliable, with no sign on screen whether a paste arrived.
+- Root cause: both key prompts in `src/hachi/cli/wizard/_connect.py` used `Prompt.ask(..., password=True)`, which calls `getpass.getpass`.
+  `getpass` puts the TTY in canonical mode with echo off, and Terminal.app treats that state as a password field: it draws its key cursor and restricts input.
+- Fix: `ask_secret` in `src/hachi/cli/wizard/_secret_prompt.py` puts the terminal in cbreak mode with `TCSANOW` through `_menu_mode`, reads one key at a time, echoes `*`, handles backspace, Enter, and Ctrl+C, drops escape sequences such as bracketed-paste markers, and restores the terminal in a `finally` block.
+  Without an interactive terminal, and on Windows, it falls back to the hidden `Prompt.ask`.
+- Avoid: don't read a secret on a POSIX terminal through `getpass` or `Prompt.ask(password=True)`; use `ask_secret`.
+  A pty test must type after the reader leaves canonical mode, and must send Ctrl+C as SIGINT, because the line discipline handles both before cbreak mode is on.
+- Locked by: `tests/test_cli_wizard_secret_prompt.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

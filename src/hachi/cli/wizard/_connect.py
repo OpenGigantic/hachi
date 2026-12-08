@@ -14,6 +14,7 @@ from hachi.cli.wizard._providers import (
     _build_provider_options,
     _prompt_custom_endpoint,
 )
+from hachi.cli.wizard._secret_prompt import ask_secret
 from hachi.core.config import (
     PROVIDER_KEY_URLS,
     default_api_key_env_for,
@@ -185,11 +186,10 @@ class _ConnectionAttempt:
             # be sent to somebody's local server.
             console.print(f"  Endpoint: [cyan]{self._base_url}[/cyan]")
             if not self._inputs.yes:
-                entered = Prompt.ask(
+                entered = ask_secret(
+                    console,
                     "  API key [dim](optional; press Enter for a local server with no auth)[/dim]",
-                    password=True,
-                    default="",
-                    console=console,
+                    interactive=self._inputs.interactive_arrows,
                 ).strip()
                 if entered:
                     self._take_key(env_name, entered)
@@ -227,11 +227,10 @@ class _ConnectionAttempt:
             if custom_url:
                 self._base_url = custom_url
 
-        entered = Prompt.ask(
+        entered = ask_secret(
+            console,
             f"  Paste [bold]{env_name}[/bold] [dim](hidden; Enter to skip)[/dim]",
-            password=True,
-            default="",
-            console=console,
+            interactive=self._inputs.interactive_arrows,
         ).strip()
         if not entered:
             # A hidden prompt shows nothing, so a paste the terminal dropped looks
