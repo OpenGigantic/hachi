@@ -264,6 +264,7 @@ class TestLockCleanup:
 # GATEWAY LIFECYCLE RACE REGRESSION TESTS
 # ---------------------------------------------------------------------------
 
+
 class _ObservedLock:
     """Lock wrapper that signals when a named thread attempts acquisition."""
 
@@ -290,61 +291,51 @@ class _ObservedLock:
         self.release()
 
 
-def test_close_connection_waits_for_active_chat_before_shutdown() -> None:
-    """An active chat must finish before close_connection shuts down its agent."""
+def test_close_connection_returns_promptly_and_defers_shutdown_until_active_chat_finishes() -> None:
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_chat = threading.Event()
     shutdown_called = threading.Event()
-    chat_finished = threading.Event()
+    errors: list[BaseException] = []
 
     agent = MagicMock()
 
     def _chat(_prompt: str) -> str:
         chat_entered.set()
         assert release_chat.wait(timeout=5), "test did not release active chat"
-        chat_finished.set()
-        return "ok"
-
-    def _shutdown() -> None:
-        shutdown_called.set()
+        return "active-response"
 
     agent.chat.side_effect = _chat
-    agent.shutdown.side_effect = _shutdown
-    _register(runtime, "lifecycle-A", agent)
+    agent.shutdown.side_effect = shutdown_called.set
+    _register(runtime, "close-A", agent)
 
-    chat_thread = threading.Thread(
-        target=lambda: runtime.chat("lifecycle-A", "active"),
-        name="active-chat",
-    )
-    close_thread = threading.Thread(
-        target=lambda: runtime.close_connection("lifecycle-A"),
-        name="connection-close",
-    )
+    def _run_chat() -> None:
+        try:
+            runtime.chat("close-A", "active")
+        except BaseException as exc:
+            errors.append(exc)
 
+    chat_thread = threading.Thread(target=_run_chat, name="close-active-chat")
     chat_thread.start()
     try:
         assert chat_entered.wait(timeout=5), "chat never entered agent"
 
-        close_thread.start()
-        close_thread.join(timeout=0.2)
+        started = time.monotonic()
+        runtime.close_connection("close-A")
+        elapsed = time.monotonic() - started
 
-        assert close_thread.is_alive(), (
-            "close_connection returned while agent.chat was still active"
-        )
-        assert not shutdown_called.is_set(), (
-            "agent.shutdown ran while agent.chat was still active"
-        )
+        assert elapsed < 0.2, f"close_connection blocked for {elapsed:.3f}s"
+        agent.loop.cancel.assert_called_once()
+        assert "close-A" not in runtime._agents
+        assert "close-A" not in runtime._chat_locks
+        assert not shutdown_called.is_set(), "active agent was shut down before its turn ended"
     finally:
         release_chat.set()
         chat_thread.join(timeout=5)
-        if close_thread.ident is not None:
-            close_thread.join(timeout=5)
 
-    assert not chat_thread.is_alive(), "chat thread did not finish"
-    assert not close_thread.is_alive(), "close thread did not finish"
-    assert chat_finished.is_set()
-    assert shutdown_called.is_set()
+    assert not chat_thread.is_alive(), "active chat did not finish"
+    assert not errors, f"unexpected chat errors: {errors!r}"
+    assert shutdown_called.wait(timeout=5), "deferred shutdown did not run after chat finished"
 
 
 def test_queued_chat_does_not_run_after_connection_close() -> None:
@@ -433,15 +424,15 @@ def test_queued_chat_does_not_run_after_connection_close() -> None:
     assert len(errors) == 1 and isinstance(errors[0], GatewayProtocolError), (
         f"queued chat should fail with GatewayProtocolError; got {errors!r}"
     )
-    assert shutdown_called.is_set()
+    assert shutdown_called.wait(timeout=5), "deferred shutdown did not complete"
 
 
 # ---------------------------------------------------------------------------
 # AGENT RELOAD LIFECYCLE REGRESSION TESTS
 # ---------------------------------------------------------------------------
 
-def test_reload_agents_waits_for_active_chat_before_retiring_old_agent() -> None:
-    """Reload must not shut down an agent while its chat is still running."""
+
+def test_reload_agents_returns_promptly_and_defers_old_agent_shutdown() -> None:
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_chat = threading.Event()
@@ -460,6 +451,12 @@ def test_reload_agents_waits_for_active_chat_before_retiring_old_agent() -> None
     old_agent.chat.side_effect = _chat
     old_agent.shutdown.side_effect = old_shutdown.set
     _register(runtime, "reload-A", old_agent)
+    old_session_lock = runtime._chat_locks["reload-A"]
+
+    fresh_chat_completed = threading.Event()
+    fresh_agent.chat.side_effect = lambda _prompt: (
+        fresh_chat_completed.set() or "fresh-response"
+    )
 
     def _boot_fresh(_session_id: str) -> MagicMock:
         fresh_agent_booted.set()
@@ -473,43 +470,56 @@ def test_reload_agents_waits_for_active_chat_before_retiring_old_agent() -> None
         except BaseException as exc:
             errors.append(exc)
 
-    def _reload() -> None:
+    def _run_fresh_chat() -> None:
         try:
-            runtime._reload_agents()
+            runtime.chat("reload-A", "fresh-turn")
         except BaseException as exc:
             errors.append(exc)
 
     chat_thread = threading.Thread(target=_run_chat, name="reload-active-chat")
-    reload_thread = threading.Thread(target=_reload, name="agent-reload")
-
+    fresh_chat_thread = None
     chat_thread.start()
     try:
         assert chat_entered.wait(timeout=5), "chat never entered old agent"
 
-        reload_thread.start()
-        assert fresh_agent_booted.wait(timeout=5), "fresh agent was not booted"
+        started = time.monotonic()
+        runtime._reload_agents()
+        elapsed = time.monotonic() - started
 
-        reload_thread.join(timeout=0.2)
-        assert reload_thread.is_alive(), (
-            "reload returned while the old agent still had an active chat"
+        assert fresh_agent_booted.is_set(), "fresh agent was not booted"
+        assert elapsed < 0.2, f"reload blocked for {elapsed:.3f}s"
+        assert runtime._agents.get("reload-A") is fresh_agent
+        assert runtime._chat_locks["reload-A"] is not old_session_lock, (
+            "reload reused the old session lock"
         )
-        assert not old_shutdown.is_set(), (
-            "old agent was shut down while its chat was active"
+        assert not old_shutdown.is_set(), "old agent was shut down during its active chat"
+
+        # The replacement agent must accept a new turn while the old agent's
+        # active turn is still blocked on the previous generation's lock.
+        fresh_chat_thread = threading.Thread(
+            target=_run_fresh_chat,
+            name="reload-fresh-chat",
         )
-        assert runtime._agents.get("reload-A") is old_agent, (
-            "agent was replaced before the active chat completed"
+        fresh_chat_thread.start()
+        assert fresh_chat_completed.wait(timeout=1), (
+            "fresh agent chat was blocked by the old agent's active turn"
         )
+        fresh_chat_thread.join(timeout=1)
+        assert not fresh_chat_thread.is_alive(), "fresh agent chat did not finish"
+        fresh_agent.chat.assert_called_once_with("fresh-turn")
     finally:
         release_chat.set()
         chat_thread.join(timeout=5)
-        if reload_thread.ident is not None:
-            reload_thread.join(timeout=5)
+        if fresh_chat_thread is not None:
+            fresh_chat_thread.join(timeout=5)
 
-    assert not chat_thread.is_alive(), "chat thread did not finish"
-    assert not reload_thread.is_alive(), "reload thread did not finish"
-    assert not errors, f"unexpected thread errors: {errors!r}"
-    assert old_shutdown.is_set(), "old agent was not shut down after chat finished"
+    assert not chat_thread.is_alive(), "active chat did not finish"
+    assert fresh_chat_thread is None or not fresh_chat_thread.is_alive()
+    assert not errors, f"unexpected chat errors: {errors!r}"
+    assert old_shutdown.wait(timeout=5), "old agent was not retired after chat finished"
     assert runtime._agents.get("reload-A") is fresh_agent
+
+
 
 
 # ---------------------------------------------------------------------------
@@ -553,9 +563,7 @@ def test_register_connection_waits_for_active_chat_before_retiring_old_agent() -
         except BaseException as exc:
             errors.append(exc)
 
-    register_thread = threading.Thread(
-        target=_register_new, name="register-replacement"
-    )
+    register_thread = threading.Thread(target=_register_new, name="register-replacement")
 
     chat_thread.start()
     try:
@@ -617,9 +625,7 @@ def test_rehydrate_session_waits_for_active_chat_before_retiring_old_agent() -> 
         except BaseException as exc:
             errors.append(exc)
 
-    rehydrate_thread = threading.Thread(
-        target=_rehydrate, name="rehydrate-replacement"
-    )
+    rehydrate_thread = threading.Thread(target=_rehydrate, name="rehydrate-replacement")
 
     chat_thread.start()
     try:
@@ -722,3 +728,47 @@ def test_close_during_rehydration_boot_does_not_resurrect_session() -> None:
     assert results == [None]
     assert "rehydrate-close-A" not in runtime._agents
     assert fresh_shutdown.is_set(), "orphaned rehydrated agent was not shut down"
+
+def test_close_connection_swallows_and_logs_shutdown_failure() -> None:
+    """A shutdown failure must not escape the deferred cleanup thread."""
+    import logging
+
+    runtime = _InProcessGatewayRuntime()
+    shutdown_attempted = threading.Event()
+    warning_emitted = threading.Event()
+    agent = MagicMock()
+    logger = logging.getLogger("hachi.cli.gateway_runtime._base")
+
+    class _WarningSignalHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if (
+                record.levelno >= logging.WARNING
+                and "Agent shutdown failed" in record.getMessage()
+                and record.exc_info is not None
+                    and "simulated shutdown failure" in str(record.exc_info[1])
+            ):
+                warning_emitted.set()
+
+    handler = _WarningSignalHandler()
+    logger.addHandler(handler)
+
+    def _raise_shutdown() -> None:
+        shutdown_attempted.set()
+        raise RuntimeError("simulated shutdown failure")
+
+    agent.shutdown.side_effect = _raise_shutdown
+    _register(runtime, "shutdown-failure", agent)
+
+    try:
+        runtime.close_connection("shutdown-failure")
+        assert shutdown_attempted.wait(timeout=5), (
+            "deferred shutdown was not attempted"
+        )
+        assert warning_emitted.wait(timeout=5), (
+            "shutdown failure was not logged"
+        )
+    finally:
+        logger.removeHandler(handler)
+
+    assert agent.shutdown.call_count == 1
+    assert "shutdown-failure" not in runtime._agents

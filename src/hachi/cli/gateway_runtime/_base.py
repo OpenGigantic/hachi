@@ -35,6 +35,42 @@ def _shutdown_agent(
         )
 
 
+def _retire_agent_after_turn(
+    agent: AgentSession,
+    session_id: str,
+    session_lock: threading.Lock | None,
+    reason: str,
+) -> None:
+    """Retire an agent after any active turn releases its session lock.
+
+    Cleanup runs on a daemon thread so callers on the gateway event loop
+    never block waiting for an in-flight chat.
+    """
+
+    def retire() -> None:
+        if session_lock is None:
+            _shutdown_agent(agent, session_id, reason)
+            return
+        with session_lock:
+            _shutdown_agent(agent, session_id, reason)
+
+    thread = threading.Thread(
+        target=retire,
+        name=f"hachi-agent-retire-{session_id[:32]}",
+        daemon=True,
+    )
+    try:
+        thread.start()
+    except RuntimeError:
+        # Never fall back to synchronous lock acquisition here. That would
+        # reintroduce the event-loop stall this helper exists to prevent.
+        _logger.exception(
+            "Could not start deferred agent retirement for session %r (%s)",
+            session_id,
+            reason,
+        )
+
+
 if TYPE_CHECKING:
     from hachi.jobs import ResidentWorkerThread
 
@@ -128,7 +164,18 @@ class _RuntimeBase:
         _req: ConnectRequest,
         resume_session_id: str | None = None,
     ) -> None:
-        """Boot and register an agent without racing active chats or closure."""
+        """Boot and register an agent without racing active chats or closure.
+
+        A replacement waits for the previous agent's active turn to finish.
+        The lifecycle token prevents a boot started before closure from
+        resurrecting the session.
+
+        Args:
+            session_id: The gateway session being registered.
+            _req: The gateway connect request. Retained for the runtime interface.
+            resume_session_id: Optional prior session whose transcript should
+                be replayed into the newly booted agent.
+        """
         with self._agents_lock:
             if resume_session_id is None:
                 pending = self._pending_resume_session_id
@@ -143,7 +190,7 @@ class _RuntimeBase:
         agent = self._boot_session_agent(session_id, resume_session_id=resume_session_id)
 
         installed = False
-        # Replacement must wait until the old agent has no active turn.
+        # Registration remains serialized with the old agent's active turn.
         with session_lock:
             with self._agents_lock:
                 if (
@@ -158,11 +205,16 @@ class _RuntimeBase:
                 if previous_agent is not None:
                     _shutdown_agent(previous_agent, session_id, "connection replacement")
             else:
-                # The session was closed or another replacement won the race.
                 _shutdown_agent(agent, session_id, "stale connection registration")
 
     def close_connection(self, session_id: str) -> None:
-        """Remove a session and wait for its active turn before shutting it down."""
+        """Deregister a session and defer shutdown until its active turn ends.
+
+        Cancellation is cooperative: the execution loop may finish its current
+        LLM chunk or tool call before stopping. Waiting for the chat lock here
+        would block the gateway event loop, so retirement happens in a daemon
+        cleanup thread.
+        """
         with self._agents_lock:
             agent = self._agents.pop(session_id, None)
             session_lock = self._chat_locks.pop(session_id, None)
@@ -171,17 +223,38 @@ class _RuntimeBase:
         if agent is None:
             return
 
-        if session_lock is None:
-            _shutdown_agent(agent, session_id, "connection close")
-            return
+        try:
+            agent.loop.cancel()
+        except Exception:  # noqa: BLE001 - retirement must still be scheduled
+            _logger.warning(
+                "Failed to signal cancellation while closing session %r",
+                session_id,
+                exc_info=True,
+            )
 
-        # Do not hold _agents_lock while waiting. An active chat needs that
-        # lock briefly to complete its post-acquisition session validation.
-        with session_lock:
-            agent.shutdown()
+        _retire_agent_after_turn(
+            agent,
+            session_id,
+            session_lock,
+            "connection close",
+        )
 
     def rehydrate_session(self, session_id: str) -> AgentSession | None:
-        """Rehydrate a session without racing active chats or connection closure."""
+        """Boot a fresh session that replays *session_id*'s transcript (cold-start resume).
+
+        Called by :func:`~hachi.core.runtime.resume._do_resume` when the live-session
+        map has no entry for *session_id* (gateway restarted). Boots a fresh
+        :class:`AgentSession` with ``resume_session_id=session_id`` so the prior
+        SQLite transcript is replayed into the new agent's memory before the first
+        turn. This is the same path a normal session resume takes at connect time.
+
+        The new session is registered under the SAME *session_id* so that subsequent
+        resume_run calls (and any concurrent gateway requests) find it in the map.
+
+        Returns:
+            The freshly booted and registered :class:`AgentSession`, or ``None``
+            when boot fails (error is logged; caller should fallback to HonestResumeError).
+        """
         with self._agents_lock:
             lifecycle_token = self._session_lifecycle_tokens.setdefault(session_id, object())
             previous_agent = self._agents.get(session_id)
@@ -213,12 +286,19 @@ class _RuntimeBase:
                     _shutdown_agent(previous_agent, session_id, "rehydration replacement")
                 return agent
 
-            # Do not resurrect a closed session or overwrite a newer agent.
             _shutdown_agent(agent, session_id, "stale session rehydration")
             return None
 
     def _reload_agents(self) -> None:
-        """Reboot cached agents without shutting down one used by an active turn."""
+        """Reboot cached agents so provider and credential changes apply live.
+
+        Provider configuration and resolved API keys are baked into the LLM
+        client at agent boot. Replacements are installed under the registry lock
+        with a fresh chat lock for the new agent generation. The old agent is
+        retired asynchronously after turns using its previous lock have finished.
+        Failed boots leave the current agent in place. No-op when no sessions
+        are connected (for example, a standalone gateway without ``--runtime``).
+        """
         with self._agents_lock:
             sessions = [
                 (session_id, agent, self._chat_locks.get(session_id))
@@ -239,26 +319,37 @@ class _RuntimeBase:
                 )
                 continue
 
-            replaced = False
-            # Serialize replacement and retirement with chats for this session.
-            with session_lock:
-                with self._agents_lock:
-                    if (
-                        self._agents.get(session_id) is old
-                        and self._chat_locks.get(session_id) is session_lock
-                    ):
-                        self._agents[session_id] = fresh
-                        replaced = True
-
+            with self._agents_lock:
+                replaced = (
+                    self._agents.get(session_id) is old
+                    and self._chat_locks.get(session_id) is session_lock
+                )
                 if replaced:
-                    _shutdown_agent(old, session_id, "agent reload replacement")
-                else:
-                    # The session was closed or replaced while the new agent
-                    # was booting. Do not resurrect it; retire the unused agent.
-                    _shutdown_agent(fresh, session_id, "stale agent reload")
+                    self._agents[session_id] = fresh
+                    # New turns use a new generation lock. The old agent's
+                    # retirement thread retains the previous lock.
+                    self._chat_locks[session_id] = threading.Lock()
+
+            if replaced:
+                _retire_agent_after_turn(
+                    old,
+                    session_id,
+                    session_lock,
+                    "agent reload replacement",
+                )
+            else:
+                # This fresh agent was never published. No chat can be using it.
+                _shutdown_agent(fresh, session_id, "stale agent reload")
 
     def chat(self, session_id: str, prompt: str) -> str:
-        """Run a chat only while the same session remains registered."""
+        """Send *prompt* to the session's agent and return the reply.
+
+        Concurrent calls for the **same** session are serialized via a per-session
+        lock so agent state and memory writes are never interleaved. Calls for
+        **different** sessions proceed concurrently (each session has its own lock).
+        The registry is revalidated after acquiring the lock so queued calls cannot
+        execute against an agent that has been closed or replaced.
+        """
         with self._agents_lock:
             agent = self._agents.get(session_id)
             session_lock = self._chat_locks.get(session_id)
@@ -268,10 +359,7 @@ class _RuntimeBase:
             if session_lock is None:
                 raise GatewayProtocolError("Session lock unavailable")
 
-        # Never hold _agents_lock while blocking on the per-session lock.
         with session_lock:
-            # close_connection may have removed this session while this chat
-            # was waiting. Do not execute against a stale or shutting-down agent.
             with self._agents_lock:
                 if (
                     self._agents.get(session_id) is not agent
