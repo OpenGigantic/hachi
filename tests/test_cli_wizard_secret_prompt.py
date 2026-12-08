@@ -1,4 +1,4 @@
-"""The setup wizard's API-key prompt reads keys itself instead of through getpass (BB-178)."""
+"""The setup wizard's API-key prompt reads keys itself instead of through getpass (BB-179)."""
 
 from __future__ import annotations
 
@@ -117,7 +117,7 @@ def _guided_setup(tmp_path: Path, console: Console) -> Callable[[], object]:
 def test_a_pasted_key_is_read_without_getpass_and_masked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BB-178: on a terminal, the key prompt must not put the TTY into getpass's password mode.
+    """BB-179: on a terminal, the key prompt must not put the TTY into getpass's password mode.
 
     The typed input holds a bracketed paste, a backspace that removes one
     character, and Enter.

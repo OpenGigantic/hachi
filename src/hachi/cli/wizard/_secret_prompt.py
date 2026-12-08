@@ -1,4 +1,4 @@
-"""Masked API-key entry that keeps the terminal out of its password mode (BB-178)."""
+"""Masked API-key entry that keeps the terminal out of its password mode (BB-179)."""
 
 from __future__ import annotations
 
