@@ -14,7 +14,11 @@ import { apiGet, apiSend, USE_MOCKS, isNetworkError, ApiError } from '../client'
 import { streamSSE } from '../sse';
 import { registerLoader } from '../live';
 import { useStore } from '../../store/store';
-import { approveFirstMatching, denyFirstMatching, loadApprovals } from './approvals';
+import {
+  approveFirstMatching,
+  denyFirstMatching,
+  loadApprovals,
+} from '../../../features/approvals/data';
 import { loadDailySpend } from './spend';
 import { ensureNotificationPermission, notifyApprovalPending } from '../../notifications';
 import type { Session, ActionCard } from '../types';

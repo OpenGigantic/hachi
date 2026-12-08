@@ -1,0 +1,49 @@
+.band {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-1);
+  background: var(--hachi-trust-tint);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: var(--radius-md);
+}
+
+.icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-top: var(--space-1);
+  color: var(--hachi-trust);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  margin-bottom: var(--space-1);
+  font-family: var(--font-body);
+  font-size: var(--type-small-size);
+  font-weight: var(--weight-medium);
+  color: var(--hachi-ink);
+}
+
+.body {
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-lh);
+  color: var(--hachi-muted);
+}
+
+.dismiss {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding: var(--space-1);
+  font: var(--type-body-size) / 1 var(--font-body);
+  color: var(--hachi-muted);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+}

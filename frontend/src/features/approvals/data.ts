@@ -1,14 +1,14 @@
 // ============================================================
-// Hachi Web App: approvals + permission audit domain
+// Hachi Web App: approvals feature data (approvals + permission audit)
 // Wires: GET /approvals, POST /approvals/{request_id}, GET /permissions/audit
 // ============================================================
 
-import { apiGet, apiSend, USE_MOCKS } from '../client';
-import { registerLoader } from '../live';
-import { invalidate } from '../cache';
-import { useStore } from '../../store/store';
-import type { Approval, AuditEntry } from '../types';
-import { EMPTY_VALUE } from '../../ui/format';
+import { invalidate } from '../../lib/data/cache';
+import { apiGet, apiSend, USE_MOCKS } from '../../lib/data/client';
+import { registerLoader } from '../../lib/data/live';
+import type { Approval, AuditEntry } from '../../lib/data/types';
+import { useStore } from '../../lib/store/store';
+import { EMPTY_VALUE } from '../../lib/ui/format';
 
 // ============================================================
 // 1. Raw gateway shapes (mirror Python dicts exactly)
