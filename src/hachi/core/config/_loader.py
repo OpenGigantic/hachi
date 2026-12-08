@@ -6,7 +6,7 @@ import stat
 import sys
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import tomlkit
 
@@ -20,8 +20,16 @@ from hachi.core.config._settings import ResolvedConfig, default_config
 logger = logging.getLogger(__name__)
 
 
-def read_env(name: str) -> str | None:
-    """Return the value of one environment variable, or None if it isn't set.
+@overload
+def read_env(name: str) -> str | None: ...
+
+
+@overload
+def read_env(name: str, default: str) -> str: ...
+
+
+def read_env(name: str, default: str | None = None) -> str | None:
+    """Return the value of one environment variable, or a default if it isn't set.
 
     The settings layer is the only code that reads the environment, so
     `scripts/check_standard.py` can tell when a change adds a read elsewhere.
@@ -30,11 +38,52 @@ def read_env(name: str) -> str | None:
 
     Args:
         name: The variable name, such as ``ANTHROPIC_API_KEY``.
+        default: The value to return when the variable isn't set. A variable
+            set to an empty string returns the empty string.
 
     Returns:
-        The value, or None when the variable isn't set.
+        The value, or ``default`` when the variable isn't set.
     """
-    return os.environ.get(name)
+    return os.environ.get(name, default)
+
+
+def set_env(name: str, value: str) -> None:
+    """Set an environment variable for this process and the processes it starts.
+
+    Use it to make a value the user just gave, such as an API key, visible to code
+    that resolves it later with :func:`read_env`. The settings layer owns every
+    environment change, as it owns every read.
+
+    Args:
+        name: The variable name, such as ``ANTHROPIC_API_KEY``.
+        value: The value to set.
+    """
+    os.environ[name] = value
+
+
+def unset_env(name: str) -> bool:
+    """Remove an environment variable from this process.
+
+    Args:
+        name: The variable name.
+
+    Returns:
+        True if the variable was set and is now removed, False if it wasn't set.
+    """
+    return os.environ.pop(name, None) is not None
+
+
+def set_env_default(name: str, value: str) -> str:
+    """Set an environment variable unless it is already set, even to an empty string.
+
+    Args:
+        name: The variable name.
+        value: The value to set when the variable isn't set.
+
+    Returns:
+        The value the variable has afterward.
+    """
+    return os.environ.setdefault(name, value)
 
 
 # ---------------------------------------------------------------------------
