@@ -416,6 +416,18 @@ type = "protected"
 protected_modules = ["hachi.jobs.scheduler.*"]
 allowed_importers = ["hachi.jobs.scheduler"]
 
+[[tool.importlinter.contracts]]
+name = "code outside hachi.og_engine.engine imports only its public names"
+type = "protected"
+protected_modules = ["hachi.og_engine.engine.*"]
+allowed_importers = ["hachi.og_engine.engine"]
+
+[[tool.importlinter.contracts]]
+name = "code outside hachi.og_engine.parser imports only its public names"
+type = "protected"
+protected_modules = ["hachi.og_engine.parser.*"]
+allowed_importers = ["hachi.og_engine.parser"]
+
 # ---------------------------------------------------------------------------
 # deptry: the dependency check. Catches a dependency that is
 # declared-but-unused (bloat) or imported-but-undeclared (a broken extra that

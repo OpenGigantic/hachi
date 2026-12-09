@@ -494,7 +494,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
      On the shipped corpus this picks the keyword `"persona"`, whose top search hit is the bare node name `identity`, defined once in `brain.og` and once per `roles/*.og` file (6 nodes total).
      `resolve_node("identity")` refuses to pick one of 6 ambiguous matches and returns the sentinel string `"Error: Skill 'identity' not found in the loaded skills."`, 13 characters, estimated as 13 tokens.
      The benchmark then reported "97.6% savings" for measuring the length of an error message.
-  2. `_prefix_matched_qids()` in `src/hachi/og_engine/engine.py` let indexed tokens as short as 2 characters act as prefix sources (its own docstring claimed a "3-char rule" while the actual constant, `_MIN_TOKEN_LEN`, was 2).
+  2. `_prefix_matched_qids()` in `src/hachi/og_engine/engine/_search.py` let indexed tokens as short as 2 characters act as prefix sources (its own docstring claimed a "3-char rule" while the actual constant, `_MIN_TOKEN_LEN`, was 2).
      The keyword "market cap" tokenizes to `["market", "cap"]`; the 3-char token `"cap"` then prefix-matched any query token starting with those letters, e.g. `"capacitor"` → `core_finance`, an unrelated false positive on a negative probe.
   3. The frozen `benchmarks/og_bench/data/s_real_results_v1.json` (`nodes: 53`, `run_date: 2026-06-13`) was never regenerated as `default_skills` grew to 31 files / 60 total nodes (53 non-`brain.og` "skill" nodes).
      Nobody caught the drift because (a) the pytest threshold only asserts `savings >= 0.80`, not the specific headline number, and (b) a developer's own machine already had an older, 53-node copy bootstrapped into `~/.hachi/skills`, so `skill benchmark` (no `--dir`) silently passed there.
@@ -747,7 +747,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   There was no shared atomic-write helper anywhere these JSON state files are written, unlike `hachi.jobs.scheduler.ScheduleStore.save` and `hachi.core.storage.CheckpointManager._save_index`, which already did this correctly (temp file in the same directory + `os.replace`, atomic on both POSIX and Windows).
   The corrupt-read handlers never flagged/quarantined the bad file before returning the default, so there was nothing to prevent the following write from clobbering it.
 - Fix: new shared helper module `src/hachi/core/storage/_atomic_io.py`, with `atomic_write_json(path, payload)` (temp file via `tempfile.mkstemp` in the same parent directory + `os.replace`, copying the exact pattern already used by `ScheduleStore.save`/`CheckpointManager._save_index`) and `quarantine_corrupt_file(path)` (renames an unparseable file to `<path>.corrupt-<unix-ts>` and logs a `WARNING`, returning the quarantine path).
-  Wired into every JSON-state write/read site found by grep: in `src/hachi/core/security/_secret_store.py`, `_MetadataStore._load`/`_save`, `EncryptedFileSecretStore._read_blob`, and `_encrypt_all`'s write (the exact code flagged by the audit); in `src/hachi/core/config/_onboarding.py`, `OnboardingService.resume_state`/`save_state`; and in `src/hachi/og_engine/engine.py`, `SkillEngine._load_usage`/`_save_usage` (the `skill_usage.json` writer).
+  Wired into every JSON-state write/read site found by grep: in `src/hachi/core/security/_secret_store.py`, `_MetadataStore._load`/`_save`, `EncryptedFileSecretStore._read_blob`, and `_encrypt_all`'s write (the exact code flagged by the audit); in `src/hachi/core/config/_onboarding.py`, `OnboardingService.resume_state`/`save_state`; and in `src/hachi/og_engine/engine/`, `SkillEngine._load_usage`/`_save_usage` (the `skill_usage.json` writer).
   Every corrupt-read branch now calls `quarantine_corrupt_file()` before returning the empty/default value, so the bad file is preserved on disk (inspectable, recoverable) and can never be silently overwritten by whatever write happens next.
 - Avoid: any JSON-backed state file must be written via `hachi.core.storage.atomic_write_json` (never a bare `Path.write_text` of a live path), and any read path that swallows a parse error must call `quarantine_corrupt_file()` on that path before returning a default/empty value, so a corrupt read can never cascade into a write that permanently destroys the pre-crash data.
   Copy this pattern (already correct in `ScheduleStore`/`CheckpointManager`) rather than hand-rolling a new one.
@@ -2228,6 +2228,16 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Fix: the modal gets the chat view's own screen (`self.screen`), which is the cockpit, and an `isinstance` check shows the inline card when the view isn't on one.
 - Avoid: don't use `cast` plus `except Exception` as a type check; check the type, and pass the object a widget belongs to rather than whatever screen is on top.
 - Locked by: `tests/unit/tui/cockpit/test_chat_approval_modal.py::test_an_approval_that_arrives_under_another_overlay_can_still_be_decided`.
+
+### BB-187: Skill search ordered tied results differently in each process
+
+- Symptom: the same skills and the same query could list tied results in a different order from one run to the next.
+  Over the bundled skills, 55 of 470 queries changed order between two hash seeds, so the skills an agent saw first, and the `search_skills` results a benchmark recorded, depended on the process.
+- Root cause: `SkillEngine.search` in `src/hachi/og_engine/engine/_search.py` sorted by score, then by `::traverse` priority, and nothing else.
+  Results tied on both kept the order of the `scores` dict, which was built from a set of node ids, whose order follows string hashing and changes with `PYTHONHASHSEED`.
+- Fix: the sort key ends with the qualified node id, so tied results always come back in the same order.
+- Avoid: when a sort can tie, end its key with a stable unique field; never let set or dict-from-set order reach output.
+- Locked by: `tests/unit/og_engine/test_search_order.py`, which checks the tie order and runs the search under four hash seeds in separate processes.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

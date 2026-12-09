@@ -459,7 +459,7 @@ schema = {"type": "object", "properties": {"name": {"type": "string"}, "value": 
 
     def test_json_depth_guard_helper_correct(self) -> None:
         """Unit-test _check_json_depth directly for edge cases."""
-        from hachi.og_engine.parser import _check_json_depth
+        from hachi.og_engine.parser._node import _check_json_depth
 
         # Exactly at limit should pass.
         ok_json = "{" * 20 + "}" * 20
