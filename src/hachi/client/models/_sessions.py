@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
+
+from hachi.client.models._time_labels import _UNREADABLE_TIMESTAMP, _parse_iso
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,10 +25,12 @@ class SessionInfo:
         date = "unknown"
         if started := d.get("started_at"):
             try:
-                dt = datetime.fromisoformat(started.replace("Z", "+00:00"))
-                date = dt.strftime("%-d %b %Y")
-            except Exception:
+                dt = _parse_iso(started)
+            except _UNREADABLE_TIMESTAMP:
                 date = started
+            else:
+                # Not strftime("%-d"): that directive is glibc-only and raises on Windows (BB-179).
+                date = f"{dt.day} {dt:%b %Y}"
         return cls(
             id=d.get("id") or str(idx),
             title=d.get("title") or "Unnamed session",

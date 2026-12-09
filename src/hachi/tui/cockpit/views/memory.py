@@ -8,16 +8,16 @@ Main pane:
   - vault facts panel (when a vault layer is selected): shows facts with IDs
 
 Keyboard hooks (routed from CockpitScreen.on_key):
+  1-6: select the rail layer with that number (a click on the rail does too)
   x: delete the selected vault fact
   a: open the add-fact modal (AddFactModal)
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
-from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Static
@@ -36,7 +36,11 @@ from hachi.tui.theme import (
 )
 
 if TYPE_CHECKING:
-    from hachi.client.models import Fact, RecallHit
+    from textual import events
+    from textual.app import ComposeResult
+    from textual.widget import Widget
+
+    from hachi.client.models import Fact, MemorySnapshot, RecallHit
     from hachi.tui.cockpit.data import CockpitData
 
 _LAYERS = [
@@ -133,7 +137,7 @@ _VAULT_LAYER_MAP: dict[int, tuple[str, str]] = {
 
 
 def _vault_facts_text(
-    facts: list[Any],
+    facts: list[Fact],
     selected: int,
     group_label: str,
 ) -> Text:
@@ -158,6 +162,17 @@ def _vault_facts_text(
     if not facts:
         t.append("  no facts in this collection\n", style=MUTED)
     return t
+
+
+def _added_fact_toast(fact_id: str) -> tuple[str, str]:
+    """Return the toast text and glyph for the id the gateway gave a new fact."""
+    if fact_id and not fact_id.startswith("BLOCKED") and fact_id != "LIMIT_REACHED":
+        return f"fact added [{fact_id[:12]}]", "✓"
+    if fact_id.startswith("BLOCKED"):
+        return "fact blocked by MemoryGuard", "✗"
+    if fact_id == "LIMIT_REACHED":
+        return "vault limit reached; curate first", "◈"
+    return "add failed (offline or vault unavailable)", "✗"
 
 
 class AddFactModal(ModalScreen[str | None]):
@@ -226,13 +241,13 @@ class AddFactModal(ModalScreen[str | None]):
         text = event.value.strip()
         self.dismiss(text or None)
 
-    def on_key(self, event: Any) -> None:
+    def on_key(self, event: events.Key) -> None:
         """Dismiss on Escape."""
         if event.key == "escape":
             self.dismiss(None)
 
 
-class MemoryView(CockpitView):  # type: ignore[misc]
+class MemoryView(CockpitView):
     """Memory vault browser with layer nav and recall search.
 
     Layout
@@ -301,20 +316,33 @@ class MemoryView(CockpitView):  # type: ignore[misc]
     }}
     """
 
-    _layer: int = 0
-    _selected: int = 0
-    _hits: list[RecallHit] = []
-    _vault_facts: list[Fact] = []
-    _vault_selected: int = 0
-    _data: CockpitData | None = None
+    def __init__(
+        self,
+        *children: Widget,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+        disabled: bool = False,
+        markup: bool = True,
+    ) -> None:
+        super().__init__(
+            *children, name=name, id=id, classes=classes, disabled=disabled, markup=markup
+        )
+        self._layer = 0
+        self._selected = 0
+        self._hits: list[RecallHit] = []
+        self._vault_facts: list[Fact] = []
+        self._vault_selected = 0
+        self._data: CockpitData | None = None
 
-    def compose(self) -> ComposeResult:  # noqa: D102
+    def compose(self) -> ComposeResult:
+        """Yield the layer rail and the main pane."""
         with Horizontal():
             with Vertical(id="mem-rail"):
                 yield Static("layers\n", id="mem-rail-header")
                 for i, item in enumerate(_LAYERS):
                     css = "mem-rail-item-selected" if i == 0 else "mem-rail-item"
-                    yield Static(item, id=f"mem-rail-{i}", classes=css)
+                    yield Static(f" {i + 1}  {item}", id=f"mem-rail-{i}", classes=css)
             with Vertical(id="mem-main"):
                 yield Static("", id="mem-recall")
                 yield Static("", id="mem-inspect")
@@ -335,7 +363,7 @@ class MemoryView(CockpitView):  # type: ignore[misc]
         self._render_vault_facts()
         self._render_quarantine(len(snap.blocked))
 
-    def _update_vault_facts(self, snap: Any) -> None:
+    def _update_vault_facts(self, snap: MemorySnapshot) -> None:
         """Refresh _vault_facts from the memory snapshot for the active vault layer."""
         vault_info = _VAULT_LAYER_MAP.get(self._layer)
         if vault_info is None:
@@ -343,7 +371,7 @@ class MemoryView(CockpitView):  # type: ignore[misc]
             return
         group_id = vault_info[0]
 
-        facts: list[Any] = []
+        facts: list[Fact] = []
         for group in snap.groups:
             if group.id == group_id:
                 facts = list(group.facts)
@@ -361,10 +389,11 @@ class MemoryView(CockpitView):  # type: ignore[misc]
             widget = self.query_one(f"#mem-rail-{i}", Static)
             t = Text()
             if i == self._layer:
-                t.append(f" {item}", style=f"bold {FOREGROUND}")
+                t.append(f" {i + 1}  ", style=MUTED)
+                t.append(item, style=f"bold {FOREGROUND}")
                 widget.set_classes("mem-rail-item-selected")
             else:
-                t.append(f" {item}", style=MUTED)
+                t.append(f" {i + 1}  {item}", style=MUTED)
                 widget.set_classes("mem-rail-item")
             widget.update(t)
 
@@ -416,6 +445,28 @@ class MemoryView(CockpitView):  # type: ignore[misc]
         self._render_recall()
         self._render_inspect()
 
+    def select_layer(self, index: int) -> None:
+        """Show the rail layer at *index* (keys 1 to 6, or a click on the rail).
+
+        Args:
+            index: Position in the rail, from 0 (Active) to 5 (Quarantine).
+        """
+        if not 0 <= index < len(_LAYERS) or index == self._layer:
+            return
+        self._layer = index
+        self._vault_selected = 0
+        if self._data is None:
+            self._render_rail()
+            return
+        self.populate(self._data)
+
+    def on_click(self, event: events.Click) -> None:
+        """Select the layer whose rail item was clicked."""
+        widget_id = event.widget.id if event.widget is not None else None
+        prefix = "mem-rail-"
+        if widget_id and widget_id.startswith(prefix) and widget_id[len(prefix) :].isdigit():
+            self.select_layer(int(widget_id[len(prefix) :]))
+
     def on_filter(self) -> None:
         """Open the recall search input (hook; currently logs intent).
 
@@ -423,7 +474,6 @@ class MemoryView(CockpitView):  # type: ignore[misc]
         A future iteration will mount an Input widget for the query string.
         """
         # Placeholder: in a future iteration mount an Input for the query.
-        pass
 
     # ------------------------------------------------------------------
     # Action hooks (routed from CockpitScreen via _dispatch_optional)
@@ -439,20 +489,10 @@ class MemoryView(CockpitView):  # type: ignore[misc]
             return
         vault_info = _VAULT_LAYER_MAP.get(self._layer)
         if vault_info is None:
-            try:
-                screen: Any = self.app.screen
-                if hasattr(screen, "notify_toast"):
-                    screen.notify_toast("select a vault layer (core/user/agent) first", glyph="◈")
-            except Exception:
-                pass
+            self._toast("select a vault layer (core/user/agent) first", "◈")
             return
         if not self._vault_facts:
-            try:
-                screen = self.app.screen
-                if hasattr(screen, "notify_toast"):
-                    screen.notify_toast("no facts to delete", glyph="◈")
-            except Exception:
-                pass
+            self._toast("no facts to delete", "◈")
             return
         fact = self._vault_facts[self._vault_selected]
         result = self._data.delete_fact(str(fact.id))
@@ -462,12 +502,10 @@ class MemoryView(CockpitView):  # type: ignore[misc]
         self._update_vault_facts(snap)
         self._render_vault_facts()
         self._render_quarantine(len(snap.blocked))
-        screen = self.app.screen
-        if hasattr(screen, "notify_toast"):
-            if ok:
-                screen.notify_toast("fact deleted", glyph="✓")
-            else:
-                screen.notify_toast("delete failed (offline or vault unavailable)", glyph="✗")
+        if ok:
+            self._toast("fact deleted", "✓")
+        else:
+            self._toast("delete failed (offline or vault unavailable)", "✗")
 
     def add_fact(self) -> None:
         """Open the add-fact modal (key: a).
@@ -479,12 +517,7 @@ class MemoryView(CockpitView):  # type: ignore[misc]
             return
         vault_info = _VAULT_LAYER_MAP.get(self._layer)
         if vault_info is None:
-            try:
-                screen: Any = self.app.screen
-                if hasattr(screen, "notify_toast"):
-                    screen.notify_toast("select a vault layer (core/user/agent) first", glyph="◈")
-            except Exception:
-                pass
+            self._toast("select a vault layer (core/user/agent) first", "◈")
             return
         group_id, group_label = vault_info
 
@@ -499,15 +532,14 @@ class MemoryView(CockpitView):  # type: ignore[misc]
             self._update_vault_facts(snap)
             self._render_vault_facts()
             self._render_quarantine(len(snap.blocked))
-            scr: Any = self.app.screen
-            if hasattr(scr, "notify_toast"):
-                if fact_id and not fact_id.startswith("BLOCKED") and fact_id != "LIMIT_REACHED":
-                    scr.notify_toast(f"fact added [{fact_id[:12]}]", glyph="✓")
-                elif fact_id.startswith("BLOCKED"):
-                    scr.notify_toast("fact blocked by MemoryGuard", glyph="✗")
-                elif fact_id == "LIMIT_REACHED":
-                    scr.notify_toast("vault limit reached; curate first", glyph="◈")
-                else:
-                    scr.notify_toast("add failed (offline or vault unavailable)", glyph="✗")
+            self._toast(*_added_fact_toast(fact_id))
 
         self.app.push_screen(AddFactModal(group_id, group_label), _on_submit)
+
+    def _toast(self, text: str, glyph: str) -> None:
+        """Show a toast on the cockpit screen; skip it when the view isn't in a running app."""
+        if not self.is_attached:
+            return
+        screen = self.app.screen
+        if hasattr(screen, "notify_toast"):
+            screen.notify_toast(text, glyph=glyph)

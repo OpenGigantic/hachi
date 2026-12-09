@@ -13,6 +13,7 @@ Implements the full keyboard model from the design's ``onKey`` handler:
 - / → filter toast
 - y/n/A → decide_top on approvals / dashboard views
 - dashboard drill-down shortcuts a/p/t/r/l
+- 1-6 → memory rail layers
 
 Public methods (stable; do NOT rename these)
 ----------------------------------------------
@@ -28,13 +29,12 @@ The screen reads ``self.app.cockpit_data`` if present; otherwise it constructs
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+import logging
+from typing import TYPE_CHECKING, ClassVar, cast
 
-from textual.app import ComposeResult
 from textual.binding import Binding
+from textual.css.query import NoMatches
 from textual.screen import Screen
-from textual.timer import Timer
-from textual.widget import Widget
 from textual.widgets import ContentSwitcher
 
 from hachi.tui.cockpit.approval import ApprovalModal
@@ -47,9 +47,15 @@ from hachi.tui.cockpit.views import VIEW_REGISTRY
 from hachi.tui.theme import BRAND, NAVY
 
 if TYPE_CHECKING:
+    from textual import events
+    from textual.app import ComposeResult
     from textual.binding import BindingType
+    from textual.timer import Timer
+    from textual.widget import Widget
 
     from hachi.tui.cockpit.data import CockpitData
+
+log = logging.getLogger(__name__)
 
 # Chat is the default Focus altitude of the design spec, so a fresh launch
 # lands on a composer instead of a read-only dashboard.
@@ -58,6 +64,51 @@ _DEFAULT_VIEW = "chat"
 _COCKPIT_HOME = "dashboard"
 # How long the g-prefix window stays open (seconds)
 _G_PREFIX_TIMEOUT = 0.9
+
+# Data-view keys that move the selection, and by how many rows.
+_SELECTION_STEPS = {"j": 1, "down": 1, "k": -1, "up": -1}
+
+# Keys that decide the top pending approval, by (view, key).
+_DECISION_KEYS = {
+    ("approvals", "y"): "allow",
+    ("approvals", "n"): "deny",
+    ("approvals", "A"): "always",
+    ("dashboard", "y"): "allow",
+    ("dashboard", "n"): "deny",
+}
+
+# View-specific keys that call a method on the active view, by (view, key).
+_VIEW_COMMANDS = {
+    # Connections, e: toggle enable/disable the selected capability (mirrors the
+    # inspector "enable / configure" primary action label in the design).
+    ("connections", "e"): "toggle_capability",
+    # Governance:
+    # a: apply the selected authoring target's pending patch
+    # v: revert the selected authoring target to disk
+    # T: cycle permission tier (sandbox → guided → unrestricted)
+    # (H = hot-reload listed in design footer for governance; a/v/T are unambiguous
+    #  and not already claimed in that view)
+    ("governance", "a"): "authoring_apply",
+    ("governance", "v"): "authoring_revert",
+    ("governance", "T"): "change_tier",
+    # Memory, x: delete the selected vault fact; a: open the add-fact modal.
+    ("memory", "x"): "delete_selected",
+    ("memory", "a"): "add_fact",
+    # Settings, m: cycle to the next available model.
+    ("settings", "m"): "switch_model",
+}
+
+# Memory, 1 to 6: show the rail layer with that number (the rail has six layers).
+_MEMORY_LAYER_KEYS = {str(number): number - 1 for number in range(1, 7)}
+
+# Dashboard drill-down keys and the view each one opens.
+_DASHBOARD_JUMPS = {
+    "a": "approvals",
+    "p": "approvals",
+    "t": "tasks",
+    "r": "resources",
+    "l": "audit",
+}
 
 
 class CockpitScreen(Screen[None]):
@@ -94,8 +145,10 @@ class CockpitScreen(Screen[None]):
     }
     """
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self, name: str | None = None, id: str | None = None, classes: str | None = None
+    ) -> None:
+        super().__init__(name=name, id=id, classes=classes)
         self._current_view: str = _DEFAULT_VIEW
         self._last_cockpit: str = _COCKPIT_HOME
         self._g_prefix: bool = False
@@ -223,7 +276,7 @@ class CockpitScreen(Screen[None]):
         else:
             self.notify_toast("no approvals waiting. Hachi is resting", color=NAVY)
 
-    def notify_toast(self, text: str, glyph: str = "", color: str = NAVY) -> None:
+    def notify_toast(self, text: str, glyph: str = "", color: str = NAVY) -> None:  # noqa: ARG002 (a stable signature, see the module docstring)
         """Show a Textual notify toast.
 
         Args:
@@ -239,197 +292,108 @@ class CockpitScreen(Screen[None]):
     # Keyboard model (mirrors design's onKey exactly)
     # ------------------------------------------------------------------
 
-    def on_key(self, event: Any) -> None:
+    def on_key(self, event: events.Key) -> None:
         """Handle the full keyboard model from the design prototype."""
+        if self._handle_key(event):
+            event.prevent_default()
+
+    def _handle_key(self, event: events.Key) -> bool:
+        """Run the action for *event*'s key and return whether it consumed the key."""
         key = event.key
 
         # g-prefix armed: next letter routes to a view
         if self._g_prefix:
-            if self._g_timer is not None:
-                self._g_timer.stop()
-                self._g_timer = None
-            self._g_prefix = False
-            meta = view_by_mnemonic(key)
-            if meta is not None:
-                self.go(meta.view_id)
-            event.prevent_default()
-            return
+            self._end_g_prefix(key)
+            return True
 
         # ctrl chords (⌃K is a priority binding, so it never reaches here)
-        if event.is_printable is False or key.startswith("ctrl+"):
-            ctrl_char = key.replace("ctrl+", "")
-            if ctrl_char == "o":
-                self.toggle_altitude()
-                event.prevent_default()
-                return
-            if ctrl_char == "j":
-                self.notify_toast("session switcher", glyph="⌃J", color=NAVY)
-                event.prevent_default()
-                return
-            if ctrl_char == "r":
-                self.notify_toast("snapshot refreshed", glyph="⟳", color=NAVY)
-                self._populate_current_view()
-                event.prevent_default()
-                return
+        if (event.is_printable is False or key.startswith("ctrl+")) and self._handle_ctrl_key(
+            key.replace("ctrl+", "")
+        ):
+            return True
 
-        # g-prefix arm
         if key == "g":
+            # g-prefix arm
             self._g_prefix = True
             self._g_timer = self.set_timer(_G_PREFIX_TIMEOUT, self._clear_g_prefix)
-            event.prevent_default()
-            return
-
-        # Command palette via colon
-        if key == "colon":
+        elif key == "colon":
+            # Command palette via colon
             self.open_palette()
-            event.prevent_default()
-            return
-
-        # Help
-        if key == "question_mark":
+        elif key == "question_mark":
             self.open_help()
-            event.prevent_default()
-            return
+        elif self._current_view == "chat":
+            return self._handle_chat_key(key)
+        else:
+            return self._handle_data_view_key(key)
+        return True
 
+    def _end_g_prefix(self, key: str) -> None:
+        """Close the g-prefix window and go to the view whose mnemonic is *key*, if any."""
+        if self._g_timer is not None:
+            self._g_timer.stop()
+            self._g_timer = None
+        self._g_prefix = False
+        meta = view_by_mnemonic(key)
+        if meta is not None:
+            self.go(meta.view_id)
+
+    def _handle_ctrl_key(self, ctrl_char: str) -> bool:
+        """Run the ⌃O, ⌃J, or ⌃R action and return whether *ctrl_char* was one of them."""
+        if ctrl_char == "o":
+            self.toggle_altitude()
+        elif ctrl_char == "j":
+            self.notify_toast("session switcher", glyph="⌃J", color=NAVY)
+        elif ctrl_char == "r":
+            self.notify_toast("snapshot refreshed", glyph="⟳", color=NAVY)
+            self._populate_current_view()
+        else:
+            return False
+        return True
+
+    def _handle_chat_key(self, key: str) -> bool:
+        """Handle a chat focus key and return whether it consumed the key."""
+        if key == "enter":
+            active = self._active_view()
+            if active is not None and hasattr(active, "activate_selected"):
+                active.activate_selected()
+            return True
+        if key == "escape":
+            # Blurring the composer hands the keyboard back to the operator
+            # keymap, where the g prefix and the hotkeys are live.
+            self.set_focus(None)
+            return False
+        if key == "a":
+            self.open_approval_modal()
+            return True
+        return False  # other keys pass through in chat
+
+    def _handle_data_view_key(self, key: str) -> bool:
+        """Handle a key on a cockpit data view and return whether it consumed the key."""
         view = self._current_view
-
-        # Chat focus keys
-        if view == "chat":
-            if key == "enter":
-                active = self._active_view()
-                if active is not None and hasattr(active, "activate_selected"):
-                    active.activate_selected()
-                event.prevent_default()
-                return
-            if key == "escape":
-                # Blurring the composer hands the keyboard back to the operator
-                # keymap, where the g prefix and the hotkeys are live.
-                self.set_focus(None)
-                return
-            if key == "a":
-                self.open_approval_modal()
-                event.prevent_default()
-                return
-            return  # other keys pass through in chat
-
-        # Cockpit data views
         active = self._active_view()
-
-        if key in ("j", "down"):
-            self._dispatch_optional(active, "move_selection", 1)
-            event.prevent_default()
-            return
-
-        if key in ("k", "up"):
-            self._dispatch_optional(active, "move_selection", -1)
-            event.prevent_default()
-            return
-
-        if key in ("enter", "i"):
+        if key in _SELECTION_STEPS:
+            self._dispatch_optional(active, "move_selection", _SELECTION_STEPS[key])
+        elif key in ("enter", "i"):
             self._dispatch_optional(active, "toggle_inspector")
             self._inspector_open = not self._inspector_open
-            event.prevent_default()
-            return
-
-        if key == "escape":
+        elif key == "escape":
             # Close inspector
             self._inspector_open = False
             self._dispatch_optional(active, "toggle_inspector")
-            event.prevent_default()
-            return
-
-        if key == "slash":
+        elif key == "slash":
             self.notify_toast(f"filter {view}", glyph="/", color=NAVY)
             self._dispatch_optional(active, "on_filter")
-            event.prevent_default()
-            return
-
-        # Approval-specific shortcuts
-        if view == "approvals":
-            if key == "y":
-                self._handle_decide_top(active, "allow")
-                event.prevent_default()
-                return
-            if key == "n":
-                self._handle_decide_top(active, "deny")
-                event.prevent_default()
-                return
-            if key == "A":
-                self._handle_decide_top(active, "always")
-                event.prevent_default()
-                return
-
-        # Connections-specific shortcuts
-        # e: toggle enable/disable the selected capability (mirrors the inspector
-        #     "enable / configure" primary action label in the design).
-        if view == "connections":
-            if key == "e":
-                self._dispatch_optional(active, "toggle_capability")
-                event.prevent_default()
-                return
-
-        # Governance-specific shortcuts
-        # a: apply the selected authoring target's pending patch
-        # v: revert the selected authoring target to disk
-        # T: cycle permission tier (sandbox → guided → unrestricted)
-        # (H = hot-reload listed in design footer for governance; a/v/T are unambiguous
-        #  and not already claimed in that view)
-        if view == "governance":
-            if key == "a":
-                self._dispatch_optional(active, "authoring_apply")
-                event.prevent_default()
-                return
-            if key == "v":
-                self._dispatch_optional(active, "authoring_revert")
-                event.prevent_default()
-                return
-            if key == "T":
-                self._dispatch_optional(active, "change_tier")
-                event.prevent_default()
-                return
-
-        # Memory-specific shortcuts
-        # x: delete the selected vault fact
-        # a: open the add-fact modal
-        if view == "memory":
-            if key == "x":
-                self._dispatch_optional(active, "delete_selected")
-                event.prevent_default()
-                return
-            if key == "a":
-                self._dispatch_optional(active, "add_fact")
-                event.prevent_default()
-                return
-
-        # Settings-specific shortcuts
-        # m: cycle to the next available model
-        if view == "settings":
-            if key == "m":
-                self._dispatch_optional(active, "switch_model")
-                event.prevent_default()
-                return
-
-        # Dashboard-specific shortcuts
-        if view == "dashboard":
-            if key == "y":
-                self._handle_decide_top(active, "allow")
-                event.prevent_default()
-                return
-            if key == "n":
-                self._handle_decide_top(active, "deny")
-                event.prevent_default()
-                return
-            dash_map = {
-                "a": "approvals",
-                "p": "approvals",
-                "t": "tasks",
-                "r": "resources",
-                "l": "audit",
-            }
-            if key in dash_map:
-                self.go(dash_map[key])
-                event.prevent_default()
-                return
+        elif (view, key) in _DECISION_KEYS:
+            self._handle_decide_top(active, _DECISION_KEYS[view, key])
+        elif view == "memory" and key in _MEMORY_LAYER_KEYS:
+            self._dispatch_optional(active, "select_layer", _MEMORY_LAYER_KEYS[key])
+        elif (view, key) in _VIEW_COMMANDS:
+            self._dispatch_optional(active, _VIEW_COMMANDS[view, key])
+        elif view == "dashboard" and key in _DASHBOARD_JUMPS:
+            self.go(_DASHBOARD_JUMPS[key])
+        else:
+            return False
+        return True
 
     def _clear_g_prefix(self) -> None:
         """Clear the g-prefix window after the timer fires."""
@@ -444,7 +408,7 @@ class CockpitScreen(Screen[None]):
         """Return the currently active CockpitView widget, or None."""
         try:
             return self.query_one(f"#view-{self._current_view}")
-        except Exception:
+        except NoMatches:
             return None
 
     def _focus_current_view(self) -> None:
@@ -459,7 +423,7 @@ class CockpitScreen(Screen[None]):
             return
         self.set_focus(None)
 
-    def _dispatch_optional(self, widget: Widget | None, method: str, *args: Any) -> None:
+    def _dispatch_optional(self, widget: Widget | None, method: str, *args: object) -> None:
         """Call *method* on *widget* if it exists, silently skipping if absent."""
         if widget is None:
             return
@@ -474,6 +438,8 @@ class CockpitScreen(Screen[None]):
             try:
                 active.populate(self.cockpit_data)
             except Exception as exc:
+                # Boundary: one view failing to render must not take down the cockpit.
+                log.exception("populating the %s view failed", self._current_view)
                 self.notify_toast(f"populate error: {exc}", glyph="✗", color=BRAND)
 
     def _refresh_trust_bar(self) -> None:
@@ -483,15 +449,17 @@ class CockpitScreen(Screen[None]):
             tb = self.query_one("#cockpit-trust-bar", TrustBar)
             tb.set_snapshot(snap, view_label=self._current_view)
         except Exception as exc:
+            # Boundary: a trust bar that fails to render must not take down the cockpit.
+            log.exception("refreshing the trust bar failed")
             self.notify_toast(f"trust bar error: {exc}", glyph="✗", color=BRAND)
 
     def _update_footer(self) -> None:
         """Update the footer for the current view."""
         try:
             footer = self.query_one("#cockpit-footer", CockpitFooter)
-            footer.set_view(self._current_view)
-        except Exception:
-            pass
+        except NoMatches:
+            return
+        footer.set_view(self._current_view)
 
     def _handle_decide_top(self, active: Widget | None, action: str) -> None:
         """Dispatch *decide_top(action)* then refresh the trust bar + show a toast.

@@ -271,7 +271,7 @@ class TestCockpitDataOffline:
         assert isinstance(result, list)
 
     def test_set_capability_offline(self, data) -> None:
-        result = data.set_capability("fake-cap", True)
+        result = data.set_capability("fake-cap", enabled=True)
         assert isinstance(result, dict)
 
     def test_mcp(self, data) -> None:
@@ -334,11 +334,13 @@ class TestCockpitDataOffline:
             "agents": (),
             "activity": (),
             "tool_calls": (),
-            "set_capability": ("fake-id", True),
+            "set_capability": ("fake-id",),
             "sessions": (),
         }
+        keyword_args = {"set_capability": {"enabled": True}}
         for name in methods:
             args = arg_methods.get(name, ())
+            kwargs = keyword_args.get(name, {})
             fn = getattr(instance, name)
             sig = inspect.signature(fn)
             # Skip if too many required params
@@ -347,10 +349,10 @@ class TestCockpitDataOffline:
                 for p in sig.parameters.values()
                 if p.default is inspect.Parameter.empty and p.name != "self"
             ]
-            if len(required) > len(args):
+            if len(required) > len(args) + len(kwargs):
                 continue
             try:
-                fn(*args)
+                fn(*args, **kwargs)
             except Exception as exc:
                 pytest.fail(f"CockpitData.{name}() raised unexpectedly: {exc}")
 

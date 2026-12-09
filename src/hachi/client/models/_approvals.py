@@ -19,25 +19,24 @@ def _derive_risk(operation: str, tool: str) -> Literal["low", "medium", "high"]:
     return "low"
 
 
+# The icon for an approval: the first pattern that matches its operation and tool wins.
+_APPROVAL_ICONS = (
+    (r"mail|email|gmail", "mail"),
+    (r"shell|exec|terminal|command", "terminal"),
+    (r"file|read|write|patch", "file"),
+    (r"network|http|fetch|url|api", "globe"),
+    (r"delete|rm |trash|remove", "trash"),
+    (r"calendar", "calendar"),
+    (r"slack|message|chat", "message-square"),
+    (r"search", "search"),
+)
+
+
 def _derive_icon_approval(operation: str, tool: str) -> str:
     combined = f"{operation} {tool}".lower()
-    if re.search(r"mail|email|gmail", combined):
-        return "mail"
-    if re.search(r"shell|exec|terminal|command", combined):
-        return "terminal"
-    if re.search(r"file|read|write|patch", combined):
-        return "file"
-    if re.search(r"network|http|fetch|url|api", combined):
-        return "globe"
-    if re.search(r"delete|rm |trash|remove", combined):
-        return "trash"
-    if re.search(r"calendar", combined):
-        return "calendar"
-    if re.search(r"slack|message|chat", combined):
-        return "message-square"
-    if re.search(r"search", combined):
-        return "search"
-    return "shield"
+    return next(
+        (icon for pattern, icon in _APPROVAL_ICONS if re.search(pattern, combined)), "shield"
+    )
 
 
 @dataclass(frozen=True, slots=True)

@@ -20,7 +20,7 @@ Usage::
 
 from __future__ import annotations
 
-from typing import Any
+import logging
 
 from textual.app import App
 
@@ -144,7 +144,6 @@ class CockpitApp(App[None]):
         self,
         base_url: str | None = None,
         token: str | None = None,
-        **kwargs: Any,
     ) -> None:
         """Create the CockpitApp.
 
@@ -152,15 +151,19 @@ class CockpitApp(App[None]):
             base_url: Gateway base URL. If None, runs in offline/placeholder mode.
             token: Optional bearer token for the gateway.
         """
-        super().__init__(**kwargs)
+        super().__init__()
 
         # Build data facade
         client = None
         if base_url is not None:
             try:
                 from hachi.client.gateway import GatewayClient
+
                 client = GatewayClient(base_url=base_url, token=token)
             except Exception:
+                # Boundary: a client that can't be built must not stop the cockpit;
+                # it runs offline on placeholder data instead.
+                logging.getLogger(__name__).exception("building the gateway client failed")
                 client = None
 
         self.cockpit_data: CockpitData = CockpitData(client)

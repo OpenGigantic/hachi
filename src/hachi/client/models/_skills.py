@@ -84,7 +84,7 @@ class AuthTarget:
         )
 
 
-# DiffLine: ("" | "add" | "del", line_text)
+# One line of a diff: whether it was added, deleted, or kept (""), and its text.
 DiffLine = tuple[Literal["", "add", "del"], str]
 
 

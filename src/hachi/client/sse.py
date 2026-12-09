@@ -1,5 +1,4 @@
-"""
-Hachi Cockpit synchronous SSE stream reader.
+"""Hachi Cockpit synchronous SSE stream reader.
 
 Provides ``stream_events``, a generator that consumes the gateway's
 Server-Sent Events stream at ``GET /sessions/{session_id}/stream``
@@ -18,29 +17,39 @@ The generator stops cleanly when:
   - The generator is garbage-collected / ``.close()`` is called.
 
 Mirror of ``frontend/src/lib/data/sse.ts`` parsing logic:
+  - Bytes are decoded as one UTF-8 stream, so a character split across chunks arrives whole.
   - Lines starting with ``:`` are comments/keepalives and are skipped.
   - Blank lines dispatch the current accumulated frame.
   - Fields: ``id``, ``event``, ``data``, ``retry`` (others ignored).
-  - Multi-line ``data:`` values are joined with ``\\n``.
+  - Multi-line ``data:`` values are joined with newlines.
 """
 
 from __future__ import annotations
 
+import codecs
+import contextlib
 import json
-import threading
-from collections.abc import Generator, Iterator
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from .gateway import GatewayClient, GatewayError
+from hachi.client.gateway import GatewayClient, GatewayError
+
+if TYPE_CHECKING:
+    import threading
+    from collections.abc import Generator, Iterator
+
+# What a frame's data can raise when it isn't the gateway's envelope object: ValueError
+# when it isn't JSON or a field won't convert, AttributeError when the JSON isn't an
+# object, TypeError when a field has the wrong JSON type, and OverflowError for an
+# infinite sequence number (BB-181).
+_NOT_AN_ENVELOPE = (AttributeError, OverflowError, TypeError, ValueError)
 
 
 @dataclass(frozen=True, slots=True)
 class RuntimeEvent:
-    """
-    A parsed runtime event from the SSE stream.
+    """A parsed runtime event from the SSE stream.
 
     ``sequence``:   monotonically increasing gateway event id.
     ``event_type``: domain event name, e.g. ``text.stream.delta``.
@@ -54,12 +63,87 @@ class RuntimeEvent:
     time: str
 
 
+@dataclass(frozen=True, slots=True)
+class StreamQuery:
+    """The query of a stream request.
+
+    ``after``:           sequence number to resume from (last seen event id).
+    ``poll_interval``:   how often, in seconds, the gateway checks for new events.
+    ``max_idle_cycles``: how many empty polls the gateway allows before it ends the stream.
+    """
+
+    after: int = 0
+    poll_interval: float = 1.0
+    max_idle_cycles: int = 30
+
+
+class _LineReader:
+    """Split a byte stream into lines, decoding UTF-8 across chunk boundaries (BB-180)."""
+
+    def __init__(self) -> None:
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._buffer = ""
+
+    def feed(self, chunk: bytes) -> list[str]:
+        """Return the lines this chunk completes, without their line endings."""
+        *lines, self._buffer = (self._buffer + self._decoder.decode(chunk)).split("\n")
+        return [line.removesuffix("\r") for line in lines]
+
+
+@dataclass
+class _Frame:
+    """The fields of the SSE frame being read, until a blank line dispatches it."""
+
+    id: str | None = None
+    name: str = "message"
+    data: list[str] = field(default_factory=list)
+
+    def add_line(self, line: str) -> RuntimeEvent | None:
+        """Apply one line of the stream, and return the event a blank line dispatches."""
+        if line == "":
+            return self.dispatch()
+        if line.startswith(":"):
+            return None  # a comment or keepalive
+        name, _, value = line.partition(":")
+        value = value.removeprefix(" ")
+        if name == "id":
+            self.id = value
+        elif name == "event":
+            self.name = value
+        elif name == "data":
+            self.data.append(value)
+        # Other fields, such as retry, are ignored.
+        return None
+
+    def dispatch(self) -> RuntimeEvent | None:
+        """Return the event for the frame read so far, if it has a field, and start a new frame."""
+        has_field = bool(self.data) or self.name != "message" or self.id is not None
+        event = self._to_event() if has_field else None
+        self.id, self.name, self.data = None, "message", []
+        return event
+
+    def _to_event(self) -> RuntimeEvent:
+        """Read the gateway's envelope from the frame's data, keeping what it could read."""
+        sequence, event_type, time = 0, self.name, ""
+        payload: dict[str, Any] = {}
+        with contextlib.suppress(*_NOT_AN_ENVELOPE):
+            envelope = json.loads("\n".join(self.data))
+            sequence = int(envelope.get("sequence") or 0)
+            event_type = str(envelope.get("event_type") or self.name)
+            payload = dict(envelope.get("payload") or {})
+            time = str(envelope.get("time") or "")
+        # The frame's id field, when it's a number, is the sequence.
+        if self.id is not None:
+            with contextlib.suppress(ValueError):
+                sequence = int(self.id)
+        return RuntimeEvent(sequence=sequence, event_type=event_type, payload=payload, time=time)
+
+
 def _parse_sse_frames(
     byte_iter: Generator[bytes, None, None],
     stop_event: threading.Event | None,
 ) -> Iterator[RuntimeEvent]:
-    """
-    Parse SSE byte stream into ``RuntimeEvent`` objects.
+    """Parse SSE byte stream into ``RuntimeEvent`` objects.
 
     Mirrors the TypeScript ``streamSSE`` parser exactly:
     - Comment lines (starting with ``:``) are ignored.
@@ -67,152 +151,50 @@ def _parse_sse_frames(
     - ``id``, ``event``, ``data`` fields are accumulated per frame.
     - The ``data`` field is assumed to contain a JSON envelope with shape
       ``{sequence, event_type, payload, time}`` (the gateway's
-      ``GatewayEventPayload``).
+      ``GatewayEventPayload``); a frame whose data isn't one still yields an event.
     """
-    buffer = ""
-    ev_id: str | None = None
-    ev_name = "message"
-    ev_data_parts: list[str] = []
-
+    reader = _LineReader()
+    frame = _Frame()
     for chunk in byte_iter:
         if stop_event and stop_event.is_set():
             return
-
-        buffer += chunk.decode("utf-8", errors="replace")
-
-        while "\n" in buffer:
-            nl_pos = buffer.index("\n")
-            line = buffer[:nl_pos]
-            buffer = buffer[nl_pos + 1 :]
-
-            # Strip trailing \r
-            if line.endswith("\r"):
-                line = line[:-1]
-
-            if line == "":
-                # Blank line: dispatch the accumulated frame
-                if ev_data_parts or ev_name != "message" or ev_id is not None:
-                    raw_data = "\n".join(ev_data_parts)
-                    # Try to parse the JSON envelope from data:
-                    seq = 0
-                    event_type = ev_name
-                    payload: dict[str, Any] = {}
-                    ts = ""
-                    try:
-                        envelope = json.loads(raw_data)
-                        seq = int(envelope.get("sequence") or 0)
-                        event_type = str(envelope.get("event_type") or ev_name)
-                        payload = dict(envelope.get("payload") or {})
-                        ts = str(envelope.get("time") or "")
-                    except (json.JSONDecodeError, ValueError):
-                        pass
-
-                    # Prefer id: field as sequence if available
-                    if ev_id is not None:
-                        try:
-                            seq = int(ev_id)
-                        except ValueError:
-                            pass
-
-                    yield RuntimeEvent(
-                        sequence=seq,
-                        event_type=event_type,
-                        payload=payload,
-                        time=ts,
-                    )
-
-                # Reset accumulators
-                ev_id = None
-                ev_name = "message"
-                ev_data_parts = []
-                continue
-
-            if line.startswith(":"):
-                # Comment / keepalive: ignore
-                continue
-
-            colon_pos = line.find(":")
-            if colon_pos == -1:
-                field = line
-                val = ""
-            else:
-                field = line[:colon_pos]
-                val = line[colon_pos + 1 :]
-                if val.startswith(" "):
-                    val = val[1:]
-
-            if field == "id":
-                ev_id = val
-            elif field == "event":
-                ev_name = val
-            elif field == "data":
-                ev_data_parts.append(val)
-            # Unknown fields (e.g. retry) are intentionally ignored
-
-    # Flush trailing frame (mirrors TS dispatch() at end of stream)
-    if ev_data_parts or ev_name != "message" or ev_id is not None:
-        raw_data = "\n".join(ev_data_parts)
-        seq = 0
-        event_type = ev_name
-        payload = {}
-        ts = ""
-        try:
-            envelope = json.loads(raw_data)
-            seq = int(envelope.get("sequence") or 0)
-            event_type = str(envelope.get("event_type") or ev_name)
-            payload = dict(envelope.get("payload") or {})
-            ts = str(envelope.get("time") or "")
-        except (json.JSONDecodeError, ValueError):
-            pass
-        if ev_id is not None:
-            try:
-                seq = int(ev_id)
-            except ValueError:
-                pass
-        yield RuntimeEvent(sequence=seq, event_type=event_type, payload=payload, time=ts)
+        for line in reader.feed(chunk):
+            if (event := frame.add_line(line)) is not None:
+                yield event
+    # The stream ended: dispatch the last frame, as the TypeScript parser does.
+    if (event := frame.dispatch()) is not None:
+        yield event
 
 
 def stream_events(
     client: GatewayClient,
     session_id: str,
-    after: int = 0,
+    query: StreamQuery | None = None,
     stop_event: threading.Event | None = None,
-    poll_interval: float = 1.0,
-    max_idle_cycles: int = 30,
 ) -> Iterator[RuntimeEvent]:
+    """Stream typed ``RuntimeEvent`` objects from the gateway SSE endpoint.
+
+    ``GET /sessions/{session_id}/stream`` with the cursor and timing in ``query``.
+
+    Args:
+        client: A configured ``GatewayClient``. The stream uses its ``httpx.Client``
+            directly, with no read timeout, only the client's connection timeout.
+        session_id: The gateway session to subscribe to.
+        query: Where to resume and how the gateway paces the stream; the defaults
+            of ``StreamQuery`` when omitted.
+        stop_event: When set, the generator stops cleanly at the next chunk.
+
+    Raises:
+        GatewayError: On HTTP errors or transport failures.
     """
-    Stream typed ``RuntimeEvent`` objects from the gateway SSE endpoint.
-
-    ``GET /sessions/{session_id}/stream`` with optional ``after`` cursor.
-
-    Parameters
-    ----------
-    client:
-        A configured ``GatewayClient``.  The underlying ``httpx.Client``
-        is used directly for streaming. No timeout is applied to the
-        stream itself (only the connection timeout from the client).
-    session_id:
-        The gateway session to subscribe to.
-    after:
-        Sequence number to resume from (last seen event id).
-    stop_event:
-        When set, the generator stops cleanly at the next frame boundary.
-    poll_interval:
-        Passed to the gateway as the SSE poll interval.
-    max_idle_cycles:
-        Passed to the gateway; controls server-side stream lifetime.
-
-    Raises
-    ------
-    GatewayError
-        On HTTP errors or transport failures.
-    """
-    http_client = client._get_client()  # noqa: SLF001 (friend access pattern)
+    query = query or StreamQuery()
+    # The stream shares the client's connection pool and base URL.
+    http_client = client._get_client()
     url = f"/sessions/{session_id}/stream"
     params: dict[str, str | int | float] = {
-        "after": after,
-        "poll_interval": poll_interval,
-        "max_idle_cycles": max_idle_cycles,
+        "after": query.after,
+        "poll_interval": query.poll_interval,
+        "max_idle_cycles": query.max_idle_cycles,
     }
 
     try:
@@ -228,8 +210,8 @@ def stream_events(
             yield from _parse_sse_frames(_iter_chunks(response, stop_event), stop_event)
     except GatewayError:
         raise
-    except httpx.TransportError as exc:
-        raise GatewayError(f"SSE {url} transport error: {exc}") from exc
+    except httpx.RequestError as exc:
+        raise GatewayError(f"SSE {url} request failed: {exc}") from exc
 
 
 def _iter_chunks(

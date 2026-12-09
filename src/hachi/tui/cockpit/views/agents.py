@@ -9,9 +9,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from textual.app import ComposeResult
-
-from hachi.client.models import AgentRow
 from hachi.core.display import EMPTY_VALUE
 from hachi.tui.cockpit.base import CockpitView
 from hachi.tui.cockpit.views.table import (
@@ -20,11 +17,16 @@ from hachi.tui.cockpit.views.table import (
     InspectorField,
     TableCell,
     TableColumn,
+    TableContent,
     TableRow,
 )
 from hachi.tui.theme import FOREGROUND, MUTED, NAVY, status_color, status_word
 
 if TYPE_CHECKING:
+    from textual.app import ComposeResult
+    from textual.widget import Widget
+
+    from hachi.client.models import AgentRow
     from hachi.tui.cockpit.data import CockpitData
 
 # Dim color reused from the table widget internals.
@@ -54,7 +56,7 @@ def _agent_inspector(agent: AgentRow) -> tuple[list[InspectorField], list[Inspec
     return fields, actions, title
 
 
-class AgentsView(CockpitView):  # type: ignore[misc]
+class AgentsView(CockpitView):
     """Sub-agent roster table (isTable view).
 
     Columns: status · role · task · iter · time · tok.
@@ -71,8 +73,18 @@ class AgentsView(CockpitView):  # type: ignore[misc]
     }
     """
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        *children: Widget,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+        disabled: bool = False,
+        markup: bool = True,
+    ) -> None:
+        super().__init__(
+            *children, name=name, id=id, classes=classes, disabled=disabled, markup=markup
+        )
         self._agents: list[AgentRow] = []
         self._data: CockpitData | None = None
 
@@ -125,12 +137,14 @@ class AgentsView(CockpitView):  # type: ignore[misc]
         fields, actions, title = self._inspector_for_index(table.selected_index)
 
         table.load(
-            columns=columns,
-            rows=rows,
-            inspector_fields=fields,
-            inspector_actions=actions,
-            inspector_title=title,
-            empty_text="no sub-agents reported",
+            TableContent(
+                columns=columns,
+                rows=rows,
+                inspector_fields=fields,
+                inspector_actions=actions,
+                inspector_title=title,
+                empty_text="no sub-agents reported",
+            )
         )
 
     def _inspector_for_index(
@@ -149,19 +163,21 @@ class AgentsView(CockpitView):  # type: ignore[misc]
         # Rebuild inspector in-place: recompute for new selected_index, reload.
         fields, actions, title = self._inspector_for_index(table.selected_index)
         table.load(
-            columns=[
-                TableColumn("status", 10),
-                TableColumn("role", 14),
-                TableColumn("task", grow=True),
-                TableColumn("iter", 6, align="right"),
-                TableColumn("time", 8, align="right"),
-                TableColumn("tok", 7, align="right"),
-            ],
-            rows=self._build_rows(),
-            inspector_fields=fields,
-            inspector_actions=actions,
-            inspector_title=title,
-            empty_text="no sub-agents reported",
+            TableContent(
+                columns=[
+                    TableColumn("status", 10),
+                    TableColumn("role", 14),
+                    TableColumn("task", grow=True),
+                    TableColumn("iter", 6, align="right"),
+                    TableColumn("time", 8, align="right"),
+                    TableColumn("tok", 7, align="right"),
+                ],
+                rows=self._build_rows(),
+                inspector_fields=fields,
+                inspector_actions=actions,
+                inspector_title=title,
+                empty_text="no sub-agents reported",
+            )
         )
 
     def _build_rows(self) -> list[TableRow]:

@@ -11,7 +11,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
-from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
@@ -29,6 +28,9 @@ from hachi.tui.theme import (
 )
 
 if TYPE_CHECKING:
+    from textual.app import ComposeResult
+    from textual.widget import Widget
+
     from hachi.client.models import OgNode, Skill
     from hachi.tui.cockpit.data import CockpitData
 
@@ -62,7 +64,7 @@ def _skill_list_text(skills: list[Skill], selected: int) -> Text:
         t.append(f"{uses_str:<8}", style=use_col)
 
         # skill name column
-        name_col = FOREGROUND if is_sel else (MUTED if not skill.stale else MUTED)
+        name_col = FOREGROUND if is_sel else MUTED
         t.append(f"{skill.name[:30]:<32}", style=name_col)
 
         # stale column
@@ -118,7 +120,7 @@ def _og_inspector_text(skill: Skill, node: OgNode | None) -> Text:
     return t
 
 
-class SkillsView(CockpitView):  # type: ignore[misc]
+class SkillsView(CockpitView):
     """Installed skills list with OG 3-pass inspector.
 
     Layout
@@ -172,13 +174,26 @@ class SkillsView(CockpitView):  # type: ignore[misc]
     }}
     """
 
-    _selected: int = 0
-    _skills: list[Skill] = []
-    _og_nodes: list[OgNode] = []
-    _inspector_visible: bool = True
-    _data: CockpitData | None = None
+    def __init__(
+        self,
+        *children: Widget,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+        disabled: bool = False,
+        markup: bool = True,
+    ) -> None:
+        super().__init__(
+            *children, name=name, id=id, classes=classes, disabled=disabled, markup=markup
+        )
+        self._selected = 0
+        self._skills: list[Skill] = []
+        self._og_nodes: list[OgNode] = []
+        self._inspector_visible = True
+        self._data: CockpitData | None = None
 
-    def compose(self) -> ComposeResult:  # noqa: D102
+    def compose(self) -> ComposeResult:
+        """Yield the skill list and the inspector pane."""
         with Horizontal():
             with Vertical(id="sk-list-pane"):
                 yield Static("", id="sk-list")

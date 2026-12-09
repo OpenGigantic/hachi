@@ -1,16 +1,16 @@
 """CockpitData: the data facade for all 12 cockpit views.
 
 Constructed with an optional GatewayClient (None ⇒ pure-offline mode).
-Every method wraps the client call in try/except GatewayError and falls
-back to the matching placeholder_*() from hachi.client.gaps.
+Every method goes through `CockpitData._call`, which falls back to the matching
+placeholder_*() from hachi.client.gaps, or an empty result for an action, when
+the client is missing or the call fails.
 Methods NEVER raise to the caller; they always return real or placeholder data.
 """
 
 from __future__ import annotations
 
 import logging
-import threading
-from collections.abc import Iterator
+from typing import TYPE_CHECKING, TypeVar
 
 from hachi.client.gaps import (
     placeholder_active_jobs,
@@ -38,7 +38,7 @@ from hachi.client.gaps import (
     placeholder_tool_calls,
     placeholder_trust_bar,
 )
-from hachi.client.gateway import GatewayClient
+from hachi.client.gateway import GatewayError
 from hachi.client.models import (
     ActivityEvent,
     AgentRow,
@@ -65,9 +65,17 @@ from hachi.client.models import (
     ToolCallRow,
     TrustBarSnapshot,
 )
-from hachi.client.sse import RuntimeEvent, stream_events
+from hachi.client.sse import RuntimeEvent, StreamQuery, stream_events
+
+if TYPE_CHECKING:
+    import threading
+    from collections.abc import Callable, Iterator
+
+    from hachi.client.gateway import GatewayClient
 
 log = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 
 class CockpitData:
@@ -89,18 +97,41 @@ class CockpitData:
     def __init__(self, client: GatewayClient | None) -> None:
         self._client = client
 
+    def _call(
+        self, what: str, call: Callable[[GatewayClient], _T], fallback: Callable[[], _T]
+    ) -> _T:
+        """Return `call(client)`, or `fallback()` offline or when the call fails.
+
+        This is the cockpit's boundary with the gateway: a view keeps rendering
+        whatever the gateway returns.
+        A `GatewayError` is an expected failure, such as the gateway being down,
+        and is logged at debug level.
+        Any other error means a response the client couldn't adapt, and is logged
+        with its traceback.
+
+        Args:
+            what: The call to name in the log, such as `skills()`.
+            call: Reads from or writes to the gateway through the client.
+            fallback: Builds the result for offline mode or a failed call.
+        """
+        if self._client is None:
+            return fallback()
+        try:
+            return call(self._client)
+        except GatewayError as exc:
+            log.debug("%s failed: %s", what, exc)
+        except Exception:
+            # Boundary: the cockpit's gateway calls, so one bad response can't crash a view.
+            log.exception("%s failed on an unexpected error", what)
+        return fallback()
+
     # ------------------------------------------------------------------
     # Skills view
     # ------------------------------------------------------------------
 
     def skills(self) -> list[Skill]:
         """Return the list of installed skills."""
-        if self._client is not None:
-            try:
-                return self._client.list_skills()  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("skills() fallback: %s", exc)
-        return placeholder_skills()  # type: ignore[no-any-return]
+        return self._call("skills()", lambda client: client.list_skills(), placeholder_skills)
 
     # ------------------------------------------------------------------
     # Memory view
@@ -108,21 +139,13 @@ class CockpitData:
 
     def memory(self) -> MemorySnapshot:
         """Return the current memory snapshot (groups, blocked, proposed)."""
-        if self._client is not None:
-            try:
-                return self._client.get_memory()
-            except Exception as exc:
-                log.debug("memory() fallback: %s", exc)
-        return placeholder_memory()
+        return self._call("memory()", lambda client: client.get_memory(), placeholder_memory)
 
     def recall(self, q: str, top_k: int = 8) -> list[RecallHit]:
         """Semantic recall query against the memory vault."""
-        if self._client is not None:
-            try:
-                return self._client.recall(q, top_k=top_k)  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("recall() fallback: %s", exc)
-        return placeholder_recall()  # type: ignore[no-any-return]
+        return self._call(
+            "recall()", lambda client: client.recall(q, top_k=top_k), placeholder_recall
+        )
 
     # ------------------------------------------------------------------
     # OG / Skills inspector
@@ -130,12 +153,7 @@ class CockpitData:
 
     def og(self) -> list[OgNode]:
         """Return all ObjectGraph nodes."""
-        if self._client is not None:
-            try:
-                return self._client.og_graph()  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("og() fallback: %s", exc)
-        return placeholder_og_nodes()  # type: ignore[no-any-return]
+        return self._call("og()", lambda client: client.og_graph(), placeholder_og_nodes)
 
     # ------------------------------------------------------------------
     # Authoring (governance / .og editor)
@@ -143,21 +161,19 @@ class CockpitData:
 
     def authoring_targets(self) -> list[AuthTarget]:
         """Return the list of editable .og / config targets."""
-        if self._client is not None:
-            try:
-                return self._client.list_authoring_targets()  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("authoring_targets() fallback: %s", exc)
-        return placeholder_auth_targets()  # type: ignore[no-any-return]
+        return self._call(
+            "authoring_targets()",
+            lambda client: client.list_authoring_targets(),
+            placeholder_auth_targets,
+        )
 
     def authoring_source(self, name: str) -> tuple[str, list[DiffLine]]:
         """Return (raw_source, diff_lines) for an authoring target."""
-        if self._client is not None:
-            try:
-                return self._client.get_authoring_target(name)  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("authoring_source(%r) fallback: %s", name, exc)
-        return ("# offline: no source available\n", [])
+        return self._call(
+            f"authoring_source({name!r})",
+            lambda client: client.get_authoring_target(name),
+            lambda: ("# offline: no source available\n", []),
+        )
 
     # ------------------------------------------------------------------
     # Spend / Resources
@@ -165,12 +181,9 @@ class CockpitData:
 
     def spend(self, session_id: str | None = None) -> SpendSnapshot:
         """Return the spend snapshot (turns, tidies, models)."""
-        if self._client is not None:
-            try:
-                return self._client.get_spend(session_id=session_id)
-            except Exception as exc:
-                log.debug("spend() fallback: %s", exc)
-        return placeholder_spend()
+        return self._call(
+            "spend()", lambda client: client.get_spend(session_id=session_id), placeholder_spend
+        )
 
     # ------------------------------------------------------------------
     # Approvals
@@ -178,12 +191,9 @@ class CockpitData:
 
     def approvals(self) -> list[Approval]:
         """Return the list of pending approval requests."""
-        if self._client is not None:
-            try:
-                return self._client.list_approvals()  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("approvals() fallback: %s", exc)
-        return placeholder_approvals()  # type: ignore[no-any-return]
+        return self._call(
+            "approvals()", lambda client: client.list_approvals(), placeholder_approvals
+        )
 
     def decide_approval(
         self, request_id: str, action: str, rationale: str = ""
@@ -193,17 +203,11 @@ class CockpitData:
         *action* must be one of: 'allow', 'deny', 'always'.
         Returns the raw API response dict, or {} on error.
         """
-        if self._client is not None:
-            try:
-                result: dict[str, object] = self._client.decide_approval(
-                    request_id, action, rationale=rationale
-                )
-                return result
-            except Exception as exc:
-                log.debug(
-                    "decide_approval(%r, %r) error: %s", request_id, action, exc
-                )
-        return {}
+        return self._call(
+            f"decide_approval({request_id!r}, {action!r})",
+            lambda client: client.decide_approval(request_id, action, rationale=rationale),
+            dict,
+        )
 
     # ------------------------------------------------------------------
     # Audit
@@ -211,12 +215,9 @@ class CockpitData:
 
     def audit(self, limit: int = 50) -> list[AuditEntry]:
         """Return the permission audit log."""
-        if self._client is not None:
-            try:
-                return self._client.permissions_audit(limit=limit)  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("audit() fallback: %s", exc)
-        return placeholder_audit_log()  # type: ignore[no-any-return]
+        return self._call(
+            "audit()", lambda client: client.permissions_audit(limit=limit), placeholder_audit_log
+        )
 
     # ------------------------------------------------------------------
     # Tasks
@@ -224,21 +225,17 @@ class CockpitData:
 
     def active_tasks(self) -> list[TaskRow]:
         """Return currently active jobs."""
-        if self._client is not None:
-            try:
-                return self._client.active_jobs()  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("active_tasks() fallback: %s", exc)
-        return placeholder_active_jobs()  # type: ignore[no-any-return]
+        return self._call(
+            "active_tasks()", lambda client: client.active_jobs(), placeholder_active_jobs
+        )
 
     def failed_tasks(self, limit: int = 20) -> list[TaskRow]:
         """Return recently failed jobs."""
-        if self._client is not None:
-            try:
-                return self._client.failed_jobs(limit=limit)  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("failed_tasks() fallback: %s", exc)
-        return placeholder_failed_jobs()  # type: ignore[no-any-return]
+        return self._call(
+            "failed_tasks()",
+            lambda client: client.failed_jobs(limit=limit),
+            placeholder_failed_jobs,
+        )
 
     # ------------------------------------------------------------------
     # Schedules / Routines
@@ -246,12 +243,9 @@ class CockpitData:
 
     def routines(self) -> list[Routine]:
         """Return scheduled routines."""
-        if self._client is not None:
-            try:
-                return self._client.list_schedules()  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("routines() fallback: %s", exc)
-        return placeholder_routines()  # type: ignore[no-any-return]
+        return self._call(
+            "routines()", lambda client: client.list_schedules(), placeholder_routines
+        )
 
     # ------------------------------------------------------------------
     # Sub-agents
@@ -259,44 +253,29 @@ class CockpitData:
 
     def agents(self, top_k: int = 10) -> list[AgentRow]:
         """Return sub-agent reports."""
-        if self._client is not None:
-            try:
-                return self._client.subagent_reports(top_k=top_k)  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("agents() fallback: %s", exc)
-        return placeholder_agents()  # type: ignore[no-any-return]
+        return self._call(
+            "agents()", lambda client: client.subagent_reports(top_k=top_k), placeholder_agents
+        )
 
     # ------------------------------------------------------------------
     # Runtime activity
     # ------------------------------------------------------------------
 
-    def activity(
-        self, session_id: str | None = None, limit: int = 100
-    ) -> list[ActivityEvent]:
+    def activity(self, session_id: str | None = None, limit: int = 100) -> list[ActivityEvent]:
         """Return recent activity events."""
-        if self._client is not None:
-            try:
-                events, _ = self._client.runtime_events(
-                    session_id=session_id, limit=limit
-                )
-                return events  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("activity() fallback: %s", exc)
-        return placeholder_activity()  # type: ignore[no-any-return]
+        return self._call(
+            "activity()",
+            lambda client: client.runtime_events(session_id=session_id, limit=limit)[0],
+            placeholder_activity,
+        )
 
-    def tool_calls(
-        self, session_id: str | None = None, limit: int = 100
-    ) -> list[ToolCallRow]:
+    def tool_calls(self, session_id: str | None = None, limit: int = 100) -> list[ToolCallRow]:
         """Return recent tool call rows."""
-        if self._client is not None:
-            try:
-                _, calls = self._client.runtime_events(
-                    session_id=session_id, limit=limit
-                )
-                return calls  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("tool_calls() fallback: %s", exc)
-        return placeholder_tool_calls()  # type: ignore[no-any-return]
+        return self._call(
+            "tool_calls()",
+            lambda client: client.runtime_events(session_id=session_id, limit=limit)[1],
+            placeholder_tool_calls,
+        )
 
     # ------------------------------------------------------------------
     # Capabilities / Connections
@@ -304,35 +283,25 @@ class CockpitData:
 
     def capabilities(self) -> list[Capability]:
         """Return the list of integration capabilities."""
-        if self._client is not None:
-            try:
-                return self._client.list_capabilities()  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("capabilities() fallback: %s", exc)
-        return placeholder_capabilities()  # type: ignore[no-any-return]
+        return self._call(
+            "capabilities()", lambda client: client.list_capabilities(), placeholder_capabilities
+        )
 
-    def set_capability(self, cap_id: str, enabled: bool) -> dict[str, object]:
+    def set_capability(self, cap_id: str, *, enabled: bool) -> dict[str, object]:
         """Toggle a capability on or off. Returns raw API dict or {} on error."""
-        if self._client is not None:
-            try:
-                result: dict[str, object] = self._client.set_capability_enabled(
-                    cap_id, enabled
-                )
-                return result
-            except Exception as exc:
-                log.debug(
-                    "set_capability(%r, %r) error: %s", cap_id, enabled, exc
-                )
-        return {}
+        return self._call(
+            f"set_capability({cap_id!r}, {enabled!r})",
+            lambda client: client.set_capability_enabled(cap_id, enabled=enabled),
+            dict,
+        )
 
     def mcp(self) -> tuple[list[McpServer], list[McpTool]]:
         """Return the MCP server + tool inventory."""
-        if self._client is not None:
-            try:
-                return self._client.mcp_inventory()  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("mcp() fallback: %s", exc)
-        return placeholder_mcp_servers(), placeholder_mcp_tools()
+        return self._call(
+            "mcp()",
+            lambda client: client.mcp_inventory(),
+            lambda: (placeholder_mcp_servers(), placeholder_mcp_tools()),
+        )
 
     # ------------------------------------------------------------------
     # Sessions
@@ -340,12 +309,9 @@ class CockpitData:
 
     def sessions(self, limit: int = 10) -> list[SessionInfo]:
         """Return recent sessions."""
-        if self._client is not None:
-            try:
-                return self._client.list_sessions(limit=limit)  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("sessions() fallback: %s", exc)
-        return placeholder_sessions()  # type: ignore[no-any-return]
+        return self._call(
+            "sessions()", lambda client: client.list_sessions(limit=limit), placeholder_sessions
+        )
 
     # ------------------------------------------------------------------
     # Config / Models / Setup
@@ -353,39 +319,19 @@ class CockpitData:
 
     def config(self) -> ConfigSnapshot:
         """Return the current gateway configuration."""
-        if self._client is not None:
-            try:
-                return self._client.get_config()
-            except Exception as exc:
-                log.debug("config() fallback: %s", exc)
-        return placeholder_config()
+        return self._call("config()", lambda client: client.get_config(), placeholder_config)
 
     def models(self) -> list[ModelInfo]:
         """Return the list of available models."""
-        if self._client is not None:
-            try:
-                return self._client.list_models()  # type: ignore[no-any-return]
-            except Exception as exc:
-                log.debug("models() fallback: %s", exc)
-        return placeholder_models()  # type: ignore[no-any-return]
+        return self._call("models()", lambda client: client.list_models(), placeholder_models)
 
     def setup(self) -> SetupState:
         """Return the setup wizard state."""
-        if self._client is not None:
-            try:
-                return self._client.get_setup()
-            except Exception as exc:
-                log.debug("setup() fallback: %s", exc)
-        return placeholder_setup()
+        return self._call("setup()", lambda client: client.get_setup(), placeholder_setup)
 
     def health(self) -> HealthStatus:
         """Return the gateway health status."""
-        if self._client is not None:
-            try:
-                return self._client.health()
-            except Exception as exc:
-                log.debug("health() fallback: %s", exc)
-        return placeholder_health()
+        return self._call("health()", lambda client: client.health(), placeholder_health)
 
     # ------------------------------------------------------------------
     # Live status
@@ -402,10 +348,6 @@ class CockpitData:
         return self._client
 
     # ------------------------------------------------------------------
-    # Authoring actions
-    # ------------------------------------------------------------------
-
-    # ------------------------------------------------------------------
     # Memory CRUD
     # ------------------------------------------------------------------
 
@@ -416,13 +358,11 @@ class CockpitData:
             group: Collection name (core_memory | user_profile | agent_profile).
             text:  Plain-text fact to persist.
         """
-        if self._client is not None:
-            try:
-                result: dict[str, object] = self._client.add_memory_fact(group, text)
-                return result
-            except Exception as exc:
-                log.debug("add_fact(%r, ...) error: %s", group, exc)
-        return {}
+        return self._call(
+            f"add_fact({group!r}, ...)",
+            lambda client: client.add_memory_fact(group, text),
+            dict,
+        )
 
     def delete_fact(self, fact_id: str) -> dict[str, object]:
         """Delete the vault fact with *fact_id*. Returns {} on error/offline.
@@ -430,13 +370,11 @@ class CockpitData:
         Args:
             fact_id: The SHA-256 content hash returned by the add endpoint.
         """
-        if self._client is not None:
-            try:
-                result: dict[str, object] = self._client.delete_memory_fact(fact_id)
-                return result
-            except Exception as exc:
-                log.debug("delete_fact(%r) error: %s", fact_id, exc)
-        return {}
+        return self._call(
+            f"delete_fact({fact_id!r})",
+            lambda client: client.delete_memory_fact(fact_id),
+            dict,
+        )
 
     # ------------------------------------------------------------------
     # Config mutations
@@ -448,15 +386,11 @@ class CockpitData:
         Args:
             model: The model identifier string (e.g. ``"claude-haiku-4-5"``).
         """
-        if self._client is not None:
-            try:
-                result: dict[str, object] = self._client.set_provider(
-                    {"provider": {"model": model}}
-                )
-                return result
-            except Exception as exc:
-                log.debug("switch_model(%r) error: %s", model, exc)
-        return {}
+        return self._call(
+            f"switch_model({model!r})",
+            lambda client: client.set_provider({"provider": {"model": model}}),
+            dict,
+        )
 
     def change_tier(self, tier: str) -> dict[str, object]:
         """Change the permission tier via PUT /config/permissions. Returns {} on error/offline.
@@ -464,15 +398,11 @@ class CockpitData:
         Args:
             tier: One of ``sandbox``, ``guided``, ``unrestricted``.
         """
-        if self._client is not None:
-            try:
-                result: dict[str, object] = self._client.set_permissions(
-                    {"permissions": {"tier": tier}}
-                )
-                return result
-            except Exception as exc:
-                log.debug("change_tier(%r) error: %s", tier, exc)
-        return {}
+        return self._call(
+            f"change_tier({tier!r})",
+            lambda client: client.set_permissions({"permissions": {"tier": tier}}),
+            dict,
+        )
 
     # ------------------------------------------------------------------
     # Authoring actions
@@ -480,23 +410,15 @@ class CockpitData:
 
     def authoring_apply(self, name: str) -> dict[str, object]:
         """Apply the pending patch for an authoring target. Returns {} on error/offline."""
-        if self._client is not None:
-            try:
-                result: dict[str, object] = self._client.apply_authoring(name)
-                return result
-            except Exception as exc:
-                log.debug("authoring_apply(%r) error: %s", name, exc)
-        return {}
+        return self._call(
+            f"authoring_apply({name!r})", lambda client: client.apply_authoring(name), dict
+        )
 
     def authoring_revert(self, name: str) -> dict[str, object]:
         """Revert an authoring target to disk. Returns {} on error/offline."""
-        if self._client is not None:
-            try:
-                result: dict[str, object] = self._client.revert_authoring(name)
-                return result
-            except Exception as exc:
-                log.debug("authoring_revert(%r) error: %s", name, exc)
-        return {}
+        return self._call(
+            f"authoring_revert({name!r})", lambda client: client.revert_authoring(name), dict
+        )
 
     # ------------------------------------------------------------------
     # Chat session (live), used by ChatView's streaming worker
@@ -504,26 +426,11 @@ class CockpitData:
 
     def start_session(self) -> str | None:
         """Create a chat session and return its id, or None offline/on error."""
-        if self._client is None:
-            return None
-        try:
-            resp = self._client.create_session(client_id="cockpit", surface="tui")
-            sid = resp.get("session_id") or resp.get("id")
-            return str(sid) if sid else None
-        except Exception as exc:
-            log.debug("start_session error: %s", exc)
-            return None
+        return self._call("start_session()", _new_session_id, lambda: None)
 
     def send(self, session_id: str, text: str) -> dict[str, object]:
         """Send a chat message to *session_id*. Returns {} offline/on error."""
-        if self._client is None:
-            return {}
-        try:
-            result: dict[str, object] = self._client.send_message(session_id, text)
-            return result
-        except Exception as exc:
-            log.debug("send error: %s", exc)
-            return {}
+        return self._call("send()", lambda client: client.send_message(session_id, text), dict)
 
     def stream(
         self,
@@ -539,8 +446,8 @@ class CockpitData:
         if self._client is None:
             empty: list[RuntimeEvent] = []
             return iter(empty)
-        return stream_events(  # type: ignore[no-any-return]
-            self._client, session_id, after=after, stop_event=stop_event
+        return stream_events(
+            self._client, session_id, StreamQuery(after=after), stop_event=stop_event
         )
 
     # ------------------------------------------------------------------
@@ -554,29 +461,7 @@ class CockpitData:
         active job count + total spend cost.  Falls back to placeholder
         on any error.
         """
-        if self._client is None:
-            return placeholder_trust_bar()
-
-        try:
-            cfg = self._client.get_config()
-            approvals_list = self._client.list_approvals()
-            jobs = self._client.active_jobs()
-            sp = self._client.get_spend()
-
-            total_cost = sum(m.cost for m in sp.models) if sp.models else 0.0
-
-            return TrustBarSnapshot(
-                tier=cfg.tier,
-                safety=cfg.safety,
-                model=cfg.model,
-                approval_count=len(approvals_list),
-                active_job_count=len(jobs),
-                total_cost_usd=total_cost,
-                reconnecting=False,
-            )
-        except Exception as exc:
-            log.debug("trust_bar() fallback: %s", exc)
-            return placeholder_trust_bar()
+        return self._call("trust_bar()", _live_trust_bar, placeholder_trust_bar)
 
     def dashboard(self) -> DashboardSnapshot:
         """Assemble the DashboardSnapshot.
@@ -584,21 +469,27 @@ class CockpitData:
         Combines active_jobs + approvals + sessions + trust_bar.
         Falls back to placeholder on any error.
         """
-        if self._client is None:
-            return placeholder_dashboard()
+        return self._call(
+            "dashboard()",
+            lambda client: DashboardSnapshot(
+                active_jobs=tuple(client.active_jobs()),
+                pending_approvals=tuple(client.list_approvals()),
+                recent_sessions=tuple(client.list_sessions(limit=5)),
+                trust_bar=self.trust_bar(),
+            ),
+            placeholder_dashboard,
+        )
 
-        try:
-            jobs = self._client.active_jobs()
-            approvals_list = self._client.list_approvals()
-            sess = self._client.list_sessions(limit=5)
-            tb = self.trust_bar()
 
-            return DashboardSnapshot(
-                active_jobs=jobs,
-                pending_approvals=approvals_list,
-                recent_sessions=sess,
-                trust_bar=tb,
-            )
-        except Exception as exc:
-            log.debug("dashboard() fallback: %s", exc)
-            return placeholder_dashboard()
+def _new_session_id(client: GatewayClient) -> str | None:
+    """Create a cockpit chat session and return its id, or None when the gateway gives none."""
+    resp = client.create_session(client_id="cockpit", surface="tui")
+    sid = resp.get("session_id") or resp.get("id")
+    return str(sid) if sid else None
+
+
+def _live_trust_bar(client: GatewayClient) -> TrustBarSnapshot:
+    """Read config, approvals, active jobs, and spend, in that order, into a TrustBarSnapshot."""
+    return TrustBarSnapshot.from_parts(
+        client.get_config(), client.list_approvals(), client.active_jobs(), client.get_spend()
+    )

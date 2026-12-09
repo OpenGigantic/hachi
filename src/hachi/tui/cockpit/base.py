@@ -61,7 +61,7 @@ class CockpitView(Widget):
     }
     """
 
-    def populate(self, data: CockpitData) -> None:  # noqa: ARG002
+    def populate(self, data: CockpitData) -> None:
         """Build or refresh the view content from *data*.
 
         Called by the screen on:
@@ -71,6 +71,4 @@ class CockpitView(Widget):
         Subclasses replace this stub with real widgets.
         The method must be safe to call multiple times (idempotent or additive).
         """
-        raise NotImplementedError(
-            f"{type(self).__name__}.populate() must be implemented"
-        )
+        raise NotImplementedError(f"{type(self).__name__}.populate() must be implemented")

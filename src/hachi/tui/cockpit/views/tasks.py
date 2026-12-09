@@ -9,9 +9,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar, Literal
 
-from textual.app import ComposeResult
-
-from hachi.client.models import TaskRow
 from hachi.core.display import EMPTY_VALUE
 from hachi.tui.cockpit.base import CockpitView
 from hachi.tui.cockpit.views.table import (
@@ -20,12 +17,17 @@ from hachi.tui.cockpit.views.table import (
     InspectorField,
     TableCell,
     TableColumn,
+    TableContent,
     TableRow,
     TableTab,
 )
 from hachi.tui.theme import DANGER, FOREGROUND, MUTED, NAVY, status_color, status_word
 
 if TYPE_CHECKING:
+    from textual.app import ComposeResult
+    from textual.widget import Widget
+
+    from hachi.client.models import TaskRow
     from hachi.tui.cockpit.data import CockpitData
 
 _DIM = "#6E6A74"
@@ -64,7 +66,7 @@ def _task_inspector(task: TaskRow) -> tuple[list[InspectorField], list[Inspector
     return fields, actions, f"task · {task.title[:24]}"
 
 
-class TasksView(CockpitView):  # type: ignore[misc]
+class TasksView(CockpitView):
     """Work-queue table with lifecycle tabs (isTable view).
 
     Columns: state · kind · label · owner · age · retry.
@@ -82,8 +84,18 @@ class TasksView(CockpitView):  # type: ignore[misc]
     }
     """
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        *children: Widget,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+        disabled: bool = False,
+        markup: bool = True,
+    ) -> None:
+        super().__init__(
+            *children, name=name, id=id, classes=classes, disabled=disabled, markup=markup
+        )
         self._active: list[TaskRow] = []
         self._failed: list[TaskRow] = []
         self._active_tab: str = "active"
@@ -164,13 +176,15 @@ class TasksView(CockpitView):  # type: ignore[misc]
         tabs = self._build_tabs()
         fields, actions, title = self._inspector_for_index(tasks, table.selected_index)
         table.load(
-            columns=columns,
-            rows=rows,
-            inspector_fields=fields,
-            inspector_actions=actions,
-            inspector_title=title,
-            tabs=tabs,
-            empty_text="no tasks for this filter",
+            TableContent(
+                columns=columns,
+                rows=rows,
+                inspector_fields=fields,
+                inspector_actions=actions,
+                inspector_title=title,
+                tabs=tabs,
+                empty_text="no tasks for this filter",
+            )
         )
 
     def move_selection(self, delta: int) -> None:
@@ -188,13 +202,15 @@ class TasksView(CockpitView):  # type: ignore[misc]
             TableColumn("retry", 6, align="right"),
         ]
         table.load(
-            columns=columns,
-            rows=self._build_rows(tasks),
-            inspector_fields=fields,
-            inspector_actions=actions,
-            inspector_title=title,
-            tabs=self._build_tabs(),
-            empty_text="no tasks for this filter",
+            TableContent(
+                columns=columns,
+                rows=self._build_rows(tasks),
+                inspector_fields=fields,
+                inspector_actions=actions,
+                inspector_title=title,
+                tabs=self._build_tabs(),
+                empty_text="no tasks for this filter",
+            )
         )
 
     def toggle_inspector(self) -> None:

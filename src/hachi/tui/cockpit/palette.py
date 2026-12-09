@@ -11,11 +11,10 @@ Usage (from CockpitScreen)::
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
 from textual import on
-from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Input, Static
@@ -24,6 +23,9 @@ from hachi.tui.cockpit.nav import PaletteItem, palette_items
 from hachi.tui.theme import BORDER_MUTED, BRAND, FOREGROUND, MUTED, NAVY, SURFACE
 
 if TYPE_CHECKING:
+    from textual.app import ComposeResult
+    from textual.binding import BindingType
+
     from hachi.tui.cockpit.screen import CockpitScreen
 
 _DIM = "#6E6A74"
@@ -31,6 +33,21 @@ _SELECTED_BG = "#2A2830"
 
 # Section display order and labels
 _SECTION_ORDER = ["go to", "do", "open"]
+
+# "do:" actions that show a toast, and the view each one then opens, if any.
+_NOTICE_ACTIONS: dict[str, tuple[str, str | None]] = {
+    "do:gate_ungated": ("require approval for ungated tools", None),
+    "do:switch_model": ("switch model  (open settings)", "settings"),
+    "do:compact_memory": ("compact memory queued", None),
+    "do:export_audit": ("export audit  (open audit)", "audit"),
+}
+
+# "open:" actions and the view each one opens.
+_OPEN_ACTIONS = {
+    "open:session_latest": "chat",
+    "open:skill_research": "skills",
+    "open:memory_latest": "memory",
+}
 
 
 def _fuzzy_match(query: str, text: str) -> bool:
@@ -73,7 +90,7 @@ def _filter_items(query: str, items: list[PaletteItem]) -> list[PaletteItem]:
     return [i for i in items if _fuzzy_match(query, i.label) or _fuzzy_match(query, i.section)]
 
 
-def _render_item(item: PaletteItem, selected: bool) -> Text:
+def _render_item(item: PaletteItem, *, selected: bool) -> Text:
     """Render a single palette item row as Rich Text.
 
     Args:
@@ -147,17 +164,18 @@ class CommandPalette(ModalScreen[None]):
     }}
     """
 
-    BINDINGS = [
+    BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "dismiss", "Close"),
     ]
 
     def __init__(
         self,
         cockpit_screen: CockpitScreen,
-        *args: object,
-        **kwargs: object,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
     ) -> None:
-        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        super().__init__(name=name, id=id, classes=classes)
         self._cockpit_screen = cockpit_screen
         self._all_items: list[PaletteItem] = palette_items()
         self._filtered: list[PaletteItem] = list(self._all_items)
@@ -232,11 +250,9 @@ class CommandPalette(ModalScreen[None]):
 
         # Group by section while preserving order
         sections: dict[str, list[tuple[int, PaletteItem]]] = {s: [] for s in _SECTION_ORDER}
-        global_idx = 0
-        for item in self._filtered:
+        for global_idx, item in enumerate(self._filtered):
             sec = item.section if item.section in sections else "do"
             sections[sec].append((global_idx, item))
-            global_idx += 1
 
         t = Text(no_wrap=False)
         for section in _SECTION_ORDER:
@@ -246,7 +262,7 @@ class CommandPalette(ModalScreen[None]):
             t.append_text(_render_section_header(section))
             for idx, item in group:
                 selected = idx == self._selected
-                t.append_text(_render_item(item, selected))
+                t.append_text(_render_item(item, selected=selected))
                 t.append("\n")
 
         content.update(t)
@@ -278,38 +294,28 @@ class CommandPalette(ModalScreen[None]):
             screen.go(view_id)
 
         elif action == "do:approve_all":
-            # Approve all pending approvals
-            approvals = screen.cockpit_data.approvals()
-            for ap in approvals:
-                screen.cockpit_data.decide_approval(ap.id, "allow")
-            screen.notify_toast(
-                f"approved {len(approvals)} pending" if approvals else "no pending approvals",
-                color=BRAND,
-            )
+            self._approve_all()
 
-        elif action == "do:gate_ungated":
-            screen.notify_toast("require approval for ungated tools", color=NAVY)
+        elif action in _NOTICE_ACTIONS:
+            toast, next_view = _NOTICE_ACTIONS[action]
+            screen.notify_toast(toast, color=NAVY)
+            if next_view is not None:
+                screen.go(next_view)
 
-        elif action == "do:switch_model":
-            screen.notify_toast("switch model  (open settings)", color=NAVY)
-            screen.go("settings")
-
-        elif action == "do:compact_memory":
-            screen.notify_toast("compact memory queued", color=NAVY)
-
-        elif action == "do:export_audit":
-            screen.notify_toast("export audit  (open audit)", color=NAVY)
-            screen.go("audit")
-
-        elif action == "open:session_latest":
-            screen.go("chat")
-
-        elif action == "open:skill_research":
-            screen.go("skills")
-
-        elif action == "open:memory_latest":
-            screen.go("memory")
+        elif action in _OPEN_ACTIONS:
+            screen.go(_OPEN_ACTIONS[action])
 
         else:
             # Unknown action: best-effort toast
             screen.notify_toast(f"palette: {item.label}", color=NAVY)
+
+    def _approve_all(self) -> None:
+        """Approve all pending approvals and say how many."""
+        screen = self._cockpit_screen
+        approvals = screen.cockpit_data.approvals()
+        for ap in approvals:
+            screen.cockpit_data.decide_approval(ap.id, "allow")
+        screen.notify_toast(
+            f"approved {len(approvals)} pending" if approvals else "no pending approvals",
+            color=BRAND,
+        )

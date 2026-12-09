@@ -13,4 +13,4 @@ from hachi.tui.cockpit.app import CockpitApp
 from hachi.tui.cockpit.data import CockpitData
 from hachi.tui.cockpit.screen import CockpitScreen
 
-__all__ = ["CockpitApp", "CockpitScreen", "CockpitData"]
+__all__ = ["CockpitApp", "CockpitData", "CockpitScreen"]

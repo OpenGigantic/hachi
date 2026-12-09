@@ -34,6 +34,7 @@ class TrustBarSnapshot:
         approvals: list[Approval],
         jobs: list[TaskRow],
         spend: SpendSnapshot | None,
+        *,
         reconnecting: bool = False,
     ) -> TrustBarSnapshot:
         return cls(
@@ -42,7 +43,7 @@ class TrustBarSnapshot:
             model=config.model if config else EMPTY_VALUE,
             approval_count=len(approvals),
             active_job_count=len(jobs),
-            total_cost_usd=sum(m.cost for m in spend.models) if spend else 0.0,
+            total_cost_usd=sum((m.cost for m in spend.models), 0.0) if spend else 0.0,
             reconnecting=reconnecting,
         )
 

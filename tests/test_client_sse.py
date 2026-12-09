@@ -103,6 +103,29 @@ class TestSseFrameParsing:
         events = list(_parse_sse_frames(_bytes_iter(chunk1, chunk2), stop_event=None))
         assert events[0].sequence == 9
 
+    def test_a_character_split_across_chunks_arrives_whole(self) -> None:
+        text = "caf" + chr(0xE9) + " " + chr(0x2192) + " " + chr(0x1F642)
+        envelope = {"sequence": 3, "event_type": "text.stream.delta", "payload": {"text": text}}
+        frame = f"data: {json.dumps(envelope, ensure_ascii=False)}\n\n".encode()
+        for cut in range(1, len(frame)):
+            events = list(_parse_sse_frames(iter([frame[:cut], frame[cut:]]), stop_event=None))
+            assert [e.payload for e in events] == [{"text": text}], cut
+
+    def test_data_that_is_not_an_envelope_object_keeps_the_stream_going(self) -> None:
+        good = 'data: {"sequence":7,"event_type":"ok","payload":{"a":1},"time":"t"}\n\n'
+        odd = [
+            "data: 42\n\n",
+            "data: [1, 2]\n\n",
+            'data: "text"\n\n',
+            "data: null\n\n",
+            'data: {"payload": [1, 2]}\n\n',
+            'data: {"sequence": [1]}\n\n',
+            'data: {"sequence": Infinity}\n\n',
+        ]
+        events = _collect("event: note\n" + "event: note\n".join(odd) + good)
+        assert [(e.event_type, e.payload) for e in events[:-1]] == [("note", {})] * len(odd)
+        assert (events[-1].sequence, events[-1].payload) == (7, {"a": 1})
+
 
 # ---------------------------------------------------------------------------
 # Cancellation via stop_event

@@ -11,9 +11,7 @@ Expose ``DATA_GAPS``, a frozenset naming any domain still considered preview
 
 from __future__ import annotations
 
-from hachi.core.display import EMPTY_VALUE
-
-from .models import (
+from hachi.client.models import (
     ActivityEvent,
     AgentRow,
     Approval,
@@ -43,6 +41,7 @@ from .models import (
     ToolCallRow,
     TrustBarSnapshot,
 )
+from hachi.core.display import EMPTY_VALUE
 
 # Domains still considered preview (none at this time; all endpoints are wired).
 DATA_GAPS: frozenset[str] = frozenset()

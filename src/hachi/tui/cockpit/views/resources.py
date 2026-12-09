@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
-from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
@@ -26,6 +25,9 @@ from hachi.tui.theme import (
 )
 
 if TYPE_CHECKING:
+    from textual.app import ComposeResult
+
+    from hachi.client.models import SpendSnapshot
     from hachi.tui.cockpit.data import CockpitData
 
 # Color aliases matching the design
@@ -38,10 +40,7 @@ _BAR_WIDTH = 14
 
 def _bar(value: int, total: int, color: str, width: int = _BAR_WIDTH) -> Text:
     """Return a Rich Text ▓░ bar proportional to value/total."""
-    if total <= 0 or value <= 0:
-        filled = 0
-    else:
-        filled = min(width, round(value / total * width))
+    filled = 0 if total <= 0 or value <= 0 else min(width, round(value / total * width))
     empty = width - filled
     t = Text()
     t.append("▓" * filled, style=color)
@@ -70,8 +69,8 @@ class MeterCard(Static):
     """
 
 
-class ResourcesView(CockpitView):  # type: ignore[misc]
-    """Resource / spend meter grid (2×2 cards).
+class ResourcesView(CockpitView):
+    """Resource / spend meter grid (2 by 2 cards).
 
     Four cards: tokens (session), cost (by model), throughput, footprint.
     Data source: ``CockpitData.spend()``.
@@ -104,7 +103,7 @@ class ResourcesView(CockpitView):  # type: ignore[misc]
     """
 
     def compose(self) -> ComposeResult:
-        """Build the 2×2 card grid."""
+        """Build the 2 by 2 card grid."""
         with Vertical():
             with Horizontal():
                 yield MeterCard("", id="res-tokens")
@@ -146,11 +145,8 @@ class ResourcesView(CockpitView):  # type: ignore[misc]
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _build_tokens(sp: object) -> Text:
+    def _build_tokens(snap: SpendSnapshot) -> Text:
         """Build the tokens card content from a SpendSnapshot."""
-        from hachi.client.models import SpendSnapshot
-
-        snap: SpendSnapshot = sp
         # Sum across turns for session totals
         in_t = sum(t.in_t for t in snap.turns)
         out_t = sum(t.out for t in snap.turns)
@@ -197,11 +193,8 @@ class ResourcesView(CockpitView):  # type: ignore[misc]
         return t
 
     @staticmethod
-    def _build_cost(sp: object) -> Text:
+    def _build_cost(snap: SpendSnapshot) -> Text:
         """Build the cost card content from a SpendSnapshot."""
-        from hachi.client.models import SpendSnapshot
-
-        snap: SpendSnapshot = sp
         total_cost = sum(m.cost for m in snap.models)
 
         t = Text()
