@@ -70,7 +70,7 @@ These have no exceptions.
   Only the CLI entry point loads it, and `HACHI_DISABLE_DOTENV_AUTOLOAD=1` turns that off (BB-2).
 - Never change shared loop state during a turn.
   Per-turn state goes in `TurnContext`, a frozen dataclass.
-- Put background work on the job queue in `src/hachi/jobs/queue.py` instead of starting threads that nobody waits for.
+- Put background work on the job queue in `src/hachi/jobs/queue/` instead of starting threads that nobody waits for.
 
 ## Code
 

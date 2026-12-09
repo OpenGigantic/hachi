@@ -98,14 +98,14 @@ class TestPromotedConstants:
             assert name in imported_names, f"loop.py does not import {name} from hachi.core.events"
 
     def test_queue_imports_job_retry(self) -> None:
-        """queue.py must import JOB_RETRY from hachi.core.events (no raw literal)."""
+        """The job worker must import JOB_RETRY from hachi.core.events (no raw literal)."""
         import ast
         import pathlib
 
-        queue_src = (
-            pathlib.Path(__file__).parent.parent / "src" / "hachi" / "jobs" / "queue.py"
+        worker_src = (
+            pathlib.Path(__file__).parent.parent / "src" / "hachi" / "jobs" / "queue" / "_worker.py"
         ).read_text(encoding="utf-8")
-        tree = ast.parse(queue_src)
+        tree = ast.parse(worker_src)
 
         imported_names: set[str] = set()
         for node in ast.walk(tree):
@@ -113,7 +113,7 @@ class TestPromotedConstants:
                 for alias in node.names:
                     imported_names.add(alias.name)
 
-        assert "JOB_RETRY" in imported_names, "queue.py does not import JOB_RETRY"
+        assert "JOB_RETRY" in imported_names, "_worker.py does not import JOB_RETRY"
 
     def test_no_underscore_literals_in_loop(self) -> None:
         """loop.py must not contain the old underscore event-name literals."""
@@ -127,14 +127,17 @@ class TestPromotedConstants:
             assert bad not in loop_src, f"loop.py still contains raw literal {bad}"
 
     def test_no_underscore_literal_in_queue(self) -> None:
-        """queue.py must not contain the old raw 'job.retry' string literal."""
+        """No module of the job queue may contain the old raw 'job.retry' string literal."""
         import pathlib
 
-        queue_src = (
-            pathlib.Path(__file__).parent.parent / "src" / "hachi" / "jobs" / "queue.py"
-        ).read_text(encoding="utf-8")
-
-        assert '"job.retry"' not in queue_src, "queue.py still contains raw literal 'job.retry'"
+        queue_dir = pathlib.Path(__file__).parent.parent / "src" / "hachi" / "jobs" / "queue"
+        modules = sorted(queue_dir.glob("*.py"))
+        assert modules, f"no modules found in {queue_dir}"
+        for module in modules:
+            source = module.read_text(encoding="utf-8")
+            assert '"job.retry"' not in source, (
+                f"{module.name} still contains raw literal 'job.retry'"
+            )
 
     def test_loop_emits_dotted_budget_exceeded(self) -> None:
         """ExecutionLoop emits 'budget.exceeded' (dotted) when session budget is hit.

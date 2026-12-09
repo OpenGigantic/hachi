@@ -250,7 +250,7 @@ class MeetService(GoogleService):
             def _run_job() -> str:
                 return _poll_for_transcript(space_id=space_id, headers=captured_headers)
 
-            queue = InMemoryJobQueue()  # type: ignore[no-untyped-call]  # its __init__ is unannotated
+            queue = InMemoryJobQueue()
             job = Job(
                 job_id=job_id,
                 name=f"meet_transcript:{space_id}",

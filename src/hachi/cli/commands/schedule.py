@@ -120,7 +120,7 @@ def schedule_pause(
 
     Resume it later with `hachi schedule resume <id>`.
     """
-    ok = _get_scheduler().set_enabled(schedule_id, False)
+    ok = _get_scheduler().set_enabled(schedule_id, enabled=False)
     if as_json:
         print(json.dumps({"paused": ok, "id": schedule_id}))
         return
@@ -137,7 +137,7 @@ def schedule_resume(
     as_json: bool = typer.Option(False, "--json", help="Emit result as JSON."),
 ) -> None:
     """Resume a previously paused schedule."""
-    ok = _get_scheduler().set_enabled(schedule_id, True)
+    ok = _get_scheduler().set_enabled(schedule_id, enabled=True)
     if as_json:
         print(json.dumps({"resumed": ok, "id": schedule_id}))
         return

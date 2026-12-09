@@ -9,7 +9,7 @@
 
 The engine (`core`, `og_engine`, `tools`, `jobs`, `integrations`) is synchronous.
 The execution loop, tool calls, model calls, memory, and the SQLite stores all block.
-Threads handle work that runs alongside a turn, in 39 modules, and the job queue in `src/hachi/jobs/queue.py` runs durable background work.
+Threads handle work that runs alongside a turn, in 39 modules, and the job queue in `src/hachi/jobs/queue/` runs durable background work.
 
 asyncio appears in three modules: the FastAPI app, its trace middleware, and the approval waits in `src/hachi/core/security/_approvals.py`.
 The gateway calls the engine through `anyio.to_thread.run_sync` in 41 places.

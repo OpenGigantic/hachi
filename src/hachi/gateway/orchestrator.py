@@ -779,7 +779,7 @@ class AgentSession:
         """Enable or disable a schedule. Returns True if updated."""
         if self._scheduler is None:
             return False
-        return self._scheduler.set_enabled(schedule_id, enabled)
+        return self._scheduler.set_enabled(schedule_id, enabled=enabled)
 
     def run_schedule_now(self, schedule_id: str) -> bool:
         """Force-trigger a schedule immediately (Work screen "Run now").
@@ -3175,12 +3175,7 @@ def boot_agent(
         _job_worker_for_session,
         session_store=session_store,
         checkpoint_manager=checkpoint_manager,
-        sweep_interval_seconds=_retention_cfg.sweep_interval_seconds,
-        jobs_retention_hours=_retention_cfg.jobs_retention_hours,
-        interaction_log_retention_days=_retention_cfg.interaction_log_retention_days,
-        idempotency_key_retention_hours=_retention_cfg.idempotency_key_retention_hours,
-        daily_spend_retention_days=_retention_cfg.daily_spend_retention_days,
-        checkpoint_retention_days=_retention_cfg.checkpoint_retention_days,
+        retention=_retention_cfg,
     )
     _resident_worker.start()
     session.set_resident_worker(_resident_worker)

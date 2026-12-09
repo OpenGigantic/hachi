@@ -466,11 +466,11 @@ def test_local_timezone_helper_is_not_utc_when_host_is_not_utc(
 
 
 def test_scheduler_local_uses_the_shared_resolver(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``jobs.scheduler._resolve_tz("local")`` uses the same resolver as calendar."""
-    from hachi.jobs import scheduler
+    """``jobs.scheduler._cron._resolve_tz("local")`` uses the same resolver as calendar."""
+    from hachi.jobs.scheduler._cron import _resolve_tz
 
     _stub_host_zone(monkeypatch)
-    assert scheduler._resolve_tz("local") == zoneinfo.ZoneInfo(IST)
+    assert _resolve_tz("local") == zoneinfo.ZoneInfo(IST)
 
 
 def test_create_event_default_path_honours_hachi_timezone_env(

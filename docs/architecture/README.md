@@ -97,7 +97,7 @@ Three-layer split:
 | SessionStore | `state_dir/sessions.db` (SQLite) | Per-session transcript; every turn appended |
 | Long-term memory | `.og` files in `data_dir/memory/`, indexed in `state_dir/memory_index.db` | Long-lived facts: the user's profile, the agent's directives, workspace facts, and past-session episodes ([memory guide](../guides/memory.md)) |
 
-Memory writes go through the jobs queue (`src/hachi/jobs/queue.py`), never inline during the turn.
+Memory writes go through the jobs queue (`src/hachi/jobs/queue/`), never inline during the turn.
 `MemoryGuard` quarantines writes from untrusted content.
 Failed writes surface in the `jobs/failed` read-model (visible in the TUI badge).
 

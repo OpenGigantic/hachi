@@ -1,11 +1,11 @@
 """Tests for `hachi schedule pause` and `hachi schedule resume`.
 
 Covers:
-  1.  pause: known ID → set_enabled(False), prints "Paused"
+  1.  pause: known ID → set_enabled(enabled=False), prints "Paused"
   2.  pause --json: returns {paused: true, id: ...}
   3.  pause not found → exits 1
   4.  pause not found --json → {paused: false} (no exit 1 from JSON path)
-  5.  resume: known ID → set_enabled(True), prints "Resumed"
+  5.  resume: known ID → set_enabled(enabled=True), prints "Resumed"
   6.  resume --json: returns {resumed: true, id: ...}
   7.  resume not found → exits 1
   8.  resume not found --json → {resumed: false}
@@ -36,7 +36,7 @@ class TestSchedulePause:
             result = runner.invoke(app, ["schedule", "pause", "sched-abc"])
         assert result.exit_code == 0
         assert "Paused" in result.output
-        sched.set_enabled.assert_called_once_with("sched-abc", False)
+        sched.set_enabled.assert_called_once_with("sched-abc", enabled=False)
 
     def test_pause_json_output(self) -> None:
         sched = _fake_scheduler(True)
@@ -69,7 +69,7 @@ class TestScheduleResume:
             result = runner.invoke(app, ["schedule", "resume", "sched-abc"])
         assert result.exit_code == 0
         assert "Resumed" in result.output
-        sched.set_enabled.assert_called_once_with("sched-abc", True)
+        sched.set_enabled.assert_called_once_with("sched-abc", enabled=True)
 
     def test_resume_json_output(self) -> None:
         sched = _fake_scheduler(True)

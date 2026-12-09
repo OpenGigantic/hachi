@@ -1,0 +1,407 @@
+"""The scheduler that fires due schedules, and the thread that ticks it."""
+
+from __future__ import annotations
+
+import logging
+import operator
+import threading
+import uuid
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
+
+from hachi.jobs.scheduler._cron import _parse_cron, cron_next
+from hachi.jobs.scheduler._schedule import Schedule, ScheduleKind, _now, _parse_dt
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from hachi.jobs.scheduler._store import ScheduleStore
+
+logger = logging.getLogger(__name__)
+
+# A retried create_schedule (LLM retry, tool-pool re-dispatch, turn resume) with the same
+# logical identity inside this window returns the EXISTING schedule instead of minting a
+# duplicate recurring job, so a retry never repeats the side effect. The window is short:
+# long enough to absorb retry storms, short enough that an intentional re-creation much
+# later is still honored.
+_DEDUP_WINDOW_SECONDS = 60.0
+
+# The fields that make two schedules the same request: they differ if any of these do.
+_identity = operator.attrgetter(
+    "name",
+    "task",
+    "kind",
+    "run_at",
+    "interval_seconds",
+    "cron",
+    "timezone",
+    "deliver_to",
+    "webhook_url",
+    "condition_skill",
+)
+
+
+def _log_missed_runs(schedule: Schedule, now: datetime) -> None:
+    """Log how many interval or cron occurrences a late fire collapses into one."""
+    if not schedule.next_run or schedule.kind not in (ScheduleKind.INTERVAL, ScheduleKind.CRON):
+        return
+    scheduled_at = _parse_dt(schedule.next_run)
+    if schedule.kind == ScheduleKind.INTERVAL and schedule.interval_seconds:
+        elapsed = max(0.0, (now - scheduled_at).total_seconds())
+        missed = int(elapsed // schedule.interval_seconds)
+        if missed > 0:
+            logger.info(
+                "Schedule %s (%s): collapsed %d missed interval occurrence(s) into one "
+                "catch-up run (interval=%ds, overdue by %.1fs).",
+                schedule.schedule_id,
+                schedule.name,
+                missed,
+                schedule.interval_seconds,
+                elapsed,
+            )
+    elif schedule.kind == ScheduleKind.CRON and schedule.cron:
+        # Count missed cron occurrences by walking forward from scheduled_at.
+        missed = 0
+        try:
+            probe = scheduled_at
+            while True:
+                nxt_probe = cron_next(schedule.cron, probe, tz_name=schedule.timezone)
+                if nxt_probe > now:
+                    break
+                missed += 1
+                probe = nxt_probe
+                if missed >= 1440:  # safety: don't iterate forever
+                    break
+        except Exception:  # noqa: BLE001 - the count is only logged; it must not stop the advance
+            logger.debug(
+                "Could not count missed runs of schedule %s", schedule.schedule_id, exc_info=True
+            )
+        if missed > 0:
+            logger.info(
+                "Schedule %s (%s): collapsed %d missed cron occurrence(s) into one "
+                "catch-up run (expr=%r).",
+                schedule.schedule_id,
+                schedule.name,
+                missed,
+                schedule.cron,
+            )
+
+
+class Scheduler:
+    """Manage recurring schedules over an injected clock.
+
+    All time-dependent methods accept an explicit ``now`` (defaulting to the real
+    UTC clock) so behavior is deterministic and unit-testable.
+
+    Missed-run semantics
+    --------------------
+    When :meth:`tick` wakes and a schedule is overdue by N occurrences, **exactly
+    one catch-up run fires** (the ``collapse-to-one`` strategy).  The N-1 skipped
+    occurrences are logged at INFO level.  This is intentional: a burst of catch-up
+    work from a long-sleeping daemon would likely hammer downstream systems and confuse
+    users.  Callers that need different semantics (e.g. replay every missed occurrence)
+    should call :meth:`due` and :meth:`mark_fired` directly.
+
+    Tick serialization guarantee
+    ----------------------------
+    :meth:`tick` processes due schedules **sequentially** (one-at-a-time) inside the
+    caller's thread.  A slow ``fire`` callback delays subsequent schedules within the
+    *same* tick but the ``ScheduleRunner`` loop measures time from tick completion, so
+    the *next* tick is not shortened.  Each schedule's ``next_run`` is advanced via
+    :meth:`mark_fired` before the next schedule is evaluated, preventing double-fire
+    even when two ticks overlap (which cannot happen inside ``ScheduleRunner`` but can
+    occur if callers invoke :meth:`tick` from two threads).
+    """
+
+    def __init__(self, store: ScheduleStore) -> None:
+        self._store = store
+        self._schedules: dict[str, Schedule] = {s.schedule_id: s for s in store.load()}
+
+    # ---- queries ----
+
+    def list_schedules(self) -> list[Schedule]:
+        return list(self._schedules.values())
+
+    def get(self, schedule_id: str) -> Schedule | None:
+        """Return a schedule by exact id, or by unique prefix."""
+        if schedule_id in self._schedules:
+            return self._schedules[schedule_id]
+        matches = [s for sid, s in self._schedules.items() if sid.startswith(schedule_id)]
+        return matches[0] if len(matches) == 1 else None
+
+    def due(self, now: datetime | None = None) -> list[Schedule]:
+        now = now or _now()
+        return [s for s in self._schedules.values() if s.is_due(now)]
+
+    # ---- mutations ----
+
+    def add(  # noqa: PLR0913 - one keyword per schedule field, which callers pass by name
+        self,
+        *,
+        name: str,
+        task: str,
+        kind: ScheduleKind | str,
+        run_at: str | None = None,
+        interval_seconds: int | None = None,
+        cron: str | None = None,
+        timezone: str = "utc",
+        deliver_to: str = "chat",
+        webhook_url: str | None = None,
+        condition_skill: str | None = None,
+        now: datetime | None = None,
+        dedup_window_seconds: float = _DEDUP_WINDOW_SECONDS,
+    ) -> Schedule:
+        now = now or _now()
+        kind = ScheduleKind(kind)
+        self._validate(kind, run_at, interval_seconds, cron)
+        schedule = Schedule(
+            schedule_id=str(uuid.uuid4()),
+            name=name,
+            task=task,
+            kind=kind,
+            run_at=run_at,
+            interval_seconds=interval_seconds,
+            cron=cron,
+            timezone=timezone,
+            deliver_to=deliver_to,
+            webhook_url=webhook_url,
+            condition_skill=condition_skill,
+            created_at=now.isoformat(),
+        )
+        # Idempotency: a retried create with the same logical identity inside
+        # the dedup window returns the existing schedule rather than a duplicate. Scanning
+        # the live store keeps the dedup record and the source of truth in sync (no parallel
+        # bookkeeping that could drift from what is actually scheduled).
+        duplicate = self._find_recent_duplicate(
+            schedule, now=now, window_seconds=dedup_window_seconds
+        )
+        if duplicate is not None:
+            return duplicate
+        nxt = schedule.compute_next(after=now - timedelta(seconds=1))
+        schedule.next_run = nxt.isoformat() if nxt else None
+        self._schedules[schedule.schedule_id] = schedule
+        self._persist()
+        return schedule
+
+    def _find_recent_duplicate(
+        self, candidate: Schedule, *, now: datetime, window_seconds: float
+    ) -> Schedule | None:
+        """Return a schedule with the same identity created in the last window, or None.
+
+        The window is the ``window_seconds`` before ``now``.
+
+        Suppresses duplicate creations from a retried ``create_schedule``. A
+        non-positive window disables dedup. Identity is the full set of user-meaningful
+        fields: two schedules that differ in *any* of them are distinct.
+        """
+        if window_seconds <= 0:
+            return None
+        identity = _identity(candidate)
+        for s in self._schedules.values():
+            if _identity(s) == identity and s.created_at:
+                age = abs((now - _parse_dt(s.created_at)).total_seconds())
+                if age <= window_seconds:
+                    return s
+        return None
+
+    def cancel(self, schedule_id: str) -> bool:
+        if schedule_id in self._schedules:
+            del self._schedules[schedule_id]
+            self._persist()
+            return True
+        return False
+
+    def set_enabled(self, schedule_id: str, *, enabled: bool) -> bool:
+        s = self._schedules.get(schedule_id)
+        if not s:
+            return False
+        s.enabled = enabled
+        self._persist()
+        return True
+
+    def mark_fired(self, schedule: Schedule, now: datetime) -> None:
+        """Record a fire and advance (or retire) the schedule.
+
+        Missed-run logging: if the schedule's ``next_run`` was long in the past,
+        we log how many occurrences were implicitly skipped so operators can see
+        that the scheduler is collapsing missed runs rather than silently losing them.
+        """
+        _log_missed_runs(schedule, now)
+        schedule.last_run = now.isoformat()
+        schedule.run_count += 1
+        if schedule.kind == ScheduleKind.ONCE:
+            schedule.enabled = False
+            schedule.next_run = None
+        else:
+            nxt = schedule.compute_next(after=now)
+            schedule.next_run = nxt.isoformat() if nxt else None
+        self._persist()
+
+    def tick(
+        self,
+        fire: Callable[[Schedule], None],
+        now: datetime | None = None,
+        *,
+        condition_evaluator: Callable[[str], bool] | None = None,
+    ) -> list[Schedule]:
+        """Fire every due schedule via ``fire`` and advance each. Returns those fired.
+
+        Semantics
+        ---------
+        - A ``fire`` callback that raises does **not** advance the schedule (so it
+          stays due and is retried on the next tick); other schedules are unaffected.
+        - Schedules are processed **one at a time** (no concurrent dispatch).  A slow
+          ``fire`` callback will delay others in the same tick but will not suppress
+          them; all due schedules within a single :meth:`tick` call are eventually
+          processed.
+        - If a schedule becomes overdue by multiple occurrences between ticks, only
+          **one** catch-up run fires (see class docstring for rationale).
+
+        Args:
+            fire:                Callback invoked for each due schedule.
+            now:                 Override the current time (for testing).
+            condition_evaluator: Optional callable that takes a skill name and returns
+                                 ``True`` if the condition passes.  If a schedule has
+                                 a ``condition_skill`` and the evaluator returns ``False``,
+                                 the schedule is skipped (not advanced) for this tick.
+
+        Returns:
+            List of schedules that were successfully fired and advanced.
+        """
+        now = now or _now()
+        fired: list[Schedule] = []
+        for schedule in self.due(now):
+            # Evaluate optional condition before firing.
+            if schedule.condition_skill and condition_evaluator is not None:
+                try:
+                    if not condition_evaluator(schedule.condition_skill):
+                        logger.debug(
+                            "Schedule %s condition '%s' not met; skipping",
+                            schedule.schedule_id,
+                            schedule.condition_skill,
+                        )
+                        continue
+                except Exception as cond_err:  # noqa: BLE001 - a failing condition skips this tick
+                    logger.warning(
+                        "Schedule %s condition evaluation failed: %s",
+                        schedule.schedule_id,
+                        cond_err,
+                        exc_info=True,
+                    )
+                    continue
+            try:
+                fire(schedule)
+            except Exception as e:  # a boundary: a failed fire stays due, and the rest still run
+                logger.error(
+                    "Schedule %s (%s) fire failed: %s",
+                    schedule.schedule_id,
+                    schedule.name,
+                    e,
+                    exc_info=True,
+                )
+                continue
+            self.mark_fired(schedule, now)
+            fired.append(schedule)
+        return fired
+
+    def run_now(
+        self,
+        schedule_id: str,
+        fire: Callable[[Schedule], None],
+        now: datetime | None = None,
+    ) -> bool:
+        """Force-fire one schedule immediately, regardless of its ``next_run``.
+
+        Mirrors the per-schedule body of :meth:`tick` (same ``fire`` +
+        :meth:`mark_fired` sequencing) but bypasses the ``due()`` gate and the
+        condition-skill evaluator. This is an explicit user-triggered run, not
+        an automatic tick, so it always executes.
+
+        A ``fire`` callback that raises does **not** advance the schedule (same
+        semantics as :meth:`tick`) and the exception propagates to the caller so
+        a manual "run now" surfaces failures instead of silently swallowing them.
+
+        Args:
+            schedule_id: Exact id or unique prefix (see :meth:`get`).
+            fire:        Callback invoked with the resolved :class:`Schedule`.
+            now:         Override the current time (for testing).
+
+        Returns:
+            ``True`` if the schedule was found and fired; ``False`` if no
+            schedule matches ``schedule_id``.
+        """
+        schedule = self.get(schedule_id)
+        if schedule is None:
+            return False
+        now = now or _now()
+        fire(schedule)
+        self.mark_fired(schedule, now)
+        return True
+
+    # ---- internals ----
+
+    @staticmethod
+    def _validate(
+        kind: ScheduleKind,
+        run_at: str | None,
+        interval_seconds: int | None,
+        cron: str | None,
+    ) -> None:
+        if kind == ScheduleKind.ONCE:
+            if not run_at:
+                raise ValueError("kind 'once' requires run_at (ISO datetime)")
+            _parse_dt(run_at)
+        elif kind == ScheduleKind.INTERVAL:
+            if not interval_seconds or interval_seconds <= 0:
+                raise ValueError("kind 'interval' requires a positive interval_seconds")
+        elif kind == ScheduleKind.CRON:
+            if not cron:
+                raise ValueError("kind 'cron' requires a cron expression")
+            _parse_cron(cron)  # raises on malformed expressions
+
+    def _persist(self) -> None:
+        self._store.save(list(self._schedules.values()))
+
+
+class ScheduleRunner:
+    """Background thread that calls ``scheduler.tick()`` on a fixed interval.
+
+    Start it once at session boot; stop it on shutdown. The tick interval
+    defaults to 30 s so sub-minute interval schedules fire on time without
+    hammering the agent.
+
+    The runner measures wall-clock time from the **end** of each tick so a slow
+    ``fire`` callback never causes the *next* tick to run immediately after the
+    previous one finishes. The full ``tick_interval_seconds`` gap is always
+    honored between tick completions.
+    """
+
+    def __init__(
+        self,
+        scheduler: Scheduler,
+        fire: Callable[[Schedule], None],
+        tick_interval_seconds: int = 30,
+    ) -> None:
+        self._scheduler = scheduler
+        self._fire = fire
+        self._interval = tick_interval_seconds
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="schedule-runner")
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        """Signal the runner to exit and join its thread."""
+        self._stop.set()
+        # BB-119: only the first session's runner is ever started; joining an
+        # unstarted thread raises RuntimeError and aborts AgentSession.shutdown.
+        if self._thread.ident is not None:
+            self._thread.join(timeout=timeout)
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self._interval):
+            try:
+                self._scheduler.tick(self._fire)
+            except Exception:
+                logger.exception("ScheduleRunner tick error")
