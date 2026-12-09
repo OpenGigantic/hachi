@@ -335,10 +335,6 @@
   background: var(--hachi-brand-hover);
 }
 
-.hachi-go-settings-link:hover {
-  opacity: 0.8;
-}
-
 /* Conversation screen */
 .hachi-session-delete-btn:hover {
   background: var(--hachi-danger-tint);

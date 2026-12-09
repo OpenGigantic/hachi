@@ -169,7 +169,7 @@ registerLoader('memory', loadMemory);
 // ============================================================
 // Mutation wrappers: POST /memory/facts and DELETE /memory/facts/{id}
 //
-// Pattern (mirrors approvals.ts):
+// Pattern (mirrors features/approvals/data.ts):
 //   1. Optimistic store update (always, instant)
 //   2. Network call (skipped when USE_MOCKS)
 //   3. On success → refetch via loadMemory() to stay authoritative

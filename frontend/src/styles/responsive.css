@@ -124,21 +124,6 @@
     grid-template-columns: 1fr !important;
   }
 
-  /* Approvals header */
-  .hachi-approvals-header {
-    padding: 0 16px !important;
-    flex-wrap: wrap;
-    height: auto !important;
-    min-height: 56px;
-    padding-top: 10px !important;
-    padding-bottom: 10px !important;
-    gap: 8px !important;
-  }
-
-  .hachi-approvals-body {
-    padding: 16px 16px 64px !important;
-  }
-
   /* Approval card action buttons: stack on very narrow */
   .hachi-approval-actions {
     flex-wrap: wrap;

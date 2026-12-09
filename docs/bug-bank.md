@@ -1209,7 +1209,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Symptom 1: the operator audit log showed a fabricated timestamp (`new Date().toLocaleTimeString()` called at fetch time) for every historical gateway-sourced audit entry.
   Every page reload re-dated the entire table to the current time.
 - Symptom 2: past-decisions history rows always showed "just now" regardless of how long ago the decision was made.
-- Root cause 1: `frontend/src/lib/data/domains/approvals.ts` adapter called `new Date().toLocaleTimeString()` when adapting `PermissionAuditSnapshot` entries, which carry no timestamp field.
+- Root cause 1: `frontend/src/features/approvals/data.ts` adapter called `new Date().toLocaleTimeString()` when adapting `PermissionAuditSnapshot` entries, which carry no timestamp field.
 - Root cause 2: `resolveApproval` and `tickApprovals` in `store.ts` wrote the literal string `"just now"` into `HistoryItem.when` with no real timestamp alongside.
 - Fix:
   - `approvals.ts`: gateway audit entries now get a dash placeholder string as `ts` (no timestamp from server → render nothing).

@@ -89,7 +89,7 @@ Both are fine, because loaders are idempotent.
 All paths below are passed to `apiGet`/`apiSend` verbatim (they resolve under `/api`).
 Shapes are derived from `src/hachi/`; verify against the source if unsure.
 
-### Approvals (`routes/approvals.tsx`)
+### Approvals (`features/approvals/`)
 
 - `GET /approvals` → `{ pending: PendingApproval[] }`
   - `PendingApproval = { request_id: string; operation: string; tool: string; target: string; reason: string; policy_summary: string }`
