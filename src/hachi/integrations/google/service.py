@@ -10,9 +10,10 @@ from abc import ABC, abstractmethod
 
 from hachi.core.agent import ToolRegistry
 from hachi.integrations.google.client import GoogleHTTPClient
+from hachi.integrations.protocol import IntegrationService
 
 
-class GoogleService(ABC):
+class GoogleService(IntegrationService, ABC):
     """
     Abstract base class for a Google Workspace integration module.
     """

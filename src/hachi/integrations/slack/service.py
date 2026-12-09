@@ -13,9 +13,10 @@ TUI boot; each call site calls the appropriate ``_ensure_*`` helper before makin
 import httpx
 
 from hachi.core.agent import ToolRegistry
+from hachi.integrations.protocol import IntegrationService
 
 
-class SlackService:
+class SlackService(IntegrationService):
     """
     Base service for Slack API integrations.
     Handles authentication and provides a pre-configured HTTP client.

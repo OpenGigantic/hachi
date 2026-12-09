@@ -25,7 +25,7 @@ from fastapi.testclient import TestClient
 
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.fastapi_app import create_gateway_app
-from hachi.integrations.connector_registry import get_connector, list_connectors
+from hachi.integrations.connector_registry import CONNECTORS, get_connector, list_connectors
 from hachi.integrations.oauth_flow import (
     OAuthStateStore,
     OAuthTokenStore,
@@ -66,6 +66,9 @@ def _fake_token_response() -> dict[str, Any]:
 
 
 class TestConnectorRegistry:
+    def test_connectors_are_stored_in_a_tuple(self) -> None:
+        assert isinstance(CONNECTORS, tuple)
+
     def test_all_connectors_have_ids(self) -> None:
         connectors = list_connectors()
         assert len(connectors) >= 4  # google, slack, discord, notion (no github: it has no backend)
@@ -287,7 +290,7 @@ class TestOAuthCallback:
         fake_resp.json.return_value = _fake_token_response()
 
         with (
-            patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp),
+            patch("hachi.integrations.oauth_transactions.httpx.post", return_value=fake_resp),
             patch.object(OAuthTokenStore, "save"),
         ):
             connector_id, ok, msg = oauth_callback("authcode123", state)
@@ -312,7 +315,7 @@ class TestOAuthCallback:
         }
         fake_resp.text = "invalid_grant"
 
-        with patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp):
+        with patch("hachi.integrations.oauth_transactions.httpx.post", return_value=fake_resp):
             connector_id, ok, msg = oauth_callback("badcode", state)
 
         assert not ok
@@ -328,7 +331,7 @@ class TestOAuthCallback:
         fake_resp.json.return_value = _fake_token_response()
 
         with (
-            patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp),
+            patch("hachi.integrations.oauth_transactions.httpx.post", return_value=fake_resp),
             patch.object(OAuthTokenStore, "save"),
         ):
             _, ok1, _ = oauth_callback("code1", state)
@@ -372,7 +375,7 @@ class TestOAuthDisconnect:
         with (
             patch.object(OAuthTokenStore, "load", return_value=token_data),
             patch.object(OAuthTokenStore, "delete"),
-            patch("hachi.integrations.oauth_flow.httpx.post", side_effect=fake_revoke),
+            patch("hachi.integrations.oauth_transactions.httpx.post", side_effect=fake_revoke),
         ):
             oauth_disconnect("google")
 
@@ -509,7 +512,7 @@ class TestIntegrationsRoutes:
         fake_resp.json.return_value = _fake_token_response()
 
         with (
-            patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp),
+            patch("hachi.integrations.oauth_transactions.httpx.post", return_value=fake_resp),
             patch.object(OAuthTokenStore, "save"),
         ):
             cb_resp = self._client().get(
@@ -609,7 +612,7 @@ class TestOAuthAutoEnablesCapability:
             fake_resp.json.return_value = _fake_token_response()
 
             with (
-                patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp),
+                patch("hachi.integrations.oauth_transactions.httpx.post", return_value=fake_resp),
                 patch.object(OAuthTokenStore, "save"),
             ):
                 cb_resp = client.get(f"/integrations/oauth/callback?code=authcode&state={state}")
@@ -637,7 +640,7 @@ class TestOAuthAutoEnablesCapability:
             fake_resp.json.return_value = {"error": "access_denied"}
             fake_resp.text = "access_denied"
 
-            with patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp):
+            with patch("hachi.integrations.oauth_transactions.httpx.post", return_value=fake_resp):
                 cb_resp = client.get(f"/integrations/oauth/callback?code=badcode&state={state}")
 
         assert cb_resp.status_code == 400

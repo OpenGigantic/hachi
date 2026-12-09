@@ -6,9 +6,10 @@ Provides the core HTTP client wrapper and authentication headers for the Notion 
 import httpx
 
 from hachi.core.agent import ToolRegistry
+from hachi.integrations.protocol import IntegrationService
 
 
-class NotionService:
+class NotionService(IntegrationService):
     """
     Base service for Notion API integrations.
     Handles authentication and provides a pre-configured HTTP client.

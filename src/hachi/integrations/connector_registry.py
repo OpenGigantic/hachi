@@ -256,7 +256,7 @@ class ConnectorDef:
 # Connector definitions
 # ---------------------------------------------------------------------------
 
-CONNECTORS: list[ConnectorDef] = [
+CONNECTORS: tuple[ConnectorDef, ...] = (
     # --- Google (Gmail / Calendar / Drive unified client) ---
     ConnectorDef(
         id="google",
@@ -426,7 +426,7 @@ CONNECTORS: list[ConnectorDef] = [
             ),
         ],
     ),
-]
+)
 
 # ---------------------------------------------------------------------------
 # Registry helpers
