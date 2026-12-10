@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -148,3 +151,123 @@ def test_search_and_recent_reads_survive_parallel_writes_and_session_end(tmp_pat
         assert {row["id"] for row in recent}.issubset(set(session_ids))
     finally:
         store.shutdown()
+
+
+def test_independent_store_connections_preserve_sqlite_integrity(tmp_path: Path) -> None:
+    db_path = tmp_path / "sessions.db"
+    store_count = 8
+    messages_per_store = 40
+    stores = [SessionStore(db_path=str(db_path)) for _ in range(store_count)]
+
+    try:
+        session_ids = [store.start_session(model="concurrent-test") for store in stores]
+        start_together = threading.Barrier(store_count, timeout=10)
+
+        def _write_messages(store_index: int) -> None:
+            start_together.wait()
+            for sequence in range(messages_per_store):
+                stores[store_index].log_message(
+                    session_ids[store_index],
+                    "user",
+                    f"store={store_index};message={sequence}",
+                )
+            stores[store_index].flush_sync()
+
+        with ThreadPoolExecutor(max_workers=store_count) as executor:
+            list(executor.map(_write_messages, range(store_count)))
+    finally:
+        for store in stores:
+            store.shutdown()
+
+    connection = sqlite3.connect(db_path)
+    try:
+        integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+        foreign_key_violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        message_counts = [
+            connection.execute(
+                "SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)
+            ).fetchone()[0]
+            for session_id in session_ids
+        ]
+    finally:
+        connection.close()
+
+    assert integrity == "ok"
+    assert foreign_key_violations == []
+    assert message_counts == [messages_per_store] * store_count
+
+
+def test_sqlite_recovers_after_writer_process_is_killed_mid_transaction(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "sessions.db"
+    store = SessionStore(db_path=str(db_path))
+    session_id = store.start_session(model="recovery-test")
+    store.log_message(session_id, "user", "committed-before-crash")
+    store.flush_sync()
+    store.shutdown()
+
+    child_script = """
+import sqlite3
+import sys
+import threading
+
+connection = sqlite3.connect(sys.argv[1])
+connection.execute("PRAGMA journal_mode=WAL")
+connection.execute("BEGIN IMMEDIATE")
+connection.execute(
+    "INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, ?, ?, ?)",
+    (sys.argv[2], "user", "uncommitted-before-crash", "crash-test"),
+)
+print("READY", flush=True)
+threading.Event().wait()
+"""
+    process = subprocess.Popen(
+        [sys.executable, "-c", child_script, str(db_path), session_id],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    stdout = process.stdout
+    assert stdout is not None
+    ready_line: list[str] = []
+    ready = threading.Event()
+
+    def _read_ready_signal() -> None:
+        ready_line.append(stdout.readline())
+        ready.set()
+
+    reader = threading.Thread(target=_read_ready_signal, daemon=True)
+    reader.start()
+    try:
+        assert ready.wait(timeout=10), "writer process did not reach its open transaction"
+        assert ready_line == ["READY\n"]
+        process.kill()
+        process.wait(timeout=10)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=10)
+        reader.join(timeout=10)
+        assert not reader.is_alive(), "writer output reader did not stop"
+        stdout.close()
+        if process.stderr is not None:
+            process.stderr.close()
+
+    connection = sqlite3.connect(db_path)
+    try:
+        integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+        foreign_key_violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        contents = [
+            row[0]
+            for row in connection.execute(
+                "SELECT content FROM messages WHERE session_id = ? ORDER BY id",
+                (session_id,),
+            )
+        ]
+    finally:
+        connection.close()
+
+    assert integrity == "ok"
+    assert foreign_key_violations == []
+    assert contents == ["committed-before-crash"]
