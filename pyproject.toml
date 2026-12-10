@@ -272,7 +272,7 @@ ignore_imports = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "the engine must not import the UI/entry edges (cli, tui)"
+name = "the engine must not import the edges (cli, tui, channels)"
 type = "forbidden"
 source_modules = [
     "hachi.core",
@@ -281,7 +281,7 @@ source_modules = [
     "hachi.jobs",
     "hachi.integrations",
 ]
-forbidden_modules = ["hachi.cli", "hachi.tui"]
+forbidden_modules = ["hachi.cli", "hachi.tui", "hachi.channels"]
 ignore_imports = [
     # SEAM: cold-start resume reads the runtime the running gateway serves, which
     # the CLI's gateway runtime owns. Lazy import inside resume(); should move behind
@@ -290,7 +290,7 @@ ignore_imports = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "the engine must not import the gateway service (freeze known seams)"
+name = "the engine must not import the service layer (gateway, client, sdk; freeze known seams)"
 type = "forbidden"
 source_modules = [
     "hachi.core",
@@ -299,7 +299,7 @@ source_modules = [
     "hachi.jobs",
     "hachi.integrations",
 ]
-forbidden_modules = ["hachi.gateway"]
+forbidden_modules = ["hachi.gateway", "hachi.client", "hachi.sdk"]
 # Check DIRECT engine->gateway edges only. The one indirect path (core -> cli.main ->
 # gateway.workspace) is the cli seam already frozen by the contract above; cli importing
 # the gateway is correct edge->service layering, not a new domain coupling.
@@ -312,6 +312,17 @@ ignore_imports = [
     "hachi.core.llm._cost -> hachi.gateway.shared_services",
     "hachi.core.runtime.resume -> hachi.gateway.shared_services",
     "hachi.tools.config_tools -> hachi.gateway.workspace",
+]
+
+[[tool.importlinter.contracts]]
+name = "the service layer must not import the edges (cli, tui, channels)"
+type = "forbidden"
+source_modules = ["hachi.gateway", "hachi.client", "hachi.sdk"]
+forbidden_modules = ["hachi.cli", "hachi.tui", "hachi.channels"]
+ignore_imports = [
+    # The engine's cold-start resume seam, listed in the edges contract above: the
+    # gateway reaches it through hachi.core.runtime.resume, not by importing the CLI.
+    "hachi.core.runtime.resume -> hachi.cli.gateway_runtime",
 ]
 
 [[tool.importlinter.contracts]]
@@ -427,6 +438,24 @@ name = "code outside hachi.og_engine.parser imports only its public names"
 type = "protected"
 protected_modules = ["hachi.og_engine.parser.*"]
 allowed_importers = ["hachi.og_engine.parser"]
+
+[[tool.importlinter.contracts]]
+name = "code outside hachi.integrations.google.gmail imports only its public names"
+type = "protected"
+protected_modules = ["hachi.integrations.google.gmail.*"]
+allowed_importers = ["hachi.integrations.google.gmail"]
+
+[[tool.importlinter.contracts]]
+name = "code outside hachi.integrations.google.calendar imports only its public names"
+type = "protected"
+protected_modules = ["hachi.integrations.google.calendar.*"]
+allowed_importers = ["hachi.integrations.google.calendar"]
+
+[[tool.importlinter.contracts]]
+name = "code outside hachi.integrations.oauth_flow imports only its public names"
+type = "protected"
+protected_modules = ["hachi.integrations.oauth_flow.*"]
+allowed_importers = ["hachi.integrations.oauth_flow"]
 
 # ---------------------------------------------------------------------------
 # deptry: the dependency check. Catches a dependency that is

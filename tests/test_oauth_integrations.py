@@ -153,7 +153,7 @@ class TestOAuthStateStore:
 
         store = OAuthStateStore()
         # Create with 0 TTL → already expired.
-        from hachi.integrations.oauth_flow import _StateEntry
+        from hachi.integrations.oauth_flow._stores import _StateEntry
 
         with store._lock:
             store._states["expiredstate"] = _StateEntry("google", ttl=0)
@@ -250,7 +250,7 @@ class TestOAuthStart:
         params = parse_qs(urlparse(url).query)
         state_val = params["state"][0]
         # Confirm the state was actually stored and maps back to slack.
-        from hachi.integrations.oauth_flow import _state_store
+        from hachi.integrations.oauth_flow._stores import _state_store
 
         entry = _state_store._states.get(state_val)
         assert entry is not None
@@ -264,7 +264,7 @@ class TestOAuthStart:
 
 class TestOAuthCallback:
     def _setup_state(self, connector_id: str = "google") -> str:
-        from hachi.integrations.oauth_flow import _state_store
+        from hachi.integrations.oauth_flow._stores import _state_store
 
         return _state_store.create(connector_id)
 
@@ -287,7 +287,7 @@ class TestOAuthCallback:
         fake_resp.json.return_value = _fake_token_response()
 
         with (
-            patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp),
+            patch("hachi.integrations.oauth_flow._provider.httpx.post", return_value=fake_resp),
             patch.object(OAuthTokenStore, "save"),
         ):
             connector_id, ok, msg = oauth_callback("authcode123", state)
@@ -312,7 +312,7 @@ class TestOAuthCallback:
         }
         fake_resp.text = "invalid_grant"
 
-        with patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp):
+        with patch("hachi.integrations.oauth_flow._provider.httpx.post", return_value=fake_resp):
             connector_id, ok, msg = oauth_callback("badcode", state)
 
         assert not ok
@@ -328,7 +328,7 @@ class TestOAuthCallback:
         fake_resp.json.return_value = _fake_token_response()
 
         with (
-            patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp),
+            patch("hachi.integrations.oauth_flow._provider.httpx.post", return_value=fake_resp),
             patch.object(OAuthTokenStore, "save"),
         ):
             _, ok1, _ = oauth_callback("code1", state)
@@ -372,7 +372,7 @@ class TestOAuthDisconnect:
         with (
             patch.object(OAuthTokenStore, "load", return_value=token_data),
             patch.object(OAuthTokenStore, "delete"),
-            patch("hachi.integrations.oauth_flow.httpx.post", side_effect=fake_revoke),
+            patch("hachi.integrations.oauth_flow._provider.httpx.post", side_effect=fake_revoke),
         ):
             oauth_disconnect("google")
 
@@ -509,7 +509,7 @@ class TestIntegrationsRoutes:
         fake_resp.json.return_value = _fake_token_response()
 
         with (
-            patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp),
+            patch("hachi.integrations.oauth_flow._provider.httpx.post", return_value=fake_resp),
             patch.object(OAuthTokenStore, "save"),
         ):
             cb_resp = self._client().get(
@@ -609,7 +609,7 @@ class TestOAuthAutoEnablesCapability:
             fake_resp.json.return_value = _fake_token_response()
 
             with (
-                patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp),
+                patch("hachi.integrations.oauth_flow._provider.httpx.post", return_value=fake_resp),
                 patch.object(OAuthTokenStore, "save"),
             ):
                 cb_resp = client.get(f"/integrations/oauth/callback?code=authcode&state={state}")
@@ -637,7 +637,9 @@ class TestOAuthAutoEnablesCapability:
             fake_resp.json.return_value = {"error": "access_denied"}
             fake_resp.text = "access_denied"
 
-            with patch("hachi.integrations.oauth_flow.httpx.post", return_value=fake_resp):
+            with patch(
+                "hachi.integrations.oauth_flow._provider.httpx.post", return_value=fake_resp
+            ):
                 cb_resp = client.get(f"/integrations/oauth/callback?code=badcode&state={state}")
 
         assert cb_resp.status_code == 400

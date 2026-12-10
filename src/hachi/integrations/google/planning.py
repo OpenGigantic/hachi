@@ -9,9 +9,12 @@ block ready to read or speak aloud.
 from __future__ import annotations
 
 import datetime
+from typing import TYPE_CHECKING
 
-from hachi.core.agent import ToolRegistry
 from hachi.integrations.google.service import GoogleService
+
+if TYPE_CHECKING:
+    from hachi.core.agent import ToolRegistry
 
 
 def _classify_google_error(exc: BaseException) -> str:
@@ -77,7 +80,7 @@ class PlanningService(GoogleService):
                 },
             )
             events = response.get("items", [])
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - the plan shows the failure as a line
             reason = _classify_google_error(exc)
             return [f"(calendar unavailable: {reason})"]
 
@@ -90,7 +93,9 @@ class PlanningService(GoogleService):
             attendees = e.get("attendees", [])
             attn = f" · {len(attendees)} attendees" if attendees else ""
             meet = " 📹" if e.get("hangoutLink") else ""
-            lines.append(f"  {start_t}–{end_t}  **{e.get('summary', 'Busy')}**{attn}{meet}")
+            lines.append(
+                f"  {start_t}–{end_t}  **{e.get('summary', 'Busy')}**{attn}{meet}"  # noqa: RUF001 - a time range
+            )
         return lines or ["  (no calendar events)"]
 
     def _fetch_unread_count_and_snippets(self, max_snippets: int = 5) -> list[str]:
@@ -101,7 +106,7 @@ class PlanningService(GoogleService):
                 params={"q": "is:unread in:inbox", "maxResults": max_snippets},
             )
             messages = response.get("messages", [])
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - the plan shows the failure as a line
             reason = _classify_google_error(exc)
             return [f"(gmail unavailable: {reason})"]
 
@@ -124,7 +129,7 @@ class PlanningService(GoogleService):
                 # Extract just the display name or email.
                 sender = sender.split("<")[0].strip().strip('"') or sender
                 lines.append(f"  · **{subject}** — from {sender}")  # prose: ignore
-            except Exception:
+            except Exception:  # noqa: BLE001 - a message that fails to load shows by id
                 lines.append(f"  · (message {msg_id})")
         total = response.get("resultSizeEstimate", len(messages))
         if total > max_snippets:
@@ -139,7 +144,7 @@ class PlanningService(GoogleService):
                 params={"showCompleted": "false", "maxResults": max_tasks},
             )
             items = response.get("items", [])
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - the plan shows the failure as a line
             reason = _classify_google_error(exc)
             return [f"(tasks unavailable: {reason})"]
 
@@ -159,6 +164,7 @@ class PlanningService(GoogleService):
     def plan_my_day(
         self,
         date_iso: str = "",
+        *,
         include_email: bool = True,
         include_tasks: bool = True,
         email_snippets: int = 5,
@@ -176,7 +182,7 @@ class PlanningService(GoogleService):
             email_snippets: Max number of unread email subjects to show.
         """
         if not date_iso:
-            date_iso = datetime.date.today().isoformat()
+            date_iso = datetime.datetime.now(datetime.UTC).astimezone().date().isoformat()
 
         try:
             _d = datetime.date.fromisoformat(date_iso)

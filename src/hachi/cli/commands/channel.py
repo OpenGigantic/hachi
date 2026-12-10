@@ -24,18 +24,15 @@ def channel_telegram(
         "--setup",
         help="Guided one-time setup: paste your bot token + allowlist, stored securely.",
     ),
-):
+) -> None:
     """Run a Telegram bot that relays messages to Hachi (one session per chat).
 
     The bot runs on your machine and uses Telegram long-polling, so it needs no
     deployment and no public URL. Run ``--setup`` once to store your bot token
     in the OS credential vault and pick who's allowed to talk to it.
     """
-    import time
-
-    from hachi.channels import ChannelRouter
+    from hachi.channels import CHANNELS, ChannelRouter, InboundMessage, run_polling
     from hachi.channels.runner import GatewaySessionRunner
-    from hachi.channels.telegram import TelegramAdapter
     from hachi.channels.telegram_setup import (
         load_allowlist,
         looks_like_token,
@@ -108,27 +105,25 @@ def channel_telegram(
     except Exception:
         pass
 
-    adapter = TelegramAdapter(token)
+    adapter = CHANNELS["telegram"].adapter(token)
     runner = GatewaySessionRunner()
     router = ChannelRouter(runner, allowlist=allowlist or None)
     console.print("[green]Telegram bot running.[/green] Press Ctrl+C to stop.")
+
+    def show(inbound: InboundMessage) -> None:
+        console.print(
+            f"[cyan]{inbound.sender_name or inbound.sender_id}[/cyan] "
+            f"[dim](id {inbound.sender_id})[/dim]: {inbound.text}"
+        )
+
+    def report(stage: str, error: Exception) -> None:
+        if stage == "dispatch":
+            console.print(f"[yellow]dispatch error:[/yellow] {error}")
+        else:
+            console.print(f"[yellow]poll error (retrying):[/yellow] {error}")
+
     try:
-        while True:
-            try:
-                for inbound in adapter.poll_once():
-                    console.print(
-                        f"[cyan]{inbound.sender_name or inbound.sender_id}[/cyan] "
-                        f"[dim](id {inbound.sender_id})[/dim]: {inbound.text}"
-                    )
-                    try:
-                        adapter.send(router.dispatch(inbound))
-                    except Exception as _dispatch_err:
-                        console.print(f"[yellow]dispatch error:[/yellow] {_dispatch_err}")
-            except KeyboardInterrupt:
-                raise
-            except Exception as _poll_err:
-                console.print(f"[yellow]poll error (retrying):[/yellow] {_poll_err}")
-            time.sleep(poll_interval)
+        run_polling(adapter, router, interval=poll_interval, on_message=show, on_error=report)
     except KeyboardInterrupt:
         console.print("\n[dim]Stopping Telegram bot...[/dim]")
     finally:
@@ -152,22 +147,22 @@ def channel_whatsapp(
     ),
 ) -> None:
     """Run a WhatsApp webhook receiver that relays inbound messages to Hachi."""
-    from hachi.channels import ChannelRouter
+    from hachi.channels import CHANNELS, ChannelRouter, InboundMessage
     from hachi.channels.runner import GatewaySessionRunner
-    from hachi.channels.whatsapp import WhatsAppAdapter, WhatsAppWebhookServer
+    from hachi.channels.whatsapp import WhatsAppWebhookServer
 
     allowlist = {a.strip() for a in allow.split(",") if a.strip()} if allow else set()
     runner = GatewaySessionRunner()
     router = ChannelRouter(runner, allowlist=list(allowlist) if allowlist else None)
-    adapter = WhatsAppAdapter()
+    adapter = CHANNELS["whatsapp"].adapter()
 
-    def dispatch(msg: object) -> None:
+    def dispatch(msg: InboundMessage) -> None:
         console.print(
             f"[cyan]{getattr(msg, 'sender_name', None) or getattr(msg, 'sender_id', '?')}[/cyan]:"
             f" {getattr(msg, 'text', '')}"
         )
         try:
-            adapter.send(router.dispatch(msg))  # type: ignore[arg-type]
+            adapter.send(router.dispatch(msg))
         except Exception as exc:
             console.print(f"[red]WhatsApp reply failed:[/red] {exc}")
 

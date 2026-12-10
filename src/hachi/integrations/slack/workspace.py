@@ -1,18 +1,24 @@
-"""
-Slack Workspace Service
+"""Slack workspace service.
+
 Handles searching, listing channels, and other workspace-level operations.
 """
 
-import time
+from __future__ import annotations
 
-from hachi.core.agent import ToolRegistry
+import time
+from typing import TYPE_CHECKING
+
 from hachi.integrations.slack.service import SlackService
+
+if TYPE_CHECKING:
+    from hachi.core.agent import ToolRegistry
 
 
 class SlackWorkspace(SlackService):
+    """Search messages and list channels across a Slack workspace."""
+
     def search_messages(self, query: str, limit: int = 10) -> str:
-        """
-        Searches for messages across the entire Slack workspace.
+        """Searches for messages across the entire Slack workspace.
 
         Requires a user OAuth token (``xoxp-``) with the ``search:read`` scope. Bot tokens
         (``xoxb-``) cannot call ``search.messages``.  Configure the user token via:
@@ -42,13 +48,11 @@ class SlackWorkspace(SlackService):
                 formatted.append(f"[{readable_time}] [#{channel}] {user}: {text}")
 
             return "\n\n".join(formatted)
-        except Exception as e:
-            return f"Failed to search Slack workspace: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to search Slack workspace: {e!s}"
 
     def list_channels(self, limit: int = 50) -> str:
-        """
-        Lists available public and private channels the bot has access to.
-        """
+        """Lists available public and private channels the bot has access to."""
         params = {
             "types": "public_channel,private_channel",
             "exclude_archived": "true",
@@ -72,8 +76,8 @@ class SlackWorkspace(SlackService):
                 formatted.append(f"[{type_str}] #{name} (ID: {c_id})")
 
             return "\n".join(formatted)
-        except Exception as e:
-            return f"Failed to list Slack channels: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to list Slack channels: {e!s}"
 
     def register_tools(self, registry: ToolRegistry) -> None:
         registry.register(

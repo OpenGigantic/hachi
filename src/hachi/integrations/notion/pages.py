@@ -1,18 +1,123 @@
-"""
-Notion Pages Service
+"""Notion pages service.
+
 Handles creating, reading, and updating pages in the Notion workspace.
 """
 
-from typing import Any
+from __future__ import annotations
 
-from hachi.core.agent import ToolRegistry
+import re
+from typing import TYPE_CHECKING, Any
+
 from hachi.integrations.notion.service import NotionService
+
+if TYPE_CHECKING:
+    from hachi.core.agent import ToolRegistry
+
+# Notion caps one rich-text item at 2,000 characters.
+_TEXT_LIMIT = 2000
+_HEADINGS = (("# ", "heading_1"), ("## ", "heading_2"), ("### ", "heading_3"))
+_NUMBERED_RE = re.compile(r"^\d+\.\s")
+
+
+def _text_block(kind: str, text: str) -> dict[str, Any]:
+    """Return a Notion block of ``kind`` holding ``text``."""
+    return {
+        "object": "block",
+        "type": kind,
+        kind: {"rich_text": [{"type": "text", "text": {"content": text}}]},
+    }
+
+
+def _code_blocks(text: str, *, at_least_one: bool) -> list[dict[str, Any]]:
+    """Split a code block's text into Notion code blocks of at most 2,000 characters."""
+    end = max(1, len(text)) if at_least_one else len(text)
+    return [
+        {
+            "object": "block",
+            "type": "code",
+            "code": {
+                "language": "plain text",
+                "rich_text": [{"type": "text", "text": {"content": text[i : i + _TEXT_LIMIT]}}],
+            },
+        }
+        for i in range(0, end, _TEXT_LIMIT)
+    ]
+
+
+def _flush_paragraph(paragraph: list[str], blocks: list[dict[str, Any]]) -> None:
+    """Move the buffered paragraph lines into ``blocks`` as paragraph blocks."""
+    text = "\n".join(paragraph).strip()
+    blocks.extend(
+        _text_block("paragraph", text[i : i + _TEXT_LIMIT])
+        for i in range(0, len(text), _TEXT_LIMIT)
+    )
+    paragraph.clear()
+
+
+def _line_block(stripped: str) -> dict[str, Any] | None:
+    """Return the block a single Markdown line becomes, or None for paragraph text."""
+    if stripped in ("---", "***"):
+        return {"object": "block", "type": "divider", "divider": {}}
+    for prefix, kind in _HEADINGS:
+        if stripped.startswith(prefix) and len(stripped) > len(prefix):
+            return _text_block(kind, stripped[len(prefix) : _TEXT_LIMIT])
+    if stripped.startswith(("- ", "* ")):
+        return _text_block("bulleted_list_item", stripped[2:_TEXT_LIMIT])
+    if _NUMBERED_RE.match(stripped):
+        return _text_block("numbered_list_item", _NUMBERED_RE.sub("", stripped)[:_TEXT_LIMIT])
+    if stripped.startswith("> "):
+        return _text_block("quote", stripped[2:_TEXT_LIMIT])
+    return None
+
+
+def _markdown_to_blocks(content: str) -> list[dict[str, Any]]:
+    """Convert simple Markdown to at most 100 Notion blocks."""
+    blocks: list[dict[str, Any]] = []
+    paragraph: list[str] = []
+    # The lines of the open code fence, or None outside one.
+    code: list[str] | None = None
+
+    for line in content.split("\n"):
+        stripped = line.strip()
+
+        if code is not None:
+            if stripped.startswith("```"):
+                blocks.extend(_code_blocks("\n".join(code), at_least_one=True))
+                code = None
+            else:
+                code.append(line)
+            continue
+
+        if stripped.startswith("```"):
+            _flush_paragraph(paragraph, blocks)
+            code = []
+            continue
+
+        if not stripped:
+            _flush_paragraph(paragraph, blocks)
+            continue
+
+        block = _line_block(stripped)
+        if block is None:
+            paragraph.append(stripped)
+            continue
+        _flush_paragraph(paragraph, blocks)
+        blocks.append(block)
+
+    _flush_paragraph(paragraph, blocks)
+
+    if code:
+        blocks.extend(_code_blocks("\n".join(code), at_least_one=False))
+
+    return blocks[:100]
 
 
 class NotionPages(NotionService):
+    """Create, read, append to, and archive Notion pages."""
+
     def create_page(self, parent_id: str, parent_type: str, title: str, content: str) -> str:
-        """
-        Creates a new Notion page within a specific database or page.
+        """Creates a new Notion page within a specific database or page.
+
         Automatically converts simple text into a Notion paragraph block to shield the LLM
         from complex JSON.
         """
@@ -30,184 +135,20 @@ class NotionPages(NotionService):
         try:
             res = self._post("/pages", json_data=payload)
             return f"Successfully created page '{title}'. Link: {res.get('url')}"
-        except Exception as e:
-            return f"Failed to create Notion page: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to create Notion page: {e!s}"
 
     def _parse_markdown_to_blocks(self, content: str) -> list[dict[str, Any]]:
-        import re
-
-        blocks = []
-        lines = content.split("\n")
-
-        current_paragraph = []
-        in_code_block = False
-        code_content = []
-
-        def flush_paragraph():
-            if not current_paragraph:
-                return
-            text = "\n".join(current_paragraph).strip()
-            if not text:
-                current_paragraph.clear()
-                return
-
-            for i in range(0, len(text), 2000):
-                chunk = text[i : i + 2000]
-                blocks.append(
-                    {
-                        "object": "block",
-                        "type": "paragraph",
-                        "paragraph": {"rich_text": [{"type": "text", "text": {"content": chunk}}]},
-                    }
-                )
-            current_paragraph.clear()
-
-        for line in lines:
-            stripped = line.strip()
-
-            if in_code_block:
-                if stripped.startswith("```"):
-                    in_code_block = False
-                    text = "\n".join(code_content)
-                    for i in range(0, max(1, len(text)), 2000):
-                        chunk = text[i : i + 2000]
-                        blocks.append(
-                            {
-                                "object": "block",
-                                "type": "code",
-                                "code": {
-                                    "language": "plain text",
-                                    "rich_text": [{"type": "text", "text": {"content": chunk}}],
-                                },
-                            }
-                        )
-                    code_content.clear()
-                else:
-                    code_content.append(line)
-                continue
-
-            if stripped.startswith("```"):
-                flush_paragraph()
-                in_code_block = True
-                continue
-
-            if not stripped:
-                flush_paragraph()
-                continue
-
-            if stripped == "---" or stripped == "***":
-                flush_paragraph()
-                blocks.append({"object": "block", "type": "divider", "divider": {}})
-                continue
-
-            if stripped.startswith("# ") and len(stripped) > 2:
-                flush_paragraph()
-                blocks.append(
-                    {
-                        "object": "block",
-                        "type": "heading_1",
-                        "heading_1": {
-                            "rich_text": [{"type": "text", "text": {"content": stripped[2:2000]}}]
-                        },
-                    }
-                )
-                continue
-            elif stripped.startswith("## ") and len(stripped) > 3:
-                flush_paragraph()
-                blocks.append(
-                    {
-                        "object": "block",
-                        "type": "heading_2",
-                        "heading_2": {
-                            "rich_text": [{"type": "text", "text": {"content": stripped[3:2000]}}]
-                        },
-                    }
-                )
-                continue
-            elif stripped.startswith("### ") and len(stripped) > 4:
-                flush_paragraph()
-                blocks.append(
-                    {
-                        "object": "block",
-                        "type": "heading_3",
-                        "heading_3": {
-                            "rich_text": [{"type": "text", "text": {"content": stripped[4:2000]}}]
-                        },
-                    }
-                )
-                continue
-
-            if stripped.startswith("- ") or stripped.startswith("* "):
-                flush_paragraph()
-                blocks.append(
-                    {
-                        "object": "block",
-                        "type": "bulleted_list_item",
-                        "bulleted_list_item": {
-                            "rich_text": [{"type": "text", "text": {"content": stripped[2:2000]}}]
-                        },
-                    }
-                )
-                continue
-
-            if re.match(r"^\d+\.\s", stripped):
-                flush_paragraph()
-                text_content = re.sub(r"^\d+\.\s", "", stripped)
-                blocks.append(
-                    {
-                        "object": "block",
-                        "type": "numbered_list_item",
-                        "numbered_list_item": {
-                            "rich_text": [
-                                {"type": "text", "text": {"content": text_content[:2000]}}
-                            ]
-                        },
-                    }
-                )
-                continue
-
-            if stripped.startswith("> "):
-                flush_paragraph()
-                blocks.append(
-                    {
-                        "object": "block",
-                        "type": "quote",
-                        "quote": {
-                            "rich_text": [{"type": "text", "text": {"content": stripped[2:2000]}}]
-                        },
-                    }
-                )
-                continue
-
-            current_paragraph.append(stripped)
-
-        flush_paragraph()
-
-        if in_code_block and code_content:
-            text = "\n".join(code_content)
-            for i in range(0, len(text), 2000):
-                chunk = text[i : i + 2000]
-                blocks.append(
-                    {
-                        "object": "block",
-                        "type": "code",
-                        "code": {
-                            "language": "plain text",
-                            "rich_text": [{"type": "text", "text": {"content": chunk}}],
-                        },
-                    }
-                )
-
-        return blocks[:100]
+        return _markdown_to_blocks(content)
 
     def read_page_blocks(self, page_id: str) -> str:
-        """
-        Reads the blocks (content) of a specific Notion page and converts it to readable text.
+        """Reads the blocks (content) of a specific Notion page and converts it to readable text.
+
         Also lists child pages and databases. Follows Notion pagination.
         """
         try:
-            blocks: list = []
-            params: dict = {}
+            blocks: list[dict[str, Any]] = []
+            params: dict[str, Any] = {}
             while True:
                 res = self._get(f"/blocks/{page_id}/children", params=params or None)
                 blocks.extend(res.get("results", []))
@@ -223,7 +164,7 @@ class NotionPages(NotionService):
                     title = block.get("child_page", {}).get("title", "Untitled")
                     text_content.append(f"[CHILD PAGE] {title} (ID: {block['id']})")
                     continue
-                elif b_type == "child_database":
+                if b_type == "child_database":
                     title = block.get("child_database", {}).get("title", "Untitled")
                     text_content.append(f"[CHILD DATABASE] {title} (ID: {block['id']})")
                     continue
@@ -239,13 +180,11 @@ class NotionPages(NotionService):
                 if text_content
                 else "Page is empty or contains unsupported block types."
             )
-        except Exception as e:
-            return f"Failed to read Notion page: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to read Notion page: {e!s}"
 
     def append_to_page(self, page_id: str, content: str) -> str:
-        """
-        Appends markdown content to an existing Notion page.
-        """
+        """Appends markdown content to an existing Notion page."""
         blocks = self._parse_markdown_to_blocks(content)
 
         payload = {"children": blocks}
@@ -253,20 +192,18 @@ class NotionPages(NotionService):
         try:
             self._patch(f"/blocks/{page_id}/children", json_data=payload)
             return f"Successfully appended content to page ID: {page_id}"
-        except Exception as e:
-            return f"Failed to append to Notion page: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to append to Notion page: {e!s}"
 
     def archive_page(self, page_id: str) -> str:
-        """
-        Archives (deletes) a Notion page.
-        """
+        """Archives (deletes) a Notion page."""
         payload = {"archived": True}
 
         try:
             self._patch(f"/pages/{page_id}", json_data=payload)
             return f"Successfully archived page ID: {page_id}"
-        except Exception as e:
-            return f"Failed to archive Notion page: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to archive Notion page: {e!s}"
 
     def register_tools(self, registry: ToolRegistry) -> None:
         registry.register(

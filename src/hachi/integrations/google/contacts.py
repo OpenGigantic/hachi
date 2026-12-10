@@ -1,13 +1,31 @@
-import json
+"""Google Contacts service plugin."""
 
-from hachi.core.agent import ToolRegistry
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+
 from hachi.integrations.google.service import GoogleService
 from hachi.integrations.validators import validate_email, validate_phone
 
+if TYPE_CHECKING:
+    from hachi.core.agent import ToolRegistry
+
+
+def _contact_summary(person: dict[str, Any]) -> dict[str, Any]:
+    """Return the resource name, display name, emails, and phones of one contact."""
+    person_names = person.get("names", [])
+    return {
+        "resourceName": person.get("resourceName", ""),
+        "name": person_names[0].get("displayName") if person_names else "Unknown",
+        "emails": [e.get("value") for e in person.get("emailAddresses", [])],
+        "phones": [p.get("value") for p in person.get("phoneNumbers", [])],
+    }
+
 
 class ContactsService(GoogleService):
-    """
-    Google Contacts Integration (The Identity Layer)
+    """Google Contacts integration (the identity layer).
+
     Provides autonomous resolution of names to emails/phone numbers.
     """
 
@@ -15,181 +33,166 @@ class ContactsService(GoogleService):
     def required_scopes(self) -> list[str]:
         return ["https://www.googleapis.com/auth/contacts"]
 
-    def register_tools(self, registry: ToolRegistry) -> None:
-        def google_search_contact(name: str) -> str:
-            """Search contacts by display name substring.
+    def search_contact(self, name: str) -> str:
+        """Search contacts by display name substring.
 
-            Note: matching is substring-based (case-insensitive) against the full
-            contact list; for large address books consider the People API
-            ``searchContacts`` endpoint instead.
-            """
-            try:
-                response = self.client.get(
-                    "https://people.googleapis.com/v1/people/me/connections"
-                    "?personFields=names,emailAddresses,phoneNumbers&pageSize=1000"
+        Note: matching is substring-based (case-insensitive) against the full
+        contact list; for large address books consider the People API
+        ``searchContacts`` endpoint instead.
+        """
+        try:
+            response = self.client.get(
+                "https://people.googleapis.com/v1/people/me/connections"
+                "?personFields=names,emailAddresses,phoneNumbers&pageSize=1000"
+            )
+
+            search_lower = name.lower()
+            matches = [
+                _contact_summary(person)
+                for person in response.get("connections", [])
+                if any(
+                    search_lower in n.get("displayName", "").lower()
+                    for n in person.get("names", [])
                 )
+            ]
 
-                search_lower = name.lower()
-                matches = []
-                for person in response.get("connections", []):
-                    person_names = person.get("names", [])
-                    if any(search_lower in n.get("displayName", "").lower() for n in person_names):
-                        emails = [e.get("value") for e in person.get("emailAddresses", [])]
-                        phones = [p.get("value") for p in person.get("phoneNumbers", [])]
+            if not matches:
+                return f"No contacts found matching '{name}'."
 
-                        matches.append(
-                            {
-                                "resourceName": person.get("resourceName", ""),
-                                "name": person_names[0].get("displayName")
-                                if person_names
-                                else "Unknown",
-                                "emails": emails,
-                                "phones": phones,
-                            }
-                        )
+            return f"Found {len(matches)} match(es) for '{name}':\n{json.dumps(matches, indent=2)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to search Google Contacts: {e!s}"
 
-                if not matches:
-                    return f"No contacts found matching '{name}'."
+    def create_contact(self, name: str, email: str) -> str:
+        """Create a new Google Contact after validating the email address."""
+        # UC-CONTACT-001: validate email before touching the API
+        ok_email, email_result = validate_email(email)
+        if not ok_email:
+            return f"Invalid email address: {email_result}"
 
-                return (
-                    f"Found {len(matches)} match(es) for '{name}':\n{json.dumps(matches, indent=2)}"
-                )
-            except Exception as e:
-                return f"Failed to search Google Contacts: {str(e)}"
+        try:
+            body = {
+                "names": [{"givenName": name}],
+                "emailAddresses": [{"value": email_result}],
+            }
+            self.client.post(
+                "https://people.googleapis.com/v1/people:createContact", json_data=body
+            )
+            return f"Successfully saved new contact: {name} ({email_result})."
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to create Google Contact: {e!s}"
 
-        def google_create_contact(name: str, email: str) -> str:
-            """Create a new Google Contact after validating the email address."""
-            # UC-CONTACT-001: validate email before touching the API
+    def update_contact(
+        self,
+        resourceName: str,  # noqa: N803 - the tool schema names it resourceName
+        phone: str | None = None,
+        email: str | None = None,
+    ) -> str:
+        """Update an existing Google Contact after validating any supplied values."""
+        # UC-CONTACT-001: validate before touching the API
+        if email is not None:
             ok_email, email_result = validate_email(email)
             if not ok_email:
                 return f"Invalid email address: {email_result}"
+            email = email_result
 
-            try:
-                body = {
-                    "names": [{"givenName": name}],
-                    "emailAddresses": [{"value": email_result}],
-                }
-                self.client.post(
-                    "https://people.googleapis.com/v1/people:createContact", json_data=body
-                )
-                return f"Successfully saved new contact: {name} ({email_result})."
-            except Exception as e:
-                return f"Failed to create Google Contact: {str(e)}"
+        if phone is not None:
+            ok_phone, phone_result = validate_phone(phone)
+            if not ok_phone:
+                return f"Invalid phone number: {phone_result}"
+            phone = phone_result
 
-        def google_update_contact(
-            resourceName: str, phone: str | None = None, email: str | None = None
-        ) -> str:
-            """Update an existing Google Contact after validating any supplied values."""
-            # UC-CONTACT-001: validate before touching the API
-            if email is not None:
-                ok_email, email_result = validate_email(email)
-                if not ok_email:
-                    return f"Invalid email address: {email_result}"
-                email = email_result
-
-            if phone is not None:
-                ok_phone, phone_result = validate_phone(phone)
-                if not ok_phone:
-                    return f"Invalid phone number: {phone_result}"
-                phone = phone_result
-
-            try:
-                # 1. Fetch existing contact to get the required etag
-                person = self.client.get(
-                    f"https://people.googleapis.com/v1/{resourceName}"
-                    "?personFields=names,emailAddresses,phoneNumbers"
-                )
-
-                update_fields = []
-                # 2. Append new data
-                if phone:
-                    phones = person.get("phoneNumbers", [])
-                    phones.append({"value": phone})
-                    person["phoneNumbers"] = phones
-                    update_fields.append("phoneNumbers")
-
-                if email:
-                    emails = person.get("emailAddresses", [])
-                    emails.append({"value": email})
-                    person["emailAddresses"] = emails
-                    update_fields.append("emailAddresses")
-
-                if not update_fields:
-                    return "No updates provided."
-
-                # 3. Send the PATCH request
-                fields_str = ",".join(update_fields)
-                self.client.patch(
-                    f"https://people.googleapis.com/v1/{resourceName}"
-                    f":updateContact?updatePersonFields={fields_str}",
-                    json_data=person,
-                )
-                return "Successfully updated contact."
-            except Exception as e:
-                return f"Failed to update Google Contact: {str(e)}"
-
-        def google_list_contacts(max_results: int = 50) -> str:
-            """List saved Google Contacts up to *max_results* entries."""
-            try:
-                matches = []
-                page_token: str | None = None
-                while len(matches) < max_results:
-                    batch_size = min(max_results - len(matches), 1000)
-                    url = (
-                        f"https://people.googleapis.com/v1/people/me/connections"
-                        f"?personFields=names,emailAddresses,phoneNumbers&pageSize={batch_size}"
-                    )
-                    if page_token:
-                        url += f"&pageToken={page_token}"
-                    response = self.client.get(url)
-                    for person in response.get("connections", []):
-                        person_names = person.get("names", [])
-                        emails = [e.get("value") for e in person.get("emailAddresses", [])]
-                        phones = [p.get("value") for p in person.get("phoneNumbers", [])]
-                        matches.append(
-                            {
-                                "resourceName": person.get("resourceName", ""),
-                                "name": person_names[0].get("displayName")
-                                if person_names
-                                else "Unknown",
-                                "emails": emails,
-                                "phones": phones,
-                            }
-                        )
-                    page_token = response.get("nextPageToken")
-                    if not page_token:
-                        break
-
-                if not matches:
-                    return "No contacts found."
-
-                return f"Found {len(matches)} contacts:\n{json.dumps(matches, indent=2)}"
-            except Exception as e:
-                return f"Failed to list Google Contacts: {str(e)}"
-
-        def google_delete_contact(resourceName: str) -> str:
-            """Permanently delete a Google Contact after explicit approval.
-
-            UC-CONTACT-002: the action is gated behind ``require_approval`` so that
-            a single conversational instruction cannot silently destroy contact data.
-            """
-            ok, reason = self.require_approval(
-                action="delete_contact",
-                summary=f"Delete contact {resourceName}",
-                detail=(
-                    f"Permanently removes the Google Contact with resource name "
-                    f"'{resourceName}'. This cannot be undone."
-                ),
+        try:
+            # 1. Fetch existing contact to get the required etag
+            person = self.client.get(
+                f"https://people.googleapis.com/v1/{resourceName}"
+                "?personFields=names,emailAddresses,phoneNumbers"
             )
-            if not ok:
-                return f"⛔ Action not approved: {reason}"
 
-            try:
-                self.client.delete(f"https://people.googleapis.com/v1/{resourceName}:deleteContact")
-                return f"Successfully deleted contact: {resourceName}"
-            except Exception as e:
-                return f"Failed to delete Google Contact: {str(e)}"
+            update_fields = []
+            # 2. Append new data
+            if phone:
+                phones = person.get("phoneNumbers", [])
+                phones.append({"value": phone})
+                person["phoneNumbers"] = phones
+                update_fields.append("phoneNumbers")
 
+            if email:
+                emails = person.get("emailAddresses", [])
+                emails.append({"value": email})
+                person["emailAddresses"] = emails
+                update_fields.append("emailAddresses")
+
+            if not update_fields:
+                return "No updates provided."
+
+            # 3. Send the PATCH request
+            fields_str = ",".join(update_fields)
+            self.client.patch(
+                f"https://people.googleapis.com/v1/{resourceName}"
+                f":updateContact?updatePersonFields={fields_str}",
+                json_data=person,
+            )
+            return "Successfully updated contact."
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to update Google Contact: {e!s}"
+
+    def list_contacts(self, max_results: int = 50) -> str:
+        """List saved Google Contacts up to *max_results* entries."""
+        try:
+            matches: list[dict[str, Any]] = []
+            page_token: str | None = None
+            while len(matches) < max_results:
+                batch_size = min(max_results - len(matches), 1000)
+                url = (
+                    f"https://people.googleapis.com/v1/people/me/connections"
+                    f"?personFields=names,emailAddresses,phoneNumbers&pageSize={batch_size}"
+                )
+                if page_token:
+                    url += f"&pageToken={page_token}"
+                response = self.client.get(url)
+                matches.extend(
+                    _contact_summary(person) for person in response.get("connections", [])
+                )
+                page_token = response.get("nextPageToken")
+                if not page_token:
+                    break
+
+            if not matches:
+                return "No contacts found."
+
+            return f"Found {len(matches)} contacts:\n{json.dumps(matches, indent=2)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to list Google Contacts: {e!s}"
+
+    def delete_contact(
+        self,
+        resourceName: str,  # noqa: N803 - the tool schema names it resourceName
+    ) -> str:
+        """Permanently delete a Google Contact after explicit approval.
+
+        UC-CONTACT-002: the action is gated behind ``require_approval`` so that
+        a single conversational instruction cannot silently destroy contact data.
+        """
+        ok, reason = self.require_approval(
+            action="delete_contact",
+            summary=f"Delete contact {resourceName}",
+            detail=(
+                f"Permanently removes the Google Contact with resource name "
+                f"'{resourceName}'. This cannot be undone."
+            ),
+        )
+        if not ok:
+            return f"⛔ Action not approved: {reason}"
+
+        try:
+            self.client.delete(f"https://people.googleapis.com/v1/{resourceName}:deleteContact")
+            return f"Successfully deleted contact: {resourceName}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to delete Google Contact: {e!s}"
+
+    def register_tools(self, registry: ToolRegistry) -> None:
+        """Mount the contact tools."""
         registry.register(
             {
                 "name": "google_search_contact",
@@ -207,7 +210,7 @@ class ContactsService(GoogleService):
                     "required": ["name"],
                 },
             },
-            google_search_contact,
+            self.search_contact,
         )
 
         registry.register(
@@ -226,7 +229,7 @@ class ContactsService(GoogleService):
                     "required": ["name", "email"],
                 },
             },
-            google_create_contact,
+            self.create_contact,
         )
 
         registry.register(
@@ -248,7 +251,7 @@ class ContactsService(GoogleService):
                     "required": ["resourceName"],
                 },
             },
-            google_update_contact,
+            self.update_contact,
         )
 
         registry.register(
@@ -266,7 +269,7 @@ class ContactsService(GoogleService):
                     },
                 },
             },
-            google_list_contacts,
+            self.list_contacts,
         )
 
         registry.register(
@@ -286,5 +289,5 @@ class ContactsService(GoogleService):
                     "required": ["resourceName"],
                 },
             },
-            google_delete_contact,
+            self.delete_contact,
         )

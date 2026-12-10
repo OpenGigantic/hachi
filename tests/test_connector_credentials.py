@@ -22,12 +22,12 @@ from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.fastapi_app import create_gateway_app
 from hachi.integrations.connector_registry import get_connector, list_connectors
 from hachi.integrations.oauth_flow import (
-    _apikey_vault_key,
     clear_apikey_credentials,
     get_apikey_credential,
     is_apikey_connector_configured,
     store_apikey_credential,
 )
+from hachi.integrations.oauth_flow._apikey import _apikey_vault_key
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -134,7 +134,7 @@ class TestCredentialStorage:
     def test_store_and_retrieve(self) -> None:
         """Storing a credential and reading it back yields the same value."""
         vault, backing = self._make_vault()
-        with patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault):
+        with patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault):
             store_apikey_credential("telegram", "telegram_bot_token", "123456:ABC")
             result = get_apikey_credential("telegram", "telegram_bot_token")
         assert result == "123456:ABC"
@@ -142,7 +142,7 @@ class TestCredentialStorage:
     def test_store_empty_value_raises(self) -> None:
         """Storing an empty string must raise ValueError."""
         vault, _ = self._make_vault()
-        with patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault):
+        with patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault):
             with pytest.raises(ValueError, match="non-empty"):
                 store_apikey_credential("telegram", "telegram_bot_token", "")
 
@@ -150,7 +150,7 @@ class TestCredentialStorage:
         """Getting a key that was never stored returns None."""
         vault, _ = self._make_vault()
         vault.get_token.return_value = None
-        with patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault):
+        with patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault):
             result = get_apikey_credential("telegram", "telegram_bot_token")
         assert result is None
 
@@ -159,14 +159,14 @@ class TestCredentialStorage:
         vault, backing = self._make_vault()
         # Pre-populate both telegram fields.
         backing[_apikey_vault_key("telegram", "telegram_bot_token")] = "abc"
-        with patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault):
+        with patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault):
             clear_apikey_credentials("telegram")
         assert _apikey_vault_key("telegram", "telegram_bot_token") not in backing
 
     def test_clear_unknown_connector_is_noop(self) -> None:
         """clear_apikey_credentials on an unknown connector_id should not raise."""
         vault, _ = self._make_vault()
-        with patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault):
+        with patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault):
             clear_apikey_credentials("nonexistent_connector_xyz")  # must not raise
 
 
@@ -180,7 +180,7 @@ class TestIsApikeyConnectorConfigured:
         """Returns True when all required fields are in the vault."""
         vault = MagicMock()
         vault.get_token.return_value = "some_token_value"
-        with patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault):
+        with patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault):
             result = is_apikey_connector_configured("telegram")
         assert result is True
 
@@ -189,7 +189,7 @@ class TestIsApikeyConnectorConfigured:
         vault = MagicMock()
         vault.get_token.return_value = None
         with (
-            patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault),
+            patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault),
             patch.dict("os.environ", {}, clear=True),
         ):
             result = is_apikey_connector_configured("telegram")
@@ -200,7 +200,7 @@ class TestIsApikeyConnectorConfigured:
         vault = MagicMock()
         vault.get_token.return_value = None
         with (
-            patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault),
+            patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault),
             patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "tok"}, clear=True),
         ):
             result = is_apikey_connector_configured("telegram")
@@ -223,7 +223,7 @@ class TestConnectorStatusApikey:
 
         vault = MagicMock()
         vault.get_token.return_value = "123456:ABC"
-        with patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault):
+        with patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault):
             status = connector_status("telegram")
 
         assert status["configured"] is True
@@ -238,7 +238,7 @@ class TestConnectorStatusApikey:
         vault = MagicMock()
         vault.get_token.return_value = None
         with (
-            patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault),
+            patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault),
             patch.dict("os.environ", {}, clear=True),
         ):
             status = connector_status("telegram")
@@ -253,7 +253,7 @@ class TestConnectorStatusApikey:
 
         vault = MagicMock()
         vault.get_token.return_value = None
-        with patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault):
+        with patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault):
             status = connector_status("telegram")
 
         assert "credential_fields" in status
@@ -276,7 +276,7 @@ class TestAllConnectorStatuses:
 
         vault = MagicMock()
         vault.get_token.return_value = None
-        with patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault):
+        with patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault):
             statuses = all_connector_statuses()
 
         ids = [s["id"] for s in statuses]
@@ -288,7 +288,7 @@ class TestAllConnectorStatuses:
 
         vault = MagicMock()
         vault.get_token.return_value = None
-        with patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault):
+        with patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault):
             statuses = all_connector_statuses()
 
         for s in statuses:
@@ -306,7 +306,7 @@ class TestGetIntegrationsEndpoint:
         vault = MagicMock()
         vault.get_token.return_value = None
         with (
-            patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault),
+            patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault),
             patch.dict("os.environ", {}, clear=True),
             _make_client() as client,
         ):
@@ -323,7 +323,7 @@ class TestGetIntegrationsEndpoint:
         vault = MagicMock()
         vault.get_token.return_value = None
         with (
-            patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault),
+            patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault),
             patch.dict("os.environ", {}, clear=True),
             _make_client() as client,
         ):
@@ -343,7 +343,7 @@ class TestGetIntegrationsEndpoint:
         vault = MagicMock()
         vault.get_token.return_value = None
         with (
-            patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault),
+            patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault),
             patch.dict("os.environ", {}, clear=True),
             _make_client() as client,
         ):
@@ -372,7 +372,7 @@ class TestPostCredentials:
         vault.get_token.side_effect = lambda k: stored.get(k)
 
         with (
-            patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault),
+            patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault),
             _make_client() as client,
         ):
             resp = client.post(
@@ -401,7 +401,7 @@ class TestPostCredentials:
         vault = MagicMock()
         vault.get_token.return_value = None
         with (
-            patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault),
+            patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault),
             _make_client() as client,
         ):
             resp = client.post(
@@ -415,7 +415,7 @@ class TestPostCredentials:
         vault = MagicMock()
         vault.get_token.return_value = None
         with (
-            patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault),
+            patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault),
             _make_client() as client,
         ):
             resp = client.post(
@@ -439,7 +439,7 @@ class TestPostCredentials:
         vault = MagicMock()
         vault.get_token.return_value = None
         with (
-            patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault),
+            patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault),
             _make_client() as client,
         ):
             resp = client.post(
@@ -463,7 +463,7 @@ class TestDeleteCredentials:
         vault.get_token.side_effect = lambda k: stored.get(k)
 
         with (
-            patch("hachi.integrations.oauth_flow.CredentialVault", return_value=vault),
+            patch("hachi.integrations.oauth_flow._apikey.CredentialVault", return_value=vault),
             patch.dict("os.environ", {}, clear=True),
             _make_client() as client,
         ):

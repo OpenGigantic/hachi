@@ -81,7 +81,7 @@ Most of the code predates this standard, so the rules apply with a ratchet:
 |:--|:--|:--|
 | Writing in docs, comments, and messages | `scripts/check_prose.py` | Blocks in pre-commit, preflight, and CI. |
 | Docstring layout in touched files | `scripts/check_docstrings.py` | Blocks in pre-commit and in CI on pull requests; advisory in preflight, whose `origin/main` may be stale. |
-| Module layers | `import-linter` | Blocks in preflight and CI for `og_engine` and for the engine importing `cli`, `tui`, or `gateway`. The full layer table comes with the checks under #238. |
+| Module layers | `import-linter` | Blocks in preflight and CI: `og_engine` imports only `core`, the engine imports neither the service layer nor the edges, and the service layer doesn't import the edges. |
 | Strict typing | `mypy` with `mypy-strict-gate.ini`, and `scripts/check_standard.py` for which files must be in it | Blocks for the files in the gate; the touched-file rule blocks like the docstring check. Over-limit files gaining type errors is checked in review. |
 | Ruff rule groups, including no `print` outside `cli` and `tui` | `scripts/check_standard.py`, which runs the groups through ruff | Blocks like the docstring check. |
 | File and function size | `scripts/check_standard.py`, with ruff's complexity rules | Blocks like the docstring check. |

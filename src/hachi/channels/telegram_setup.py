@@ -13,17 +13,20 @@ tested without a network or a TTY; the interactive prompt lives in the CLI.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from hachi.core.config import HachiPaths, load_effective_config, read_env, write_global_config
 from hachi.core.security import CredentialVault
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
 #: Logical key the bot token is stored under in the credential vault. Matches the
 #: ``<service>_<kind>`` convention used by ``slack_bot_token`` / ``notion_api_key``.
-TELEGRAM_TOKEN_KEY = "telegram_bot_token"
+TELEGRAM_TOKEN_KEY = "telegram_bot_token"  # noqa: S105 - a vault key name, not a secret
 
 #: Conventional environment variable, also accepted as a token source.
-TELEGRAM_TOKEN_ENV = "TELEGRAM_BOT_TOKEN"
+TELEGRAM_TOKEN_ENV = "TELEGRAM_BOT_TOKEN"  # noqa: S105 - an env var name, not a secret
 
 
 def parse_allowlist(raw: str | None) -> list[str]:
@@ -72,7 +75,7 @@ def resolve_token(
     try:
         stored: str | None = vault.get_token(TELEGRAM_TOKEN_KEY)
         return stored
-    except Exception:
+    except Exception:  # noqa: BLE001 - an absent token or an unreadable vault means no token
         # get_token raises when the credential is absent; treat as "not set".
         return None
 

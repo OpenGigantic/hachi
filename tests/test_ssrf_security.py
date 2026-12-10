@@ -94,7 +94,7 @@ class TestRestAdapterSsrfDelegation:
 
     def test_blocks_loopback(self) -> None:
         adapter = self._make_adapter()
-        error, _ = adapter._validate_outbound_url("http://127.0.0.1/admin", includes_secret=False)
+        error, _ = adapter._validate_outbound_url("http://127.0.0.1/admin")
         assert error is not None
         assert (
             "127.0.0.1" in error
@@ -105,30 +105,28 @@ class TestRestAdapterSsrfDelegation:
 
     def test_blocks_metadata_endpoint(self) -> None:
         adapter = self._make_adapter()
-        error, _ = adapter._validate_outbound_url(
-            "http://169.254.169.254/latest/meta-data/", includes_secret=False
-        )
+        error, _ = adapter._validate_outbound_url("http://169.254.169.254/latest/meta-data/")
         assert error is not None, "Cloud metadata endpoint must be blocked"
 
     def test_blocks_private_rfc1918(self) -> None:
         adapter = self._make_adapter()
-        error, _ = adapter._validate_outbound_url("http://192.168.0.1/", includes_secret=False)
+        error, _ = adapter._validate_outbound_url("http://192.168.0.1/")
         assert error is not None
 
     def test_allow_private_bypasses(self) -> None:
         adapter = self._make_adapter(allow_private=True)
-        error, _ = adapter._validate_outbound_url("http://10.0.0.5/hook", includes_secret=False)
+        error, _ = adapter._validate_outbound_url("http://10.0.0.5/hook")
         assert error is None, "allow_private=True must pass private addresses through"
 
     def test_public_url_passes(self) -> None:
         adapter = self._make_adapter()
         # Use a literal public IP to avoid real DNS lookup in tests.
-        error, _ = adapter._validate_outbound_url("http://1.1.1.1/", includes_secret=False)
+        error, _ = adapter._validate_outbound_url("http://1.1.1.1/")
         assert error is None, f"Public IP should be allowed; got: {error}"
 
     def test_non_http_scheme_blocked(self) -> None:
         adapter = self._make_adapter()
-        error, _ = adapter._validate_outbound_url("file:///etc/passwd", includes_secret=False)
+        error, _ = adapter._validate_outbound_url("file:///etc/passwd")
         assert error is not None
 
     def test_net_guard_is_called(self) -> None:
@@ -138,7 +136,7 @@ class TestRestAdapterSsrfDelegation:
             "hachi.integrations.rest_adapter._net_guard_validate",
             return_value=ValidationResult(ok=False, reason="mocked-block"),
         ) as mock_guard:
-            error, _ = adapter._validate_outbound_url("http://1.1.1.1/", includes_secret=False)
+            error, _ = adapter._validate_outbound_url("http://1.1.1.1/")
         mock_guard.assert_called_once()
         assert error == "mocked-block"
 
@@ -148,7 +146,7 @@ class TestRestAdapterSsrfDelegation:
 
         registry = ToolRegistry()
         adapter = UniversalRestAdapter(registry, allowed_hosts=["api.allowed.com"])
-        error, _ = adapter._validate_outbound_url("http://other-host.com/", includes_secret=False)
+        error, _ = adapter._validate_outbound_url("http://other-host.com/")
         assert error is not None
         assert "HACHI_REST_ALLOWLIST" in error
 
@@ -162,9 +160,7 @@ class TestRestAdapterSsrfDelegation:
         adapter = UniversalRestAdapter(registry)
         assert adapter.allowed_hosts == []
 
-        error, _ = adapter._validate_outbound_url(
-            "http://arbitrary-public-host.example.com/", includes_secret=False
-        )
+        error, _ = adapter._validate_outbound_url("http://arbitrary-public-host.example.com/")
         assert error is not None, (
             "An unset HACHI_REST_ALLOWLIST must deny outbound requests to any host, "
             "not silently allow them"

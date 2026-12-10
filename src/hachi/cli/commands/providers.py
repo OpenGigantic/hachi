@@ -18,6 +18,19 @@ if TYPE_CHECKING:
 console = Console()
 
 
+def _google_hub_scopes() -> list[str]:
+    """Collect every scope the Google tools need, so one consent screen grants them all."""
+    from hachi.integrations.google import GoogleIntegrationHub
+
+    hub = GoogleIntegrationHub()
+    all_scopes: list[str] = []
+    for svc in hub._services:
+        for scope in svc.required_scopes:
+            if scope not in all_scopes:
+                all_scopes.append(scope)
+    return all_scopes
+
+
 def google_auth(
     as_json: bool = typer.Option(False, "--json", help="Emit result as JSON."),
     revoke: bool = typer.Option(
@@ -57,16 +70,9 @@ def google_auth(
         console.print("[green]Google credentials cleared.[/green]")
         return
 
-    # Collect all scopes from the hub so we request them in one consent screen.
-    from hachi.integrations.google import GoogleIntegrationHub
-
-    hub = GoogleIntegrationHub()
-    all_scopes: list[str] = []
-    for svc in hub._services:
-        for scope in svc.required_scopes:
-            if scope not in all_scopes:
-                all_scopes.append(scope)
-
+    all_scopes = _google_hub_scopes()
+    if not as_json:
+        console.print("[dim]If Google asks for consent, a browser window opens to finish.[/dim]")
     try:
         token = oauth.get_google_credentials(all_scopes)
         ok = bool(token)

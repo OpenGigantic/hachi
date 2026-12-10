@@ -27,7 +27,8 @@ class TestTavilyStatusTristate:
         monkeypatch.delenv("TAVILY_API_KEY", raising=False)
         with (
             patch(
-                "hachi.integrations.oauth_flow.is_apikey_connector_configured", return_value=False
+                "hachi.integrations.oauth_flow._status.is_apikey_connector_configured",
+                return_value=False,
             ),
             patch(
                 "importlib.util.find_spec",
@@ -47,7 +48,8 @@ class TestTavilyStatusTristate:
         monkeypatch.delenv("TAVILY_API_KEY", raising=False)
         with (
             patch(
-                "hachi.integrations.oauth_flow.is_apikey_connector_configured", return_value=False
+                "hachi.integrations.oauth_flow._status.is_apikey_connector_configured",
+                return_value=False,
             ),
             patch("importlib.util.find_spec", return_value=object()),
         ):
@@ -61,7 +63,8 @@ class TestTavilyStatusTristate:
         """Package installed AND API key present → status must be 'connected'."""
         with (
             patch(
-                "hachi.integrations.oauth_flow.is_apikey_connector_configured", return_value=True
+                "hachi.integrations.oauth_flow._status.is_apikey_connector_configured",
+                return_value=True,
             ),
             patch("importlib.util.find_spec", return_value=object()),
         ):
@@ -73,7 +76,8 @@ class TestTavilyStatusTristate:
         """The package_installed logic must not change status of non-Tavily connectors."""
         with (
             patch(
-                "hachi.integrations.oauth_flow.is_apikey_connector_configured", return_value=False
+                "hachi.integrations.oauth_flow._status.is_apikey_connector_configured",
+                return_value=False,
             ),
             patch("importlib.util.find_spec", return_value=None),
         ):

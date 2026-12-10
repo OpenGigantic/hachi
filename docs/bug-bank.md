@@ -2239,6 +2239,53 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: when a sort can tie, end its key with a stable unique field; never let set or dict-from-set order reach output.
 - Locked by: `tests/unit/og_engine/test_search_order.py`, which checks the tie order and runs the search under four hash seeds in separate processes.
 
+### BB-188: Connecting Google blocked every destructive Google action
+
+- Symptom: with the Google capability enabled and configured, as connecting Google in setup or settings leaves it, every destructive Google tool (sending mail, deleting events, tasks, and contacts, trashing and sharing files) refused with "No approver connected for this session; destructive action blocked."
+- Root cause: `boot_agent` mounts the Google tools twice.
+  The tool catalog's `register_google_tools` builds `GoogleIntegrationHub` with the session's action approver; then the native capability loop built a second hub with no approver, and `ToolRegistry.register` replaced the first hub's tools with the second's.
+  A Google client without an approver fails safe and denies every destructive action.
+- Fix: the native integrations are listed in `NATIVE_INTEGRATIONS` (`src/hachi/integrations/registry.py`), whose service factories take the session's approver, and the capability loop passes it.
+- Avoid: when two paths register the same tools, the later one wins; build every integration service with the session's approver, and check the tools that end up registered, not the ones the first path made.
+- Locked by: `tests/integration/test_native_integration_tools.py::test_google_tools_keep_the_session_approver_when_google_is_connected`.
+
+### BB-189: `hachi google-auth --json` wrote progress lines before its JSON
+
+- Symptom: when the saved Google token needed a refresh or a new sign-in, `hachi google-auth --json` printed lines such as `[oauth] Refreshing Google token silently...` to stdout ahead of the JSON result, so a script that parsed its output failed.
+  The same lines went to stdout under the gateway and the TUI whenever a Google tool refreshed its token.
+- Root cause: `OAuthManager.get_google_credentials` and `_run_google_browser_flow` in `src/hachi/integrations/oauth.py` reported progress with `print`, in engine code that has no terminal of its own.
+  The command's tests replaced `OAuthManager` with a mock, so no test ran the real manager under `--json`.
+- Fix: the OAuth manager logs its progress with the module logger, and `hachi google-auth` itself tells you, outside `--json`, that a browser window may open.
+- Avoid: engine code logs and never prints; a command's `--json` test should run the real code that runs under the command, not a mock of it.
+- Locked by: `tests/test_google_auth_cmd.py::TestGoogleAuthJsonStdout::test_json_stdout_is_only_the_result_when_the_token_refreshes`.
+
+### BB-190: HTTPS REST tools failed certificate checks after DNS pinning
+
+- Symptom: a `.og` `::api` tool with an `https://` endpoint failed with `Request Error: [SSL: CERTIFICATE_VERIFY_FAILED] ... IP address mismatch` whenever the outbound guard resolved the host, which it does unless `HACHI_REST_ALLOW_PRIVATE` is set.
+- Root cause: to close the DNS-rebinding window, `UniversalRestAdapter` in `src/hachi/integrations/rest_adapter.py` connects to the IP the guard resolved and sends a Host header naming the original host.
+  The httpcore library takes the TLS server name from the URL's host unless the request carries the `sni_hostname` extension, so TLS checked the certificate against the IP, and API certificates name hosts, not IPs.
+  The adapter's tests either allowed private hosts, which skips pinning, or replaced `httpx.Client`, so no test sent a pinned HTTPS request.
+- Fix: `_pin_to_resolved_ip` also returns `{"sni_hostname": <original host>}`, and the request passes it as an extension, so TLS verifies the certificate against the host while the connection still goes to the pinned IP.
+- Avoid: when you connect to an IP in place of a hostname, set the TLS server name to the hostname; a Host header covers HTTP only.
+- Locked by: `tests/unit/integrations/test_rest_pinning.py::test_a_pinned_https_request_names_the_host_for_tls`.
+
+### BB-191: A Google 403 with a non-string message crashed instead of explaining itself
+
+- Symptom: a Google API call that returned 403 with a body such as `{"error": {"message": null}}` raised `TypeError: argument of type 'NoneType' is not iterable` (or an `AttributeError` for a list) instead of the `PermissionError` that names the API to enable.
+- Root cause: `GoogleHTTPClient._raise_forbidden` in `src/hachi/integrations/google/client.py` took `error.message` as it came and ran substring checks and `.lower()` on it, which only work on a string.
+  Its broad `except Exception` covered reading the body but not those checks.
+- Fix: one `_error_detail` helper reads the body for both error paths and always returns a string, so the 403 checks see text, and its catch now names the errors that reading a body raises.
+- Avoid: turn a value from an API body into the type you need before you test or format it; a field the docs call a string can arrive as `null`.
+- Locked by: `tests/unit/integrations/test_google_client.py::test_a_403_whose_message_is_not_text_still_raises_permission_error`.
+
+### BB-192: A Drive upload followed a symlink into a sibling folder
+
+- Symptom: `google_upload_file` uploaded the target of a symlink in `docs/` that pointed into `docs2/`, although uploads refuse symlinks that lead out of their folder.
+- Root cause: the guard in `src/hachi/integrations/google/drive.py` checked `str(resolved).startswith(str(declared_parent))`, a string prefix test, so any sibling whose name starts with the folder's name passed as inside it.
+- Fix: the guard uses `Path.is_relative_to`, which compares whole path parts.
+- Avoid: never test path containment with string prefixes; use `Path.is_relative_to` or `relative_to` on resolved paths.
+- Locked by: `tests/unit/integrations/test_google_drive_upload.py::test_a_symlink_into_a_sibling_folder_with_the_same_prefix_is_refused` (needs an OS account that can create symlinks, so it runs on CI's Linux and macOS jobs).
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

@@ -122,7 +122,7 @@ The essentials:
 - `docs/bug-bank.md` lists past bugs and the rule each one left behind.
   Read it before debugging, and add an entry for every bug you fix.
 - `docs/architecture/README.md` maps the entry points, the loop, memory, permissions, the gateway, the frontend contract, CI, and the module layers.
-  `import-linter` blocks new imports across layers: the engine must not import `cli`, `tui`, or `gateway`, and `og_engine` depends only on `core`.
+  `import-linter` blocks new imports across layers: the engine must not import the service layer (`gateway`, `client`, `sdk`) or the edges (`cli`, `tui`, `channels`), the service layer must not import the edges, and `og_engine` depends only on `core`.
 - `docs/engineering/` is the code standard: structure, Python, TypeScript, the gateway API, and tests.
 - `docs/DECISIONS.md` and `docs/architecture/adr/` hold settled decisions.
   Don't reopen them; record new ones there.

@@ -14,12 +14,12 @@ from typing import Any
 
 import httpx
 
-from hachi.channels.discord import DiscordError, DiscordSender
-from hachi.channels.slack import SlackError, SlackSender
-from hachi.channels.whatsapp import WhatsAppError, WhatsAppSender
 from hachi.core.agent import IdempotencyGuard, ToolRegistry, make_idempotency_key
 from hachi.core.config import read_env
 from hachi.core.security import redact_outbound
+from hachi.integrations.messaging.discord import DiscordError, DiscordSender
+from hachi.integrations.messaging.slack import SlackError, SlackSender
+from hachi.integrations.messaging.whatsapp import WhatsAppError, WhatsAppSender
 
 # ---------------------------------------------------------------------------
 # Telegram sender

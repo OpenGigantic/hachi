@@ -10,12 +10,17 @@ is fully unit-testable without any network or bot credentials.
 """
 
 from hachi.channels.base import ChannelAdapter, InboundMessage, OutboundMessage, SessionRunner
+from hachi.channels.polling import run_polling
+from hachi.channels.registry import CHANNELS, ChannelSpec
 from hachi.channels.router import ChannelRouter
 
 __all__ = [
+    "CHANNELS",
     "ChannelAdapter",
     "ChannelRouter",
+    "ChannelSpec",
     "InboundMessage",
     "OutboundMessage",
     "SessionRunner",
+    "run_polling",
 ]

@@ -459,10 +459,10 @@ def test_local_timezone_helper_is_not_utc_when_host_is_not_utc(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The calendar helper delegates to the shared resolver (no hard-coded UTC)."""
-    from hachi.integrations.google import calendar as calendar_module
+    from hachi.integrations.google.calendar._actions import _local_timezone
 
     _stub_host_zone(monkeypatch)
-    assert calendar_module._local_timezone() == IST
+    assert _local_timezone() == IST
 
 
 def test_scheduler_local_uses_the_shared_resolver(monkeypatch: pytest.MonkeyPatch) -> None:

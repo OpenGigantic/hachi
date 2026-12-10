@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from hachi.core.agent import ToolRegistry
+from typing import TYPE_CHECKING
+
 from hachi.integrations.google.service import GoogleService
 from hachi.integrations.validators import validate_date
+
+if TYPE_CHECKING:
+    from hachi.core.agent import ToolRegistry
 
 
 class TasksService(GoogleService):
@@ -30,6 +34,7 @@ class TasksService(GoogleService):
     def list_tasks(
         self,
         tasklist_id: str = "@default",
+        *,
         show_completed: bool = False,
         max_results: int = 20,
         page_token: str = "",

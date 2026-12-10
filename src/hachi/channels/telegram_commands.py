@@ -17,8 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -26,6 +25,9 @@ from hachi.channels.base import InboundMessage
 from hachi.channels.telegram import raise_for_telegram_status
 from hachi.core.config import get_hachi_paths
 from hachi.og_engine.engine import SkillEngine
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +210,7 @@ class TelegramCommandRegistry:
         words = slug.split("_")
 
         # Build a deduplicated keyword list
-        raw_keywords = words + ["telegram", "command", slug]
+        raw_keywords = [*words, "telegram", "command", slug]
         seen: set[str] = set()
         keywords: list[str] = []
         for k in raw_keywords:
@@ -260,5 +262,5 @@ class TelegramCommandRegistry:
             if commands:
                 self._tg_call("setMyCommands", {"commands": commands})
                 logger.info("Synced %d command(s) to Telegram bot menu", len(commands))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - the menu sync is best-effort; the bot runs without it
             logger.warning("Could not sync commands to Telegram: %s", exc)

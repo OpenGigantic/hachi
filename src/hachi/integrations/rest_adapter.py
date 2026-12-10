@@ -9,12 +9,16 @@ These dynamic functions are registered directly into the agent's ToolRegistry.
 
 import json
 import re
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.config import read_env
+from hachi.core.errors import HachiError
 from hachi.core.security import (
     CredentialVault,
     ValidationResult,
@@ -96,6 +100,194 @@ def _project_fields(data: dict[str, Any], wanted: list[str]) -> dict[str, Any]:
     return projected
 
 
+_USER_AGENT = "Hachi-Omni-Orchestrator/1.0 (https://github.com/OpenGigantic/hachi)"
+_HOST_ROUTING_HEADERS = frozenset({"host", "x-forwarded-host", "forwarded"})
+_SECRET_HEADERS = frozenset({"authorization", "x-api-key", "api-key", "x-auth-token"})
+_VAULT_PLACEHOLDER = re.compile(r"\{([a-zA-Z0-9_]+)\}")
+
+
+def _tool_schema(tool_name: str, api_def: dict[str, str], node_name: str) -> dict[str, Any]:
+    """Build the tool schema the model sees for one ``::api`` definition."""
+    method = api_def.get("method", "GET").upper()
+    endpoint = api_def.get("endpoint", "")
+    base_desc = api_def.get("description", f"Execute {method} request to {endpoint}")
+
+    # Force the LLM to read the .og behavioral instructions
+    # before blindly calling the raw REST endpoint.
+    description = (
+        f"{base_desc}\n\nIMPORTANT: You MUST call `load_skill('{node_name}')` BEFORE using "
+        "this tool to understand its required context and safety assertions!"
+    )
+
+    # Parse schema into proper LLM properties
+    raw_schema = {}
+    if "schema" in api_def:
+        # Parsing the .og file already rejected invalid schema JSON.
+        raw_schema = json.loads(api_def["schema"])
+
+    properties = {}
+    required_fields = []
+    for k, v in raw_schema.items():
+        if isinstance(v, str):
+            properties[k] = {"type": v, "description": f"Parameter: {k}"}
+            required_fields.append(k)
+        elif isinstance(v, dict):
+            properties[k] = v  # Assume it's already a proper JSON Schema dict
+            required_fields.append(k)
+
+    return {
+        "name": tool_name,
+        "description": description,
+        "input_schema": {
+            "type": "object",
+            "properties": properties,
+            "required": required_fields,
+        },
+    }
+
+
+def _fill_path_params(endpoint: str, kwargs: dict[str, object]) -> str:
+    """Replace each ``{name}`` path parameter in *endpoint* with its argument."""
+    url = endpoint
+    for k, v in kwargs.items():
+        if f"{{{k}}}" in url:
+            url = url.replace(f"{{{k}}}", str(v))
+    return url
+
+
+def _with_default_headers(headers: dict[str, Any]) -> dict[str, Any]:
+    """Return *headers* plus a User-Agent and an Accept header unless they are set."""
+    # Inject standard bot headers to prevent 403 blocks
+    # from public APIs (like Wikipedia, CoinGecko, ipapi) that reject default
+    # python-httpx agents.
+    header_keys = {k.lower() for k in headers}
+    defaults = {}
+    if "user-agent" not in header_keys:
+        defaults["User-Agent"] = _USER_AGENT
+    if "accept" not in header_keys:
+        defaults["Accept"] = "application/json, text/plain, */*"
+    return {**headers, **defaults}
+
+
+def _split_payload(
+    kwargs: dict[str, object], endpoint: str, method: str
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Split the arguments that aren't path parameters into query params or a JSON body."""
+    query: dict[str, Any] = {}
+    body: dict[str, Any] = {}
+
+    # Separate body payload vs query params based on HTTP method
+    # Path params were already injected into the URL
+    for k, v in kwargs.items():
+        if f"{{{k}}}" not in endpoint:
+            if method in ("GET", "DELETE"):
+                query[k] = v
+            else:
+                body[k] = v
+
+    # Clean up empty payloads
+    return (query or None), (body or None)
+
+
+def _pin_to_resolved_ip(
+    url: str, net_result: ValidationResult | None, headers: Mapping[str, Any]
+) -> tuple[str, Mapping[str, Any], dict[str, str]]:
+    """Return the URL, headers, and request extensions pinned to the IP validated for *url*.
+
+    DNS pinning: the request goes to an IP that validation resolved, instead of
+    letting httpx resolve the hostname again, which closes the DNS-rebinding
+    window. A Host header names the original host for virtual hosting, and the
+    ``sni_hostname`` extension names it for TLS, so the certificate is checked
+    against the host rather than the IP (BB-190).
+    """
+    if net_result is None or not net_result.resolved_ips:
+        return url, headers, {}
+    parsed = urlparse(url)
+    pinned_ip = next(iter(net_result.resolved_ips))
+    # Format IPv6 addresses with brackets as required by RFC 2732.
+    ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+    # Keep a literal Host header the ::api definition sets; otherwise add one.
+    if "host" not in {k.lower() for k in headers}:
+        headers = {**headers, "Host": parsed.hostname or ""}
+    port = parsed.port
+    netloc = f"{ip_host}:{port}" if port else ip_host
+    extensions = {"sni_hostname": parsed.hostname} if parsed.hostname else {}
+    return parsed._replace(netloc=netloc).geturl(), headers, extensions
+
+
+def _render_response(response: httpx.Response, url: str, fields: str | None) -> str:
+    """Turn a successful response into the tool result, wrapped as untrusted data."""
+    try:
+        data = response.json()
+    except json.JSONDecodeError:
+        text = _truncate_rest_response(response.text)
+        guarded, _flagged = guard_untrusted(text, source=url)
+        return guarded
+
+    # Optional .og field projection: an ::api block may declare
+    # `fields=a, b.c` to return only those keys/nested paths, keeping
+    # tool output (and token cost) tight. Falls back to the full
+    # response, then a generic size cap as a last resort.
+    if fields and isinstance(data, dict):
+        wanted = [f.strip() for f in fields.split(",") if f.strip()]
+        projected = _project_fields(data, wanted)
+        if projected:
+            data = projected
+
+    result = _truncate_rest_response(json.dumps(data, indent=2))
+    # Spotlight third-party API responses: if the payload carries a
+    # prompt-injection, wrap it so the model treats it as data only.
+    guarded, _flagged = guard_untrusted(result, source=url)
+    return guarded
+
+
+class _HeaderRefusedError(HachiError):
+    """A header asks for a secret the outbound policy or the vault won't supply."""
+
+
+@dataclass(frozen=True, slots=True)
+class _RestRequest:
+    """One outbound request, after the URL has passed the outbound policy."""
+
+    method: str
+    url: str
+    headers: Mapping[str, Any]
+    params: Mapping[str, Any] | None
+    body: Mapping[str, Any] | None
+
+
+def _send_pinned(
+    request: _RestRequest, net_result: ValidationResult | None, fields: str | None
+) -> str:
+    """Send *request* to the validated IP and return the tool result or the error."""
+    try:
+        connect_url, headers, extensions = _pin_to_resolved_ip(
+            request.url, net_result, request.headers
+        )
+
+        # follow_redirects=False is explicit: a 3xx to an internal host is a
+        # classic SSRF bypass of the public-host check. DNS-rebinding
+        # TOCTOU is closed by connecting to the pinned IP.
+        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+            response = client.request(
+                method=request.method,
+                url=connect_url,
+                headers=headers,
+                params=request.params,
+                json=request.body,
+                extensions=extensions,
+            )
+            response.raise_for_status()
+            return _render_response(response, request.url, fields)
+
+    except httpx.HTTPStatusError as exc:
+        return f"HTTP Error {exc.response.status_code}: {exc.response.text}"
+    except httpx.RequestError as exc:
+        return f"Request Error: {exc!s}"
+    except Exception as exc:  # noqa: BLE001 - the tool reports the failure to the model
+        return f"Unexpected Error: {exc!s}"
+
+
 class UniversalRestAdapter:
     """Generate native Python tools from .og ::api blocks and register them as tools.
 
@@ -107,7 +299,7 @@ class UniversalRestAdapter:
         registry: ToolRegistry,
         vault: CredentialVault | None = None,
         allowed_hosts: list[str] | None = None,
-    ):
+    ) -> None:
         self.registry = registry
         self.vault = vault
         self.allowed_hosts = allowed_hosts or self._load_allowed_hosts_from_env()
@@ -131,17 +323,16 @@ class UniversalRestAdapter:
         return False
 
     def _validate_outbound_url(
-        self, raw_url: str, includes_secret: bool
+        self, raw_url: str
     ) -> tuple[str, None] | tuple[None, ValidationResult]:
         """Validate ``raw_url`` before sending a request.
 
         Delegates host/IP safety to :func:`~hachi.core.security.validate_outbound_url`
-        (the one implementation of the SSRF mitigations). Additional REST-layer checks
-        (allowlist, secret-interpolation guard) are applied on top.
+        (the one implementation of the SSRF mitigations). The REST layer applies the
+        host allowlist on top.
 
         Args:
             raw_url: The fully-interpolated URL about to be requested.
-            includes_secret: Whether a vault-sourced credential was injected into headers.
 
         Returns:
             ``(error_string, None)`` when the request must not be made; return the
@@ -150,11 +341,9 @@ class UniversalRestAdapter:
             IP set. Callers SHOULD use it to build a pinned connection and avoid a
             second DNS lookup (DNS-rebinding TOCTOU).
         """
-        from urllib.parse import urlparse
-
         try:
             parsed = urlparse(raw_url)
-        except Exception:
+        except ValueError:
             return "Invalid URL format", None
 
         host = parsed.hostname
@@ -188,122 +377,26 @@ class UniversalRestAdapter:
     def _register_single_api(self, tool_name: str, api_def: dict[str, str], node_name: str) -> None:
         method = api_def.get("method", "GET").upper()
         endpoint = api_def.get("endpoint", "")
-        base_desc = api_def.get("description", f"Execute {method} request to {endpoint}")
-
-        # Force the LLM to read the .og behavioral instructions
-        # before blindly calling the raw REST endpoint.
-        description = (
-            f"{base_desc}\n\nIMPORTANT: You MUST call `load_skill('{node_name}')` BEFORE using "
-            "this tool to understand its required context and safety assertions!"
-        )
-
-        # Parse schema into proper LLM properties
-        raw_schema = {}
-        if "schema" in api_def:
-            # We already validated it's valid JSON in Phase 1
-            raw_schema = json.loads(api_def["schema"])
-
-        properties = {}
-        required_fields = []
-        for k, v in raw_schema.items():
-            if isinstance(v, str):
-                properties[k] = {"type": v, "description": f"Parameter: {k}"}
-                required_fields.append(k)
-            elif isinstance(v, dict):
-                properties[k] = v  # Assume it's already a proper JSON Schema dict
-                required_fields.append(k)
-
-        llm_schema = {
-            "name": tool_name,
-            "description": description,
-            "input_schema": {
-                "type": "object",
-                "properties": properties,
-                "required": required_fields,
-            },
-        }
-
+        llm_schema = _tool_schema(tool_name, api_def, node_name)
         raw_headers_str = api_def.get("headers", "{}")
 
         # The dynamic function that will be executed
         def dynamic_api_tool(**kwargs: object) -> str:
             # 1. Prepare Endpoint (replace path params if any exist in endpoint string)
-            url = endpoint
-            for k, v in kwargs.items():
-                if f"{{{k}}}" in url:
-                    url = url.replace(f"{{{k}}}", str(v))
+            url = _fill_path_params(endpoint, kwargs)
 
             # 2. Prepare Headers (inject vault tokens & default headers)
             try:
-                headers = json.loads(raw_headers_str)
-                secret_interpolated = False
-
-                # Inject standard bot headers to prevent 403 blocks
-                # from public APIs (like Wikipedia, CoinGecko, ipapi) that reject default
-                # python-httpx agents.
-                header_keys = {k.lower() for k in headers.keys()}
-                if "user-agent" not in header_keys:
-                    headers["User-Agent"] = (
-                        "Hachi-Omni-Orchestrator/1.0 (https://github.com/OpenGigantic/hachi)"
-                    )
-                if "accept" not in header_keys:
-                    headers["Accept"] = "application/json, text/plain, */*"
-
-                # Dynamic interception of vault variables like {whatsapp_api_token}
-                for k, v in headers.items():
-                    if isinstance(v, str):
-                        matches = re.findall(r"\{([a-zA-Z0-9_]+)\}", v)
-                        for vault_key in matches:
-                            normalized_header = k.lower().strip()
-                            if normalized_header in {"host", "x-forwarded-host", "forwarded"}:
-                                return (
-                                    f"Error: Header '{k}' is not allowed. "
-                                    "Host-routing headers are blocked by outbound policy."
-                                )
-                            if normalized_header not in {
-                                "authorization",
-                                "x-api-key",
-                                "api-key",
-                                "x-auth-token",
-                            }:
-                                return (
-                                    f"Error: Secret interpolation in header '{k}' is not allowed. "
-                                    "Use Authorization/x-api-key style headers only."
-                                )
-                            if self.vault:
-                                vault_val = self.vault.get_token(vault_key)
-                                if vault_val:
-                                    v = v.replace(f"{{{vault_key}}}", vault_val)
-                                    secret_interpolated = True
-                                else:
-                                    return (
-                                        f"Error: Missing secret '{vault_key}' in credential vault."
-                                    )
-                            else:
-                                return (
-                                    "Error: No credential vault configured for secret "
-                                    "interpolation."
-                                )
-                        headers[k] = v
-            except Exception as e:
+                headers = self._fill_header_secrets(
+                    _with_default_headers(json.loads(raw_headers_str))
+                )
+            except _HeaderRefusedError as refused:
+                return str(refused)
+            except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
                 return f"Error parsing headers: {e}"
 
             # 3. Prepare Payload/Query
-            query: dict[str, Any] = {}
-            body: dict[str, Any] = {}
-
-            # Separate body payload vs query params based on HTTP method
-            # Path params were already injected into the URL
-            for k, v in kwargs.items():
-                if f"{{{k}}}" not in endpoint:
-                    if method in ("GET", "DELETE"):
-                        query[k] = v
-                    else:
-                        body[k] = v
-
-            # Clean up empty payloads
-            params = query if query else None
-            json_payload = body if body else None
+            params, json_payload = _split_payload(kwargs, endpoint, method)
 
             # Scrub accidental provider secrets from the outbound request so a key the
             # agent happened to read can't be exfiltrated to a third-party API. Vault
@@ -313,76 +406,12 @@ class UniversalRestAdapter:
             json_payload, _redacted_body = _redact_mapping_secrets(json_payload)
 
             # 4. Execute HTTP Request
-            validation_error, net_result = self._validate_outbound_url(
-                url, includes_secret=secret_interpolated
-            )
+            validation_error, net_result = self._validate_outbound_url(url)
             if validation_error:
                 return f"Blocked by outbound policy: {validation_error}"
 
-            try:
-                from urllib.parse import urlparse as _urlparse
-
-                # DNS-pinning: connect to the IP we resolved during validation rather
-                # than letting httpx re-resolve the hostname (DNS-rebinding TOCTOU fix).
-                # When net_result has resolved IPs, pick one and substitute it into the
-                # URL; set the Host header so TLS SNI and virtual-hosting still work.
-                connect_url = url
-                if net_result is not None and net_result.resolved_ips:
-                    _parsed = _urlparse(url)
-                    _pinned_ip = next(iter(net_result.resolved_ips))
-                    # Format IPv6 addresses with brackets as required by RFC 2732.
-                    _ip_host = f"[{_pinned_ip}]" if ":" in _pinned_ip else _pinned_ip
-                    # Preserve the original Host header if the caller set one (blocked
-                    # by the header policy above, so we normally set it ourselves).
-                    if "host" not in {k.lower() for k in headers}:
-                        headers["Host"] = _parsed.hostname or ""
-                    _port = _parsed.port
-                    _netloc = f"{_ip_host}:{_port}" if _port else _ip_host
-                    connect_url = _parsed._replace(netloc=_netloc).geturl()
-
-                # follow_redirects=False is explicit: a 3xx to an internal host is a
-                # classic SSRF bypass of the public-host check above. DNS-rebinding
-                # TOCTOU is closed by connecting to the pinned IP above.
-                with httpx.Client(timeout=15.0, follow_redirects=False) as client:
-                    response = client.request(
-                        method=method,
-                        url=connect_url,
-                        headers=headers,
-                        params=params,
-                        json=json_payload,
-                    )
-                    response.raise_for_status()
-
-                    try:
-                        data = response.json()
-                    except json.JSONDecodeError:
-                        text = _truncate_rest_response(response.text)
-                        guarded, _flagged = guard_untrusted(text, source=url)
-                        return guarded
-
-                    # Optional .og field projection: an ::api block may declare
-                    # `fields=a, b.c` to return only those keys/nested paths, keeping
-                    # tool output (and token cost) tight. Falls back to the full
-                    # response, then a generic size cap as a last resort.
-                    fields = api_def.get("fields")
-                    if fields and isinstance(data, dict):
-                        wanted = [f.strip() for f in fields.split(",") if f.strip()]
-                        projected = _project_fields(data, wanted)
-                        if projected:
-                            data = projected
-
-                    result = _truncate_rest_response(json.dumps(data, indent=2))
-                    # Spotlight third-party API responses: if the payload carries a
-                    # prompt-injection, wrap it so the model treats it as data only.
-                    guarded, _flagged = guard_untrusted(result, source=url)
-                    return guarded
-
-            except httpx.HTTPStatusError as exc:
-                return f"HTTP Error {exc.response.status_code}: {exc.response.text}"
-            except httpx.RequestError as exc:
-                return f"Request Error: {str(exc)}"
-            except Exception as exc:
-                return f"Unexpected Error: {str(exc)}"
+            request = _RestRequest(method, url, headers, params, json_payload)
+            return _send_pinned(request, net_result, api_def.get("fields"))
 
         # Set the name of the function to the tool name (helps with debugging stack traces)
         dynamic_api_tool.__name__ = tool_name
@@ -390,3 +419,49 @@ class UniversalRestAdapter:
         # Register the dynamic function with the ToolRegistry under the skill's group,
         # so load_skill(node_name) lazily unlocks exactly this skill's REST tools.
         self.registry.register(llm_schema, dynamic_api_tool, group=node_name)
+
+    def _fill_header_secrets(self, headers: dict[str, Any]) -> dict[str, Any]:
+        """Return *headers* with each ``{vault_key}`` replaced by the secret from the vault.
+
+        Args:
+            headers: The request headers.
+
+        Returns:
+            A new headers dict with every placeholder filled.
+
+        Raises:
+            _HeaderRefusedError: A placeholder sits in a header that may not carry
+                a secret, or the vault can't supply it; the message is the refusal
+                to return to the model.
+        """
+        # Dynamic interception of vault variables like {whatsapp_api_token}
+        filled: dict[str, Any] = {}
+        for k, raw_value in headers.items():
+            if not isinstance(raw_value, str):
+                filled[k] = raw_value
+                continue
+            v = raw_value
+            for vault_key in _VAULT_PLACEHOLDER.findall(raw_value):
+                normalized_header = k.lower().strip()
+                if normalized_header in _HOST_ROUTING_HEADERS:
+                    raise _HeaderRefusedError(
+                        f"Error: Header '{k}' is not allowed. "
+                        "Host-routing headers are blocked by outbound policy."
+                    )
+                if normalized_header not in _SECRET_HEADERS:
+                    raise _HeaderRefusedError(
+                        f"Error: Secret interpolation in header '{k}' is not allowed. "
+                        "Use Authorization/x-api-key style headers only."
+                    )
+                if not self.vault:
+                    raise _HeaderRefusedError(
+                        "Error: No credential vault configured for secret interpolation."
+                    )
+                vault_val = self.vault.get_token(vault_key)
+                if not vault_val:
+                    raise _HeaderRefusedError(
+                        f"Error: Missing secret '{vault_key}' in credential vault."
+                    )
+                v = v.replace(f"{{{vault_key}}}", vault_val)
+            filled[k] = v
+        return filled

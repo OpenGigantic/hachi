@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 # A SessionRunner turns (session_key, user_text) into the agent's reply text.
 # Production runners map the session_key to a persistent AgentSession; tests pass
@@ -32,19 +32,20 @@ class OutboundMessage:
     text: str
 
 
-class ChannelAdapter(ABC):
+class ChannelAdapter(Protocol):
     """Transport for a specific chat platform.
 
     An adapter knows how to receive messages from and send messages to one
     platform. It delegates all reasoning to a :class:`~hachi.channels.router.ChannelRouter`.
+    ``CHANNELS`` in :mod:`hachi.channels.registry` lists the installed adapters.
     """
 
-    name: str = "channel"
+    name: str
 
-    @abstractmethod
     def send(self, message: OutboundMessage) -> None:
         """Deliver a reply to the channel."""
+        ...
 
-    @abstractmethod
     def poll_once(self) -> list[InboundMessage]:
         """Fetch any newly received messages (one batch)."""
+        ...

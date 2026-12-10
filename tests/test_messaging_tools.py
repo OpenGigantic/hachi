@@ -13,32 +13,32 @@ import json
 import pytest
 
 from hachi.channels.base import OutboundMessage
-from hachi.channels.discord import (
+from hachi.channels.discord import DiscordAdapter
+from hachi.channels.slack import SlackAdapter
+from hachi.channels.whatsapp import WhatsAppAdapter
+from hachi.core.agent import IdempotencyGuard, ToolRegistry
+from hachi.integrations.messaging.discord import (
     MAX_CONTENT,
-    DiscordAdapter,
     DiscordError,
     DiscordSender,
 )
-from hachi.channels.discord import (
+from hachi.integrations.messaging.discord import (
     build_bot_request as d_bot_request,
 )
-from hachi.channels.slack import (
-    SlackAdapter,
+from hachi.integrations.messaging.slack import (
     SlackError,
     SlackSender,
 )
-from hachi.channels.slack import (
+from hachi.integrations.messaging.slack import (
     build_bot_request as s_bot_request,
 )
-from hachi.channels.whatsapp import (
+from hachi.integrations.messaging.whatsapp import (
     MAX_TEXT,
-    WhatsAppAdapter,
     WhatsAppError,
     WhatsAppSender,
     build_meta_request,
     build_twilio_request,
 )
-from hachi.core.agent import IdempotencyGuard, ToolRegistry
 from hachi.tools.messaging_tools import register_messaging_tools
 
 
@@ -346,7 +346,7 @@ def test_whatsapp_ssrf_blocked():
     import unittest.mock
 
     with unittest.mock.patch(
-        "hachi.channels.whatsapp.validate_outbound_url",
+        "hachi.integrations.messaging.whatsapp.validate_outbound_url",
         return_value=(False, "private address"),
     ):
         with pytest.raises(WhatsAppError, match="blocked"):

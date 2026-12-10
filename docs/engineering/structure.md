@@ -44,10 +44,9 @@ A layer may import the layers below it, never the ones above.
 | Service | `gateway`, `client`, `sdk` | The REST surface and the code that consumes it. |
 | Engine | `core`, `og_engine`, `tools`, `jobs`, `integrations` | The agent itself. It knows nothing about how it is called. |
 
-`import-linter` checks part of this today: `og_engine` imports only `core`, and the engine doesn't import `cli`, `tui`, or `gateway`.
+`import-linter` checks the whole table: `og_engine` imports only `core`, the engine imports neither the service layer nor the edges, and the service layer doesn't import the edges.
 The known exceptions are listed, with a reason each, in the `[tool.importlinter]` section of `pyproject.toml`.
-One more exception isn't listed yet: `src/hachi/tools/messaging_tools.py` imports the senders in `hachi.channels`.
-A contract for the full table comes with the checks under #238, with that import listed as debt.
+The outbound senders that both the agent's messaging tools and the chat channels use live in the engine, in `src/hachi/integrations/messaging`, and the channels import them from there.
 
 Don't add an exception to make a change pass.
 Route the call through a protocol that the lower layer owns instead.
@@ -197,13 +196,11 @@ Registry tables are tuples or frozen mappings, not lists that code appends to at
 | Kind | Protocol | Registry today | One implementation lives in |
 |:--|:--|:--|:--|
 | Model provider | `AIProvider` in `src/hachi/core/providers/base.py` | `ProviderRegistry` in `src/hachi/core/providers/registry.py` | one module in `providers` |
-| Integration | none yet; `ConnectorDef` in `src/hachi/integrations/connector_registry.py` describes the connection | the `CONNECTORS` list in the same module | one folder, such as `src/hachi/integrations/notion` |
+| Integration | `IntegrationService` in `src/hachi/integrations/service.py` | `NATIVE_INTEGRATIONS` in `src/hachi/integrations/registry.py`; how each third party connects is in `CONNECTORS` in `src/hachi/integrations/connector_registry.py` | one folder, such as `src/hachi/integrations/notion` |
 | Tool | the schema and function pair that `ToolRegistry` in `src/hachi/core/agent/_loop.py` registers | the `TOOL_SPECS` table in `src/hachi/tools/catalog.py` | one module in `src/hachi/tools` |
-| Channel | `ChannelAdapter` in `src/hachi/channels/base.py`, an abstract base class | none yet; `src/hachi/cli/commands/channel.py` builds the Telegram and WhatsApp adapters | one module in `src/hachi/channels` |
+| Channel | `ChannelAdapter` in `src/hachi/channels/base.py` | `CHANNELS` in `src/hachi/channels/registry.py`, which `src/hachi/cli/commands/channel.py` builds its adapters from | one module in `src/hachi/channels` |
 
 Adding one means adding its module or folder, with its own tests, and one registration line.
-A tool's line goes in `orchestrator.py` even though that file is over the size limit; it is covered by the 10-line allowance.
-The tools and channels cleanups move the registration tables into their own modules, and the integrations and channels cleanups add the missing protocols and registries.
 
 Beyond that line, an implementation must not need edits to the loop, the gateway, or another implementation.
 If it does, the protocol is missing something: extend the protocol in its own pull request first.
