@@ -10,6 +10,22 @@ console = Console()
 channel_app = typer.Typer(help="Talk to Hachi from external chat apps (Telegram, WhatsApp, …).")
 
 
+def _prompt_allowlist() -> list[str]:
+    """Ask for the allowed Telegram chat ids until at least one is given.
+
+    BB-193: the router refuses everyone when the allowlist is empty, so setup requires one.
+    """
+    from hachi.channels.telegram_setup import parse_allowlist
+
+    allowlist = parse_allowlist(typer.prompt("Allowed chat ids", default="", show_default=False))
+    while not allowlist:
+        console.print("[yellow]Enter at least one chat id.[/yellow] The bot refuses everyone else.")
+        allowlist = parse_allowlist(
+            typer.prompt("Allowed chat ids", default="", show_default=False)
+        )
+    return allowlist
+
+
 @channel_app.command("telegram")
 def channel_telegram(
     token: str | None = typer.Option(
@@ -61,19 +77,14 @@ def channel_telegram(
 
         console.print(
             "\nWho may talk to this bot? Enter your Telegram [cyan]chat id(s)[/cyan], "
-            "comma-separated.\nLeave blank to allow [bold]anyone[/bold] who messages it "
-            "(only safe for a private bot)."
+            "comma-separated.\nThe bot answers only the ids you list."
         )
-        console.print(
-            "[dim]Tip: message [cyan]@userinfobot[/cyan] to learn your chat id, or leave "
-            "blank now and read it from this console after your first message.[/dim]"
-        )
-        allow_raw = typer.prompt("Allowed chat ids", default="", show_default=False)
-        allowlist_setup = parse_allowlist(allow_raw)
+        console.print("[dim]Tip: message [cyan]@userinfobot[/cyan] to learn your chat id.[/dim]")
+        allowlist_setup = _prompt_allowlist()
         save_allowlist(allowlist_setup)
         console.print(
             f"[green]Saved.[/green] Token stored in the credential vault; "
-            f"allowlist: {allowlist_setup or 'anyone'}.\n"
+            f"allowlist: {allowlist_setup}.\n"
         )
 
     token = resolve_token(token)
@@ -90,8 +101,9 @@ def channel_telegram(
         allowlist = load_allowlist()
     if not allowlist:
         console.print(
-            "[yellow]Heads up:[/yellow] no allowlist set, so anyone who finds this bot can "
-            "use your agent. Restrict it with --setup or --allow <chat-id>."
+            "[yellow]Heads up:[/yellow] no allowlist set, so the bot answers nobody. "
+            "Message it, read your chat id in this console, then add it with --setup "
+            "or --allow <chat-id>."
         )
 
     try:

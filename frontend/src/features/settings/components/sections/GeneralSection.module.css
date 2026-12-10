@@ -1,0 +1,180 @@
+.setupButton {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 0.5px solid var(--hachi-line);
+  color: var(--hachi-ink);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.modeHeading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 17px;
+  margin-bottom: 16px;
+}
+
+.modeRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 0;
+}
+
+.modeIcon {
+  color: var(--hachi-trust);
+  display: inline-flex;
+}
+
+.modeText {
+  flex: 1;
+}
+
+.modeLabel {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.modeDescription {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  margin-top: 2px;
+}
+
+.tierHeading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 17px;
+  margin-bottom: 6px;
+}
+
+.tierIntro {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  margin-bottom: 16px;
+}
+
+.tierOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tierOption {
+  display: flex;
+  gap: 13px;
+  align-items: flex-start;
+  text-align: left;
+  padding: 14px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.tierOptionSelected {
+  border-radius: 12px;
+  border: 1px solid var(--hachi-brand);
+}
+
+.tierOptionUnselected {
+  border-radius: 12px;
+  border: 0.5px solid var(--hachi-line);
+}
+
+.radio {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+
+.radioOn {
+  background: var(--hachi-brand);
+}
+
+.radioOff {
+  background: transparent;
+}
+
+.tierText {
+  flex: 1;
+}
+
+.tierName {
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.tierDescription {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  margin-top: 2px;
+}
+
+.integrationsLink {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--hachi-trust);
+  background: var(--hachi-trust-tint);
+  padding: 10px 12px;
+  border-radius: 10px;
+  margin-top: 12px;
+  border: none;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+}
+
+.appearanceHeading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 17px;
+  margin-bottom: 16px;
+}
+
+.darkModeRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+}
+
+.darkModeIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+}
+
+.darkModeLabel {
+  flex: 1;
+  font-size: 14px;
+}
+
+.setupRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 0;
+}
+
+.setupIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+}
+
+.setupLabel {
+  flex: 1;
+  font-size: 14px;
+}

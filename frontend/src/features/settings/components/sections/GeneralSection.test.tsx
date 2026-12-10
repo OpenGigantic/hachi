@@ -2,11 +2,11 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
-import { useStore } from '../../../lib/store/store';
+import { useStore } from '../../../../lib/store/store';
 
-vi.mock('../../icons/Icon', () => ({ Icon: () => null }));
-vi.mock('../../ui/Switch', () => ({ Switch: () => null }));
-vi.mock('../shared', () => ({
+vi.mock('../../../../components/icons/Icon', () => ({ Icon: () => null }));
+vi.mock('../../../../components/ui/Switch', () => ({ Switch: () => null }));
+vi.mock('../panel', () => ({
   PanelHeader: () => null,
   cardStyle: {},
   sectionHeadingStyle: {},
@@ -14,10 +14,12 @@ vi.mock('../shared', () => ({
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
 
 const mockSetTierLive = vi.fn((_tier: unknown) => Promise.resolve());
-vi.mock('../../../lib/data/domains/setup', async (importOriginal) => {
-  const orig = await importOriginal<typeof import('../../../lib/data/domains/setup')>();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return { ...orig, setTierLive: (tier: any) => mockSetTierLive(tier) };
+vi.mock('../../../../lib/data/domains/setup', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../../../../lib/data/domains/setup')>();
+  return {
+    ...orig,
+    setTierLive: (tier: Parameters<typeof orig.setTierLive>[0]) => mockSetTierLive(tier),
+  };
 });
 
 // jsdom doesn't implement matchMedia

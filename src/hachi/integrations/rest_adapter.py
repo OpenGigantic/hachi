@@ -7,6 +7,7 @@ functions that execute the HTTP requests using `httpx`.
 These dynamic functions are registered directly into the agent's ToolRegistry.
 """
 
+import ipaddress
 import json
 import re
 from collections.abc import Mapping
@@ -241,6 +242,26 @@ def _render_response(response: httpx.Response, url: str, fields: str | None) -> 
     return guarded
 
 
+def _unencrypted_to_remote(url: str) -> bool:
+    """Return whether a request to ``url`` would cross the network unencrypted.
+
+    HTTPS is encrypted, and plain HTTP to ``localhost`` or a loopback address never
+    leaves the machine. A URL that doesn't parse returns False here, because the
+    outbound policy rejects it before any request is made.
+    """
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+    except ValueError:
+        return False
+    if parsed.scheme == "https" or host == "localhost":
+        return False
+    try:
+        return not ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return True
+
+
 class _HeaderRefusedError(HachiError):
     """A header asks for a secret the outbound policy or the vault won't supply."""
 
@@ -388,7 +409,7 @@ class UniversalRestAdapter:
             # 2. Prepare Headers (inject vault tokens & default headers)
             try:
                 headers = self._fill_header_secrets(
-                    _with_default_headers(json.loads(raw_headers_str))
+                    _with_default_headers(json.loads(raw_headers_str)), url
                 )
             except _HeaderRefusedError as refused:
                 return str(refused)
@@ -420,11 +441,12 @@ class UniversalRestAdapter:
         # so load_skill(node_name) lazily unlocks exactly this skill's REST tools.
         self.registry.register(llm_schema, dynamic_api_tool, group=node_name)
 
-    def _fill_header_secrets(self, headers: dict[str, Any]) -> dict[str, Any]:
+    def _fill_header_secrets(self, headers: dict[str, Any], url: str) -> dict[str, Any]:
         """Return *headers* with each ``{vault_key}`` replaced by the secret from the vault.
 
         Args:
             headers: The request headers.
+            url: Where the request goes; a secret goes only over HTTPS or to a loopback host.
 
         Returns:
             A new headers dict with every placeholder filled.
@@ -452,6 +474,12 @@ class UniversalRestAdapter:
                     raise _HeaderRefusedError(
                         f"Error: Secret interpolation in header '{k}' is not allowed. "
                         "Use Authorization/x-api-key style headers only."
+                    )
+                # BB-194: a secret must not cross the network in plain text.
+                if _unencrypted_to_remote(url):
+                    raise _HeaderRefusedError(
+                        "Blocked by outbound policy: a request that carries a vault secret "
+                        "must use https:// (plain http:// is allowed only to localhost)."
                     )
                 if not self.vault:
                     raise _HeaderRefusedError(

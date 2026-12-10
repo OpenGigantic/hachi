@@ -10,12 +10,14 @@
 // Submit delegates to the parent via onSave(name, spec), the same contract the
 // previous inline form used.
 
-import React, { useState, useRef } from 'react';
-import { Icon } from '../icons/Icon';
-import { Modal } from '../ui/Modal';
-import { Button } from '../ui/Button';
-import { probeProvider, type ProviderSpec } from '../../lib/data/domains/providers';
-import { inputStyle, labelStyle } from './shared';
+import type React from 'react';
+import { useState, useRef } from 'react';
+import { Icon } from '../../../components/icons/Icon';
+import { Modal } from '../../../components/ui/Modal';
+import { Button } from '../../../components/ui/Button';
+import { probeProvider, type ProviderSpec } from '../data';
+import styles from './AddProviderDialog.module.css';
+import panelStyles from './panel.module.css';
 
 interface ProviderKind {
   value: string;
@@ -138,12 +140,6 @@ export interface ProviderFormInitial {
   allowed_models_raw?: string;
   headers?: HeaderRow[];
 }
-
-const selectStyle: React.CSSProperties = {
-  ...inputStyle,
-  cursor: 'pointer',
-  font: '14px var(--font-body)',
-};
 
 export function AddProviderDialog({
   isEditing,
@@ -271,53 +267,28 @@ export function AddProviderDialog({
   return (
     <Modal onClose={onClose} titleId="add-provider-title" dirtyGuard={!!apiKey} width={500}>
       {/* Header */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          padding: '20px 22px 16px',
-          borderBottom: '0.5px solid var(--hachi-line)',
-          flexShrink: 0,
-        }}
-      >
+      <div className={styles.header}>
         <div>
-          <h2
-            id="add-provider-title"
-            style={{ margin: 0, fontFamily: 'var(--font-display)', fontWeight: 500, fontSize: 18 }}
-          >
+          <h2 id="add-provider-title" className={styles.title}>
             {isEditing ? `Edit ${name}` : 'Add a provider'}
           </h2>
           {!isEditing && (
-            <div style={{ fontSize: 12, color: 'var(--hachi-muted)', marginTop: 2 }}>
+            <div className={styles.subtitle}>
               Pick a service. Hachi only asks for what it needs.
             </div>
           )}
         </div>
-        <div style={{ flex: 1 }} />
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          style={{
-            border: 'none',
-            background: 'transparent',
-            color: 'var(--hachi-muted)',
-            cursor: 'pointer',
-            display: 'inline-flex',
-            padding: 6,
-            borderRadius: 8,
-          }}
-        >
+        <div className={styles.headerSpacer} />
+        <button type="button" onClick={onClose} aria-label="Close" className={styles.closeButton}>
           <Icon name="x" size={16} />
         </button>
       </div>
 
       {/* Body */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '18px 22px' }}>
+      <div className={styles.body}>
         {!isEditing && (
-          <div style={{ marginBottom: 18 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+          <div className={styles.kindPicker}>
+            <div className={styles.kindGrid}>
               {PROVIDER_KINDS.map((pk) => {
                 const sel = pk.value === kind;
                 return (
@@ -325,41 +296,35 @@ export function AddProviderDialog({
                     key={pk.value}
                     type="button"
                     onClick={() => selectKind(pk.value)}
+                    className={[
+                      styles.kindOption,
+                      sel ? styles.kindOptionSelected : styles.kindOptionUnselected,
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
                     style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '10px 4px',
                       borderRadius: 10,
                       border: `1px solid ${sel ? 'var(--hachi-brand)' : 'var(--hachi-line)'}`,
-                      background: sel ? 'var(--hachi-brand-tint)' : 'var(--hachi-canvas)',
-                      cursor: 'pointer',
                     }}
                   >
                     <span
-                      style={{
-                        width: 24,
-                        height: 24,
-                        borderRadius: 6,
-                        background: pk.brand,
-                        color: '#fff',
-                        display: 'grid',
-                        placeItems: 'center',
-                        fontSize: pk.monogram.length > 1 ? 10 : 12,
-                        fontWeight: 600,
-                        fontFamily: 'var(--font-mono)',
-                      }}
+                      className={[
+                        styles.monogram,
+                        pk.monogram.length > 1 ? styles.monogramMulti : styles.monogramSingle,
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      style={{ background: pk.brand }}
                     >
                       {pk.monogram}
                     </span>
                     <span
-                      style={{
-                        fontSize: 11,
-                        color: sel ? 'var(--hachi-brand)' : 'var(--hachi-ink)',
-                        textAlign: 'center',
-                        lineHeight: 1.2,
-                      }}
+                      className={[
+                        styles.kindLabel,
+                        sel ? styles.kindLabelSelected : styles.kindLabelUnselected,
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
                     >
                       {pk.label}
                     </span>
@@ -370,15 +335,20 @@ export function AddProviderDialog({
           </div>
         )}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className={styles.fields}>
           {/* Name */}
           <div>
-            <label style={labelStyle} htmlFor="provider-name">
+            <label className={panelStyles.label} htmlFor="provider-name">
               Name
             </label>
             <input
               id="provider-name"
-              style={{ ...inputStyle, opacity: isEditing ? 0.6 : 1 }}
+              className={[
+                styles.nameInput,
+                isEditing ? styles.nameInputLocked : styles.nameInputEditable,
+              ]
+                .filter(Boolean)
+                .join(' ')}
               value={name}
               disabled={isEditing}
               onChange={(e) => {
@@ -392,12 +362,12 @@ export function AddProviderDialog({
           {/* Base URL */}
           {meta.needsBase && (
             <div>
-              <label style={labelStyle} htmlFor="provider-base-url">
+              <label className={panelStyles.label} htmlFor="provider-base-url">
                 Base URL
               </label>
               <input
                 id="provider-base-url"
-                style={inputStyle}
+                className={panelStyles.input}
                 value={baseUrl}
                 onChange={(e) => {
                   setBaseUrl(e.target.value);
@@ -411,14 +381,14 @@ export function AddProviderDialog({
           {/* API key */}
           {meta.needsKey && (
             <div>
-              <label style={labelStyle} htmlFor="provider-api-key">
+              <label className={panelStyles.label} htmlFor="provider-api-key">
                 API key{isEditing ? ' (leave blank to keep existing)' : ''}
               </label>
-              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <div className={styles.keyField}>
                 <input
                   id="provider-api-key"
                   type={showApiKey ? 'text' : 'password'}
-                  style={{ ...inputStyle, paddingRight: 38 }}
+                  className={styles.keyInput}
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
                   placeholder={isEditing ? '••••••••' : 'sk-…'}
@@ -428,60 +398,39 @@ export function AddProviderDialog({
                   type="button"
                   onClick={() => setShowApiKey((v) => !v)}
                   aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
-                  style={{
-                    position: 'absolute',
-                    right: 8,
-                    border: 'none',
-                    background: 'transparent',
-                    color: 'var(--hachi-muted)',
-                    cursor: 'pointer',
-                    padding: '2px 4px',
-                    borderRadius: 4,
-                    lineHeight: 1,
-                  }}
+                  className={styles.revealKeyButton}
                 >
                   <Icon name={showApiKey ? 'eye-off' : 'eye'} size={14} />
                 </button>
               </div>
-              <div style={{ fontSize: 11, color: 'var(--hachi-muted)', marginTop: 4 }}>
-                Stored securely, never shown again.
-              </div>
+              <div className={styles.keyHint}>Stored securely, never shown again.</div>
             </div>
           )}
 
           {/* Test connection */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div className={styles.testRow}>
             <button
               type="button"
               onClick={() => void handleTest()}
               disabled={probing}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                height: 36,
-                padding: '0 14px',
-                borderRadius: 10,
-                border: '1px solid var(--hachi-trust)',
-                background: 'transparent',
-                color: 'var(--hachi-trust)',
-                font: '500 13px var(--font-body)',
-                cursor: probing ? 'default' : 'pointer',
-                opacity: probing ? 0.6 : 1,
-              }}
+              className={[
+                styles.testButton,
+                probing ? styles.testButtonBusy : styles.testButtonIdle,
+              ]
+                .filter(Boolean)
+                .join(' ')}
             >
               <Icon name="zap" size={14} />
               {probing ? 'Testing…' : 'Test connection'}
             </button>
             {probeResult && (
               <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: 12.5,
-                  color: probeResult.ok ? 'var(--hachi-success)' : 'var(--hachi-danger)',
-                }}
+                className={[
+                  styles.probeResult,
+                  probeResult.ok ? styles.probeResultOk : styles.probeResultError,
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
                 <Icon name={probeResult.ok ? 'circle-check' : 'circle-alert'} size={14} />
                 {probeResult.detail}
@@ -491,8 +440,8 @@ export function AddProviderDialog({
 
           {/* Model */}
           <div>
-            <label style={labelStyle} htmlFor="provider-model">
-              Default model <span style={{ opacity: 0.8 }}>(optional)</span>
+            <label className={panelStyles.label} htmlFor="provider-model">
+              Default model <span className={styles.optionalTag}>(optional)</span>
             </label>
             {showModelSelect ? (
               <>
@@ -500,7 +449,7 @@ export function AddProviderDialog({
                   id="provider-model"
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
-                  style={selectStyle}
+                  className={styles.modelSelect}
                 >
                   <option value="">Provider default</option>
                   {models.map((m) => (
@@ -517,7 +466,7 @@ export function AddProviderDialog({
               <>
                 <input
                   id="provider-model"
-                  style={inputStyle}
+                  className={panelStyles.input}
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
                   placeholder={meta.modelPlaceholder}
@@ -527,7 +476,7 @@ export function AddProviderDialog({
                     Pick from {models.length} available models
                   </button>
                 ) : (
-                  <div style={{ fontSize: 11, color: 'var(--hachi-muted)', marginTop: 4 }}>
+                  <div className={styles.modelHint}>
                     Leave blank to use the provider's default, or Test connection to pick from a
                     list.
                   </div>
@@ -540,32 +489,21 @@ export function AddProviderDialog({
           <button
             type="button"
             onClick={() => setAdvancedOpen((v) => !v)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              alignSelf: 'flex-start',
-              background: 'transparent',
-              border: 'none',
-              color: 'var(--hachi-trust)',
-              cursor: 'pointer',
-              font: '500 12px var(--font-body)',
-              padding: 0,
-            }}
+            className={styles.advancedToggle}
           >
             <Icon name={advancedOpen ? 'chevron-down' : 'chevron-right'} size={14} />
             Advanced
           </button>
 
           {advancedOpen && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className={styles.advancedFields}>
               <div>
-                <label style={labelStyle} htmlFor="provider-allowed-models">
+                <label className={panelStyles.label} htmlFor="provider-allowed-models">
                   Allowed models (comma-separated, blank = all)
                 </label>
                 <input
                   id="provider-allowed-models"
-                  style={inputStyle}
+                  className={panelStyles.input}
                   value={allowedRaw}
                   onChange={(e) => setAllowedRaw(e.target.value)}
                   placeholder="e.g. claude-haiku-4-5, claude-sonnet-4-6"
@@ -574,19 +512,19 @@ export function AddProviderDialog({
 
               {meta.headers && (
                 <div>
-                  <span style={labelStyle}>Custom HTTP headers (optional)</span>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span className={panelStyles.label}>Custom HTTP headers (optional)</span>
+                  <div className={styles.httpHeaderList}>
                     {headers.map((row) => (
-                      <div key={row.id} style={{ display: 'flex', gap: 8 }}>
+                      <div key={row.id} className={styles.httpHeaderRow}>
                         <input
-                          style={{ ...inputStyle, flex: 1 }}
+                          className={styles.httpHeaderKey}
                           value={row.key}
                           onChange={(e) => setHeader(row.id, 'key', e.target.value)}
                           placeholder="Header name"
                           aria-label="Header name"
                         />
                         <input
-                          style={{ ...inputStyle, flex: 2 }}
+                          className={styles.httpHeaderValue}
                           value={row.value}
                           onChange={(e) => setHeader(row.id, 'value', e.target.value)}
                           placeholder="Value"
@@ -596,37 +534,13 @@ export function AddProviderDialog({
                           type="button"
                           onClick={() => removeHeader(row.id)}
                           aria-label="Remove header"
-                          style={{
-                            height: 40,
-                            width: 40,
-                            borderRadius: 10,
-                            border: '0.5px solid var(--hachi-line)',
-                            background: 'transparent',
-                            color: 'var(--hachi-muted)',
-                            cursor: 'pointer',
-                            fontSize: 16,
-                            flexShrink: 0,
-                          }}
+                          className={styles.removeHeaderButton}
                         >
                           ×
                         </button>
                       </div>
                     ))}
-                    <button
-                      type="button"
-                      onClick={addHeader}
-                      style={{
-                        alignSelf: 'flex-start',
-                        height: 32,
-                        padding: '0 12px',
-                        borderRadius: 8,
-                        border: '0.5px solid var(--hachi-line)',
-                        background: 'transparent',
-                        color: 'var(--hachi-muted)',
-                        fontSize: 13,
-                        cursor: 'pointer',
-                      }}
-                    >
+                    <button type="button" onClick={addHeader} className={styles.addHeaderButton}>
                       + Add header
                     </button>
                   </div>
@@ -635,32 +549,12 @@ export function AddProviderDialog({
             </div>
           )}
 
-          {error && (
-            <div
-              style={{
-                padding: '10px 14px',
-                borderRadius: 10,
-                background: 'var(--hachi-danger-tint)',
-                color: 'var(--hachi-danger)',
-                fontSize: 13,
-              }}
-            >
-              {error}
-            </div>
-          )}
+          {error && <div className={styles.errorBanner}>{error}</div>}
         </div>
       </div>
 
       {/* Footer */}
-      <div
-        style={{
-          display: 'flex',
-          gap: 10,
-          padding: '14px 22px',
-          borderTop: '0.5px solid var(--hachi-line)',
-          flexShrink: 0,
-        }}
-      >
+      <div className={styles.footer}>
         <Button variant="secondary" onClick={onClose} style={{ flex: 1, height: 42 }}>
           Cancel
         </Button>

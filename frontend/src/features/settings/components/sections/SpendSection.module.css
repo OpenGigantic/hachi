@@ -1,0 +1,402 @@
+.capField {
+  flex: 1;
+}
+
+.capLabel {
+  display: block;
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-bottom: 6px;
+}
+
+.capInputRow {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.currencySign {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  color: var(--hachi-muted);
+}
+
+.capInput {
+  flex: 1;
+  height: 42px;
+  padding: 0 14px;
+  background: var(--hachi-canvas);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  color: var(--hachi-ink);
+  outline: none;
+}
+
+.capInputInvalid {
+  border-radius: 10px;
+  border: 0.5px solid var(--hachi-danger);
+}
+
+.capInputValid {
+  border-radius: 10px;
+  border: 0.5px solid var(--hachi-trust);
+}
+
+.capError {
+  font-size: 11.5px;
+  color: var(--hachi-danger);
+  margin-top: 4px;
+}
+
+.capDisplay {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 42px;
+  padding: 0 14px;
+  background: var(--hachi-canvas);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  color: var(--hachi-ink);
+  cursor: pointer;
+  text-align: left;
+}
+
+.editIcon {
+  color: var(--hachi-muted);
+  font-size: 12px;
+}
+
+.breakdownLoading {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  padding: 8px 0;
+}
+
+.breakdownEmpty {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  font-style: italic;
+}
+
+.breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.modelsHeading {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hachi-muted);
+  margin-bottom: 6px;
+}
+
+.modelsTable {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.modelHeader {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hachi-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 6px 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+  text-align: left;
+}
+
+.modelInHeader {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hachi-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 6px 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+  text-align: right;
+}
+
+.modelOutHeader {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hachi-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 6px 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+  text-align: right;
+}
+
+.modelCostHeader {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hachi-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 6px 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+  text-align: right;
+}
+
+.featuresHeading {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hachi-muted);
+  margin-bottom: 6px;
+}
+
+.featuresTable {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.featureHeader {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hachi-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 6px 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+  text-align: left;
+}
+
+.featureTokensHeader {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hachi-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 6px 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+  text-align: right;
+}
+
+.featureCallsHeader {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hachi-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 6px 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+  text-align: right;
+}
+
+.featureCostHeader {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hachi-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 6px 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+  text-align: right;
+}
+
+.modalitiesHeading {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hachi-muted);
+  margin-bottom: 6px;
+}
+
+.modalityList {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.modalityTile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--hachi-canvas);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 9px;
+  padding: 7px 14px;
+  min-width: 80px;
+}
+
+.modalityName {
+  font-size: 11px;
+  color: var(--hachi-muted);
+  text-transform: capitalize;
+}
+
+.modalityAmount {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.totalsRow {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sessionTile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--hachi-canvas);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 9px;
+  padding: 7px 14px;
+  min-width: 110px;
+}
+
+.sessionLabel {
+  font-size: 11px;
+  color: var(--hachi-muted);
+}
+
+.sessionAmount {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.sessionTurns {
+  font-size: 11px;
+  color: var(--hachi-muted);
+}
+
+.allTimeTile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--hachi-canvas);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 9px;
+  padding: 7px 14px;
+  min-width: 110px;
+}
+
+.allTimeLabel {
+  font-size: 11px;
+  color: var(--hachi-muted);
+}
+
+.allTimeAmount {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.limitsHeader {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 16px;
+}
+
+.limitsIcon {
+  color: var(--hachi-ink);
+  display: inline-flex;
+}
+
+.capRow {
+  display: flex;
+  margin-bottom: 18px;
+  gap: 14px;
+}
+
+.todayLabel {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-bottom: 8px;
+}
+
+.meter {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--hachi-line);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.meterFill {
+  height: 100%;
+  background: var(--hachi-brand);
+  border-radius: 999px;
+  transition: width var(--dur) var(--ease);
+}
+
+.costSummary {
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.breakdownHeader {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+}
+
+.breakdownIcon {
+  color: var(--hachi-ink);
+  display: inline-flex;
+}
+
+/* Breakdown table cells. The column classes come after .cell so they win. */
+.cell {
+  font-size: 12.5px;
+  padding: 7px 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+  font-family: var(--font-mono);
+  color: var(--hachi-ink);
+}
+
+.bodyRow:last-child .cell {
+  border-bottom: none;
+}
+
+.modelCell {
+  font-family: var(--font-body);
+  font-weight: 500;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.featureCell {
+  font-family: var(--font-body);
+  font-weight: 500;
+  text-transform: capitalize;
+}
+
+.countCell {
+  text-align: right;
+  color: var(--hachi-muted);
+}
+
+.costCell {
+  text-align: right;
+}
+
+/* Stack the two cap inputs on small screens. */
+@media (max-width: 767px) {
+  .capRow {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .capRow > * {
+    flex: unset;
+    width: 100%;
+  }
+}

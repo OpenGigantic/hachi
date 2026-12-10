@@ -1711,7 +1711,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 
 - Symptom: the TUI's schedule rows showed `â€”` instead of a dash for a missing next run, and the voice settings panel showed `Savingâ€¦` and similar text. <!-- prose: ignore[mojibake] -->
   Separately, empty table cells showed one marker in the TUI and web UI and a hyphen in the CLI.
-- Root cause: the cockpit models, now in `src/hachi/client/models/`, and `frontend/src/components/settings/VoiceSettings.tsx` had been saved after their UTF-8 text was read as Windows-1252, which turns one character into three.
+- Root cause: the cockpit models, now in `src/hachi/client/models/`, and the voice settings, now in `frontend/src/features/settings/components/VoiceSettings.tsx`, had been saved after their UTF-8 text was read as Windows-1252, which turns one character into three.
   Every surface also wrote its empty marker as its own literal.
 - Avoid: write the empty-value marker through `EMPTY_VALUE` (`hachi.core.display` in Python, `frontend/src/lib/ui/format.ts` in the frontend), never as a literal; and keep source files in UTF-8.
   `scripts/check_prose.py` flags garbled text with the `mojibake` rule.
@@ -2285,6 +2285,38 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Fix: the guard uses `Path.is_relative_to`, which compares whole path parts.
 - Avoid: never test path containment with string prefixes; use `Path.is_relative_to` or `relative_to` on resolved paths.
 - Locked by: `tests/unit/integrations/test_google_drive_upload.py::test_a_symlink_into_a_sibling_folder_with_the_same_prefix_is_refused` (needs an OS account that can create symlinks, so it runs on CI's Linux and macOS jobs).
+
+### BB-193: Telegram setup promised open access while the bot refused everyone
+
+- Symptom: `hachi channel telegram --setup` said a blank allowlist allows anyone, and a run with no allowlist warned that anyone could use the agent, yet the bot answered every sender with "You're not authorized to use this assistant."
+- Root cause: `ChannelRouter` in `src/hachi/channels/router.py` fails closed when no allowlist is given, unless the caller passes `allow_all_when_no_allowlist=True`, which `src/hachi/cli/commands/channel.py` never does; the CLI text described the opposite policy.
+- Fix: setup asks again until you enter at least one chat id, and a run with no allowlist says the bot answers nobody and how to find your chat id; the router stays fail-closed.
+- Avoid: when you describe an access policy in a prompt or warning, take it from the code that enforces it, and test the text against that code.
+- Locked by: `tests/test_telegram_setup.py::TestChannelTelegramSetupCmd::test_setup_asks_again_until_an_allowlist_is_given` and `::test_run_without_an_allowlist_says_the_bot_answers_nobody`.
+
+### BB-194: A REST tool sent vault secrets over plain HTTP
+
+- Symptom: a `.og` `::api` tool whose headers used a vault placeholder such as `Bearer {api_token}` sent the secret to an `http://` endpoint, so it crossed the network unencrypted.
+- Root cause: `UniversalRestAdapter._fill_header_secrets` in `src/hachi/integrations/rest_adapter.py` checked which headers may carry a secret but not how the request would travel, and the outbound policy allows both schemes.
+- Fix: before it reads the vault, the adapter refuses to fill a secret into a request whose URL is not `https://`, unless the host is `localhost` or a loopback address, and the tool tells the model why.
+- Avoid: check the transport before you attach a credential, and read the secret only after the request may carry it.
+- Locked by: `tests/unit/integrations/test_rest_secret_transport.py::test_a_secret_is_not_sent_over_plain_http`.
+
+### BB-195: The meeting monitor polled a meeting with no end time forever
+
+- Symptom: after `google_monitor_meeting` saw a meeting start, it polled every 30 seconds until Google reported an end time, so a meeting record that never got one kept a background thread polling for as long as Hachi ran.
+- Root cause: `_wait_for_end` in `src/hachi/integrations/google/meet.py` looped with no deadline, while the start and transcript phases each had one.
+- Fix: the phase gives up after `_MEETING_MAX_SECONDS` (8 hours) and fails the job with a message that names the limit.
+- Avoid: give every polling loop a deadline, and fail with a message that names it.
+- Locked by: `tests/unit/integrations/test_meet_monitor.py::test_a_meeting_that_never_ends_stops_the_monitor_after_eight_hours`.
+
+### BB-196: The free-time tool ignored the meeting length it asked for
+
+- Symptom: `google_find_free_time` took `duration_minutes` and promised to find a free slot, but only listed the busy windows, so the model had to work out a slot itself.
+- Root cause: `find_free_time` in `src/hachi/integrations/google/calendar/_actions.py` never used `duration_minutes`; a comment called the busy list "simplified logic".
+- Fix: `_first_free_slot` returns the first gap of the requested length within working hours (09:00 to 17:00 in the user's timezone) over the next `days_ahead` days, and the reply names it, or says no slot fits, alongside the busy windows.
+- Avoid: when a tool's schema takes a parameter, use it or remove it; an ignored parameter tells the model the tool does work it doesn't.
+- Locked by: `tests/unit/integrations/test_calendar_free_slot.py::test_a_free_day_offers_the_next_hour_from_now` and the other tests in that file.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

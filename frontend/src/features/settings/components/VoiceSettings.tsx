@@ -7,17 +7,19 @@
 //
 // Data: GET/PUT /voice/config, POST /voice/speak (preview/test). UI-only redesign.
 
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   getVoiceConfig,
   setVoiceConfig,
   speakText,
   type VoiceConfig,
   type VoiceConfigPatch,
-} from '../../lib/data/domains/voice';
-import { Icon } from '../icons/Icon';
-import { cardStyle, sectionHeadingStyle, PanelHeader } from './shared';
-import { Input } from '../ui/Input';
+} from '../../../lib/data/domains/voice';
+import { Icon } from '../../../components/icons/Icon';
+import { PanelHeader } from './panel';
+import { Input } from '../../../components/ui/Input';
+import styles from './VoiceSettings.module.css';
+import panelStyles from './panel.module.css';
 
 const OPENAI_VOICES = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'];
 const SAMPLE_TEXT = "Hi, I'm Hachi. This is how I'll sound.";
@@ -85,6 +87,7 @@ export default function VoiceSettings() {
   }
 
   // Cleanup on unmount.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs only on unmount; listing stopAudio would run the cleanup after every render
   useEffect(() => () => stopAudio(), []);
 
   async function play(key: string, voice: string) {
@@ -150,9 +153,7 @@ export default function VoiceSettings() {
     return (
       <div>
         <PanelHeader title="Voice" subtitle="Talk to Hachi, and let it talk back." />
-        <div style={{ ...cardStyle, fontSize: 13, color: 'var(--hachi-muted)' }}>
-          Loading voice config…
-        </div>
+        <div className={styles.loadingCard}>Loading voice config…</div>
       </div>
     );
   }
@@ -161,28 +162,24 @@ export default function VoiceSettings() {
     <div>
       <PanelHeader title="Voice" subtitle="Talk to Hachi, and let it talk back." />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div className={styles.sections}>
         {/* Status hero */}
-        <div style={{ ...cardStyle, display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div className={styles.statusCard}>
           <div
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 12,
-              background: configured ? 'var(--hachi-success-tint)' : 'var(--hachi-cream)',
-              color: configured ? 'var(--hachi-success)' : 'var(--hachi-muted)',
-              display: 'grid',
-              placeItems: 'center',
-              flexShrink: 0,
-            }}
+            className={[
+              styles.statusIcon,
+              configured ? styles.statusIconReady : styles.statusIconPending,
+            ]
+              .filter(Boolean)
+              .join(' ')}
           >
             <Icon name="mic" size={22} />
           </div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 15, fontWeight: 500 }}>
+          <div className={styles.statusText}>
+            <div className={styles.statusTitle}>
               {configured ? 'Voice is ready' : "Voice isn't set up yet"}
             </div>
-            <div style={{ fontSize: 12.5, color: 'var(--hachi-muted)', marginTop: 2 }}>
+            <div className={styles.statusDetail}>
               {configured
                 ? `Listening with Whisper · speaking with ${spokenVoice} (${ttsProvider})`
                 : 'Add an API key under Advanced to enable speech.'}
@@ -193,20 +190,7 @@ export default function VoiceSettings() {
             onClick={() =>
               void play('__test__', ttsProvider === 'elevenlabs' ? elVoiceId : ttsVoice)
             }
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              height: 34,
-              padding: '0 14px',
-              borderRadius: 10,
-              border: '0.5px solid var(--hachi-line)',
-              background: 'var(--hachi-canvas)',
-              color: 'var(--hachi-ink)',
-              font: '500 13px var(--font-body)',
-              cursor: 'pointer',
-              flexShrink: 0,
-            }}
+            className={styles.testButton}
           >
             <Icon name={previewing === '__test__' ? 'volume-2' : 'play'} size={14} />
             {previewing === '__test__' ? 'Playing…' : 'Test voice'}
@@ -214,19 +198,11 @@ export default function VoiceSettings() {
         </div>
 
         {/* Hachi's voice (TTS) */}
-        <div style={cardStyle}>
-          <h3 style={{ ...sectionHeadingStyle, marginBottom: 14 }}>Hachi's voice</h3>
+        <div className={panelStyles.card}>
+          <h3 className={styles.cardHeading}>Hachi's voice</h3>
 
-          <div style={{ fontSize: 12, color: 'var(--hachi-muted)', marginBottom: 8 }}>Provider</div>
-          <div
-            style={{
-              display: 'inline-flex',
-              border: '0.5px solid var(--hachi-line)',
-              borderRadius: 10,
-              overflow: 'hidden',
-              marginBottom: 18,
-            }}
-          >
+          <div className={styles.providerLabel}>Provider</div>
+          <div className={styles.providerToggle}>
             {ttsProviders.map((p, i) => {
               const sel = ttsProvider === p;
               return (
@@ -237,15 +213,14 @@ export default function VoiceSettings() {
                     setTtsProvider(p);
                     stopAudio();
                   }}
-                  style={{
-                    padding: '8px 18px',
-                    border: 'none',
-                    borderLeft: i > 0 ? '0.5px solid var(--hachi-line)' : 'none',
-                    background: sel ? 'var(--hachi-brand)' : 'var(--hachi-surface)',
-                    color: sel ? '#fff' : 'var(--hachi-muted)',
-                    font: `${sel ? 500 : 400} 13px var(--font-body)`,
-                    cursor: 'pointer',
-                  }}
+                  className={[
+                    styles.providerOption,
+                    i > 0 ? styles.providerOptionDivided : styles.providerOptionFirst,
+                    sel ? styles.providerOptionSelected : styles.providerOptionIdle,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  style={{ font: `${sel ? 500 : 400} 13px var(--font-body)` }}
                 >
                   {p}
                 </button>
@@ -254,7 +229,7 @@ export default function VoiceSettings() {
           </div>
 
           {ttsProvider === 'elevenlabs' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className={styles.elevenLabsFields}>
               <Input
                 label="ElevenLabs voice ID"
                 value={elVoiceId}
@@ -265,20 +240,7 @@ export default function VoiceSettings() {
               <button
                 type="button"
                 onClick={() => void play('voice:el', elVoiceId)}
-                style={{
-                  alignSelf: 'flex-start',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  height: 32,
-                  padding: '0 13px',
-                  borderRadius: 9,
-                  border: '0.5px solid var(--hachi-line)',
-                  background: 'var(--hachi-canvas)',
-                  color: 'var(--hachi-ink)',
-                  font: '500 12.5px var(--font-body)',
-                  cursor: 'pointer',
-                }}
+                className={styles.previewButton}
               >
                 <Icon name={previewing === 'voice:el' ? 'volume-2' : 'play'} size={13} />
                 {previewing === 'voice:el' ? 'Playing…' : 'Preview voice'}
@@ -286,10 +248,10 @@ export default function VoiceSettings() {
             </div>
           ) : (
             <>
-              <div style={{ fontSize: 12, color: 'var(--hachi-muted)', marginBottom: 8 }}>
-                Voice <span style={{ opacity: 0.8 }}>(click one to hear it)</span>
+              <div className={styles.voiceLabel}>
+                Voice <span className={styles.voiceHint}>(click one to hear it)</span>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <div className={styles.voicePicker}>
                 {voices.map((v) => {
                   const sel = ttsVoice === v;
                   const isPlaying = previewing === `voice:${v}`;
@@ -302,18 +264,16 @@ export default function VoiceSettings() {
                         setTtsVoice(v);
                         void play(`voice:${v}`, v);
                       }}
+                      className={[
+                        styles.voiceOption,
+                        sel ? styles.voiceOptionSelected : styles.voiceOptionIdle,
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
                       style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 7,
-                        padding: '7px 12px',
                         borderRadius: 9,
                         border: `1px solid ${sel ? 'var(--hachi-brand)' : 'var(--hachi-line)'}`,
-                        background: sel ? 'var(--hachi-brand-tint)' : 'var(--hachi-canvas)',
-                        color: sel ? 'var(--hachi-brand)' : 'var(--hachi-ink)',
                         font: `${sel ? 500 : 400} 12.5px var(--font-body)`,
-                        cursor: 'pointer',
-                        textTransform: 'capitalize',
                       }}
                     >
                       <Icon
@@ -329,64 +289,38 @@ export default function VoiceSettings() {
             </>
           )}
 
-          {previewError && (
-            <div style={{ fontSize: 12, color: 'var(--hachi-danger)', marginTop: 12 }}>
-              {previewError}
-            </div>
-          )}
+          {previewError && <div className={styles.previewError}>{previewError}</div>}
         </div>
 
         {/* Understanding you (STT) */}
-        <div style={cardStyle}>
-          <h3 style={{ ...sectionHeadingStyle, marginBottom: 14 }}>Understanding you</h3>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-            <span style={{ color: 'var(--hachi-muted)', display: 'inline-flex' }}>
+        <div className={panelStyles.card}>
+          <h3 className={styles.sttHeading}>Understanding you</h3>
+          <div className={styles.sttRow}>
+            <span className={styles.sttIcon}>
               <Icon name="mic" size={18} />
             </span>
-            <div style={{ flex: 1, fontSize: 13 }}>
+            <div className={styles.sttText}>
               Speech recognition uses OpenAI Whisper. Tap the mic in the conversation composer to
               talk instead of type.
             </div>
-            <span
-              style={{
-                fontSize: 11,
-                fontWeight: 500,
-                color: 'var(--hachi-trust)',
-                background: 'var(--hachi-trust-tint)',
-                padding: '3px 9px',
-                borderRadius: 999,
-                flexShrink: 0,
-              }}
-            >
-              On
-            </span>
+            <span className={styles.sttBadge}>On</span>
           </div>
         </div>
 
         {/* Advanced */}
-        <div style={cardStyle}>
+        <div className={panelStyles.card}>
           <button
             type="button"
             onClick={() => setAdvancedOpen((v) => !v)}
             aria-expanded={advancedOpen}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 11,
-              width: '100%',
-              background: 'transparent',
-              border: 'none',
-              padding: 0,
-              cursor: 'pointer',
-              textAlign: 'left',
-            }}
+            className={styles.advancedToggle}
           >
-            <span style={{ color: 'var(--hachi-muted)', display: 'inline-flex' }}>
+            <span className={styles.advancedIcon}>
               <Icon name="settings" size={17} />
             </span>
-            <div style={{ flex: 1 }}>
-              <div style={{ ...sectionHeadingStyle, fontSize: 15 }}>Advanced</div>
-              <div style={{ fontSize: 12, color: 'var(--hachi-muted)', marginTop: 2 }}>
+            <div className={styles.advancedText}>
+              <div className={styles.advancedTitle}>Advanced</div>
+              <div className={styles.advancedSummary}>
                 API key env vars, models, custom endpoints
               </div>
             </div>
@@ -394,23 +328,13 @@ export default function VoiceSettings() {
           </button>
 
           {advancedOpen && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 18 }}>
-              <div style={{ fontSize: 12.5, color: 'var(--hachi-muted)' }}>
+            <div className={styles.advancedFields}>
+              <div className={styles.advancedNote}>
                 Keys are referenced by the name of the environment variable that holds them; they
                 are never stored in settings directly.
               </div>
 
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 600,
-                  color: 'var(--hachi-muted)',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.06em',
-                }}
-              >
-                Speech-to-text (Whisper)
-              </div>
+              <div className={styles.sttGroupLabel}>Speech-to-text (Whisper)</div>
               <Input
                 label="STT API key env var"
                 value={sttApiKeyEnv}
@@ -434,18 +358,7 @@ export default function VoiceSettings() {
 
               {ttsProvider === 'openai' ? (
                 <>
-                  <div
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 600,
-                      color: 'var(--hachi-muted)',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.06em',
-                      marginTop: 4,
-                    }}
-                  >
-                    Text-to-speech (OpenAI)
-                  </div>
+                  <div className={styles.openaiGroupLabel}>Text-to-speech (OpenAI)</div>
                   <Input
                     label="TTS API key env var"
                     value={ttsApiKeyEnv}
@@ -468,18 +381,7 @@ export default function VoiceSettings() {
                 </>
               ) : (
                 <>
-                  <div
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 600,
-                      color: 'var(--hachi-muted)',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.06em',
-                      marginTop: 4,
-                    }}
-                  >
-                    Text-to-speech (ElevenLabs)
-                  </div>
+                  <div className={styles.elevenLabsGroupLabel}>Text-to-speech (ElevenLabs)</div>
                   <Input
                     label="ElevenLabs API key env var"
                     value={elApiKeyEnv}
@@ -494,29 +396,19 @@ export default function VoiceSettings() {
         </div>
 
         {/* Save */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div className={styles.saveRow}>
           <button
             type="button"
             onClick={() => void handleSave()}
             disabled={saving}
-            style={{
-              height: 38,
-              padding: '0 18px',
-              borderRadius: 10,
-              border: 'none',
-              background: 'var(--hachi-brand-hover)',
-              color: 'var(--hachi-canvas)',
-              font: '500 13px var(--font-body)',
-              cursor: saving ? 'default' : 'pointer',
-              opacity: saving ? 0.6 : 1,
-            }}
+            className={[styles.saveButton, saving ? styles.saveButtonBusy : styles.saveButtonReady]
+              .filter(Boolean)
+              .join(' ')}
           >
             {saving ? 'Saving…' : 'Save voice settings'}
           </button>
-          {saveOk && <span style={{ fontSize: 13, color: 'var(--hachi-trust)' }}>Saved</span>}
-          {saveError && (
-            <span style={{ fontSize: 13, color: 'var(--hachi-danger)' }}>{saveError}</span>
-          )}
+          {saveOk && <span className={styles.savedNotice}>Saved</span>}
+          {saveError && <span className={styles.saveErrorText}>{saveError}</span>}
         </div>
       </div>
     </div>

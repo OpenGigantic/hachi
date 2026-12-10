@@ -81,7 +81,8 @@ class CalendarService(_CalendarActions):
         registry.register(
             {
                 "name": "google_find_free_time",
-                "description": "Analyze the calendar to find free time slots. Returns a list of "
+                "description": "Analyze the calendar to find free time slots. Returns the first "
+                "free slot of the requested length in working hours (09:00 to 17:00) and the "
                 "busy periods to avoid.",
                 "input_schema": {
                     "type": "object",

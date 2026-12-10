@@ -3,7 +3,8 @@
 // on mobile. Mirrors the app sidebar's NavItem idiom (icon + label, brand-tint
 // active state).
 
-import { Icon } from '../icons/Icon';
+import { Icon } from '../../../components/icons/Icon';
+import styles from './SettingsNav.module.css';
 
 export interface SettingsSection {
   key: string;
@@ -57,10 +58,9 @@ function NavButton({
       }}
     >
       <span
-        style={{
-          display: 'inline-flex',
-          color: active ? 'var(--hachi-brand)' : 'var(--hachi-muted)',
-        }}
+        className={[styles.navIcon, active ? styles.navIconActive : styles.navIconInactive]
+          .filter(Boolean)
+          .join(' ')}
       >
         <Icon name={section.icon} size={16} />
       </span>

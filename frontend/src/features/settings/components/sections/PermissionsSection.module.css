@@ -1,0 +1,321 @@
+.inlineInput {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inlineInputField {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 0.5px solid var(--hachi-trust);
+  background: var(--hachi-canvas);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--hachi-ink);
+  outline: none;
+  width: 160px;
+}
+
+.addButton {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: none;
+  background: var(--hachi-trust);
+  color: #fff;
+  font: 500 12px var(--font-body);
+}
+
+.addButtonEnabled {
+  cursor: pointer;
+  opacity: 1;
+}
+
+.addButtonDisabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.cancelButton {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 0.5px solid var(--hachi-line);
+  background: transparent;
+  color: var(--hachi-muted);
+  font: 500 12px var(--font-body);
+  cursor: pointer;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--hachi-cream);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--hachi-ink);
+}
+
+.chipRemoveButton {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  padding: 0;
+  transition: color var(--dur-fast) var(--ease);
+}
+
+.addChipButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 0.5px dashed var(--hachi-line);
+  background: transparent;
+  color: var(--hachi-trust);
+  font: 500 12px var(--font-body);
+  cursor: pointer;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.leashHeader {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 6px;
+}
+
+.leashIcon {
+  color: var(--hachi-brand);
+  display: inline-flex;
+}
+
+.leashSubtitle {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  margin-bottom: 16px;
+}
+
+.loadingState {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--hachi-muted);
+  padding: 14px;
+  border-radius: 12px;
+  border: 0.5px solid var(--hachi-line);
+  background: var(--hachi-canvas);
+}
+
+.leashOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.leashOption {
+  display: flex;
+  gap: 13px;
+  align-items: flex-start;
+  text-align: left;
+  padding: 14px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.leashOptionSelected {
+  border-radius: 12px;
+  border: 1px solid var(--hachi-brand);
+}
+
+.leashOptionUnselected {
+  border-radius: 12px;
+  border: 0.5px solid var(--hachi-line);
+}
+
+.radioDot {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+
+.radioDotSelected {
+  background: var(--hachi-brand);
+}
+
+.radioDotUnselected {
+  background: transparent;
+}
+
+.leashOptionText {
+  flex: 1;
+}
+
+.tierName {
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.tierDesc {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  margin-top: 2px;
+}
+
+.openWarning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--hachi-danger);
+  background: var(--hachi-danger-tint);
+  padding: 10px 12px;
+  border-radius: 10px;
+  margin-top: 12px;
+}
+
+.restartNote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-top: 14px;
+}
+
+.askHeading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 17px;
+  margin-bottom: 16px;
+}
+
+.askEmpty {
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.askRule {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 0;
+}
+
+.askRuleDivided {
+  border-bottom: 0.5px solid var(--hachi-line);
+}
+
+.askRuleLast {
+  border-bottom: none;
+}
+
+.askRuleText {
+  flex: 1;
+}
+
+.askRuleLabel {
+  font-size: 14px;
+}
+
+.reachHeader {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 6px;
+}
+
+.reachIcon {
+  color: var(--hachi-trust);
+  display: inline-flex;
+}
+
+.operatorBadge {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hachi-trust);
+  background: var(--hachi-trust-tint);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.reachSubtitle {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  margin-bottom: 16px;
+}
+
+.folderLabel {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-bottom: 8px;
+}
+
+.folderList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.commandLabel {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-bottom: 8px;
+}
+
+.commandList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.toolsLabel {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-bottom: 4px;
+}
+
+.toolRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 0;
+}
+
+.toolRowDivided {
+  border-bottom: 0.5px solid var(--hachi-line);
+}
+
+.toolRowLast {
+  border-bottom: none;
+}
+
+.toolText {
+  flex: 1;
+}
+
+.toolName {
+  font-size: 14px;
+}
+
+.toolScope {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  font-family: var(--font-mono);
+  margin-top: 1px;
+}

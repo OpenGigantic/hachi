@@ -128,7 +128,7 @@ Shapes are derived from `src/hachi/`; verify against the source if unsure.
 - `GET /sessions?limit=10` → recent sessions (verify the shape through `core/sessions/_store.py` `get_recent_sessions`) → UI `Session[]`.
 - Live run (`run.tsx`): if time permits, drive `runLines`/`runPack`/`runSteps` from the same SSE stream; otherwise leave the existing simulation and add a `// TODO(live-run)`.
 
-### Settings, config, and models (`routes/settings.tsx`)
+### Settings, config, and models (`features/settings/`)
 
 - `GET /config` → effective config (`model_dump`, null fields omitted).
   Top-level keys include `provider { kind, model, base_url?, api_key_ref?, api_key_env? }`, `permissions { tier: "sandbox"|"guided"|"unrestricted", ... }`, `memory { enable_session_history, enable_semantic_memory }`, `capabilities { ... }`.

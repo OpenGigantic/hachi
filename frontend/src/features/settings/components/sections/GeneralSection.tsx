@@ -4,11 +4,13 @@
 
 import { useState, useEffect } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { useStore } from '../../../lib/store/store';
-import { Icon } from '../../icons/Icon';
-import { Switch } from '../../ui/Switch';
-import { setTierLive, type WizardTier } from '../../../lib/data/domains/setup';
-import { cardStyle, sectionHeadingStyle, PanelHeader } from '../shared';
+import { useStore } from '../../../../lib/store/store';
+import { Icon } from '../../../../components/icons/Icon';
+import { Switch } from '../../../../components/ui/Switch';
+import { setTierLive, type WizardTier } from '../../../../lib/data/domains/setup';
+import { PanelHeader } from '../panel';
+import styles from './GeneralSection.module.css';
+import panelStyles from '../panel.module.css';
 
 const TIER_OPTIONS: { k: WizardTier; name: string; desc: string }[] = [
   { k: 'lightning', name: 'Lightning', desc: 'Fastest start: only provider and safety.' },
@@ -25,19 +27,9 @@ function SetupButton({ onClick, children }: { onClick: () => void; children: Rea
   return (
     <button
       type="button"
-      className="hachi-setup-btn"
+      className={['hachi-setup-btn', styles.setupButton].filter(Boolean).join(' ')}
       onClick={onClick}
-      style={{
-        height: 34,
-        padding: '0 14px',
-        borderRadius: 10,
-        border: '0.5px solid var(--hachi-line)',
-        background: 'var(--hachi-canvas)',
-        color: 'var(--hachi-ink)',
-        font: '500 13px var(--font-body)',
-        cursor: 'pointer',
-        transition: 'background var(--dur-fast) var(--ease)',
-      }}
+      style={{ background: 'var(--hachi-canvas)' }}
     >
       {children}
     </button>
@@ -73,19 +65,19 @@ export default function GeneralSection() {
   const themeIcon = isDark ? 'moon' : 'sun';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+    <div className={styles.section}>
       <PanelHeader title="General" subtitle="How Hachi looks and behaves day to day." />
 
       {/* Mode */}
-      <div style={cardStyle}>
-        <h3 style={{ ...sectionHeadingStyle, marginBottom: 16 }}>Mode</h3>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '11px 0' }}>
-          <span style={{ color: 'var(--hachi-trust)', display: 'inline-flex' }}>
+      <div className={panelStyles.card}>
+        <h3 className={styles.modeHeading}>Mode</h3>
+        <div className={styles.modeRow}>
+          <span className={styles.modeIcon}>
             <Icon name="cpu" size={17} />
           </span>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 14, fontWeight: 500 }}>Operator mode</div>
-            <div style={{ fontSize: 13, color: 'var(--hachi-muted)', marginTop: 2 }}>
+          <div className={styles.modeText}>
+            <div className={styles.modeLabel}>Operator mode</div>
+            <div className={styles.modeDescription}>
               Shows tool signatures, expanded cards, and advanced controls. For power users and
               integrators.
             </div>
@@ -95,16 +87,16 @@ export default function GeneralSection() {
       </div>
 
       {/* Setup tier */}
-      <div style={cardStyle}>
-        <h3 style={{ ...sectionHeadingStyle, marginBottom: 6 }}>Setup tier</h3>
-        <div style={{ fontSize: 13, color: 'var(--hachi-muted)', marginBottom: 16 }}>
+      <div className={panelStyles.card}>
+        <h3 className={styles.tierHeading}>Setup tier</h3>
+        <div className={styles.tierIntro}>
           How much of Hachi is switched on. Higher tiers unlock memory, integrations, and advanced
           controls. This is separate from the safety leash in Permissions.
         </div>
         <div
           role="radiogroup"
           aria-label="Setup tier"
-          style={{ display: 'flex', flexDirection: 'column', gap: 9 }}
+          className={styles.tierOptions}
           onKeyDown={(e) => {
             const ARROW = new Set([
               'ArrowDown',
@@ -149,7 +141,9 @@ export default function GeneralSection() {
             const committed = effectiveTier === opt.k;
             const isFocused = highlighted === opt.k;
             return (
+              // biome-ignore lint/a11y/useSemanticElements: a button with role radio gives the roving focus and arrow keys the group handles; a native radio would change the markup and styling
               <button
+                type="button"
                 key={opt.k}
                 data-tier={opt.k}
                 role="radio"
@@ -159,42 +153,33 @@ export default function GeneralSection() {
                   handleSetTier(opt.k);
                   setHighlighted(null);
                 }}
+                className={[
+                  styles.tierOption,
+                  committed ? styles.tierOptionSelected : styles.tierOptionUnselected,
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
                 style={{
-                  display: 'flex',
-                  gap: 13,
-                  alignItems: 'flex-start',
-                  textAlign: 'left',
-                  padding: 14,
-                  borderRadius: 12,
-                  border: committed
-                    ? '1px solid var(--hachi-brand)'
-                    : '0.5px solid var(--hachi-line)',
                   background: committed
                     ? 'var(--hachi-brand-tint)'
                     : isFocused
                       ? 'var(--hachi-cream)'
                       : 'var(--hachi-canvas)',
-                  cursor: 'pointer',
-                  font: 'inherit',
                 }}
               >
                 <span
                   aria-hidden="true"
+                  className={[styles.radio, committed ? styles.radioOn : styles.radioOff]
+                    .filter(Boolean)
+                    .join(' ')}
                   style={{
-                    flexShrink: 0,
-                    width: 18,
-                    height: 18,
                     borderRadius: '50%',
                     border: `2px solid ${committed ? 'var(--hachi-brand)' : 'var(--hachi-line)'}`,
-                    background: committed ? 'var(--hachi-brand)' : 'transparent',
-                    marginTop: 2,
                   }}
                 />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 500, fontSize: 14 }}>{opt.name}</div>
-                  <div style={{ fontSize: 13, color: 'var(--hachi-muted)', marginTop: 2 }}>
-                    {opt.desc}
-                  </div>
+                <div className={styles.tierText}>
+                  <div className={styles.tierName}>{opt.name}</div>
+                  <div className={styles.tierDescription}>{opt.desc}</div>
                 </div>
               </button>
             );
@@ -204,21 +189,7 @@ export default function GeneralSection() {
           <button
             type="button"
             onClick={() => void navigate({ to: '/integrations' })}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 13,
-              color: 'var(--hachi-trust)',
-              background: 'var(--hachi-trust-tint)',
-              padding: '10px 12px',
-              borderRadius: 10,
-              marginTop: 12,
-              border: 'none',
-              cursor: 'pointer',
-              width: '100%',
-              textAlign: 'left',
-            }}
+            className={styles.integrationsLink}
           >
             <Icon name="plug" size={15} />
             Connect Google, Slack and more in Integrations →
@@ -227,30 +198,22 @@ export default function GeneralSection() {
       </div>
 
       {/* Appearance & account */}
-      <div style={cardStyle}>
-        <h3 style={{ ...sectionHeadingStyle, marginBottom: 16 }}>Appearance &amp; account</h3>
+      <div className={panelStyles.card}>
+        <h3 className={styles.appearanceHeading}>Appearance &amp; account</h3>
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 14,
-            padding: '11px 0',
-            borderBottom: '0.5px solid var(--hachi-line)',
-          }}
-        >
-          <span style={{ color: 'var(--hachi-muted)', display: 'inline-flex' }}>
+        <div className={styles.darkModeRow}>
+          <span className={styles.darkModeIcon}>
             <Icon name={themeIcon} size={17} />
           </span>
-          <div style={{ flex: 1, fontSize: 14 }}>Dark mode</div>
+          <div className={styles.darkModeLabel}>Dark mode</div>
           <Switch checked={isDark} onChange={() => toggleTheme()} ariaLabel="Dark mode" />
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '11px 0' }}>
-          <span style={{ color: 'var(--hachi-muted)', display: 'inline-flex' }}>
+        <div className={styles.setupRow}>
+          <span className={styles.setupIcon}>
             <Icon name="sparkles" size={17} />
           </span>
-          <div style={{ flex: 1, fontSize: 14 }}>Re-run the setup wizard</div>
+          <div className={styles.setupLabel}>Re-run the setup wizard</div>
           <SetupButton onClick={openSetup}>Run setup</SetupButton>
         </div>
       </div>

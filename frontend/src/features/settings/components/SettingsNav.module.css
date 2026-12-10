@@ -1,0 +1,11 @@
+.navIcon {
+  display: inline-flex;
+}
+
+.navIconActive {
+  color: var(--hachi-brand);
+}
+
+.navIconInactive {
+  color: var(--hachi-muted);
+}

@@ -1,0 +1,318 @@
+.card {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 13px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.monogram {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.monogramLong {
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+}
+
+.monogramShort {
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+}
+
+.cardName {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.primaryBadge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--hachi-brand-tint);
+  color: var(--hachi-brand);
+}
+
+.kindTag {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  background: var(--hachi-canvas);
+  color: var(--hachi-muted);
+  border: 0.5px solid var(--hachi-line);
+}
+
+.statusLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.statusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.statusText {
+  font-size: 11.5px;
+}
+
+.endpointLine {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.modelName {
+  font-family: var(--font-body);
+  font-weight: 500;
+  color: var(--hachi-ink);
+  flex-shrink: 0;
+}
+
+.endpointSeparator {
+  opacity: 0.4;
+}
+
+.baseUrl {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.errorDetail {
+  font-size: 11.5px;
+  color: var(--hachi-danger);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardActions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.routingTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 17px;
+  margin-bottom: 14px;
+}
+
+.defaultModelField {
+  background: var(--hachi-canvas);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 16px;
+}
+
+.defaultModelHint {
+  font-size: 11px;
+  color: var(--hachi-muted);
+  margin-top: 7px;
+}
+
+.overridesIntro {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-bottom: 8px;
+}
+
+.overrideList {
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.overrideRow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 13px;
+}
+
+.overrideRowStub {
+  opacity: 0.5;
+}
+
+.overrideRowLive {
+  opacity: 1;
+}
+
+.overrideIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.overrideText {
+  flex: 1;
+  min-width: 0;
+}
+
+.overrideLabel {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.overrideStubHint {
+  font-size: 11px;
+  color: var(--hachi-muted);
+}
+
+.overrideDesc {
+  font-size: 11px;
+  color: var(--hachi-muted);
+}
+
+.overrideControl {
+  width: 170px;
+  flex-shrink: 0;
+}
+
+.overrideUnavailable {
+  height: 36px;
+  border-radius: 9px;
+  border: 0.5px solid var(--hachi-line);
+  background: var(--hachi-canvas);
+  display: flex;
+  align-items: center;
+  padding-left: 10px;
+  font-size: 12px;
+  color: var(--hachi-muted);
+  user-select: none;
+}
+
+.routingFooter {
+  margin-top: 14px;
+}
+
+.saveButton {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: none;
+  background: var(--hachi-brand-hover);
+  color: var(--hachi-canvas);
+  font: 500 13px var(--font-body);
+}
+
+.saveButtonSaving {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.saveButtonIdle {
+  cursor: pointer;
+  opacity: 1;
+}
+
+.loadingCard {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px;
+  padding: 22px;
+  color: var(--hachi-muted);
+  font-size: 14px;
+}
+
+.retryRow {
+  margin-top: 12px;
+}
+
+.retryButton {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 0.5px solid var(--hachi-line);
+  background: var(--hachi-canvas);
+  color: var(--hachi-ink);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+}
+
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.providersHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.providersTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 15px;
+}
+
+.providersCount {
+  font-size: 12px;
+  color: var(--hachi-muted);
+}
+
+.providerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(218px, 1fr));
+  gap: 10px;
+}
+
+.modelSelect {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 0.5px solid var(--hachi-line);
+  background: var(--hachi-canvas);
+  font-family: var(--font-body);
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--hachi-ink);
+  outline: none;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+/* After .modelSelect, so its height wins. */
+.modelSelectTall {
+  height: 40px;
+}

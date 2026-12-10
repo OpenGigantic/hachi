@@ -17,6 +17,87 @@ from hachi.integrations.validators import (
 
 # Last resort when nothing on the host resolves (see hachi.core.config).
 _DEFAULT_TZ = DEFAULT_TIMEZONE
+# The working hours google_find_free_time searches, in the user's timezone.
+_WORK_START = datetime.time(9)
+_WORK_END = datetime.time(17)
+
+
+def _now(tz: datetime.tzinfo) -> datetime.datetime:
+    """Return the current time in ``tz``."""
+    return datetime.datetime.now(tz)
+
+
+def _busy_windows(
+    busy_slots: list[dict[str, str]], tz: datetime.tzinfo
+) -> list[tuple[datetime.datetime, datetime.datetime]]:
+    """Return the freeBusy windows as sorted ``(start, end)`` pairs in ``tz``.
+
+    Raises:
+        KeyError, TypeError, ValueError: A window lacks a readable start or end.
+    """
+    return sorted(
+        (
+            datetime.datetime.fromisoformat(slot["start"]).astimezone(tz),
+            datetime.datetime.fromisoformat(slot["end"]).astimezone(tz),
+        )
+        for slot in busy_slots
+    )
+
+
+def _first_free_slot(
+    busy: list[tuple[datetime.datetime, datetime.datetime]],
+    start: datetime.datetime,
+    end: datetime.datetime,
+    length: datetime.timedelta,
+) -> datetime.datetime | None:
+    """Return the start of the first gap of ``length`` in working hours, or None.
+
+    Args:
+        busy: Busy windows sorted by start, in the same timezone as ``start``.
+        start: The earliest the slot may begin.
+        end: The latest the slot may end.
+        length: How long the slot must be.
+    """
+    tz = start.tzinfo
+    day = start.date()
+    while day <= end.date():
+        cursor = max(start, datetime.datetime.combine(day, _WORK_START, tzinfo=tz))
+        close = min(end, datetime.datetime.combine(day, _WORK_END, tzinfo=tz))
+        for busy_start, busy_end in busy:
+            if busy_end <= cursor:
+                continue
+            if busy_start >= close:
+                break
+            if busy_start - cursor >= length:
+                return cursor
+            cursor = max(cursor, busy_end)
+        if close - cursor >= length:
+            return cursor
+        day += datetime.timedelta(days=1)
+    return None
+
+
+def _free_slot_text(
+    busy_slots: list[dict[str, str]],
+    now: datetime.datetime,
+    days_ahead: int,
+    duration_minutes: int,
+    tz_name: str,
+) -> str:
+    """Describe the first free working-hours slot, or "" when the busy list can't be read."""
+    try:
+        busy = _busy_windows(busy_slots, now.tzinfo or datetime.UTC)
+    except (KeyError, TypeError, ValueError):
+        return ""
+    length = datetime.timedelta(minutes=duration_minutes)
+    hours = f"working hours ({_WORK_START:%H:%M} to {_WORK_END:%H:%M})"
+    slot = _first_free_slot(busy, now, now + datetime.timedelta(days=days_ahead), length)
+    if slot is None:
+        return f" No free {duration_minutes}-minute slot in {hours} in the next {days_ahead} days."
+    return (
+        f" First free {duration_minutes}-minute slot in {hours}: "
+        f"{slot:%Y-%m-%d %H:%M} to {slot + length:%H:%M} ({tz_name})."
+    )
 
 
 def _local_timezone() -> str:
@@ -186,11 +267,15 @@ class _CalendarActions(GoogleService):
 
     def find_free_time(
         self,
-        duration_minutes: int = 60,  # noqa: ARG002 - in the tool schema; the reply lists busy windows
+        duration_minutes: int = 60,
         days_ahead: int = 3,
         timezone: str = "",
     ) -> str:
         """Scans the calendar to find the next available time slot.
+
+        The slot is the first gap of ``duration_minutes`` within working hours
+        (09:00 to 17:00 in ``timezone``) over the next ``days_ahead`` days; the
+        reply also lists the busy windows (BB-196).
 
         Args:
             duration_minutes: Desired meeting length in minutes.
@@ -198,6 +283,8 @@ class _CalendarActions(GoogleService):
             timezone:         IANA timezone for interpreting working hours.  Defaults
                               to the user's configured/host timezone.
         """
+        if duration_minutes < 1:
+            return "❌ duration_minutes must be at least 1."
         # UC-CAL-004: use the caller's timezone rather than blind UTC.
         tz_name = timezone if timezone else _local_timezone()
         try:
@@ -206,7 +293,7 @@ class _CalendarActions(GoogleService):
             tz_name = _DEFAULT_TZ
             tz = datetime.UTC
 
-        now_local = datetime.datetime.now(tz)
+        now_local = _now(tz)
         time_min = now_local.isoformat()
         time_max = (now_local + datetime.timedelta(days=days_ahead)).isoformat()
 
@@ -224,15 +311,16 @@ class _CalendarActions(GoogleService):
         primary = calendars.get("primary", {})
         busy_slots = primary.get("busy", [])
 
-        # Simplified logic: If there are no busy slots, now is free.
+        slot_text = _free_slot_text(busy_slots, now_local, days_ahead, duration_minutes, tz_name)
         if not busy_slots:
             return (
                 f"The calendar is completely free for the next {days_ahead} days "
-                f"starting from {time_min} ({tz_name})."
+                f"starting from {time_min} ({tz_name}).{slot_text}"
             )
 
         return (
-            f"Busy slots found ({tz_name}): {busy_slots}. Please pick a time outside these windows."
+            f"Busy slots found ({tz_name}): {busy_slots}. "
+            f"Please pick a time outside these windows.{slot_text}"
         )
 
     def update_event(
