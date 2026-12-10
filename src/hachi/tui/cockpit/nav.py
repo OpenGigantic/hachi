@@ -128,6 +128,7 @@ _FOOTER_KEYS: dict[str, list[FooterKey]] = {
         FooterKey("H", "hot-reload"),
     ],
     "memory": [
+        FooterKey("1-6", "layer"),
         FooterKey("/", "search"),
         FooterKey("e", "edit"),
         FooterKey("x", "delete"),
@@ -184,16 +185,16 @@ def palette_items() -> list[PaletteItem]:
     Items are grouped by section in order: 'go to', 'do', 'open'.
     The screen filters this list by the user's search query.
     """
-    items: list[PaletteItem] = []
-
     # --- go to ---
-    for v in VIEWS:
-        items.append(PaletteItem(
+    items: list[PaletteItem] = [
+        PaletteItem(
             section="go to",
             label=v.label,
             key=f"g{v.mnemonic}",
             action=f"go:{v.view_id}",
-        ))
+        )
+        for v in VIEWS
+    ]
 
     # --- do ---
     items.extend([

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from hachi.channels.base import InboundMessage, OutboundMessage, SessionRunner
 from hachi.core.security import guard_untrusted
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +32,7 @@ class ChannelRouter:
         allowlist: Iterable[str] | None = None,
         *,
         allow_all_when_no_allowlist: bool = False,
-    ):
+    ) -> None:
         """Initialize the router.
 
         Args:

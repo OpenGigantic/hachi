@@ -21,19 +21,19 @@ from hachi.jobs.scheduler import (
 )
 
 __all__ = [
+    "InMemoryJobQueue",
     "Job",
     "JobQueue",
     "JobRegistry",
     "JobResult",
     "JobStatus",
     "JobWorker",
-    "InMemoryJobQueue",
     "ResidentWorkerThread",
     "SQLiteJobQueue",
     "Schedule",
     "ScheduleKind",
-    "Scheduler",
     "ScheduleStore",
+    "Scheduler",
     "cron_matches",
     "cron_next",
 ]

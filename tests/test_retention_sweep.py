@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from hachi.core.config import RetentionSettings
 from hachi.core.sessions import SessionStore
 from hachi.core.storage import CheckpointManager
 from hachi.jobs.queue import (
@@ -61,9 +62,8 @@ def _insert_raw_completed_job(q: SQLiteJobQueue, job_id: str, hours_old: int = 2
 def test_worker_idle_prunes_old_completed_jobs(tmp_path: Path) -> None:
     """Idle ResidentWorkerThread must prune completed jobs older than retention TTL.
 
-    FAILS before the fix: ResidentWorkerThread does not accept
-    ``sweep_interval_seconds`` / ``jobs_retention_hours`` and never calls
-    ``cleanup_completed()``, so the job persists forever.
+    FAILS before the fix: ResidentWorkerThread takes no retention TTLs and never
+    calls ``cleanup_completed()``, so the job persists forever.
 
     PASSES after the fix: the sweep fires on the first idle cycle and removes the
     stale row.
@@ -80,8 +80,7 @@ def test_worker_idle_prunes_old_completed_jobs(tmp_path: Path) -> None:
     rt = ResidentWorkerThread(
         worker,
         poll_interval=0.05,
-        sweep_interval_seconds=0.1,
-        jobs_retention_hours=0,
+        retention=RetentionSettings(sweep_interval_seconds=0.1, jobs_retention_hours=0),
     )
     rt.start()
 
@@ -125,8 +124,7 @@ def test_inmemory_queue_also_swept(tmp_path: Path) -> None:
     rt = ResidentWorkerThread(
         worker,
         poll_interval=0.05,
-        sweep_interval_seconds=0.1,
-        jobs_retention_hours=0,
+        retention=RetentionSettings(sweep_interval_seconds=0.1, jobs_retention_hours=0),
     )
     rt.start()
 

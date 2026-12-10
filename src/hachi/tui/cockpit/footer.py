@@ -9,8 +9,6 @@ Re-renders via ``set_view(view_id)``, which the screen calls on every view switc
 
 from __future__ import annotations
 
-from typing import Any
-
 from rich.text import Text
 from textual.widgets import Static
 
@@ -41,8 +39,14 @@ class CockpitFooter(Static):
     }}
     """
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        *,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+    ) -> None:
+        super().__init__(name=name, id=id, classes=classes)
         self._view_id: str = "dashboard"
 
     def on_mount(self) -> None:

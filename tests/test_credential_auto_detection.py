@@ -118,7 +118,7 @@ class TestConnectorStatusSourceOAuth2:
     ) -> dict[str, Any]:
         """Call connector_status with the token store reporting no stored token."""
         with patch(
-            "hachi.integrations.oauth_flow._token_store.is_connected",
+            "hachi.integrations.oauth_flow._stores._token_store.is_connected",
             return_value=token_connected,
         ):
             return connector_status(connector_id)
@@ -170,7 +170,7 @@ class TestConnectorStatusSourceApikey:
         monkeypatch.setenv(self._ENV_VAR, self._FAKE_TOKEN)
         # Patch vault to return nothing so the env path is exercised.
         with patch(
-            "hachi.integrations.oauth_flow.get_apikey_credential",
+            "hachi.integrations.oauth_flow._apikey.get_apikey_credential",
             return_value=None,
         ):
             status = connector_status("telegram")
@@ -183,7 +183,7 @@ class TestConnectorStatusSourceApikey:
         """Vault has the token → source='vault'."""
         monkeypatch.delenv(self._ENV_VAR, raising=False)
         with patch(
-            "hachi.integrations.oauth_flow.get_apikey_credential",
+            "hachi.integrations.oauth_flow._apikey.get_apikey_credential",
             return_value=self._FAKE_TOKEN,
         ):
             status = connector_status("telegram")
@@ -194,7 +194,7 @@ class TestConnectorStatusSourceApikey:
         """Neither vault nor env → source=None."""
         monkeypatch.delenv(self._ENV_VAR, raising=False)
         with patch(
-            "hachi.integrations.oauth_flow.get_apikey_credential",
+            "hachi.integrations.oauth_flow._apikey.get_apikey_credential",
             return_value=None,
         ):
             status = connector_status("telegram")
@@ -213,11 +213,11 @@ class TestAllConnectorStatusesSource:
         # Patch out vault and token store so this is pure env-check only.
         with (
             patch(
-                "hachi.integrations.oauth_flow._token_store.is_connected",
+                "hachi.integrations.oauth_flow._stores._token_store.is_connected",
                 return_value=False,
             ),
             patch(
-                "hachi.integrations.oauth_flow.get_apikey_credential",
+                "hachi.integrations.oauth_flow._apikey.get_apikey_credential",
                 return_value=None,
             ),
         ):
@@ -232,11 +232,11 @@ class TestAllConnectorStatusesSource:
         monkeypatch.setenv(_ALIAS_ID, _FAKE_ID)
         with (
             patch(
-                "hachi.integrations.oauth_flow._token_store.is_connected",
+                "hachi.integrations.oauth_flow._stores._token_store.is_connected",
                 return_value=False,
             ),
             patch(
-                "hachi.integrations.oauth_flow.get_apikey_credential",
+                "hachi.integrations.oauth_flow._apikey.get_apikey_credential",
                 return_value=None,
             ),
         ):

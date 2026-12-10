@@ -10,13 +10,18 @@ Usage (from CockpitScreen)::
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, ClassVar
+
 from rich.text import Text
-from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
 from hachi.tui.theme import BORDER_MUTED, FOREGROUND, MUTED, NAVY, SURFACE
+
+if TYPE_CHECKING:
+    from textual.app import ComposeResult
+    from textual.binding import BindingType
 
 _DIM = "#6E6A74"
 
@@ -128,7 +133,7 @@ class HelpModal(ModalScreen[None]):
     }}
     """
 
-    BINDINGS = [
+    BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "dismiss", "Close"),
         ("question_mark", "dismiss", "Close"),
     ]

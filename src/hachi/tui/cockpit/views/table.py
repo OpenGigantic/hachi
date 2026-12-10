@@ -4,7 +4,7 @@ Used by: agents, tasks, approvals, audit, connections (the 'isTable' views in th
 
 Public API
 ----------
-Feed it via ``load(columns, rows, inspector_fields, inspector_actions, ...)`` then call
+Feed it via ``load(TableContent(columns, rows, inspector_fields=..., ...))`` then call
 ``move_selection(delta)``, ``toggle_inspector()``, and ``clear()`` from the view.
 
 Data structures you must provide
@@ -14,15 +14,15 @@ TableCell: a single cell (text, color, align override)
 TableRow: a row (cells list + accent_color for the left selection border)
 InspectorField: a label/value pair or divider in the inspector panel
 InspectorAction: a button in the inspector panel
+TableContent: everything one ``load`` shows (columns, rows, inspector, tabs, status lines)
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Literal
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Literal
 
 from rich.text import Text
-from textual.app import ComposeResult
 from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import Static
@@ -34,6 +34,9 @@ from hachi.tui.theme import (
     MUTED,
     SURFACE,
 )
+
+if TYPE_CHECKING:
+    from textual.app import ComposeResult
 
 # ---------------------------------------------------------------------------
 # Public data structures
@@ -141,6 +144,34 @@ class TableTab:
     active: bool = False
 
 
+@dataclass(frozen=True)
+class TableContent:
+    """Everything one ``CockpitTable.load`` call shows.
+
+    Attributes:
+        columns: Column definitions (order matters).
+        rows: Data rows to display.
+        inspector_fields: Fields shown in the right inspector panel.
+        inspector_actions: Action buttons in the inspector panel.
+        inspector_title: Title line at the top of the inspector panel.
+        tabs: Optional lifecycle tabs above the table (e.g. tasks view).
+        countdown: Optional text shown in a bottom-left status line
+            (e.g. the approvals auto-deny countdown).
+        flag: Optional warning text shown in a bottom-left red line.
+        empty_text: Text shown when rows is empty.
+    """
+
+    columns: list[TableColumn]
+    rows: list[TableRow]
+    inspector_fields: list[InspectorField] = field(default_factory=list)
+    inspector_actions: list[InspectorAction] = field(default_factory=list)
+    inspector_title: str = "detail"
+    tabs: list[TableTab] = field(default_factory=list)
+    countdown: str = ""
+    flag: str = ""
+    empty_text: str = ""
+
+
 # ---------------------------------------------------------------------------
 # Internal widget helpers
 # ---------------------------------------------------------------------------
@@ -171,6 +202,7 @@ def _render_row(
     row: TableRow,
     columns: list[TableColumn],
     total_width: int,
+    *,
     selected: bool,
 ) -> Text:
     """Render a data row as a Rich Text object."""
@@ -220,7 +252,7 @@ class CockpitTable(Widget):
                     TableColumn("task",   grow=True),
                 ]
                 rows = [TableRow(cells=[...], accent_color=...) for a in rows_data]
-                self.query_one(CockpitTable).load(columns, rows)
+                self.query_one(CockpitTable).load(TableContent(columns, rows))
 
         # From view optional hooks:
         def move_selection(self, delta: int) -> None:
@@ -299,8 +331,18 @@ class CockpitTable(Widget):
     # Reactive: current selection index.
     _sel: reactive[int] = reactive(0)
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        *children: Widget,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+        disabled: bool = False,
+        markup: bool = True,
+    ) -> None:
+        super().__init__(
+            *children, name=name, id=id, classes=classes, disabled=disabled, markup=markup
+        )
         self._columns: list[TableColumn] = []
         self._rows: list[TableRow] = []
         self._tabs: list[TableTab] = []
@@ -327,41 +369,22 @@ class CockpitTable(Widget):
     # Public API
     # ------------------------------------------------------------------
 
-    def load(
-        self,
-        columns: list[TableColumn],
-        rows: list[TableRow],
-        inspector_fields: list[InspectorField] | None = None,
-        inspector_actions: list[InspectorAction] | None = None,
-        inspector_title: str = "detail",
-        tabs: list[TableTab] | None = None,
-        countdown: str = "",
-        flag: str = "",
-        empty_text: str = "",
-    ) -> None:
+    def load(self, content: TableContent) -> None:
         """Load new data into the table and re-render.
 
         Args:
-            columns: Column definitions (order matters).
-            rows: Data rows to display.
-            inspector_fields: Fields shown in the right inspector panel.
-            inspector_actions: Action buttons in the inspector panel.
-            inspector_title: Title line at the top of the inspector panel.
-            tabs: Optional lifecycle tabs above the table (e.g. tasks view).
-            countdown: Optional text shown in a bottom-left status line
-                (e.g. the approvals auto-deny countdown).
-            flag: Optional warning text shown in a bottom-left red line.
-            empty_text: Text shown when rows is empty.
+            content: The columns, rows, inspector, tabs, and status lines to show.
         """
-        self._columns = columns
+        rows = content.rows
+        self._columns = content.columns
         self._rows = rows
-        self._inspector_fields = inspector_fields or []
-        self._inspector_actions = inspector_actions or []
-        self._inspector_title = inspector_title
-        self._tabs = tabs or []
-        self._countdown = countdown
-        self._flag = flag
-        self._empty_text = empty_text
+        self._inspector_fields = content.inspector_fields
+        self._inspector_actions = content.inspector_actions
+        self._inspector_title = content.inspector_title
+        self._tabs = content.tabs
+        self._countdown = content.countdown
+        self._flag = content.flag
+        self._empty_text = content.empty_text
         # Clamp selection to new row count.
         self._sel = max(0, min(self._sel, len(rows) - 1)) if rows else 0
         self._render_all()
@@ -384,7 +407,7 @@ class CockpitTable(Widget):
         else:
             insp.remove_class("visible")
 
-    def show_inspector(self, visible: bool = True) -> None:
+    def show_inspector(self, *, visible: bool = True) -> None:
         """Programmatically set inspector visibility."""
         self._inspector_visible = visible
         insp = self.query_one("#ct-inspector")
@@ -395,7 +418,7 @@ class CockpitTable(Widget):
 
     def clear(self) -> None:
         """Clear all data from the table."""
-        self.load([], [])
+        self.load(TableContent([], []))
 
     @property
     def selected_index(self) -> int:
@@ -469,7 +492,7 @@ class CockpitTable(Widget):
         total = self.size.width or 80
         for i, row in enumerate(self._rows):
             sel = i == self._sel
-            rendered = _render_row(row, self._columns, total, sel)
+            rendered = _render_row(row, self._columns, total, selected=sel)
             classes = "ct-row selected" if sel else "ct-row"
             w = Static(rendered, classes=classes)
             if sel:

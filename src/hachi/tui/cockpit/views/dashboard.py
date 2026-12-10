@@ -9,7 +9,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
-from textual.app import ComposeResult
 from textual.containers import Grid
 from textual.widgets import Static
 
@@ -29,6 +28,8 @@ from hachi.tui.theme import (
 )
 
 if TYPE_CHECKING:
+    from textual.app import ComposeResult
+
     from hachi.client.models import Approval
     from hachi.tui.cockpit.data import CockpitData
 
@@ -136,8 +137,10 @@ def _recent_text(audit: list) -> Text:  # type: ignore[type-arg]
     for entry in audit[:6]:
         t.append(f"  {entry.ts}  ", style=MUTED)
         decision_col = (
-            GREEN if entry.decision in ("allowed", "automatic")
-            else DANGER if entry.decision == "declined"
+            GREEN
+            if entry.decision in ("allowed", "automatic")
+            else DANGER
+            if entry.decision == "declined"
             else MUTED
         )
         t.append(f"{entry.op[:20]:<22}", style=decision_col)
@@ -153,7 +156,7 @@ def _recent_text(audit: list) -> Text:  # type: ignore[type-arg]
 # ---------------------------------------------------------------------------
 
 
-class DashboardView(CockpitView):  # type: ignore[misc]
+class DashboardView(CockpitView):
     """Cockpit home: 2-column grid of 6 bordered panels (Pulse view).
 
     Layout
@@ -207,7 +210,8 @@ class DashboardView(CockpitView):  # type: ignore[misc]
     _top_approval: Approval | None = None
     _data: CockpitData | None = None
 
-    def compose(self) -> ComposeResult:  # noqa: D102
+    def compose(self) -> ComposeResult:
+        """Yield the dashboard grid of panels."""
         with Grid(id="dash-grid"):
             yield Static("", id="activity-panel", classes="dash-panel")
             yield Static("", id="needs-you-panel", classes="dash-panel-brand")

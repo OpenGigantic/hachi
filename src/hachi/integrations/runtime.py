@@ -16,16 +16,23 @@ Supported integration types:
     - http  : Persistent HTTP session for REST API calls.
 """
 
+import logging
 import smtplib
-from collections.abc import Callable
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from hachi.core.agent import ToolRegistry
 from hachi.og_engine.parser import OGNode
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+logger = logging.getLogger(__name__)
+
+_ALLOWED_HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"})
 
 
 class IntegrationRuntime:
@@ -54,8 +61,8 @@ class IntegrationRuntime:
         Args:
             node: An OGNode with role='env'. Its dense block contains KEY=VALUE pairs.
         """
-        for line in node.dense.splitlines():
-            line = line.strip()
+        for raw_line in node.dense.splitlines():
+            line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
             if "=" in line:
@@ -92,16 +99,16 @@ class IntegrationRuntime:
         try:
             if integration_type == "smtp":
                 return self._setup_smtp(node)
-            elif integration_type == "http":
+            if integration_type == "http":
                 return self._setup_http(node)
-            else:
-                print(
-                    f"  [integration] Unknown type '{integration_type}' for {node.name}, skipping."
-                )
-                return False
-        except Exception as e:
-            print(f"  [integration] Failed to setup {node.name}: {e}")
+        except Exception:
+            # One integration that fails to connect must not stop the rest.
+            logger.exception("Integration %s failed to connect", node.name)
             return False
+        logger.warning(
+            "Integration %s has unknown type %r; skipping it", node.name, integration_type
+        )
+        return False
 
     def register_tools(self, registry: ToolRegistry) -> None:
         """Register all active integration handlers as real tools in the ToolRegistry.
@@ -120,14 +127,15 @@ class IntegrationRuntime:
 
     def shutdown(self) -> None:
         """Gracefully close all persistent connections."""
-        for _name, conn in self._connections.items():
+        for name, conn in self._connections.items():
             try:
                 if hasattr(conn, "quit"):
                     conn.quit()
                 elif hasattr(conn, "close"):
                     conn.close()
-            except Exception:
-                pass
+            except Exception:  # noqa: BLE001 - logged; the rest must still close
+                # One connection that fails to close must not keep the rest open.
+                logger.warning("Integration %s failed to close", name, exc_info=True)
         self._connections.clear()
         self._handlers.clear()
 
@@ -187,7 +195,10 @@ class IntegrationRuntime:
                 conn: Any = self._connections.get(node.name)
                 try:
                     conn.noop()
-                except Exception:
+                except Exception:  # noqa: BLE001 - any failed check means reconnect
+                    logger.debug(
+                        "SMTP connection for %s dropped; reconnecting", node.name, exc_info=True
+                    )
                     conn = smtplib.SMTP(host, port, timeout=30)
                     if use_tls:
                         conn.starttls()
@@ -196,11 +207,11 @@ class IntegrationRuntime:
 
                 conn.sendmail(email_address, to, msg.as_string())
                 return f"Email sent successfully to {to} with subject '{subject}'."
-            except Exception as e:
-                return f"Failed to send email: {str(e)}"
+            except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+                return f"Failed to send email: {e!s}"
 
         self._handlers[node.name] = send_email
-        print(f"  [smtp] {node.name} connected as {email_address}")
+        logger.info("Integration %s connected to SMTP as %s", node.name, email_address)
         return True
 
     # ==========================================
@@ -219,7 +230,7 @@ class IntegrationRuntime:
         """
         base_url = node.config.get("base_url", "")
         if not base_url:
-            print(f"  [http] Missing base_url for {node.name}.")
+            logger.warning("Integration %s has no base_url; skipping it", node.name)
             return False
 
         # Resolve auth
@@ -238,8 +249,7 @@ class IntegrationRuntime:
         def http_request(method: str, path: str, body: str = "") -> str:
             """Make an HTTP request to the configured API."""
             try:
-                ALLOWED_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}
-                if method.upper() not in ALLOWED_METHODS:
+                if method.upper() not in _ALLOWED_HTTP_METHODS:
                     raise ValueError(f"HTTP method is not allowed: {method!r}")
                 method = method.upper()
 
@@ -260,11 +270,11 @@ class IntegrationRuntime:
                     return f"Status: {resp.status_code}\n{response_body[:2000]}"
             except httpx.HTTPStatusError as e:
                 return f"HTTP Error {e.response.status_code}: {e.response.text[:500]}"
-            except Exception as e:
-                return f"Request failed: {str(e)}"
+            except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+                return f"Request failed: {e!s}"
 
         self._handlers[node.name] = http_request
-        print(f"  [http] {node.name} connected to {base_url}")
+        logger.info("Integration %s connected to %s", node.name, base_url)
         return True
 
     # ==========================================
@@ -291,8 +301,8 @@ class IntegrationRuntime:
         required: list[str] = []
 
         if params_raw:
-            for param in params_raw.split(","):
-                param = param.strip()
+            for raw_param in params_raw.split(","):
+                param = raw_param.strip()
                 if "|" in param:
                     param_name, param_desc = param.split("|", 1)
                 else:

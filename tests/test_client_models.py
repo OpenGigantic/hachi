@@ -144,6 +144,7 @@ class TestApprovalFromApi:
         assert a.risk == "high"
         assert a.touches == ("~/doc.md",)
         assert a.icon == "file"
+        assert a.action == "write_file → ~/doc.md"
 
     def test_high_risk(self) -> None:
         raw = {"request_id": "r", "operation": "exec", "tool": "shell"}
@@ -321,6 +322,14 @@ class TestSessionInfoFromApi:
         raw = {"id": "s2", "started_at": "2026-06-17T10:00:00Z", "ended_at": "2026-06-17T11:00:00Z"}
         si = SessionInfo.from_api(raw)
         assert si.active is False
+
+    def test_start_date_reads_as_day_month_year_on_every_platform(self) -> None:
+        si = SessionInfo.from_api({"id": "s3", "started_at": "2026-12-01T10:00:00Z"})
+        assert si.date == "1 Dec 2026"
+
+    def test_unreadable_start_date_is_shown_as_given(self) -> None:
+        si = SessionInfo.from_api({"id": "s4", "started_at": "last tuesday"})
+        assert si.date == "last tuesday"
 
 
 # ---------------------------------------------------------------------------
@@ -501,3 +510,40 @@ def test_health_from_api() -> None:
 def test_health_empty() -> None:
     h = HealthStatus.from_api({})
     assert h.status == "unknown"
+
+
+# ---------------------------------------------------------------------------
+# Timestamp fields
+# ---------------------------------------------------------------------------
+
+# Values a gateway could send in a timestamp field that no adapter can read:
+# other JSON types and malformed strings.
+UNREADABLE_TIMESTAMPS = [
+    17,
+    1.5,
+    True,
+    ["2026-12-01T10:00:00Z"],
+    {"at": "2026-12-01T10:00:00Z"},
+    "2026-13-01T10:00:00Z",
+    "last tuesday",
+]
+
+
+@pytest.mark.parametrize("value", UNREADABLE_TIMESTAMPS, ids=repr)
+def test_an_unreadable_timestamp_takes_each_adapters_fallback(value: object) -> None:
+    skill = Skill.from_api({"name": "s", "last_used": value})
+    assert (skill.last_used, skill.stale) == ("never", True)
+    assert Routine.from_api({"schedule_id": "r", "next_run": value}).next == value
+    assert TaskRow.from_failed({"job_id": "j", "timestamp": value}).when == value
+    assert ActivityEvent.from_api({"name": "x", "timestamp": value}).t == value
+    assert SessionInfo.from_api({"id": "s", "started_at": value}).date == value
+
+
+def test_a_timestamp_without_a_timezone_is_shown_but_not_compared_with_now() -> None:
+    value = "2026-12-01T10:00:00"
+    skill = Skill.from_api({"name": "s", "last_used": value})
+    assert (skill.last_used, skill.stale) == ("never", True)
+    assert Routine.from_api({"schedule_id": "r", "next_run": value}).next == value
+    assert TaskRow.from_failed({"job_id": "j", "timestamp": value}).when == "10:00:00"
+    assert ActivityEvent.from_api({"name": "x", "timestamp": value}).t == "10:00:00"
+    assert SessionInfo.from_api({"id": "s", "started_at": value}).date == "1 Dec 2026"

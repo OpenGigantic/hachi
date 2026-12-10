@@ -32,10 +32,11 @@ def _mock_paths(tmp_path: Path) -> HachiPaths:
 def test_skill_engine_uses_platformdirs_state_dir(tmp_path, monkeypatch):
     """_usage_path resolves to state_dir/skill_usage.json."""
     import hachi.og_engine.engine as engine_mod
+    import hachi.og_engine.engine._base as engine_base
 
     mock_paths = _mock_paths(tmp_path)
     mock_paths.state_dir.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(engine_mod, "get_hachi_paths", lambda: mock_paths)
+    monkeypatch.setattr(engine_base, "get_hachi_paths", lambda: mock_paths)
 
     eng = engine_mod.SkillEngine()
     assert eng._usage_path == mock_paths.state_dir / "skill_usage.json"

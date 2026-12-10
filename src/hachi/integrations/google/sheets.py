@@ -1,6 +1,4 @@
-"""
-Google Sheets Service Plugin
-"""
+"""Google Sheets service plugin."""
 
 from hachi.core.agent import ToolRegistry
 from hachi.integrations.google.service import GoogleService
@@ -12,6 +10,8 @@ _READ_SHEET_MAX_ROWS = 1_000
 
 
 class SheetsService(GoogleService):
+    """Create, read, and append rows to Google Sheets."""
+
     @property
     def required_scopes(self) -> list[str]:
         return ["https://www.googleapis.com/auth/spreadsheets"]
@@ -33,8 +33,8 @@ class SheetsService(GoogleService):
             )
             updated_cells = response.get("updates", {}).get("updatedCells", 0)
             return f"Successfully appended row to {spreadsheet_id}. {updated_cells} cells updated."
-        except Exception as e:
-            return f"⛔ Failed to append row: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"⛔ Failed to append row: {e!s}"
 
     def create_sheet(self, title: str) -> str:
         """Creates a new Google Spreadsheet."""
@@ -48,8 +48,8 @@ class SheetsService(GoogleService):
                 f"Spreadsheet '{title}' created successfully. ID: {sheet_id} "
                 f"[Link: https://docs.google.com/spreadsheets/d/{sheet_id}]"
             )
-        except Exception as e:
-            return f"⛔ Failed to create spreadsheet: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"⛔ Failed to create spreadsheet: {e!s}"
 
     def read_sheet(self, spreadsheet_id: str, range_name: str) -> str:
         """Reads data from a Google Spreadsheet.
@@ -82,9 +82,7 @@ class SheetsService(GoogleService):
                 values = values[:_READ_SHEET_MAX_ROWS]
 
             # Format as CSV for the LLM to read easily
-            rows = []
-            for row in values:
-                rows.append(", ".join([str(cell) for cell in row]))
+            rows = [", ".join([str(cell) for cell in row]) for row in values]
 
             result = "\n".join(rows)
             if truncated:
@@ -93,8 +91,8 @@ class SheetsService(GoogleService):
                     "Narrow the range (e.g. 'Sheet1!A1:D100') to read a specific section.]"
                 )
             return result
-        except Exception as e:
-            return f"⛔ Failed to read spreadsheet: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"⛔ Failed to read spreadsheet: {e!s}"
 
     def register_tools(self, registry: ToolRegistry) -> None:
         registry.register(

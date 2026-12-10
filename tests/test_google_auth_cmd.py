@@ -6,6 +6,7 @@ All OAuth and hub calls are mocked: no browser windows or API calls.
 from __future__ import annotations
 
 import json
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from typer.testing import CliRunner
@@ -157,3 +158,60 @@ class TestGoogleAuthFailure:
         data = json.loads(result.output)
         assert data["ok"] is False
         assert "OAuth denied" in data["error"]
+
+
+class _MemorySecretStore:
+    def __init__(self) -> None:
+        self.items: dict[str, str] = {}
+
+    def get(self, name: str) -> str | None:
+        return self.items.get(name)
+
+    def set(self, name: str, value: str, metadata: object = None) -> None:
+        self.items[name] = value
+
+    def delete(self, name: str) -> None:
+        self.items.pop(name, None)
+
+    def list_metadata(self) -> list[Any]:
+        return []
+
+    def healthcheck(self) -> dict[str, str]:
+        return {"status": "ok"}
+
+
+class _TokenResponse:
+    is_success = True
+    status_code = 200
+
+    def json(self) -> dict[str, object]:
+        return {"access_token": "fresh", "expires_in": 3600}
+
+
+class TestGoogleAuthJsonStdout:
+    def test_json_stdout_is_only_the_result_when_the_token_refreshes(self, monkeypatch) -> None:
+        """BB-189: the OAuth manager's progress lines went to stdout ahead of the JSON."""
+        from hachi.integrations.oauth import OAuthManager
+
+        monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client")
+        store = _MemorySecretStore()
+        OAuthManager(secret_store=store).save_token(
+            "google",
+            {
+                "access_token": "stale",
+                "refresh_token": "r1",
+                "scope": " ".join(_FAKE_HUB_SCOPES),
+                "expires_at": 0,
+            },
+        )
+        monkeypatch.setattr(
+            "hachi.integrations.oauth.httpx.post", lambda *_a, **_k: _TokenResponse()
+        )
+        with (
+            patch("hachi.integrations.google.GoogleIntegrationHub", return_value=_fake_hub()),
+            patch("hachi.cli.commands.providers.create_default_secret_store", return_value=store),
+        ):
+            result = runner.invoke(app, ["google-auth", "--json"])
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout) == {"ok": True, "scopes_requested": 2}

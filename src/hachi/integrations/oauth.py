@@ -10,6 +10,7 @@ No API keys required from the user.
 import base64
 import hashlib
 import json
+import logging
 import secrets
 import time
 import urllib.parse
@@ -22,6 +23,8 @@ import httpx
 
 from hachi.core.config import read_env
 from hachi.core.security import SecretStore, create_default_secret_store
+
+logger = logging.getLogger(__name__)
 
 
 def _read_dotenv_value(path: Path, key: str) -> str | None:
@@ -36,7 +39,7 @@ def _read_dotenv_value(path: Path, key: str) -> str | None:
             k, v = s.split("=", 1)
             if k.strip() == key:
                 return v.strip().strip('"').strip("'") or None
-    except Exception:
+    except (OSError, ValueError):
         return None
     return None
 
@@ -60,8 +63,8 @@ def _resolve_env(name: str) -> str | None:
         from hachi.core.config import get_hachi_paths
 
         candidates.append(get_hachi_paths().config_dir / ".env")
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - the config-dir .env is an optional fallback
+        logger.debug("No Hachi config dir to read %s from", name, exc_info=True)
     for path in candidates:
         val = _read_dotenv_value(path, name)
         if val:
@@ -138,7 +141,7 @@ class OAuthCallbackHandler(BaseHTTPRequestHandler):
 class OAuthManager:
     """Manages OAuth tokens and the browser-based authentication flow."""
 
-    def __init__(self, secret_store: SecretStore | None = None):
+    def __init__(self, secret_store: SecretStore | None = None) -> None:
         self._store = secret_store or create_default_secret_store()
 
     @staticmethod
@@ -174,7 +177,7 @@ class OAuthManager:
             err = body.get("error", "")
             desc = body.get("error_description", "")
             detail = f"{err}: {desc}".strip(": ") if (err or desc) else ""
-        except Exception:
+        except (ValueError, AttributeError, RecursionError):
             detail = response.text.strip()
 
         hint = ""
@@ -225,7 +228,8 @@ class OAuthManager:
             try:
                 loaded: dict[str, Any] = json.loads(raw)
                 return loaded
-            except Exception:
+            except (ValueError, RecursionError):
+                logger.warning("Stored %s token is not valid JSON", provider)
                 return None
         return None
 
@@ -263,17 +267,17 @@ class OAuthManager:
 
         # If we have a token, it has all scopes, but it's expired, refresh it.
         if token_data and scopes_satisfied and "refresh_token" in token_data:
-            print("  [oauth] Refreshing Google token silently...")
+            logger.info("Refreshing the Google access token")
             try:
                 return self._refresh_google_token(token_data)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - any refresh failure falls back to sign-in
                 # Refresh token revoked/expired (e.g. invalid_grant): fall back to
                 # the full browser flow instead of failing every Google tool call.
-                print(f"  [oauth] Token refresh failed ({exc}); re-authenticating...")
+                logger.warning("Google token refresh failed (%s); signing in again", exc)
 
         # Otherwise, we need to do the full browser flow (missing token or missing scopes)
         if token_data and not scopes_satisfied:
-            print("  [oauth] Upgrading Google account permissions for new capabilities...")
+            logger.info("The saved Google token lacks requested scopes; signing in again")
         return self._run_google_browser_flow(scopes)
 
     def _run_google_browser_flow(self, scopes: list[str]) -> str:
@@ -289,8 +293,7 @@ class OAuthManager:
                 "terminal to connect your account; the server will then use the saved token "
                 "and refresh it automatically."
             )
-        print("  [oauth] Connecting to Google...")
-        print("  [oauth] A browser window will open to complete authentication.")
+        logger.info("Opening the browser for Google sign-in")
 
         client_id = self._require_google_client_id()
         pkce = self._build_pkce()
@@ -329,7 +332,7 @@ class OAuthManager:
             )
 
         # 4. Trade the code for the actual tokens
-        print("  [oauth] Authorization received. Securing tokens...")
+        logger.info("Google sign-in received; exchanging the code for tokens")
         token_payload = {
             "code": callback.auth_code,
             "client_id": client_id,
@@ -348,7 +351,7 @@ class OAuthManager:
 
         # 5. Save securely
         self.save_token("google", data)
-        print("  [oauth] ✓ Google account connected successfully!")
+        logger.info("Google account connected")
 
         new_access_token: str = data["access_token"]
         return new_access_token
@@ -369,8 +372,7 @@ class OAuthManager:
         data = self._exchange_token(payload)
 
         # Merge new data into old token to preserve scopes and other metadata
-        for key, value in data.items():
-            old_token_data[key] = value
+        old_token_data.update(data)
 
         old_token_data["expires_at"] = time.time() + data.get("expires_in", 3600)
         self.save_token("google", old_token_data)

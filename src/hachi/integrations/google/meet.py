@@ -26,11 +26,11 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from hachi.core.agent import ToolRegistry
 from hachi.integrations.google.service import GoogleService
 from hachi.jobs.queue import InMemoryJobQueue, Job, JobWorker
 
 if TYPE_CHECKING:
+    from hachi.core.agent import ToolRegistry
     from hachi.integrations.google.client import GoogleHTTPClient
 
 logger = logging.getLogger(__name__)
@@ -60,7 +60,35 @@ def _poll_for_transcript(space_id: str, headers: dict[str, str]) -> str:
         RuntimeError: On timeout or when an unrecoverable API error occurs.
     """
     logger.info("[MeetMonitor] Hooked into space %s. Waiting for meeting to begin.", space_id)
+    conference_record_name = _wait_for_start(space_id, headers)
+    _wait_for_end(conference_record_name, headers)
+    transcript_text = _fetch_transcript(conference_record_name, headers)
 
+    if not transcript_text:
+        timeout_minutes = _TRANSCRIPT_TIMEOUT_SECONDS // 60
+        raise RuntimeError(
+            f"Meeting {space_id} ended but no transcript was available within "
+            f"{timeout_minutes} minutes. "
+            "If you did not click 'Activities > Transcripts > Start Transcription' "
+            "inside the Meet UI before the meeting ended, the transcript will never appear."
+        )
+
+    # --- Phase 4: persist to long-term memory ---
+    from hachi.core.config import load_effective_config
+    from hachi.core.memory import open_memory
+
+    memory = open_memory(load_effective_config().memory)
+    memory.upsert(f"Transcript for meeting {space_id}:\n{transcript_text}", "workspace_state")
+    logger.info("[MeetMonitor] Transcript for %s saved to long-term memory.", space_id)
+    return f"Transcript for meeting {space_id} captured and saved to long-term memory."
+
+
+def _wait_for_start(space_id: str, headers: dict[str, str]) -> str:
+    """Poll until the meeting starts and return its conference record name.
+
+    Raises:
+        RuntimeError: When the meeting doesn't start within the start timeout.
+    """
     conference_record_name: str | None = None
     deadline = time.monotonic() + _START_TIMEOUT_SECONDS
     attempts = 0
@@ -93,13 +121,21 @@ def _poll_for_transcript(space_id: str, headers: dict[str, str]) -> str:
                 exc.response.status_code,
                 exc,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - keep polling through a failed request
             logger.warning("[MeetMonitor] Error while polling for conference record: %s", exc)
 
         if conference_record_name is None:
             attempts += 1
             time.sleep(_POLL_INTERVAL_SECONDS)
+    return conference_record_name
 
+
+def _wait_for_end(conference_record_name: str, headers: dict[str, str]) -> None:
+    """Poll until the meeting has an end time.
+
+    Raises:
+        RuntimeError: When a status request fails.
+    """
     # --- Phase 2: wait for the meeting to end ---
     logger.info("[MeetMonitor] Monitoring active meeting %s.", conference_record_name)
     while True:
@@ -125,6 +161,9 @@ def _poll_for_transcript(space_id: str, headers: dict[str, str]) -> str:
             ) from exc
         time.sleep(_POLL_INTERVAL_SECONDS)
 
+
+def _fetch_transcript(conference_record_name: str, headers: dict[str, str]) -> str | None:
+    """Poll for the transcript until the transcript timeout and return its text, if any."""
     # --- Phase 3: fetch the transcript ---
     logger.info("[MeetMonitor] Searching for transcript for %s.", conference_record_name)
     transcript_text: str | None = None
@@ -156,27 +195,61 @@ def _poll_for_transcript(space_id: str, headers: dict[str, str]) -> str:
                 exc.response.status_code,
                 exc,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - keep polling through a failed request
             logger.warning("[MeetMonitor] Error while fetching transcript: %s", exc)
         time.sleep(_POLL_INTERVAL_SECONDS)
+    return transcript_text
 
-    if not transcript_text:
-        timeout_minutes = _TRANSCRIPT_TIMEOUT_SECONDS // 60
-        raise RuntimeError(
-            f"Meeting {space_id} ended but no transcript was available within "
-            f"{timeout_minutes} minutes. "
-            "If you did not click 'Activities > Transcripts > Start Transcription' "
-            "inside the Meet UI before the meeting ended, the transcript will never appear."
-        )
 
-    # --- Phase 4: persist to long-term memory ---
-    from hachi.core.config import load_effective_config
-    from hachi.core.memory import open_memory
+def _start_monitor_job(space_id: str, headers: dict[str, str]) -> str:
+    """Start the transcript poller as a tracked job on its own thread and return the job ID."""
+    # Snapshot headers for use in the background job (the OAuth token is
+    # already resolved; the dict is safe to close over).
+    captured_headers = dict(headers)
+    job_id = uuid.uuid4().hex
 
-    memory = open_memory(load_effective_config().memory)
-    memory.upsert(f"Transcript for meeting {space_id}:\n{transcript_text}", "workspace_state")
-    logger.info("[MeetMonitor] Transcript for %s saved to long-term memory.", space_id)
-    return f"Transcript for meeting {space_id} captured and saved to long-term memory."
+    def _run_job() -> str:
+        return _poll_for_transcript(space_id=space_id, headers=captured_headers)
+
+    queue = InMemoryJobQueue()
+    job = Job(
+        job_id=job_id,
+        name=f"meet_transcript:{space_id}",
+        func=_run_job,
+        job_type="background",
+    )
+    queue.enqueue(job)
+
+    def _on_job_event(event_name: str, payload: dict[str, object]) -> None:
+        logger.debug("[MeetMonitor] job event %s: %s", event_name, payload)
+        if event_name == "job.failed":
+            logger.error(
+                "[MeetMonitor] Background job for meeting %s failed: %s",
+                space_id,
+                payload.get("error"),
+            )
+        elif event_name == "job.completed":
+            logger.info(
+                "[MeetMonitor] Background job for meeting %s completed in %.1fs.",
+                space_id,
+                payload.get("duration_seconds", 0),
+            )
+
+    worker = JobWorker(queue, on_job_event=_on_job_event)
+
+    def _thread_target() -> None:
+        try:
+            worker.execute_one()
+        except Exception:
+            logger.exception("[MeetMonitor] Unhandled exception in monitor thread for %s", space_id)
+
+    thread = threading.Thread(
+        target=_thread_target,
+        daemon=True,
+        name=f"meet:{space_id}",
+    )
+    thread.start()
+    return job_id
 
 
 class MeetService(GoogleService):
@@ -193,116 +266,70 @@ class MeetService(GoogleService):
     def __init__(self, client: GoogleHTTPClient) -> None:
         super().__init__(client)
 
-    def register_tools(self, registry: ToolRegistry) -> None:
-        def google_monitor_meeting(meet_link: str) -> str:
-            """Start a background monitor for a Google Meet session.
+    def monitor_meeting(self, meet_link: str) -> str:
+        """Start a background monitor for a Google Meet session.
 
-            IMPORTANT: MANUAL TRANSCRIPTION REQUIRED.
-            You MUST manually click 'Activities > Transcripts > Start Transcription'
-            inside the Google Meet UI *before or during* the call.  If you skip this
-            step, Google will not generate a transcript and the monitor will report
-            an error when the meeting ends.
+        IMPORTANT: MANUAL TRANSCRIPTION REQUIRED.
+        You MUST manually click 'Activities > Transcripts > Start Transcription'
+        inside the Google Meet UI *before or during* the call.  If you skip this
+        step, Google will not generate a transcript and the monitor will report
+        an error when the meeting ends.
 
-            The monitor runs as a tracked background job.  Its status (including any
-            timeout or error) is recorded in the job queue and logged; no output is
-            written to stdout.
+        The monitor runs as a tracked background job.  Its status (including any
+        timeout or error) is recorded in the job queue and logged; no output is
+        written to stdout.
 
-            Requires a paid Google Workspace tier (Business Standard or higher) for
-            the Meet REST API to be available.
+        Requires a paid Google Workspace tier (Business Standard or higher) for
+        the Meet REST API to be available.
 
-            Args:
-                meet_link: Full Google Meet URL
-                           (e.g. https://meet.google.com/abc-defg-hij).
+        Args:
+            meet_link: Full Google Meet URL
+                       (e.g. https://meet.google.com/abc-defg-hij).
 
-            Returns:
-                A message with the job ID that tracks the background monitor, or an
-                error string if the initial API probe fails.
-            """
-            # Extract space_id (e.g. abc-defg-hij)
-            space_id = meet_link.split("/")[-1].split("?")[0]
+        Returns:
+            A message with the job ID that tracks the background monitor, or an
+            error string if the initial API probe fails.
+        """
+        # Extract space_id (e.g. abc-defg-hij)
+        space_id = meet_link.split("/")[-1].split("?")[0]
 
-            try:
-                # Probe the Workspace Native API to validate the link and auth
-                headers = self.client._get_headers()
-                probe_url = f"https://meet.googleapis.com/v2/spaces/{space_id}"
+        try:
+            # Probe the Workspace Native API to validate the link and auth
+            headers = self.client._get_headers()
+            probe_url = f"https://meet.googleapis.com/v2/spaces/{space_id}"
 
-                response = httpx.get(probe_url, headers=headers, timeout=15)
-                response.raise_for_status()
+            response = httpx.get(probe_url, headers=headers, timeout=15)
+            response.raise_for_status()
 
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code in (401, 403):
-                    return (
-                        "ERROR: Google Meet API access denied. Native meeting transcription "
-                        "requires a paid Google Workspace tier (Business Standard or higher)."
-                    )
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code in (401, 403):
                 return (
-                    f"ERROR: Google Meet API responded with HTTP {e.response.status_code}. "
-                    "Verify the Meet link is valid and the account has API access."
+                    "ERROR: Google Meet API access denied. Native meeting transcription "
+                    "requires a paid Google Workspace tier (Business Standard or higher)."
                 )
-            except Exception as e:
-                return f"Failed to reach Google Meet API: {e}"
-
-            # Snapshot headers for use in the background job (the OAuth token is
-            # already resolved; the dict is safe to close over).
-            captured_headers = dict(headers)
-            job_id = uuid.uuid4().hex
-
-            def _run_job() -> str:
-                return _poll_for_transcript(space_id=space_id, headers=captured_headers)
-
-            queue = InMemoryJobQueue()  # type: ignore[no-untyped-call]  # its __init__ is unannotated
-            job = Job(
-                job_id=job_id,
-                name=f"meet_transcript:{space_id}",
-                func=_run_job,
-                job_type="background",
-            )
-            queue.enqueue(job)
-
-            def _on_job_event(event_name: str, payload: dict[str, object]) -> None:
-                logger.debug("[MeetMonitor] job event %s: %s", event_name, payload)
-                if event_name == "job.failed":
-                    logger.error(
-                        "[MeetMonitor] Background job for meeting %s failed: %s",
-                        space_id,
-                        payload.get("error"),
-                    )
-                elif event_name == "job.completed":
-                    logger.info(
-                        "[MeetMonitor] Background job for meeting %s completed in %.1fs.",
-                        space_id,
-                        payload.get("duration_seconds", 0),
-                    )
-
-            worker = JobWorker(queue, on_job_event=_on_job_event)
-
-            def _thread_target() -> None:
-                try:
-                    worker.execute_one()
-                except Exception:
-                    logger.exception(
-                        "[MeetMonitor] Unhandled exception in monitor thread for %s", space_id
-                    )
-
-            thread = threading.Thread(
-                target=_thread_target,
-                daemon=True,
-                name=f"meet:{space_id}",
-            )
-            thread.start()
-
-            timeout_minutes = _START_TIMEOUT_SECONDS // 60
-            # prose: off
             return (
-                f"Meeting monitor started for space '{space_id}' (job_id={job_id}). "
-                f"It will wait up to {timeout_minutes} minutes for the meeting to begin. "
-                "IMPORTANT: You must manually click 'Activities > Transcripts > "
-                "Start Transcription' inside Google Meet before the meeting ends — "
-                "otherwise no transcript will be captured. "
-                "Monitor status and any errors are written to the application log."
+                f"ERROR: Google Meet API responded with HTTP {e.response.status_code}. "
+                "Verify the Meet link is valid and the account has API access."
             )
-            # prose: on
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to reach Google Meet API: {e}"
 
+        job_id = _start_monitor_job(space_id, headers)
+
+        timeout_minutes = _START_TIMEOUT_SECONDS // 60
+        # prose: off
+        return (
+            f"Meeting monitor started for space '{space_id}' (job_id={job_id}). "
+            f"It will wait up to {timeout_minutes} minutes for the meeting to begin. "
+            "IMPORTANT: You must manually click 'Activities > Transcripts > "
+            "Start Transcription' inside Google Meet before the meeting ends — "
+            "otherwise no transcript will be captured. "
+            "Monitor status and any errors are written to the application log."
+        )
+        # prose: on
+
+    def register_tools(self, registry: ToolRegistry) -> None:
+        """Mount the meeting monitor tool."""
         registry.register(
             {
                 "name": "google_monitor_meeting",
@@ -327,5 +354,5 @@ class MeetService(GoogleService):
                     "required": ["meet_link"],
                 },
             },
-            google_monitor_meeting,
+            self.monitor_meeting,
         )

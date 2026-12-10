@@ -978,7 +978,7 @@ Additionally the retry path called `update_status(PENDING)` which for SQLiteJobQ
 
 Changed.
 
-*`src/hachi/jobs/queue.py`*
+*`src/hachi/jobs/queue/`*
 - Added `DEAD_LETTER = "dead_letter"` to `JobStatus`, meaning retry-exhausted but handler exists; re-driveable.
 - Retry path (`execute_one`): changed `update_status(PENDING)` call to `update_attempt()` for SQLiteJobQueue (falls back to `update_status` for InMemoryJobQueue).
   This persists `attempt` and `scheduled_for` to the DB so the counter actually increments between reads.
@@ -1525,7 +1525,7 @@ A user could only get a report by running `hachi eval report` manually.
 The audit named "weekly-failure-report automation" as the natural next increment so Hachi self-reports failure-rate degradation over time without human prompting.
 
 Design: why NOT the agent-turn scheduler.
-`src/hachi/jobs/scheduler.py` fires agent turns (`Schedule.task` → `session.chat()`).
+`src/hachi/jobs/scheduler/` fires agent turns (`Schedule.task` → `session.chat()`).
 A failure report is internal computation, not an LLM turn: it needs no Anthropic API key, no tool loop, and must never contribute to session cost.
 Using the scheduler would model it as a user request, add noise to the interaction_log, and block on the session lock during a live turn.
 

@@ -8,16 +8,22 @@ free of the heavy, credentialed agent runtime.
 
 from __future__ import annotations
 
+import logging
 import threading
-from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from hachi.gateway.orchestrator import AgentSession, boot_agent
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+logger = logging.getLogger(__name__)
 
 
 class GatewaySessionRunner:
     """Lazily boot one AgentSession per session key and run turns on it."""
 
-    def __init__(self, boot: Callable[[], AgentSession] = boot_agent):
+    def __init__(self, boot: Callable[[], AgentSession] = boot_agent) -> None:
         self._boot = boot
         self._agents: dict[str, AgentSession] = {}
         self._lock = threading.Lock()
@@ -41,4 +47,5 @@ class GatewaySessionRunner:
             try:
                 agent.shutdown()
             except Exception:
-                pass
+                # One agent failing to shut down must not stop the others.
+                logger.exception("A channel agent session failed to shut down")

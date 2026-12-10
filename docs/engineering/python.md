@@ -153,7 +153,7 @@ Two kinds of use are allowed, with `# standard: ignore[env]` and a reason on the
 The engine is synchronous, and asyncio runs only in the gateway and channels.
 [ADR-0007](../architecture/adr/0007-keep-the-engine-synchronous.md) explains why.
 
-- Work that must outlive the call that started it, or survive a restart, goes on the job queue in `src/hachi/jobs/queue.py`.
+- Work that must outlive the call that started it, or survive a restart, goes on the job queue in `src/hachi/jobs/queue/`.
 - A thread belongs to the object that starts it, and that object stops and joins it on shutdown.
   Don't start a thread that nobody joins.
 - Async code calls the engine through `anyio.to_thread.run_sync`.
@@ -167,7 +167,7 @@ Hachi stores data in SQLite through the standard `sqlite3` module.
 - SQL lives only in stores, one per database, such as `src/hachi/core/sessions/_store.py`.
   A store returns typed dataclasses, not rows or dicts.
   When a store would pass the size limit, make it a package with one module per table or concern.
-  Stores already over the limit, such as `src/hachi/core/sessions/_store.py` and `src/hachi/jobs/queue.py`, become packages in their cleanups; until then, put new queries in a new module next to the store that the store calls.
+  Stores already over the limit, such as `src/hachi/core/sessions/_store.py`, become packages in their cleanups; until then, put new queries in a new module next to the store that the store calls.
 - Pass values as query parameters.
   Never format a value into an SQL string.
 - Every schema change is a numbered migration with a test that upgrades a database from the previous version.

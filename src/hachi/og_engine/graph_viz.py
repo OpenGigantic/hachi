@@ -114,11 +114,11 @@ def render_dot(graph: dict[str, Any]) -> str:
             fill = _node_color(node)
         lines.append(f'    "{name}" [fillcolor="{fill}"];')
 
-    for name in missing:
-        lines.append(
-            f'    "{name}" [label="{name}\\n(missing)", style="rounded,dashed", '
-            f'fillcolor="#2d2d2d", color="{_MISSING_COLOR}", fontcolor="#f85149"];'
-        )
+    lines.extend(
+        f'    "{name}" [label="{name}\\n(missing)", style="rounded,dashed", '
+        f'fillcolor="#2d2d2d", color="{_MISSING_COLOR}", fontcolor="#f85149"];'
+        for name in missing
+    )
 
     for src, dst in edges:
         lines.append(f'    "{src}" -> "{dst}";')
@@ -150,17 +150,17 @@ def _vis_nodes(graph: dict[str, Any]) -> list[dict[str, Any]]:
                 "font": {"color": "#ffffff"},
             }
         )
-    for name in sorted(set(graph.get("missing", []))):
-        out.append(
-            {
-                "id": name,
-                "label": f"{name}\n(missing)",
-                "color": {"background": "#2d2d2d", "border": _MISSING_COLOR},
-                "borderWidth": 2,
-                "shapeProperties": {"borderDashes": [5, 3]},
-                "font": {"color": "#f85149"},
-            }
-        )
+    out.extend(
+        {
+            "id": name,
+            "label": f"{name}\n(missing)",
+            "color": {"background": "#2d2d2d", "border": _MISSING_COLOR},
+            "borderWidth": 2,
+            "shapeProperties": {"borderDashes": [5, 3]},
+            "font": {"color": "#f85149"},
+        }
+        for name in sorted(set(graph.get("missing", [])))
+    )
     return out
 
 

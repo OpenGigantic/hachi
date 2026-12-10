@@ -11,13 +11,14 @@ the screen calls whenever the view changes or data is refreshed.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from rich.text import Text
-from textual.app import ComposeResult
+from textual.css.query import NoMatches
 from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import Static
 
-from hachi.client.models import TrustBarSnapshot
 from hachi.core.display import EMPTY_VALUE
 from hachi.tui.cockpit.mascot import Mascot
 from hachi.tui.theme import (
@@ -30,6 +31,11 @@ from hachi.tui.theme import (
     NAVY,
     SURFACE,
 )
+
+if TYPE_CHECKING:
+    from textual.app import ComposeResult
+
+    from hachi.client.models import TrustBarSnapshot
 
 # Dim color used in design (not in theme.py constants but part of the palette)
 _DIM = "#6E6A74"
@@ -44,7 +50,7 @@ def _bar(filled: int, total: int = 5) -> str:
 
 
 def _spend_bar_fill(cost: float, budget: float = 5.0) -> int:
-    """Convert cost/budget ratio to a 0–5 fill level."""
+    """Convert cost/budget ratio to a fill level from 0 to 5."""
     if budget <= 0:
         return 0
     ratio = cost / budget
@@ -160,9 +166,10 @@ class TrustBar(Widget):
         # Update mascot state
         try:
             mascot = self.query_one("#tb-mascot", Mascot)
-            mascot.set_state(_mascot_state(snapshot))
-        except Exception:
+        except NoMatches:
             pass  # Not yet mounted; on_mount will handle initial render
+        else:
+            mascot.set_state(_mascot_state(snapshot))
 
         self._render_content()
 
@@ -239,6 +246,6 @@ class TrustBar(Widget):
 
         try:
             text_widget = self.query_one("#tb-text", Static)
-            text_widget.update(t)
-        except Exception:
-            pass  # Not yet mounted
+        except NoMatches:
+            return  # Not yet mounted
+        text_widget.update(t)

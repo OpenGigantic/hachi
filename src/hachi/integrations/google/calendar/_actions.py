@@ -1,11 +1,11 @@
-"""Google Calendar Service Plugin."""
+"""The Google Calendar actions, and the timezone helpers they share."""
 
 from __future__ import annotations
 
 import datetime
 import zoneinfo
 
-from hachi.core.agent import ToolRegistry, make_idempotency_key
+from hachi.core.agent import make_idempotency_key
 from hachi.core.config import DEFAULT_TIMEZONE, resolve_timezone_name, resolve_tzinfo
 from hachi.integrations.google.service import GoogleService
 from hachi.integrations.validators import (
@@ -53,17 +53,8 @@ def _normalise_datetime(iso: str, tz: datetime.tzinfo) -> str:
     return parsed.isoformat()
 
 
-class CalendarService(GoogleService):
-    """Google Calendar: create, list, update, and delete events, and find free time."""
-
-    @property
-    def required_scopes(self) -> list[str]:
-        # calendar.events: create/update/delete events
-        # calendar.readonly: needed for freeBusy queries (/calendar/v3/freeBusy)
-        return [
-            "https://www.googleapis.com/auth/calendar.events",
-            "https://www.googleapis.com/auth/calendar.readonly",
-        ]
+class _CalendarActions(GoogleService):
+    """The Calendar operations each tool calls; CalendarService adds the tools."""
 
     @staticmethod
     def _dt_field(iso: str, timezone: str = "") -> dict[str, str]:
@@ -87,11 +78,12 @@ class CalendarService(GoogleService):
             "timeZone": tz_name,
         }
 
-    def create_calendar_event(
+    def create_calendar_event(  # noqa: PLR0913 - one parameter per field of the tool schema
         self,
         title: str,
         start_time_iso: str,
         end_time_iso: str,
+        *,
         description: str = "",
         create_meet_link: bool = False,
         attendees: list[str] | None = None,
@@ -194,7 +186,7 @@ class CalendarService(GoogleService):
 
     def find_free_time(
         self,
-        duration_minutes: int = 60,
+        duration_minutes: int = 60,  # noqa: ARG002 - in the tool schema; the reply lists busy windows
         days_ahead: int = 3,
         timezone: str = "",
     ) -> str:
@@ -209,7 +201,7 @@ class CalendarService(GoogleService):
         # UC-CAL-004: use the caller's timezone rather than blind UTC.
         tz_name = timezone if timezone else _local_timezone()
         try:
-            tz = zoneinfo.ZoneInfo(tz_name)
+            tz: datetime.tzinfo = zoneinfo.ZoneInfo(tz_name)
         except (zoneinfo.ZoneInfoNotFoundError, KeyError):
             tz_name = _DEFAULT_TZ
             tz = datetime.UTC
@@ -310,12 +302,13 @@ class CalendarService(GoogleService):
         self.client.delete(f"/calendar/v3/calendars/primary/events/{event_id}")
         return f"Event {event_id} has been deleted."
 
-    def create_recurring_event(
+    def create_recurring_event(  # noqa: PLR0913 - one parameter per field of the tool schema
         self,
         title: str,
         start_time_iso: str,
         end_time_iso: str,
         recurrence_rule: str,
+        *,
         description: str = "",
         attendees: list[str] | None = None,
         create_meet_link: bool = False,
@@ -442,223 +435,7 @@ class CalendarService(GoogleService):
             attend_note = f" ({attendee_count} attendees)" if attendee_count else ""
             meet = " 📹" if e.get("hangoutLink") else ""
             lines.append(
-                f"{start_t}–{end_t}  {e.get('summary', 'Busy')}{attend_note}{meet}"
+                f"{start_t}–{end_t}  {e.get('summary', 'Busy')}{attend_note}{meet}"  # noqa: RUF001 - a time range
                 f"  [id={e.get('id', '')}]"
             )
         return "\n".join(lines)
-
-    def register_tools(self, registry: ToolRegistry) -> None:
-        """Register Google Calendar tools into the agent's tool registry."""
-        registry.register(
-            {
-                "name": "google_create_event",
-                "description": "Schedule a Google Calendar event. Time must be in ISO 8601 format.",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string", "description": "Title of the event"},
-                        "start_time_iso": {
-                            "type": "string",
-                            "description": "Start time in ISO format. Include the local "
-                            "timezone offset (e.g., 2026-05-01T23:30:00+05:30); a value "
-                            "with no offset is interpreted in the configured/host timezone.",
-                        },
-                        "end_time_iso": {
-                            "type": "string",
-                            "description": "End time in ISO format INCLUDING the local timezone "
-                            "offset (e.g., 2026-05-02T00:30:00+05:30)",
-                        },
-                        "description": {"type": "string"},
-                        "create_meet_link": {
-                            "type": "boolean",
-                            "description": "If true, automatically generates and attaches a "
-                            "Google Meet video conference link.",
-                        },
-                        "attendees": {
-                            "type": "array",
-                            "items": {"type": "string"},
-                            "description": "List of email addresses to invite",
-                        },
-                        "timezone": {
-                            "type": "string",
-                            "description": "IANA timezone name (e.g. 'America/New_York'). "
-                            "Defaults to the user's configured or host timezone.",
-                        },
-                    },
-                    "required": ["title", "start_time_iso", "end_time_iso"],
-                },
-            },
-            self.create_calendar_event,
-        )
-
-        registry.register(
-            {
-                "name": "google_list_events",
-                "description": "Get the user's upcoming Google Calendar events.",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {"max_results": {"type": "integer"}},
-                },
-            },
-            self.get_upcoming_events,
-        )
-
-        registry.register(
-            {
-                "name": "google_find_free_time",
-                "description": "Analyze the calendar to find free time slots. Returns a list of "
-                "busy periods to avoid.",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "duration_minutes": {
-                            "type": "integer",
-                            "description": "Duration of the meeting in minutes",
-                        },
-                        "days_ahead": {
-                            "type": "integer",
-                            "description": "How many days ahead to check",
-                        },
-                        "timezone": {
-                            "type": "string",
-                            "description": "IANA timezone name for interpreting working hours "
-                            "(e.g. 'Europe/London'). Defaults to the user's configured or "
-                            "host timezone.",
-                        },
-                    },
-                },
-            },
-            self.find_free_time,
-        )
-
-        registry.register(
-            {
-                "name": "google_update_event",
-                "description": "Reschedule or rename an existing calendar event. You must provide "
-                "the exact event_id.",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "event_id": {
-                            "type": "string",
-                            "description": "The ID of the event to update",
-                        },
-                        "summary": {"type": "string", "description": "New title (optional)"},
-                        "start_time_iso": {
-                            "type": "string",
-                            "description": "New start time in ISO format (optional)",
-                        },
-                        "end_time_iso": {
-                            "type": "string",
-                            "description": "New end time in ISO format (optional)",
-                        },
-                        "timezone": {
-                            "type": "string",
-                            "description": "IANA timezone name to embed in updated times. "
-                            "Defaults to the user's configured or host timezone.",
-                        },
-                    },
-                    "required": ["event_id"],
-                },
-            },
-            self.update_event,
-        )
-
-        registry.register(
-            {
-                "name": "google_delete_event",
-                "description": "Cancel/Delete a calendar event. Requires user approval.",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "event_id": {
-                            "type": "string",
-                            "description": "The ID of the event to delete",
-                        }
-                    },
-                    "required": ["event_id"],
-                },
-            },
-            self.delete_event,
-        )
-
-        registry.register(
-            {
-                "name": "google_create_recurring_event",
-                "description": (
-                    "Create a recurring Google Calendar event using an RFC 5545 RRULE. "
-                    "Use this for standing meetings, daily standups, weekly reviews, etc. "
-                    "Common recurrence_rule examples — "  # prose: ignore
-                    "daily: 'RRULE:FREQ=DAILY', "
-                    "every weekday: 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', "
-                    "weekly on Monday: 'RRULE:FREQ=WEEKLY;BYDAY=MO', "
-                    "10 occurrences: 'RRULE:FREQ=WEEKLY;COUNT=10', "
-                    "until a date: 'RRULE:FREQ=DAILY;UNTIL=20261231T235959Z'."
-                ),
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string", "description": "Event title."},
-                        "start_time_iso": {
-                            "type": "string",
-                            "description": "Start time with timezone offset "
-                            "(e.g. 2026-06-09T10:00:00+05:30).",
-                        },
-                        "end_time_iso": {
-                            "type": "string",
-                            "description": "End time with timezone offset.",
-                        },
-                        "recurrence_rule": {
-                            "type": "string",
-                            "description": "RFC 5545 RRULE string "
-                            "(e.g. 'RRULE:FREQ=WEEKLY;BYDAY=MO').",
-                        },
-                        "description": {
-                            "type": "string",
-                            "description": "Optional event description / agenda.",
-                        },
-                        "attendees": {
-                            "type": "array",
-                            "items": {"type": "string"},
-                            "description": "Email addresses to invite.",
-                        },
-                        "create_meet_link": {
-                            "type": "boolean",
-                            "description": "Attach a Google Meet link to every occurrence.",
-                        },
-                        "timezone": {
-                            "type": "string",
-                            "description": "IANA timezone name (e.g. 'Asia/Kolkata'). "
-                            "Defaults to the user's configured or host timezone.",
-                        },
-                    },
-                    "required": ["title", "start_time_iso", "end_time_iso", "recurrence_rule"],
-                },
-            },
-            self.create_recurring_event,
-        )
-
-        registry.register(
-            {
-                "name": "google_get_events_for_date",
-                "description": (
-                    "Fetch all calendar events on a specific date (YYYY-MM-DD). "
-                    "Use this to see what's scheduled before planning a day."
-                ),
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "date_iso": {
-                            "type": "string",
-                            "description": "The date to query in YYYY-MM-DD format.",
-                        },
-                        "max_results": {
-                            "type": "integer",
-                            "description": "Maximum events to return (default 20).",
-                        },
-                    },
-                    "required": ["date_iso"],
-                },
-            },
-            self.get_events_for_date,
-        )

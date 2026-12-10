@@ -366,7 +366,7 @@ class TestCapabilityToggleLive:
             target_enabled = not initial_enabled
 
             # Toggle via data facade.
-            data.set_capability(cap.id, target_enabled)
+            data.set_capability(cap.id, enabled=target_enabled)
 
             # Re-fetch: the flag should have flipped.
             fresh_caps = data.capabilities()

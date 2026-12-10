@@ -1,16 +1,41 @@
-"""
-Slack Chat Service
+"""Slack chat service.
+
 Handles reading from channels and sending messages.
 """
 
-import time
+from __future__ import annotations
 
-from hachi.core.agent import ToolRegistry
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+import httpx
+
 from hachi.core.security import redact_outbound
 from hachi.integrations.slack.service import SlackService
 
+if TYPE_CHECKING:
+    from hachi.core.agent import ToolRegistry
+
+
+def _format_message(msg: dict[str, Any]) -> str:
+    """Format one Slack message as ``[time] user: text``."""
+    user = msg.get("user", "Unknown User")
+    text = msg.get("text", "")
+    ts = msg.get("ts", "")
+
+    # Format timestamp to readable string
+    if ts:
+        readable_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts)))
+    else:
+        readable_time = "Unknown Time"
+
+    return f"[{readable_time}] {user}: {text}"
+
 
 class SlackChat(SlackService):
+    """Send, read, upload, and react to Slack messages."""
+
     @staticmethod
     def _guard_outbound(text: str) -> tuple[str, str]:
         safe, count = redact_outbound(text)
@@ -18,9 +43,7 @@ class SlackChat(SlackService):
         return safe, note
 
     def send_message(self, channel_id: str, text: str) -> str:
-        """
-        Sends a message to a Slack channel or user.
-        """
+        """Sends a message to a Slack channel or user."""
         text, guard_note = self._guard_outbound(text)
         payload = {"channel": channel_id, "text": text}
 
@@ -28,16 +51,11 @@ class SlackChat(SlackService):
             res = self._post("/chat.postMessage", json_data=payload)
             ts = res.get("ts")
             return f"Successfully sent message to {channel_id} at timestamp {ts}.{guard_note}"
-        except Exception as e:
-            return f"Failed to send Slack message: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to send Slack message: {e!s}"
 
     def upload_file(self, channel_id: str, file_path: str, initial_comment: str = "") -> str:
-        """
-        Uploads a local file to a Slack channel using the v2 upload API.
-        """
-        import os
-        from pathlib import Path
-
+        """Uploads a local file to a Slack channel using the v2 upload API."""
         path = Path(file_path)
         if not path.exists():
             return f"File not found: {file_path}"
@@ -47,25 +65,23 @@ class SlackChat(SlackService):
 
         try:
             # Step 1: Get upload URL
-            file_size = os.path.getsize(path)
+            file_size = path.stat().st_size
             get_url_params = {"filename": path.name, "length": file_size}
             res_url = self._get("/files.getUploadURLExternal", params=get_url_params)
-            upload_url = res_url.get("upload_url")
+            # A missing URL makes httpx raise, which the tool reports below.
+            upload_url = cast("str", res_url.get("upload_url"))
             file_id = res_url.get("file_id")
 
             # Step 2: Upload file to the URL
-            import httpx
-
-            with open(path, "rb") as f:
-                # Direct post of file bytes, slack requires a standard post not multipart
-                # for this URL
-                upload_res = httpx.post(
-                    upload_url,
-                    headers={"Authorization": f"Bearer {self.bot_token}"},
-                    data=f.read(),
-                    timeout=60.0,
-                )
-                upload_res.raise_for_status()
+            # Direct post of file bytes, slack requires a standard post not multipart
+            # for this URL
+            upload_res = httpx.post(
+                upload_url,
+                headers={"Authorization": f"Bearer {self.bot_token}"},
+                content=path.read_bytes(),
+                timeout=60.0,
+            )
+            upload_res.raise_for_status()
 
             # Step 3: Complete upload
             complete_payload = {
@@ -78,13 +94,11 @@ class SlackChat(SlackService):
             self._post("/files.completeUploadExternal", json_data=complete_payload)
             return f"Successfully uploaded {path.name} to {channel_id}."
 
-        except Exception as e:
-            return f"Failed to upload file to Slack: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to upload file to Slack: {e!s}"
 
     def read_channel(self, channel_id: str, limit: int = 20) -> str:
-        """
-        Reads recent messages from a Slack channel.
-        """
+        """Reads recent messages from a Slack channel."""
         params = {"channel": channel_id, "limit": limit}
 
         try:
@@ -94,28 +108,13 @@ class SlackChat(SlackService):
             if not messages:
                 return f"No recent messages found in {channel_id}."
 
-            formatted = []
-            for msg in reversed(messages):  # Reverse to get chronological order
-                user = msg.get("user", "Unknown User")
-                text = msg.get("text", "")
-                ts = msg.get("ts", "")
-
-                # Format timestamp to readable string
-                if ts:
-                    readable_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts)))
-                else:
-                    readable_time = "Unknown Time"
-
-                formatted.append(f"[{readable_time}] {user}: {text}")
-
-            return "\n".join(formatted)
-        except Exception as e:
-            return f"Failed to read Slack channel: {str(e)}"
+            # Reverse to get chronological order
+            return "\n".join(_format_message(msg) for msg in reversed(messages))
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to read Slack channel: {e!s}"
 
     def read_thread(self, channel_id: str, thread_ts: str) -> str:
-        """
-        Reads all messages in a specific thread.
-        """
+        """Reads all messages in a specific thread."""
         params = {"channel": channel_id, "ts": thread_ts}
 
         try:
@@ -125,34 +124,19 @@ class SlackChat(SlackService):
             if not messages:
                 return f"No messages found in thread {thread_ts}."
 
-            formatted = []
-            for msg in messages:
-                user = msg.get("user", "Unknown User")
-                text = msg.get("text", "")
-                ts = msg.get("ts", "")
-
-                if ts:
-                    readable_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts)))
-                else:
-                    readable_time = "Unknown Time"
-
-                formatted.append(f"[{readable_time}] {user}: {text}")
-
-            return "\n".join(formatted)
-        except Exception as e:
-            return f"Failed to read Slack thread: {str(e)}"
+            return "\n".join(_format_message(msg) for msg in messages)
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to read Slack thread: {e!s}"
 
     def add_reaction(self, channel_id: str, timestamp: str, emoji_name: str) -> str:
-        """
-        Adds an emoji reaction to a message.
-        """
+        """Adds an emoji reaction to a message."""
         payload = {"channel": channel_id, "timestamp": timestamp, "name": emoji_name.strip(":")}
 
         try:
             self._post("/reactions.add", json_data=payload)
             return f"Successfully added reaction :{emoji_name}: to message {timestamp}."
-        except Exception as e:
-            return f"Failed to add reaction: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Failed to add reaction: {e!s}"
 
     def register_tools(self, registry: ToolRegistry) -> None:
         registry.register(

@@ -104,8 +104,10 @@ from hachi.gateway.workspace import (
     load_brain,
     load_config,
 )
+from hachi.integrations.registry import NATIVE_INTEGRATIONS, ServicesFactory
 from hachi.integrations.rest_adapter import UniversalRestAdapter
 from hachi.integrations.runtime import IntegrationRuntime
+from hachi.integrations.service import IntegrationService
 from hachi.jobs import (
     Job,
     JobQueue,
@@ -145,7 +147,7 @@ class CapabilityDescriptor:
     available: bool
     requires_scopes: tuple[str, ...]
     setup_hint: str
-    factory: Callable[[], Any] | None = None
+    factory: ServicesFactory | None = None
 
 
 class CapabilityRegistry:
@@ -153,7 +155,7 @@ class CapabilityRegistry:
 
     def __init__(self, descriptors: Iterable[CapabilityDescriptor]):
         self._descriptors: dict[str, CapabilityDescriptor] = {item.id: item for item in descriptors}
-        self._instances: dict[str, Any] = {}
+        self._instances: dict[str, tuple[IntegrationService, ...]] = {}
 
     def iter_enabled(self) -> tuple[CapabilityDescriptor, ...]:
         return tuple(item for item in self._descriptors.values() if item.enabled)
@@ -174,7 +176,9 @@ class CapabilityRegistry:
             for item in self._descriptors.values()
         }
 
-    def instantiate(self, capability_id: str) -> Any:
+    def instantiate(
+        self, capability_id: str, approver: ActionApprover | None = None
+    ) -> tuple[IntegrationService, ...]:
         if capability_id in self._instances:
             return self._instances[capability_id]
 
@@ -190,7 +194,7 @@ class CapabilityRegistry:
         if descriptor.factory is None:
             raise RuntimeError(f"Capability '{capability_id}' has no runtime factory")
 
-        instance = descriptor.factory()
+        instance = descriptor.factory(approver)
         self._instances[capability_id] = instance
         return instance
 
@@ -321,68 +325,22 @@ def _build_capability_registry(config: dict[str, Any]) -> CapabilityRegistry:
                 pass
         return enabled, bool(payload.get("configured", False))
 
-    google_enabled, google_configured = cap_flags("google")
-    slack_enabled, slack_configured = cap_flags("slack")
-    notion_enabled, notion_configured = cap_flags("notion")
-
-    return CapabilityRegistry(
-        [
+    descriptors = []
+    for integration in NATIVE_INTEGRATIONS:
+        enabled, configured = cap_flags(integration.id)
+        descriptors.append(
             CapabilityDescriptor(
-                id="google",
+                id=integration.id,
                 kind="native_integration",
-                enabled=google_enabled,
-                configured=google_configured,
-                available=_is_module_available("hachi.integrations.google"),
-                requires_scopes=(
-                    "openid",
-                    "gmail.readonly",
-                    "calendar.readonly",
-                    "drive.readonly",
-                ),
-                setup_hint="Run `hachi setup --tier enhanced` then connect Google in setup or "
-                "settings.",
-                factory=lambda: __import__(
-                    "hachi.integrations.google", fromlist=["GoogleIntegrationHub"]
-                ).GoogleIntegrationHub(),
-            ),
-            CapabilityDescriptor(
-                id="slack",
-                kind="native_integration",
-                enabled=slack_enabled,
-                configured=slack_configured,
-                available=_is_module_available("hachi.integrations.slack"),
-                requires_scopes=("channels:history", "chat:write", "users:read"),
-                setup_hint="Run `hachi setup --tier enhanced` then connect Slack in setup or "
-                "settings.",
-                factory=lambda: (
-                    __import__(
-                        "hachi.integrations.slack", fromlist=["SlackChat", "SlackWorkspace"]
-                    ).SlackChat(),
-                    __import__(
-                        "hachi.integrations.slack", fromlist=["SlackChat", "SlackWorkspace"]
-                    ).SlackWorkspace(),
-                ),
-            ),
-            CapabilityDescriptor(
-                id="notion",
-                kind="native_integration",
-                enabled=notion_enabled,
-                configured=notion_configured,
-                available=_is_module_available("hachi.integrations.notion"),
-                requires_scopes=("read:content", "write:content"),
-                setup_hint="Run `hachi setup --tier enhanced` then connect Notion in setup or "
-                "settings.",
-                factory=lambda: (
-                    __import__(
-                        "hachi.integrations.notion", fromlist=["NotionPages", "NotionDatabases"]
-                    ).NotionPages(),
-                    __import__(
-                        "hachi.integrations.notion", fromlist=["NotionPages", "NotionDatabases"]
-                    ).NotionDatabases(),
-                ),
-            ),
-        ]
-    )
+                enabled=enabled,
+                configured=configured,
+                available=_is_module_available(integration.module),
+                requires_scopes=integration.requires_scopes,
+                setup_hint=integration.setup_hint,
+                factory=integration.services,
+            )
+        )
+    return CapabilityRegistry(descriptors)
 
 
 def _register_capability_setup_stub(
@@ -779,7 +737,7 @@ class AgentSession:
         """Enable or disable a schedule. Returns True if updated."""
         if self._scheduler is None:
             return False
-        return self._scheduler.set_enabled(schedule_id, enabled)
+        return self._scheduler.set_enabled(schedule_id, enabled=enabled)
 
     def run_schedule_now(self, schedule_id: str) -> bool:
         """Force-trigger a schedule immediately (Work screen "Run now").
@@ -2899,7 +2857,7 @@ def boot_agent(
             continue
 
         try:
-            instance = capability_registry.instantiate(descriptor.id)
+            services = capability_registry.instantiate(descriptor.id, approver=action_approver)
         except Exception as exc:
             _register_capability_setup_stub(tool_registry, descriptor)
             emit_runtime_event(
@@ -2911,13 +2869,8 @@ def boot_agent(
             )
             continue
 
-        if isinstance(instance, tuple):
-            for sub_instance in instance:
-                if hasattr(sub_instance, "register_tools"):
-                    sub_instance.register_tools(tool_registry)
-                    native_registration_count += 1
-        elif hasattr(instance, "register_tools"):
-            instance.register_tools(tool_registry)
+        for service in services:
+            service.register_tools(tool_registry)
             native_registration_count += 1
 
     # Classify tools into lazy-loading groups now that every tool is registered.
@@ -3175,12 +3128,7 @@ def boot_agent(
         _job_worker_for_session,
         session_store=session_store,
         checkpoint_manager=checkpoint_manager,
-        sweep_interval_seconds=_retention_cfg.sweep_interval_seconds,
-        jobs_retention_hours=_retention_cfg.jobs_retention_hours,
-        interaction_log_retention_days=_retention_cfg.interaction_log_retention_days,
-        idempotency_key_retention_hours=_retention_cfg.idempotency_key_retention_hours,
-        daily_spend_retention_days=_retention_cfg.daily_spend_retention_days,
-        checkpoint_retention_days=_retention_cfg.checkpoint_retention_days,
+        retention=_retention_cfg,
     )
     _resident_worker.start()
     session.set_resident_worker(_resident_worker)

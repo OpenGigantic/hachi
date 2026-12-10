@@ -13,7 +13,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from rich.text import Text
-from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
@@ -33,6 +32,8 @@ from hachi.tui.theme import (
 )
 
 if TYPE_CHECKING:
+    from textual.app import ComposeResult
+
     from hachi.tui.cockpit.data import CockpitData
 
 _RAIL_ITEMS = ["Permissions", "Budgets", "Approval Rules", "Safety", "Integrations"]
@@ -161,7 +162,7 @@ def _integrations_text(capabilities: list) -> Text:  # type: ignore[type-arg]
     return t
 
 
-class GovernanceView(CockpitView):  # type: ignore[misc]
+class GovernanceView(CockpitView):
     """Permissions / governance editor with left-rail nav.
 
     Layout
@@ -214,7 +215,8 @@ class GovernanceView(CockpitView):  # type: ignore[misc]
     _selected: int = 0
     _data: CockpitData | None = None
 
-    def compose(self) -> ComposeResult:  # noqa: D102
+    def compose(self) -> ComposeResult:
+        """Yield the governance rail and its content pane."""
         with Horizontal():
             with Vertical(id="gov-rail"):
                 for i, item in enumerate(_RAIL_ITEMS):
@@ -332,17 +334,17 @@ class GovernanceView(CockpitView):  # type: ignore[misc]
         PUT /config/permissions.  Re-renders the pane and shows a toast.
         Silently no-ops when offline or no data.
         """
-        _TIERS = ["sandbox", "guided", "unrestricted"]
+        tiers = ["sandbox", "guided", "unrestricted"]
         if self._data is None:
             return
         cfg = self._data.config()
         current_tier = cfg.tier if cfg else "guided"
         try:
-            idx = _TIERS.index(current_tier)
-            next_idx = (idx + 1) % len(_TIERS)
+            idx = tiers.index(current_tier)
+            next_idx = (idx + 1) % len(tiers)
         except ValueError:
             next_idx = 0
-        next_tier = _TIERS[next_idx]
+        next_tier = tiers[next_idx]
         self._data.change_tier(next_tier)
         # Re-render using freshly fetched config so the display reflects the change.
         self._render_pane()

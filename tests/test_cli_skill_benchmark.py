@@ -34,9 +34,9 @@ runner = CliRunner()
 
 def _bundled_dir() -> Path:
     """Return the bundled default_skills path (same logic as test_og_benchmark)."""
-    import hachi.og_engine.engine as og_engine_mod
+    import hachi.og_engine as og_engine_pkg
 
-    pkg_root = Path(og_engine_mod.__file__).resolve().parent.parent
+    pkg_root = Path(og_engine_pkg.__file__).resolve().parent.parent
     return pkg_root / "default_skills"
 
 

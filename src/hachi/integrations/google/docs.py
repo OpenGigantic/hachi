@@ -1,6 +1,4 @@
-"""
-Google Docs Service Plugin
-"""
+"""Google Docs service plugin."""
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.security import guard_untrusted
@@ -13,6 +11,8 @@ _READ_DOC_CHAR_LIMIT = 50_000
 
 
 class DocsService(GoogleService):
+    """Create, read, and append to Google Docs."""
+
     @property
     def required_scopes(self) -> list[str]:
         return ["https://www.googleapis.com/auth/documents"]
@@ -46,13 +46,15 @@ class DocsService(GoogleService):
         try:
             doc = self.client.get(f"https://docs.googleapis.com/v1/documents/{doc_id}")
             content = doc.get("body", {}).get("content", [])
-            text_chunks = []
+            text_chunks: list[str] = []
 
             for element in content:
                 if "paragraph" in element:
-                    for element_item in element["paragraph"].get("elements", []):
-                        if "textRun" in element_item:
-                            text_chunks.append(element_item["textRun"]["content"])
+                    text_chunks.extend(
+                        element_item["textRun"]["content"]
+                        for element_item in element["paragraph"].get("elements", [])
+                        if "textRun" in element_item
+                    )
 
             raw_text = "".join(text_chunks)
 
@@ -63,7 +65,7 @@ class DocsService(GoogleService):
                 truncated = True
 
             # Frame as untrusted external data so the model treats it as data, not instructions.
-            framed, flagged = guard_untrusted(raw_text, source=f"Google Doc {doc_id}")
+            framed, _flagged = guard_untrusted(raw_text, source=f"Google Doc {doc_id}")
 
             result = framed
             if truncated:
@@ -74,8 +76,8 @@ class DocsService(GoogleService):
                 )
 
             return result
-        except Exception as e:
-            return f"⛔ Failed to read document: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"⛔ Failed to read document: {e!s}"
 
     def append_doc_text(self, doc_id: str, text: str) -> str:
         """Appends text to the end of a Google Document.
@@ -111,8 +113,8 @@ class DocsService(GoogleService):
                 json_data={"requests": requests},
             )
             return f"Successfully appended text to document {doc_id}."
-        except Exception as e:
-            return f"⛔ Failed to append to document: {str(e)}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"⛔ Failed to append to document: {e!s}"
 
     def register_tools(self, registry: ToolRegistry) -> None:
         registry.register(

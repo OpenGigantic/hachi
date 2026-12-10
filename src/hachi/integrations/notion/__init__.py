@@ -1,9 +1,7 @@
-"""
-Notion Integration Package for Hachi
-"""
+"""Notion integration package for Hachi."""
 
-from .databases import NotionDatabases
-from .pages import NotionPages
-from .service import NotionService
+from hachi.integrations.notion.databases import NotionDatabases
+from hachi.integrations.notion.pages import NotionPages
+from hachi.integrations.notion.service import NotionService
 
-__all__ = ["NotionService", "NotionPages", "NotionDatabases"]
+__all__ = ["NotionDatabases", "NotionPages", "NotionService"]

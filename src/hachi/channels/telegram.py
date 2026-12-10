@@ -105,7 +105,7 @@ class TelegramAdapter(ChannelAdapter):
         *,
         timeout: int = 30,
         command_registry: TelegramCommandRegistry | None = None,
-    ):
+    ) -> None:
         if not token:
             raise ValueError("Telegram bot token is required")
         self._token = token
@@ -140,7 +140,9 @@ class TelegramAdapter(ChannelAdapter):
         return messages
 
     def send(self, message: OutboundMessage) -> None:
-        _MAX = 4096
+        max_len = 4096
         text = message.text
-        for i in range(0, max(1, len(text)), _MAX):
-            self._call("sendMessage", {"chat_id": message.recipient_id, "text": text[i : i + _MAX]})
+        for i in range(0, max(1, len(text)), max_len):
+            self._call(
+                "sendMessage", {"chat_id": message.recipient_id, "text": text[i : i + max_len]}
+            )

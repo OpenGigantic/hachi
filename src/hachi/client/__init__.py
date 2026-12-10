@@ -1,5 +1,4 @@
-"""
-``hachi.client``: the Hachi Cockpit data layer.
+"""``hachi.client``: the Hachi Cockpit data layer.
 
 Public surface for the synchronous REST + SSE client used by the Textual
 TUI ("Hachi Cockpit").  Import everything you need from here::
@@ -9,7 +8,7 @@ TUI ("Hachi Cockpit").  Import everything you need from here::
     from hachi.client import placeholder_skills, DATA_GAPS
 """
 
-from .gaps import (
+from hachi.client.gaps import (
     DATA_GAPS,
     placeholder_active_jobs,
     placeholder_activity,
@@ -36,8 +35,8 @@ from .gaps import (
     placeholder_tool_calls,
     placeholder_trust_bar,
 )
-from .gateway import GatewayClient, GatewayError
-from .models import (
+from hachi.client.gateway import GatewayClient, GatewayError
+from hachi.client.models import (
     ActivityEvent,
     AgentRow,
     Approval,
@@ -70,16 +69,10 @@ from .models import (
     TrustBarSnapshot,
     source_to_diff_lines,
 )
-from .sse import RuntimeEvent, stream_events
+from hachi.client.sse import RuntimeEvent, StreamQuery, stream_events
 
 __all__ = [
-    # gateway
-    "GatewayClient",
-    "GatewayError",
-    # sse
-    "RuntimeEvent",
-    "stream_events",
-    # models
+    "DATA_GAPS",
     "ActivityEvent",
     "AgentRow",
     "Approval",
@@ -90,6 +83,8 @@ __all__ = [
     "DashboardSnapshot",
     "DiffLine",
     "Fact",
+    "GatewayClient",
+    "GatewayError",
     "HealthStatus",
     "McpServer",
     "McpTool",
@@ -100,6 +95,7 @@ __all__ = [
     "ProposedChange",
     "RecallHit",
     "Routine",
+    "RuntimeEvent",
     "SessionInfo",
     "SetupState",
     "Skill",
@@ -107,12 +103,10 @@ __all__ = [
     "SpendSnapshot",
     "SpendTidy",
     "SpendTurn",
+    "StreamQuery",
     "TaskRow",
     "ToolCallRow",
     "TrustBarSnapshot",
-    "source_to_diff_lines",
-    # gaps
-    "DATA_GAPS",
     "placeholder_active_jobs",
     "placeholder_activity",
     "placeholder_agents",
@@ -137,4 +131,6 @@ __all__ = [
     "placeholder_spend",
     "placeholder_tool_calls",
     "placeholder_trust_bar",
+    "source_to_diff_lines",
+    "stream_events",
 ]

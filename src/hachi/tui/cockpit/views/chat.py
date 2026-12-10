@@ -24,16 +24,16 @@ Hooks:
 
 from __future__ import annotations
 
+import logging
 import threading
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
-from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Input, Static
 from textual.worker import Worker, get_current_worker
 
-from hachi.client.sse import RuntimeEvent
+from hachi.client.gateway import GatewayError
 from hachi.core.display import EMPTY_VALUE
 from hachi.core.events import (
     PERMISSION_REQUESTED,
@@ -59,10 +59,13 @@ from hachi.tui.theme import (
 
 if TYPE_CHECKING:
     from textual import events
+    from textual.app import ComposeResult
     from textual.widget import Widget
 
+    from hachi.client.sse import RuntimeEvent
     from hachi.tui.cockpit.data import CockpitData
-    from hachi.tui.cockpit.screen import CockpitScreen
+
+log = logging.getLogger(__name__)
 
 _DIM = "#6E6A74"
 
@@ -92,7 +95,7 @@ _EV_CANCELLED = SESSION_CANCELLED  # "session.turn.cancelled"
 class _TranscriptMessage:
     """Mutable transcript entry.  speaker: 'you' | 'hachi' | 'tool'."""
 
-    __slots__ = ("speaker", "text", "is_streaming")
+    __slots__ = ("is_streaming", "speaker", "text")
 
     def __init__(self, speaker: str, text: str, *, is_streaming: bool = False) -> None:
         self.speaker = speaker
@@ -335,15 +338,19 @@ class ChatView(CockpitView):
                     break
                 self._last_seq = max(self._last_seq, ev.sequence)
                 self.app.call_from_thread(self._apply_event, ev)
-        except Exception:
+        except GatewayError:
             # Stream errors (no LLM key, network, etc.): degrade gracefully
+            self.app.call_from_thread(self._on_stream_error)
+        except Exception:
+            # Boundary: the stream worker's thread, so a bad event ends the reply, not the TUI.
+            log.exception("chat stream failed on an unexpected error")
             self.app.call_from_thread(self._on_stream_error)
 
     # ------------------------------------------------------------------
     # Event application (main thread via call_from_thread)
     # ------------------------------------------------------------------
 
-    def _apply_event(self, ev: RuntimeEvent) -> None:  # noqa: C901
+    def _apply_event(self, ev: RuntimeEvent) -> None:
         """Apply a single SSE event to the in-memory transcript.
 
         Called on the Textual main thread via ``app.call_from_thread``.
@@ -452,23 +459,18 @@ class ChatView(CockpitView):
             }
         )
 
-        # Push the leash modal
-        try:
-            from hachi.tui.cockpit.approval import ApprovalModal
+        # Imported here: screen.py imports this module through the view registry.
+        from hachi.tui.cockpit.approval import ApprovalModal
+        from hachi.tui.cockpit.screen import CockpitScreen
 
-            # The cockpit runs chat on a CockpitScreen; if another screen is on
-            # top, the modal fails to build and the except shows the inline card.
-            screen = cast("CockpitScreen", self.app.screen)
-            self.app.push_screen(ApprovalModal(approval, screen))
-        except Exception:
-            # Modal push failed (e.g. screen type mismatch): show inline card
-            self._messages.append(
-                _TranscriptMessage(
-                    "tool",
-                    f"⚠ approval needed: {approval.op} → {approval.action}",
-                )
-            )
-            self._render_transcript()
+        # Decide through this view's own screen, the cockpit, even under an overlay (BB-186).
+        if isinstance(self.screen, CockpitScreen):
+            self.app.push_screen(ApprovalModal(approval, self.screen))
+            return
+        # Outside the cockpit there is no screen to decide through: show inline card
+        card = f"⚠ approval needed: {approval.op} → {approval.action}"
+        self._messages.append(_TranscriptMessage("tool", card))
+        self._render_transcript()
 
     def _on_stream_error(self) -> None:
         """Handle stream-level errors on the main thread (no LLM key, network, etc.)."""

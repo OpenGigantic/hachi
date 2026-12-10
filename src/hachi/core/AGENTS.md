@@ -26,7 +26,7 @@ They cover the code in `src/hachi/core`, the foundation of the engine.
 
 - The engine is synchronous (ADR-0007).
   Don't write `async def` here, and don't call `asyncio.run`.
-- Work that must outlive the call that started it goes on the job queue in `src/hachi/jobs/queue.py`.
+- Work that must outlive the call that started it goes on the job queue in `src/hachi/jobs/queue/`.
   A thread belongs to the object that starts it, which joins it on shutdown.
 - Per-turn state goes in `TurnContext` in `agent/_turn_context.py`, a frozen dataclass.
   Don't change shared loop state during a turn.

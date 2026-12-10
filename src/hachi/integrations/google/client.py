@@ -7,7 +7,7 @@ so that individual services (Gmail, Drive) can focus purely on business logic.
 
 import json
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict, Unpack
 
 import httpx
 
@@ -16,6 +16,14 @@ from hachi.integrations.oauth import OAuthManager
 
 if TYPE_CHECKING:
     from hachi.core.security import ActionApprover
+
+
+class _RequestOptions(TypedDict, total=False):
+    """What a Google API call may send besides its method and URL."""
+
+    params: dict[str, Any] | None
+    json: dict[str, Any] | None
+    files: dict[str, tuple[str, bytes, str]]
 
 
 class GoogleHTTPClient:
@@ -29,7 +37,7 @@ class GoogleHTTPClient:
     _MAX_RETRIES = 3
     _MAX_WAIT_SECONDS = 30
 
-    def __init__(self, scopes: list[str]):
+    def __init__(self, scopes: list[str]) -> None:
         """Initialize the client with required Google OAuth scopes.
 
         Args:
@@ -61,7 +69,7 @@ class GoogleHTTPClient:
         client: httpx.Client,
         method: str,
         url: str,
-        **kwargs: Any,
+        **options: Unpack[_RequestOptions],
     ) -> httpx.Response:
         """Execute an HTTP request, retrying on 429/503 responses.
 
@@ -73,14 +81,14 @@ class GoogleHTTPClient:
             client: An already-open ``httpx.Client`` to use for the request.
             method: HTTP method string (``"GET"``, ``"POST"``, …).
             url: The URL or path to request.
-            **kwargs: Extra keyword arguments forwarded to ``client.request``.
+            **options: The query parameters, JSON body, or multipart files to send.
 
         Returns:
             The successful ``httpx.Response``.
         """
         response: httpx.Response
         for attempt in range(self._MAX_RETRIES + 1):
-            response = client.request(method, url, **kwargs)
+            response = client.request(method, url, **options)
             if response.status_code in self._RETRYABLE_STATUS_CODES and attempt < self._MAX_RETRIES:
                 wait = int(response.headers.get("Retry-After", "5"))
                 time.sleep(min(wait, self._MAX_WAIT_SECONDS))
@@ -95,6 +103,19 @@ class GoogleHTTPClient:
         return response  # unreachable; satisfies type checker
 
     @staticmethod
+    def _error_detail(response: httpx.Response) -> str:
+        """Return Google's ``error.message`` from the body, or the raw body text."""
+        try:
+            body = response.json()
+            err = body.get("error", {})
+            if not isinstance(err, dict):
+                return str(err)
+            message = err.get("message", "")
+            return str(message) if message else ""
+        except (ValueError, AttributeError, RecursionError):
+            return response.text.strip()
+
+    @staticmethod
     def _raise_api_error(url: str, response: httpx.Response) -> None:
         """Raise a human-readable error for any non-success response.
 
@@ -102,13 +123,7 @@ class GoogleHTTPClient:
         sees the actionable reason (e.g. "Missing time zone definition…") rather
         than the generic httpx "Client error 'NNN'… see MDN" message.
         """
-        detail = ""
-        try:
-            body = response.json()
-            err = body.get("error", {})
-            detail = err.get("message", "") if isinstance(err, dict) else str(err)
-        except Exception:
-            detail = response.text.strip()
+        detail = GoogleHTTPClient._error_detail(response)
         raise RuntimeError(
             f"Google API error {response.status_code} for {url}" + (f": {detail}" if detail else "")
         )
@@ -120,13 +135,7 @@ class GoogleHTTPClient:
         A 403 from the Google API almost always means the API is not enabled
         in the Cloud project, not an OAuth scope problem.
         """
-        detail = ""
-        try:
-            body = response.json()
-            err = body.get("error", {})
-            detail = err.get("message", "") if isinstance(err, dict) else str(err)
-        except Exception:
-            detail = response.text.strip()
+        detail = GoogleHTTPClient._error_detail(response)
 
         # Detect "API not enabled" specifically: it has a consistent message pattern.
         from urllib.parse import urlparse as _urlparse
@@ -249,8 +258,7 @@ class GoogleHTTPClient:
 
         metadata_json = json.dumps(metadata).encode("utf-8")
 
-        with open(path, "rb") as f:
-            file_data = f.read()
+        file_data = path.read_bytes()
 
         files = {
             "metadata": ("metadata.json", metadata_json, "application/json"),

@@ -92,40 +92,49 @@ function adaptRuntimeEvent(raw: GatewayRuntimeEvent): ActivityEvent {
   };
 }
 
-// Pairs of started/completed tool events keyed by tool name + timestamp proximity.
-// We derive ToolCall from tool.call.started events and fill in result from
-// tool.call.completed events when available (best-effort matching by name).
+// Each tool.call.completed event finishes the earliest unfinished call to the
+// same tool, as the engine's read model pairs them (BB-183). A completion with
+// no unfinished call adds no row.
 interface StartedEntry {
   name: string;
   inp: string;
   ts: string;
   tsMs: number;
+  completion?: GatewayRuntimeEvent;
 }
 
 function adaptToolCalls(events: GatewayRuntimeEvent[]): ToolCall[] {
   const started: StartedEntry[] = [];
-  const completed = new Map<string, GatewayRuntimeEvent>(); // keyed by tool name
+  const unfinished = new Map<string, StartedEntry[]>(); // keyed by tool name, oldest first
 
   for (const ev of events) {
     if (ev.name === 'tool.call.started') {
       const p = ev.payload ?? {};
-      started.push({
+      const entry: StartedEntry = {
         name: (p.name as string | undefined) ?? 'unknown',
         inp: (p.input as string | undefined) ?? JSON.stringify(p),
         ts: ev.timestamp ?? '',
         tsMs: ev.timestamp ? new Date(ev.timestamp).getTime() : 0,
-      });
+      };
+      started.push(entry);
+      const queue = unfinished.get(entry.name);
+      if (queue) {
+        queue.push(entry);
+      } else {
+        unfinished.set(entry.name, [entry]);
+      }
     }
     if (ev.name === 'tool.call.completed') {
       const p = ev.payload ?? {};
-      const toolName = (p.name as string | undefined) ?? '';
-      // Keep the latest completed event for each tool name
-      completed.set(toolName, ev);
+      const entry = unfinished.get((p.name as string | undefined) ?? '')?.shift();
+      if (entry) {
+        entry.completion = ev;
+      }
     }
   }
 
   return started.map((s) => {
-    const comp = completed.get(s.name);
+    const comp = s.completion;
     const compPayload = comp?.payload ?? {};
     const out =
       (compPayload.result_preview as string | undefined) ??

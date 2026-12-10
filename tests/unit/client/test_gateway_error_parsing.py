@@ -38,7 +38,7 @@ def _patch_transport(monkeypatch: pytest.MonkeyPatch, status_code: int, payload:
             "content cannot be empty",
         ),
         (
-            lambda gc: gc.set_schedule_enabled("s1", True),
+            lambda gc: gc.set_schedule_enabled("s1", enabled=True),
             {"detail": "Legacy detail fallback"},
             "Legacy detail fallback",
         ),

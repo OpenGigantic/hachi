@@ -10,9 +10,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from textual.app import ComposeResult
-
-from hachi.client.models import Approval
 from hachi.tui.cockpit.base import CockpitView
 from hachi.tui.cockpit.views.table import (
     CockpitTable,
@@ -20,11 +17,16 @@ from hachi.tui.cockpit.views.table import (
     InspectorField,
     TableCell,
     TableColumn,
+    TableContent,
     TableRow,
 )
 from hachi.tui.theme import AMBER, DANGER, FOREGROUND, GREEN, MUTED
 
 if TYPE_CHECKING:
+    from textual.app import ComposeResult
+    from textual.widget import Widget
+
+    from hachi.client.models import Approval
     from hachi.tui.cockpit.data import CockpitData
 
 _DIM = "#6E6A74"
@@ -68,7 +70,7 @@ def _approval_inspector(
     return fields, actions, f"approval · {appr.request}"
 
 
-class ApprovalsView(CockpitView):  # type: ignore[misc]
+class ApprovalsView(CockpitView):
     """Pending approval requests table (isTable view).
 
     Columns: age · agent · action · target · risk.
@@ -87,8 +89,18 @@ class ApprovalsView(CockpitView):  # type: ignore[misc]
     }
     """
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        *children: Widget,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+        disabled: bool = False,
+        markup: bool = True,
+    ) -> None:
+        super().__init__(
+            *children, name=name, id=id, classes=classes, disabled=disabled, markup=markup
+        )
         self._approvals: list[Approval] = []
         self._data: CockpitData | None = None
 
@@ -151,14 +163,16 @@ class ApprovalsView(CockpitView):  # type: ignore[misc]
         flag = _UNGATED_FLAG if any(a.risk == "high" for a in self._approvals) else ""
 
         table.load(
-            columns=columns,
-            rows=rows,
-            inspector_fields=fields,
-            inspector_actions=actions,
-            inspector_title=title,
-            countdown=countdown,
-            flag=flag,
-            empty_text=_EMPTY_TEXT,
+            TableContent(
+                columns=columns,
+                rows=rows,
+                inspector_fields=fields,
+                inspector_actions=actions,
+                inspector_title=title,
+                countdown=countdown,
+                flag=flag,
+                empty_text=_EMPTY_TEXT,
+            )
         )
 
     def move_selection(self, delta: int) -> None:
@@ -169,20 +183,22 @@ class ApprovalsView(CockpitView):  # type: ignore[misc]
         countdown = _COUNTDOWN_TEXT if self._approvals else ""
         flag = _UNGATED_FLAG if any(a.risk == "high" for a in self._approvals) else ""
         table.load(
-            columns=[
-                TableColumn("age", 6),
-                TableColumn("agent", 14),
-                TableColumn("action", grow=True),
-                TableColumn("target", 22),
-                TableColumn("risk", 8),
-            ],
-            rows=self._build_rows(),
-            inspector_fields=fields,
-            inspector_actions=actions,
-            inspector_title=title,
-            countdown=countdown,
-            flag=flag,
-            empty_text=_EMPTY_TEXT,
+            TableContent(
+                columns=[
+                    TableColumn("age", 6),
+                    TableColumn("agent", 14),
+                    TableColumn("action", grow=True),
+                    TableColumn("target", 22),
+                    TableColumn("risk", 8),
+                ],
+                rows=self._build_rows(),
+                inspector_fields=fields,
+                inspector_actions=actions,
+                inspector_title=title,
+                countdown=countdown,
+                flag=flag,
+                empty_text=_EMPTY_TEXT,
+            )
         )
 
     def toggle_inspector(self) -> None:

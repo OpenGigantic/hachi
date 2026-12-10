@@ -109,8 +109,6 @@ class TestContactValidation:
         assert "invalid email" in result.lower()
 
     def test_create_accepts_valid_email(self):
-        tools = self._setup()
-        tools["google_create_contact"].__self__ = None  # just call it
         client = _make_mock_client()
         from hachi.integrations.google.contacts import ContactsService
 

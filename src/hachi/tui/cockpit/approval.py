@@ -14,25 +14,27 @@ Usage (from CockpitScreen)::
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
-from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
-from hachi.client.models import Approval
 from hachi.tui.theme import AMBER, BRAND, DANGER, FOREGROUND, MUTED, NAVY, SURFACE
 
 if TYPE_CHECKING:
+    from textual.app import ComposeResult
+    from textual.binding import BindingType
+
+    from hachi.client.models import Approval
     from hachi.tui.cockpit.screen import CockpitScreen
 
 _DIM = "#6E6A74"
 
 # Map risk level to a display color
 _RISK_COLOR: dict[str, str] = {
-    "low": "#3F9D6B",   # GREEN
+    "low": "#3F9D6B",  # GREEN
     "medium": AMBER,
     "high": DANGER,
 }
@@ -122,7 +124,7 @@ class ApprovalModal(ModalScreen[None]):
     }}
     """
 
-    BINDINGS = [
+    BINDINGS: ClassVar[list[BindingType]] = [
         ("y", "allow_once", "Allow once"),
         ("n", "deny", "Deny"),
         ("A", "always_allow", "Always allow"),
@@ -133,10 +135,11 @@ class ApprovalModal(ModalScreen[None]):
         self,
         approval: Approval,
         cockpit_screen: CockpitScreen,
-        *args: object,
-        **kwargs: object,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
     ) -> None:
-        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        super().__init__(name=name, id=id, classes=classes)
         self._approval = approval
         self._cockpit_screen = cockpit_screen
 

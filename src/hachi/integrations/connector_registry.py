@@ -69,9 +69,14 @@ API-key connectors (field_key.upper() is already the conventional env var):
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Literal
 
 from hachi.core.config import read_env
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 # ---------------------------------------------------------------------------
 # Types
@@ -112,7 +117,7 @@ class CredentialFieldSpec(dict[str, Any]):
     """
 
 
-def _field(
+def _field(  # noqa: PLR0913 - one keyword per CredentialFieldSpec key
     key: str,
     label: str,
     *,
@@ -133,10 +138,11 @@ def _field(
     return spec
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
 class ConnectorDef:
     """Static definition of a third-party connector.
 
-    Args:
+    Attributes:
         id: Slug identifier, unique across the registry (e.g. ``"google"``).
         name: Human-readable display name.
         category: Grouping hint for the UI (e.g. ``"productivity"``, ``"messaging"``).
@@ -156,36 +162,19 @@ class ConnectorDef:
             Empty for ``oauth2`` / ``none`` connectors.
     """
 
-    def __init__(
-        self,
-        *,
-        id: str,
-        name: str,
-        category: str,
-        auth_type: AuthType = "oauth2",
-        authorize_url: str = "",
-        token_url: str = "",
-        revoke_url: str = "",
-        default_scopes: list[str] | None = None,
-        client_id_env: str = "",
-        client_secret_env: str = "",
-        needs_offline: bool = True,
-        extra_auth_params: dict[str, str] | None = None,
-        credential_fields: list[CredentialFieldSpec] | None = None,
-    ) -> None:
-        self.id = id
-        self.name = name
-        self.category = category
-        self.auth_type: AuthType = auth_type
-        self.authorize_url = authorize_url
-        self.token_url = token_url
-        self.revoke_url = revoke_url
-        self.default_scopes: list[str] = default_scopes or []
-        self.client_id_env = client_id_env
-        self.client_secret_env = client_secret_env
-        self.needs_offline = needs_offline
-        self.extra_auth_params: dict[str, str] = extra_auth_params or {}
-        self.credential_fields: list[CredentialFieldSpec] = credential_fields or []
+    id: str
+    name: str
+    category: str
+    auth_type: AuthType = "oauth2"
+    authorize_url: str = ""
+    token_url: str = ""
+    revoke_url: str = ""
+    default_scopes: list[str] = field(default_factory=list)
+    client_id_env: str = ""
+    client_secret_env: str = ""
+    needs_offline: bool = True
+    extra_auth_params: dict[str, str] = field(default_factory=dict)
+    credential_fields: list[CredentialFieldSpec] = field(default_factory=list)
 
     def client_id(self) -> str | None:
         """Return the OAuth2 client ID from env, or None if not configured.
@@ -256,7 +245,7 @@ class ConnectorDef:
 # Connector definitions
 # ---------------------------------------------------------------------------
 
-CONNECTORS: list[ConnectorDef] = [
+CONNECTORS: tuple[ConnectorDef, ...] = (
     # --- Google (Gmail / Calendar / Drive unified client) ---
     ConnectorDef(
         id="google",
@@ -264,7 +253,7 @@ CONNECTORS: list[ConnectorDef] = [
         category="productivity",
         auth_type="oauth2",
         authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
-        token_url="https://oauth2.googleapis.com/token",
+        token_url="https://oauth2.googleapis.com/token",  # noqa: S106 - an endpoint URL, not a secret
         revoke_url="https://oauth2.googleapis.com/revoke",
         default_scopes=[
             "https://www.googleapis.com/auth/userinfo.email",
@@ -273,7 +262,7 @@ CONNECTORS: list[ConnectorDef] = [
             "https://www.googleapis.com/auth/drive",
         ],
         client_id_env="HACHI_OAUTH_GOOGLE_CLIENT_ID",
-        client_secret_env="HACHI_OAUTH_GOOGLE_CLIENT_SECRET",
+        client_secret_env="HACHI_OAUTH_GOOGLE_CLIENT_SECRET",  # noqa: S106 - an env var name, not a secret
         needs_offline=True,
         extra_auth_params={"access_type": "offline", "prompt": "consent"},
     ),
@@ -284,7 +273,7 @@ CONNECTORS: list[ConnectorDef] = [
         category="messaging",
         auth_type="oauth2",
         authorize_url="https://slack.com/oauth/v2/authorize",
-        token_url="https://slack.com/api/oauth.v2.access",
+        token_url="https://slack.com/api/oauth.v2.access",  # noqa: S106 - an endpoint URL, not a secret
         revoke_url="https://slack.com/api/auth.revoke",
         default_scopes=[
             "channels:read",
@@ -294,7 +283,7 @@ CONNECTORS: list[ConnectorDef] = [
             "files:read",
         ],
         client_id_env="HACHI_OAUTH_SLACK_CLIENT_ID",
-        client_secret_env="HACHI_OAUTH_SLACK_CLIENT_SECRET",
+        client_secret_env="HACHI_OAUTH_SLACK_CLIENT_SECRET",  # noqa: S106 - an env var name, not a secret
         needs_offline=False,  # Slack tokens don't expire; no refresh token needed
         extra_auth_params={},
     ),
@@ -305,11 +294,11 @@ CONNECTORS: list[ConnectorDef] = [
         category="messaging",
         auth_type="oauth2",
         authorize_url="https://discord.com/api/oauth2/authorize",
-        token_url="https://discord.com/api/oauth2/token",
+        token_url="https://discord.com/api/oauth2/token",  # noqa: S106 - an endpoint URL, not a secret
         revoke_url="https://discord.com/api/oauth2/token/revoke",
         default_scopes=["identify", "guilds", "messages.read"],
         client_id_env="HACHI_OAUTH_DISCORD_CLIENT_ID",
-        client_secret_env="HACHI_OAUTH_DISCORD_CLIENT_SECRET",
+        client_secret_env="HACHI_OAUTH_DISCORD_CLIENT_SECRET",  # noqa: S106 - an env var name, not a secret
         needs_offline=True,
     ),
     # --- Notion ---
@@ -319,11 +308,11 @@ CONNECTORS: list[ConnectorDef] = [
         category="productivity",
         auth_type="oauth2",
         authorize_url="https://api.notion.com/v1/oauth/authorize",
-        token_url="https://api.notion.com/v1/oauth/token",
+        token_url="https://api.notion.com/v1/oauth/token",  # noqa: S106 - an endpoint URL, not a secret
         revoke_url="",  # Notion does not have a revoke endpoint
         default_scopes=[],  # Notion uses owner/workspace, not scope strings
         client_id_env="HACHI_OAUTH_NOTION_CLIENT_ID",
-        client_secret_env="HACHI_OAUTH_NOTION_CLIENT_SECRET",
+        client_secret_env="HACHI_OAUTH_NOTION_CLIENT_SECRET",  # noqa: S106 - an env var name, not a secret
         needs_offline=False,  # Notion tokens are long-lived
         extra_auth_params={"owner": "user"},
     ),
@@ -344,7 +333,9 @@ CONNECTORS: list[ConnectorDef] = [
                 secret=True,
                 placeholder="EAAxxxxxxxxxxxxxx",
                 optional=False,
-                help_text="System-user token from Meta Business Suite. Required for Meta Cloud API.",  # noqa: E501
+                help_text=(
+                    "System-user token from Meta Business Suite. Required for Meta Cloud API."
+                ),
             ),
             _field(
                 "META_WHATSAPP_PHONE_ID",
@@ -426,13 +417,13 @@ CONNECTORS: list[ConnectorDef] = [
             ),
         ],
     ),
-]
+)
 
 # ---------------------------------------------------------------------------
 # Registry helpers
 # ---------------------------------------------------------------------------
 
-_REGISTRY: dict[str, ConnectorDef] = {c.id: c for c in CONNECTORS}
+_REGISTRY: Mapping[str, ConnectorDef] = MappingProxyType({c.id: c for c in CONNECTORS})
 
 
 def get_connector(connector_id: str) -> ConnectorDef | None:

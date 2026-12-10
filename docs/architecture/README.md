@@ -97,7 +97,7 @@ Three-layer split:
 | SessionStore | `state_dir/sessions.db` (SQLite) | Per-session transcript; every turn appended |
 | Long-term memory | `.og` files in `data_dir/memory/`, indexed in `state_dir/memory_index.db` | Long-lived facts: the user's profile, the agent's directives, workspace facts, and past-session episodes ([memory guide](../guides/memory.md)) |
 
-Memory writes go through the jobs queue (`src/hachi/jobs/queue.py`), never inline during the turn.
+Memory writes go through the jobs queue (`src/hachi/jobs/queue/`), never inline during the turn.
 `MemoryGuard` quarantines writes from untrusted content.
 Failed writes surface in the `jobs/failed` read-model (visible in the TUI badge).
 
@@ -213,15 +213,17 @@ flowchart TB
     edges --> engine
     engine -. "forbidden by import-linter" .-> service
     engine -. "forbidden by import-linter" .-> edges
-    linkStyle 3,4 stroke:#d9534f,stroke-width:2px,stroke-dasharray:6 4
+    service -. "forbidden by import-linter" .-> edges
+    linkStyle 3,4,5 stroke:#d9534f,stroke-width:2px,stroke-dasharray:6 4
 ```
 
 Solid arrows are the allowed direction of dependency.
-The red dashed arrows are what `import-linter` blocks: the engine reaching back up into the service or the edges.
+The red dashed arrows are what `import-linter` blocks: the engine reaching back up into the service or the edges, and the service reaching up into the edges.
 
 - `og_engine` is pure: it may depend on `core` and nothing else in the tree.
-- The engine must not import the UI edges (`cli`, `tui`) or the `gateway` service.
+- The engine must not import the edges (`cli`, `tui`, `channels`) or the service layer (`gateway`, `client`, `sdk`).
+- The service layer must not import the edges.
 
-A handful of pre-existing inversion seams (for example `core.runtime.resume → cli.main`, `core.config._onboarding → gateway.workspace`) are frozen as commented `ignore_imports` entries.
+A handful of pre-existing inversion seams (for example `core.runtime.resume → cli.gateway_runtime`, `core.config._onboarding → gateway.workspace`) are frozen as commented `ignore_imports` entries.
 They are visible debt to retire behind a `core`-owned control-plane protocol, not new couplings to copy.
 Removing a seam makes its frozen entry error (so the allowlist self-cleans).

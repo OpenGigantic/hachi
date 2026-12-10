@@ -10,9 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from textual.app import ComposeResult
-
-from hachi.client.models import Capability, McpServer
 from hachi.core.display import EMPTY_VALUE
 from hachi.tui.cockpit.base import CockpitView
 from hachi.tui.cockpit.views.table import (
@@ -21,11 +18,16 @@ from hachi.tui.cockpit.views.table import (
     InspectorField,
     TableCell,
     TableColumn,
+    TableContent,
     TableRow,
 )
 from hachi.tui.theme import AMBER, DANGER, FOREGROUND, GREEN, MUTED, NAVY
 
 if TYPE_CHECKING:
+    from textual.app import ComposeResult
+    from textual.widget import Widget
+
+    from hachi.client.models import Capability, McpServer
     from hachi.tui.cockpit.data import CockpitData
 
 _DIM = "#6E6A74"
@@ -133,7 +135,7 @@ def _conn_inspector(
     return fields, actions, f"connection · {conn.name}"
 
 
-class ConnectionsView(CockpitView):  # type: ignore[misc]
+class ConnectionsView(CockpitView):
     """MCP / integration connections table (isTable view).
 
     Columns: health · connection · tools.
@@ -150,8 +152,18 @@ class ConnectionsView(CockpitView):  # type: ignore[misc]
     }
     """
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        *children: Widget,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+        disabled: bool = False,
+        markup: bool = True,
+    ) -> None:
+        super().__init__(
+            *children, name=name, id=id, classes=classes, disabled=disabled, markup=markup
+        )
         self._conns: list[_ConnRow] = []
         self._data: CockpitData | None = None
 
@@ -205,12 +217,14 @@ class ConnectionsView(CockpitView):  # type: ignore[misc]
         rows = self._build_rows()
         fields, actions, title = self._inspector_for_index(table.selected_index)
         table.load(
-            columns=columns,
-            rows=rows,
-            inspector_fields=fields,
-            inspector_actions=actions,
-            inspector_title=title,
-            empty_text="no connections configured",
+            TableContent(
+                columns=columns,
+                rows=rows,
+                inspector_fields=fields,
+                inspector_actions=actions,
+                inspector_title=title,
+                empty_text="no connections configured",
+            )
         )
 
     def move_selection(self, delta: int) -> None:
@@ -219,16 +233,18 @@ class ConnectionsView(CockpitView):  # type: ignore[misc]
         table.move_selection(delta)
         fields, actions, title = self._inspector_for_index(table.selected_index)
         table.load(
-            columns=[
-                TableColumn("health", 22),
-                TableColumn("connection", grow=True),
-                TableColumn("tools", 7, align="right"),
-            ],
-            rows=self._build_rows(),
-            inspector_fields=fields,
-            inspector_actions=actions,
-            inspector_title=title,
-            empty_text="no connections configured",
+            TableContent(
+                columns=[
+                    TableColumn("health", 22),
+                    TableColumn("connection", grow=True),
+                    TableColumn("tools", 7, align="right"),
+                ],
+                rows=self._build_rows(),
+                inspector_fields=fields,
+                inspector_actions=actions,
+                inspector_title=title,
+                empty_text="no connections configured",
+            )
         )
 
     def toggle_inspector(self) -> None:
@@ -266,7 +282,7 @@ class ConnectionsView(CockpitView):  # type: ignore[misc]
         if cap is None:
             return
         new_enabled = not cap.enabled
-        self._data.set_capability(cap.id, new_enabled)
+        self._data.set_capability(cap.id, enabled=new_enabled)
 
         # Re-fetch so the table reflects the persisted state.
         self.populate(self._data)

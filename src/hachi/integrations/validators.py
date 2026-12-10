@@ -1,5 +1,4 @@
-"""
-Pure input validators for integration workflows.
+"""Pure input validators for integration workflows.
 
 Reusable, dependency-free validators for email, dates, times, recurrence rules,
 Sheets ranges, and phone numbers. Each validator returns (ok: bool, value: str)
@@ -14,8 +13,7 @@ from datetime import date, datetime
 
 
 def validate_email(addr: str) -> tuple[bool, str]:
-    """
-    Validate and normalize an email address (RFC-5322-lite).
+    """Validate and normalize an email address (RFC-5322-lite).
 
     Rules:
       - Trim surrounding whitespace
@@ -64,8 +62,7 @@ def validate_email(addr: str) -> tuple[bool, str]:
 
 
 def validate_emails(addrs: Iterable[str]) -> tuple[bool, list[str] | str]:
-    """
-    Validate multiple email addresses.
+    """Validate multiple email addresses.
 
     Args:
         addrs: Iterable of email address strings.
@@ -91,8 +88,7 @@ def validate_emails(addrs: Iterable[str]) -> tuple[bool, list[str] | str]:
 
 
 def validate_iso_datetime(s: str) -> tuple[bool, str]:
-    """
-    Validate and normalize an ISO-8601 date or datetime string.
+    """Validate and normalize an ISO-8601 date or datetime string.
 
     Accepts:
       - Date-only: YYYY-MM-DD
@@ -128,8 +124,7 @@ def validate_iso_datetime(s: str) -> tuple[bool, str]:
 
 
 def validate_date(s: str) -> tuple[bool, str]:
-    """
-    Validate and normalize a date in YYYY-MM-DD format.
+    """Validate and normalize a date in YYYY-MM-DD format.
 
     Args:
         s: Date string.
@@ -154,8 +149,7 @@ def validate_date(s: str) -> tuple[bool, str]:
 
 
 def validate_time_range(start_iso: str, end_iso: str) -> tuple[bool, str]:
-    """
-    Validate a time range: both must be valid ISO datetimes and start <= end.
+    """Validate a time range: both must be valid ISO datetimes and start <= end.
 
     Args:
         start_iso: Start datetime (ISO-8601).
@@ -191,9 +185,28 @@ def validate_time_range(start_iso: str, end_iso: str) -> tuple[bool, str]:
     return (True, f"{start_norm}/{end_norm}")
 
 
+_RRULE_FREQS = frozenset({"SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"})
+_RRULE_KEYS = frozenset(
+    {
+        "FREQ",
+        "INTERVAL",
+        "COUNT",
+        "UNTIL",
+        "BYDAY",
+        "BYMONTH",
+        "BYMONTHDAY",
+        "BYSETPOS",
+        "BYHOUR",
+        "BYMINUTE",
+        "WKST",
+        "BYYEARDAY",
+        "BYWEEKNO",
+    }
+)
+
+
 def validate_rrule(rrule: str) -> tuple[bool, str]:
-    """
-    Validate an RFC-5545 recurrence rule (lightweight sanity check).
+    """Validate an RFC-5545 recurrence rule (lightweight sanity check).
 
     Rules:
       - Optional RRULE: prefix (removed before validation)
@@ -226,68 +239,48 @@ def validate_rrule(rrule: str) -> tuple[bool, str]:
         return (False, "RRULE must not be empty")
 
     # Parse key=value pairs
-    parts = rule_str.split(";")
-    parsed = {}
-    for part in parts:
+    parsed: dict[str, str] = {}
+    for part in rule_str.split(";"):
         if "=" not in part:
             return (False, f"Invalid RRULE format: '{part}' (missing =)")
         key, value = part.split("=", 1)
-        key = key.strip().upper()
-        value = value.strip()
-        parsed[key] = value
+        parsed[key.strip().upper()] = value.strip()
 
-    # Must have FREQ
+    error = _rrule_error(parsed)
+    return (False, error) if error else (True, rule_str)
+
+
+def _rrule_error(parsed: dict[str, str]) -> str | None:
+    """Return the first rule a parsed RRULE breaks, or ``None`` if it is valid."""
     if "FREQ" not in parsed:
-        return (False, "RRULE must contain FREQ=")
-
-    freq = parsed["FREQ"]
-    valid_freqs = {"SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"}
-    if freq not in valid_freqs:
-        return (False, f"Invalid FREQ: {freq}")
-
-    # Check allowed keys
-    allowed_keys = {
-        "FREQ",
-        "INTERVAL",
-        "COUNT",
-        "UNTIL",
-        "BYDAY",
-        "BYMONTH",
-        "BYMONTHDAY",
-        "BYSETPOS",
-        "BYHOUR",
-        "BYMINUTE",
-        "WKST",
-        "BYYEARDAY",
-        "BYWEEKNO",
-    }
+        return "RRULE must contain FREQ="
+    if parsed["FREQ"] not in _RRULE_FREQS:
+        return f"Invalid FREQ: {parsed['FREQ']}"
     for key in parsed:
-        if key not in allowed_keys:
-            return (False, f"Unknown RRULE key: {key}")
+        if key not in _RRULE_KEYS:
+            return f"Unknown RRULE key: {key}"
+    # INTERVAL and COUNT must be positive integers.
+    for key in ("INTERVAL", "COUNT"):
+        if key in parsed:
+            error = _positive_int_error(key, parsed[key])
+            if error:
+                return error
+    return None
 
-    # Validate INTERVAL and COUNT (must be positive integers)
-    if "INTERVAL" in parsed:
-        try:
-            interval = int(parsed["INTERVAL"])
-            if interval <= 0:
-                return (False, "INTERVAL must be a positive integer")
-        except ValueError:
-            return (False, f"Invalid INTERVAL: {parsed['INTERVAL']}")
 
-    if "COUNT" in parsed:
-        try:
-            count = int(parsed["COUNT"])
-            if count <= 0:
-                return (False, "COUNT must be a positive integer")
-        except ValueError:
-            return (False, f"Invalid COUNT: {parsed['COUNT']}")
-
-    return (True, rule_str)
+def _positive_int_error(key: str, value: str) -> str | None:
+    """Return why *value* is not a positive integer for *key*, or ``None``."""
+    try:
+        number = int(value)
+    except ValueError:
+        return f"Invalid {key}: {value}"
+    if number <= 0:
+        return f"{key} must be a positive integer"
+    return None
 
 
 def validate_a1_range(rng: str) -> tuple[bool, str]:
-    """
-    Validate a Google Sheets A1 notation range.
+    """Validate a Google Sheets A1 notation range.
 
     Accepts:
       - Simple cell: A1, Z99
@@ -330,13 +323,12 @@ def validate_a1_range(rng: str) -> tuple[bool, str]:
 
 
 def validate_phone(s: str) -> tuple[bool, str]:
-    """
-    Validate a phone number (E.164-lite format).
+    """Validate a phone number (E.164-lite format).
 
     Rules:
       - Strip spaces, dashes, parentheses, dots
       - Allow optional leading +
-      - Remaining must be 7–15 digits
+      - Remaining must be 7 to 15 digits
       - Reject letters and other characters
 
     Args:
@@ -370,7 +362,7 @@ def validate_phone(s: str) -> tuple[bool, str]:
         return (False, "Phone must contain only digits (after stripping formatting)")
 
     if len(s_clean) < 7 or len(s_clean) > 15:
-        return (False, f"Phone must have 7–15 digits (got {len(s_clean)})")
+        return (False, f"Phone must have 7 to 15 digits (got {len(s_clean)})")
 
     normalized = ("+" if has_plus else "") + s_clean
     return (True, normalized)

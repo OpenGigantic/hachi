@@ -375,7 +375,7 @@ class TestDeliverResult:
             def raise_for_status(self) -> None:
                 pass
 
-        with patch("hachi.jobs.scheduler.httpx.post") as mock_post:
+        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
             mock_post.return_value = FakeResponse()
             deliver_result(schedule, "The agent did the thing.")
             mock_post.assert_called_once()
@@ -392,7 +392,7 @@ class TestDeliverResult:
 
         secret_result = "Here is your API key: sk-ant-api03-ThisIsAFakeSecretKey1234567890abcdef"
 
-        with patch("hachi.jobs.scheduler.httpx.post") as mock_post:
+        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
             mock_post.return_value = MagicMock(status_code=200, raise_for_status=lambda: None)
             deliver_result(schedule, secret_result)
             payload = mock_post.call_args.kwargs["json"]
@@ -405,14 +405,14 @@ class TestDeliverResult:
     def test_chat_mode_is_noop(self) -> None:
         """deliver_to='chat' does not make any HTTP call."""
         schedule = self._make_schedule(deliver_to="chat")
-        with patch("hachi.jobs.scheduler.httpx.post") as mock_post:
+        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
             deliver_result(schedule, "result text")
             mock_post.assert_not_called()
 
     def test_log_mode_does_not_post(self) -> None:
         """deliver_to='log' logs the result without an HTTP call."""
         schedule = self._make_schedule(deliver_to="log", webhook_url=None)
-        with patch("hachi.jobs.scheduler.httpx.post") as mock_post:
+        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
             deliver_result(schedule, "logged result")
             mock_post.assert_not_called()
 
@@ -429,7 +429,7 @@ class TestDeliverResult:
     def test_webhook_http_error_logged_not_raised(self) -> None:
         """An HTTP error from the webhook does not propagate; it is logged."""
         schedule = self._make_schedule()
-        with patch("hachi.jobs.scheduler.httpx.post") as mock_post:
+        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
             mock_post.side_effect = Exception("Connection refused")
             # Must not raise.
             deliver_result(schedule, "result")
@@ -442,7 +442,7 @@ class TestDeliverResult:
         schedule = self._make_schedule()
         secret_result = "key: sk-ant-api03-FakeSecret1234567890abcdefghij"
 
-        with patch("hachi.jobs.scheduler.httpx.post") as mock_post:
+        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
             mock_post.return_value = MagicMock(status_code=200, raise_for_status=lambda: None)
             deliver_result(schedule, secret_result)
             payload = mock_post.call_args.kwargs["json"]
@@ -455,7 +455,7 @@ class TestDeliverResult:
         address (that validate_outbound_url would reject) must never be requested."""
         schedule = self._make_schedule(webhook_url="http://169.254.169.254/latest/meta-data/")
 
-        with patch("hachi.jobs.scheduler.httpx.post") as mock_post:
+        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
             deliver_result(schedule, "result text")
             mock_post.assert_not_called()
 
@@ -463,7 +463,7 @@ class TestDeliverResult:
         """BB-53: a loopback webhook_url must also be rejected before the POST."""
         schedule = self._make_schedule(webhook_url="http://127.0.0.1:9999/hook")
 
-        with patch("hachi.jobs.scheduler.httpx.post") as mock_post:
+        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
             deliver_result(schedule, "result text")
             mock_post.assert_not_called()
 
@@ -473,7 +473,7 @@ class TestDeliverResult:
 
         schedule = self._make_schedule(webhook_url="http://169.254.169.254/latest/meta-data/")
         with (
-            patch("hachi.jobs.scheduler.httpx.post") as mock_post,
+            patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post,
             caplog.at_level(logging.WARNING, logger="hachi.jobs.scheduler"),
         ):
             deliver_result(schedule, "result text")
