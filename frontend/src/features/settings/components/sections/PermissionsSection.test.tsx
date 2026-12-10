@@ -2,21 +2,23 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
-import { useStore } from '../../../lib/store/store';
+import { useStore } from '../../../../lib/store/store';
 
-vi.mock('../../icons/Icon', () => ({ Icon: () => null }));
-vi.mock('../../ui/Switch', () => ({ Switch: () => null }));
-vi.mock('../shared', () => ({
+vi.mock('../../../../components/icons/Icon', () => ({ Icon: () => null }));
+vi.mock('../../../../components/ui/Switch', () => ({ Switch: () => null }));
+vi.mock('../panel', () => ({
   PanelHeader: () => null,
   cardStyle: {},
   sectionHeadingStyle: {},
 }));
 
 const mockSetSafetyLive = vi.fn((_level: unknown) => Promise.resolve());
-vi.mock('../../../lib/data/domains/config', async (importOriginal) => {
-  const orig = await importOriginal<typeof import('../../../lib/data/domains/config')>();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return { ...orig, setSafetyLive: (level: any) => mockSetSafetyLive(level) };
+vi.mock('../../../../lib/data/domains/config', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../../../../lib/data/domains/config')>();
+  return {
+    ...orig,
+    setSafetyLive: (level: Parameters<typeof orig.setSafetyLive>[0]) => mockSetSafetyLive(level),
+  };
 });
 
 afterEach(() => {

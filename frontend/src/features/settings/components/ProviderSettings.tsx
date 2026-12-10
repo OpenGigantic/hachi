@@ -7,7 +7,8 @@
 // Data: GET/POST/PUT/DELETE /config/providers, GET/PUT /config/routing,
 // GET /config/models/all. UI-only redesign; the gateway contract is unchanged.
 
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import type React from 'react';
+import { useEffect, useId, useState, useCallback, useRef } from 'react';
 import {
   getProviders,
   removeProvider,
@@ -20,11 +21,13 @@ import {
   type ProviderEntry,
   type ProviderSpec,
   type CapabilityRow,
-} from '../../lib/data/domains/providers';
-import { useStore } from '../../lib/store/store';
-import { Icon } from '../icons/Icon';
-import { cardStyle, sectionHeadingStyle, labelStyle, PanelHeader, Banner } from './shared';
+} from '../data';
+import { useStore } from '../../../lib/store/store';
+import { Icon } from '../../../components/icons/Icon';
+import { PanelHeader, Banner } from './panel';
 import { AddProviderDialog, providerVisual, type ProviderFormInitial } from './AddProviderDialog';
+import styles from './ProviderSettings.module.css';
+import panelStyles from './panel.module.css';
 
 const NO_KEY_KINDS = new Set(['ollama']);
 
@@ -59,42 +62,29 @@ function capMeta(name: string): { icon: string; desc?: string } {
   return { icon: 'cpu' };
 }
 
-const selectStyleSm: React.CSSProperties = {
-  width: '100%',
-  height: 36,
-  padding: '0 10px',
-  borderRadius: 9,
-  border: '0.5px solid var(--hachi-line)',
-  background: 'var(--hachi-canvas)',
-  fontFamily: 'var(--font-body)',
-  fontWeight: 500,
-  fontSize: 13,
-  color: 'var(--hachi-ink)',
-  outline: 'none',
-  cursor: 'pointer',
-  boxSizing: 'border-box',
-};
-
 function ModelSelect({
   value,
   onChange,
   allModels,
   placeholder,
-  style,
+  className,
+  id,
 }: {
+  id?: string;
   value: string;
   onChange: (v: string) => void;
   allModels: Record<string, string[]>;
   placeholder: string;
-  style?: React.CSSProperties;
+  className?: string;
 }) {
   const grouped = Object.entries(allModels).filter(([, m]) => m && m.length > 0);
   const known = new Set(grouped.flatMap(([, m]) => m));
   return (
     <select
+      id={id}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      style={{ ...selectStyleSm, ...style }}
+      className={[styles.modelSelect, className].filter(Boolean).join(' ')}
     >
       <option value="">{placeholder}</option>
       {value && !known.has(value) && <option value={value}>{value}</option>}
@@ -211,143 +201,54 @@ function ProviderCard({
   };
 
   return (
-    <div
-      style={{
-        background: 'var(--hachi-surface)',
-        border: '0.5px solid var(--hachi-line)',
-        borderRadius: 13,
-        padding: 14,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 9,
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+    <div className={styles.card}>
+      <div className={styles.cardHeader}>
         <span
-          style={{
-            width: 28,
-            height: 28,
-            borderRadius: 8,
-            background: mono.bg,
-            color: mono.fg,
-            display: 'grid',
-            placeItems: 'center',
-            fontSize: mono.monogram.length > 1 ? 11 : 13,
-            fontWeight: 600,
-            fontFamily: 'var(--font-mono)',
-            flexShrink: 0,
-          }}
+          className={[
+            styles.monogram,
+            mono.monogram.length > 1 ? styles.monogramLong : styles.monogramShort,
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          style={{ background: mono.bg, color: mono.fg }}
         >
           {mono.monogram}
         </span>
-        <span
-          style={{
-            flex: 1,
-            minWidth: 0,
-            fontSize: 14,
-            fontWeight: 500,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {displayName}
-        </span>
+        <span className={styles.cardName}>{displayName}</span>
         {isPrimary ? (
-          <span
-            style={{
-              fontSize: 11,
-              fontWeight: 500,
-              padding: '2px 8px',
-              borderRadius: 999,
-              background: 'var(--hachi-brand-tint)',
-              color: 'var(--hachi-brand)',
-            }}
-          >
-            Primary
-          </span>
+          <span className={styles.primaryBadge}>Primary</span>
         ) : (
-          <span
-            style={{
-              fontSize: 11,
-              padding: '2px 7px',
-              borderRadius: 6,
-              fontFamily: 'var(--font-mono)',
-              background: 'var(--hachi-canvas)',
-              color: 'var(--hachi-muted)',
-              border: '0.5px solid var(--hachi-line)',
-            }}
-          >
-            {provider.kind}
-          </span>
+          <span className={styles.kindTag}>{provider.kind}</span>
         )}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span
-          style={{ width: 7, height: 7, borderRadius: '50%', background: dotColor, flexShrink: 0 }}
-        />
-        <span style={{ fontSize: 11.5, color: statusColor }}>{statusText}</span>
+      <div className={styles.statusLine}>
+        <span className={styles.statusDot} style={{ background: dotColor }} />
+        <span className={styles.statusText} style={{ color: statusColor }}>
+          {statusText}
+        </span>
       </div>
 
       <div
-        style={{
-          fontSize: 12,
-          color: 'var(--hachi-muted)',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 5,
-        }}
+        className={styles.endpointLine}
         title={provider.base_url ? `${provider.model} · ${provider.base_url}` : provider.model}
       >
-        {provider.model && (
-          <span
-            style={{
-              fontFamily: 'var(--font-body)',
-              fontWeight: 500,
-              color: 'var(--hachi-ink)',
-              flexShrink: 0,
-            }}
-          >
-            {provider.model}
-          </span>
-        )}
+        {provider.model && <span className={styles.modelName}>{provider.model}</span>}
         {provider.base_url && (
           <>
-            {provider.model && <span style={{ opacity: 0.4 }}>·</span>}
-            <span
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: 11,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {provider.base_url}
-            </span>
+            {provider.model && <span className={styles.endpointSeparator}>·</span>}
+            <span className={styles.baseUrl}>{provider.base_url}</span>
           </>
         )}
       </div>
 
       {status === false && detail && (
-        <div
-          style={{
-            fontSize: 11.5,
-            color: 'var(--hachi-danger)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-          title={detail}
-        >
+        <div className={styles.errorDetail} title={detail}>
           {detail}
         </div>
       )}
 
-      <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
+      <div className={styles.cardActions}>
         <button
           type="button"
           style={actionBtn}
@@ -397,6 +298,7 @@ function RoutingPanel({
   allModels: Record<string, string[]>;
   onSave: (defaultModel: string, caps: Record<string, string[]>) => Promise<void>;
 }) {
+  const defaultModelId = useId();
   const [defaultModel, setDefaultModel] = useState(routing.default_model);
   const [caps, setCaps] = useState<Record<string, string[]>>(
     Object.fromEntries(routing.capabilities.map((r) => [r.name, r.models])),
@@ -422,43 +324,30 @@ function RoutingPanel({
   }
 
   return (
-    <div style={cardStyle}>
-      <h3 style={{ ...sectionHeadingStyle, marginBottom: 14 }}>Routing</h3>
+    <div className={panelStyles.card}>
+      <h3 className={styles.routingTitle}>Routing</h3>
 
-      <div
-        style={{
-          background: 'var(--hachi-canvas)',
-          border: '0.5px solid var(--hachi-line)',
-          borderRadius: 12,
-          padding: 14,
-          marginBottom: 16,
-        }}
-      >
-        <label style={labelStyle}>Default model</label>
+      <div className={styles.defaultModelField}>
+        <label htmlFor={defaultModelId} className={panelStyles.label}>
+          Default model
+        </label>
         <ModelSelect
+          id={defaultModelId}
           value={defaultModel}
           onChange={setDefaultModel}
           allModels={allModels}
           placeholder="Keep current"
-          style={{ height: 40 }}
+          className={styles.modelSelectTall}
         />
-        <div style={{ fontSize: 11, color: 'var(--hachi-muted)', marginTop: 7 }}>
+        <div className={styles.defaultModelHint}>
           Used for everything unless a task below overrides it.
         </div>
       </div>
 
       {routing.capabilities.length > 0 && (
         <>
-          <div style={{ fontSize: 12, color: 'var(--hachi-muted)', marginBottom: 8 }}>
-            Use a different model for…
-          </div>
-          <div
-            style={{
-              border: '0.5px solid var(--hachi-line)',
-              borderRadius: 12,
-              overflow: 'hidden',
-            }}
-          >
+          <div className={styles.overridesIntro}>Use a different model for…</div>
+          <div className={styles.overrideList}>
             {routing.capabilities.map((row, idx) => {
               const isStub = STUB_CAPABILITIES.has(row.name);
               const meta = capMeta(row.name);
@@ -466,54 +355,33 @@ function RoutingPanel({
               return (
                 <div
                   key={row.name}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 11,
-                    padding: '11px 13px',
-                    borderBottom: isLast ? undefined : '0.5px solid var(--hachi-line)',
-                    opacity: isStub ? 0.5 : 1,
-                  }}
+                  className={[
+                    styles.overrideRow,
+                    isStub ? styles.overrideRowStub : styles.overrideRowLive,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  style={{ borderBottom: isLast ? undefined : '0.5px solid var(--hachi-line)' }}
                   title={
                     isStub
                       ? 'Not configurable yet. Routing for this capability is not implemented.'
                       : undefined
                   }
                 >
-                  <span
-                    style={{ color: 'var(--hachi-muted)', display: 'inline-flex', flexShrink: 0 }}
-                  >
+                  <span className={styles.overrideIcon}>
                     <Icon name={meta.icon} size={17} />
                   </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 500 }}>{row.label}</div>
+                  <div className={styles.overrideText}>
+                    <div className={styles.overrideLabel}>{row.label}</div>
                     {isStub ? (
-                      <div style={{ fontSize: 11, color: 'var(--hachi-muted)' }}>
-                        not configurable yet
-                      </div>
+                      <div className={styles.overrideStubHint}>not configurable yet</div>
                     ) : (
-                      meta.desc && (
-                        <div style={{ fontSize: 11, color: 'var(--hachi-muted)' }}>{meta.desc}</div>
-                      )
+                      meta.desc && <div className={styles.overrideDesc}>{meta.desc}</div>
                     )}
                   </div>
-                  <div style={{ width: 170, flexShrink: 0 }}>
+                  <div className={styles.overrideControl}>
                     {isStub ? (
-                      <div
-                        style={{
-                          height: 36,
-                          borderRadius: 9,
-                          border: '0.5px solid var(--hachi-line)',
-                          background: 'var(--hachi-canvas)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          paddingLeft: 10,
-                          fontSize: 12,
-                          color: 'var(--hachi-muted)',
-                          userSelect: 'none',
-                        }}
-                        aria-disabled="true"
-                      >
+                      <div className={styles.overrideUnavailable} aria-disabled="true">
                         Not available
                       </div>
                     ) : (
@@ -534,22 +402,14 @@ function RoutingPanel({
 
       {toast && <Banner message={toast.msg} type={toast.type} />}
 
-      <div style={{ marginTop: 14 }}>
+      <div className={styles.routingFooter}>
         <button
           type="button"
           onClick={() => void handleSave()}
           disabled={saving}
-          style={{
-            height: 36,
-            padding: '0 16px',
-            borderRadius: 10,
-            border: 'none',
-            background: 'var(--hachi-brand-hover)',
-            color: 'var(--hachi-canvas)',
-            font: '500 13px var(--font-body)',
-            cursor: saving ? 'default' : 'pointer',
-            opacity: saving ? 0.6 : 1,
-          }}
+          className={[styles.saveButton, saving ? styles.saveButtonSaving : styles.saveButtonIdle]
+            .filter(Boolean)
+            .join(' ')}
         >
           {saving ? 'Saving…' : 'Save routing'}
         </button>
@@ -673,46 +533,25 @@ export default function ProviderSettings() {
       />
 
       {loading ? (
-        <div style={{ ...cardStyle, color: 'var(--hachi-muted)', fontSize: 14 }}>Loading…</div>
+        <div className={styles.loadingCard}>Loading…</div>
       ) : loadError ? (
-        <div style={cardStyle}>
+        <div className={panelStyles.card}>
           <Banner message={loadError} type="error" />
-          <div style={{ marginTop: 12 }}>
-            <button
-              type="button"
-              onClick={() => void load()}
-              style={{
-                height: 34,
-                padding: '0 14px',
-                borderRadius: 10,
-                border: '0.5px solid var(--hachi-line)',
-                background: 'var(--hachi-canvas)',
-                color: 'var(--hachi-ink)',
-                font: '500 13px var(--font-body)',
-                cursor: 'pointer',
-              }}
-            >
+          <div className={styles.retryRow}>
+            <button type="button" onClick={() => void load()} className={styles.retryButton}>
               Retry
             </button>
           </div>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+        <div className={styles.sections}>
           {/* Providers */}
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-              <h3 style={{ ...sectionHeadingStyle, fontSize: 15 }}>Providers</h3>
-              <span style={{ fontSize: 12, color: 'var(--hachi-muted)' }}>
-                {providers.length} connected
-              </span>
+            <div className={styles.providersHeader}>
+              <h3 className={styles.providersTitle}>Providers</h3>
+              <span className={styles.providersCount}>{providers.length} connected</span>
             </div>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(218px, 1fr))',
-                gap: 10,
-              }}
-            >
+            <div className={styles.providerGrid}>
               {providers.map((p) => (
                 <ProviderCard
                   key={p.name}

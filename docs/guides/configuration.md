@@ -485,7 +485,7 @@ The server panel and the logs print the base URL only.
 | `HACHI_SMTP_PASSWORD` | unset | SMTP password or app-specific password. |
 | `HACHI_SMTP_FROM` | `SMTP_USER` | Override the From: address (defaults to `SMTP_USER`). |
 | `HACHI_SMTP_TO` | unset | Default recipient for `send_email_digest` and digest flushes. |
-| `HACHI_REST_ALLOWLIST` | unset | Comma list of hosts the Universal REST Adapter may call. |
+| `HACHI_REST_ALLOWLIST` | unset | Comma list of hosts the Universal REST Adapter may call. A request whose headers carry a vault secret must use `https://`; plain `http://` is allowed only to `localhost` or a loopback address. |
 | `HACHI_REST_ALLOW_PRIVATE` | `false` | Allow REST/webhook and browser calls to private/loopback hosts (use with care). |
 | `HACHI_ALLOW_OUTBOUND_SECRETS` | `false` | When `true`, disables automatic redaction of API keys/tokens/private keys in outbound Slack/Discord/WhatsApp/Telegram messages. Leave off so secrets can't be accidentally leaked. |
 

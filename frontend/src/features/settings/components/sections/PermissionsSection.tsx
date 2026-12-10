@@ -4,10 +4,10 @@
 // the flicker guard (pendingSafety) is preserved.
 
 import { useState, useEffect, useRef } from 'react';
-import { useStore } from '../../../lib/store/store';
-import { Icon } from '../../icons/Icon';
-import { Switch } from '../../ui/Switch';
-import type { SafetyLevel } from '../../../lib/data/types';
+import { useStore } from '../../../../lib/store/store';
+import { Icon } from '../../../../components/icons/Icon';
+import { Switch } from '../../../../components/ui/Switch';
+import type { SafetyLevel } from '../../../../lib/data/types';
 import {
   setSafetyLive,
   setAskRuleLive,
@@ -16,8 +16,10 @@ import {
   removeFolderLive,
   removeCommandLive,
   toggleOpToolLive,
-} from '../../../lib/data/domains/config';
-import { cardStyle, sectionHeadingStyle, PanelHeader } from '../shared';
+} from '../../../../lib/data/domains/config';
+import { PanelHeader } from '../panel';
+import styles from './PermissionsSection.module.css';
+import panelStyles from '../panel.module.css';
 
 const SAFETY_LEVELS: { k: SafetyLevel; name: string; desc: string }[] = [
   {
@@ -63,7 +65,7 @@ function InlineInput({ placeholder, onConfirm, onCancel }: InlineInputProps) {
   }
 
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+    <span className={styles.inlineInput}>
       <input
         ref={inputRef}
         type="text"
@@ -71,18 +73,7 @@ function InlineInput({ placeholder, onConfirm, onCancel }: InlineInputProps) {
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
-        style={{
-          height: 30,
-          padding: '0 10px',
-          borderRadius: 8,
-          border: '0.5px solid var(--hachi-trust)',
-          background: 'var(--hachi-canvas)',
-          fontFamily: 'var(--font-mono)',
-          fontSize: 12,
-          color: 'var(--hachi-ink)',
-          outline: 'none',
-          width: 160,
-        }}
+        className={styles.inlineInputField}
       />
       <button
         type="button"
@@ -90,34 +81,16 @@ function InlineInput({ placeholder, onConfirm, onCancel }: InlineInputProps) {
           if (value.trim()) onConfirm(value.trim());
         }}
         disabled={!value.trim()}
-        style={{
-          height: 30,
-          padding: '0 10px',
-          borderRadius: 8,
-          border: 'none',
-          background: 'var(--hachi-trust)',
-          color: '#fff',
-          font: '500 12px var(--font-body)',
-          cursor: value.trim() ? 'pointer' : 'default',
-          opacity: value.trim() ? 1 : 0.5,
-        }}
+        className={[
+          styles.addButton,
+          value.trim() ? styles.addButtonEnabled : styles.addButtonDisabled,
+        ]
+          .filter(Boolean)
+          .join(' ')}
       >
         Add
       </button>
-      <button
-        type="button"
-        onClick={onCancel}
-        style={{
-          height: 30,
-          padding: '0 8px',
-          borderRadius: 8,
-          border: '0.5px solid var(--hachi-line)',
-          background: 'transparent',
-          color: 'var(--hachi-muted)',
-          font: '500 12px var(--font-body)',
-          cursor: 'pointer',
-        }}
-      >
+      <button type="button" onClick={onCancel} className={styles.cancelButton}>
         Cancel
       </button>
     </span>
@@ -126,32 +99,13 @@ function InlineInput({ placeholder, onConfirm, onCancel }: InlineInputProps) {
 
 function Chip({ value, onRemove }: { value: string; onRemove: (v: string) => void }) {
   return (
-    <span
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 7,
-        padding: '6px 10px',
-        borderRadius: 8,
-        background: 'var(--hachi-cream)',
-        fontFamily: 'var(--font-mono)',
-        fontSize: 12,
-        color: 'var(--hachi-ink)',
-      }}
-    >
+    <span className={styles.chip}>
       {value}
       <button
-        className="hachi-chip-remove-btn"
+        type="button"
+        className={['hachi-chip-remove-btn', styles.chipRemoveButton].filter(Boolean).join(' ')}
         onClick={() => onRemove(value)}
-        style={{
-          border: 'none',
-          background: 'transparent',
-          color: 'var(--hachi-muted)',
-          cursor: 'pointer',
-          display: 'inline-flex',
-          padding: 0,
-          transition: 'color var(--dur-fast) var(--ease)',
-        }}
+        style={{ color: 'var(--hachi-muted)' }}
         aria-label={`Remove ${value}`}
       >
         <Icon name="minus" size={13} />
@@ -162,21 +116,7 @@ function Chip({ value, onRemove }: { value: string; onRemove: (v: string) => voi
 
 function AddChipButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button
-      onClick={onClick}
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 5,
-        padding: '6px 10px',
-        borderRadius: 8,
-        border: '0.5px dashed var(--hachi-line)',
-        background: 'transparent',
-        color: 'var(--hachi-trust)',
-        font: '500 12px var(--font-body)',
-        cursor: 'pointer',
-      }}
-    >
+    <button type="button" onClick={onClick} className={styles.addChipButton}>
       <Icon name="plus" size={13} />
       {label}
     </button>
@@ -220,35 +160,21 @@ export default function PermissionsSection() {
   const effectiveSafety = pendingSafety ?? safety;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+    <div className={styles.section}>
       <PanelHeader title="Permissions" subtitle="How much Hachi can do before it asks you." />
 
       {/* The leash */}
-      <div style={cardStyle}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 6 }}>
-          <span style={{ color: 'var(--hachi-brand)', display: 'inline-flex' }}>
+      <div className={panelStyles.card}>
+        <div className={styles.leashHeader}>
+          <span className={styles.leashIcon}>
             <Icon name="leash" size={18} />
           </span>
-          <h3 style={sectionHeadingStyle}>Permissions &amp; safety: the leash</h3>
+          <h3 className={panelStyles.sectionHeading}>Permissions &amp; safety: the leash</h3>
         </div>
-        <div style={{ fontSize: 13, color: 'var(--hachi-muted)', marginBottom: 16 }}>
-          How much Hachi can do before it asks you.
-        </div>
+        <div className={styles.leashSubtitle}>How much Hachi can do before it asks you.</div>
 
         {!configLoaded ? (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 13,
-              color: 'var(--hachi-muted)',
-              padding: 14,
-              borderRadius: 12,
-              border: '0.5px solid var(--hachi-line)',
-              background: 'var(--hachi-canvas)',
-            }}
-          >
+          <div className={styles.loadingState}>
             <Icon name="clock" size={14} />
             Loading…
           </div>
@@ -256,7 +182,7 @@ export default function PermissionsSection() {
           <div
             role="radiogroup"
             aria-label="Safety level"
-            style={{ display: 'flex', flexDirection: 'column', gap: 9 }}
+            className={styles.leashOptions}
             onKeyDown={(e) => {
               const ARROW = new Set([
                 'ArrowDown',
@@ -303,7 +229,9 @@ export default function PermissionsSection() {
               const committed = effectiveSafety === lvl.k;
               const isFocused = highlighted === lvl.k;
               return (
+                // biome-ignore lint/a11y/useSemanticElements: a button with role radio gives the roving focus and arrow keys the group handles; a native radio would change the markup and styling
                 <button
+                  type="button"
                   key={lvl.k}
                   data-safety-level={lvl.k}
                   role="radio"
@@ -313,42 +241,36 @@ export default function PermissionsSection() {
                     handleSetSafety(lvl.k);
                     setHighlighted(null);
                   }}
+                  className={[
+                    styles.leashOption,
+                    committed ? styles.leashOptionSelected : styles.leashOptionUnselected,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                   style={{
-                    display: 'flex',
-                    gap: 13,
-                    alignItems: 'flex-start',
-                    textAlign: 'left',
-                    padding: 14,
-                    borderRadius: 12,
-                    border: committed
-                      ? '1px solid var(--hachi-brand)'
-                      : '0.5px solid var(--hachi-line)',
                     background: committed
                       ? 'var(--hachi-brand-tint)'
                       : isFocused
                         ? 'var(--hachi-cream)'
                         : 'var(--hachi-canvas)',
-                    cursor: 'pointer',
-                    font: 'inherit',
                   }}
                 >
                   <span
                     aria-hidden="true"
+                    className={[
+                      styles.radioDot,
+                      committed ? styles.radioDotSelected : styles.radioDotUnselected,
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
                     style={{
-                      flexShrink: 0,
-                      width: 18,
-                      height: 18,
                       borderRadius: '50%',
                       border: `2px solid ${committed ? 'var(--hachi-brand)' : 'var(--hachi-line)'}`,
-                      background: committed ? 'var(--hachi-brand)' : 'transparent',
-                      marginTop: 2,
                     }}
                   />
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: 500, fontSize: 14 }}>{lvl.name}</div>
-                    <div style={{ fontSize: 13, color: 'var(--hachi-muted)', marginTop: 2 }}>
-                      {lvl.desc}
-                    </div>
+                  <div className={styles.leashOptionText}>
+                    <div className={styles.tierName}>{lvl.name}</div>
+                    <div className={styles.tierDesc}>{lvl.desc}</div>
                   </div>
                 </button>
               );
@@ -357,58 +279,36 @@ export default function PermissionsSection() {
         )}
 
         {effectiveSafety === 'open' && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 13,
-              color: 'var(--hachi-danger)',
-              background: 'var(--hachi-danger-tint)',
-              padding: '10px 12px',
-              borderRadius: 10,
-              marginTop: 12,
-            }}
-          >
+          <div className={styles.openWarning}>
             <Icon name="alert" size={15} />
             Open lets Hachi act without asking. Reserve it for trusted, sandboxed work.
           </div>
         )}
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            fontSize: 12,
-            color: 'var(--hachi-muted)',
-            marginTop: 14,
-          }}
-        >
+        <div className={styles.restartNote}>
           <Icon name="clock" size={13} />
           Some changes apply next time Hachi starts.
         </div>
       </div>
 
       {/* Ask before… */}
-      <div style={cardStyle}>
-        <h3 style={{ ...sectionHeadingStyle, marginBottom: 16 }}>Ask before…</h3>
+      <div className={panelStyles.card}>
+        <h3 className={styles.askHeading}>Ask before…</h3>
         {askRules.length === 0 ? (
-          <div style={{ fontSize: 13, color: 'var(--hachi-muted)' }}>No rules loaded.</div>
+          <div className={styles.askEmpty}>No rules loaded.</div>
         ) : (
           askRules.map((rule, idx) => (
             <div
               key={rule.id}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 14,
-                padding: '11px 0',
-                borderBottom: idx < askRules.length - 1 ? '0.5px solid var(--hachi-line)' : 'none',
-              }}
+              className={[
+                styles.askRule,
+                idx < askRules.length - 1 ? styles.askRuleDivided : styles.askRuleLast,
+              ]
+                .filter(Boolean)
+                .join(' ')}
             >
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 14 }}>{rule.label}</div>
+              <div className={styles.askRuleText}>
+                <div className={styles.askRuleLabel}>{rule.label}</div>
               </div>
               <Switch
                 checked={rule.on}
@@ -422,33 +322,20 @@ export default function PermissionsSection() {
 
       {/* Operator: folders, commands & tools */}
       {operator && (
-        <div style={cardStyle}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 6 }}>
-            <span style={{ color: 'var(--hachi-trust)', display: 'inline-flex' }}>
+        <div className={panelStyles.card}>
+          <div className={styles.reachHeader}>
+            <span className={styles.reachIcon}>
               <Icon name="cpu" size={18} />
             </span>
-            <h3 style={sectionHeadingStyle}>Folders, commands &amp; tools</h3>
-            <span
-              style={{
-                fontSize: 11,
-                fontWeight: 500,
-                color: 'var(--hachi-trust)',
-                background: 'var(--hachi-trust-tint)',
-                padding: '3px 9px',
-                borderRadius: 999,
-              }}
-            >
-              operator
-            </span>
+            <h3 className={panelStyles.sectionHeading}>Folders, commands &amp; tools</h3>
+            <span className={styles.operatorBadge}>operator</span>
           </div>
-          <div style={{ fontSize: 13, color: 'var(--hachi-muted)', marginBottom: 16 }}>
+          <div className={styles.reachSubtitle}>
             The exact reach you've granted Hachi. Narrow it any time.
           </div>
 
-          <div style={{ fontSize: 12, color: 'var(--hachi-muted)', marginBottom: 8 }}>
-            Folders Hachi may use
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
+          <div className={styles.folderLabel}>Folders Hachi may use</div>
+          <div className={styles.folderList}>
             {allowedFolders.map((folder) => (
               <Chip key={folder} value={folder} onRemove={(f) => void removeFolderLive(f)} />
             ))}
@@ -463,10 +350,8 @@ export default function PermissionsSection() {
             )}
           </div>
 
-          <div style={{ fontSize: 12, color: 'var(--hachi-muted)', marginBottom: 8 }}>
-            Commands allowed
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
+          <div className={styles.commandLabel}>Commands allowed</div>
+          <div className={styles.commandList}>
             {allowedCommands.map((cmd) => (
               <Chip key={cmd} value={cmd} onRemove={(c) => void removeCommandLive(c)} />
             ))}
@@ -481,30 +366,20 @@ export default function PermissionsSection() {
             )}
           </div>
 
-          <div style={{ fontSize: 12, color: 'var(--hachi-muted)', marginBottom: 4 }}>Tools</div>
+          <div className={styles.toolsLabel}>Tools</div>
           {opTools.map((tool, idx) => (
             <div
               key={tool.id}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 14,
-                padding: '11px 0',
-                borderBottom: idx < opTools.length - 1 ? '0.5px solid var(--hachi-line)' : 'none',
-              }}
+              className={[
+                styles.toolRow,
+                idx < opTools.length - 1 ? styles.toolRowDivided : styles.toolRowLast,
+              ]
+                .filter(Boolean)
+                .join(' ')}
             >
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 14 }}>{tool.label}</div>
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: 'var(--hachi-muted)',
-                    fontFamily: 'var(--font-mono)',
-                    marginTop: 1,
-                  }}
-                >
-                  {tool.scope}
-                </div>
+              <div className={styles.toolText}>
+                <div className={styles.toolName}>{tool.label}</div>
+                <div className={styles.toolScope}>{tool.scope}</div>
               </div>
               <Switch
                 checked={tool.on}

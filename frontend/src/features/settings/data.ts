@@ -15,7 +15,7 @@
 //   GET  /config/models/all
 // ============================================================
 
-import { apiGet, apiSend } from '../client';
+import { apiGet, apiSend } from '../../lib/data/client';
 
 // ---- Types ----
 

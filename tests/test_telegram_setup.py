@@ -254,3 +254,51 @@ class TestChannelTelegramSetupCmd:
         assert result.exit_code == 0
         # The adapter was constructed and polled (then KeyboardInterrupt stopped it).
         assert adapter.poll_once.called
+
+    def test_setup_asks_again_until_an_allowlist_is_given(self) -> None:
+        """BB-193: setup said a blank allowlist allows anyone, but the router refuses everyone."""
+        token = "123456789:" + "A" * 30
+        _, patches = self._patches()
+        with (
+            patches[0],
+            patches[1],
+            patches[2],
+            patch("hachi.channels.telegram_setup.save_token"),
+            patch("hachi.channels.telegram_setup.save_allowlist") as save_allow,
+            patches[5],
+            patches[6],
+        ):
+            result = runner.invoke(
+                app, ["channel", "telegram", "--setup"], input=f"{token}\n\n  \n111\n"
+            )
+
+        output = " ".join(result.output.split())
+        assert result.exit_code == 0
+        save_allow.assert_called_once_with(["111"])
+        assert output.count("Enter at least one chat id") == 2
+        assert "anyone" not in output
+
+    def test_run_without_an_allowlist_says_the_bot_answers_nobody(self) -> None:
+        """BB-193: with no allowlist the router fails closed, and the CLI must say so."""
+        _, patches = self._patches()
+        with (
+            patches[0],
+            patches[1],
+            patch("hachi.channels.ChannelRouter") as router_cls,
+            patches[3],
+            patches[4],
+            patch("hachi.channels.telegram_setup.load_allowlist", return_value=[]),
+            patches[6],
+            patch(
+                "hachi.channels.telegram_setup.resolve_token",
+                return_value="123:" + "A" * 30,
+            ),
+        ):
+            result = runner.invoke(app, ["channel", "telegram"])
+
+        output = " ".join(result.output.split())
+        assert result.exit_code == 0
+        assert "the bot answers nobody" in output
+        assert "anyone" not in output
+        router_cls.assert_called_once()
+        assert router_cls.call_args.kwargs == {"allowlist": None}

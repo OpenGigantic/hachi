@@ -1,0 +1,80 @@
+.label {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-bottom: 6px;
+  display: block;
+}
+
+.input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 0.5px solid var(--hachi-line);
+  background: var(--hachi-canvas);
+  font: 14px var(--font-mono);
+  color: var(--hachi-ink);
+  outline: none;
+  box-sizing: border-box;
+}
+
+.card {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px;
+  padding: 22px;
+}
+
+.sectionHeading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 17px;
+}
+
+.panelHeader {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.panelHeaderText {
+  flex: 1;
+  min-width: 0;
+}
+
+.panelTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 20px;
+  line-height: 26px;
+}
+
+.panelSubtitle {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  margin-top: 4px;
+}
+
+.panelActions {
+  flex-shrink: 0;
+}
+
+.banner {
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  margin-top: 12px;
+}
+
+.bannerSuccess {
+  background: var(--hachi-trust-tint);
+  color: var(--hachi-trust);
+}
+
+.bannerError {
+  background: var(--hachi-danger-tint);
+  color: var(--hachi-danger);
+}

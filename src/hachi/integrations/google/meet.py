@@ -11,6 +11,8 @@ Behavior (UC-MEET-001):
   timeout is recorded as a ``JobResult``.
 - The 30-minute start timeout is explicit: when it expires the job fails with a clear
   message that names the duration, rather than silently returning ``None``.
+- A started meeting is followed for at most 8 hours; past that the job fails with a
+  message that names the limit, so a meeting with no end time doesn't keep a thread polling.
 - Errors inside the poll loop are caught and re-raised / recorded rather than swallowed.
 - The docstring for the registered tool prominently states that the user MUST manually
   enable transcription in the Meet UI before any transcript will be captured.
@@ -37,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 # How long (seconds) to wait for the meeting to start before giving up.
 _START_TIMEOUT_SECONDS = 30 * 60  # 30 minutes
+# How long (seconds) to follow a started meeting before giving up on its end (BB-195).
+_MEETING_MAX_SECONDS = 8 * 60 * 60  # 8 hours
 # How long (seconds) to wait for Google to process the transcript after the meeting ends.
 _TRANSCRIPT_TIMEOUT_SECONDS = 5 * 60  # 5 minutes
 # Interval between poll requests.
@@ -134,11 +138,21 @@ def _wait_for_end(conference_record_name: str, headers: dict[str, str]) -> None:
     """Poll until the meeting has an end time.
 
     Raises:
-        RuntimeError: When a status request fails.
+        RuntimeError: When a status request fails, or the meeting runs past the
+            maximum meeting length.
     """
     # --- Phase 2: wait for the meeting to end ---
     logger.info("[MeetMonitor] Monitoring active meeting %s.", conference_record_name)
+    deadline = time.monotonic() + _MEETING_MAX_SECONDS
     while True:
+        if time.monotonic() > deadline:
+            hours = _MEETING_MAX_SECONDS // 3600
+            msg = (
+                f"Timeout: meeting {conference_record_name} did not end within {hours} hours. "
+                "Monitor has been stopped."
+            )
+            logger.warning("[MeetMonitor] %s", msg)
+            raise RuntimeError(msg)
         try:
             res = httpx.get(
                 f"https://meet.googleapis.com/v2/{conference_record_name}",
