@@ -2291,18 +2291,19 @@ When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking t
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
 -->
 
-### BB-178: Closing or reloading a session blocked the gateway event loop
+### BB-197: Closing or reloading a session blocked the gateway event loop
 
 - Symptom: deleting a session or changing provider configuration could stall unrelated gateway requests while that session had an active turn.
 - Root cause: `close_connection()` and `_reload_agents()` waited synchronously for the per-session chat lock.
   The close callback runs from an async DELETE route, so the wait blocked the event loop.
   An active turn could also be waiting for an approval request served by that same loop.
-- Fix: close deregisters the session and signals cooperative cancellation, then defers shutdown to a daemon cleanup thread.
-  Reload publishes the replacement with a new generation lock and defers old-agent shutdown until turns using the previous lock have finished.
+- Fix: close deregisters the session and signals cooperative cancellation.
+  The active chat shuts the agent down after releasing its lock, and idle-agent shutdown runs through the gateway's managed worker pool.
+  Reload publishes the replacement with a new generation lock and retires the old agent after turns using the previous lock have finished.
   Shutdown failures go through `_shutdown_agent()` and are logged.
-- Avoid: never wait for a session turn lock on an event-loop path.
-  Preserve the lock and stale-agent identity checks; move retirement, not synchronization guarantees, off the caller thread.
-- Locked by: `tests/test_g3_turn_lock.py::test_close_connection_returns_promptly_and_defers_shutdown_until_active_chat_finishes`, `tests/test_g3_turn_lock.py::test_queued_chat_does_not_run_after_connection_close`, and `tests/test_g3_turn_lock.py::test_reload_agents_returns_promptly_and_defers_old_agent_shutdown`.
+- Avoid: do not wait for a session turn lock on an event-loop path or start a detached cleanup thread.
+  Let the active turn finish retirement after it releases the lock, and keep the gateway request on its managed worker pool.
+- Locked by: `tests/test_gateway_runtime_lifecycle.py::test_close_connection_returns_promptly_and_defers_shutdown_until_active_chat_finishes`, `tests/test_gateway_runtime_lifecycle.py::test_queued_chat_does_not_run_after_connection_close`, and `tests/test_gateway_runtime_lifecycle.py::test_reload_agents_returns_promptly_and_defers_old_agent_shutdown`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

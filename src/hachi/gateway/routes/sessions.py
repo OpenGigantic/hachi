@@ -196,7 +196,7 @@ def _add_control_routes(
     @sessions.delete("/{session_id}", response_model=SessionCloseResponse)
     async def delete_session(session_id: str, request: Request) -> Any:
         _check_session_ownership(session_id, _require_auth(request))
-        return control_plane.close_session(session_id)
+        return await anyio.to_thread.run_sync(control_plane.close_session, session_id)
 
     # POST /sessions/{session_id}/interrupt
     # Signals the live execution loop to stop at its next iteration boundary so that

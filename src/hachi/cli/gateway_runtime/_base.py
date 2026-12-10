@@ -35,42 +35,6 @@ def _shutdown_agent(
         )
 
 
-def _retire_agent_after_turn(
-    agent: AgentSession,
-    session_id: str,
-    session_lock: threading.Lock | None,
-    reason: str,
-) -> None:
-    """Retire an agent after any active turn releases its session lock.
-
-    Cleanup runs on a daemon thread so callers on the gateway event loop
-    never block waiting for an in-flight chat.
-    """
-
-    def retire() -> None:
-        if session_lock is None:
-            _shutdown_agent(agent, session_id, reason)
-            return
-        with session_lock:
-            _shutdown_agent(agent, session_id, reason)
-
-    thread = threading.Thread(
-        target=retire,
-        name=f"hachi-agent-retire-{session_id[:32]}",
-        daemon=True,
-    )
-    try:
-        thread.start()
-    except RuntimeError:
-        # Never fall back to synchronous lock acquisition here. That would
-        # reintroduce the event-loop stall this helper exists to prevent.
-        _logger.exception(
-            "Could not start deferred agent retirement for session %r (%s)",
-            session_id,
-            reason,
-        )
-
-
 if TYPE_CHECKING:
     from hachi.jobs import ResidentWorkerThread
 
@@ -122,12 +86,44 @@ class _RuntimeBase:
         # _chat_locks is guarded by _agents_lock for creation/deletion.
         self._chat_locks: dict[str, threading.Lock] = {}
         self._session_lifecycle_tokens: dict[str, object] = {}
+        self._retiring_agents: dict[int, tuple[AgentSession, str, str]] = {}
         # Set by _start_gateway_server so the first session boot resumes it.
         self._pending_resume_session_id: str | None = None
         # Authoring state: pending patches and revert snapshots, per instance.
         self._pending_proposals: dict[str, str] = {}
         self._revert_snapshots: dict[str, str] = {}
         self._authoring_lock = threading.Lock()
+
+    def _retire_agent_after_turn(
+        self,
+        agent: AgentSession,
+        session_id: str,
+        session_lock: threading.Lock | None,
+        reason: str,
+    ) -> None:
+        """Shut down an idle agent or retire it when its active turn finishes."""
+        if session_lock is None:
+            _shutdown_agent(agent, session_id, reason)
+            return
+
+        lock_key = id(session_lock)
+        with self._agents_lock:
+            self._retiring_agents[lock_key] = (agent, session_id, reason)
+            acquired = session_lock.acquire(blocking=False)
+            if acquired:
+                self._retiring_agents.pop(lock_key, None)
+
+        if acquired:
+            session_lock.release()
+            _shutdown_agent(agent, session_id, reason)
+
+    def _finish_agent_retirement(self, session_lock: threading.Lock) -> None:
+        """Shut down an agent whose last turn released *session_lock*."""
+        with self._agents_lock:
+            pending = self._retiring_agents.pop(id(session_lock), None)
+        if pending is not None:
+            agent, session_id, reason = pending
+            _shutdown_agent(agent, session_id, reason)
 
     def _boot_session_agent(
         self, session_id: str, resume_session_id: str | None = None
@@ -211,9 +207,8 @@ class _RuntimeBase:
         """Deregister a session and defer shutdown until its active turn ends.
 
         Cancellation is cooperative: the execution loop may finish its current
-        LLM chunk or tool call before stopping. Waiting for the chat lock here
-        would block the gateway event loop, so retirement happens in a daemon
-        cleanup thread.
+        LLM chunk or tool call before stopping. If a turn is active, its chat
+        call shuts the agent down after releasing the session lock.
         """
         with self._agents_lock:
             agent = self._agents.pop(session_id, None)
@@ -232,7 +227,7 @@ class _RuntimeBase:
                 exc_info=True,
             )
 
-        _retire_agent_after_turn(
+        self._retire_agent_after_turn(
             agent,
             session_id,
             session_lock,
@@ -295,7 +290,7 @@ class _RuntimeBase:
         Provider configuration and resolved API keys are baked into the LLM
         client at agent boot. Replacements are installed under the registry lock
         with a fresh chat lock for the new agent generation. The old agent is
-        retired asynchronously after turns using its previous lock have finished.
+        retired after turns using its previous lock have finished.
         Failed boots leave the current agent in place. No-op when no sessions
         are connected (for example, a standalone gateway without ``--runtime``).
         """
@@ -327,11 +322,11 @@ class _RuntimeBase:
                 if replaced:
                     self._agents[session_id] = fresh
                     # New turns use a new generation lock. The old agent's
-                    # retirement thread retains the previous lock.
+                    # pending retirement retains the previous lock identity.
                     self._chat_locks[session_id] = threading.Lock()
 
             if replaced:
-                _retire_agent_after_turn(
+                self._retire_agent_after_turn(
                     old,
                     session_id,
                     session_lock,
@@ -359,15 +354,18 @@ class _RuntimeBase:
             if session_lock is None:
                 raise GatewayProtocolError("Session lock unavailable")
 
-        with session_lock:
-            with self._agents_lock:
-                if (
-                    self._agents.get(session_id) is not agent
-                    or self._chat_locks.get(session_id) is not session_lock
-                ):
-                    raise GatewayProtocolError("Unknown session_id")
+        try:
+            with session_lock:
+                with self._agents_lock:
+                    if (
+                        self._agents.get(session_id) is not agent
+                        or self._chat_locks.get(session_id) is not session_lock
+                    ):
+                        raise GatewayProtocolError("Unknown session_id")
 
-            return agent.chat(prompt)
+                return agent.chat(prompt)
+        finally:
+            self._finish_agent_retirement(session_lock)
 
     def interrupt_session(self, session_id: str) -> dict[str, Any]:
         """Signal the live session's execution loop to stop at its next iteration.
