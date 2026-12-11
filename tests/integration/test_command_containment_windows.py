@@ -1,4 +1,4 @@
-"""Windows: a timeout must stop the whole process tree, not just the direct child."""
+"""Windows: a timeout must stop the whole process tree, including the command's descendants."""
 
 from __future__ import annotations
 

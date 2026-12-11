@@ -22,7 +22,7 @@ import threading
 import time
 from ctypes import wintypes
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -122,7 +122,7 @@ _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 
 
 @functools.cache
-def _kernel32() -> Any:
+def _kernel32() -> ctypes.CDLL:
     """Load kernel32 once, declaring the argument types of every function used here."""
     if sys.platform != "win32":
         msg = "kernel32 exists only on Windows"
