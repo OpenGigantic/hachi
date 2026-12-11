@@ -1,0 +1,47 @@
+.editing {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.cancelButton {
+  height: 28px;
+  padding: 0 12px;
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 6px;
+  font: 500 12px var(--font-body);
+  cursor: pointer;
+  color: var(--hachi-muted);
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.saveButton {
+  height: 28px;
+  padding: 0 13px;
+  border: none;
+  border-radius: 6px;
+  font: 500 12px var(--font-body);
+  transition: background var(--dur-fast) var(--ease);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.editButton {
+  height: 28px;
+  padding: 0 12px;
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 6px;
+  font: 500 12px var(--font-body);
+  color: var(--hachi-muted);
+  transition: background var(--dur-fast) var(--ease);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+/* Disabled exactly when no target is selected. */
+.editButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}

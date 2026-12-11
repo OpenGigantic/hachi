@@ -1,0 +1,25 @@
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: rgba(192, 57, 43, 0.1);
+  border: 0.5px solid var(--hachi-danger);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--hachi-danger);
+}
+
+.message {
+  flex: 1;
+}
+
+.dismissButton {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--hachi-danger);
+  display: inline-flex;
+  align-items: center;
+}

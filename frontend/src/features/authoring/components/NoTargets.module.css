@@ -1,0 +1,28 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 64px 32px;
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px;
+  color: var(--hachi-muted);
+}
+
+.icon {
+  opacity: 0.45;
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--hachi-ink);
+}
+
+.hint {
+  font-size: 13px;
+  text-align: center;
+  max-width: 340px;
+}

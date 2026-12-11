@@ -1,0 +1,95 @@
+.summary {
+  display: flex;
+  /* Without room for both, the actions take their own line (BB-204). */
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--hachi-cream);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 10px;
+}
+
+.appliedBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--hachi-success-tint);
+  color: var(--hachi-success-fg);
+  font-size: 12px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.appliedDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hachi-success);
+}
+
+.summaryText {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--hachi-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}
+
+.revertButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 0.5px solid var(--hachi-line);
+  color: var(--hachi-ink);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.rejectButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--hachi-trust);
+  color: var(--hachi-trust);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.applyButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 0.5px solid transparent;
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.appliedNote {
+  margin-top: 11px;
+  font-size: 12.5px;
+  color: var(--hachi-success-fg);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}

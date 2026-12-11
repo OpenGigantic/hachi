@@ -116,7 +116,7 @@ Drop `DATA_GAPS["og"]`.
 
 Priority: medium.
 
-The Authoring screen (`routes/authoring.tsx`) lists editable targets (brain / skill / config files), shows the source and a proposed diff, and applies or reverts a patch.
+The Authoring screen (`features/authoring/`) lists editable targets (brain / skill / config files), shows the source and a proposed diff, and applies or reverts a patch.
 Data source: the workspace `.og` and config files on disk (skill dir, `device-permissions.og`, global config).
 No endpoint exists.
 

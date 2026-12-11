@@ -333,8 +333,19 @@
   background: var(--hachi-cream);
 }
 
-/* Authoring screen */
+/* Authoring screen. The selected row keeps its tint under the pointer, because its
+   rule is as specific as the :hover rule and comes after it (BB-205). */
 .hachi-auth-target-row:hover {
+  background: var(--hachi-cream);
+}
+.hachi-auth-target-row[aria-current="true"] {
+  background: var(--hachi-brand-tint);
+}
+/* Resting background here, not inline, so the :hover rule can change it (BB-205). */
+.hachi-auth-revert-btn {
+  background: var(--hachi-canvas);
+}
+.hachi-auth-revert-btn:hover {
   background: var(--hachi-cream);
 }
 
