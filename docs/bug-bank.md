@@ -2497,6 +2497,14 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: a toggle that shows its state by color also exposes it with `aria-pressed` or `aria-selected`.
 - Locked by: `frontend/src/features/og/OgExplorer.test.tsx` (the BB-213 test), which finds each button by its pressed state.
 
+### BB-214: The OG explorer's graph legend wrapped inside items on a phone
+
+- Symptom: at phone widths (390px), the legend under the OG explorer's graph broke "root (brain)" onto two lines away from its dot, and squeezed the key on the right.
+- Root cause: `.legend` in `frontend/src/features/og/components/GraphLegend.module.css` was a non-wrapping flex row, and `.item` allowed its text to wrap.
+- Fix: `.legend` sets `flex-wrap: wrap` with `row-gap: var(--space-2)`, and `.item` sets `white-space: nowrap`, so the row wraps between items on narrow screens while desktop layout stays unchanged.
+- Avoid: a horizontal flex legend with short labeled items needs `flex-wrap: wrap` on the row and `white-space: nowrap` on each item so items wrap as whole units.
+- Locked by: `frontend/tests/og-legend.test.tsx`, which checks `.legend` and `.item` rules via `frontend/tests/module-css.ts`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
