@@ -325,7 +325,11 @@ function adaptDurableFinished(raw: GatewayRunStateView): FinishedTask | null {
 let _hasEverSucceeded = false;
 
 export async function loadWork(): Promise<void> {
-  if (USE_MOCKS) return; // keep seeded fixtures
+  if (USE_MOCKS) {
+    // Keep the seeded fixtures, but mark the screen loaded as the live path does (BB-197).
+    useStore.getState().setLoaded('work');
+    return;
+  }
   try {
     const [rawJobs, rawFailed, rawSchedules, rawRuns] = await Promise.all([
       apiGet<GatewayJob[]>('/jobs/active'),

@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hachi.core.config import read_env
+from hachi.core.security._process_containment import run_contained
 
 
 @dataclass
@@ -236,11 +237,9 @@ class SandboxExecutor(SandboxBackend):
             # sandbox_root, providing working-directory confinement.  Relative file access
             # by the script stays within execution_dir.  True namespace/seccomp isolation
             # requires the container backend (see module docstring).
-            process = subprocess.run(
+            result = run_contained(
                 cmd,
                 cwd=str(execution_dir),
-                capture_output=True,
-                text=True,
                 timeout=timeout,
                 # Minimal environment to reduce credential/path leakage.
                 env={
@@ -252,27 +251,24 @@ class SandboxExecutor(SandboxBackend):
             )
 
             duration = time.time() - start_time
+            if result.timed_out:
+                return SandboxResult(
+                    stdout=result.stdout,
+                    stderr=result.stderr or f"Execution timed out after {timeout} seconds.",
+                    exit_code=124,  # Standard timeout exit code
+                    duration_sec=duration,
+                    execution_dir=execution_dir_str,
+                    success=False,
+                )
             return SandboxResult(
-                stdout=process.stdout,
-                stderr=process.stderr,
-                exit_code=process.returncode,
+                stdout=result.stdout,
+                stderr=result.stderr,
+                exit_code=result.returncode,
                 duration_sec=duration,
                 execution_dir=execution_dir_str,
-                success=(process.returncode == 0),
+                success=(result.returncode == 0),
             )
 
-        except subprocess.TimeoutExpired as e:
-            duration = time.time() - start_time
-            return SandboxResult(
-                stdout=e.stdout.decode("utf-8", errors="replace") if e.stdout else "",
-                stderr=e.stderr.decode("utf-8", errors="replace")
-                if e.stderr
-                else f"Execution timed out after {timeout} seconds.",
-                exit_code=124,  # Standard timeout exit code
-                duration_sec=duration,
-                execution_dir=execution_dir_str,
-                success=False,
-            )
         except Exception as e:
             duration = time.time() - start_time
             return SandboxResult(

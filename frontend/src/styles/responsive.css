@@ -260,32 +260,6 @@
     grid-template-columns: 1fr !important;
   }
 
-  /* ── Skills ── */
-
-  .hachi-skills-header {
-    padding: 0 16px !important;
-    height: auto !important;
-    min-height: 56px;
-    flex-wrap: wrap;
-    padding-top: 10px !important;
-    padding-bottom: 10px !important;
-    gap: 8px !important;
-  }
-
-  .hachi-skills-body {
-    padding: 16px 16px 64px !important;
-  }
-
-  /* Installed skills: 2-col → 1-col */
-  .hachi-skills-installed-grid {
-    grid-template-columns: 1fr !important;
-  }
-
-  /* Kennel: 3-col → 1-col on mobile */
-  .hachi-skills-kennel-grid {
-    grid-template-columns: 1fr !important;
-  }
-
   /* ── OG Explorer ── */
 
   .hachi-og-header {
@@ -397,10 +371,6 @@
 
 /* ── Tablet (481px–767px): 2-col kennel instead of fully collapsed ── */
 @media (min-width: 481px) and (max-width: 767px) {
-  .hachi-skills-kennel-grid {
-    grid-template-columns: 1fr 1fr !important;
-  }
-
   /* OG stat cards: 2x2 on tablet is fine; already set above */
 
   /* Run left panel: a bit more height on wider phones */
@@ -428,10 +398,6 @@
   }
 
   .hachi-fact-grid {
-    grid-template-columns: 1fr 1fr 1fr !important;
-  }
-
-  .hachi-skills-installed-grid {
     grid-template-columns: 1fr 1fr 1fr !important;
   }
 }

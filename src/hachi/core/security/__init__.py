@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         generate_permissions_og,
         permissions_hint,
     )
+    from hachi.core.security._process_containment import run_contained
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
     from hachi.core.security._sandbox import (
         SandboxBackend,
@@ -79,6 +80,7 @@ _EXPORTS = {
     "PermissionRequest": "_permissions",
     "generate_permissions_og": "_permissions",
     "permissions_hint": "_permissions",
+    "run_contained": "_process_containment",
     "OutboundRateLimiter": "_rate_limit",
     "RateLimiter": "_rate_limit",
     "SandboxBackend": "_sandbox",
@@ -135,6 +137,7 @@ __all__ = [
     "redact_secrets",
     "redact_structure",
     "remove_dotenv_value",
+    "run_contained",
     "safe_extract",
     "sandbox_audit_finding",
     "scan",

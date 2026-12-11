@@ -10,7 +10,7 @@ Sandbox confinement: the sandbox subprocess must run with cwd == the per-executi
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 # ---------------------------------------------------------------------------
 # Recall redaction
@@ -117,32 +117,15 @@ class TestSandboxCwdConfinement:
     """Sandbox subprocess must always run with cwd == the execution_dir inside sandbox_root."""
 
     def test_subprocess_cwd_equals_execution_dir(self, tmp_path: Path) -> None:
-        """subprocess.run must be called with cwd set to the per-execution directory."""
+        """The script runs with its execution directory as the working directory."""
         from hachi.core.security._sandbox import SandboxExecutor
 
         executor = SandboxExecutor(sandbox_root=str(tmp_path))
 
-        captured_kwargs: dict = {}
-
-        def fake_run(cmd: list, **kwargs: object) -> MagicMock:
-            captured_kwargs.update(kwargs)
-            result = MagicMock()
-            result.stdout = "hello"
-            result.stderr = ""
-            result.returncode = 0
-            return result
-
-        with patch("hachi.core.security._sandbox.subprocess.run", side_effect=fake_run):
-            res = executor.execute("print('hello')")
+        res = executor.execute("import os; print(os.getcwd())")
 
         assert res.success is True
-
-        # The cwd passed to subprocess must be the execution_dir inside sandbox_root
-        cwd_used = Path(captured_kwargs["cwd"])
-        assert cwd_used.parent == tmp_path, (
-            f"subprocess cwd {cwd_used} must be a direct child of sandbox_root {tmp_path}"
-        )
-        assert cwd_used.name.startswith("exec_"), "execution directory name must start with 'exec_'"
+        assert Path(res.stdout.strip()).resolve() == Path(res.execution_dir).resolve()
 
     def test_execution_dir_is_inside_sandbox_root(self, tmp_path: Path) -> None:
         """SandboxResult.execution_dir must be under sandbox_root."""
@@ -150,15 +133,7 @@ class TestSandboxCwdConfinement:
 
         executor = SandboxExecutor(sandbox_root=str(tmp_path))
 
-        def fake_run(cmd: list, **kwargs: object) -> MagicMock:
-            result = MagicMock()
-            result.stdout = ""
-            result.stderr = ""
-            result.returncode = 0
-            return result
-
-        with patch("hachi.core.security._sandbox.subprocess.run", side_effect=fake_run):
-            res = executor.execute("x = 1")
+        res = executor.execute("x = 1")
 
         exec_dir = Path(res.execution_dir)
         assert str(exec_dir).startswith(str(tmp_path)), (

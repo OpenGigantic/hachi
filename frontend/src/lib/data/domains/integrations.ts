@@ -394,7 +394,11 @@ let _hasEverSucceeded = false;
  *   2. GET /runtime/mcp/inventory for MCP server list.
  */
 export async function loadIntegrations(): Promise<void> {
-  if (USE_MOCKS) return; // keep seeded fixtures
+  if (USE_MOCKS) {
+    // Keep the seeded fixtures, but mark the screen loaded as the live path does (BB-197).
+    useStore.getState().setLoaded('integrations');
+    return;
+  }
 
   const { hydrate } = useStore.getState();
 

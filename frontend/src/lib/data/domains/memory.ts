@@ -113,7 +113,11 @@ let _inFlight: Promise<void> | null = null;
 
 /** Load memory groups, blocked items, and proposed change from the gateway. */
 export async function loadMemory(): Promise<void> {
-  if (USE_MOCKS) return; // keep seeded fixtures
+  if (USE_MOCKS) {
+    // Keep the seeded fixtures, but mark the screen loaded as the live path does (BB-197).
+    useStore.getState().setLoaded('memory');
+    return;
+  }
   if (_inFlight) return _inFlight;
   _inFlight = (async () => {
     try {

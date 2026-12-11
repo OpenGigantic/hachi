@@ -1,5 +1,4 @@
-"""
-Operating System Tools
+"""Operating system tools.
 
 This module lets Hachi read files, write files, and execute raw terminal commands.
 These functions are bound to Anthropic-compatible JSON schemas so the ToolRegistry can
@@ -13,12 +12,12 @@ If no gate is provided, tools run unrestricted (used only during internal boot o
 import os
 import shlex
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from hachi.core.agent import ToolRegistry
+from hachi.core.security import run_contained
 
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
 
@@ -278,15 +277,9 @@ def _raw_run_terminal_command(command: str, cwd: str = ".", timeout: int = 120) 
                 return f"--- STDOUT ---\n{found}\n\nExit Code: 0"
             return f"--- STDERR ---\n{argv[1]}: not found\n\nExit Code: 1"
 
-        result = subprocess.run(
-            argv,
-            shell=False,
-            cwd=target_cwd,
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-            text=True,
-            timeout=timeout,
-        )
+        result = run_contained(argv, cwd=target_cwd, timeout=timeout)
+        if result.timed_out:
+            return f"Error: Command timed out after {timeout} seconds."
 
         output = []
         if result.stdout:
@@ -300,8 +293,6 @@ def _raw_run_terminal_command(command: str, cwd: str = ".", timeout: int = 120) 
         output.append(f"\nExit Code: {result.returncode}")
         return "\n".join(output)
 
-    except subprocess.TimeoutExpired:
-        return f"Error: Command timed out after {timeout} seconds."
     except Exception as e:
         return f"Error executing command: {str(e)}"
 
@@ -336,15 +327,9 @@ def _raw_run_shell_script(script: str, cwd: str = ".", timeout: int = 120) -> st
             else:
                 argv = ["bash", str(script_path)]
 
-            result = subprocess.run(
-                argv,
-                shell=False,
-                cwd=target_cwd,
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-                text=True,
-                timeout=timeout,
-            )
+            result = run_contained(argv, cwd=target_cwd, timeout=timeout)
+            if result.timed_out:
+                return f"Error: Script timed out after {timeout} seconds."
 
             output = []
             if result.stdout:
@@ -358,8 +343,6 @@ def _raw_run_shell_script(script: str, cwd: str = ".", timeout: int = 120) -> st
         finally:
             script_path.unlink(missing_ok=True)
 
-    except subprocess.TimeoutExpired:
-        return f"Error: Script timed out after {timeout} seconds."
     except Exception as e:
         return f"Error executing script: {str(e)}"
 
@@ -672,8 +655,7 @@ RUN_SHELL_SCRIPT_SCHEMA = {
 
 
 def register_os_tools(registry: ToolRegistry, gate: Any | None = None, checkpoints: Any = None):
-    """
-    Mount all OS tools onto the provided ToolRegistry.
+    """Mount all OS tools onto the provided ToolRegistry.
 
     If a PermissionGate is provided, all tools are wrapped with permission checks.
     If not, raw (unrestricted) tools are registered (used only for internal testing).
@@ -681,6 +663,8 @@ def register_os_tools(registry: ToolRegistry, gate: Any | None = None, checkpoin
     Args:
         registry: The tool registry to register into.
         gate: Optional PermissionGate loaded from device-permissions.og.
+        checkpoints: Optional checkpoint store. If given, write_file snapshots files
+            before changing them and the rollback_changes tool is registered.
     """
     if gate:
         registry.register(READ_FILE_SCHEMA, _make_guarded_read_file(gate))

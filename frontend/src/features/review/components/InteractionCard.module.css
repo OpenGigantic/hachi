@@ -1,0 +1,250 @@
+.card {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--hachi-muted);
+  flex-wrap: wrap;
+}
+
+.timestamp {
+  font-family: var(--font-mono);
+}
+
+.modelSeparator {
+  opacity: 0.4;
+}
+
+.costSeparator {
+  opacity: 0.4;
+}
+
+.cost {
+  font-variant-numeric: tabular-nums;
+}
+
+.tokensSeparator {
+  opacity: 0.4;
+}
+
+.tokens {
+  font-variant-numeric: tabular-nums;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.badgeUp {
+  color: var(--hachi-trust);
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.badgeDown {
+  color: var(--hachi-danger, #c0392b);
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.promptLabel {
+  font-size: 11px;
+  color: var(--hachi-muted);
+  margin-bottom: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.prompt {
+  background: var(--hachi-canvas);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--hachi-ink);
+  line-height: 20px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.responseLabel {
+  font-size: 11px;
+  color: var(--hachi-muted);
+  margin-bottom: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.response {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--hachi-ink);
+  line-height: 20px;
+  word-break: break-word;
+  max-height: 200px;
+  overflow: auto;
+}
+
+.chips {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.toolChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--hachi-ink);
+  background: var(--hachi-canvas);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+}
+
+.memoryChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--hachi-trust);
+  background: var(--hachi-trust-tint);
+  border: 0.5px solid var(--hachi-trust);
+  border-radius: 6px;
+  padding: 2px 8px;
+}
+
+.ratingRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.goodButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  font: 500 12px var(--font-body);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.goodButtonPressed {
+  border-radius: 10px;
+  border: 1px solid var(--hachi-trust);
+  color: var(--hachi-trust);
+}
+
+.goodButtonIdle {
+  border-radius: 10px;
+  border: 0.5px solid var(--hachi-line);
+  color: var(--hachi-muted);
+}
+
+.poorButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  font: 500 12px var(--font-body);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.poorButtonPressed {
+  border-radius: 10px;
+  border: 1px solid var(--hachi-danger, #c0392b);
+  color: var(--hachi-danger, #c0392b);
+}
+
+.poorButtonIdle {
+  border-radius: 10px;
+  border: 0.5px solid var(--hachi-line);
+  color: var(--hachi-muted);
+}
+
+.notesToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 0.5px solid var(--hachi-line);
+  color: var(--hachi-muted);
+  font: 12px var(--font-body);
+  cursor: pointer;
+}
+
+.notesToggleOpen {
+  background: var(--hachi-cream);
+}
+
+.notesToggleClosed {
+  background: var(--hachi-canvas);
+}
+
+.notePreview {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  font-style: italic;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notesEditor {
+  display: flex;
+  gap: 8px;
+}
+
+.notesInput {
+  flex: 1;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 0.5px solid var(--hachi-line);
+  background: var(--hachi-canvas);
+  color: var(--hachi-ink);
+  font: 13px var(--font-body);
+  resize: vertical;
+  outline: none;
+}
+
+.saveButton {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hachi-trust);
+  background: var(--hachi-trust-tint);
+  color: var(--hachi-trust);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+  align-self: flex-start;
+  margin-top: 1px;
+}

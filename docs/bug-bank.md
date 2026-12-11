@@ -2318,6 +2318,24 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: when a tool's schema takes a parameter, use it or remove it; an ignored parameter tells the model the tool does work it doesn't.
 - Locked by: `tests/unit/integrations/test_calendar_free_slot.py::test_a_free_day_offers_the_next_hour_from_now` and the other tests in that file.
 
+### BB-197: In mock mode four screens never finished loading
+
+- Symptom: with `VITE_HACHI_USE_MOCKS=true`, the approvals, work, integrations, and review screens kept showing their loading message ("Loading work…") over the seeded fixtures, and memory did the same whenever its fixture list was empty.
+- Root cause: the loaders in `frontend/src/lib/data/domains/` (`approvals.ts`, `work.ts`, `memory.ts`, `integrations.ts`, `interactions.ts`) returned at `if (USE_MOCKS) return;` before the `try`/`finally` that calls `setLoaded`, so the screen's `loaded` flag never turned true in mock mode.
+- Fix: each loader's mock branch marks its screen loaded before it returns, as the live path's `finally` does.
+- Avoid: when an early return skips a `finally`, do the `finally`'s bookkeeping on that path too.
+- Locked by: `frontend/src/lib/data/domains/loadedInMockMode.test.ts`.
+
+### BB-198: A timeout left child processes running and output was unbounded
+
+- Symptom: after a command timed out, the tool reported the timeout but anything the command had started kept running, and a command that printed without end grew the parent's memory until it hit `MemoryError` (reported as an empty "Error executing command:" message).
+- Root cause: `SandboxExecutor.execute` and the shell tools in `src/hachi/tools/os_tools.py` called `subprocess.run(..., timeout=..., capture_output=True)`.
+  On timeout Python kills only the direct child, and `capture_output` keeps all output in memory.
+- Fix: `run_contained` in `src/hachi/core/security/_process_containment.py` starts the command in its own session, signals the whole process group on timeout (SIGTERM, a short grace period, then SIGKILL), and keeps only the head and tail of each output stream.
+- Avoid: run agent-written commands only through `run_contained`; don't call `subprocess.run` with `timeout` or `capture_output` on them.
+  A descendant that calls `setsid()` itself still escapes the group, and on Windows a timeout kills only the direct child.
+- Locked by: `tests/integration/test_command_containment.py::test_sandbox_timeout_kills_the_script_and_its_children`, `tests/integration/test_command_containment.py::test_shell_script_timeout_kills_background_children` and `tests/integration/test_command_containment.py::test_runaway_output_does_not_exhaust_parent_memory`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

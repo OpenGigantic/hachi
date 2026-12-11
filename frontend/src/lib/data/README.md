@@ -152,7 +152,7 @@ Shapes are derived from `src/hachi/`; verify against the source if unsure.
 - Map the gateway setup state → the wizard's `setup` store slice; on finish, call `/setup/apply`.
   Keep the mock flow when `USE_MOCKS`.
 
-### Skills and integrations/MCP (`routes/skills.tsx`, `routes/integrations.tsx`)
+### Skills and integrations/MCP (`features/skills/`, `routes/integrations.tsx`)
 
 - `GET /capabilities` → `Capability[]` where `Capability = { id: string; kind: "native_integration"; enabled: boolean; configured: boolean; secret_ref?: string|null }`.
   These are NATIVE INTEGRATIONS, not `.og` skills.

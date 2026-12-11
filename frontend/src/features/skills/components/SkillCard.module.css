@@ -1,0 +1,62 @@
+.card {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.icon {
+  color: var(--hachi-ink);
+  display: inline-flex;
+}
+
+.name {
+  font-weight: 500;
+  font-size: 15px;
+  flex: 1;
+}
+
+.editButton {
+  border: none;
+  color: var(--hachi-muted);
+  cursor: not-allowed;
+  opacity: 0.5;
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 6px;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.description {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  line-height: 20px;
+}
+
+.usage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-top: 2px;
+}
+
+.removeButton {
+  border: none;
+  background: transparent;
+  color: var(--hachi-danger);
+  font: 500 12px var(--font-body);
+  cursor: pointer;
+  padding: 0;
+  transition: text-decoration var(--dur-fast) var(--ease);
+}

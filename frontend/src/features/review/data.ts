@@ -5,10 +5,10 @@
 //   PUT  /interactions/{id}/rating  body {rating, notes?}  → {ok: boolean}
 // ============================================================
 
-import { apiGet, apiSend, USE_MOCKS } from '../client';
-import { registerLoader } from '../live';
-import { useStore } from '../../store/store';
-import type { AgentInteraction } from '../types';
+import { apiGet, apiSend, USE_MOCKS } from '../../lib/data/client';
+import { registerLoader } from '../../lib/data/live';
+import { useStore } from '../../lib/store/store';
+import type { AgentInteraction } from '../../lib/data/types';
 
 // ---- Gateway shapes (mirrors InteractionRecord in schema.d.ts) ----
 
@@ -37,7 +37,7 @@ interface GatewayInteractionListResponse {
 function humanizeTs(iso: string): string {
   try {
     const d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
+    if (Number.isNaN(d.getTime())) return iso;
     const now = Date.now();
     const diffMs = now - d.getTime();
     const diffMin = Math.floor(diffMs / 60_000);
@@ -91,7 +91,11 @@ export async function loadInteractions(): Promise<void> {
 }
 
 async function _loadInteractionsImpl(): Promise<void> {
-  if (USE_MOCKS) return; // keep seeded fixtures
+  if (USE_MOCKS) {
+    // Keep the seeded fixtures, but mark the screen loaded as the live path does (BB-197).
+    useStore.getState().setLoaded('review');
+    return;
+  }
   try {
     const raw = await apiGet<GatewayInteractionListResponse>('/interactions', { limit: 100 });
     const interactions: AgentInteraction[] = (raw.interactions ?? []).map(adapt);

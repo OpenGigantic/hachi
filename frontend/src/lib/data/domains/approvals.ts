@@ -165,7 +165,11 @@ function adaptAuditEntry(raw: GatewayPermissionAudit): AuditEntry {
 let _hasEverSucceeded = false;
 
 export async function loadApprovals(): Promise<void> {
-  if (USE_MOCKS) return; // keep seeded fixtures
+  if (USE_MOCKS) {
+    // Keep the seeded fixtures, but mark the screen loaded as the live path does (BB-197).
+    useStore.getState().setLoaded('approvals');
+    return;
+  }
 
   try {
     const [approvalsRes, auditRes] = await Promise.all([

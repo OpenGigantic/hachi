@@ -1,0 +1,159 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  border-bottom: 0.5px solid var(--hachi-line);
+  gap: 16px;
+  padding: 0 32px;
+  height: 68px;
+  flex-shrink: 0;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 22px;
+  line-height: 26px;
+}
+
+.subtitle {
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.browseButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hachi-trust);
+  color: var(--hachi-trust);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.body {
+  flex: 1;
+  overflow: auto;
+  padding: 24px 32px 64px;
+}
+
+.content {
+  max-width: 880px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.code {
+  font-family: var(--font-mono);
+  background: var(--hachi-cream);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.installedHeading {
+  margin: 0 0 12px;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 15px;
+  color: var(--hachi-muted);
+}
+
+.emptyState {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 14px;
+  padding: 32px 24px;
+  text-align: center;
+  color: var(--hachi-muted);
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.emptyBrowseButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  color: var(--hachi-canvas);
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.installedGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1fr 1fr;
+}
+
+.kennelHeading {
+  margin: 0 0 12px;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 15px;
+  color: var(--hachi-muted);
+}
+
+.kennelGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+/* These blocks keep the order they had in responsive.css: a later block wins. */
+@media (max-width: 767px) {
+  .header {
+    padding: 10px 16px;
+    height: auto;
+    min-height: 56px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .body {
+    padding: 16px 16px 64px;
+  }
+
+  .installedGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .kennelGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (min-width: 481px) and (max-width: 767px) {
+  .kennelGrid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (min-width: 1440px) {
+  .installedGrid {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+}
