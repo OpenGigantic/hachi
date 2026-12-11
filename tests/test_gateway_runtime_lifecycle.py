@@ -48,7 +48,7 @@ class _ObservedLock:
 
 
 def test_close_connection_returns_promptly_and_defers_shutdown_until_active_chat_finishes() -> None:
-    """BB-197: close returns before the active turn finishes and retires the agent later."""
+    """BB-199: close returns before the active turn finishes and retires the agent later."""
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_chat = threading.Event()
@@ -99,7 +99,7 @@ def test_close_connection_returns_promptly_and_defers_shutdown_until_active_chat
 
 
 def test_queued_chat_does_not_run_after_connection_close() -> None:
-    """BB-197: a queued chat revalidates its session after acquiring the old lock."""
+    """BB-199: a queued chat revalidates its session after acquiring the session lock."""
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_first_chat = threading.Event()
@@ -191,7 +191,7 @@ def test_queued_chat_does_not_run_after_connection_close() -> None:
 
 
 def test_reload_agents_returns_promptly_and_defers_old_agent_shutdown() -> None:
-    """BB-197: reload publishes a replacement without waiting for the old turn."""
+    """BB-199: reload publishes a replacement without waiting for the old turn."""
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_chat = threading.Event()
@@ -212,11 +212,6 @@ def test_reload_agents_returns_promptly_and_defers_old_agent_shutdown() -> None:
     _register(runtime, "reload-A", old_agent)
     old_session_lock = runtime._chat_locks["reload-A"]
 
-    fresh_chat_completed = threading.Event()
-    fresh_agent.chat.side_effect = lambda _prompt: (
-        fresh_chat_completed.set() or "fresh-response"
-    )
-
     def _boot_fresh(_session_id: str) -> MagicMock:
         fresh_agent_booted.set()
         return fresh_agent
@@ -229,14 +224,7 @@ def test_reload_agents_returns_promptly_and_defers_old_agent_shutdown() -> None:
         except BaseException as exc:
             errors.append(exc)
 
-    def _run_fresh_chat() -> None:
-        try:
-            runtime.chat("reload-A", "fresh-turn")
-        except BaseException as exc:
-            errors.append(exc)
-
     chat_thread = threading.Thread(target=_run_chat, name="reload-active-chat")
-    fresh_chat_thread = None
     chat_thread.start()
     try:
         assert chat_entered.wait(timeout=5), "chat never entered old agent"
@@ -248,45 +236,26 @@ def test_reload_agents_returns_promptly_and_defers_old_agent_shutdown() -> None:
         assert fresh_agent_booted.is_set(), "fresh agent was not booted"
         assert elapsed < 0.2, f"reload blocked for {elapsed:.3f}s"
         assert runtime._agents.get("reload-A") is fresh_agent
-        assert runtime._chat_locks["reload-A"] is not old_session_lock, (
-            "reload reused the old session lock"
-        )
+        assert runtime._chat_locks["reload-A"] is old_session_lock
         assert not old_shutdown.is_set(), "old agent was shut down during its active chat"
-
-        # The replacement agent must accept a new turn while the old agent's
-        # active turn is still blocked on the previous generation's lock.
-        fresh_chat_thread = threading.Thread(
-            target=_run_fresh_chat,
-            name="reload-fresh-chat",
-        )
-        fresh_chat_thread.start()
-        assert fresh_chat_completed.wait(timeout=1), (
-            "fresh agent chat was blocked by the old agent's active turn"
-        )
-        fresh_chat_thread.join(timeout=1)
-        assert not fresh_chat_thread.is_alive(), "fresh agent chat did not finish"
-        fresh_agent.chat.assert_called_once_with("fresh-turn")
+        fresh_agent.chat.assert_not_called()
     finally:
         release_chat.set()
         chat_thread.join(timeout=5)
-        if fresh_chat_thread is not None:
-            fresh_chat_thread.join(timeout=5)
 
     assert not chat_thread.is_alive(), "active chat did not finish"
-    assert fresh_chat_thread is None or not fresh_chat_thread.is_alive()
     assert not errors, f"unexpected chat errors: {errors!r}"
     assert old_shutdown.wait(timeout=5), "old agent was not retired after chat finished"
     assert runtime._agents.get("reload-A") is fresh_agent
-
-
 
 
 # ---------------------------------------------------------------------------
 # REGISTRATION AND REHYDRATION LIFECYCLE REGRESSION TESTS
 # ---------------------------------------------------------------------------
 
-def test_register_connection_waits_for_active_chat_before_retiring_old_agent() -> None:
-    """BB-197: registration retires the prior agent after its active turn finishes."""
+
+def test_register_connection_publishes_replacement_without_waiting_for_active_chat() -> None:
+    """BB-199: registration retires the prior agent after its active turn finishes."""
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_chat = threading.Event()
@@ -306,9 +275,7 @@ def test_register_connection_waits_for_active_chat_before_retiring_old_agent() -
     old_agent.chat.side_effect = _chat
     _register(runtime, "register-A", old_agent)
 
-    def _boot(
-        _session_id: str, resume_session_id: str | None = None
-    ) -> MagicMock:
+    def _boot(_session_id: str, resume_session_id: str | None = None) -> MagicMock:
         fresh_booted.set()
         return fresh_agent
 
@@ -333,10 +300,10 @@ def test_register_connection_waits_for_active_chat_before_retiring_old_agent() -
         register_thread.start()
         assert fresh_booted.wait(timeout=5), "replacement agent did not boot"
 
-        register_thread.join(timeout=0.2)
-        assert register_thread.is_alive(), "registration did not wait for active chat"
+        register_thread.join(timeout=1)
+        assert not register_thread.is_alive(), "registration waited for the active chat"
         assert not old_shutdown.is_set(), "old agent shut down during active chat"
-        assert runtime._agents.get("register-A") is old_agent
+        assert runtime._agents.get("register-A") is fresh_agent
     finally:
         release_chat.set()
         chat_thread.join(timeout=5)
@@ -350,8 +317,8 @@ def test_register_connection_waits_for_active_chat_before_retiring_old_agent() -
     assert runtime._agents.get("register-A") is fresh_agent
 
 
-def test_rehydrate_session_waits_for_active_chat_before_retiring_old_agent() -> None:
-    """BB-197: rehydration retires the prior agent after its active turn finishes."""
+def test_rehydrate_session_publishes_replacement_without_waiting_for_active_chat() -> None:
+    """BB-199: rehydration retires the prior agent after its active turn finishes."""
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_chat = threading.Event()
@@ -371,9 +338,7 @@ def test_rehydrate_session_waits_for_active_chat_before_retiring_old_agent() -> 
     old_agent.chat.side_effect = _chat
     _register(runtime, "rehydrate-A", old_agent)
 
-    def _boot(
-        _session_id: str, resume_session_id: str | None = None
-    ) -> MagicMock:
+    def _boot(_session_id: str, resume_session_id: str | None = None) -> MagicMock:
         fresh_booted.set()
         return fresh_agent
 
@@ -398,10 +363,10 @@ def test_rehydrate_session_waits_for_active_chat_before_retiring_old_agent() -> 
         rehydrate_thread.start()
         assert fresh_booted.wait(timeout=5), "rehydrated agent did not boot"
 
-        rehydrate_thread.join(timeout=0.2)
-        assert rehydrate_thread.is_alive(), "rehydration did not wait for active chat"
+        rehydrate_thread.join(timeout=1)
+        assert not rehydrate_thread.is_alive(), "rehydration waited for the active chat"
         assert not old_shutdown.is_set(), "old agent shut down during active chat"
-        assert runtime._agents.get("rehydrate-A") is old_agent
+        assert runtime._agents.get("rehydrate-A") is fresh_agent
     finally:
         release_chat.set()
         chat_thread.join(timeout=5)
@@ -416,7 +381,7 @@ def test_rehydrate_session_waits_for_active_chat_before_retiring_old_agent() -> 
 
 
 def test_close_during_registration_boot_does_not_resurrect_session() -> None:
-    """BB-197: closing during registration prevents a late boot from reviving it."""
+    """BB-199: closing during registration prevents a late boot from reviving it."""
     runtime = _InProcessGatewayRuntime()
     boot_entered = threading.Event()
     release_boot = threading.Event()
@@ -426,9 +391,7 @@ def test_close_during_registration_boot_does_not_resurrect_session() -> None:
     fresh_agent = MagicMock()
     fresh_agent.shutdown.side_effect = fresh_shutdown.set
 
-    def _boot(
-        _session_id: str, resume_session_id: str | None = None
-    ) -> MagicMock:
+    def _boot(_session_id: str, resume_session_id: str | None = None) -> MagicMock:
         boot_entered.set()
         assert release_boot.wait(timeout=5)
         return fresh_agent
@@ -458,7 +421,7 @@ def test_close_during_registration_boot_does_not_resurrect_session() -> None:
 
 
 def test_close_during_rehydration_boot_does_not_resurrect_session() -> None:
-    """BB-197: closing during rehydration prevents a late boot from reviving it."""
+    """BB-199: closing during rehydration prevents a late boot from reviving it."""
     runtime = _InProcessGatewayRuntime()
     boot_entered = threading.Event()
     release_boot = threading.Event()
@@ -469,9 +432,7 @@ def test_close_during_rehydration_boot_does_not_resurrect_session() -> None:
     fresh_agent = MagicMock()
     fresh_agent.shutdown.side_effect = fresh_shutdown.set
 
-    def _boot(
-        _session_id: str, resume_session_id: str | None = None
-    ) -> MagicMock:
+    def _boot(_session_id: str, resume_session_id: str | None = None) -> MagicMock:
         boot_entered.set()
         assert release_boot.wait(timeout=5)
         return fresh_agent
@@ -500,8 +461,9 @@ def test_close_during_rehydration_boot_does_not_resurrect_session() -> None:
     assert "rehydrate-close-A" not in runtime._agents
     assert fresh_shutdown.is_set(), "orphaned rehydrated agent was not shut down"
 
+
 def test_close_connection_swallows_and_logs_shutdown_failure() -> None:
-    """BB-197: a shutdown failure is logged and does not escape the cleanup path."""
+    """BB-199: a shutdown failure is logged and does not escape the cleanup path."""
     import logging
 
     runtime = _InProcessGatewayRuntime()
@@ -516,7 +478,7 @@ def test_close_connection_swallows_and_logs_shutdown_failure() -> None:
                 record.levelno >= logging.WARNING
                 and "Agent shutdown failed" in record.getMessage()
                 and record.exc_info is not None
-                    and "simulated shutdown failure" in str(record.exc_info[1])
+                and "simulated shutdown failure" in str(record.exc_info[1])
             ):
                 warning_emitted.set()
 
@@ -532,12 +494,8 @@ def test_close_connection_swallows_and_logs_shutdown_failure() -> None:
 
     try:
         runtime.close_connection("shutdown-failure")
-        assert shutdown_attempted.wait(timeout=5), (
-            "deferred shutdown was not attempted"
-        )
-        assert warning_emitted.wait(timeout=5), (
-            "shutdown failure was not logged"
-        )
+        assert shutdown_attempted.wait(timeout=5), "deferred shutdown was not attempted"
+        assert warning_emitted.wait(timeout=5), "shutdown failure was not logged"
     finally:
         logger.removeHandler(handler)
 

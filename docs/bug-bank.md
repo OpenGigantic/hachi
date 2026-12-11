@@ -2336,24 +2336,19 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   A descendant that calls `setsid()` itself still escapes the group, and on Windows a timeout kills only the direct child.
 - Locked by: `tests/integration/test_command_containment.py::test_sandbox_timeout_kills_the_script_and_its_children`, `tests/integration/test_command_containment.py::test_shell_script_timeout_kills_background_children` and `tests/integration/test_command_containment.py::test_runaway_output_does_not_exhaust_parent_memory`.
 
-<!--
-When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
-The agent pays far more attention to a comment beside the function than to a doc three directories away.
--->
+### BB-199: Gateway session replacement leaked agents and lost queued turns
 
-### BB-197: Closing or reloading a session blocked the gateway event loop
-
-- Symptom: deleting a session or changing provider configuration could stall unrelated gateway requests while that session had an active turn.
-- Root cause: `close_connection()` and `_reload_agents()` waited synchronously for the per-session chat lock.
-  The close callback runs from an async DELETE route, so the wait blocked the event loop.
-  An active turn could also be waiting for an approval request served by that same loop.
-- Fix: close deregisters the session and signals cooperative cancellation.
-  The active chat shuts the agent down after releasing its lock, and idle-agent shutdown runs through the gateway's managed worker pool.
-  Reload publishes the replacement with a new generation lock and retires the old agent after turns using the previous lock have finished.
-  Shutdown failures go through `_shutdown_agent()` and are logged.
-- Avoid: do not wait for a session turn lock on an event-loop path or start a detached cleanup thread.
-  Let the active turn finish retirement after it releases the lock, and keep the gateway request on its managed worker pool.
-- Locked by: `tests/test_gateway_runtime_lifecycle.py::test_close_connection_returns_promptly_and_defers_shutdown_until_active_chat_finishes`, `tests/test_gateway_runtime_lifecycle.py::test_queued_chat_does_not_run_after_connection_close`, and `tests/test_gateway_runtime_lifecycle.py::test_reload_agents_returns_promptly_and_defers_old_agent_shutdown`.
+- Symptom: closing a session while it was being replaced could leak the replacement agent.
+  A message queued during provider reload could fail or overlap another turn on the same session.
+- Root cause: registration held the session turn lock while shutting down the prior agent.
+  Reload also published a fresh lock, while queued chats retained the old agent and lock.
+- Fix: a session keeps one turn lock across registration, rehydration, and reload.
+  Lifecycle changes publish agents under the registry lock and retire old agents after turns release the session lock.
+  Queued chats read the current agent after acquiring that lock.
+  Retirements are stored as a list keyed by the lock object.
+- Avoid: do not acquire the turn lock while replacing an agent or publish a new lock for an active session.
+  Serialize chats with one session lock and resolve the agent after acquiring it.
+- Locked by: tests/test_gateway_runtime_registration_races.py::test_close_while_register_holds_lock_shuts_down_new_agent, tests/test_gateway_runtime_registration_races.py::test_turn_queued_during_reload_runs_on_new_agent_after_old_turn, tests/test_gateway_runtime_registration_races.py::test_multiple_reloads_retire_every_old_agent_after_active_turn, and the lifecycle tests in tests/test_gateway_runtime_lifecycle.py.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

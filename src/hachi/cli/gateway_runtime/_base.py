@@ -26,7 +26,7 @@ def _shutdown_agent(
     """Best-effort agent shutdown with explicit failure logging."""
     try:
         agent.shutdown()
-    except Exception:  # noqa: BLE001 - cleanup must not mask lifecycle outcome
+    except Exception:  # Best-effort cleanup must not mask the lifecycle outcome.
         _logger.warning(
             "Agent shutdown failed for session %r during %s",
             session_id,
@@ -86,7 +86,7 @@ class _RuntimeBase:
         # _chat_locks is guarded by _agents_lock for creation/deletion.
         self._chat_locks: dict[str, threading.Lock] = {}
         self._session_lifecycle_tokens: dict[str, object] = {}
-        self._retiring_agents: dict[int, tuple[AgentSession, str, str]] = {}
+        self._retiring_agents: dict[object, list[tuple[AgentSession, str, str]]] = {}
         # Set by _start_gateway_server so the first session boot resumes it.
         self._pending_resume_session_id: str | None = None
         # Authoring state: pending patches and revert snapshots, per instance.
@@ -106,23 +106,30 @@ class _RuntimeBase:
             _shutdown_agent(agent, session_id, reason)
             return
 
-        lock_key = id(session_lock)
+        pending_shutdowns: list[tuple[AgentSession, str, str]] = []
+        acquired = False
         with self._agents_lock:
-            self._retiring_agents[lock_key] = (agent, session_id, reason)
+            self._retiring_agents.setdefault(session_lock, []).append((agent, session_id, reason))
             acquired = session_lock.acquire(blocking=False)
             if acquired:
-                self._retiring_agents.pop(lock_key, None)
+                pending_shutdowns = self._retiring_agents.pop(session_lock, [])
 
         if acquired:
             session_lock.release()
-            _shutdown_agent(agent, session_id, reason)
+            self._shutdown_retired_agents(pending_shutdowns)
 
     def _finish_agent_retirement(self, session_lock: threading.Lock) -> None:
-        """Shut down an agent whose last turn released *session_lock*."""
+        """Shut down every retired agent after a turn releases the session lock."""
         with self._agents_lock:
-            pending = self._retiring_agents.pop(id(session_lock), None)
-        if pending is not None:
-            agent, session_id, reason = pending
+            pending = self._retiring_agents.pop(session_lock, [])
+        self._shutdown_retired_agents(pending)
+
+    @staticmethod
+    def _shutdown_retired_agents(
+        retired: list[tuple[AgentSession, str, str]],
+    ) -> None:
+        """Shut down agents retired from one session lock."""
+        for agent, session_id, reason in retired:
             _shutdown_agent(agent, session_id, reason)
 
     def _boot_session_agent(
@@ -162,9 +169,9 @@ class _RuntimeBase:
     ) -> None:
         """Boot and register an agent without racing active chats or closure.
 
-        A replacement waits for the previous agent's active turn to finish.
-        The lifecycle token prevents a boot started before closure from
-        resurrecting the session.
+        A replacement is published without waiting for an active turn.
+        The session keeps one chat lock, so queued turns use the current agent
+        after they acquire it.
 
         Args:
             session_id: The gateway session being registered.
@@ -185,23 +192,25 @@ class _RuntimeBase:
 
         agent = self._boot_session_agent(session_id, resume_session_id=resume_session_id)
 
-        installed = False
-        # Registration remains serialized with the old agent's active turn.
-        with session_lock:
-            with self._agents_lock:
-                if (
-                    self._session_lifecycle_tokens.get(session_id) is lifecycle_token
-                    and self._agents.get(session_id) is previous_agent
-                    and self._chat_locks.get(session_id) is session_lock
-                ):
-                    self._agents[session_id] = agent
-                    installed = True
-
+        with self._agents_lock:
+            installed = (
+                self._session_lifecycle_tokens.get(session_id) is lifecycle_token
+                and self._agents.get(session_id) is previous_agent
+                and self._chat_locks.get(session_id) is session_lock
+            )
             if installed:
-                if previous_agent is not None:
-                    _shutdown_agent(previous_agent, session_id, "connection replacement")
-            else:
-                _shutdown_agent(agent, session_id, "stale connection registration")
+                self._agents[session_id] = agent
+
+        if installed:
+            if previous_agent is not None:
+                self._retire_agent_after_turn(
+                    previous_agent,
+                    session_id,
+                    session_lock,
+                    "connection replacement",
+                )
+        else:
+            _shutdown_agent(agent, session_id, "stale connection registration")
 
     def close_connection(self, session_id: str) -> None:
         """Deregister a session and defer shutdown until its active turn ends.
@@ -220,7 +229,7 @@ class _RuntimeBase:
 
         try:
             agent.loop.cancel()
-        except Exception:  # noqa: BLE001 - retirement must still be scheduled
+        except Exception:  # Retirement must still be scheduled.
             _logger.warning(
                 "Failed to signal cancellation while closing session %r",
                 session_id,
@@ -243,12 +252,12 @@ class _RuntimeBase:
         SQLite transcript is replayed into the new agent's memory before the first
         turn. This is the same path a normal session resume takes at connect time.
 
-        The new session is registered under the SAME *session_id* so that subsequent
-        resume_run calls (and any concurrent gateway requests) find it in the map.
+        The new session is registered under the same session id so subsequent
+        resume calls and gateway requests find it in the registry.
 
         Returns:
             The freshly booted and registered :class:`AgentSession`, or ``None``
-            when boot fails (error is logged; caller should fallback to HonestResumeError).
+            when boot fails or the session closes during boot.
         """
         with self._agents_lock:
             lifecycle_token = self._session_lifecycle_tokens.setdefault(session_id, object())
@@ -257,7 +266,7 @@ class _RuntimeBase:
 
         try:
             agent = self._boot_session_agent(session_id, resume_session_id=session_id)
-        except Exception:  # noqa: BLE001 - boot failure must return None
+        except Exception:  # Boot failures are logged and returned to the caller.
             _logger.warning(
                 "rehydrate_session: failed to boot agent for session %r",
                 session_id,
@@ -265,48 +274,50 @@ class _RuntimeBase:
             )
             return None
 
-        installed = False
-        with session_lock:
-            with self._agents_lock:
-                if (
-                    self._session_lifecycle_tokens.get(session_id) is lifecycle_token
-                    and self._agents.get(session_id) is previous_agent
-                    and self._chat_locks.get(session_id) is session_lock
-                ):
-                    self._agents[session_id] = agent
-                    installed = True
-
+        with self._agents_lock:
+            installed = (
+                self._session_lifecycle_tokens.get(session_id) is lifecycle_token
+                and self._agents.get(session_id) is previous_agent
+                and self._chat_locks.get(session_id) is session_lock
+            )
             if installed:
-                if previous_agent is not None:
-                    _shutdown_agent(previous_agent, session_id, "rehydration replacement")
-                return agent
+                self._agents[session_id] = agent
 
-            _shutdown_agent(agent, session_id, "stale session rehydration")
-            return None
+        if installed:
+            if previous_agent is not None:
+                self._retire_agent_after_turn(
+                    previous_agent,
+                    session_id,
+                    session_lock,
+                    "rehydration replacement",
+                )
+            return agent
+
+        _shutdown_agent(agent, session_id, "stale session rehydration")
+        return None
 
     def _reload_agents(self) -> None:
         """Reboot cached agents so provider and credential changes apply live.
 
         Provider configuration and resolved API keys are baked into the LLM
-        client at agent boot. Replacements are installed under the registry lock
-        with a fresh chat lock for the new agent generation. The old agent is
-        retired after turns using its previous lock have finished.
+        client at agent boot. Replacements are installed under the registry
+        lock and keep the session's existing chat lock. Queued turns use the
+        replacement after acquiring that lock.
         Failed boots leave the current agent in place. No-op when no sessions
         are connected (for example, a standalone gateway without ``--runtime``).
         """
         with self._agents_lock:
-            sessions = [
-                (session_id, agent, self._chat_locks.get(session_id))
-                for session_id, agent in self._agents.items()
-            ]
+            sessions = list(self._agents.items())
 
-        for session_id, old, session_lock in sessions:
+        for session_id, old in sessions:
+            with self._agents_lock:
+                session_lock = self._chat_locks.get(session_id)
             if session_lock is None:
                 continue
 
             try:
                 fresh = self._boot_session_agent(session_id)
-            except Exception:  # noqa: BLE001 - one failed reload must not stop others
+            except Exception:  # A failed boot leaves the existing agent usable.
                 _logger.warning(
                     "Failed to reload agent for session %r",
                     session_id,
@@ -315,15 +326,9 @@ class _RuntimeBase:
                 continue
 
             with self._agents_lock:
-                replaced = (
-                    self._agents.get(session_id) is old
-                    and self._chat_locks.get(session_id) is session_lock
-                )
+                replaced = self._agents.get(session_id) is old
                 if replaced:
                     self._agents[session_id] = fresh
-                    # New turns use a new generation lock. The old agent's
-                    # pending retirement retains the previous lock identity.
-                    self._chat_locks[session_id] = threading.Lock()
 
             if replaced:
                 self._retire_agent_after_turn(
@@ -342,14 +347,15 @@ class _RuntimeBase:
         Concurrent calls for the **same** session are serialized via a per-session
         lock so agent state and memory writes are never interleaved. Calls for
         **different** sessions proceed concurrently (each session has its own lock).
-        The registry is revalidated after acquiring the lock so queued calls cannot
-        execute against an agent that has been closed or replaced.
+        The current agent is read after acquiring the lock so a queued call can
+        run on a replacement installed during a reload. A closed session or a
+        new session generation is rejected.
         """
         with self._agents_lock:
-            agent = self._agents.get(session_id)
+            registered = self._agents.get(session_id)
             session_lock = self._chat_locks.get(session_id)
 
-            if agent is None:
+            if registered is None:
                 raise GatewayProtocolError("Unknown session_id")
             if session_lock is None:
                 raise GatewayProtocolError("Session lock unavailable")
@@ -357,10 +363,10 @@ class _RuntimeBase:
         try:
             with session_lock:
                 with self._agents_lock:
-                    if (
-                        self._agents.get(session_id) is not agent
-                        or self._chat_locks.get(session_id) is not session_lock
-                    ):
+                    if self._chat_locks.get(session_id) is not session_lock:
+                        raise GatewayProtocolError("Unknown session_id")
+                    agent = self._agents.get(session_id)
+                    if agent is None:
                         raise GatewayProtocolError("Unknown session_id")
 
                 return agent.chat(prompt)
@@ -388,7 +394,7 @@ class _RuntimeBase:
         try:
             agent.loop.cancel()
             return {"interrupted": True}
-        except Exception:  # noqa: BLE001 - cancellation failure maps to False
+        except Exception:  # Cancellation failures are reported as a false result.
             _logger.warning(
                 "Failed to interrupt session %r",
                 session_id,
