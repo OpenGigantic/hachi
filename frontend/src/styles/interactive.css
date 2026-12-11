@@ -278,6 +278,11 @@
   background: var(--hachi-brand-active);
 }
 
+/* Home cards and controls keep their resting border or background here, not
+ * inline, so the :hover and :focus rules below can change it (BB-76, BB-201). */
+.hachi-runcard-home {
+  border: 0.5px solid var(--hachi-line);
+}
 .hachi-runcard-home:hover {
   border-color: #d3c8b4;
 }
@@ -299,16 +304,32 @@
   text-decoration: underline;
 }
 
+.hachi-home-ask-input {
+  border: 0.5px solid var(--hachi-line);
+}
 .hachi-home-ask-input:focus {
   border-color: var(--hachi-brand);
   box-shadow: 0 0 0 2px var(--hachi-brand-tint);
 }
 
+.hachi-ask-hachi-btn {
+  background: var(--hachi-brand-hover);
+}
 .hachi-ask-hachi-btn:hover {
   background: #a8351e;
 }
 
+.hachi-starter-chip {
+  background: var(--hachi-canvas);
+}
 .hachi-starter-chip:hover {
+  background: var(--hachi-cream);
+}
+
+.hachi-first-run-setup-btn {
+  background: var(--hachi-canvas);
+}
+.hachi-first-run-setup-btn:hover {
   background: var(--hachi-cream);
 }
 

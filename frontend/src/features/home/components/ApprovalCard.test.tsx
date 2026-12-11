@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { ApprovalCard } from './index';
+import { ApprovalCard } from './ApprovalCard';
 
 // Regression guard for the confirmed mobile layout bug: the Home "What needs you"
 // approval card wrapped its title one word per line ("Hachi / wants / to / send…")

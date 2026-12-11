@@ -99,31 +99,6 @@
     row-gap: 4px;
   }
 
-  /* Home: reduce padding */
-  .hachi-home-header {
-    padding: 0 16px !important;
-    flex-wrap: wrap;
-    height: auto !important;
-    min-height: 56px;
-    padding-top: 10px !important;
-    padding-bottom: 10px !important;
-    gap: 8px !important;
-  }
-
-  .hachi-home-body {
-    padding: 16px 16px 64px !important;
-  }
-
-  /* Run cards grid: single column on mobile */
-  .hachi-run-grid {
-    grid-template-columns: 1fr !important;
-  }
-
-  /* On-watch / Finished recently: stack instead of 2-col */
-  .hachi-two-col {
-    grid-template-columns: 1fr !important;
-  }
-
   /* Approvals header */
   .hachi-approvals-header {
     padding: 0 16px !important;
@@ -315,23 +290,6 @@
     border-bottom: 0.5px solid var(--hachi-line) !important;
     max-height: 240px !important;
     padding: 16px 16px 20px !important;
-  }
-
-  /* The same fix for the Home header status span */
-  .hachi-home-header > span[data-status] {
-    position: static !important;
-    transform: none !important;
-    margin-left: auto;
-  }
-
-  /* Home ask row: stack input + button vertically on narrow viewports */
-  .hachi-home-ask-form {
-    flex-direction: column !important;
-    align-items: stretch !important;
-  }
-  .hachi-home-ask-form > button {
-    width: 100% !important;
-    justify-content: center !important;
   }
 
   /* Work spend stat grid: 4-col → 2-col on mobile */
