@@ -2497,6 +2497,14 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: a toggle that shows its state by color also exposes it with `aria-pressed` or `aria-selected`.
 - Locked by: `frontend/src/features/og/OgExplorer.test.tsx` (the BB-213 test), which finds each button by its pressed state.
 
+### BB-214: The Authoring viewer did not expose its selected mode
+
+- Symptom: a screen reader announced the Diff and Source buttons without their selected state.
+- Root cause: the toggle used CSS classes to identify the active mode but provided no pressed state.
+- Fix: both buttons expose their active state with `aria-pressed`.
+- Avoid: expose the selected state of mode toggle buttons with `aria-pressed`, not color alone.
+- Locked by: `frontend/src/features/authoring/Authoring.test.tsx` (the BB-214 test), which checks both buttons before and after switching modes.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
