@@ -76,3 +76,28 @@ def test_normal_command_still_returns_its_output(tmp_path: Path) -> None:
     assert not result.timed_out
     assert result.returncode == 0
     assert result.stdout.strip() == "hello"
+
+
+def test_background_process_is_ended_when_the_command_exits_normally(tmp_path: Path) -> None:
+    pidfile = tmp_path / "pids.txt"
+    script = textwrap.dedent(
+        f"""
+        import subprocess, sys
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(300)"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        with open({str(pidfile)!r}, "w") as f:
+            f.write(str(child.pid))
+        """
+    )
+    result = run_contained([sys.executable, "-c", script], cwd=tmp_path, timeout=30)
+    assert not result.timed_out
+    assert result.returncode == 0
+
+    pids = [int(pidfile.read_text())]
+    survivors = _wait_until_dead(pids)
+    _cleanup(survivors)
+    assert survivors == [], f"command exited but left a process running: {survivors}"
