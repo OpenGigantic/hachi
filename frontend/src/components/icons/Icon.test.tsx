@@ -82,3 +82,38 @@ describe('Icon: aliases', () => {
     }
   });
 });
+
+// A name that the set lacks renders an empty <svg/>, which leaves a silent gap
+// on screen. Collect every literal icon name the app passes and render each one.
+describe('Icon: every name the app uses is registered (BB-199)', () => {
+  const sources = import.meta.glob(['../../**/*.{ts,tsx}', '!../../**/*.test.{ts,tsx}'], {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>;
+
+  function usedNames(): Map<string, string> {
+    const used = new Map<string, string>();
+    for (const [file, text] of Object.entries(sources)) {
+      for (const m of text.matchAll(/<Icon\b[^>]*?\bname=(?:"([^"]+)"|\{([^}]*)\})/gs)) {
+        const literals = m[1] ? [m[1]] : [...m[2].matchAll(/'([a-z0-9-]+)'/g)].map((n) => n[1]);
+        for (const name of literals) used.set(name, file);
+      }
+      for (const m of text.matchAll(/\bicon:\s*'([a-z0-9-]+)'/g)) used.set(m[1], file);
+    }
+    return used;
+  }
+
+  it('finds the names it checks', () => {
+    expect(usedNames().size).toBeGreaterThan(40);
+  });
+
+  it('renders real markup for every icon name in the source', () => {
+    const blank = [...usedNames()]
+      .filter(
+        ([name]) => !/<(path|circle|line|polygon|rect)/.test(renderToString(<Icon name={name} />)),
+      )
+      .map(([name, file]) => `${name} (${file})`);
+    expect(blank).toEqual([]);
+  });
+});

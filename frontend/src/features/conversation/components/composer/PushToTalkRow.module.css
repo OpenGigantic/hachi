@@ -1,0 +1,52 @@
+.row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 14px;
+  padding: 8px;
+}
+
+.leaveButton {
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  border: none;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.holdButton {
+  flex: 1;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  cursor: pointer;
+  font: inherit;
+  user-select: none;
+}
+
+.holdButtonRecording {
+  background: var(--hachi-brand);
+  color: var(--hachi-canvas);
+}
+
+.holdButtonIdle {
+  background: var(--hachi-cream);
+  color: var(--hachi-ink);
+}
+
+.releaseLabel {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.holdLabel {
+  font-size: 14px;
+  font-weight: 500;
+}

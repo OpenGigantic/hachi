@@ -667,7 +667,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   - Implemented (`handle_slash_command` in `src/hachi/gateway/slash_commands.py`): `/memory <query>` now calls the same `control_plane.memory_recall()` backing `GET /memory/recall` and renders the hits as text; `/remember <fact>` now calls the same `control_plane.add_memory_fact(group="user_profile", ...)` backing `POST /memory/facts`.
     Both return a usage hint when called with no argument instead of silently no-op'ing.
     `_SLASH_HELP_TEXT` updated to list them.
-  - Deleted from `README.md`'s slash-command line and (where present) the frontend composer's `SLASH_ITEMS` (`frontend/src/components/conversation/ConversationComposer.tsx`): `/clear`, `/compact`, `/new`, `/plan`, `/deep-research`, `/settings`, `/setup`, `/quit`.
+  - Deleted from `README.md`'s slash-command line and (where present) the frontend composer's `SLASH_ITEMS` (`frontend/src/features/conversation/components/composer/useSlashMenu.ts`): `/clear`, `/compact`, `/new`, `/plan`, `/deep-research`, `/settings`, `/setup`, `/quit`.
     They have no backing endpoint reachable from a text-reply-only slash handler, and building the client-side plumbing for each is non-trivial new work, not a wire-in.
     Also deleted the frontend-only fakes `/routine`, `/dry-run`, `/budget`, `/delegate` (zero backing anywhere).
   - Deliberately not implemented (flagged, not silently dropped): `/forget <query>`.
@@ -2335,6 +2335,23 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: run agent-written commands only through `run_contained`; don't call `subprocess.run` with `timeout` or `capture_output` on them.
   A descendant that calls `setsid()` itself still escapes the group, and on Windows a timeout kills only the direct child.
 - Locked by: `tests/integration/test_command_containment.py::test_sandbox_timeout_kills_the_script_and_its_children`, `tests/integration/test_command_containment.py::test_shell_script_timeout_kills_background_children` and `tests/integration/test_command_containment.py::test_runaway_output_does_not_exhaust_parent_memory`.
+
+### BB-199: Three icons rendered as blank space
+
+- Symptom: the Copy button under each Hachi reply, the past-conversation banner, and the button that hides a revealed API key showed an empty gap where their icon belonged.
+- Root cause: they passed `copy`, `lock`, and `eye-off` to `Icon` in `frontend/src/components/icons/Icon.tsx`, which had no shape for those names and renders an empty `<svg>` for an unknown name.
+  The icon test only checked a fixed list of registered names, so a name that a screen used but the set lacked went unnoticed.
+- Fix: the three icons are in the set, and a test renders every icon name the source passes.
+- Avoid: when a screen uses a new icon name, add its shape to `Icon.tsx` in the same change.
+- Locked by: `frontend/src/components/icons/Icon.test.tsx` ("renders real markup for every icon name in the source").
+
+### BB-200: Enter couldn't send a slash command with an argument
+
+- Symptom: in the conversation composer, Enter on `/remember my dog is called Hachi` rewrote the draft to `/remember ` and dropped the argument, Enter on a completed `/memory ` picked the command again instead of sending, and after Escape hid the menu Enter did nothing; only the send button worked.
+- Root cause: the conversation composer (its slash menu is now `frontend/src/features/conversation/components/composer/useSlashMenu.ts`) kept the slash menu open while the first word still matched a command, even after a space, and its key handler checked the store's `slashOpen` (the draft starts with `/`) instead of whether the menu was showing, so Enter always went to the menu.
+- Fix: the menu closes once a space follows the command, and the key handler acts on the menu only while it is visible.
+- Avoid: route keys to a popup only while the popup is on screen, not on the condition that first opened it.
+- Locked by: `frontend/src/features/conversation/components/composer/ConversationComposer.test.tsx` (the four BB-200 tests).
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

@@ -1,0 +1,183 @@
+// MessageItem: renders a single chat turn (you/hachi), including
+// attachments, action cards, routine proposals, and the streaming cursor.
+// Wrapped in React.memo so that updating the last streaming message text does
+// NOT re-render every prior (stable) message in the list.
+
+import { memo, useState, useCallback } from 'react';
+import { Icon } from '../../../components/icons/Icon';
+import { HachiMark } from '../../../components/brand/HachiMark';
+import { Markdown } from '../../../components/ui/Markdown';
+import type { ChatMessage } from '../../../lib/data/types';
+import { attMeta } from '../attachments';
+import { TtsButton } from './TtsButton';
+import { StreamingCursor } from './StreamingText';
+import { ActionCardRow } from './ActionCardRow';
+import { RoutineCard } from './RoutineCard';
+import { fmtRelative } from '../../../lib/ui/format';
+import styles from './MessageItem.module.css';
+
+interface MessageItemProps {
+  msg: ChatMessage;
+  isLast: boolean;
+  isStreaming: boolean;
+  operator: boolean;
+  onRetry?: () => void;
+  lastUsedModel?: string | null;
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = useCallback(() => {
+    navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => {
+        /* clipboard unavailable */
+      });
+  }, [text]);
+
+  return (
+    <button
+      type="button"
+      className={[
+        'hachi-ghost-icon-btn-bg',
+        styles.copyButton,
+        copied ? styles.copyButtonCopied : styles.copyButtonIdle,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      onClick={handleCopy}
+      title={copied ? 'Copied!' : 'Copy message'}
+      aria-label={copied ? 'Copied!' : 'Copy message'}
+    >
+      <Icon name={copied ? 'check' : 'copy'} size={13} />
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  );
+}
+
+const ERROR_TEXTS = new Set([
+  'Something went wrong. Please try again.',
+  'Something went wrong — please try again.', // prose: ignore[em-dash]
+]);
+
+export const MessageItem = memo(function MessageItem({
+  msg,
+  isLast,
+  isStreaming,
+  operator,
+  onRetry,
+  lastUsedModel,
+}: MessageItemProps) {
+  const isYou = msg.role === 'you';
+  const isHachi = msg.role === 'hachi';
+  const showCursor = isStreaming && isHachi && isLast;
+  // Structural error flag takes precedence; fall back to text match for old persisted messages.
+  // Also match the wording used before the style cleanup, for chat errors saved earlier.
+  const isError = isHachi && !isStreaming && (msg.error === true || ERROR_TEXTS.has(msg.text));
+
+  if (isYou) {
+    const attachments = msg.attachments ?? [];
+    const hasAttachments = attachments.length > 0;
+    return (
+      <div className={styles.userMessage}>
+        {/* attachments: chips above the bubble, right-aligned */}
+        {hasAttachments && (
+          <div className={styles.attachments}>
+            {attachments.map((a, i) => {
+              const meta = attMeta(a.name, a.mediaType);
+              return (
+                // biome-ignore lint/suspicious/noArrayIndexKey: two attachments can share a name and the list never reorders
+                <div key={i} className={styles.attachmentChip}>
+                  <div className={styles.attachmentIcon} style={{ color: meta.tint }}>
+                    <Icon name={meta.icon} size={15} />
+                  </div>
+                  <span className={styles.attachmentName}>{a.name}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {/* text bubble */}
+        {msg.text && (
+          <div className={styles.userBubble}>
+            <Markdown text={msg.text} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (isHachi) {
+    const hasRoutine = !!msg.routine?.title;
+
+    return (
+      <div className={styles.hachiMessage}>
+        {/* Hachi avatar */}
+        <div className={styles.avatar}>
+          <HachiMark size={22} />
+        </div>
+
+        {/* message body */}
+        <div className={styles.body}>
+          {/* text + blinking cursor */}
+          <div
+            className={[styles.text, isError ? styles.textError : styles.textNormal]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            <Markdown text={msg.text} isStreaming={showCursor} />
+            {showCursor && <StreamingCursor />}
+          </div>
+
+          {/* action row: [Copy] [Listen] [via model] · timestamp */}
+          {!showCursor && msg.text && !isError && (
+            <div className={styles.actions}>
+              <CopyButton text={msg.text} />
+              <TtsButton text={msg.text} />
+              {isLast && lastUsedModel && (
+                <span className={styles.modelLabel}>via {lastUsedModel}</span>
+              )}
+              {msg.ts && (
+                <time
+                  dateTime={new Date(msg.ts).toISOString()}
+                  title={new Date(msg.ts).toLocaleString()}
+                  className={styles.timestamp}
+                >
+                  {fmtRelative(msg.ts)}
+                </time>
+              )}
+            </div>
+          )}
+
+          {/* retry button on error */}
+          {isError && onRetry && (
+            <button
+              type="button"
+              className={['hachi-danger-outline-btn', styles.retryButton].filter(Boolean).join(' ')}
+              onClick={onRetry}
+              style={{ background: 'transparent' }}
+            >
+              <Icon name="repeat" size={13} />
+              Retry
+            </button>
+          )}
+
+          {/* action cards */}
+          {msg.cards.map((card) => (
+            <ActionCardRow key={card.key} card={card} msgId={msg.id} operator={operator} />
+          ))}
+
+          {/* routine proposal card */}
+          {hasRoutine && msg.routine && <RoutineCard routine={msg.routine} msgId={msg.id} />}
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+});
