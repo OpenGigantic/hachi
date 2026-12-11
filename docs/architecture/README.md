@@ -186,6 +186,12 @@ The two-tier convention, the copy-me template, and the index are in the [ADR REA
 | `eval` | `hachi eval run`: replays the eval corpus through the real loop; blocks loop regressions |
 | `frontend-contract` | re-export OpenAPI, `check:api` diff on `schema.d.ts`, frontend `typecheck`, Vitest, Biome formatting; on PRs, the frontend part of `scripts/check_standard.py` |
 | `docker-smoke` | `docker compose config` + build the backend & frontend images |
+| `quality-gate` | Stable aggregate check that fails unless every CI quality job succeeds |
+
+Protect `main` with required pull requests, code-owner approval, and these status checks:
+`CI / Required quality gate` and `Pull request / Title, description, issue, and commits`.
+The aggregate check includes the full test suite, security, lint and type checks, skill lint, eval, frontend contract, and Docker smoke build.
+Keep the branch current with `main` before merging so the checks cover the latest base.
 
 `scripts/preflight.py` runs these same checks locally in one command.
 Get it green before proposing a push.

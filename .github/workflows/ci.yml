@@ -6,6 +6,9 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   # The full Python suite on Linux, with the coverage floor from pyproject.toml.
   # CI has no model provider key, so it catches bugs that a developer machine with a
@@ -370,3 +373,48 @@ jobs:
 
       - name: Build images (backend + frontend)
         run: docker compose build
+
+  quality-gate:
+    # Configure this stable aggregate check as the required CI status for main.
+    # It stays present even when an upstream job fails or is cancelled, so a skipped
+    # job cannot make a pull request look mergeable.
+    name: Required quality gate
+    if: always()
+    needs:
+      - test
+      - sqlite-vec
+      - security
+      - lint
+      - skill-lint
+      - eval
+      - frontend-contract
+      - docker-smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every quality job to pass
+        if: >-
+          ${{
+            needs.test.result != 'success' ||
+            needs.sqlite-vec.result != 'success' ||
+            needs.security.result != 'success' ||
+            needs.lint.result != 'success' ||
+            needs.skill-lint.result != 'success' ||
+            needs.eval.result != 'success' ||
+            needs.frontend-contract.result != 'success' ||
+            needs.docker-smoke.result != 'success'
+          }}
+        run: exit 1
+
+      - name: Report all quality jobs passed
+        if: >-
+          ${{
+            needs.test.result == 'success' &&
+            needs.sqlite-vec.result == 'success' &&
+            needs.security.result == 'success' &&
+            needs.lint.result == 'success' &&
+            needs.skill-lint.result == 'success' &&
+            needs.eval.result == 'success' &&
+            needs.frontend-contract.result == 'success' &&
+            needs.docker-smoke.result == 'success'
+          }}
+        run: echo "All required CI jobs passed."
