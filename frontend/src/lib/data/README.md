@@ -116,7 +116,7 @@ Shapes are derived from `src/hachi/`; verify against the source if unsure.
 - Do NOT edit a route.
   Just `registerLoader` and hydrate `packRoster`, `events`, `toolCalls`.
 
-### Chat, sessions, and streaming (`routes/conversation.tsx`, `routes/run.tsx`, `store.ts`)
+### Chat, sessions, and streaming (`features/conversation/Conversation.tsx`, `routes/run.tsx`, `store.ts`)
 
 - Session lifecycle: `POST /sessions` body `{ client_id, surface, protocol_version: "1.0", capabilities: [] }` → `{ accepted, session_id, protocol_version, server_capabilities }`.
   Reuse one session id.

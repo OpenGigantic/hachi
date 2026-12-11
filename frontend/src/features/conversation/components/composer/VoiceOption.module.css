@@ -1,0 +1,42 @@
+.option {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: none;
+  border-bottom: 0.5px solid var(--hachi-line);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.icon {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--hachi-cream);
+  display: grid;
+  place-items: center;
+  color: var(--hachi-brand);
+}
+
+.text {
+  min-width: 0;
+}
+
+.name {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--hachi-ink);
+}
+
+.description {
+  display: block;
+  font-size: 12.5px;
+  color: var(--hachi-muted);
+  line-height: 17px;
+  margin-top: 1px;
+}

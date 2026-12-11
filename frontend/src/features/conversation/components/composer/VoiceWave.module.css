@@ -1,0 +1,13 @@
+.wave {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.bar {
+  width: 3px;
+  border-radius: 2px;
+  transform-origin: bottom;
+  /* biome-ignore lint/correctness/noUnknownFunction: global() is the CSS Modules syntax for a keyframe defined in global.css */
+  animation: global(hachiVoice) 0.82s ease-in-out infinite;
+}

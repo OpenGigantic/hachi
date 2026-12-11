@@ -1,0 +1,125 @@
+.card {
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 14px;
+  background: var(--hachi-surface);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.titleIcon {
+  color: var(--hachi-trust);
+  display: inline-flex;
+}
+
+.title {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 16px;
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.stepsLabel {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-bottom: 7px;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+  padding: 4px 0;
+}
+
+.stepDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--hachi-trust);
+  flex-shrink: 0;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 0.5px solid var(--hachi-line);
+  padding-top: 12px;
+}
+
+.needs {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.need {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--hachi-cream);
+  font-size: 12px;
+  color: var(--hachi-ink);
+}
+
+.costPerRun {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  gap: 9px;
+}
+
+.dryRunButton {
+  flex: 1;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--hachi-trust);
+  color: var(--hachi-trust);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.createButton {
+  flex: 1;
+  height: 38px;
+  border-radius: 10px;
+  border: 0.5px solid transparent;
+  font: 500 13px var(--font-body);
+}
+
+.createdNotice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--hachi-success-fg);
+  background: var(--hachi-success-tint);
+  padding: 9px 12px;
+  border-radius: 10px;
+}

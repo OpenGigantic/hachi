@@ -3,25 +3,14 @@
 // force the whole message list to re-render on every flush.
 
 import { memo } from 'react';
+import styles from './StreamingText.module.css';
 
 // ---- StreamingCursor -----------------------------------------------
 // Isolated so its CSS animation doesn't force the whole message list to
 // re-render on every animation frame. Only renders when isStreaming=true.
 
 export const StreamingCursor = memo(function StreamingCursor() {
-  return (
-    <span
-      style={{
-        display: 'inline-block',
-        width: 8,
-        height: 17,
-        background: 'var(--hachi-brand)',
-        marginLeft: 2,
-        verticalAlign: 'text-bottom',
-        animation: 'hachiBlink 1s steps(1) infinite',
-      }}
-    />
-  );
+  return <span className={styles.cursor} />;
 });
 
 // ---- StreamingText -------------------------------------------------
@@ -45,8 +34,9 @@ export const StreamingText = memo(function StreamingText({ text }: { text: strin
     chunks.push(text.slice(i, i + STREAM_CHUNK_SIZE));
   }
   return (
-    <span style={{ whiteSpace: 'pre-wrap' }}>
+    <span className={styles.text}>
       {chunks.map((c, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the text only grows, so a chunk's position is its identity
         <StreamingChunk key={i} text={c} />
       ))}
     </span>

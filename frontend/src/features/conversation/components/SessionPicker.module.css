@@ -1,0 +1,124 @@
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 260px;
+  max-width: 340px;
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(28, 26, 32, 0.1);
+  z-index: 50;
+  max-height: 60vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.newButton {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border: none;
+  border-bottom: 0.5px solid var(--hachi-line);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: var(--hachi-brand);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.empty {
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.sessionRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 0.5px solid var(--hachi-line);
+}
+
+.sessionRowActive {
+  background: var(--hachi-cream);
+}
+
+.sessionRowIdle {
+  background: transparent;
+}
+
+.sessionButton {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 6px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.sessionIcon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.sessionIconActive {
+  color: var(--hachi-brand);
+}
+
+.sessionIconIdle {
+  color: var(--hachi-muted);
+}
+
+.sessionText {
+  flex: 1;
+  min-width: 0;
+}
+
+.sessionTitle {
+  color: var(--hachi-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sessionTitleActive {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.sessionTitleIdle {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.sessionMeta {
+  font-size: 11px;
+  color: var(--hachi-muted);
+  margin-top: 1px;
+}
+
+.cleanupButton {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: none;
+  border-top: 0.5px solid var(--hachi-line);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  color: var(--hachi-muted);
+}

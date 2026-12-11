@@ -1,7 +1,4 @@
-// Pure formatting/lookup helpers shared by the conversation screen's
-// message, attachment, and action-card rendering.
-
-export { fmtUSD } from '../../lib/ui/format';
+// Attachment metadata and size text for the conversation screen's message and attachment chips.
 
 // Derive an attachment's icon, tint, type label, and image-ness from its name +
 // media type. Ports the prototype `_attMeta` so chips look consistent whether the
@@ -37,10 +34,7 @@ export function attMeta(name: string, mediaType: string): AttMeta {
 }
 export function sizeStr(b?: number): string {
   if (b == null) return '';
-  if (b < 1024) return b + ' B';
-  if (b < 1048576) return (b / 1024).toFixed(b < 10240 ? 1 : 0) + ' KB';
-  return (b / 1048576).toFixed(1) + ' MB';
+  if (b < 1024) return `${b} B`;
+  if (b < 1048576) return `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB`;
+  return `${(b / 1048576).toFixed(1)} MB`;
 }
-
-export { statusMeta } from '../../lib/ui/status';
-export type { StatusMeta } from '../../lib/ui/status';

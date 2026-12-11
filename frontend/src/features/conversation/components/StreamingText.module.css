@@ -1,0 +1,14 @@
+.cursor {
+  display: inline-block;
+  width: 8px;
+  height: 17px;
+  background: var(--hachi-brand);
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  /* biome-ignore lint/correctness/noUnknownFunction: global() is the CSS Modules syntax for a keyframe defined in global.css */
+  animation: global(hachiBlink) 1s steps(1) infinite;
+}
+
+.text {
+  white-space: pre-wrap;
+}
