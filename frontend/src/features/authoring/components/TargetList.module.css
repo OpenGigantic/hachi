@@ -1,0 +1,54 @@
+.card {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px;
+  padding: 14px;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--hachi-muted);
+  margin-bottom: 12px;
+  padding: 0 2px;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.kindIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+}
+
+.name {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dirtyDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hachi-working);
+  flex-shrink: 0;
+}

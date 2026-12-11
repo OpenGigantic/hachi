@@ -122,6 +122,10 @@ export async function loadAuthoringSource(
     const raw = await apiGet<GatewayTargetSource>('/authoring/targets/' + encodeURIComponent(name));
     const source = raw.source ?? '';
     const diff: DiffLine[] = sourceToLines(source);
+    // BB-202: the selection may have moved on while this loaded (a slow fetch, or
+    // the reload after a save). The source on screen is then another target's, and
+    // replacing it would put this text under that target's name, where Save writes it.
+    if (useStore.getState().authSel !== name) return { source, diff: [] };
     // Hydrate the store so the viewer shows the loaded content immediately.
     // diff is always [] (no pending-patch pipeline yet); authSource holds source lines.
     useStore.getState().hydrate({ authSource: diff });
@@ -176,11 +180,13 @@ export async function generateAuthoring(name: string, prompt: string): Promise<G
  * (uses real reindexed_ms for the toast). On error shows an error toast
  * and does NOT flip authApplied so the user can retry.
  * In mock mode: applies optimistically as before.
+ * Resolves to whether the patch was applied, so the caller keeps the patch
+ * on screen to retry when it wasn't (BB-203).
  */
-export async function applyAuthoring(name: string): Promise<void> {
+export async function applyAuthoring(name: string): Promise<boolean> {
   if (USE_MOCKS) {
-    useStore.getState().applyPatch();
-    return;
+    useStore.getState().applyPatch(name);
+    return true;
   }
   try {
     const resp = await apiSend<{ ok: boolean; reindexed_ms: number }>(
@@ -188,13 +194,15 @@ export async function applyAuthoring(name: string): Promise<void> {
       '/authoring/targets/' + encodeURIComponent(name) + '/apply',
       {},
     );
-    useStore.getState().applyPatch(resp?.reindexed_ms);
+    useStore.getState().applyPatch(name, resp?.reindexed_ms);
     // Refresh the targets list to pick up server-side state
     await loadAuthoring();
+    return true;
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Apply failed. Try again.';
     useStore.getState().showToast(msg, 'blocked');
     // Network errors surface the reconnecting banner via client.ts callback.
+    return false;
   }
 }
 
@@ -247,7 +255,7 @@ export async function saveAuthoringSource(
  */
 export async function revertAuthoring(name: string): Promise<void> {
   if (USE_MOCKS) {
-    useStore.getState().revertPatch();
+    useStore.getState().revertPatch(name);
     return;
   }
   try {
@@ -256,7 +264,7 @@ export async function revertAuthoring(name: string): Promise<void> {
       '/authoring/targets/' + encodeURIComponent(name) + '/revert',
       {},
     );
-    useStore.getState().revertPatch();
+    useStore.getState().revertPatch(name);
     // Refresh target list
     await loadAuthoring();
   } catch (err: unknown) {

@@ -1,0 +1,24 @@
+.view {
+  background: var(--hachi-canvas);
+  max-height: 380px;
+  overflow: auto;
+  padding: 12px 0;
+}
+
+.error {
+  padding: 24px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--hachi-danger);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.placeholder {
+  padding: 32px 24px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--hachi-muted);
+  font-family: var(--font-mono);
+}

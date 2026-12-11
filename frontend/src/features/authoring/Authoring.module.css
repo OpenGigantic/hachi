@@ -1,0 +1,88 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 32px;
+  height: 68px;
+  flex-shrink: 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 22px;
+  line-height: 26px;
+}
+
+.subtitle {
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.body {
+  flex: 1;
+  overflow: auto;
+  padding: 24px 32px 64px;
+}
+
+.column {
+  max-width: 1000px;
+  margin: 0 auto;
+}
+
+.ogFormat {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.lead {
+  font-size: 14px;
+  color: var(--hachi-muted);
+  line-height: 22px;
+  max-width: 740px;
+  margin-bottom: 18px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.rightColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Phones: the header wraps, the body padding narrows, and the grid stacks into one
+   column. The zero minimum lets that column shrink below its widest code line or
+   target name (BB-204). */
+@media (max-width: 767px) {
+  .header {
+    padding: 0 16px;
+    height: auto;
+    min-height: 56px;
+    flex-wrap: wrap;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    gap: 8px;
+  }
+
+  .body {
+    padding: 16px 16px 64px;
+  }
+
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
