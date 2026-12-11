@@ -1,0 +1,86 @@
+.card {
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 12px;
+  background: var(--hachi-surface);
+  overflow: hidden;
+}
+
+.header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.cardIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+}
+
+.heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--hachi-ink);
+}
+
+.toolName {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hachi-muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statusBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.cost {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.chevron {
+  color: var(--hachi-muted);
+  display: inline-flex;
+  transition: transform var(--dur) var(--ease);
+  flex-shrink: 0;
+}
+
+.detail {
+  padding: 0 14px 14px 41px;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--hachi-muted);
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+}

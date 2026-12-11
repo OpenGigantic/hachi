@@ -2,7 +2,8 @@
 // Hachi message, backed by the browser's SpeechSynthesis API.
 
 import { useState } from 'react';
-import { Icon } from '../icons/Icon';
+import { Icon } from '../../../components/icons/Icon';
+import styles from './TtsButton.module.css';
 
 export function TtsButton({ text }: { text: string }) {
   const [speaking, setSpeaking] = useState(false);
@@ -33,21 +34,15 @@ export function TtsButton({ text }: { text: string }) {
   return (
     <button
       type="button"
-      className="hachi-ghost-icon-btn-bg"
+      className={[
+        'hachi-ghost-icon-btn-bg',
+        styles.button,
+        speaking ? styles.buttonSpeaking : styles.buttonIdle,
+      ]
+        .filter(Boolean)
+        .join(' ')}
       onClick={handleSpeak}
       title={speaking ? 'Stop speaking' : 'Read aloud'}
-      style={{
-        alignSelf: 'flex-start',
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 5,
-        padding: '3px 9px',
-        borderRadius: 8,
-        border: '0.5px solid var(--hachi-line)',
-        color: speaking ? 'var(--hachi-brand)' : 'var(--hachi-muted)',
-        font: '500 12px var(--font-body)',
-        cursor: 'pointer',
-      }}
     >
       <Icon name="volume-2" size={13} />
       {speaking ? 'Stop' : 'Listen'}

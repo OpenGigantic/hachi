@@ -16,10 +16,10 @@
 // completed assistant reply back via assistantText (with streaming=false). This
 // component watches that to know when to speak and resume listening.
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Icon } from '../icons/Icon';
-import { HachiMark } from '../brand/HachiMark';
-import { speakText } from '../../lib/data/domains/voice';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Icon } from '../../../components/icons/Icon';
+import { HachiMark } from '../../../components/brand/HachiMark';
+import { speakText } from '../../../lib/data/domains/voice';
 import {
   startRecognition,
   browserSpeak,
@@ -27,8 +27,9 @@ import {
   browserSpeechSupported,
   pickAudioMime,
   type RecognizerHandle,
-} from '../../lib/voice/speech';
-import { transcribeAudio } from '../../lib/data/domains/voice';
+} from '../../../lib/voice/speech';
+import { transcribeAudio } from '../../../lib/data/domains/voice';
+import styles from './ContinuousVoice.module.css';
 
 type Phase = 'idle' | 'listening' | 'thinking' | 'speaking';
 type Engine = 'gateway' | 'browser' | 'none';
@@ -141,7 +142,7 @@ export default function ContinuousVoice({
   const teardownGatewayAudio = useCallback(() => {
     stopGatewayCapture();
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
+      for (const t of streamRef.current.getTracks()) t.stop();
       streamRef.current = null;
     }
     if (audioContextRef.current) {
@@ -290,7 +291,7 @@ export default function ContinuousVoice({
         return;
       }
       if (!openRef.current || mutedRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
+        for (const t of stream.getTracks()) t.stop();
         isAcquiringRef.current = false;
         return;
       }
@@ -433,6 +434,7 @@ export default function ContinuousVoice({
 
   // ── watch the assistant reply: speak it once streaming finishes ──
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: speaks when the reply, streaming, or open changes; a new speakReply must not speak again
   useEffect(() => {
     latestReplyRef.current = assistantText;
     if (!open || !awaitingReplyRef.current) return;
@@ -445,11 +447,11 @@ export default function ContinuousVoice({
       awaitingReplyRef.current = false;
       void speakReply(assistantText);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assistantText, streaming, open]);
 
   // ── open / close lifecycle ──
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: starts and stops the session only when open changes
   useEffect(() => {
     openRef.current = open;
     if (open) {
@@ -475,7 +477,6 @@ export default function ContinuousVoice({
       if (!open) return;
       stopEverything();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   // ── controls ──
@@ -509,95 +510,27 @@ export default function ContinuousVoice({
   const showThinkingDots = phase === 'thinking';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Continuous voice"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 9000,
-        background: 'rgba(28,26,32,.58)',
-        backdropFilter: 'blur(12px)',
-        WebkitBackdropFilter: 'blur(12px)',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 38,
-        animation: 'hachiPop .2s ease',
-      }}
-    >
+    <div role="dialog" aria-modal="true" aria-label="Continuous voice" className={styles.overlay}>
       {/* top label */}
-      <div
-        style={{
-          position: 'absolute',
-          top: 26,
-          left: 0,
-          right: 0,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 8,
-          fontSize: 13,
-          color: 'rgba(247,241,228,.7)',
-        }}
-      >
+      <div className={styles.topLabel}>
         <Icon name="headphones" size={15} />
         <span>Continuous voice · hands-free</span>
       </div>
 
       {/* orb + rings */}
-      <div
-        style={{
-          position: 'relative',
-          width: 208,
-          height: 208,
-          display: 'grid',
-          placeItems: 'center',
-        }}
-      >
+      <div className={styles.orbStage}>
         {phase !== 'idle' && (
           <>
-            <div
-              style={{
-                position: 'absolute',
-                width: 200,
-                height: 200,
-                borderRadius: '50%',
-                border: '1.5px solid rgba(243,233,210,.45)',
-                animation: 'hachiRing 2.6s ease-out infinite',
-              }}
-            />
-            <div
-              style={{
-                position: 'absolute',
-                width: 200,
-                height: 200,
-                borderRadius: '50%',
-                border: '1.5px solid rgba(243,233,210,.35)',
-                animation: 'hachiRing 2.6s ease-out infinite 1.3s',
-              }}
-            />
+            <div className={styles.ring} />
+            <div className={styles.ringDelayed} />
           </>
         )}
-        <div
-          style={{
-            width: 130,
-            height: 130,
-            borderRadius: '50%',
-            background: 'var(--hachi-canvas)',
-            boxShadow: '0 20px 64px rgba(0,0,0,.4)',
-            display: 'grid',
-            placeItems: 'center',
-            animation: 'hachiOrb 3s ease-in-out infinite',
-          }}
-        >
+        <div className={styles.orb}>
           {showThinkingDots ? (
-            <div style={{ display: 'flex', gap: 7 }}>
-              <span style={dotStyle(0)} />
-              <span style={dotStyle(0.2)} />
-              <span style={dotStyle(0.4)} />
+            <div className={styles.thinkingDots}>
+              <span className={styles.dot} />
+              <span className={[styles.dot, styles.dotSecond].join(' ')} />
+              <span className={[styles.dot, styles.dotThird].join(' ')} />
             </div>
           ) : (
             <HachiMark size={62} />
@@ -606,49 +539,26 @@ export default function ContinuousVoice({
       </div>
 
       {/* status + caption */}
-      <div style={{ textAlign: 'center', minHeight: 90, maxWidth: 540, padding: '0 24px' }}>
-        <div
-          style={{
-            fontFamily: 'var(--font-display)',
-            fontWeight: 500,
-            fontSize: 22,
-            color: '#F7F1E4',
-          }}
-        >
-          {statusText}
-        </div>
-        <div
-          style={{
-            fontSize: 15,
-            lineHeight: '24px',
-            color: 'rgba(247,241,228,.78)',
-            marginTop: 10,
-          }}
-        >
-          {errorText ?? captionText}
-        </div>
+      <div className={styles.captionArea}>
+        <div className={styles.status}>{statusText}</div>
+        <div className={styles.caption}>{errorText ?? captionText}</div>
       </div>
 
       {/* controls */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
+      <div className={styles.controls}>
         <button
           type="button"
           onClick={toggleMute}
           disabled={engine === 'none'}
           title={muted ? 'Resume' : 'Mute'}
           aria-label={muted ? 'Resume listening' : 'Mute'}
-          style={{
-            width: 58,
-            height: 58,
-            borderRadius: '50%',
-            border: '1px solid rgba(247,241,228,.3)',
-            background: muted ? 'rgba(217,119,87,.35)' : 'rgba(247,241,228,.12)',
-            color: '#F7F1E4',
-            display: 'grid',
-            placeItems: 'center',
-            cursor: engine === 'none' ? 'default' : 'pointer',
-            opacity: engine === 'none' ? 0.4 : 1,
-          }}
+          className={[
+            styles.muteButton,
+            muted ? styles.muteButtonOn : styles.muteButtonOff,
+            engine === 'none' ? styles.muteButtonDisabled : styles.muteButtonEnabled,
+          ]
+            .filter(Boolean)
+            .join(' ')}
         >
           <Icon name={muted ? 'audio-lines' : 'mic'} size={22} />
         </button>
@@ -657,38 +567,11 @@ export default function ContinuousVoice({
           onClick={handleEnd}
           title="End voice"
           aria-label="End voice"
-          style={{
-            width: 58,
-            height: 58,
-            borderRadius: '50%',
-            border: 'none',
-            background: 'var(--hachi-danger)',
-            color: '#fff',
-            display: 'grid',
-            placeItems: 'center',
-            cursor: 'pointer',
-          }}
+          className={styles.endButton}
         >
           <Icon name="phone-off" size={22} />
         </button>
       </div>
-
-      {/* scoped keyframes */}
-      <style>{`
-        @keyframes hachiRing { 0% { transform: scale(0.9); opacity: .55; } 70% { opacity: 0; } 100% { transform: scale(1.9); opacity: 0; } }
-        @keyframes hachiOrb { 0%,100% { transform: scale(1); } 50% { transform: scale(1.05); } }
-        @keyframes hachiThink { 0%,80%,100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-4px); } }
-      `}</style>
     </div>
   );
-}
-
-function dotStyle(delay: number): React.CSSProperties {
-  return {
-    width: 9,
-    height: 9,
-    borderRadius: '50%',
-    background: 'var(--hachi-brand)',
-    animation: `hachiThink 1.1s ease-in-out infinite ${delay}s`,
-  };
 }
