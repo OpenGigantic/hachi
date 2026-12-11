@@ -1120,7 +1120,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   Switching `authSel` did not reset it, so any previously-applied target would show the badge on every subsequent target.
 - Fix: replaced `authApplied: boolean` with `authAppliedTarget: string | null`.
   `applyPatch()` sets it to the current `authSel`; `revertPatch()` clears it to `null`.
-  In `authoring.tsx`, `const authApplied = authAppliedTarget === authSel`, so a different selected target doesn't match and no reset is needed.
+  In `features/authoring/Authoring.tsx`, `const authApplied = authAppliedTarget === authSel`, so a different selected target doesn't match and no reset is needed.
 - Avoid: never use a global boolean flag for "this action was performed" when the action is scoped to a selected item; track the item identity instead.
 - Locked by: `frontend/src/lib/store/store.test.ts` (the `applyPatch` per-target applied-state tests, BB-81).
 
@@ -2379,6 +2379,66 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: never set inline a property that a `:hover`, `:focus`, or `:active` rule of the element's class changes; give the class the resting value instead.
 - Locked by: `frontend/tests/home-hover.test.tsx`, which renders Home with data and in its first-run state and fails on any element whose inline style shadows one of its classes' state rules (with a negative control and an anti-vacuity count).
   The Work screen's run list uses `.hachi-runcard-home` with the same inline border, so its hover is still dead until that screen moves to CSS Modules.
+
+### BB-202: Authoring showed answers for the target you had just left
+
+- Symptom: on the Authoring screen, generate a patch for one target and pick another before it finishes.
+  The first target's diff then appeared under the second target's name with Reject and Apply, and Apply sent the second target's name to the gateway, which writes whatever proposal it holds for that target (or fails with "No pending proposal").
+  Generate also stayed busy on the new target until the old call returned, and a slow source fetch or its error could land on the new target the same way.
+  The worst case is a save: reindexing makes it slow, and its reload put the saved target's text in the viewer under the newly picked target's name, so Edit and Save would write that text into the wrong file.
+  A late apply also marked the newly picked target as applied, with a Revert button that reverted that target, and cleared a patch you had since generated for it; a late revert cleared another target's applied mark.
+- Root cause: each async call reported its result to whatever target was selected when it returned.
+  The reset effect cleared the draft when the target changed, but not a call still in flight, `loadAuthoringSource()` wrote its result to the store's `authSource` unconditionally, and the store's `applyPatch()` and `revertPatch()` read the target from `authSel` instead of being told it.
+- Fix: `usePatchDraft` counts target changes and drops a generate result when the count moved while it ran, and the reset also clears the busy state.
+  `useAuthoringTargets` ignores a source error from an effect run that has been cleaned up.
+  `loadAuthoringSource()` leaves `authSource` alone when the selection is no longer the target it loaded.
+  `applyPatch(target)` and `revertPatch(target)` take the target from `applyAuthoring()` and `revertAuthoring()`, and a revert clears the applied mark only when it belongs to that target; a finished apply clears the diff only when the target hasn't changed.
+- Avoid: when a screen works on a selected item, check that the item is still selected before showing or storing the answer to an async call made for it.
+- Locked by: `frontend/src/features/authoring/Authoring.test.tsx` (the "after you switch targets" tests) and `frontend/src/lib/data/domains/authoring.test.ts`.
+
+### BB-203: A failed apply on the authoring screen threw the patch away
+
+- Symptom: on the Authoring screen, when applying a generated patch failed (the gateway was busy, or a network error), an error toast appeared and the patch vanished with its Reject and Apply buttons.
+  The gateway still held the proposal, but there was nothing on screen to retry, so you had to generate the patch again.
+- Root cause: `applyAuthoring()` caught the error and resolved the same way it did on success, and the screen cleared the generated diff whenever it resolved.
+  Its own comment said a failure leaves the patch unapplied "so the user can retry", but nothing kept the patch.
+- Fix: `applyAuthoring()` resolves to whether the patch was applied, and `usePatchDraft` clears the diff only when it was.
+- Avoid: when a wrapper turns errors into a toast, return whether the call worked, so callers don't treat a failure as done.
+- Locked by: `frontend/src/features/authoring/Authoring.test.tsx` (the apply failure test) and `frontend/src/lib/data/domains/authoring.test.ts` (the `applyAuthoring` result tests).
+
+### BB-204: The authoring screen ran off the right edge of a phone
+
+- Symptom: on a phone, the Authoring screen's targets list, code viewer, and generate panel were wider than the screen.
+  The Diff and Source toggle, Edit, Generate, Reject, and Apply sat past the right edge, out of reach.
+  Any `.og` file with a line longer than about 40 characters did it, and so did a long target name.
+  Once the grid fit, the viewer header still cut off Edit, because the file name beside it couldn't shrink, and the patch summary squeezed "Apply patch" onto two lines and past its row (at tablet width too).
+- Root cause: at phone width, `responsive.css` stacks the grid with `grid-template-columns: 1fr`.
+  A bare `1fr` track is `minmax(auto, 1fr)`, so the column can't shrink below its widest unbreakable content, and the code lines (`white-space: pre`) and target names (`nowrap`) are unbreakable.
+  The desktop grid avoids this with `minmax(0, 1fr)`, and the phone rule dropped the zero minimum.
+  In the viewer header and the patch summary, the name and the summary text are flex items, which by default can't shrink below their longest word either.
+- Fix: the phone rule uses `minmax(0, 1fr)`, so the column fits the screen and long lines and names are clipped inside it, as they are on a desktop.
+  The viewer's file name shrinks with an ellipsis, and the patch summary wraps its actions onto their own line when the text needs the room.
+- Avoid: a grid track that holds code, `nowrap` text, or other unbreakable content needs a zero minimum, `minmax(0, 1fr)`, not a bare `1fr`.
+- Locked by: `frontend/tests/authoring-phone.test.tsx`, which reads the phone rule and fails when its flexible track has no zero minimum, and checks that the header name and the summary carry the rules that let them give way.
+
+### BB-205: The revert button on the authoring screen never showed its hover
+
+- Symptom: on the Authoring screen, after applying a patch, hovering the Revert button changed nothing.
+- Root cause: the button used `.hachi-ghost-icon-btn-bg`, whose `:hover` rule changes the background, but it set its resting canvas background inline, and an inline style beats a class rule (the BB-201 pattern).
+  The selected target row did the same with its tint, which hid the row hover only where it was meant to stay hidden.
+- Fix: Revert has its own `.hachi-auth-revert-btn` class with the canvas background and the cream hover, as BB-201 did for the first-run setup button, because the ghost class's transparent base would change its resting look.
+  The selected row's tint moved from the inline style to a `.hachi-auth-target-row[aria-current="true"]` rule after the `:hover` rule, so it still wins there and nothing shadows the hover rule.
+  Resting screenshots are unchanged.
+- Avoid: never set inline a property that a `:hover`, `:focus`, or `:active` rule of the element's class changes; give the class the resting value instead.
+- Locked by: `frontend/tests/authoring-hover.test.tsx`, which renders each state of the screen and runs the BB-201 check from `frontend/tests/state-rules.ts`, now shared with `frontend/tests/home-hover.test.tsx`.
+
+### BB-206: The authoring error banners' dismiss buttons had no name
+
+- Symptom: a screen reader announced the button that dismisses a save error or a generate error on the Authoring screen as just "button".
+- Root cause: each button held only an `Icon`, which is `aria-hidden` unless it gets a label, and the button had no `aria-label`.
+- Fix: both buttons have `aria-label="Dismiss"`, as the toast's dismiss button does.
+- Avoid: give every icon-only button an `aria-label`.
+- Locked by: `frontend/src/features/authoring/Authoring.test.tsx` (the dismiss button tests), which find the buttons by role and name.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

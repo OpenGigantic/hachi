@@ -1,0 +1,46 @@
+.viewer {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px;
+  border-bottom: 0.5px solid var(--hachi-line);
+}
+
+.fileIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+}
+
+.fileName {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 13px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor {
+  display: block;
+  width: 100%;
+  min-height: 380px;
+  padding: 12px 16px;
+  background: var(--hachi-canvas);
+  color: var(--hachi-ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 22px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  box-sizing: border-box;
+}

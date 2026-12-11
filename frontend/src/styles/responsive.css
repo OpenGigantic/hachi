@@ -243,27 +243,6 @@
     min-width: 0 !important;
   }
 
-  /* ── Authoring ── */
-
-  .hachi-auth-header {
-    padding: 0 16px !important;
-    height: auto !important;
-    min-height: 56px;
-    flex-wrap: wrap;
-    padding-top: 10px !important;
-    padding-bottom: 10px !important;
-    gap: 8px !important;
-  }
-
-  .hachi-auth-body {
-    padding: 16px 16px 64px !important;
-  }
-
-  /* Two-column grid (260px left + right): stack to single column */
-  .hachi-auth-grid {
-    grid-template-columns: 1fr !important;
-  }
-
   /* ── Run / Operator ── */
 
   .hachi-run-header {

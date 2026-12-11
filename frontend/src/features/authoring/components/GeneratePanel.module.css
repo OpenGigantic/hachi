@@ -1,0 +1,80 @@
+.panel {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px;
+  padding: 18px;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 13px;
+}
+
+.sparkle {
+  color: var(--hachi-brand);
+  display: inline-flex;
+}
+
+.headingText {
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.promptRow {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.promptInput {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 10px;
+  background: var(--hachi-canvas);
+  font: inherit;
+  font-size: 13px;
+  color: var(--hachi-ink);
+  outline: none;
+}
+
+.generateButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 0.5px solid transparent;
+  font: 500 13px var(--font-body);
+  transition: background var(--dur-fast) var(--ease);
+  flex-shrink: 0;
+}
+
+.error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background: rgba(192, 57, 43, 0.1);
+  border: 0.5px solid var(--hachi-danger);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--hachi-danger);
+}
+
+.dismissButton {
+  margin-left: auto;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--hachi-danger);
+  display: inline-flex;
+  align-items: center;
+}
