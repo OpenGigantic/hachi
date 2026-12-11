@@ -213,6 +213,18 @@ describe('Authoring viewer', () => {
     expect(screen.getByText('Select a target to view its source.')).toBeTruthy();
   });
 
+  it('exposes the active viewer mode through the pressed state (BB-214)', () => {
+    show();
+    expect(screen.getByRole('button', { name: 'Diff', pressed: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Source', pressed: false })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }));
+    expect(screen.getByRole('button', { name: 'Diff', pressed: false })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Source', pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Diff' }));
+    expect(screen.getByRole('button', { name: 'Diff', pressed: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Source', pressed: false })).toBeTruthy();
+  });
+
   it('switches between diff and source mode', () => {
     show();
     fireEvent.click(screen.getByRole('button', { name: 'Source' }));
