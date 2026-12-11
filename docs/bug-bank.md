@@ -416,12 +416,12 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 ### BB-39: Home approval card title wrapped one word per line on mobile
 
 - Symptom: on narrow viewports (~375px) the Home "What needs you" approval card's title wrapped one word per line ("Hachi / wants / to / send…"), unlike the `/approvals` screen's equivalent card.
-- Root cause: `ApprovalCard` (Home, `routes/index.tsx`) put the Decline/Allow-once buttons as a `flexShrink:0` sibling of the title in the same horizontal flex row as the icon badge.
+- Root cause: `ApprovalCard` (Home, `features/home/components/ApprovalCard.tsx`) put the Decline/Allow-once buttons as a `flexShrink:0` sibling of the title in the same horizontal flex row as the icon badge.
   The title's `flex:1; minWidth:0` column absorbed all the squeeze, shrinking to near-zero width once the fixed-size icon + action buttons claimed their space.
   `/approvals`' `ApprovalCard` never had this bug because its actions already live in a separate full-width row below the header (`.hachi-approval-actions`, with a `flex-wrap`/`min-height:44px` mobile rule in `responsive.css`).
 - Avoid: any card with fixed-size trailing controls (buttons, badges) next to a variable-width title must not put those controls in the same flex row as a `flex:1; minWidth:0` title column.
   Give the controls their own full-width row instead, regardless of how much width looks available at desktop breakpoints.
-- Locked by: `frontend/src/routes/-index.ApprovalCard.test.tsx` (asserts the actions block is a DOM sibling of the header row, not nested inside it).
+- Locked by: `frontend/src/features/home/components/ApprovalCard.test.tsx` (asserts the actions block is a DOM sibling of the header row, not nested inside it).
 
 ### BB-38: `KennelConsent` rules-of-hooks violation: the browse↔consent transition could crash the overlay tree
 
@@ -1068,7 +1068,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: `adaptApproval()` (approvals.ts) correctly sets `expiresAt: 0` as a sentinel for "no server expiry."
   But `tickApprovals()` (store.ts) tested `a.expiresAt <= now`, and `0 <= Date.now()` is always true, so every live approval expired immediately.
   The shared 1-second interval in `useCountdown.ts` called `tickApprovals()` whenever any approval card was mounted.
-- Fix: (1) `tickApprovals` returns early when `dataMode === 'live'` (belt-and-braces). (2) The expiry filter now guards `a.expiresAt > 0 && a.expiresAt <= now`; the keep-filter mirrors it. (3) The `ApprovalCard` in `routes/index.tsx` renders a "no auto-decline" note (Hachi waits until you decide) when `expiresAt <= 0`, matching the existing copy in `routes/approvals.tsx`.
+- Fix: (1) `tickApprovals` returns early when `dataMode === 'live'` (belt-and-braces). (2) The expiry filter now guards `a.expiresAt > 0 && a.expiresAt <= now`; the keep-filter mirrors it. (3) The `ApprovalCard` in `features/home/components/ApprovalCard.tsx` renders a "no auto-decline" note (Hachi waits until you decide) when `expiresAt <= 0`, matching the existing copy in `routes/approvals.tsx`.
 - Avoid: never use `expiresAt <= now` without first guarding `expiresAt > 0`; zero is the "no expiry" sentinel throughout the approval domain.
 - Locked by: `frontend/src/lib/store/store.test.ts` (the `tickApprovals` live sentinel and mock expiry tests, BB-77).
 
@@ -1177,7 +1177,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 
 ### BB-85: Two approval card implementations disagreed: low and medium risk showed a filled allow-once button on the approvals screen
 
-- Symptom: `ApprovalCard` in `routes/index.tsx` and `ApprovalCard` in `routes/approvals.tsx` were independent implementations.
+- Symptom: `ApprovalCard` in `features/home/components/ApprovalCard.tsx` and `ApprovalCard` in `routes/approvals.tsx` were independent implementations.
   The approvals screen made "Allow once" a solid filled brand-red button for low and medium risk.
   The visually dominant choice was the one that bypasses the leash, violating Nielsen error-prevention.
   `LeashPrompt` (the design-correct card) was used in conversation/run but not on the dedicated approval screens.
@@ -1189,11 +1189,11 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   Both `ApprovalCard` functions replaced with `<LeashPrompt />` composition.
   `hachi-leash-decline-high-btn` class added to `interactive.css` (resting background in class per BB-76).
 - Avoid: never duplicate approval-card markup; the design contract for equal-weight decisions lives once, in `LeashPrompt`.
-- Locked by: `frontend/src/components/brand/LeashPrompt.test.tsx` (the `LeashPrompt` button-weighting tests, BB-85); `frontend/src/routes/-index.ApprovalCard.test.tsx` (the Home `ApprovalCard` action-row layout tests; the structural invariant still holds via `LeashPrompt`'s layout).
+- Locked by: `frontend/src/components/brand/LeashPrompt.test.tsx` (the `LeashPrompt` button-weighting tests, BB-85); `frontend/src/features/home/components/ApprovalCard.test.tsx` (the Home `ApprovalCard` action-row layout tests; the structural invariant still holds via `LeashPrompt`'s layout).
 
 ### BB-86: Overflow approval count was non-interactive text with wrong terminology
 
-- Symptom: when more than 3 approvals were pending, `routes/index.tsx` showed a `<div>` reading "scroll down in the Leash tab to see all", with `cursor: default`, no keyboard access, and the term "Leash tab" instead of the correct route `/approvals`.
+- Symptom: when more than 3 approvals were pending, the Home screen (`features/home/Home.tsx`) showed a `<div>` reading "scroll down in the Leash tab to see all", with `cursor: default`, no keyboard access, and the term "Leash tab" instead of the correct route `/approvals`.
   Impossible to navigate from keyboard.
 - Root cause: the overflow count was rendered as a plain div with `cursor: default` instead of a navigable element.
   The copy referenced a "tab" that doesn't exist in the current navigation model.
@@ -2365,6 +2365,20 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Fix: the menu closes once a space follows the command, and the key handler acts on the menu only while it is visible.
 - Avoid: route keys to a popup only while the popup is on screen, not on the condition that first opened it.
 - Locked by: `frontend/src/features/conversation/components/composer/ConversationComposer.test.tsx` (the four BB-200 tests).
+
+### BB-201: Six hover and focus effects on the home screen never showed
+
+- Symptom: on the Home screen, hovering a run card, a starter chip, the Ask Hachi button, or either first-run button changed nothing, and focusing the ask input showed its focus shadow but kept the plain border instead of turning brand red.
+- Root cause: each element set its resting `background` or `border` in an inline `style`, and `interactive.css` changed the same property in a `:hover` or `:focus` rule.
+  An inline style beats any class rule, so the state rule never applied.
+  This is the mirror image of BB-76, which noted the hazard and left it unaudited.
+- Fix: the resting values moved from the inline styles into base rules on the same classes (`.hachi-runcard-home`, `.hachi-home-ask-input`, `.hachi-ask-hachi-btn`, `.hachi-starter-chip`), so the state rules can override them.
+  The "Start your first task" button already had its background in `.hachi-mcp-submit-btn`, so its inline copy was dropped.
+  "Connect integrations" had used `.hachi-ghost-icon-btn-bg`, whose transparent base would have changed its resting look, so it got its own `.hachi-first-run-setup-btn` with the same canvas background and cream hover.
+  Resting screenshots are unchanged.
+- Avoid: never set inline a property that a `:hover`, `:focus`, or `:active` rule of the element's class changes; give the class the resting value instead.
+- Locked by: `frontend/tests/home-hover.test.tsx`, which renders Home with data and in its first-run state and fails on any element whose inline style shadows one of its classes' state rules (with a negative control and an anti-vacuity count).
+  The Work screen's run list uses `.hachi-runcard-home` with the same inline border, so its hover is still dead until that screen moves to CSS Modules.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

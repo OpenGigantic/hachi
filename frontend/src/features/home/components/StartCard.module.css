@@ -1,0 +1,92 @@
+.card {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px;
+  padding: 22px;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.title {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 18px;
+}
+
+.askForm {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.askInput {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  padding: 0 16px;
+  background: var(--hachi-canvas);
+  font: inherit;
+  font-size: 15px;
+  color: var(--hachi-ink);
+  outline: none;
+  border-radius: 10px;
+}
+
+.askButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 20px;
+  border-radius: 10px;
+  border: 0.5px solid transparent;
+  color: var(--hachi-canvas);
+  font: 500 14px var(--font-body);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.starterRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.starterChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 0.5px solid var(--hachi-line);
+  color: var(--hachi-ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.starterIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+}
+
+@media (max-width: 767px) {
+  /* Stack the input and the button on narrow viewports. */
+  .askForm {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .askForm > .askButton {
+    width: 100%;
+    justify-content: center;
+  }
+}
