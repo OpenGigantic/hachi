@@ -11,6 +11,7 @@ terminated on timeout, which stops the command and every process it started.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import functools
 import logging
 import os
@@ -19,12 +20,9 @@ import subprocess
 import sys
 import threading
 import time
+from ctypes import wintypes
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
-
-if sys.platform == "win32":
-    import ctypes
-    from ctypes import wintypes
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -126,6 +124,9 @@ _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 @functools.cache
 def _kernel32() -> Any:
     """Load kernel32 once, declaring the argument types of every function used here."""
+    if sys.platform != "win32":
+        msg = "kernel32 exists only on Windows"
+        raise RuntimeError(msg)
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateJobObjectW.restype = wintypes.HANDLE
     k32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
