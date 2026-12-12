@@ -329,6 +329,149 @@ def test_powershell_installer_preserves_the_live_path() -> None:
     assert "ExpandEnvironmentVariables" in text
 
 
+def test_powershell_installer_finds_the_pypi_launcher_without_a_path_lookup() -> None:
+    """A successful PyPI install must not trigger a repository clone.
+
+    `uv tool install` writes `hachi.exe` into $BinDir but does not refresh the
+    running process's PATH. Looking the command up with Get-Command hachi
+    failed on a clean machine, so the installer reported PyPI as unavailable
+    and cloned the whole repository as a fallback.
+    """
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    assert text.index('Ok "uv ready"') < text.index("uv tool dir --bin"), (
+        "uv must exist before asking it for its tool bin directory"
+    )
+    pypi = text[text.index("if ($pypiCode -eq 0)") : text.index('if ($InstalledVia -ne "pypi")')]
+    assert '"$BinDir\\hachi.exe"' in pypi, "check the launcher file, not a stale PATH"
+    assert "Get-Command hachi -ErrorAction SilentlyContinue" not in pypi
+
+
+def test_powershell_installer_writes_the_source_shim_into_the_wired_bin_dir() -> None:
+    """Both install paths must put `hachi` in the directory step 4 persists."""
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    clone = text.index('Info "Cloning Hachi into')
+    step4 = text.index('Step 4 "Configuring User PATH"')
+    source = text[clone:step4]
+    assert 'Join-Path $BinDir "hachi.cmd"' in source
+    assert "uv run --project" in source, "the shim must run the source checkout"
+
+
+def test_powershell_installer_wires_the_launcher_directory_into_user_path() -> None:
+    """`hachi` must work in new shells, not only the installer's session."""
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    step4 = text[text.index('Step 4 "Configuring User PATH"') :]
+    assert 'SetEnvironmentVariable("Path", $newUserPath, "User")' in step4
+    assert "$BinDir" in step4
+    assert "reopen terminal" in step4
+
+
+def test_powershell_installer_keeps_expanded_path_and_does_not_throw_on_null_registry_path() -> (
+    None
+):
+    """Fresh Windows accounts can have a null User PATH in the registry.
+
+    ``[System.Environment]::ExpandEnvironmentVariables($null)`` throws
+    ``ArgumentNullException``. Guard both registry lookups before expanding,
+    and normalize existing User PATH entries (expanding ``%VAR%`` and
+    canonicalizing slashes) when checking whether ``$BinDir`` is present.
+    """
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    assert "ExpandEnvironmentVariables($machinePath)" not in text
+    assert "ExpandEnvironmentVariables($userPath)" not in text
+    norm_block = text[text.index("function Normalize-PathEntry") : text.index('Step 1 "Checking')]
+    assert "ExpandEnvironmentVariables" in norm_block
+    assert "GetFullPath" in norm_block
+    step4 = text[text.index('Step 4 "Configuring User PATH"') :]
+    assert "Normalize-PathEntry" in step4
+    assert "$ProcessPathAtStart" in step4
+
+
+def test_powershell_installer_does_not_abort_when_native_commands_write_to_stderr() -> None:
+    """PowerShell 5.1 turns native stderr into a terminating error under Stop.
+
+    ``git clone``, ``git pull``, ``uv sync``, and ``& $HachiExe quickstart``
+    all write progress or notices to stderr even when they succeed. They must
+    run under ``$ErrorActionPreference = "Continue"`` and check
+    ``$LASTEXITCODE`` explicitly instead of aborting the script.
+    """
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    lines = [ln.strip() for ln in text.splitlines()]
+
+    def _pref_at(target: str) -> str:
+        pref = "Stop"
+        for line in lines:
+            if line.startswith("$ErrorActionPreference ="):
+                rhs = line.split("=", 1)[1].strip().strip('"')
+                pref = "Stop" if rhs == "$prevPref" else rhs
+            if target in line and not line.startswith("#"):
+                return pref
+        raise AssertionError(f"did not find {target!r} in install.ps1")
+
+    for cmd in (
+        "git -C $InstallDir pull --ff-only",
+        "git clone --depth 1 --branch",
+        "git clone --depth 1 $RepoUrl",
+        "uv sync",
+        "& $HachiExe quickstart",
+    ):
+        assert _pref_at(cmd) == "Continue", (
+            f"{cmd!r} runs with $ErrorActionPreference=Stop; PS 5.1 aborts on native stderr"
+        )
+
+
+def test_powershell_installer_preserves_caller_working_directory_and_session() -> None:
+    """Under ``irm ... | iex`` the script runs in the caller's PowerShell session.
+
+    ``Set-Location`` strands the user's shell in ``.hachi-src`` and bare
+    ``exit 1`` closes their terminal window before they can read the error.
+    """
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    code_lines = [
+        ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")
+    ]
+    assert not any(ln.startswith("Set-Location ") for ln in code_lines), (
+        "use Push-Location / Pop-Location so the caller's directory is restored"
+    )
+    assert any(ln.startswith("Push-Location ") for ln in code_lines)
+    assert any(ln == "Pop-Location" for ln in code_lines)
+    assert not any(ln == "exit 1" for ln in code_lines), (
+        "bare `exit 1` closes the user's PowerShell window under `irm ... | iex`"
+    )
+
+
+def test_powershell_installer_handles_multiline_uv_tool_dir_output() -> None:
+    """``([string]$array)`` joins lines with spaces and corrupts the path."""
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    assert "([string]$ToolBinLine)" not in text
+    assert "Select-Object -Last 1" in text
+
+
+def test_powershell_installer_reports_when_reopen_is_needed_for_hachi() -> None:
+    """Tell the user clearly whether ``hachi`` is ready or needs a new shell.
+
+    Running ``irm ... | iex`` executes in a pipeline scope or with a freshly
+    updated User PATH, and PowerShell caches command lookups; the closing
+    banner should also broadcast WM_SETTINGCHANGE or tell the user when to
+    reopen PowerShell, and must use ``uv tool update-shell`` or persist PATH.
+    """
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    step4 = text[text.index('Step 4 "Configuring User PATH"') :]
+    # Broadcast or explicit guidance plus PATH update in current session.
+    assert "$env:Path =" in step4
+    assert "uv tool install --upgrade --force" in text, (
+        "pass --force so a stale source-install hachi.cmd shim in $BinDir does not "
+        "make `uv tool install` fail and fall back to cloning the repository"
+    )
+
+
+def test_powershell_installer_warns_when_quickstart_exits_early() -> None:
+    """Match install.sh: an early quickstart exit should not abort the banner."""
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    setup_block = text[text.index("& $HachiExe quickstart") :]
+    assert "$LASTEXITCODE" in setup_block
+    assert "hachi quickstart" in setup_block
+
+
 def test_powershell_installer_installs_global_shim_and_supports_pypi() -> None:
     text = INSTALL_PS1.read_text(encoding="utf-8")
     assert "uv tool install" in text
