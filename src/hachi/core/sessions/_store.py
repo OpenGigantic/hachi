@@ -1,5 +1,4 @@
-"""
-Session Persistence Store
+"""Session Persistence Store.
 
 Lightweight SQLite backend that persists every session's messages, tool calls,
 and metadata for cross-session search, analytics, and audit trails.
