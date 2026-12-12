@@ -1,0 +1,261 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 32px;
+  height: 68px;
+  flex-shrink: 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+}
+
+.backButton {
+  border: none;
+  color: var(--hachi-muted);
+  cursor: pointer;
+  display: inline-flex;
+  padding: 6px;
+  border-radius: 8px;
+  margin-left: -6px;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 20px;
+  line-height: 24px;
+  color: var(--hachi-ink);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.pillDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.statusText {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.budget {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.stopButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hachi-trust);
+  background: transparent;
+  color: var(--hachi-trust);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.leftPanel {
+  width: 312px;
+  flex-shrink: 0;
+  border-right: 0.5px solid var(--hachi-line);
+  overflow: auto;
+  padding: 22px 22px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.sectionLabel {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-bottom: 10px;
+}
+
+.stepList {
+  display: flex;
+  flex-direction: column;
+}
+
+.stepRow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 0;
+  border-bottom: 0.5px solid var(--hachi-line);
+}
+
+.stepIcon {
+  display: inline-flex;
+}
+
+.stepLabel {
+  font-size: 14px;
+}
+
+.packHeader {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 11px;
+}
+
+.packHeaderIcon {
+  color: var(--hachi-trust);
+  display: inline-flex;
+}
+
+.packHeaderLabel {
+  font-size: 12px;
+  color: var(--hachi-muted);
+}
+
+.packList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.packCard {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 12px;
+  padding: 11px 13px;
+}
+
+.packDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+
+.packMain {
+  flex: 1;
+  min-width: 0;
+}
+
+.packNameRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.packName {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--hachi-ink);
+}
+
+.packTokens {
+  font-size: 11px;
+  color: var(--hachi-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.packTask {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-top: 2px;
+}
+
+.packStatus {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.disclaimer {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 13px;
+  font-size: 12px;
+  color: var(--hachi-muted);
+  line-height: 18px;
+}
+
+.rightPanel {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.outputHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 24px 12px;
+  flex-shrink: 0;
+}
+
+.outputHeaderIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+}
+
+.outputHeaderLabel {
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.outputWrapper {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 0 24px 24px;
+}
+
+.leashOverlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(28, 26, 32, 0.22);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  z-index: 10;
+}
+
+.leashPrompt {
+  width: 440px;
+  max-width: 100%;
+}

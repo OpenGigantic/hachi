@@ -1,0 +1,63 @@
+.emptyContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 32px;
+  gap: 0;
+}
+
+.emptyCard {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px;
+  padding: 36px 40px;
+  max-width: 520px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.iconRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.emptyIcon {
+  color: var(--hachi-working);
+  display: inline-flex;
+}
+
+.emptyTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 20px;
+  color: var(--hachi-ink);
+}
+
+.emptyBody {
+  font-size: 14px;
+  color: var(--hachi-muted);
+  line-height: 22px;
+  margin: 0;
+}
+
+.chatButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 10px;
+  background: var(--hachi-trust);
+  color: #fff;
+  font: 500 14px var(--font-body);
+  border: none;
+  cursor: pointer;
+  align-self: flex-start;
+  transition: opacity var(--dur-fast) var(--ease);
+}
