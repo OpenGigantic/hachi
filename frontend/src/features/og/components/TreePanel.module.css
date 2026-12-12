@@ -1,0 +1,33 @@
+.tree {
+  padding: 12px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  cursor: pointer;
+  border-radius: 8px;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.kindIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+}
+
+.name {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.size {
+  font-size: 12px;
+  color: var(--hachi-muted);
+}

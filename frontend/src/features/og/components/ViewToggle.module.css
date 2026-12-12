@@ -1,0 +1,26 @@
+.toggle {
+  display: inline-flex;
+  background: var(--hachi-cream);
+  border-radius: 8px;
+  padding: 2px;
+}
+
+.tab {
+  height: 28px;
+  padding: 0 13px;
+  border: none;
+  border-radius: 6px;
+  font: 500 12px var(--font-body);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.active {
+  background: var(--hachi-surface);
+  color: var(--hachi-ink);
+}
+
+.inactive {
+  background: transparent;
+  color: var(--hachi-muted);
+}

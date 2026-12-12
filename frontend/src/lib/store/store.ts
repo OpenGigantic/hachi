@@ -167,6 +167,7 @@ interface State {
     review: boolean;
     memory: boolean;
     integrations: boolean;
+    og: boolean;
   };
   reconnecting: boolean;
   // toast
@@ -442,7 +443,14 @@ const domainDefaults = (): Omit<State, 'operator' | 'theme'> => ({
   opTools: USE_MOCKS ? opTools : [],
   provider: { name: 'anthropic', model: 'claude-sonnet-4-5', key: '' },
   configLoaded: false,
-  loaded: { approvals: false, work: false, review: false, memory: false, integrations: false },
+  loaded: {
+    approvals: false,
+    work: false,
+    review: false,
+    memory: false,
+    integrations: false,
+    og: false,
+  },
   reconnecting: false,
   toasts: [],
   palette: { open: false, query: '' },

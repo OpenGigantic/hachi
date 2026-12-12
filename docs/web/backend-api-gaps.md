@@ -91,7 +91,7 @@ The store already has the optimistic `addFact`/`saveFact`/`delFact`/`approveProp
 
 Priority: medium.
 
-The OG screen (`routes/og.tsx`) renders the `.og` skill graph with per-node token counts at the three pass levels.
+The OG screen (`features/og/`) renders the `.og` skill graph with per-node token counts at the three pass levels.
 Data source: the `og_engine` parser and indexer (`src/hachi/og_engine/`).
 No endpoint exists.
 
