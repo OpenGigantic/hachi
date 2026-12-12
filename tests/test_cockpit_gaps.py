@@ -20,7 +20,9 @@ the vault creates a session first.
 
 from __future__ import annotations
 
-import time
+import os
+import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -41,9 +43,6 @@ def _start_server() -> tuple[Any, str, Any]:
 
 def _make_client(base_url: str) -> Any:
     """Return a GatewayClient wired to base_url with the persisted token."""
-    import os
-    from pathlib import Path
-
     from hachi.client.gateway import GatewayClient
 
     token = (os.environ.get("HACHI_GATEWAY_API_TOKEN") or "").strip()
@@ -67,33 +66,45 @@ def _create_session(client: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _core_memory_group(client: Any) -> Any:
+    """Return the core_memory group, or fail if the session has no listing yet."""
+    groups = list(client.get_memory().groups)
+    core = next((g for g in groups if g.id == "core_memory"), None)
+    assert core is not None, (
+        f"session booted but GET /memory has no core_memory group: {[g.id for g in groups]!r}"
+    )
+    return core
+
+
 class TestMemoryCRUD:
     """Live round-trip: add a fact, confirm it appears, delete it, confirm it's gone."""
 
+    @pytest.fixture(autouse=True)
+    def _own_hachi_home(self, isolated_hachi_home: Path) -> Path:
+        return isolated_hachi_home
+
     def test_add_and_delete_core_memory_fact(self) -> None:
-        """POST /memory/facts → fact appears in GET /memory → DELETE removes it (core_memory)."""
+        """BB-214: POST /memory/facts → fact appears in GET /memory → DELETE removes it."""
         server, base_url, runtime = _start_server()
         try:
             client = _make_client(base_url)
-            # Memory is ready once a session has booted.
             _create_session(client)
+            _core_memory_group(client)
 
-            # prose: off
-            fact_text = "Test core fact — cockpit gaps integration test round-trip"
-            # prose: on
+            fact_text = f"Test core fact cockpit gaps round-trip {uuid.uuid4().hex}"
 
             add_resp = client.add_memory_fact("core_memory", fact_text)
             fact_id = add_resp.get("id", "")
             assert fact_id, f"Expected non-empty id, got: {add_resp}"
             assert not fact_id.startswith("BLOCKED"), f"Fact was blocked: {fact_id}"
 
-            core_group = next(g for g in client.get_memory().groups if g.id == "core_memory")
+            core_group = _core_memory_group(client)
             assert fact_id in [f.id for f in core_group.facts]
 
             del_resp = client.delete_memory_fact(fact_id)
             assert del_resp.get("ok") is True, f"Delete did not return ok=true: {del_resp}"
 
-            core_group2 = next(g for g in client.get_memory().groups if g.id == "core_memory")
+            core_group2 = _core_memory_group(client)
             assert fact_id not in [f.id for f in core_group2.facts], (
                 f"Deleted fact {fact_id!r} still appears in core_memory"
             )
@@ -108,8 +119,9 @@ class TestMemoryCRUD:
         try:
             client = _make_client(base_url)
             _create_session(client)
+            _core_memory_group(client)
 
-            fact_text = "Test core memory fact — cockpit gaps standalone"  # prose: ignore[em-dash]
+            fact_text = f"Test core memory fact cockpit gaps standalone {uuid.uuid4().hex}"
             add_resp = client.add_memory_fact("core_memory", fact_text)
             assert add_resp.get("id"), f"Expected non-empty id, got: {add_resp}"
         finally:
@@ -125,7 +137,6 @@ class TestMemoryCRUD:
         try:
             client = _make_client(base_url)
             _create_session(client)
-            time.sleep(0.2)
 
             with pytest.raises(GatewayError) as exc_info:
                 client.add_memory_fact("invalid_group", "some text")
