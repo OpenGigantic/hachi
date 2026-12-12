@@ -596,7 +596,6 @@ function WorkDetail({
                   height: '40px',
                   borderRadius: '10px',
                   border: '0.5px solid transparent',
-                  background: 'var(--hachi-brand)',
                   color: 'var(--hachi-canvas)',
                   font: '500 14px var(--font-body)',
                   cursor: 'pointer',
@@ -754,7 +753,6 @@ function WorkDetail({
                 height: '40px',
                 borderRadius: '10px',
                 border: '0.5px solid transparent',
-                background: 'var(--hachi-brand)',
                 color: 'var(--hachi-canvas)',
                 font: '500 14px var(--font-body)',
                 cursor: 'pointer',
@@ -1613,7 +1611,7 @@ function ActivityLens() {
 }
 
 // ---- Main Work component ------------------------------------
-function Work() {
+export function Work() {
   const navigate = useNavigate();
 
   // store state
@@ -1906,7 +1904,6 @@ function Work() {
             padding: '0 14px',
             borderRadius: '10px',
             border: '0.5px solid transparent',
-            background: 'var(--hachi-brand)',
             color: 'var(--hachi-canvas)',
             font: '500 13px var(--font-body)',
             cursor: 'pointer',
@@ -2019,7 +2016,6 @@ function Work() {
                   }}
                   style={{
                     background: 'var(--hachi-surface)',
-                    border: '0.5px solid var(--hachi-line)',
                     borderRadius: '14px',
                     padding: '16px 18px',
                     display: 'flex',
