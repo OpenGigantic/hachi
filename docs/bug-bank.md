@@ -2507,6 +2507,14 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   Assert GET /memory has `core_memory` after the session boots, and fail if the fact is missing; never skip that path.
 - Locked by: `tests/test_cockpit_gaps.py::TestMemoryCRUD::test_add_and_delete_core_memory_fact`.
 
+### BB-218: TUI chat blocked the UI thread, timed out at 15s, and dropped replies
+
+- Symptom: entering a prompt in the Cockpit TUI froze the interface for the whole turn, failed after 15 seconds on slower turns, lost replies that emitted no SSE text deltas, and printed `Got it. Working on that now.` when session creation failed.
+- Root cause: `ChatView._on_composer_submit` called `CockpitData.start_session()` and `CockpitData.send()` synchronously on the Textual main thread before starting the SSE worker, discarded the POST response, and used the gateway client's 15s metadata timeout for a full agent turn.
+- Fix: run session boot and the POST on a Textual worker thread with a 900s turn timeout, open the SSE stream before sending, render the POST response when no deltas arrive, and show `Could not send:` instead of a fake reply.
+- Avoid: never run a blocking gateway call on a UI event-loop thread, never use a metadata timeout for a full agent turn, and never discard the POST response when the stream may emit no text.
+- Locked by: `tests/test_cockpit_chat_live.py::TestChatViewOffline::test_submit_does_not_block_the_ui_while_sending`, `::test_send_response_renders_when_stream_emits_no_deltas`, `::test_start_session_failure_is_visible`, and `::test_live_send_failure_is_visible_to_the_user`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
