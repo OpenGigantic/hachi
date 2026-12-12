@@ -5,14 +5,16 @@ from __future__ import annotations
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
+import httpx
 from fastapi.responses import JSONResponse
 
+from hachi.core.llm import LLMNotConfiguredError
 from hachi.gateway.schemas.errors import ErrorResponse
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from fastapi import Request
+    from fastapi import FastAPI, Request
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
 _HTTP_ERROR_CODES: dict[int, str] = {
@@ -87,3 +89,108 @@ async def http_exception_handler(_request: Request, exc: StarletteHTTPException)
         details=details,
         headers=exc.headers,
     )
+
+
+_UPSTREAM_TRANSIENT_STATUSES: frozenset[int] = frozenset({500, 502, 503, 504, 529})
+_CLIENT_FORWARDED_STATUSES: frozenset[int] = frozenset({400, 401, 403, 404, 409, 422, 429})
+
+
+def _extract_httpx_error_message(response: httpx.Response) -> str:
+    """Pull a human-readable error message from an upstream provider HTTP response."""
+    try:
+        body: Any = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict) and isinstance(err.get("message"), str) and err["message"].strip():
+            return str(err["message"]).strip()
+        if isinstance(err, str) and err.strip():
+            return err.strip()
+        msg = body.get("message") or body.get("detail")
+        if isinstance(msg, str) and msg.strip():
+            return msg.strip()
+    try:
+        raw = response.text.strip()
+    except (httpx.ResponseNotRead, httpx.StreamError):
+        raw = ""
+    if raw:
+        return raw[:300]
+    return f"AI provider returned HTTP {response.status_code}."
+
+
+def _anthropic_error_response(exc: BaseException) -> JSONResponse:
+    """Map an Anthropic SDK status error to an actionable gateway error response."""
+    status_code = getattr(exc, "status_code", None) or 400
+    message: str | None = None
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict) and isinstance(err.get("message"), str):
+            message = err["message"]
+    if not message:
+        message = getattr(exc, "message", None) or "AI provider request failed."
+    if status_code in _UPSTREAM_TRANSIENT_STATUSES:
+        return error_response(
+            status_code=503,
+            code="provider_unavailable",
+            message=f"AI provider temporarily unavailable: {message}",
+        )
+    client_status = status_code if status_code in _CLIENT_FORWARDED_STATUSES else 400
+    return error_response(status_code=client_status, code="provider_error", message=message)
+
+
+def register_provider_error_handlers(app: FastAPI) -> None:
+    """Register structured gateway handlers for LLM configuration and transport errors."""
+    try:
+        import anthropic
+    except ImportError:  # pragma: no cover - present in runtime mode
+        anthropic = None  # type: ignore[assignment]
+
+    if anthropic is not None:
+
+        @app.exception_handler(anthropic.APIStatusError)
+        async def _anthropic_status_error_handler(
+            _request: Request, exc: anthropic.APIStatusError
+        ) -> JSONResponse:
+            return _anthropic_error_response(exc)
+
+    @app.exception_handler(LLMNotConfiguredError)
+    async def _llm_not_configured_handler(
+        _request: Request, exc: LLMNotConfiguredError
+    ) -> JSONResponse:
+        return error_response(
+            status_code=503,
+            code="provider_not_configured",
+            message=str(exc) or "No LLM provider is configured.",
+        )
+
+    @app.exception_handler(httpx.HTTPStatusError)
+    async def _httpx_status_error_handler(
+        _request: Request, exc: httpx.HTTPStatusError
+    ) -> JSONResponse:
+        status_code = exc.response.status_code
+        message = _extract_httpx_error_message(exc.response)
+        if status_code in _UPSTREAM_TRANSIENT_STATUSES:
+            return error_response(
+                status_code=503,
+                code="provider_unavailable",
+                message=f"AI provider temporarily unavailable: {message}",
+            )
+        client_status = status_code if status_code in _CLIENT_FORWARDED_STATUSES else 400
+        return error_response(
+            status_code=client_status,
+            code="provider_error",
+            message=message,
+        )
+
+    @app.exception_handler(httpx.RequestError)
+    async def _httpx_request_error_handler(
+        _request: Request, exc: httpx.RequestError
+    ) -> JSONResponse:
+        detail = str(exc).strip() or type(exc).__name__
+        return error_response(
+            status_code=503,
+            code="provider_unavailable",
+            message=f"AI provider unreachable: {detail}",
+        )

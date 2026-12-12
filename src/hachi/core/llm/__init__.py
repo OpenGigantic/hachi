@@ -16,6 +16,7 @@ if TYPE_CHECKING:
         _OPENAI_COMPAT_PRESETS,
         AnthropicClient,
         BaseLLMClient,
+        LLMNotConfiguredError,
         LLMResponse,
         Message,
         OpenAICompatibleClient,
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "AnthropicClient": "_client",
     "BaseLLMClient": "_client",
+    "LLMNotConfiguredError": "_client",
     "LLMResponse": "_client",
     "Message": "_client",
     "OpenAICompatibleClient": "_client",
@@ -78,6 +80,7 @@ __all__ = [
     "BaseLLMClient",
     "Capability",
     "CostTracker",
+    "LLMNotConfiguredError",
     "LLMResponse",
     "Message",
     "ModelDescriptor",
