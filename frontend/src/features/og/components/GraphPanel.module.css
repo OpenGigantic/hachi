@@ -1,0 +1,15 @@
+.panel {
+  padding: 8px 8px 0;
+}
+
+.graph {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* The edges of the active node: dashes that flow toward the dependency. */
+.flowing {
+  /* biome-ignore lint/correctness/noUnknownFunction: global() is the CSS Modules syntax for a keyframe defined in global.css */
+  animation: global(ogflow) 0.7s linear infinite;
+}

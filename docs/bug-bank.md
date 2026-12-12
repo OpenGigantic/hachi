@@ -2427,6 +2427,76 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: give every icon-only button an `aria-label`.
 - Locked by: `frontend/src/features/authoring/Authoring.test.tsx` (the dismiss button tests), which find the buttons by role and name.
 
+### BB-207: The OG explorer divided by a full pass of zero
+
+- Symptom: selecting a node with only a summary in the OG explorer showed `−-Infinity% tokens`, and its bar fell back to its minimum width.
+  A node whose index pass cost more than its full pass, such as a short body with many keywords, showed a doubled minus like `−-50% tokens`, and its bar ran past the end of its track, over the "vs full" label.
+- Root cause: the detail card's savings line divided the index tokens by the full tokens and printed a fixed `−` before the result.
+  The gateway estimates the full pass from a node's heavy blocks (`og_graph_from_engine`), so a node without them gets 0, while the index pass (name and keywords) is at least 1 token.
+- Fix: `SavingsBar` shows an empty value and no bar fill when the full pass is 0, prints a `+` and the muted color when the index pass costs more, and stops the bar at the end of its track.
+- Avoid: guard every ratio of gateway token counts against a zero or smaller denominator; the estimates can be 0.
+- Locked by: `frontend/src/features/og/OgExplorer.test.tsx` (the BB-207 tests).
+
+### BB-208: Arrow keys in the OG graph moved the graph instead of the focus
+
+- Symptom: in the OG explorer's graph, pressing Down on the center node jumped into its first dependency and re-centered the graph there, and every further press walked one level deeper.
+  You could never step down to a second dependency, and Left or Up on the new center did nothing, so you couldn't step back.
+- Root cause: the arrow keys selected the next node in a list ordered left to right, then top to bottom, and selecting a node re-centers the graph on it.
+  The re-centered graph shows that node's own neighborhood, so the list the keys stepped through changed after every press, with the new center first.
+- Fix: the arrow keys move focus through the nodes on screen, and focus lights a node and its neighbors as a hover does.
+  Enter or Space selects the focused node, as a click does, and only that re-centers the graph.
+- Avoid: in a view that rearranges itself around the selection, keyboard navigation moves focus; selection stays an explicit action.
+- Locked by: `frontend/src/features/og/OgExplorer.test.tsx` (the BB-208 tests).
+
+### BB-209: The OG explorer said the skill index was empty while it loaded
+
+- Symptom: until the OG explorer's first load ended, it said "Skill index is empty", that the gateway was connected but no `.og` skills had been indexed, and its stat cards read 0 nodes, 0.0K, 0, and 0%.
+  On a slow gateway that false message stayed up for as long as the load took.
+- Root cause: the screen showed the empty state whenever it had no nodes, and `loadOg` set no `loaded` flag, so the screen couldn't tell a load in flight from an empty index.
+  The other data screens keep a flag in the store's `loaded` record and show `PendingCard` until it is set.
+- Fix: `loaded` has an `og` flag, which `loadOg` sets when its first fetch ends, whether it succeeds or fails, and in mock mode before it returns (BB-197).
+  Until then the graph card shows `PendingCard` ("Loading the graph…") and the stat cards show an empty value.
+- Avoid: a screen whose data arrives from a loader shows a loading state until the loader's `loaded` flag is set, never its empty state.
+- Locked by: `frontend/src/features/og/OgExplorer.test.tsx` (the BB-209 tests), `frontend/src/lib/data/domains/og.test.ts`, and the og case in `frontend/src/lib/data/domains/loadedInMockMode.test.ts`.
+
+### BB-210: Long node names pushed the OG explorer's pill and count out of view
+
+- Symptom: in the OG explorer, selecting a node with a long name, such as `summarize_quarterly_customer_feedback_threads`, pushed its kind pill out of the detail card, which clipped it, even on a desktop.
+  In the tree view on a phone, the same name ran over the row's token count, which the card's edge cut off.
+- Root cause: both names are flex items with `flex: 1`, and a flex item can't shrink below its longest unbreakable word unless it has `min-width: 0` (the BB-204 pattern).
+- Fix: the detail card's name can shrink and wraps anywhere, so the whole name stays readable beside the pill.
+  The tree row's name can shrink and ends with an ellipsis, so the row stays one line and the count stays in view; the full name is in the detail card.
+  Names that fit render as before.
+- Avoid: a flex item that holds a name or other unbreakable text, next to something that must stay visible, needs `min-width: 0` and a wrap or an ellipsis.
+- Locked by: `frontend/tests/og-names.test.tsx`, which reads the rules each name gets from its inline style or its CSS Module, through the helpers in `frontend/tests/module-css.ts` that it now shares with `frontend/tests/authoring-phone.test.tsx`.
+
+### BB-211: The OG graph's focus ring never showed
+
+- Symptom: in the OG explorer's graph, a node reached with Tab lit its neighborhood exactly as a mouse hover does, and nothing marked it as focused.
+- Root cause: each node draws a ring for keyboard focus with `opacity={0}` and the class `og-focus-ring`, under a comment saying it shows on keyboard focus, but no stylesheet ever had a rule for that class.
+  The node's own outline is turned off inline, so the browser's focus outline didn't show either.
+- Fix: `g:focus-visible > .og-focus-ring` sets `opacity: 1`, which overrides the opacity attribute, so the brand ring shows around a node with keyboard focus and not on a click.
+- Avoid: an element hidden until a state needs the rule that shows it; check that its class has one, and test for it.
+- Locked by: `frontend/tests/og-hover.test.tsx` (the BB-211 tests), which finds a `:focus-visible` rule that shows the rendered ring, in the global stylesheets or the screen's CSS Modules.
+
+### BB-212: The OG explorer's connection chips never showed their hover
+
+- Symptom: hovering a chip under Connections in the OG explorer changed nothing.
+- Root cause: `.hachi-og-chip:hover` sets a background, but each chip set its resting canvas background inline, and an inline style beats a class rule (the BB-201 pattern).
+  The tree's selected row set its tint inline the same way, which hid nothing visible, since the hover is the same tint, but shadowed the hover rule.
+- Fix: the chip's resting background is a `.hachi-og-chip` base rule, and the selected row's tint is a `.hachi-og-tree-row[aria-current="true"]` rule after the hover rule.
+  Resting screenshots are unchanged.
+- Avoid: never set inline a property that a `:hover`, `:focus`, or `:active` rule of the element's class changes; give the class the resting value instead.
+- Locked by: `frontend/tests/og-hover.test.tsx` (the BB-212 tests), which runs the BB-201 check from `frontend/tests/state-rules.ts` over the graph, the detail cards, and the tree.
+
+### BB-213: The OG explorer's view toggle didn't say which view was on
+
+- Symptom: a screen reader announced the OG explorer's Graph and Tree buttons as two plain buttons, never which view was showing.
+- Root cause: the toggle showed the active view only by its background and text color.
+- Fix: each button sets `aria-pressed` to whether its view is on.
+- Avoid: a toggle that shows its state by color also exposes it with `aria-pressed` or `aria-selected`.
+- Locked by: `frontend/src/features/og/OgExplorer.test.tsx` (the BB-213 test), which finds each button by its pressed state.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

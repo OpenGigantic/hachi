@@ -1,0 +1,28 @@
+.node {
+  cursor: pointer;
+  outline: none;
+}
+
+/* The global :focus-visible outline ties with .node on specificity, so this keeps it
+   off whatever order the stylesheets load in; the focus ring shows focus (BB-211). */
+.node:focus-visible {
+  outline: none;
+}
+
+.focusRing {
+  pointer-events: none;
+}
+
+.tokens {
+  font-family: var(--font-mono);
+  pointer-events: none;
+}
+
+.kindBadge {
+  pointer-events: none;
+}
+
+.label {
+  font-family: var(--font-body);
+  pointer-events: none;
+}

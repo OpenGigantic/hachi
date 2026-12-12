@@ -1,0 +1,39 @@
+.row {
+  padding: 12px 13px;
+}
+
+.first {
+  border: 0.5px solid var(--hachi-brand);
+  border-radius: 10px;
+  background: var(--hachi-brand-tint);
+}
+
+.rest {
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 10px;
+  background: var(--hachi-canvas);
+}
+
+.label {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-bottom: 3px;
+}
+
+.value {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 21px;
+}
+
+.unit {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  font-weight: 400;
+}
+
+.note {
+  font-size: 12.5px;
+  color: var(--hachi-muted);
+  margin-top: 4px;
+}

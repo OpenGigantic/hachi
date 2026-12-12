@@ -168,9 +168,22 @@
 .hachi-og-tree-row:hover {
   background: var(--hachi-cream);
 }
+/* The selected row keeps its tint here, not inline, so nothing shadows the hover rule (BB-212). */
+.hachi-og-tree-row[aria-current="true"] {
+  background: var(--hachi-cream);
+}
 
+/* The chip's resting background lives here, not inline, so its hover shows (BB-212). */
+.hachi-og-chip {
+  background: var(--hachi-canvas);
+}
 .hachi-og-chip:hover {
   background: var(--hachi-cream);
+}
+
+/* Each graph node's focus ring, hidden by its opacity attribute until keyboard focus (BB-211). */
+g:focus-visible > .og-focus-ring {
+  opacity: 1;
 }
 
 .hachi-spend-cap-display-btn:hover {

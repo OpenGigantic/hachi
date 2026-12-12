@@ -54,7 +54,11 @@ let _hasEverSucceeded = false;
 let _inFlight: Promise<void> | null = null;
 
 export async function loadOg(): Promise<void> {
-  if (USE_MOCKS) return; // keep seeded fixtures
+  if (USE_MOCKS) {
+    // Keep the seeded fixtures, but mark the screen loaded as the live path does (BB-197).
+    useStore.getState().setLoaded('og');
+    return;
+  }
   if (_inFlight) return _inFlight;
   _inFlight = (async () => {
     try {
@@ -70,6 +74,10 @@ export async function loadOg(): Promise<void> {
       }
       // Reconnecting flag is now managed centrally by client.ts via the
       // registered callback, so no per-domain setReconnecting calls needed.
+    } finally {
+      // BB-209: either way the first load has ended, so the screen can tell an
+      // empty index from one that is still loading.
+      useStore.getState().setLoaded('og');
     }
   })().finally(() => {
     _inFlight = null;

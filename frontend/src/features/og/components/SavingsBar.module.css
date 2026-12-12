@@ -1,0 +1,64 @@
+.savings {
+  margin-top: 18px;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-bottom: 7px;
+}
+
+.caption {
+  color: var(--hachi-muted);
+}
+
+.figure {
+  font-family: var(--font-mono);
+}
+
+.saves {
+  color: var(--hachi-success);
+}
+
+.noSaving {
+  color: var(--hachi-muted);
+}
+
+.track {
+  position: relative;
+  height: 30px;
+  border-radius: 6px;
+  background: var(--hachi-line);
+  overflow: hidden;
+}
+
+.fullLabel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 10px;
+}
+
+.fullText {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hachi-muted);
+}
+
+.fill {
+  height: 100%;
+  background: var(--hachi-brand);
+  display: grid;
+  place-items: center;
+  min-width: 52px;
+}
+
+.fillText {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hachi-canvas);
+  font-weight: 500;
+}
