@@ -4,6 +4,7 @@
 
 <div align="center">
 
+[![Research: 2604.27820](https://img.shields.io/badge/Research-2604.27820-b31b1b.svg)](https://arxiv.org/abs/2604.27820)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)](#project-status)
