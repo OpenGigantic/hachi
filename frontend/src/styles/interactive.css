@@ -363,6 +363,9 @@ g:focus-visible > .og-focus-ring {
 }
 
 /* Work screen */
+.hachi-retry-btn {
+  background: var(--hachi-brand);
+}
 .hachi-retry-btn:hover {
   background: var(--hachi-brand-hover);
 }
