@@ -400,42 +400,46 @@ describe('OgExplorer tree', () => {
       .filter((b) => b.textContent?.endsWith('t') && b.tagName === 'DIV');
   }
 
-  it('lists every node with its full size, indented by kind', () => {
+  it('lists every node with its full size, grouped by kind', () => {
     show();
     fireEvent.click(screen.getByRole('button', { name: 'Tree' }));
     expect(useStore.getState().ogView).toBe('tree');
     expect(screen.queryByRole('img', { name: 'ObjectGraph dependency diagram' })).toBeNull();
+    const tree = screen.getByText('Object graph').parentElement?.parentElement ?? document.body;
+    expect([...tree.querySelectorAll('p')].map((p) => p.textContent)).toEqual([
+      'Roots',
+      'Skills',
+      'Leaves',
+    ]);
     expect(rows().map((r) => r.textContent)).toEqual([
       'brain.og2140t',
-      'deep_research.og1980t',
       'code_review.og1720t',
+      'deep_research.og1980t',
       'git_sync.og1340t',
-      'web_search.og760t',
-      'summarize.og600t',
-      'git_diff.og540t',
       'changelog.og210t',
+      'git_diff.og540t',
+      'summarize.og600t',
+      'web_search.og760t',
     ]);
-    expect(rows().map((r) => r.style.marginLeft)).toEqual([
-      '0px',
-      '16px',
-      '16px',
-      '16px',
-      '32px',
-      '32px',
-      '32px',
-      '32px',
-    ]);
+    expect(rows().every((r) => r.style.marginLeft === '')).toBe(true);
     expect(rows()[0].getAttribute('aria-current')).toBe('true');
     expect(rows()[1].getAttribute('aria-current')).toBeNull();
   });
 
+  it('leaves out a group that has no nodes', () => {
+    show({ ogNodes: NODES.filter((n) => n.kind !== 'root'), ogView: 'tree' });
+    expect(screen.queryByText('Roots')).toBeNull();
+    expect(screen.getByText('Skills')).toBeTruthy();
+    expect(screen.getByText('Leaves')).toBeTruthy();
+  });
+
   it('selects a row on click, Enter or Space', () => {
     show({ ogView: 'tree' });
-    fireEvent.click(rows()[2]);
+    fireEvent.click(rows()[1]);
     expect(useStore.getState().ogSel).toBe('code_review');
     fireEvent.keyDown(rows()[3], { key: 'Enter' });
     expect(useStore.getState().ogSel).toBe('git_sync');
-    fireEvent.keyDown(rows()[4], { key: ' ' });
+    fireEvent.keyDown(rows()[7], { key: ' ' });
     expect(useStore.getState().ogSel).toBe('web_search');
   });
 
