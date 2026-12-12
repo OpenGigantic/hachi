@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.config import get_hachi_paths
+from hachi.core.sessions import _modality_spend
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +153,7 @@ class SessionStore:
                 ON interaction_log(session_id);
         """)
         self._conn.commit()
+        _modality_spend.ensure_modality_spend_table(self._conn)
         self._migrate_schema()
 
     def _migrate_schema(self) -> None:
@@ -397,6 +399,16 @@ class SessionStore:
         val: float = row["total_cost_usd"] or 0.0
         return val
 
+    def record_daily_modality_cost(self, date_str: str, modality: str, delta_usd: float) -> None:
+        """Atomically add *delta_usd* to *modality* spend for *date_str*."""
+        with self._lock:
+            _modality_spend.record_modality_cost(self._conn, date_str, modality, delta_usd)
+
+    def get_daily_modality_spend(self, date_str: str) -> dict[str, float]:
+        """Return accumulated spend by modality in USD for *date_str*."""
+        with self._lock:
+            return _modality_spend.get_daily_modality_spend(self._conn, date_str)
+
     # ------------------------------------------------------------------
     # Ingress idempotency
     # ------------------------------------------------------------------
@@ -598,6 +610,7 @@ class SessionStore:
                 "DELETE FROM daily_spend WHERE date < ?",
                 (cutoff,),
             )
+            _modality_spend.prune_modality_spend(self._conn, cutoff)
             self._conn.commit()
             count = int(cur.rowcount)
         logger.debug("SessionStore: pruned %d daily_spend row(s)", count)
