@@ -224,6 +224,9 @@ def record_voice_usage(
             shared_store = _get_shared_session_store()
             if shared_store is not None:
                 shared_store.record_daily_cost(date_str, cost)
+                _rec = getattr(shared_store, "record_daily_modality_cost", None)
+                if callable(_rec):
+                    _rec(date_str, "voice", cost)
             else:
                 # Fallback: open a dedicated connection (unit-test / CLI context).
                 # BB-42: this short-lived store is never shared, so it must be
@@ -233,6 +236,9 @@ def record_voice_usage(
                 fallback_store = SessionStore()
                 try:
                     fallback_store.record_daily_cost(date_str, cost)
+                    _rec = getattr(fallback_store, "record_daily_modality_cost", None)
+                    if callable(_rec):
+                        _rec(date_str, "voice", cost)
                 finally:
                     _shutdown = getattr(fallback_store, "shutdown", None)
                     if callable(_shutdown):

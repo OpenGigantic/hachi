@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from datetime import date as _date
 from typing import TYPE_CHECKING, Any
 
@@ -10,6 +11,7 @@ from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.config import (
     load_effective_config,
 )
+from hachi.core.llm import today_utc_str
 from hachi.core.sessions import SessionStore
 from hachi.gateway.control_plane import GatewayProtocolError
 
@@ -17,6 +19,35 @@ if TYPE_CHECKING:
     from hachi.gateway.orchestrator import AgentSession
 
 _logger = logging.getLogger(__name__)
+
+
+def _daily_voice_spend_usd() -> float:
+    """Return today's voice spend in USD from the durable modality ledger."""
+    store = SessionStore()
+    try:
+        modalities = store.get_daily_modality_spend(today_utc_str())
+        return round(float(modalities.get("voice", 0.0) or 0.0), 6)
+    except (sqlite3.Error, OSError):
+        return 0.0
+    finally:
+        store.shutdown()
+
+
+def _empty_spend_payload() -> dict[str, Any]:
+    """Return an empty GET /spend payload, preserving today's voice modality if any."""
+    voice_cost = _daily_voice_spend_usd()
+    if voice_cost > 0:
+        return {"turns": [], "tidies": [], "models": [], "modalities": {"voice": voice_cost}}
+    return {"turns": [], "tidies": [], "models": []}
+
+
+def _build_modalities(text_cost: float) -> dict[str, float]:
+    """Build the GET /spend modalities dict with text and optional voice spend."""
+    modalities: dict[str, float] = {"text": text_cost}
+    voice_cost = _daily_voice_spend_usd()
+    if voice_cost > 0:
+        modalities["voice"] = voice_cost
+    return modalities
 
 
 class _ProvidersMixin(_RuntimeBase):
@@ -43,7 +74,7 @@ class _ProvidersMixin(_RuntimeBase):
                 agent = next(iter(self._agents.values()), None)
 
         if agent is None:
-            return {"turns": [], "tidies": [], "models": []}
+            return _empty_spend_payload()
 
         events = agent.snapshot_runtime_events(limit=500)
 
@@ -139,9 +170,8 @@ class _ProvidersMixin(_RuntimeBase):
             )
 
         # Per-modality, per-session, and cumulative breakdown for the Spend UI.
-        # Text cost = sum of per-model LLM costs. Voice cost is recorded into the daily
-        # ledger (cost.record_voice_usage) but is not yet attributed per-session, so the
-        # per-session modality split lists text only. TODO: tag the ledger by modality.
+        # Text cost = sum of per-model LLM costs; voice cost comes from the
+        # modality-tagged daily ledger (BB-215).
         text_cost = round(sum(float(m["cost_usd"]) for m in models), 6)
         session_total = (
             round(float(usage.get("estimated_cost_usd", 0) or 0), 6) if usage else text_cost
@@ -166,7 +196,7 @@ class _ProvidersMixin(_RuntimeBase):
             "tidies": tidies,
             "models": models,
             "by_feature": by_feature,
-            "modalities": {"text": text_cost},
+            "modalities": _build_modalities(text_cost),
             "session": {
                 "session_id": session_id or "",
                 "cost_usd": session_total,
