@@ -4,6 +4,8 @@ import threading
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime
 
 
@@ -41,7 +43,7 @@ class _ObservedLock:
 
 
 def test_close_while_register_holds_lock_shuts_down_new_agent() -> None:
-    """BB-199: close during replacement cleanup retires the replacement agent."""
+    """BB-215: close during replacement cleanup retires the replacement agent."""
     runtime = _InProcessGatewayRuntime()
     old_agent = MagicMock()
     new_agent = MagicMock()
@@ -75,7 +77,7 @@ def test_close_while_register_holds_lock_shuts_down_new_agent() -> None:
 
 
 def test_turn_queued_during_reload_runs_on_new_agent_after_old_turn() -> None:
-    """BB-199: a queued turn survives reload and stays serialized with its predecessor."""
+    """BB-215: a queued turn survives reload and stays serialized with its predecessor."""
     runtime = _InProcessGatewayRuntime()
     old_agent = MagicMock()
     new_agent = MagicMock()
@@ -144,7 +146,7 @@ def test_turn_queued_during_reload_runs_on_new_agent_after_old_turn() -> None:
 
 
 def test_multiple_reloads_retire_every_old_agent_after_active_turn() -> None:
-    """BB-199: repeated reloads retain each agent until the active turn ends."""
+    """BB-215: repeated reloads retain each agent until the active turn ends."""
     runtime = _InProcessGatewayRuntime()
     first_agent = MagicMock()
     second_agent = MagicMock()
@@ -191,3 +193,36 @@ def test_multiple_reloads_retire_every_old_agent_after_active_turn() -> None:
     assert not errors, f"unexpected chat errors: {errors!r}"
     assert first_shutdown.wait(timeout=5), "first replaced agent was not shut down"
     assert second_shutdown.wait(timeout=5), "second replaced agent was not shut down"
+
+
+def test_failed_registration_removes_unpublished_session_state() -> None:
+    """BB-215: a failed registration removes its unpublished session metadata."""
+    runtime = _InProcessGatewayRuntime()
+
+    def _failed_boot(_session_id: str, resume_session_id: str | None = None) -> Any:
+        raise RuntimeError("agent boot failed")
+
+    runtime._boot_session_agent = _failed_boot
+
+    with pytest.raises(RuntimeError, match="agent boot failed"):
+        runtime.register_connection("failed-registration", None)
+
+    assert "failed-registration" not in runtime._agents
+    assert "failed-registration" not in runtime._chat_locks
+    assert "failed-registration" not in runtime._session_lifecycle_tokens
+
+
+def test_failed_rehydration_removes_unpublished_session_state() -> None:
+    """BB-215: a failed rehydration removes its unpublished session metadata."""
+    runtime = _InProcessGatewayRuntime()
+
+    def _failed_boot(_session_id: str, resume_session_id: str | None = None) -> Any:
+        raise RuntimeError("agent boot failed")
+
+    runtime._boot_session_agent = _failed_boot
+
+    assert runtime.rehydrate_session("failed-rehydration") is None
+
+    assert "failed-rehydration" not in runtime._agents
+    assert "failed-rehydration" not in runtime._chat_locks
+    assert "failed-rehydration" not in runtime._session_lifecycle_tokens

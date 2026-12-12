@@ -2336,19 +2336,6 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   A descendant that calls `setsid()` itself still escapes the group, and on Windows a timeout kills only the direct child.
 - Locked by: `tests/integration/test_command_containment.py::test_sandbox_timeout_kills_the_script_and_its_children`, `tests/integration/test_command_containment.py::test_shell_script_timeout_kills_background_children` and `tests/integration/test_command_containment.py::test_runaway_output_does_not_exhaust_parent_memory`.
 
-### BB-199: Gateway session replacement leaked agents and lost queued turns
-
-- Symptom: closing a session while it was being replaced could leak the replacement agent.
-  A message queued during provider reload could fail or overlap another turn on the same session.
-- Root cause: registration held the session turn lock while shutting down the prior agent.
-  Reload also published a fresh lock, while queued chats retained the old agent and lock.
-- Fix: a session keeps one turn lock across registration, rehydration, and reload.
-  Lifecycle changes publish agents under the registry lock and retire old agents after turns release the session lock.
-  Queued chats read the current agent after acquiring that lock.
-  Retirements are stored as a list keyed by the lock object.
-- Avoid: do not acquire the turn lock while replacing an agent or publish a new lock for an active session.
-  Serialize chats with one session lock and resolve the agent after acquiring it.
-- Locked by: tests/test_gateway_runtime_registration_races.py::test_close_while_register_holds_lock_shuts_down_new_agent, tests/test_gateway_runtime_registration_races.py::test_turn_queued_during_reload_runs_on_new_agent_after_old_turn, tests/test_gateway_runtime_registration_races.py::test_multiple_reloads_retire_every_old_agent_after_active_turn, and the lifecycle tests in tests/test_gateway_runtime_lifecycle.py.
 ### BB-199: Three icons rendered as blank space
 
 - Symptom: the Copy button under each Hachi reply, the past-conversation banner, and the button that hides a revealed API key showed an empty gap where their icon belonged.
@@ -2519,6 +2506,20 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: give a live memory round-trip its own Hachi home.
   Assert GET /memory has `core_memory` after the session boots, and fail if the fact is missing; never skip that path.
 - Locked by: `tests/test_cockpit_gaps.py::TestMemoryCRUD::test_add_and_delete_core_memory_fact`.
+
+
+### BB-215: Failed gateway boots retained session lifecycle state
+
+- Symptom: repeated failed registrations and rehydrations left a chat lock and lifecycle token in the runtime for each session.
+  A gateway with repeated boot failures accumulated entries for sessions that never became live.
+- Root cause: both methods created per-session metadata before booting and did not remove it when boot raised.
+- Fix: failed boots remove only metadata created by that call, and only while the same token and lock remain current and no agent was installed.
+- Avoid: clean up boot state only when the failing operation still owns it and no live agent uses the session.
+- Locked by:
+  `tests/test_gateway_runtime_registration_races.py::test_failed_registration_removes_unpublished_session_state`,
+  `tests/test_gateway_runtime_registration_races.py::test_failed_rehydration_removes_unpublished_session_state`,
+  and `tests/test_gateway_runtime_lifecycle.py`.
+
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

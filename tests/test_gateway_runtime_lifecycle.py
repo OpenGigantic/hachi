@@ -48,7 +48,7 @@ class _ObservedLock:
 
 
 def test_close_connection_returns_promptly_and_defers_shutdown_until_active_chat_finishes() -> None:
-    """BB-199: close returns before the active turn finishes and retires the agent later."""
+    """BB-215: close returns before the active turn finishes and retires the agent later."""
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_chat = threading.Event()
@@ -99,7 +99,7 @@ def test_close_connection_returns_promptly_and_defers_shutdown_until_active_chat
 
 
 def test_queued_chat_does_not_run_after_connection_close() -> None:
-    """BB-199: a queued chat revalidates its session after acquiring the session lock."""
+    """BB-215: a queued chat revalidates its session after acquiring the session lock."""
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_first_chat = threading.Event()
@@ -191,7 +191,7 @@ def test_queued_chat_does_not_run_after_connection_close() -> None:
 
 
 def test_reload_agents_returns_promptly_and_defers_old_agent_shutdown() -> None:
-    """BB-199: reload publishes a replacement without waiting for the old turn."""
+    """BB-215: reload publishes a replacement without waiting for the old turn."""
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_chat = threading.Event()
@@ -255,7 +255,7 @@ def test_reload_agents_returns_promptly_and_defers_old_agent_shutdown() -> None:
 
 
 def test_register_connection_publishes_replacement_without_waiting_for_active_chat() -> None:
-    """BB-199: registration retires the prior agent after its active turn finishes."""
+    """BB-215: registration retires the prior agent after its active turn finishes."""
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_chat = threading.Event()
@@ -318,7 +318,7 @@ def test_register_connection_publishes_replacement_without_waiting_for_active_ch
 
 
 def test_rehydrate_session_publishes_replacement_without_waiting_for_active_chat() -> None:
-    """BB-199: rehydration retires the prior agent after its active turn finishes."""
+    """BB-215: rehydration retires the prior agent after its active turn finishes."""
     runtime = _InProcessGatewayRuntime()
     chat_entered = threading.Event()
     release_chat = threading.Event()
@@ -381,7 +381,7 @@ def test_rehydrate_session_publishes_replacement_without_waiting_for_active_chat
 
 
 def test_close_during_registration_boot_does_not_resurrect_session() -> None:
-    """BB-199: closing during registration prevents a late boot from reviving it."""
+    """BB-215: closing during registration prevents a late boot from reviving it."""
     runtime = _InProcessGatewayRuntime()
     boot_entered = threading.Event()
     release_boot = threading.Event()
@@ -421,7 +421,7 @@ def test_close_during_registration_boot_does_not_resurrect_session() -> None:
 
 
 def test_close_during_rehydration_boot_does_not_resurrect_session() -> None:
-    """BB-199: closing during rehydration prevents a late boot from reviving it."""
+    """BB-215: closing during rehydration prevents a late boot from reviving it."""
     runtime = _InProcessGatewayRuntime()
     boot_entered = threading.Event()
     release_boot = threading.Event()
@@ -463,7 +463,7 @@ def test_close_during_rehydration_boot_does_not_resurrect_session() -> None:
 
 
 def test_close_connection_swallows_and_logs_shutdown_failure() -> None:
-    """BB-199: a shutdown failure is logged and does not escape the cleanup path."""
+    """BB-215: a shutdown failure is logged and does not escape the cleanup path."""
     import logging
 
     runtime = _InProcessGatewayRuntime()

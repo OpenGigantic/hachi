@@ -132,6 +132,32 @@ class _RuntimeBase:
         for agent, session_id, reason in retired:
             _shutdown_agent(agent, session_id, reason)
 
+    def _remove_failed_boot_state(
+        self,
+        session_id: str,
+        lifecycle_token: object,
+        session_lock: threading.Lock,
+        *,
+        created_lifecycle_token: bool,
+        created_session_lock: bool,
+    ) -> None:
+        """Remove this boot's unpublished session state after a failed boot."""
+        if not created_lifecycle_token and not created_session_lock:
+            return
+
+        with self._agents_lock:
+            if (
+                session_id in self._agents
+                or self._session_lifecycle_tokens.get(session_id) is not lifecycle_token
+                or self._chat_locks.get(session_id) is not session_lock
+            ):
+                return
+
+            if created_lifecycle_token:
+                self._session_lifecycle_tokens.pop(session_id, None)
+            if created_session_lock:
+                self._chat_locks.pop(session_id, None)
+
     def _boot_session_agent(
         self, session_id: str, resume_session_id: str | None = None
     ) -> AgentSession:
@@ -186,11 +212,29 @@ class _RuntimeBase:
                     self._pending_resume_session_id = None
                     resume_session_id = pending
 
-            lifecycle_token = self._session_lifecycle_tokens.setdefault(session_id, object())
+            lifecycle_token = self._session_lifecycle_tokens.get(session_id)
+            created_lifecycle_token = lifecycle_token is None
+            if lifecycle_token is None:
+                lifecycle_token = object()
+                self._session_lifecycle_tokens[session_id] = lifecycle_token
             previous_agent = self._agents.get(session_id)
-            session_lock = self._chat_locks.setdefault(session_id, threading.Lock())
+            session_lock = self._chat_locks.get(session_id)
+            created_session_lock = session_lock is None
+            if session_lock is None:
+                session_lock = threading.Lock()
+                self._chat_locks[session_id] = session_lock
 
-        agent = self._boot_session_agent(session_id, resume_session_id=resume_session_id)
+        try:
+            agent = self._boot_session_agent(session_id, resume_session_id=resume_session_id)
+        except Exception:
+            self._remove_failed_boot_state(
+                session_id,
+                lifecycle_token,
+                session_lock,
+                created_lifecycle_token=created_lifecycle_token,
+                created_session_lock=created_session_lock,
+            )
+            raise
 
         with self._agents_lock:
             installed = (
@@ -260,13 +304,28 @@ class _RuntimeBase:
             when boot fails or the session closes during boot.
         """
         with self._agents_lock:
-            lifecycle_token = self._session_lifecycle_tokens.setdefault(session_id, object())
+            lifecycle_token = self._session_lifecycle_tokens.get(session_id)
+            created_lifecycle_token = lifecycle_token is None
+            if lifecycle_token is None:
+                lifecycle_token = object()
+                self._session_lifecycle_tokens[session_id] = lifecycle_token
             previous_agent = self._agents.get(session_id)
-            session_lock = self._chat_locks.setdefault(session_id, threading.Lock())
+            session_lock = self._chat_locks.get(session_id)
+            created_session_lock = session_lock is None
+            if session_lock is None:
+                session_lock = threading.Lock()
+                self._chat_locks[session_id] = session_lock
 
         try:
             agent = self._boot_session_agent(session_id, resume_session_id=session_id)
         except Exception:  # Boot failures are logged and returned to the caller.
+            self._remove_failed_boot_state(
+                session_id,
+                lifecycle_token,
+                session_lock,
+                created_lifecycle_token=created_lifecycle_token,
+                created_session_lock=created_session_lock,
+            )
             _logger.warning(
                 "rehydrate_session: failed to boot agent for session %r",
                 session_id,
