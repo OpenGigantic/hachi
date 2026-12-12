@@ -43,7 +43,8 @@ def _add_settings_routes(config: APIRouter, control_plane: GatewayControlPlane) 
 
     @config.put("/provider")
     async def put_provider(payload: ProviderRequest) -> Any:
-        return control_plane.update_provider(payload.model_dump(mode="python"))
+        provider = payload.model_dump(mode="python")
+        return await anyio.to_thread.run_sync(control_plane.update_provider, provider)
 
     @config.post("/provider/validate")
     async def post_provider_validate(payload: ProviderRequest) -> Any:

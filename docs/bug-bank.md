@@ -2507,6 +2507,20 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   Assert GET /memory has `core_memory` after the session boots, and fail if the fact is missing; never skip that path.
 - Locked by: `tests/test_cockpit_gaps.py::TestMemoryCRUD::test_add_and_delete_core_memory_fact`.
 
+
+### BB-215: Failed gateway boots retained session lifecycle state
+
+- Symptom: repeated failed registrations and rehydrations left a chat lock and lifecycle token in the runtime for each session.
+  A gateway with repeated boot failures accumulated entries for sessions that never became live.
+- Root cause: both methods created per-session metadata before booting and did not remove it when boot raised.
+- Fix: failed boots remove only metadata created by that call, and only while the same token and lock remain current and no agent was installed.
+- Avoid: clean up boot state only when the failing operation still owns it and no live agent uses the session.
+- Locked by:
+  `tests/test_gateway_runtime_registration_races.py::test_failed_registration_removes_unpublished_session_state`,
+  `tests/test_gateway_runtime_registration_races.py::test_failed_rehydration_removes_unpublished_session_state`,
+  and `tests/test_gateway_runtime_lifecycle.py`.
+
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

@@ -1,16 +1,18 @@
-"""Per-session chat serialization in _InProcessGatewayRuntime.
+"""Concurrency guarantees for _InProcessGatewayRuntime.
 
-Two assertions:
+Three assertions:
 1. Same-session: concurrent chat() calls are serialized. The second starts only
    after the first finishes (no interleaving of entry/exit timestamps).
 2. Different-sessions: chat() calls on separate sessions CAN overlap. Their
    execution interleaves, proving no global lock was introduced.
+3. A burst of independent sessions all reaches chat() concurrently.
 """
 
 from __future__ import annotations
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 from unittest.mock import MagicMock
@@ -109,53 +111,57 @@ class TestSameSessionSerialized:
 
 
 class TestDifferentSessionsConcurrent:
-    def test_two_sessions_run_concurrently(self) -> None:
-        """Two threads chatting on DIFFERENT sessions must be able to run in parallel.
-
-        We measure wall-clock time: if sessions were serialized by a global lock,
-        total time ≈ 2 * SLEEP.  Concurrent execution takes ≈ SLEEP.
-        We allow up to 1.7 * SLEEP as the pass threshold (generous for slow CI).
-        """
+    def test_burst_of_sessions_runs_concurrently(self) -> None:
+        """A burst of independent sessions must not be serialized by a global lock."""
+        session_count = 12
         runtime = _InProcessGatewayRuntime()
-        recorder_a = _CallRecord()
-        recorder_b = _CallRecord()
+        start_together = threading.Barrier(session_count, timeout=5)
 
-        _register(runtime, "session-A", _make_fake_agent(recorder_a, "session-A"))
-        _register(runtime, "session-B", _make_fake_agent(recorder_b, "session-B"))
+        def _chat(_prompt: str) -> str:
+            start_together.wait()
+            return "ok"
 
-        barrier = threading.Barrier(2)
-        results: dict[str, float] = {}
+        for index in range(session_count):
+            agent = MagicMock()
+            agent.chat.side_effect = _chat
+            agent.shutdown.return_value = None
+            _register(runtime, f"session-{index}", agent)
 
-        def _chat_a() -> None:
-            barrier.wait()
-            t0 = time.monotonic()
-            runtime.chat("session-A", "hello")
-            results["a"] = time.monotonic() - t0
+        session_ids = [f"session-{index}" for index in range(session_count)]
 
-        def _chat_b() -> None:
-            barrier.wait()
-            t0 = time.monotonic()
-            runtime.chat("session-B", "hello")
-            results["b"] = time.monotonic() - t0
+        def _run_session(session_id: str) -> str:
+            return runtime.chat(session_id, "hello")
 
-        t1 = threading.Thread(target=_chat_a)
-        t2 = threading.Thread(target=_chat_b)
-        t_start = time.monotonic()
-        t1.start()
-        t2.start()
-        t1.join(timeout=5)
-        t2.join(timeout=5)
-        wall_time = time.monotonic() - t_start
+        with ThreadPoolExecutor(max_workers=session_count) as executor:
+            results = list(executor.map(_run_session, session_ids))
 
-        # Verify both calls completed.
-        assert len(recorder_a.entries) == 1
-        assert len(recorder_b.entries) == 1
+        assert results == ["ok"] * session_count
 
-        # Wall-clock must be well under 2 * SLEEP, meaning they ran concurrently.
-        assert wall_time < 1.7 * SLEEP, (
-            f"Sessions appear to have been serialized: wall_time={wall_time:.4f}s, "
-            f"expected < {1.7 * SLEEP:.4f}s (2 * SLEEP = {2 * SLEEP:.4f}s)"
-        )
+    def test_two_sessions_run_concurrently(self) -> None:
+        """Different sessions can enter their agent calls at the same time."""
+        runtime = _InProcessGatewayRuntime()
+        both_entered = threading.Barrier(2, timeout=5)
+
+        def _make_agent() -> MagicMock:
+            agent = MagicMock()
+
+            def _chat(_prompt: str) -> str:
+                both_entered.wait()
+                return "ok"
+
+            agent.chat.side_effect = _chat
+            agent.shutdown.return_value = None
+            return agent
+
+        _register(runtime, "session-A", _make_agent())
+        _register(runtime, "session-B", _make_agent())
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            calls = [
+                executor.submit(runtime.chat, session_id, "hello")
+                for session_id in ("session-A", "session-B")
+            ]
+            assert [call.result(timeout=6) for call in calls] == ["ok", "ok"]
 
     def test_interleaving_of_entry_exit_timestamps(self) -> None:
         """Verify overlap via raw timestamps: session-B enters before session-A exits."""
