@@ -10,7 +10,7 @@ import abc
 import json
 import logging
 import uuid
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -757,6 +757,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         with self._http.stream(
             "POST", f"{self.base_url}/chat/completions", headers=headers, json=payload
         ) as resp:
+            resp.read() if resp.is_error else None
             resp.raise_for_status()
             for line in resp.iter_lines():
                 if not line or not line.startswith("data: "):
@@ -914,6 +915,13 @@ _OPENAI_COMPAT_PRESETS: dict[str, str] = {
 }
 
 
+def _openai_client(headers: Mapping[str, str] | None, **kwargs: Any) -> OpenAICompatibleClient:
+    """Build an OpenAI-compatible client whose default request headers include *headers*."""
+    client = OpenAICompatibleClient(**kwargs)
+    client._http.headers.update(headers or {})
+    return client
+
+
 def create_llm_client(
     provider_config: dict[str, Any], secret_store: SecretStore | None = None, max_tokens: int = 4096
 ) -> BaseLLMClient:
@@ -926,6 +934,7 @@ def create_llm_client(
     # stream_usage defaults True for all OpenAI-compat providers; operators of strict
     # local servers that reject unknown fields can set it False in provider config.
     stream_usage: bool = bool(provider_config.get("stream_usage", True))
+    extra_headers = provider_config.get("headers")
 
     api_key: str | None = None
     if api_key_ref and secret_store is not None:
@@ -941,7 +950,8 @@ def create_llm_client(
 
     if kind == "ollama":
         resolved_base = str(base_url or read_env("OLLAMA_HOST") or "http://127.0.0.1:11434/v1")
-        return OpenAICompatibleClient(
+        return _openai_client(
+            extra_headers,
             base_url=resolved_base,
             model=model,
             api_key=api_key,
@@ -958,7 +968,8 @@ def create_llm_client(
         # Default model if caller left the generic "claude-haiku-4-5" unchanged.
         if model == "claude-haiku-4-5":
             model = "gemini-2.0-flash"
-        return OpenAICompatibleClient(
+        return _openai_client(
+            extra_headers,
             base_url=resolved_base,
             model=model,
             api_key=api_key,
@@ -997,7 +1008,8 @@ def create_llm_client(
         # Named OpenAI-compatible providers (OpenRouter, Groq, Together, DeepSeek):
         # same wire protocol, different base URL. A config `base_url` still overrides.
         resolved_base = str(base_url or _OPENAI_COMPAT_PRESETS[kind])
-        return OpenAICompatibleClient(
+        return _openai_client(
+            extra_headers,
             base_url=resolved_base,
             model=model,
             api_key=api_key,
@@ -1011,7 +1023,8 @@ def create_llm_client(
         # the canonical OpenAI base URL. Without this, routing to gpt-4o-mini raised
         # "Unsupported provider kind: openai" and silently fell back to the primary model.
         resolved_base = str(base_url or read_env("OPENAI_BASE_URL") or "https://api.openai.com/v1")
-        return OpenAICompatibleClient(
+        return _openai_client(
+            extra_headers,
             base_url=resolved_base,
             model=model,
             api_key=api_key,

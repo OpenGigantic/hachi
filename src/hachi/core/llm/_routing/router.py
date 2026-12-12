@@ -200,7 +200,7 @@ class ModelRouter:
         desc = self._registry.get(model_id)
         if desc is None:
             # A11: unknown model → synthesise a REASONING descriptor.
-            desc = _synthetic_descriptor(model_id)
+            desc = _synthetic_descriptor(model_id, default_provider=self._primary_provider_name())
 
         raw_client = self._build_client(desc)
         recorder = self._get_recorder(desc.provider)
@@ -224,10 +224,11 @@ class ModelRouter:
 
         # Step 2: resolve to ModelDescriptor; unknown ids get synthetic REASONING descriptor.
         descriptors: list[ModelDescriptor] = []
+        primary_provider = self._primary_provider_name()
         for mid in candidate_ids:
             desc = self._registry.get(mid)
             if desc is None:
-                desc = _synthetic_descriptor(mid)
+                desc = _synthetic_descriptor(mid, default_provider=primary_provider)
             descriptors.append(desc)
 
         # Step 3: hard-filter by constraints.
@@ -311,6 +312,19 @@ class ModelRouter:
 
         return create_llm_client({"kind": desc.provider, "model": desc.id}, **opts)
 
+    def _primary_provider_name(self) -> str | None:
+        """Return the first configured LLM provider's registry name, if any."""
+        if self._providers is None or not hasattr(self._providers, "llm_providers"):
+            return None
+        try:
+            llm_providers = self._providers.llm_providers()
+        except Exception:  # noqa: BLE001 - a third-party adapter may raise anything
+            return None
+        if not llm_providers:
+            return None
+        name = getattr(llm_providers[0], "name", None)
+        return str(name) if isinstance(name, str) and name else None
+
     def _get_recorder(self, provider_name: str) -> HealthRecorder:
         """Return (or create) the HealthRecorder for *provider_name*.
 
@@ -336,13 +350,13 @@ class ModelRouter:
 # ---------------------------------------------------------------------------
 
 
-def _infer_provider(model_id: str) -> str:
+def _infer_provider(model_id: str, default_provider: str | None = None) -> str:
     """Guess a provider ``kind`` from a model id's naming family.
 
-    Synthesizing every undeclared model as ``provider="anthropic"`` regardless of
-    what the id looks like would build an undeclared ``gpt-4o`` or ``gemini-2.0``
-    against the wrong client. This is a best-effort naming-convention match, not a
-    registry lookup; ambiguous ids still fall back to "anthropic" (the default).
+    When a non-Anthropic provider is configured (for example OpenRouter, Ollama,
+    or a custom ``openai-compatible`` gateway), an undeclared model id that does
+    not match a specific family must stay on *default_provider* instead of
+    silently defaulting to ``"anthropic"``.
     """
     lowered = model_id.lower()
     if lowered.startswith(("gpt-", "o1", "o1-", "o3", "o3-", "o4", "o4-")) or "openai" in lowered:
@@ -353,16 +367,16 @@ def _infer_provider(model_id: str) -> str:
         return "openai-compatible"  # xAI's API is OpenAI-compatible
     if lowered.startswith("claude") or "anthropic" in lowered:
         return "anthropic"
-    return "anthropic"  # safest default; unrecognized families fall through here
+    return default_provider or "anthropic"
 
 
-def _synthetic_descriptor(model_id: str) -> ModelDescriptor:
+def _synthetic_descriptor(model_id: str, *, default_provider: str | None = None) -> ModelDescriptor:
     """Create a minimal descriptor for an undeclared model (amendment A11)."""
     from hachi.core.llm._routing.descriptor import ModelDescriptor
 
     return ModelDescriptor(
         id=model_id,
-        provider=_infer_provider(model_id),
+        provider=_infer_provider(model_id, default_provider=default_provider),
         capabilities=frozenset({Capability.REASONING}),
         context_window=200_000,
         max_output=8_192,

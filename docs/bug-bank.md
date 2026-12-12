@@ -2507,6 +2507,14 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   Assert GET /memory has `core_memory` after the session boots, and fail if the fact is missing; never skip that path.
 - Locked by: `tests/test_cockpit_gaps.py::TestMemoryCRUD::test_add_and_delete_core_memory_fact`.
 
+### BB-217: Custom models misrouted to Anthropic, provider errors became HTTP 500, and custom headers were dropped
+
+- Symptom: sending a prompt from either the WebUI or the TUI returned an opaque HTTP 500 (`An unexpected error occurred.`) on missing keys, OpenAI-compatible 4xx/5xx errors, or transport failures, dropped configured `provider.headers`, and routed undeclared OpenRouter/Ollama/OpenAI-compatible models to `AnthropicClient` whenever `ANTHROPIC_API_KEY` was also present.
+- Root cause: `create_gateway_app` only registered a structured handler for `anthropic.APIStatusError`, `OpenAICompatibleClient.generate_stream()` called `resp.raise_for_status()` without reading the streaming error body first, `create_llm_client()` ignored `provider_config["headers"]`, and `ModelRouter._synthetic_descriptor()` always defaulted unrecognized model IDs to `"anthropic"` instead of the configured primary provider.
+- Fix: register gateway handlers for `LLMNotConfiguredError`, `httpx.HTTPStatusError`, and `httpx.RequestError` in `src/hachi/gateway/errors.py`, read error bodies before `raise_for_status()` and forward `headers` in `OpenAICompatibleClient`, and pass the configured primary provider as the fallback in `ModelRouter`.
+- Avoid: map all provider configuration and HTTP transport errors to structured 4xx/503 gateway responses, read error bodies on streaming `httpx` responses before raising, and keep undeclared model IDs on the configured primary provider rather than defaulting to Anthropic.
+- Locked by: `tests/test_prompt_backend_fixes.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
