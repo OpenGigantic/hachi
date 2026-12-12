@@ -1,0 +1,18 @@
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 0.5px solid var(--hachi-line);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--hachi-ink);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.index {
+  color: var(--hachi-muted);
+}

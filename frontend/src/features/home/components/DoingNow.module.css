@@ -1,0 +1,16 @@
+.runGrid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
+}
+
+.nothingRunning {
+  font-size: 14px;
+  color: var(--hachi-muted);
+}
+
+@media (max-width: 767px) {
+  .runGrid {
+    grid-template-columns: 1fr;
+  }
+}

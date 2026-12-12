@@ -18,12 +18,14 @@ import { useStore } from '../../store/store';
 import { loadApprovals } from './approvals';
 import { loadIntegrations } from './integrations';
 import { loadMemory } from './memory';
+import { loadOg } from './og';
 import { loadWork } from './work';
 
 const LOADERS = [
   ['approvals', loadApprovals],
   ['integrations', loadIntegrations],
   ['memory', loadMemory],
+  ['og', loadOg],
   ['work', loadWork],
 ] as const;
 

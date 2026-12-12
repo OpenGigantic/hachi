@@ -167,6 +167,7 @@ interface State {
     review: boolean;
     memory: boolean;
     integrations: boolean;
+    og: boolean;
   };
   reconnecting: boolean;
   // toast
@@ -301,8 +302,8 @@ interface Actions {
   // authoring
   selectAuthTarget: (name: string) => void;
   setAuthMode: (m: 'diff' | 'source') => void;
-  applyPatch: (reindexed_ms?: number) => void;
-  revertPatch: () => void;
+  applyPatch: (target: string, reindexed_ms?: number) => void;
+  revertPatch: (target: string) => void;
   rejectPatch: () => void;
   // integrations
   connectIntegration: (id: string) => void;
@@ -442,7 +443,14 @@ const domainDefaults = (): Omit<State, 'operator' | 'theme'> => ({
   opTools: USE_MOCKS ? opTools : [],
   provider: { name: 'anthropic', model: 'claude-sonnet-4-5', key: '' },
   configLoaded: false,
-  loaded: { approvals: false, work: false, review: false, memory: false, integrations: false },
+  loaded: {
+    approvals: false,
+    work: false,
+    review: false,
+    memory: false,
+    integrations: false,
+    og: false,
+  },
   reconnecting: false,
   toasts: [],
   palette: { open: false, query: '' },
@@ -1022,11 +1030,11 @@ export const useStore = create<State & Actions>()(
         // authoring
         selectAuthTarget: (name) => set({ authSel: name }),
         setAuthMode: (m) => set({ authMode: m }),
-        applyPatch: (reindexed_ms?: number) => {
-          const sel = get().authSel;
+        // BB-202: both take the target, since the selection may move before the call returns.
+        applyPatch: (target: string, reindexed_ms?: number) => {
           set((s) => ({
-            authAppliedTarget: sel,
-            authTargets: s.authTargets.map((t) => (t.name === sel ? { ...t, dirty: false } : t)),
+            authAppliedTarget: target,
+            authTargets: s.authTargets.map((t) => (t.name === target ? { ...t, dirty: false } : t)),
           }));
           const reindexStr =
             reindexed_ms !== undefined
@@ -1034,11 +1042,10 @@ export const useStore = create<State & Actions>()(
               : 're-indexed';
           toast(`Patch applied and ${reindexStr}`, 'success');
         },
-        revertPatch: () => {
-          const sel = get().authSel;
+        revertPatch: (target: string) => {
           set((s) => ({
-            authAppliedTarget: null,
-            authTargets: s.authTargets.map((t) => (t.name === sel ? { ...t, dirty: true } : t)),
+            authAppliedTarget: s.authAppliedTarget === target ? null : s.authAppliedTarget,
+            authTargets: s.authTargets.map((t) => (t.name === target ? { ...t, dirty: true } : t)),
           }));
         },
         rejectPatch: () => {

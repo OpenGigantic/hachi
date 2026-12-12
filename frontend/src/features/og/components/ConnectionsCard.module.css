@@ -1,0 +1,46 @@
+.card {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px;
+  padding: 18px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.headerIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+}
+
+.title {
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.dependsLabel {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-bottom: 9px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.leafNote {
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.usedByLabel {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin: 14px 0 9px;
+}

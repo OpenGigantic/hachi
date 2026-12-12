@@ -91,7 +91,7 @@ The store already has the optimistic `addFact`/`saveFact`/`delFact`/`approveProp
 
 Priority: medium.
 
-The OG screen (`routes/og.tsx`) renders the `.og` skill graph with per-node token counts at the three pass levels.
+The OG screen (`features/og/`) renders the `.og` skill graph with per-node token counts at the three pass levels.
 Data source: the `og_engine` parser and indexer (`src/hachi/og_engine/`).
 No endpoint exists.
 
@@ -116,7 +116,7 @@ Drop `DATA_GAPS["og"]`.
 
 Priority: medium.
 
-The Authoring screen (`routes/authoring.tsx`) lists editable targets (brain / skill / config files), shows the source and a proposed diff, and applies or reverts a patch.
+The Authoring screen (`features/authoring/`) lists editable targets (brain / skill / config files), shows the source and a proposed diff, and applies or reverts a patch.
 Data source: the workspace `.og` and config files on disk (skill dir, `device-permissions.og`, global config).
 No endpoint exists.
 

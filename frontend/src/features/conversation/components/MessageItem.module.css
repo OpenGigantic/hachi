@@ -1,0 +1,153 @@
+.copyButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  border: 0.5px solid var(--hachi-line);
+  font: 500 12px var(--font-body);
+  cursor: pointer;
+}
+
+.copyButtonCopied {
+  color: var(--hachi-success-fg);
+}
+
+.copyButtonIdle {
+  color: var(--hachi-muted);
+}
+
+.userMessage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  justify-content: flex-end;
+  max-width: 80%;
+}
+
+.attachmentChip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 10px;
+  padding: 5px 9px 5px 5px;
+}
+
+.attachmentIcon {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  background: var(--hachi-cream);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.attachmentName {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hachi-ink);
+  max-width: 130px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.userBubble {
+  max-width: 80%;
+  min-width: 0;
+  background: var(--hachi-cream);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px 16px 4px 16px;
+  padding: 12px 16px;
+  font-size: 15px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.hachiMessage {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.avatar {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--hachi-cream);
+  display: grid;
+  place-items: center;
+  margin-top: 2px;
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.text {
+  font-size: 15px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+
+.textError {
+  color: var(--hachi-danger);
+}
+
+.textNormal {
+  color: var(--hachi-ink);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.modelLabel {
+  font-size: 11px;
+  color: var(--hachi-muted);
+  font-family: var(--font-mono, monospace);
+  opacity: 0.7;
+}
+
+.timestamp {
+  font-size: 11px;
+  color: var(--hachi-muted);
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.retryButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hachi-danger);
+  color: var(--hachi-danger);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+  align-self: flex-start;
+}

@@ -1,8 +1,8 @@
-// Tests for two voice pipeline fixes: streaming TTS and the VAD cutoff.
+// Tests for the streaming TTS voice pipeline fix.
 //
 // Streaming TTS: speakText() should use the MediaSource streaming path when available,
 //                allowing playback to start before the full audio blob arrives.
-// VAD cutoff: SILENCE_HANGOVER_FRAMES constant must be 25 (reduced from 40).
+// The VAD cutoff test lives with ContinuousVoice in features/conversation.
 //
 // These run in vitest with no real network or browser audio APIs.
 
@@ -151,17 +151,5 @@ describe('speakText: MediaSource streaming path', () => {
     const resultUrl = await speakText('Hello', { format: 'flac' });
     // Blob fallback still returns a URL via createObjectURL.
     expect(resultUrl).toBe('blob:mock-ms-url');
-  });
-});
-
-// ─── VAD hangover constant ───────────────────────────────────────────────────
-
-describe('ContinuousVoice: SILENCE_HANGOVER_FRAMES', () => {
-  // The constant is not exported, so we verify it by reading the module source
-  // directly.  This keeps the test cheap and avoids rendering the component.
-  it('SILENCE_HANGOVER_FRAMES is 25 (reduced from 40)', async () => {
-    // Import just the exported constant (module-level only; no component render).
-    const mod = await import('../../../components/voice/ContinuousVoice');
-    expect(mod.SILENCE_HANGOVER_FRAMES).toBe(25);
   });
 });

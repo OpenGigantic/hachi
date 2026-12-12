@@ -1,0 +1,35 @@
+.card {
+  flex: 1 1 440px;
+  min-width: 0;
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 0.5px solid var(--hachi-line);
+}
+
+.headerIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+}
+
+.title {
+  font-weight: 500;
+  font-size: 14px;
+  flex: 1;
+}
+
+/* Phones: the card takes the full width instead of sharing the row at 440px. */
+@media (max-width: 767px) {
+  .card {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+}

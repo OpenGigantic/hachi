@@ -416,12 +416,12 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 ### BB-39: Home approval card title wrapped one word per line on mobile
 
 - Symptom: on narrow viewports (~375px) the Home "What needs you" approval card's title wrapped one word per line ("Hachi / wants / to / send…"), unlike the `/approvals` screen's equivalent card.
-- Root cause: `ApprovalCard` (Home, `routes/index.tsx`) put the Decline/Allow-once buttons as a `flexShrink:0` sibling of the title in the same horizontal flex row as the icon badge.
+- Root cause: `ApprovalCard` (Home, `features/home/components/ApprovalCard.tsx`) put the Decline/Allow-once buttons as a `flexShrink:0` sibling of the title in the same horizontal flex row as the icon badge.
   The title's `flex:1; minWidth:0` column absorbed all the squeeze, shrinking to near-zero width once the fixed-size icon + action buttons claimed their space.
   `/approvals`' `ApprovalCard` never had this bug because its actions already live in a separate full-width row below the header (`.hachi-approval-actions`, with a `flex-wrap`/`min-height:44px` mobile rule in `responsive.css`).
 - Avoid: any card with fixed-size trailing controls (buttons, badges) next to a variable-width title must not put those controls in the same flex row as a `flex:1; minWidth:0` title column.
   Give the controls their own full-width row instead, regardless of how much width looks available at desktop breakpoints.
-- Locked by: `frontend/src/routes/-index.ApprovalCard.test.tsx` (asserts the actions block is a DOM sibling of the header row, not nested inside it).
+- Locked by: `frontend/src/features/home/components/ApprovalCard.test.tsx` (asserts the actions block is a DOM sibling of the header row, not nested inside it).
 
 ### BB-38: `KennelConsent` rules-of-hooks violation: the browse↔consent transition could crash the overlay tree
 
@@ -667,7 +667,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   - Implemented (`handle_slash_command` in `src/hachi/gateway/slash_commands.py`): `/memory <query>` now calls the same `control_plane.memory_recall()` backing `GET /memory/recall` and renders the hits as text; `/remember <fact>` now calls the same `control_plane.add_memory_fact(group="user_profile", ...)` backing `POST /memory/facts`.
     Both return a usage hint when called with no argument instead of silently no-op'ing.
     `_SLASH_HELP_TEXT` updated to list them.
-  - Deleted from `README.md`'s slash-command line and (where present) the frontend composer's `SLASH_ITEMS` (`frontend/src/components/conversation/ConversationComposer.tsx`): `/clear`, `/compact`, `/new`, `/plan`, `/deep-research`, `/settings`, `/setup`, `/quit`.
+  - Deleted from `README.md`'s slash-command line and (where present) the frontend composer's `SLASH_ITEMS` (`frontend/src/features/conversation/components/composer/useSlashMenu.ts`): `/clear`, `/compact`, `/new`, `/plan`, `/deep-research`, `/settings`, `/setup`, `/quit`.
     They have no backing endpoint reachable from a text-reply-only slash handler, and building the client-side plumbing for each is non-trivial new work, not a wire-in.
     Also deleted the frontend-only fakes `/routine`, `/dry-run`, `/budget`, `/delegate` (zero backing anywhere).
   - Deliberately not implemented (flagged, not silently dropped): `/forget <query>`.
@@ -1068,7 +1068,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: `adaptApproval()` (approvals.ts) correctly sets `expiresAt: 0` as a sentinel for "no server expiry."
   But `tickApprovals()` (store.ts) tested `a.expiresAt <= now`, and `0 <= Date.now()` is always true, so every live approval expired immediately.
   The shared 1-second interval in `useCountdown.ts` called `tickApprovals()` whenever any approval card was mounted.
-- Fix: (1) `tickApprovals` returns early when `dataMode === 'live'` (belt-and-braces). (2) The expiry filter now guards `a.expiresAt > 0 && a.expiresAt <= now`; the keep-filter mirrors it. (3) The `ApprovalCard` in `routes/index.tsx` renders a "no auto-decline" note (Hachi waits until you decide) when `expiresAt <= 0`, matching the existing copy in `routes/approvals.tsx`.
+- Fix: (1) `tickApprovals` returns early when `dataMode === 'live'` (belt-and-braces). (2) The expiry filter now guards `a.expiresAt > 0 && a.expiresAt <= now`; the keep-filter mirrors it. (3) The `ApprovalCard` in `features/home/components/ApprovalCard.tsx` renders a "no auto-decline" note (Hachi waits until you decide) when `expiresAt <= 0`, matching the existing copy in `routes/approvals.tsx`.
 - Avoid: never use `expiresAt <= now` without first guarding `expiresAt > 0`; zero is the "no expiry" sentinel throughout the approval domain.
 - Locked by: `frontend/src/lib/store/store.test.ts` (the `tickApprovals` live sentinel and mock expiry tests, BB-77).
 
@@ -1120,7 +1120,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   Switching `authSel` did not reset it, so any previously-applied target would show the badge on every subsequent target.
 - Fix: replaced `authApplied: boolean` with `authAppliedTarget: string | null`.
   `applyPatch()` sets it to the current `authSel`; `revertPatch()` clears it to `null`.
-  In `authoring.tsx`, `const authApplied = authAppliedTarget === authSel`, so a different selected target doesn't match and no reset is needed.
+  In `features/authoring/Authoring.tsx`, `const authApplied = authAppliedTarget === authSel`, so a different selected target doesn't match and no reset is needed.
 - Avoid: never use a global boolean flag for "this action was performed" when the action is scoped to a selected item; track the item identity instead.
 - Locked by: `frontend/src/lib/store/store.test.ts` (the `applyPatch` per-target applied-state tests, BB-81).
 
@@ -1177,7 +1177,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 
 ### BB-85: Two approval card implementations disagreed: low and medium risk showed a filled allow-once button on the approvals screen
 
-- Symptom: `ApprovalCard` in `routes/index.tsx` and `ApprovalCard` in `routes/approvals.tsx` were independent implementations.
+- Symptom: `ApprovalCard` in `features/home/components/ApprovalCard.tsx` and `ApprovalCard` in `routes/approvals.tsx` were independent implementations.
   The approvals screen made "Allow once" a solid filled brand-red button for low and medium risk.
   The visually dominant choice was the one that bypasses the leash, violating Nielsen error-prevention.
   `LeashPrompt` (the design-correct card) was used in conversation/run but not on the dedicated approval screens.
@@ -1189,11 +1189,11 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   Both `ApprovalCard` functions replaced with `<LeashPrompt />` composition.
   `hachi-leash-decline-high-btn` class added to `interactive.css` (resting background in class per BB-76).
 - Avoid: never duplicate approval-card markup; the design contract for equal-weight decisions lives once, in `LeashPrompt`.
-- Locked by: `frontend/src/components/brand/LeashPrompt.test.tsx` (the `LeashPrompt` button-weighting tests, BB-85); `frontend/src/routes/-index.ApprovalCard.test.tsx` (the Home `ApprovalCard` action-row layout tests; the structural invariant still holds via `LeashPrompt`'s layout).
+- Locked by: `frontend/src/components/brand/LeashPrompt.test.tsx` (the `LeashPrompt` button-weighting tests, BB-85); `frontend/src/features/home/components/ApprovalCard.test.tsx` (the Home `ApprovalCard` action-row layout tests; the structural invariant still holds via `LeashPrompt`'s layout).
 
 ### BB-86: Overflow approval count was non-interactive text with wrong terminology
 
-- Symptom: when more than 3 approvals were pending, `routes/index.tsx` showed a `<div>` reading "scroll down in the Leash tab to see all", with `cursor: default`, no keyboard access, and the term "Leash tab" instead of the correct route `/approvals`.
+- Symptom: when more than 3 approvals were pending, the Home screen (`features/home/Home.tsx`) showed a `<div>` reading "scroll down in the Leash tab to see all", with `cursor: default`, no keyboard access, and the term "Leash tab" instead of the correct route `/approvals`.
   Impossible to navigate from keyboard.
 - Root cause: the overflow count was rendered as a plain div with `cursor: default` instead of a navigable element.
   The copy referenced a "tab" that doesn't exist in the current navigation model.
@@ -2335,6 +2335,177 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: run agent-written commands only through `run_contained`; don't call `subprocess.run` with `timeout` or `capture_output` on them.
   A descendant that calls `setsid()` itself still escapes the group, and on Windows a timeout kills only the direct child.
 - Locked by: `tests/integration/test_command_containment.py::test_sandbox_timeout_kills_the_script_and_its_children`, `tests/integration/test_command_containment.py::test_shell_script_timeout_kills_background_children` and `tests/integration/test_command_containment.py::test_runaway_output_does_not_exhaust_parent_memory`.
+
+### BB-199: Three icons rendered as blank space
+
+- Symptom: the Copy button under each Hachi reply, the past-conversation banner, and the button that hides a revealed API key showed an empty gap where their icon belonged.
+- Root cause: they passed `copy`, `lock`, and `eye-off` to `Icon` in `frontend/src/components/icons/Icon.tsx`, which had no shape for those names and renders an empty `<svg>` for an unknown name.
+  The icon test only checked a fixed list of registered names, so a name that a screen used but the set lacked went unnoticed.
+- Fix: the three icons are in the set, and a test renders every icon name the source passes.
+- Avoid: when a screen uses a new icon name, add its shape to `Icon.tsx` in the same change.
+- Locked by: `frontend/src/components/icons/Icon.test.tsx` ("renders real markup for every icon name in the source").
+
+### BB-200: Enter couldn't send a slash command with an argument
+
+- Symptom: in the conversation composer, Enter on `/remember my dog is called Hachi` rewrote the draft to `/remember ` and dropped the argument, Enter on a completed `/memory ` picked the command again instead of sending, and after Escape hid the menu Enter did nothing; only the send button worked.
+- Root cause: the conversation composer (its slash menu is now `frontend/src/features/conversation/components/composer/useSlashMenu.ts`) kept the slash menu open while the first word still matched a command, even after a space, and its key handler checked the store's `slashOpen` (the draft starts with `/`) instead of whether the menu was showing, so Enter always went to the menu.
+- Fix: the menu closes once a space follows the command, and the key handler acts on the menu only while it is visible.
+- Avoid: route keys to a popup only while the popup is on screen, not on the condition that first opened it.
+- Locked by: `frontend/src/features/conversation/components/composer/ConversationComposer.test.tsx` (the four BB-200 tests).
+
+### BB-201: Six hover and focus effects on the home screen never showed
+
+- Symptom: on the Home screen, hovering a run card, a starter chip, the Ask Hachi button, or either first-run button changed nothing, and focusing the ask input showed its focus shadow but kept the plain border instead of turning brand red.
+- Root cause: each element set its resting `background` or `border` in an inline `style`, and `interactive.css` changed the same property in a `:hover` or `:focus` rule.
+  An inline style beats any class rule, so the state rule never applied.
+  This is the mirror image of BB-76, which noted the hazard and left it unaudited.
+- Fix: the resting values moved from the inline styles into base rules on the same classes (`.hachi-runcard-home`, `.hachi-home-ask-input`, `.hachi-ask-hachi-btn`, `.hachi-starter-chip`), so the state rules can override them.
+  The "Start your first task" button already had its background in `.hachi-mcp-submit-btn`, so its inline copy was dropped.
+  "Connect integrations" had used `.hachi-ghost-icon-btn-bg`, whose transparent base would have changed its resting look, so it got its own `.hachi-first-run-setup-btn` with the same canvas background and cream hover.
+  Resting screenshots are unchanged.
+- Avoid: never set inline a property that a `:hover`, `:focus`, or `:active` rule of the element's class changes; give the class the resting value instead.
+- Locked by: `frontend/tests/home-hover.test.tsx`, which renders Home with data and in its first-run state and fails on any element whose inline style shadows one of its classes' state rules (with a negative control and an anti-vacuity count).
+  The Work screen's run list uses `.hachi-runcard-home` with the same inline border, so its hover is still dead until that screen moves to CSS Modules.
+
+### BB-202: Authoring showed answers for the target you had just left
+
+- Symptom: on the Authoring screen, generate a patch for one target and pick another before it finishes.
+  The first target's diff then appeared under the second target's name with Reject and Apply, and Apply sent the second target's name to the gateway, which writes whatever proposal it holds for that target (or fails with "No pending proposal").
+  Generate also stayed busy on the new target until the old call returned, and a slow source fetch or its error could land on the new target the same way.
+  The worst case is a save: reindexing makes it slow, and its reload put the saved target's text in the viewer under the newly picked target's name, so Edit and Save would write that text into the wrong file.
+  A late apply also marked the newly picked target as applied, with a Revert button that reverted that target, and cleared a patch you had since generated for it; a late revert cleared another target's applied mark.
+- Root cause: each async call reported its result to whatever target was selected when it returned.
+  The reset effect cleared the draft when the target changed, but not a call still in flight, `loadAuthoringSource()` wrote its result to the store's `authSource` unconditionally, and the store's `applyPatch()` and `revertPatch()` read the target from `authSel` instead of being told it.
+- Fix: `usePatchDraft` counts target changes and drops a generate result when the count moved while it ran, and the reset also clears the busy state.
+  `useAuthoringTargets` ignores a source error from an effect run that has been cleaned up.
+  `loadAuthoringSource()` leaves `authSource` alone when the selection is no longer the target it loaded.
+  `applyPatch(target)` and `revertPatch(target)` take the target from `applyAuthoring()` and `revertAuthoring()`, and a revert clears the applied mark only when it belongs to that target; a finished apply clears the diff only when the target hasn't changed.
+- Avoid: when a screen works on a selected item, check that the item is still selected before showing or storing the answer to an async call made for it.
+- Locked by: `frontend/src/features/authoring/Authoring.test.tsx` (the "after you switch targets" tests) and `frontend/src/lib/data/domains/authoring.test.ts`.
+
+### BB-203: A failed apply on the authoring screen threw the patch away
+
+- Symptom: on the Authoring screen, when applying a generated patch failed (the gateway was busy, or a network error), an error toast appeared and the patch vanished with its Reject and Apply buttons.
+  The gateway still held the proposal, but there was nothing on screen to retry, so you had to generate the patch again.
+- Root cause: `applyAuthoring()` caught the error and resolved the same way it did on success, and the screen cleared the generated diff whenever it resolved.
+  Its own comment said a failure leaves the patch unapplied "so the user can retry", but nothing kept the patch.
+- Fix: `applyAuthoring()` resolves to whether the patch was applied, and `usePatchDraft` clears the diff only when it was.
+- Avoid: when a wrapper turns errors into a toast, return whether the call worked, so callers don't treat a failure as done.
+- Locked by: `frontend/src/features/authoring/Authoring.test.tsx` (the apply failure test) and `frontend/src/lib/data/domains/authoring.test.ts` (the `applyAuthoring` result tests).
+
+### BB-204: The authoring screen ran off the right edge of a phone
+
+- Symptom: on a phone, the Authoring screen's targets list, code viewer, and generate panel were wider than the screen.
+  The Diff and Source toggle, Edit, Generate, Reject, and Apply sat past the right edge, out of reach.
+  Any `.og` file with a line longer than about 40 characters did it, and so did a long target name.
+  Once the grid fit, the viewer header still cut off Edit, because the file name beside it couldn't shrink, and the patch summary squeezed "Apply patch" onto two lines and past its row (at tablet width too).
+- Root cause: at phone width, `responsive.css` stacks the grid with `grid-template-columns: 1fr`.
+  A bare `1fr` track is `minmax(auto, 1fr)`, so the column can't shrink below its widest unbreakable content, and the code lines (`white-space: pre`) and target names (`nowrap`) are unbreakable.
+  The desktop grid avoids this with `minmax(0, 1fr)`, and the phone rule dropped the zero minimum.
+  In the viewer header and the patch summary, the name and the summary text are flex items, which by default can't shrink below their longest word either.
+- Fix: the phone rule uses `minmax(0, 1fr)`, so the column fits the screen and long lines and names are clipped inside it, as they are on a desktop.
+  The viewer's file name shrinks with an ellipsis, and the patch summary wraps its actions onto their own line when the text needs the room.
+- Avoid: a grid track that holds code, `nowrap` text, or other unbreakable content needs a zero minimum, `minmax(0, 1fr)`, not a bare `1fr`.
+- Locked by: `frontend/tests/authoring-phone.test.tsx`, which reads the phone rule and fails when its flexible track has no zero minimum, and checks that the header name and the summary carry the rules that let them give way.
+
+### BB-205: The revert button on the authoring screen never showed its hover
+
+- Symptom: on the Authoring screen, after applying a patch, hovering the Revert button changed nothing.
+- Root cause: the button used `.hachi-ghost-icon-btn-bg`, whose `:hover` rule changes the background, but it set its resting canvas background inline, and an inline style beats a class rule (the BB-201 pattern).
+  The selected target row did the same with its tint, which hid the row hover only where it was meant to stay hidden.
+- Fix: Revert has its own `.hachi-auth-revert-btn` class with the canvas background and the cream hover, as BB-201 did for the first-run setup button, because the ghost class's transparent base would change its resting look.
+  The selected row's tint moved from the inline style to a `.hachi-auth-target-row[aria-current="true"]` rule after the `:hover` rule, so it still wins there and nothing shadows the hover rule.
+  Resting screenshots are unchanged.
+- Avoid: never set inline a property that a `:hover`, `:focus`, or `:active` rule of the element's class changes; give the class the resting value instead.
+- Locked by: `frontend/tests/authoring-hover.test.tsx`, which renders each state of the screen and runs the BB-201 check from `frontend/tests/state-rules.ts`, now shared with `frontend/tests/home-hover.test.tsx`.
+
+### BB-206: The authoring error banners' dismiss buttons had no name
+
+- Symptom: a screen reader announced the button that dismisses a save error or a generate error on the Authoring screen as just "button".
+- Root cause: each button held only an `Icon`, which is `aria-hidden` unless it gets a label, and the button had no `aria-label`.
+- Fix: both buttons have `aria-label="Dismiss"`, as the toast's dismiss button does.
+- Avoid: give every icon-only button an `aria-label`.
+- Locked by: `frontend/src/features/authoring/Authoring.test.tsx` (the dismiss button tests), which find the buttons by role and name.
+
+### BB-207: The OG explorer divided by a full pass of zero
+
+- Symptom: selecting a node with only a summary in the OG explorer showed `−-Infinity% tokens`, and its bar fell back to its minimum width.
+  A node whose index pass cost more than its full pass, such as a short body with many keywords, showed a doubled minus like `−-50% tokens`, and its bar ran past the end of its track, over the "vs full" label.
+- Root cause: the detail card's savings line divided the index tokens by the full tokens and printed a fixed `−` before the result.
+  The gateway estimates the full pass from a node's heavy blocks (`og_graph_from_engine`), so a node without them gets 0, while the index pass (name and keywords) is at least 1 token.
+- Fix: `SavingsBar` shows an empty value and no bar fill when the full pass is 0, prints a `+` and the muted color when the index pass costs more, and stops the bar at the end of its track.
+- Avoid: guard every ratio of gateway token counts against a zero or smaller denominator; the estimates can be 0.
+- Locked by: `frontend/src/features/og/OgExplorer.test.tsx` (the BB-207 tests).
+
+### BB-208: Arrow keys in the OG graph moved the graph instead of the focus
+
+- Symptom: in the OG explorer's graph, pressing Down on the center node jumped into its first dependency and re-centered the graph there, and every further press walked one level deeper.
+  You could never step down to a second dependency, and Left or Up on the new center did nothing, so you couldn't step back.
+- Root cause: the arrow keys selected the next node in a list ordered left to right, then top to bottom, and selecting a node re-centers the graph on it.
+  The re-centered graph shows that node's own neighborhood, so the list the keys stepped through changed after every press, with the new center first.
+- Fix: the arrow keys move focus through the nodes on screen, and focus lights a node and its neighbors as a hover does.
+  Enter or Space selects the focused node, as a click does, and only that re-centers the graph.
+- Avoid: in a view that rearranges itself around the selection, keyboard navigation moves focus; selection stays an explicit action.
+- Locked by: `frontend/src/features/og/OgExplorer.test.tsx` (the BB-208 tests).
+
+### BB-209: The OG explorer said the skill index was empty while it loaded
+
+- Symptom: until the OG explorer's first load ended, it said "Skill index is empty", that the gateway was connected but no `.og` skills had been indexed, and its stat cards read 0 nodes, 0.0K, 0, and 0%.
+  On a slow gateway that false message stayed up for as long as the load took.
+- Root cause: the screen showed the empty state whenever it had no nodes, and `loadOg` set no `loaded` flag, so the screen couldn't tell a load in flight from an empty index.
+  The other data screens keep a flag in the store's `loaded` record and show `PendingCard` until it is set.
+- Fix: `loaded` has an `og` flag, which `loadOg` sets when its first fetch ends, whether it succeeds or fails, and in mock mode before it returns (BB-197).
+  Until then the graph card shows `PendingCard` ("Loading the graph…") and the stat cards show an empty value.
+- Avoid: a screen whose data arrives from a loader shows a loading state until the loader's `loaded` flag is set, never its empty state.
+- Locked by: `frontend/src/features/og/OgExplorer.test.tsx` (the BB-209 tests), `frontend/src/lib/data/domains/og.test.ts`, and the og case in `frontend/src/lib/data/domains/loadedInMockMode.test.ts`.
+
+### BB-210: Long node names pushed the OG explorer's pill and count out of view
+
+- Symptom: in the OG explorer, selecting a node with a long name, such as `summarize_quarterly_customer_feedback_threads`, pushed its kind pill out of the detail card, which clipped it, even on a desktop.
+  In the tree view on a phone, the same name ran over the row's token count, which the card's edge cut off.
+- Root cause: both names are flex items with `flex: 1`, and a flex item can't shrink below its longest unbreakable word unless it has `min-width: 0` (the BB-204 pattern).
+- Fix: the detail card's name can shrink and wraps anywhere, so the whole name stays readable beside the pill.
+  The tree row's name can shrink and ends with an ellipsis, so the row stays one line and the count stays in view; the full name is in the detail card.
+  Names that fit render as before.
+- Avoid: a flex item that holds a name or other unbreakable text, next to something that must stay visible, needs `min-width: 0` and a wrap or an ellipsis.
+- Locked by: `frontend/tests/og-names.test.tsx`, which reads the rules each name gets from its inline style or its CSS Module, through the helpers in `frontend/tests/module-css.ts` that it now shares with `frontend/tests/authoring-phone.test.tsx`.
+
+### BB-211: The OG graph's focus ring never showed
+
+- Symptom: in the OG explorer's graph, a node reached with Tab lit its neighborhood exactly as a mouse hover does, and nothing marked it as focused.
+- Root cause: each node draws a ring for keyboard focus with `opacity={0}` and the class `og-focus-ring`, under a comment saying it shows on keyboard focus, but no stylesheet ever had a rule for that class.
+  The node's own outline is turned off inline, so the browser's focus outline didn't show either.
+- Fix: `g:focus-visible > .og-focus-ring` sets `opacity: 1`, which overrides the opacity attribute, so the brand ring shows around a node with keyboard focus and not on a click.
+- Avoid: an element hidden until a state needs the rule that shows it; check that its class has one, and test for it.
+- Locked by: `frontend/tests/og-hover.test.tsx` (the BB-211 tests), which finds a `:focus-visible` rule that shows the rendered ring, in the global stylesheets or the screen's CSS Modules.
+
+### BB-212: The OG explorer's connection chips never showed their hover
+
+- Symptom: hovering a chip under Connections in the OG explorer changed nothing.
+- Root cause: `.hachi-og-chip:hover` sets a background, but each chip set its resting canvas background inline, and an inline style beats a class rule (the BB-201 pattern).
+  The tree's selected row set its tint inline the same way, which hid nothing visible, since the hover is the same tint, but shadowed the hover rule.
+- Fix: the chip's resting background is a `.hachi-og-chip` base rule, and the selected row's tint is a `.hachi-og-tree-row[aria-current="true"]` rule after the hover rule.
+  Resting screenshots are unchanged.
+- Avoid: never set inline a property that a `:hover`, `:focus`, or `:active` rule of the element's class changes; give the class the resting value instead.
+- Locked by: `frontend/tests/og-hover.test.tsx` (the BB-212 tests), which runs the BB-201 check from `frontend/tests/state-rules.ts` over the graph, the detail cards, and the tree.
+
+### BB-213: The OG explorer's view toggle didn't say which view was on
+
+- Symptom: a screen reader announced the OG explorer's Graph and Tree buttons as two plain buttons, never which view was showing.
+- Root cause: the toggle showed the active view only by its background and text color.
+- Fix: each button sets `aria-pressed` to whether its view is on.
+- Avoid: a toggle that shows its state by color also exposes it with `aria-pressed` or `aria-selected`.
+- Locked by: `frontend/src/features/og/OgExplorer.test.tsx` (the BB-213 test), which finds each button by its pressed state.
+
+### BB-214: Memory fact round-trip passed, failed, or skipped on the same code
+
+- Symptom: `tests/test_cockpit_gaps.py::TestMemoryCRUD::test_add_and_delete_core_memory_fact` could pass, fail, or skip in a full parallel run, and pass when run alone.
+- Root cause: under load ChromaDB could not create another collection in the same process, so the test skipped.
+  The skip path left when ChromaDB was removed in 05967fb.
+  Tests in one worker still shared one Hachi home, so a fact one test added was still there for the next.
+- Avoid: give a live memory round-trip its own Hachi home.
+  Assert GET /memory has `core_memory` after the session boots, and fail if the fact is missing; never skip that path.
+- Locked by: `tests/test_cockpit_gaps.py::TestMemoryCRUD::test_add_and_delete_core_memory_fact`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

@@ -1,0 +1,11 @@
+.manageButton {
+  width: 100%;
+  padding: 13px;
+  padding-left: 16px;
+  border: none;
+  color: var(--hachi-trust);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease);
+}

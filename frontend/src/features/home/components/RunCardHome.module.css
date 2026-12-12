@@ -1,0 +1,64 @@
+.card {
+  background: var(--hachi-surface);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease);
+  border-radius: 16px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.title {
+  font-weight: 500;
+  font-size: 15px;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.statusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.progressTrack {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--hachi-line);
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  background: var(--hachi-brand);
+  border-radius: 999px;
+  transition: width var(--dur-slow) var(--ease);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.cost {
+  font-variant-numeric: tabular-nums;
+}

@@ -104,7 +104,7 @@ describe('applyPatch: per-target applied state (BB-81)', () => {
     useStore.setState({ authSel: 'brain.og', authAppliedTarget: null } as Parameters<
       typeof useStore.setState
     >[0]);
-    useStore.getState().applyPatch();
+    useStore.getState().applyPatch('brain.og');
     expect((useStore.getState() as unknown as Record<string, unknown>).authAppliedTarget).toBe(
       'brain.og',
     );
@@ -114,7 +114,7 @@ describe('applyPatch: per-target applied state (BB-81)', () => {
     useStore.setState({ authSel: 'brain.og', authAppliedTarget: null } as Parameters<
       typeof useStore.setState
     >[0]);
-    useStore.getState().applyPatch();
+    useStore.getState().applyPatch('brain.og');
     const state = useStore.getState() as unknown as Record<string, unknown>;
     // When authSel is settings.toml, the derivation should differ
     expect(state.authAppliedTarget !== 'settings.toml').toBe(true);
@@ -124,7 +124,7 @@ describe('applyPatch: per-target applied state (BB-81)', () => {
     useStore.setState({ authSel: 'brain.og', authAppliedTarget: 'brain.og' } as Parameters<
       typeof useStore.setState
     >[0]);
-    useStore.getState().revertPatch();
+    useStore.getState().revertPatch('brain.og');
     expect(
       (useStore.getState() as unknown as Record<string, unknown>).authAppliedTarget,
     ).toBeNull();

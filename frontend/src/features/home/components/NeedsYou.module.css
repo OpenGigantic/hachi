@@ -1,0 +1,29 @@
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+}
+
+.leashIcon {
+  color: var(--hachi-brand);
+  display: inline-flex;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 16px;
+}
+
+.count {
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}

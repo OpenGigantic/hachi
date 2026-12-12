@@ -1,0 +1,19 @@
+.button {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  border: 0.5px solid var(--hachi-line);
+  font: 500 12px var(--font-body);
+  cursor: pointer;
+}
+
+.buttonSpeaking {
+  color: var(--hachi-brand);
+}
+
+.buttonIdle {
+  color: var(--hachi-muted);
+}
