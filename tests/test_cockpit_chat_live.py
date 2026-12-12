@@ -18,12 +18,14 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+import time
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from textual.app import App, ComposeResult
 
+from hachi.client.gateway import GatewayError
 from hachi.client.models import Approval
 from hachi.client.sse import RuntimeEvent
 from hachi.tui.cockpit.data import CockpitData
@@ -142,6 +144,98 @@ class TestChatViewOffline:
                 await pilot.pause()
                 mock_data.start_session.assert_not_called()
                 mock_data.send.assert_not_called()
+
+        _run(_body())
+
+    def test_live_send_failure_is_visible_to_the_user(self) -> None:
+        """A rejected prompt must not silently become an empty streaming line."""
+        mock_data = MagicMock(spec=CockpitData)
+        mock_data.is_live = True
+        mock_data.start_session.return_value = "session-1"
+        mock_data.stream.return_value = iter(())
+        mock_data.send.side_effect = GatewayError("backend unavailable")
+
+        async def _body() -> None:
+            async with _OfflineApp().run_test(headless=True) as pilot:
+                chat = pilot.app.query_one("#view-chat", ChatView)
+                chat._data = mock_data
+                chat._on_composer_submit("hello")
+                for _ in range(50):
+                    await pilot.pause(0.01)
+                    if any(m.speaker == "hachi" and m.text for m in chat._messages):
+                        break
+                replies = [m.text for m in chat._messages if m.speaker == "hachi"]
+                assert replies, "the user got no feedback after the send failed"
+                assert "backend unavailable" in " ".join(replies)
+                assert not any(m.is_streaming for m in chat._messages)
+
+        _run(_body())
+
+    def test_submit_does_not_block_the_ui_while_sending(self) -> None:
+        """A slow send must run off the Textual main thread."""
+        mock_data = MagicMock(spec=CockpitData)
+        mock_data.is_live = True
+        mock_data.start_session.return_value = "session-1"
+        mock_data.stream.return_value = iter(())
+
+        def _slow_send(_sid: str, _text: str, timeout: float | None = None) -> dict[str, object]:
+            threading.Event().wait(0.6)
+            return {"response": "slow reply"}
+
+        mock_data.send.side_effect = _slow_send
+
+        async def _body() -> None:
+            async with _OfflineApp().run_test(headless=True) as pilot:
+                chat = pilot.app.query_one("#view-chat", ChatView)
+                chat._data = mock_data
+                started = time.monotonic()
+                chat._on_composer_submit("hello")
+                elapsed = time.monotonic() - started
+                assert elapsed < 0.25, f"submit blocked the UI thread for {elapsed:.2f}s"
+
+        _run(_body())
+
+    def test_send_response_renders_when_stream_emits_no_deltas(self) -> None:
+        """Slash commands and non-streaming replies must render the POST response."""
+        mock_data = MagicMock(spec=CockpitData)
+        mock_data.is_live = True
+        mock_data.start_session.return_value = "session-1"
+        mock_data.stream.return_value = iter(())
+        mock_data.send.return_value = {"response": "available commands: /help"}
+
+        async def _body() -> None:
+            async with _OfflineApp().run_test(headless=True) as pilot:
+                chat = pilot.app.query_one("#view-chat", ChatView)
+                chat._data = mock_data
+                chat._on_composer_submit("/help")
+                for _ in range(50):
+                    await pilot.pause(0.01)
+                    if any(m.speaker == "hachi" and m.text for m in chat._messages):
+                        break
+                replies = [m.text for m in chat._messages if m.speaker == "hachi"]
+                assert replies == ["available commands: /help"]
+                assert not any(m.is_streaming for m in chat._messages)
+
+        _run(_body())
+
+    def test_start_session_failure_is_visible(self) -> None:
+        """A failed session boot must not print a fake working reply."""
+        mock_data = MagicMock(spec=CockpitData)
+        mock_data.is_live = True
+        mock_data.start_session.side_effect = GatewayError("gateway boot timed out")
+
+        async def _body() -> None:
+            async with _OfflineApp().run_test(headless=True) as pilot:
+                chat = pilot.app.query_one("#view-chat", ChatView)
+                chat._data = mock_data
+                chat._on_composer_submit("hello")
+                for _ in range(50):
+                    await pilot.pause(0.01)
+                    if any(m.speaker == "hachi" and m.text for m in chat._messages):
+                        break
+                replies = [m.text for m in chat._messages if m.speaker == "hachi"]
+                assert "gateway boot timed out" in " ".join(replies)
+                assert "Working on that now" not in " ".join(replies)
 
         _run(_body())
 

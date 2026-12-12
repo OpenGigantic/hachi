@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
@@ -44,6 +45,7 @@ from hachi.core.events import (
     TOOL_CALL_COMPLETED,
     TOOL_CALL_STARTED,
 )
+from hachi.tui.cockpit import chat_turn
 from hachi.tui.cockpit.base import CockpitView
 from hachi.tui.theme import (
     AMBER,
@@ -90,7 +92,6 @@ _EV_PERM_REQUESTED = PERMISSION_REQUESTED  # "permission.requested"
 _EV_CHAT_COMPLETED = SESSION_CHAT_COMPLETED  # "session.chat.completed"
 _EV_CHAT_STARTED = SESSION_CHAT_STARTED  # "session.chat.started"
 _EV_CANCELLED = SESSION_CANCELLED  # "session.turn.cancelled"
-
 
 class _TranscriptMessage:
     """Mutable transcript entry.  speaker: 'you' | 'hachi' | 'tool'."""
@@ -199,6 +200,7 @@ class ChatView(CockpitView):
         self._last_seq: int = 0
         self._stop = threading.Event()
         self._stream_worker: Worker[None] | None = None
+        self._reply_text_seen = False
 
         # In-memory transcript. It starts empty: a first run shows the empty
         # state and starter prompts instead of a fabricated conversation.
@@ -265,15 +267,10 @@ class ChatView(CockpitView):
     # ------------------------------------------------------------------
 
     def _on_composer_submit(self, text: str) -> None:
-        """Append the user message then either stream a live reply or echo locally.
+        """Append the user message, then send and stream it on worker threads.
 
-        Live path (is_live):
-          1. Lazy-create a session if needed.
-          2. POST the message via cockpit_data.send().
-          3. Spin a thread worker to stream the reply.
-
-        Offline / error path:
-          Appends a local-echo stub reply so demo/offline mode still works.
+        The session boot, the POST, and the SSE stream all run off the Textual
+        main thread so a slow turn cannot freeze the UI.
         """
         stripped = text.strip()
         if not stripped:
@@ -289,31 +286,32 @@ class ChatView(CockpitView):
             self._render_transcript()
             return
 
-        # ── Live path ──────────────────────────────────────────────
-        # Lazy session creation
-        if self._session_id is None:
-            sid = data.start_session()
-            if sid is None:
-                # start_session failed: fall back to local echo
-                self._messages.append(_TranscriptMessage("hachi", "Got it. Working on that now."))
-                self._render_transcript()
-                return
-            self._session_id = sid
-
-        # POST the message (fire-and-forget; streaming carries the reply)
-        data.send(self._session_id, stripped)
-
-        # Seed an empty streaming hachi line with a caret
-        self._messages.append(_TranscriptMessage("hachi", "", is_streaming=True))
-        self._render_transcript()
-
-        # Reset stop event and launch worker
-        self._stop = threading.Event()
-        self._stream_worker = self.run_worker(
-            self._stream_thread_worker,
+        self.run_worker(
+            partial(self._send_thread_worker, stripped),
             thread=True,
             exclusive=True,
+            group="send",
         )
+
+    def _send_thread_worker(self, text: str) -> None:
+        """Boot the session, POST the prompt, and report back on the UI thread."""
+        chat_turn.send_thread_worker(self, text)
+
+    def _begin_live_turn(self, session_id: str) -> None:
+        """Record the session, seed the streaming reply, and open the SSE stream."""
+        chat_turn.begin_live_turn(self, session_id)
+
+    def _on_send_result(self, result: dict[str, object]) -> None:
+        """Render the POST response when SSE produced no text deltas."""
+        chat_turn.on_send_result(self, result)
+
+    def _show_send_error(self, exc: GatewayError) -> None:
+        """Show a rejected prompt instead of leaving an empty reply line."""
+        chat_turn.show_send_error(self, exc)
+
+    def _msg(self, speaker: str, text: str, *, is_streaming: bool = False) -> _TranscriptMessage:
+        """Build a transcript entry for a turn callback."""
+        return _TranscriptMessage(speaker, text, is_streaming=is_streaming)
 
     # ------------------------------------------------------------------
     # Stream worker (thread)
@@ -404,6 +402,8 @@ class ChatView(CockpitView):
 
     def _append_to_streaming_line(self, delta: str) -> None:
         """Append *delta* to the last in-progress hachi message."""
+        if delta:
+            self._reply_text_seen = True
         for msg in reversed(self._messages):
             if msg.speaker == "hachi" and msg.is_streaming:
                 msg.text += delta

@@ -1,0 +1,108 @@
+"""Run one chat turn's session boot and POST off the Textual main thread."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Protocol
+
+from hachi.client.gateway import GatewayError
+
+if TYPE_CHECKING:
+    from hachi.tui.cockpit.views.chat import ChatView
+
+log = logging.getLogger(__name__)
+
+Dispatch = Callable[..., object]
+
+# A turn runs the whole agent loop, so the 15s metadata timeout is far too short.
+TURN_TIMEOUT_SECONDS = 900.0
+
+
+class TurnGateway(Protocol):
+    """The two gateway calls a chat turn needs."""
+
+    def start_session(self) -> str | None:
+        """Create a chat session and return its id, or None when the gateway gives none."""
+
+    def send(
+        self, session_id: str, text: str, timeout: float | None = None
+    ) -> dict[str, object]:
+        """POST one prompt and return the gateway response."""
+
+
+def run_chat_turn(
+    data: TurnGateway,
+    session_id: str | None,
+    text: str,
+    *,
+    timeout: float,
+    dispatch: Dispatch,
+    on_session: Callable[[str], None],
+    on_result: Callable[[dict[str, object]], None],
+    on_error: Callable[[GatewayError], None],
+) -> None:
+    """Boot a session if needed, send *text*, and report back on the UI thread."""
+    try:
+        resolved_session = session_id or data.start_session()
+        if resolved_session is None:
+            raise GatewayError("Could not start a session with the gateway.")
+        dispatch(on_session, resolved_session)
+        result = data.send(resolved_session, text, timeout=timeout)
+        dispatch(on_result, result)
+    except GatewayError as exc:
+        dispatch(on_error, exc)
+    except Exception:
+        # Boundary: this runs on the Textual worker thread, so one bad turn
+        # must not take down the TUI.
+        log.exception("chat send failed on an unexpected error")
+        dispatch(on_error, GatewayError("Unexpected chat error."))
+
+
+def send_thread_worker(host: ChatView, text: str) -> None:
+    """Run one prompt turn for *host* on a worker thread."""
+    data = host._data
+    if data is None:
+        return
+    run_chat_turn(
+        data,
+        host._session_id,
+        text,
+        timeout=TURN_TIMEOUT_SECONDS,
+        dispatch=host.app.call_from_thread,
+        on_session=host._begin_live_turn,
+        on_result=host._on_send_result,
+        on_error=host._show_send_error,
+    )
+
+
+def begin_live_turn(host: ChatView, session_id: str) -> None:
+    """Record the session, seed the streaming reply, and open the SSE stream."""
+    host._session_id = session_id
+    host._reply_text_seen = False
+    host._messages.append(host._msg("hachi", "", is_streaming=True))
+    host._render_transcript()
+    host._stop = threading.Event()
+    host._stream_worker = host.run_worker(
+        host._stream_thread_worker, thread=True, exclusive=True
+    )
+
+
+def on_send_result(host: ChatView, result: dict[str, object]) -> None:
+    """Render the POST response when SSE produced no text deltas."""
+    text = "" if host._reply_text_seen else str(result.get("response") or "")
+    if not text:
+        return
+    host._append_to_streaming_line(text)
+    host._finalize_streaming_line()
+    host._stop.set()
+
+
+def show_send_error(host: ChatView, exc: GatewayError) -> None:
+    """Show a rejected prompt instead of leaving an empty reply line."""
+    host._finalize_streaming_line()
+    if not any(m.speaker == "hachi" and m.text for m in host._messages):
+        host._messages.append(host._msg("hachi", f"Could not send: {exc}"))
+    host._stop.set()
+    host._render_transcript()

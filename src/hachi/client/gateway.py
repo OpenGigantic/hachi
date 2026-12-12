@@ -136,6 +136,7 @@ class GatewayClient:
         *,
         params: dict[str, str | int] | None = None,
         body: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> Any:  # noqa: ANN401
         """Send a request and return its parsed JSON body, or None when the body is empty.
 
@@ -145,7 +146,7 @@ class GatewayClient:
         """
         client = self._get_client()
         try:
-            resp = client.request(method, path, params=params, json=body)
+            resp = client.request(method, path, params=params, json=body, timeout=timeout)
             resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
             raise _http_status_error(method, path, exc) from exc
@@ -165,9 +166,14 @@ class GatewayClient:
         clean_params = {k: v for k, v in params.items() if v is not None}
         return self._request("GET", path, params=clean_params)
 
-    def _post(self, path: str, body: dict[str, Any] | None = None) -> Any:  # noqa: ANN401
+    def _post(
+        self,
+        path: str,
+        body: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> Any:  # noqa: ANN401
         """POST request returning parsed JSON body."""
-        return self._request("POST", path, body=body or {})
+        return self._request("POST", path, body=body or {}, timeout=timeout)
 
     def _put(self, path: str, body: dict[str, Any]) -> Any:  # noqa: ANN401
         """PUT request returning parsed JSON body."""
@@ -440,9 +446,18 @@ class GatewayClient:
         """GET /sessions/{session_id} → raw dict."""
         return self._get(f"/sessions/{session_id}") or {}
 
-    def send_message(self, session_id: str, text: str) -> dict[str, Any]:
+    def send_message(
+        self, session_id: str, text: str, timeout: float | None = None
+    ) -> dict[str, Any]:
         """POST /sessions/{session_id}/messages → raw dict {session_id, response}."""
-        return self._post(f"/sessions/{session_id}/messages", {"prompt": text}) or {}
+        return (
+            self._post(
+                f"/sessions/{session_id}/messages",
+                {"prompt": text},
+                timeout=timeout,
+            )
+            or {}
+        )
 
     def create_session(
         self,
@@ -450,6 +465,7 @@ class GatewayClient:
         surface: str = "tui",
         protocol_version: str = "1.0",
         capabilities: list[str] | None = None,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         """POST /sessions → raw SessionCreateResponse dict."""
         return (
@@ -461,6 +477,7 @@ class GatewayClient:
                     "protocol_version": protocol_version,
                     "capabilities": capabilities or [],
                 },
+                timeout=timeout,
             )
             or {}
         )

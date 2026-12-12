@@ -428,9 +428,16 @@ class CockpitData:
         """Create a chat session and return its id, or None offline/on error."""
         return self._call("start_session()", _new_session_id, lambda: None)
 
-    def send(self, session_id: str, text: str) -> dict[str, object]:
-        """Send a chat message to *session_id*. Returns {} offline/on error."""
-        return self._call("send()", lambda client: client.send_message(session_id, text), dict)
+    def send(
+        self, session_id: str, text: str, timeout: float | None = None
+    ) -> dict[str, object]:
+        """Send a chat message to *session_id* and raise if the gateway rejects it."""
+        if self._client is None:
+            raise GatewayError("No gateway connection is available.")
+        result: dict[str, object] = self._client.send_message(
+            session_id, text, timeout=timeout
+        )
+        return result
 
     def stream(
         self,
