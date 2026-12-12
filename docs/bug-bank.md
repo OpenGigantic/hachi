@@ -2507,6 +2507,23 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   Assert GET /memory has `core_memory` after the session boots, and fail if the fact is missing; never skip that path.
 - Locked by: `tests/test_cockpit_gaps.py::TestMemoryCRUD::test_add_and_delete_core_memory_fact`.
 
+### BB-215: The Windows installer cloned the repository after a successful PyPI install
+
+- Symptom: a Windows one-liner install reported "PyPI release unavailable", cloned Hachi into `%USERPROFILE%\.hachi-src`, and then left `hachi` unrecognized in new PowerShell sessions.
+- Root cause: `install.ps1` looked up `hachi` with `Get-Command` after `uv tool install`, but uv writes the launcher to its tool executable directory without refreshing the current process's PATH.
+  The failed lookup made the installer take its source fallback, and step 4 persisted `~/.local/bin` even when uv used a different tool bin directory.
+- Fix: resolve the launcher directory with `uv tool dir --bin` after uv is ready, check `hachi.exe` or `hachi.cmd` on disk before declaring PyPI unavailable, write the source shim into that same directory, and persist it on User PATH.
+- Avoid: never decide an install failed because a command is missing from a PATH the installer itself has not refreshed, and never persist a hard-coded uv directory when uv can report it.
+- Locked by: `tests/test_install_scripts.py::test_powershell_installer_finds_the_pypi_launcher_without_a_path_lookup`, `::test_powershell_installer_writes_the_source_shim_into_the_wired_bin_dir`, and `::test_powershell_installer_wires_the_launcher_directory_into_user_path`.
+
+### BB-216: The PowerShell installer broke caller sessions, aborted on native stderr, and missed PATH reloads
+
+- Symptom: running `install.ps1` via `irm ... | iex` on Windows could fail back to cloning the repo when a stale `hachi.cmd` existed in `$BinDir`, abort on progress output that `git` or `uv sync` wrote to stderr under `$ErrorActionPreference = "Stop"`, crash with `ArgumentNullException` when User PATH was unset in the registry, leave the shell in `.hachi-src` or close the PowerShell window on `exit 1`, and report `$BinDir` as already on PATH without telling the user to open a new shell after `uv`'s installer edited User PATH.
+- Root cause: `install.ps1` ran native commands (`git`, `uv sync`, `hachi quickstart`) with `$ErrorActionPreference = "Stop"`, omitted `--force` on `uv tool install`, passed raw registry PATH values directly to `ExpandEnvironmentVariables`, used `Set-Location` and bare `exit 1` in the caller's live session, joined multiline `uv tool dir --bin` output with `([string]$ToolBinLine)`, and did not capture `$env:Path` before Step 2.
+- Fix: pass `--force` to `uv tool install` and remove any leftover `hachi.cmd` after a PyPI install, wrap native commands in `$ErrorActionPreference = "Continue"` with explicit `$LASTEXITCODE` checks, guard and normalize registry PATH entries, use `Push-Location`/`Pop-Location` and `Fail` (`throw`) with session restoration, take the last non-blank line from `uv tool dir --bin`, and capture `$ProcessPathAtStart` before installing `uv`.
+- Avoid: in a PowerShell script meant for `irm ... | iex`, never call bare `exit`, never leave `Set-Location` or `$ErrorActionPreference = "Stop"` behind, never run native commands that write progress to stderr under `Stop`, and guard null registry values before expanding them.
+- Locked by: `tests/test_install_scripts.py::test_powershell_installer_keeps_expanded_path_and_does_not_throw_on_null_registry_path`, `::test_powershell_installer_does_not_abort_when_native_commands_write_to_stderr`, `::test_powershell_installer_preserves_caller_working_directory_and_session`, `::test_powershell_installer_handles_multiline_uv_tool_dir_output`, `::test_powershell_installer_reports_when_reopen_is_needed_for_hachi`, and `::test_powershell_installer_warns_when_quickstart_exits_early`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
