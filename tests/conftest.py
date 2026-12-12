@@ -47,32 +47,43 @@ os.environ["HACHI_SECRET_STORE"] = ""
 # permissions._HOME are captured at import time.
 # Set HACHI_PYTEST_REAL_HOME=1 to opt out (e.g. to debug against real state).
 # Path.home() reads HOME on POSIX and USERPROFILE on Windows, where HOME is often unset.
+# One list for the process hermetic home and for tests that need their own home.
+_HACHI_HOME_ENV_DIRS: tuple[tuple[str, str | None], ...] = (
+    ("HOME", None),
+    ("XDG_CONFIG_HOME", ".config"),
+    ("XDG_DATA_HOME", ".local/share"),
+    ("XDG_CACHE_HOME", ".cache"),
+    ("XDG_STATE_HOME", ".local/state"),
+)
+# Windows ignores HOME: Path.home() reads USERPROFILE, and platformdirs asks the
+# shell for the AppData folders. platformdirs honors its WIN_PD_OVERRIDE_*
+# variables first, so set those rather than APPDATA and LOCALAPPDATA, which
+# tools such as uv also use for their caches.
+_HACHI_HOME_WINDOWS_ENV_DIRS: tuple[tuple[str, str | None], ...] = (
+    ("USERPROFILE", None),
+    ("WIN_PD_OVERRIDE_APPDATA", os.path.join("AppData", "Roaming")),
+    ("WIN_PD_OVERRIDE_LOCAL_APPDATA", os.path.join("AppData", "Local")),
+)
+
+
+def _hachi_home_env_pairs(home: str) -> list[tuple[str, str]]:
+    """Map a home directory onto the same env vars the suite hermetic home uses."""
+    dirs = _HACHI_HOME_ENV_DIRS
+    if os.name == "nt":
+        dirs = (*dirs, *_HACHI_HOME_WINDOWS_ENV_DIRS)
+    pairs: list[tuple[str, str]] = []
+    for var, sub in dirs:
+        target = home if sub is None else os.path.join(home, sub)
+        pairs.append((var, target))
+    return pairs
+
+
 _REAL_HOME = str(Path.home())
 if os.environ.get("HACHI_PYTEST_REAL_HOME") != "1":
     _HERMETIC_HOME = tempfile.mkdtemp(prefix="hachi-pytest-home-")
-    for _var, _sub in (
-        ("HOME", None),
-        ("XDG_CONFIG_HOME", ".config"),
-        ("XDG_DATA_HOME", ".local/share"),
-        ("XDG_CACHE_HOME", ".cache"),
-        ("XDG_STATE_HOME", ".local/state"),
-    ):
-        _target = _HERMETIC_HOME if _sub is None else os.path.join(_HERMETIC_HOME, _sub)
+    for _var, _target in _hachi_home_env_pairs(_HERMETIC_HOME):
         os.makedirs(_target, exist_ok=True)
         os.environ[_var] = _target
-    if os.name == "nt":
-        # Windows ignores HOME: Path.home() reads USERPROFILE, and platformdirs asks the
-        # shell for the AppData folders. platformdirs honors its WIN_PD_OVERRIDE_*
-        # variables first, so set those rather than APPDATA and LOCALAPPDATA, which
-        # tools such as uv also use for their caches.
-        for _var, _sub in (
-            ("USERPROFILE", None),
-            ("WIN_PD_OVERRIDE_APPDATA", os.path.join("AppData", "Roaming")),
-            ("WIN_PD_OVERRIDE_LOCAL_APPDATA", os.path.join("AppData", "Local")),
-        ):
-            _target = _HERMETIC_HOME if _sub is None else os.path.join(_HERMETIC_HOME, _sub)
-            os.makedirs(_target, exist_ok=True)
-            os.environ[_var] = _target
     # Keep the real home reachable for the regression guard below. atexit runs
     # after pytest's own shutdown, so open file handles are already closed.
     os.environ["HACHI_PYTEST_REAL_HOME"] = _REAL_HOME
@@ -86,6 +97,21 @@ if os.environ.get("HACHI_PYTEST_REAL_HOME") != "1":
 # creation reliably completes. Production keeps the 15s default (this only sets the
 # env override).
 os.environ.setdefault("HACHI_GATEWAY_CLIENT_TIMEOUT", "90")
+
+
+@pytest.fixture
+def isolated_hachi_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point this test's Hachi folders at tmp_path, not the suite's process home.
+
+    Tests in one worker share that process home, so a fact one test adds is
+    still there for the next unless this fixture runs.
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    for var, target in _hachi_home_env_pairs(str(home)):
+        Path(target).mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(var, target)
+    return home
 
 
 @pytest.fixture()
