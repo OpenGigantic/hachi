@@ -4,12 +4,15 @@
 ``run_contained`` starts the command in its own session, signals the whole group on
 timeout, and keeps only the head and tail of each output stream.
 
-Windows has no POSIX process groups, so a timeout there kills only the direct child.
+Windows has no POSIX process groups, so the command runs inside a job object that is
+terminated on timeout, which stops the command and every process it started.
 """
 
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import functools
 import logging
 import os
 import signal
@@ -17,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from ctypes import wintypes
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -113,10 +117,116 @@ def _finished(
     return not any(thread.is_alive() for thread in readers)
 
 
-def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
-    """Stop the command and its process group, then reap the direct child."""
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+
+
+@functools.cache
+def _kernel32() -> ctypes.CDLL:
+    """Load kernel32 once, declaring the argument types of every function used here."""
+    if sys.platform != "win32":
+        msg = "kernel32 exists only on Windows"
+        raise RuntimeError(msg)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    k32.SetInformationJobObject.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    )
+    k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    k32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    return k32
+
+
+def _create_job() -> int | None:
+    """Create a Windows job that kills all its processes when closed.
+
+    Returns None off Windows, or if the job cannot be set up, in which case the caller
+    falls back to killing only the direct child.
+    """
+    if sys.platform != "win32":
+        return None
+
+    class _Basic(ctypes.Structure):
+        _fields_ = (
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        )
+
+    class _Io(ctypes.Structure):
+        _fields_ = tuple(
+            (name, ctypes.c_uint64)
+            for name in (
+                "ReadOperationCount",
+                "WriteOperationCount",
+                "OtherOperationCount",
+                "ReadTransferCount",
+                "WriteTransferCount",
+                "OtherTransferCount",
+            )
+        )
+
+    class _Extended(ctypes.Structure):
+        _fields_ = (
+            ("BasicLimitInformation", _Basic),
+            ("IoInfo", _Io),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        )
+
+    kernel32 = _kernel32()
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        logger.warning("Could not create a job object; a timeout will kill only the direct child")
+        return None
+    info = _Extended()
+    info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not kernel32.SetInformationJobObject(
+        job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info), ctypes.sizeof(info)
+    ):
+        kernel32.CloseHandle(job)
+        logger.warning("Could not configure the job object; killing only the direct child")
+        return None
+    return int(job)
+
+
+def _assign_to_job(job: int, proc: subprocess.Popen[bytes]) -> bool:
+    """Put the process in the job so everything it starts afterwards joins the job."""
+    kernel32 = _kernel32()
+    handle = getattr(proc, "_handle", None)  # the Popen's own process handle
+    if handle is None:
+        return False
+    return bool(kernel32.AssignProcessToJobObject(job, int(handle)))
+
+
+def _close_job(job: int, *, terminate: bool) -> None:
+    """Close the job handle; with ``terminate``, kill everything still in it first."""
+    kernel32 = _kernel32()
+    if terminate:
+        kernel32.TerminateJobObject(job, 1)
+    kernel32.CloseHandle(job)
+
+
+def _kill_tree(proc: subprocess.Popen[bytes], job: int | None = None) -> None:
+    """Stop the command and everything it started, then reap the direct child."""
     if sys.platform == "win32":
-        proc.kill()
+        if job is not None:
+            _close_job(job, terminate=True)
+        else:
+            proc.kill()
         proc.wait()
         return
     # A missing group means everything already exited, which is what we want.
@@ -138,29 +248,46 @@ def run_contained(
     env: Mapping[str, str] | None = None,
     max_output: int = MAX_OUTPUT_BYTES,
 ) -> ContainedResult:
-    """Run ``argv`` without a shell and kill its process group on timeout."""
-    proc = subprocess.Popen(
-        list(argv),
-        shell=False,
-        cwd=cwd,
-        env=None if env is None else dict(env),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        bufsize=0,
-        start_new_session=True,
-    )
+    """Run ``argv`` without a shell and kill its process group (or job) on timeout.
+
+    On Windows the job also ends anything the command left running after it exits.
+    """
+    job = _create_job()
+    try:
+        proc = subprocess.Popen(
+            list(argv),
+            shell=False,
+            cwd=cwd,
+            env=None if env is None else dict(env),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+            start_new_session=sys.platform != "win32",
+        )
+    except BaseException:
+        if job is not None:
+            _close_job(job, terminate=False)
+        raise
+    if job is not None and not _assign_to_job(job, proc):
+        logger.warning("Could not assign the command to the job; killing only the direct child")
+        _close_job(job, terminate=False)
+        job = None
     out, err = _BoundedBuffer(max_output), _BoundedBuffer(max_output)
     pipes = ((proc.stdout, out), (proc.stderr, err))
     readers = [_start_reader(pipe, buffer) for pipe, buffer in pipes if pipe is not None]
     try:
         timed_out = not _finished(proc, readers, timeout)
         if timed_out:
-            _kill_tree(proc)
+            _kill_tree(proc, job)
+            job = None
     except BaseException:
-        _kill_tree(proc)
+        _kill_tree(proc, job)
+        job = None
         raise
     finally:
+        if job is not None:
+            _close_job(job, terminate=True)
         _join(readers, _READER_JOIN_SEC)
         if any(thread.is_alive() for thread in readers):
             logger.warning("A process outside the command's group still holds its output")
