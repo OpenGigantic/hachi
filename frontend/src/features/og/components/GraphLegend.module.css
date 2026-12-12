@@ -1,0 +1,42 @@
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 10px 12px;
+  font-size: 11.5px;
+  color: var(--hachi-muted);
+}
+
+.item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatchRoot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--hachi-trust);
+  display: inline-block;
+}
+
+.swatchSkill {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #b5894e;
+  display: inline-block;
+}
+
+.swatchLeaf {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #8497b8;
+  display: inline-block;
+}
+
+.key {
+  margin-left: auto;
+}

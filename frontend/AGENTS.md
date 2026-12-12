@@ -22,7 +22,7 @@ Node 22.13 or later is required.
 
 - Each feature has its own folder, `features/<name>/` under `src`, with its components, its `data.ts`, and its tests.
   Route files in `src/routes` only place a feature on the page.
-- Several files are over the 600-line limit, including the route files `integrations.tsx`, `work.tsx`, `og.tsx`, and `memory.tsx`, the store in `src/lib/store/store.ts`, the chat loader in `src/lib/data/domains/chat.ts`, and `src/components/ui/Markdown.tsx`.
+- Several files are over the 600-line limit, including the route files `integrations.tsx`, `work.tsx`, and `memory.tsx`, the store in `src/lib/store/store.ts`, the chat loader in `src/lib/data/domains/chat.ts`, and `src/components/ui/Markdown.tsx`.
   Don't make them bigger, except for up to 10 lines for an import, a call into new code, or a registration line.
   Put new code in the feature's folder and import it.
 - A feature doesn't import from another feature.

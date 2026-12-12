@@ -1,0 +1,57 @@
+.card {
+  background: var(--hachi-surface);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: 16px;
+  padding: 18px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.kindIcon {
+  color: var(--hachi-muted);
+  display: inline-flex;
+}
+
+.name {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 14px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kindPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--hachi-cream);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.kindDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.title {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  margin-bottom: 12px;
+}
+
+.passes {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}

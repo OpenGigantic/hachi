@@ -214,35 +214,6 @@
     grid-template-columns: 1fr !important;
   }
 
-  /* ── OG Explorer ── */
-
-  .hachi-og-header {
-    padding: 0 16px !important;
-    height: auto !important;
-    min-height: 56px;
-    flex-wrap: wrap;
-    padding-top: 10px !important;
-    padding-bottom: 10px !important;
-    gap: 8px !important;
-  }
-
-  .hachi-og-body {
-    padding: 16px 16px 64px !important;
-  }
-
-  /* Stat cards: 4-col → 2-col on mobile */
-  .hachi-og-stat-grid {
-    grid-template-columns: 1fr 1fr !important;
-  }
-
-  /* Two-panel area: force full-width stacking
-     (flex-wrap:wrap is already set; we just tighten the basis so each panel
-     goes full-width instead of trying to share the row at min 440px) */
-  .hachi-og-panels > * {
-    flex-basis: 100% !important;
-    min-width: 0 !important;
-  }
-
   /* ── Run / Operator ── */
 
   .hachi-run-header {

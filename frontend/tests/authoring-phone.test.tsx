@@ -1,12 +1,15 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 import { useStore } from '../src/lib/store/store';
 import type { AuthTarget, DiffLine } from '../src/lib/data/types';
 import { Authoring } from '../src/features/authoring/Authoring';
 import type { CssModules } from './state-rules';
+import {
+  moduleDeclarations as declarationsIn,
+  phoneBlock,
+  ruleBody,
+  stylesheet,
+} from './module-css';
 
 // Regression guard for BB-204: on a phone, the Authoring grid stacks into one
 // column. A bare `1fr` track is `minmax(auto, 1fr)`, so the column can't shrink
@@ -36,8 +39,6 @@ vi.mock('../src/lib/data/domains/authoring', () => ({
   saveAuthoringSource: vi.fn(() => Promise.resolve({ ok: true })),
 }));
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-
 // The screen's CSS Modules. Vitest renders a module class as `_<name>_<hash>`, so
 // each file's rules are found by the names its imported module object gives back.
 const MODULES: CssModules = import.meta.glob<{ default: Record<string, string> }>(
@@ -53,46 +54,9 @@ const TARGETS: AuthTarget[] = [
 
 const SOURCE: DiffLine[] = [['', 'node deep_research']];
 
-/** A stylesheet's text without comments. */
-function stylesheet(path: string): string {
-  return readFileSync(join(HERE, path), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
-}
-
-/** The top-level rule body for `.name` in `css`, or null. */
-function ruleBody(css: string, name: string): string | null {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?:^|[\\s}])\\.${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? null;
-}
-
-/** The `@media (max-width: 767px)` block of `css`, or an empty string. */
-function phoneBlock(css: string): string {
-  const start = css.indexOf('@media (max-width: 767px)');
-  if (start < 0) return '';
-  let depth = 0;
-  for (let i = css.indexOf('{', start); i < css.length; i += 1) {
-    if (css[i] === '{') depth += 1;
-    if (css[i] === '}') depth -= 1;
-    if (depth === 0) return css.slice(css.indexOf('{', start) + 1, i);
-  }
-  return '';
-}
-
-/** Outside any media query, the declarations `el` gets from the module classes it carries. */
+/** Outside any media query, the declarations `el` gets from the screen's module classes. */
 function moduleDeclarations(el: Element): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const [path, mod] of Object.entries(MODULES)) {
-    const css = stylesheet(path).replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
-    // Vitest's module objects answer lookups by name but list no keys, so the names
-    // come from the stylesheet.
-    for (const [, name] of css.matchAll(/(?:^|[\s}])\.([A-Za-z_][\w-]*)\s*\{/g)) {
-      if (!el.classList.contains(mod.default[name])) continue;
-      const body = ruleBody(css, name) ?? '';
-      for (const [, prop, value] of body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)) {
-        out.set(prop, value.trim());
-      }
-    }
-  }
-  return out;
+  return declarationsIn(el, MODULES);
 }
 
 /** True when every flexible track of a `grid-template-columns` value has a zero minimum. */
