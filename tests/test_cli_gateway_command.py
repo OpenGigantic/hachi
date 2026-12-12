@@ -408,6 +408,8 @@ def test_serve_opens_no_browser_without_the_open_flag(monkeypatch) -> None:
 
     assert result.exit_code == 0
     assert opened == []
+    assert "hachi serve --open" in result.stdout
+    assert "test-token" not in result.stdout
 
 
 def test_serve_opens_no_browser_when_no_web_ui_is_mounted(monkeypatch) -> None:

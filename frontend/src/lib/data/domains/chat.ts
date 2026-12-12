@@ -16,6 +16,7 @@ import { registerLoader } from '../live';
 import { useStore } from '../../store/store';
 import { approveFirstMatching, denyFirstMatching, loadApprovals } from './approvals';
 import { loadDailySpend } from './spend';
+import * as recovery from './chat_recovery';
 import { ensureNotificationPermission, notifyApprovalPending } from '../../notifications';
 import type { Session, ActionCard } from '../types';
 
@@ -782,9 +783,8 @@ export async function startTaskLive(
   let sessionId: string;
   try {
     sessionId = await ensureSession();
-  } catch {
-    useStore.getState().setReconnecting(true);
-    useStore.getState().hydrate({ streaming: false });
+  } catch (err: unknown) {
+    recovery.applyPromptFailure(useStore.getState(), hachiMsgId, err);
     return;
   }
 
@@ -859,12 +859,10 @@ export async function startTaskLive(
         _liveSessionId = null;
         persistSessionId(null);
         _cursor = 0;
+        abortSse();
 
-        // Update sessions list so the stale active marker is cleared
         const store = useStore.getState();
-        store.hydrate({
-          sessions: store.sessions.map((s) => ({ ...s, active: false })),
-        });
+        const resetText = recovery.applySessionReset(store, hachiMsgId, isSessionExpired);
 
         if (isSessionExpired) {
           // Auto-retry: create a fresh session and resend the prompt so
@@ -876,18 +874,29 @@ export async function startTaskLive(
           try {
             const newSessionId = await ensureSession();
             const retryKey = buildTurnKey(_PAGE_NONCE + '-r', hachiMsgId);
-            await apiSend<{ session_id: string; response: string }>(
+            const retry = await apiSend<{ session_id: string; response: string }>(
               'POST',
               `/sessions/${newSessionId}/messages`,
               { prompt: text, attachment_ids: attachmentIds, idempotency_key: retryKey },
             );
-          } catch {
-            store.hydrate({ streaming: false });
-            store.showToast('Session expired. Please send your message again.', 'blocked');
+            const retryMsgs = useStore.getState().messages;
+            useStore.getState().hydrate({
+              streaming: false,
+              messages: recovery.retriedPromptMessages(
+                retryMsgs,
+                hachiMsgId,
+                retry.response,
+                resetText,
+              ),
+            });
+            _hachiMsgId = null;
+          } catch (retryErr: unknown) {
+            const message = recovery.promptFailureMessage(retryErr);
+            useStore.getState().hydrate({ streaming: false });
+            useStore.getState().showToast(message, 'blocked');
           }
         } else {
-          // Gateway restarted and lost the in-memory session, so the user must resend.
-          store.showToast('Connection reset. Please send your message again.', 'info');
+          store.showToast(resetText, 'info');
         }
         return;
       }

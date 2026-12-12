@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildTurnKey, extractInjectedAttachments, reconstructMessagesFromEvents } from './chat';
+import {
+  promptFailureMessage,
+  promptFailureState,
+  retriedPromptMessages,
+  sessionResetState,
+} from './chat_recovery';
+import { ApiError } from '../client';
+import type { ChatMessage } from '../types';
 
 describe('reconstructMessagesFromEvents', () => {
   it('reconstructs text and tool state in event order', () => {
@@ -83,6 +91,66 @@ describe('extractInjectedAttachments: strip tool-protocol injection (BB-84)', ()
     const result = extractInjectedAttachments(two);
     expect(result.text).toBe('caption');
     expect(result.attachments).toEqual([{ name: 'a.png' }, { name: 'b.pdf' }]);
+  });
+});
+
+describe('promptFailureMessage', () => {
+  it('explains how to authenticate after a 401', () => {
+    const message = promptFailureMessage(new ApiError('unauthorized', 401, 'unauthorized'));
+    expect(message).toContain('hachi serve --open');
+    expect(message).toContain('Authentication failed');
+  });
+
+  it('names the gateway when the connection is down', () => {
+    const message = promptFailureMessage(new ApiError('network_error', 0, 'network_error'));
+    expect(message).toContain('Cannot reach the gateway');
+  });
+
+  it('keeps an actionable gateway message', () => {
+    expect(
+      promptFailureMessage(
+        new ApiError('No LLM provider is configured', 503, 'provider_unavailable'),
+      ),
+    ).toBe('No LLM provider is configured');
+  });
+
+  it('marks the empty assistant bubble as an error', () => {
+    const messages: ChatMessage[] = [
+      { id: 1, role: 'you', text: 'hi', cards: [] },
+      { id: 2, role: 'hachi', text: '', cards: [] },
+    ];
+    const state = promptFailureState(
+      messages,
+      2,
+      new ApiError('unauthorized', 401, 'unauthorized'),
+    );
+    expect(state.reconnecting).toBe(false);
+    expect(state.messages[1]).toMatchObject({ text: state.message, error: true });
+  });
+
+  it('clears active sessions and fills the bubble after a lost session', () => {
+    const state = sessionResetState(
+      [{ id: 2, role: 'hachi', text: '', cards: [] }],
+      [
+        {
+          id: 's1',
+          title: 'old',
+          turns: 1,
+          model: 'test',
+          date: 'today',
+          active: true,
+        },
+      ],
+      2,
+      false,
+    );
+    expect(state.sessions[0].active).toBe(false);
+    expect(state.messages[0].text).toContain('Connection reset');
+  });
+
+  it('renders the retried reply over the fallback', () => {
+    const messages: ChatMessage[] = [{ id: 2, role: 'hachi', text: 'fallback', cards: [] }];
+    expect(retriedPromptMessages(messages, 2, 'real reply', 'fallback')[0].text).toBe('real reply');
   });
 });
 

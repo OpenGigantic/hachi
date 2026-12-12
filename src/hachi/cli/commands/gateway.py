@@ -207,7 +207,12 @@ def serve(
     if open_browser and _frontend_dist is not None:
         _open_web_ui(base_url, auth_token)
 
-    frontend_line = f"Web UI:     [cyan]{base_url}[/cyan]\n" if _frontend_dist else ""
+    frontend_line = (
+        f"Web UI:     [cyan]{base_url}[/cyan]\n"
+        "Auth help:  open [cyan]hachi serve --open[/cyan] for an authenticated URL\n"
+        if _frontend_dist
+        else ""
+    )
     console.print(
         Panel(
             "[bold green]Hachi is running.[/bold green]\n\n"
