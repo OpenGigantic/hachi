@@ -1,6 +1,7 @@
 import type React from 'react';
 import { Icon } from '../../../components/icons/Icon';
 import type { OgNode } from '../../../lib/data/types';
+import { shortLabel } from '../layout';
 import { OG_COLOR, OG_KIND_ICON } from '../nodeKinds';
 import styles from './GraphNode.module.css';
 
@@ -46,6 +47,7 @@ export function GraphNode({
       onBlur={() => setOgHover(null)}
       onKeyDown={(e) => onKeyDown(e, n.id)}
     >
+      <title>{n.name}</title>
       {/* focus ring: visible when keyboard-focused */}
       <circle
         cx={p.x}
@@ -111,7 +113,7 @@ export function GraphNode({
         className={styles.label}
         aria-hidden="true"
       >
-        {n.name.replace('.og', '')}
+        {shortLabel(n.name)}
       </text>
     </g>
   );

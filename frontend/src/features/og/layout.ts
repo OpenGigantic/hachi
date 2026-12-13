@@ -14,6 +14,13 @@ export function rOf(n: OgNode, maxFull: number): number {
   return 11 + (n.full / Math.max(1, maxFull)) * 15;
 }
 
+/** The graph label for a node: no `.og` suffix, shortened when it would overflow. */
+export function shortLabel(name: string, max = 24): string {
+  const base = name.replace('.og', '');
+  if (base.length <= max) return base;
+  return `${base.slice(0, max - 1)}…`;
+}
+
 export interface FocusLayout {
   pos: Record<string, { x: number; y: number }>;
   shown: OgNode[];

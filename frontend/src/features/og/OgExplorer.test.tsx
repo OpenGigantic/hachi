@@ -227,6 +227,29 @@ describe('OgExplorer graph', () => {
     expect(texts).toEqual(['12', 'brain']);
   });
 
+  it('shortens a long graph label and keeps the full name in a title', () => {
+    const long = 'summarize_quarterly_customer_feedback_threads';
+    show({
+      ogNodes: [
+        node('brain', 'root', 12, 140, 2140, ['long_skill']),
+        {
+          id: 'long_skill',
+          name: `${long}.og`,
+          kind: 'skill',
+          index: 8,
+          dense: 40,
+          full: 400,
+          deps: [],
+        },
+      ],
+    });
+    const g = graphNode('long_skill');
+    const texts = [...g.querySelectorAll(':scope > text')].map((t) => t.textContent);
+    expect(texts).toEqual(['8', 'summarize_quarterly_cus…']);
+    expect(g.firstElementChild?.tagName.toLowerCase()).toBe('title');
+    expect(g.querySelector('title')?.textContent).toBe(`${long}.og`);
+  });
+
   it('draws an edge for each dependency between shown nodes, the selection’s highlighted', () => {
     show();
     const all = edges();
