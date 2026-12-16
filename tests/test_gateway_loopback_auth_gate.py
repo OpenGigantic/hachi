@@ -125,9 +125,20 @@ class TestNonLoopbackNoTokenFastapiLayer:
         app = create_gateway_app(cp, auth_token=_TOKEN, bind_host="0.0.0.0")
         assert app is not None
 
-    def test_no_bind_host_no_token_does_not_raise(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Unit-test helpers call create_gateway_app without bind_host; must not error."""
+    def test_no_bind_host_no_token_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Omitting bind_host does not skip authentication. The app must not build."""
         monkeypatch.delenv("HACHI_GATEWAY_NO_AUTH", raising=False)
+        monkeypatch.delenv("HACHI_GATEWAY_ALLOW_UNAUTHENTICATED", raising=False)
+        cp = GatewayControlPlane()
+        with pytest.raises(ValueError, match="requires an auth token"):
+            create_gateway_app(cp, auth_token=None)
+
+    def test_no_bind_host_no_token_allowed_when_export_flag_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The named test and export flag is the only way to build without a token."""
+        monkeypatch.delenv("HACHI_GATEWAY_NO_AUTH", raising=False)
+        monkeypatch.setenv("HACHI_GATEWAY_ALLOW_UNAUTHENTICATED", "1")
         cp = GatewayControlPlane()
         app = create_gateway_app(cp, auth_token=None)
         assert app is not None

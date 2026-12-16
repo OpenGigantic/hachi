@@ -43,8 +43,7 @@ def _app_with_token(token: str = _TOKEN) -> TestClient:
 def _app_no_token() -> TestClient:
     """Return a TestClient for a gateway app created with ``auth_token=None``.
 
-    Under the new default posture, even ``auth_token=None`` requires auth unless
-    ``HACHI_GATEWAY_NO_AUTH=1`` is set in the environment.
+    This helper is used only by tests that explicitly enable unauthenticated mode.
     """
     cp = GatewayControlPlane()
     app = create_gateway_app(cp, auth_token=None)
@@ -113,19 +112,39 @@ class TestAuthRequired:
         resp = client.get("/readiness")
         assert resp.status_code in {200, 503}
 
-    def test_auth_token_none_does_not_enforce_auth(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """auth_token=None → no enforcement (unit-test helper mode, no token configured).
+    def test_omitted_bind_host_without_token_refuses_to_build(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A caller that omits the token and the bind host must not get an open app.
 
-        The security fix is in the CLI layer: ``_resolve_gateway_auth_token`` now
-        always generates a token for loopback hosts, so ``auth_token`` will be
-        populated in every real deployment.  Unit tests that call
-        ``create_gateway_app(cp)`` directly without a token are still supported.
+        ``create_gateway_app(cp)`` used to skip every startup guard and serve
+        protected routes with no credential. Serving that app is the hole.
         """
         monkeypatch.delenv("HACHI_GATEWAY_NO_AUTH", raising=False)
+        monkeypatch.delenv("HACHI_GATEWAY_ALLOW_UNAUTHENTICATED", raising=False)
+        cp = GatewayControlPlane()
+        with pytest.raises(ValueError, match="requires an auth token"):
+            create_gateway_app(cp, auth_token=None)
+
+    def test_allow_unauthenticated_is_explicit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Tests and OpenAPI export opt in by name. The flag does not apply itself."""
+        monkeypatch.delenv("HACHI_GATEWAY_NO_AUTH", raising=False)
+        monkeypatch.setenv("HACHI_GATEWAY_ALLOW_UNAUTHENTICATED", "1")
         client = _app_no_token()
         resp = client.post("/sessions", json=_CONNECT)
-        # No token configured → auth check is skipped (no enforcement without a token).
         assert resp.status_code == 200
+
+    def test_allow_unauthenticated_rejects_other_values(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only the exact value ``1`` opts in. Nearby strings stay fail-closed."""
+        monkeypatch.delenv("HACHI_GATEWAY_NO_AUTH", raising=False)
+        monkeypatch.setenv("HACHI_GATEWAY_ALLOW_UNAUTHENTICATED", "true")
+        cp = GatewayControlPlane()
+        with pytest.raises(ValueError, match="requires an auth token"):
+            create_gateway_app(cp)
 
     def test_loopback_host_does_not_exempt_auth(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Loopback binding must NOT skip authentication."""

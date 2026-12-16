@@ -35,7 +35,7 @@ def _make_store(tmp_path: Path) -> SessionStore:
 
 def _make_client(cp: GatewayControlPlane) -> TestClient:
     """Wrap a control-plane in a TestClient (no auth, no bind_host)."""
-    return TestClient(create_gateway_app(cp))
+    return TestClient(create_gateway_app(cp, allow_unauthenticated=True))
 
 
 def _seed_interaction(

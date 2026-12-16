@@ -37,7 +37,7 @@ from hachi.integrations.oauth_flow._apikey import _apikey_vault_key
 def _make_client() -> TestClient:
     """Create a TestClient with a minimal GatewayControlPlane (no auth)."""
     cp = GatewayControlPlane()
-    return TestClient(create_gateway_app(cp))
+    return TestClient(create_gateway_app(cp, allow_unauthenticated=True))
 
 
 # ---------------------------------------------------------------------------

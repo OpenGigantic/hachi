@@ -31,6 +31,10 @@ import pytest
 # HACHI_DISABLE_DOTENV_AUTOLOAD=0 to opt back in for a local debugging run.
 os.environ.setdefault("HACHI_DISABLE_DOTENV_AUTOLOAD", "1")
 
+# Gateway tests that do not exercise authentication must opt into an unauthenticated
+# app explicitly. Tests for the default auth posture clear this value with monkeypatch.
+os.environ.setdefault("HACHI_GATEWAY_ALLOW_UNAUTHENTICATED", "1")
+
 # Test hermeticity: HACHI_SECRET_STORE selects the secret-store backend. Pin it to
 # the default so a developer who exported it does not change which store the suite
 # exercises; a test that wants the .env backend sets it with monkeypatch.setenv.

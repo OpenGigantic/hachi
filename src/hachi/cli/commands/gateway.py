@@ -302,7 +302,7 @@ def gateway_openapi(
     ensure_workspace()
     support = _InProcessGatewayRuntime()
     control_plane = _build_gateway_control_plane(runtime=None, support=support)
-    app_instance = create_gateway_app(control_plane)
+    app_instance = create_gateway_app(control_plane, allow_unauthenticated=True)
     schema = app_instance.openapi()
 
     output.parent.mkdir(parents=True, exist_ok=True)

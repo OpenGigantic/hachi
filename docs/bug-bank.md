@@ -2626,6 +2626,14 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: never set `background` or `color` inline on a button that relies on a CSS `:hover` class; put the resting values and state variants in CSS instead.
 - Locked by: `frontend/tests/conversation-hover.test.tsx`.
 
+### BB-229: Gateway app factory allowed unauthenticated protected routes by default
+
+- Symptom: serving an app from `create_gateway_app(control_plane)` exposed protected routes without a bearer token.
+- Root cause: omitting `bind_host` skipped startup guards, and a missing token disabled the auth dependency.
+- Fix: require an auth token by default, with explicit opt-ins for tests and OpenAPI schema export.
+- Avoid: fail closed when creating a gateway app without a token, regardless of whether `bind_host` is supplied.
+- Locked by: `tests/test_gateway_auth_default.py` and `tests/test_gateway_loopback_auth_gate.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
