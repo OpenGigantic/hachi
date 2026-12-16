@@ -87,6 +87,7 @@ def _parse_allowlist(raw: str | None) -> set[str]:
 def _validate_auth_configuration(
     auth_token: str | None,
     bind_host: str | None,
+    *,
     allow_unauthenticated: bool,
 ) -> bool:
     """Validate gateway authentication settings and return whether auth is enabled."""
@@ -241,7 +242,11 @@ def create_gateway_app(
         ``allow_origins=["*"]`` is intentionally NOT used together with
         credentials / auth headers, because that combination is a security anti-pattern.
     """
-    _auth_enabled = _validate_auth_configuration(auth_token, bind_host, allow_unauthenticated)
+    _auth_enabled = _validate_auth_configuration(
+        auth_token,
+        bind_host,
+        allow_unauthenticated=allow_unauthenticated,
+    )
 
     app = FastAPI(title="Hachi Gateway", version="1.0.0", lifespan=_lifespan)
 
