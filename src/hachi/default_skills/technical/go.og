@@ -1,0 +1,32 @@
+::meta
+  title: Core Go Module Info
+  version: 1.0.0
+  domain: development|go|packages
+
+::index
+  # node-id | type  | scope | conf | keywords
+  core_go   | skill | all   | 1.0  | go module, golang, go package, go proxy, pkg.go.dev, go version
+
+::node[core_go]
+->[:role=skill]
+->[:keywords=go module, golang, go package, go proxy, pkg.go.dev, go version]
+
+::api[get_go_module_latest]
+method=GET
+endpoint=https://proxy.golang.org/{module}/@latest
+schema={"module": "string"}
+fields=Version, Time, Origin
+description=Fetches the latest published version metadata of a Go module from the public Go module proxy: version, publish timestamp, and origin info if present. No API key needed.
+
+::dense
+Go module metadata: latest version, publish time, origin info. No key needed.
+
+::steps
+1. Get the exact Go module path from the user (e.g., github.com/gin-gonic/gin, golang.org/x/tools).
+2. Call `get_go_module_latest`.
+3. Report `Version`, `Time`, and `Origin` if present, along with the `https://pkg.go.dev/<module>` reference link if helpful.
+4. If the call returns an HTTP 404 or 410 error, tell the user the module was not found or is retracted on the Go proxy and suggest checking the module path.
+5. Remind the user that this is the latest published version on the proxy, not necessarily the version in their `go.mod` or local module cache (`go list -m all` shows that).
+
+::assertions
+assert module != "" "A Go module path is required."
