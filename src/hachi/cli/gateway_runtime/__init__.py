@@ -15,6 +15,7 @@ from hachi.cli.gateway_runtime._base import (
 )
 from hachi.cli.gateway_runtime._config import _ConfigMixin
 from hachi.cli.gateway_runtime._mcp import _MCPMixin
+from hachi.cli.gateway_runtime._ownership import _OwnershipMixin
 from hachi.cli.gateway_runtime._permissions import _PermissionsMixin
 from hachi.cli.gateway_runtime._providers import _ProvidersMixin
 from hachi.cli.gateway_runtime._skills import _SkillsMixin
@@ -27,6 +28,7 @@ class _InProcessGatewayRuntime(
     _ProvidersMixin,
     _PermissionsMixin,
     _MCPMixin,
+    _OwnershipMixin,
     _RuntimeBase,
 ):
     """Bridge gateway API calls to the in-process AgentSession runtime."""

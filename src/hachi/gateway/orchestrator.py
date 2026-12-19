@@ -699,6 +699,17 @@ class AgentSession:
             return False
         return self._session_store.delete_session(session_id)
 
+    def set_session_owner(self, owner_token_hash: str) -> None:
+        """Persist the bearer token hash owning this session."""
+        if self._session_store and self._session_id:
+            self._session_store.set_session_owner(self._session_id, owner_token_hash)
+
+    def query_session_owner(self, session_id: str) -> str | None:
+        """Return the persisted owner token hash for a session, or None."""
+        if not self._session_store:
+            return None
+        return self._session_store.get_session_owner(session_id)
+
     @property
     def memory_provider(self) -> MemoryProvider | None:
         """The session's memory backend, which the gateway uses too."""

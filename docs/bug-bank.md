@@ -2794,6 +2794,14 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: validate that parsed JSON is a dict/object before reading usage records and route non-object documents through quarantine.
 - Locked by: `tests/unit/og_engine/test_engine_passes.py::test_an_unreadable_usage_file_starts_fresh_and_is_quarantined[non-object]`.
 
+### BB-250: Persisted session ownership was never written to or read from SQLite
+
+- Symptom: gateway restarts and live queries keyed by persisted `AgentSession._session_id` returned `None` from `GatewayControlPlane.get_session_owner`, allowing a different authenticated caller to read, rate, delete, or wake another caller's persisted sessions, runs, and interactions.
+- Root cause: `GatewayControlPlane.set_session_owner` and `get_session_owner` read and wrote only in-memory `_connections`, leaving `SessionStore.set_session_owner` and `get_session_owner` uncalled and leaving live gateway UUIDs unbridged to `AgentSession._session_id` rows.
+- Fix: added `OwnerAccess` and `GatewayControlPlane.set_owner_access` via `src/hachi/gateway/_session_ownership.py`, added `set_session_owner` and `query_session_owner` to `AgentSession`, added `_OwnershipMixin` in `src/hachi/cli/gateway_runtime/_ownership.py`, and wired runtime ownership callbacks in `_build_gateway_control_plane`.
+- Avoid: persist every stamped `owner_token_hash` to `SessionStore` on write, bridge gateway session IDs to `AgentSession._session_id`, and fall back to durable `SessionStore` reads when a session is absent from in-memory `_connections`.
+- Locked by: `tests/test_persisted_session_ownership.py::TestSessionStoreControlPlaneRestart::test_ownership_persisted_and_enforced_after_restart` and `tests/test_persisted_session_ownership.py::TestRuntimeOwnershipBridgingAndRestart::test_runtime_bridges_gateway_sid_to_store_id_and_survives_restart`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

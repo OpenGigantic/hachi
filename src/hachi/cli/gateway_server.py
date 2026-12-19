@@ -537,5 +537,10 @@ def _build_gateway_control_plane(
         max_prompt_chars=max_prompt_chars,
     )
     if runtime is not None:
+        from hachi.gateway._session_ownership import OwnerAccess
+
+        cp.set_owner_access(
+            OwnerAccess(writer=runtime.set_session_owner, reader=runtime.get_session_owner)
+        )
         _bind_runtime_wake_queue(cp)
     return cp

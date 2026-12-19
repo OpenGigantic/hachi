@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.gateway._session_ownership import OwnerAccess
 from hachi.gateway._startup import GatewayStartup, startup_timeout_seconds
 
 if TYPE_CHECKING:
@@ -251,6 +252,7 @@ class GatewayControlPlane:
         self._list_secret_names = list_secret_names
         self._delete_secret = delete_secret
         self._reload_search_tools = reload_search_tools
+        self._owners: OwnerAccess = OwnerAccess()
         self._connections: dict[str, dict[str, Any]] = {}
         self._api_sessions: dict[str, str] = {}  # session_key -> session_id (facade sessions)
         self._connections_lock = threading.Lock()
@@ -395,12 +397,16 @@ class GatewayControlPlane:
             "server_capabilities": list(response.server_capabilities),
         }
 
+    def set_owner_access(self, access: OwnerAccess) -> None:
+        """Attach durable session ownership callbacks for persistence across restarts."""
+        self._owners = access
+
     def set_session_owner(self, session_id: str, owner_token_hash: str) -> None:
         """Record the sha256(bearer_token) digest as the owner of this session.
 
-        Called by the FastAPI layer immediately after create_session returns,
-        using the digest of the validated bearer token.  Stored in-memory for
-        fast O(1) ownership checks on every subsequent request.
+        Called by the FastAPI layer after create_session returns, using the
+        digest of the validated bearer token. Updates the live connection map
+        and persists to the configured durable session store when attached.
 
         Args:
             session_id: The session created by this caller.
@@ -409,10 +415,13 @@ class GatewayControlPlane:
         with self._connections_lock:
             if session_id in self._connections:
                 self._connections[session_id]["owner_token_hash"] = owner_token_hash
+        self._owners.write(session_id, owner_token_hash)
 
     def get_session_owner(self, session_id: str) -> str | None:
         """Return the stored owner_token_hash for a session, or None if not set.
 
+        Checks the in-memory connection table first and falls back to the
+        durable session store when attached so ownership survives restarts.
         None means a legacy / no-auth session; callers MUST allow access
         (backward-compat policy: NULL owner = allow).
 
@@ -424,9 +433,7 @@ class GatewayControlPlane:
         """
         with self._connections_lock:
             record = self._connections.get(session_id)
-        if record is None:
-            return None
-        return record.get("owner_token_hash")
+        return self._owners.read(session_id, record)
 
     def send_message(self, *, session_id: str, prompt: str) -> dict[str, Any]:
         if self._on_chat is None:
