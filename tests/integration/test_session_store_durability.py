@@ -4,10 +4,32 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from hachi.core.sessions import SessionStore
+
+_TRANSIENT_SQLITE_ERRORS = ("disk i/o error", "database is locked")
+
+
+def _open_store_with_retry(
+    db_path: Path,
+    *,
+    attempts: int = 10,
+    delay_seconds: float = 0.05,
+) -> SessionStore:
+    """Reopen SessionStore with bounded retries for transient Windows WAL handle cleanup."""
+    for attempt in range(attempts):
+        try:
+            return SessionStore(db_path=str(db_path))
+        except sqlite3.OperationalError as exc:
+            message = str(exc).lower()
+            is_transient = any(token in message for token in _TRANSIENT_SQLITE_ERRORS)
+            if not is_transient or attempt == attempts - 1:
+                raise
+            time.sleep(delay_seconds * (attempt + 1))
+    raise AssertionError("unreachable")
 
 
 def test_independent_store_connections_preserve_sqlite_integrity(tmp_path: Path) -> None:
@@ -104,7 +126,7 @@ threading.Event().wait()
         if process.stderr is not None:
             process.stderr.close()
 
-    store = SessionStore(db_path=str(db_path))
+    store = _open_store_with_retry(db_path)
     try:
         messages = store.get_session_messages(session_id)
         assert [message["content"] for message in messages] == ["committed-before-crash"]
