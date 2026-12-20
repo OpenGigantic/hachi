@@ -70,9 +70,7 @@
     grid-template-columns: 1fr;
   }
 
-  /* The conversation header's fix for its status text. It matches nothing here,
-     because the Home status text has no data-status attribute. */
-  .header > span[data-status] {
+  .header > .statusText {
     position: static;
     transform: none;
     margin-left: auto;
