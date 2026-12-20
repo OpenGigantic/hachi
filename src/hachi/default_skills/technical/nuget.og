@@ -1,0 +1,32 @@
+::meta
+  title: Core NuGet Package Info
+  version: 1.0.0
+  domain: development|dotnet|packages
+
+::index
+  # node-id   | type  | scope | conf | keywords
+  core_nuget  | skill | all   | 1.0  | nuget, dotnet package, c# package, nuget version, package metadata
+
+::node[core_nuget]
+->[:role=skill]
+->[:keywords=nuget, dotnet package, c# package, nuget version, package metadata]
+
+::api[get_nuget_package_versions]
+method=GET
+endpoint=https://api.nuget.org/v3-flatcontainer/{package}/index.json
+schema={"package": "string"}
+fields=versions
+description=Fetches published version tags for a .NET NuGet package from the NuGet v3 flat container API. No API key needed.
+
+::dense
+NuGet package versions: published version list from api.nuget.org. No key needed.
+
+::steps
+1. Get the exact lowercase NuGet package ID from the user (e.g., newtonsoft.json, serilog, dapper).
+2. Call `get_nuget_package_versions`.
+3. Report the latest published version from `versions` (and mention prerelease vs stable if visible).
+4. If the call returns an HTTP 404 error, tell the user the package was not found on NuGet and suggest checking the spelling.
+5. Remind the user that this reflects NuGet registry metadata, not necessarily the version pinned in `.csproj` or `packages.lock.json`.
+
+::assertions
+assert package != "" "A NuGet package ID is required."
