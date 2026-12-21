@@ -2794,6 +2794,15 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: validate that parsed JSON is a dict/object before reading usage records and route non-object documents through quarantine.
 - Locked by: `tests/unit/og_engine/test_engine_passes.py::test_an_unreadable_usage_file_starts_fresh_and_is_quarantined[non-object]`.
 
+### BB-251: SessionStore fails to reopen its database right after a hard kill on Windows
+
+- Symptom: `SessionStore.__init__` intermittently raises `sqlite3.OperationalError: disk I/O error` on `PRAGMA journal_mode=WAL` when the database is reopened right after the writer process is killed.
+- Root cause: Windows releases the `-wal` and `-shm` handles shortly after the process exits, and SQLite reports that gap as a disk I/O error.
+  The constructor tried once, so a gateway restart after a crash could hit the same failure.
+- Avoid: Open the SQLite connection only through `open_connection` in `src/hachi/core/sessions/_open.py`, which retries `disk i/o error` and `database is locked` a bounded number of times and closes the connection when initialization fails.
+  Don't add retry loops in tests to hide an error that production code can also hit.
+- Locked by: `tests/integration/test_session_store_durability.py` (`test_session_store_recovers_after_writer_process_is_killed_mid_batch`, `test_session_store_retries_transient_open_error`, `test_session_store_retries_transient_connect_error`, `test_session_store_fails_fast_on_non_transient_open_error`, `test_session_store_gives_up_after_bounded_open_attempts`).
+
 ### BB-250: Opening a queue could release a live job claim
 
 - Symptom: Two workers could run the same named handler at once.

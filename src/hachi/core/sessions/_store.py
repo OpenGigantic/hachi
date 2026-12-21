@@ -22,12 +22,11 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.config import get_hachi_paths
-from hachi.core.sessions import _modality_spend
+from hachi.core.sessions import _modality_spend, _open
 
 logger = logging.getLogger(__name__)
 
 _BEFORE_CUTOFF = "FROM sessions WHERE started_at < ?"
-
 
 class SessionStore:
     """SQLite-backed session persistence for cross-session search and analytics.
@@ -45,6 +44,9 @@ class SessionStore:
 
     _BATCH_SIZE: int = 20
     _BATCH_INTERVAL_S: float = 2.0
+    # Bounded retry when opening the database (nine waits, about 2.25s total).
+    _OPEN_ATTEMPTS: int = _open.DEFAULT_OPEN_ATTEMPTS
+    _OPEN_RETRY_DELAY_S: float = _open.DEFAULT_OPEN_RETRY_DELAY_S
 
     def __init__(self, db_path: str | None = None):
         """Initialize the session store.
@@ -60,15 +62,6 @@ class SessionStore:
 
         self._db_path = db_path
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(db_path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA foreign_keys=ON")
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA synchronous=NORMAL")
-        # Wait up to 5s for a competing writer instead of immediately raising
-        # "database is locked": multiple sessions open separate connections to
-        # the same sessions.db.
-        self._conn.execute("PRAGMA busy_timeout=5000")
 
         # Commit-batching. Rows are INSERTed synchronously (so foreign-key
         # violations raise immediately and same-connection reads see the row and its
@@ -77,6 +70,16 @@ class SessionStore:
         self._last_flush: float = time.monotonic()
         self._flush_timer: threading.Timer | None = None
 
+        self._conn = _open.open_connection(
+            self._db_path,
+            self._init_connection,
+            attempts=self._OPEN_ATTEMPTS,
+            retry_delay_s=self._OPEN_RETRY_DELAY_S,
+        )
+
+    def _init_connection(self, conn: sqlite3.Connection) -> None:
+        """Bind the opened connection and initialize the schema."""
+        self._conn = conn
         self._init_schema()
 
     def _init_schema(self) -> None:

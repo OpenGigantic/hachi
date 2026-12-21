@@ -456,7 +456,7 @@ class GatewayControlPlane:
                 )
         if not normalized_prompt:
             raise GatewayProtocolError("prompt is required")
-        if len(prompt) > self._max_prompt_chars:
+        if len(normalized_prompt) > self._max_prompt_chars:
             raise GatewayProtocolError(
                 f"prompt exceeds max length of {self._max_prompt_chars} characters"
             )
