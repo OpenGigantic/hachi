@@ -301,11 +301,13 @@ class GovernanceView(CockpitView):
             if hasattr(screen, "notify_toast"):
                 screen.notify_toast("no authoring targets to apply", glyph="◈")
             return
-        self._data.authoring_apply(name)
+        result = self._data.authoring_apply(name)
         self._render_pane()
         screen = self.app.screen
         if hasattr(screen, "notify_toast"):
-            screen.notify_toast(f"{name} applied · re-indexed", glyph="✓")
+            reindexed_ms = result.get("reindexed_ms", 0) if isinstance(result, dict) else 0
+            suffix = " · re-indexed" if reindexed_ms else ""
+            screen.notify_toast(f"{name} applied{suffix}", glyph="✓")
 
     def authoring_revert(self) -> None:
         """Revert the first authoring target to disk.
