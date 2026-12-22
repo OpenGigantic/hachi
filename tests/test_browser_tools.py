@@ -189,9 +189,9 @@ def _serve(html: str) -> ThreadingHTTPServer:
 def test_real_controller_reads_a_page_when_available() -> None:
     """Launch a real browser and read a page the test serves; runs where the browser is installed.
 
-    CI installs without the `browser` extra, so this skips there, and it skips when the
-    browser binary can't launch. The page is served on loopback, so the test needs no
-    network and reads text it controls (BB-161).
+    The `optional-extras` job in CI installs the `browser` extra and a browser. Elsewhere this
+    skips without the extra, and it skips when the browser binary can't launch. The page is
+    served on loopback, so the test needs no network and reads text it controls (BB-161).
     """
     import importlib.util
 

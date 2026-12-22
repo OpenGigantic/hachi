@@ -188,7 +188,7 @@ class _RuntimeBase:
     def register_connection(
         self,
         session_id: str,
-        _req: ConnectRequest,
+        req: ConnectRequest,
         resume_session_id: str | None = None,
     ) -> None:
         """Boot and register an agent while preserving session turn ordering.
@@ -198,7 +198,7 @@ class _RuntimeBase:
 
         Args:
             session_id: The gateway session being registered.
-            _req: The connect envelope retained for the runtime interface.
+            req: The client's request, which says where the session's messages come from.
             resume_session_id: Prior session to replay, if any.
         """
         with self._agents_lock:
@@ -222,6 +222,7 @@ class _RuntimeBase:
 
         try:
             agent = self._boot_session_agent(session_id, resume_session_id=resume_session_id)
+            agent.surface = req.surface if req else "cli"
         except Exception:
             self._remove_failed_boot_state(
                 session_id,
@@ -362,6 +363,7 @@ class _RuntimeBase:
 
             try:
                 fresh = self._boot_session_agent(session_id)
+                fresh.surface = getattr(old, "surface", "cli")
             except Exception:  # A failed boot leaves the existing agent usable.
                 _logger.warning(
                     "Failed to reload agent for session %r",

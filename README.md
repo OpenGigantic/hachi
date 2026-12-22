@@ -186,7 +186,7 @@ The [architecture overview](docs/architecture/README.md) covers the rest.
 - Permission tiers: `sandbox`, `guided`, and `unrestricted`.
 - Path and shell checks at call time, and a guard against server-side request forgery.
 - Cost caps per session and per turn, a daily spend ledger, and rate limits per sender.
-- Third-party content that looks like a prompt injection is wrapped and labeled as data before the model reads it.
+- Content from files, the web, email, MCP servers, and channels is labeled as data before the model reads it, with a stronger warning when it looks like a prompt injection.
 
 ### Skills
 

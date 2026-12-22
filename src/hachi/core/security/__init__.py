@@ -32,8 +32,10 @@ if TYPE_CHECKING:
         generate_permissions_og,
         permissions_hint,
     )
+    from hachi.core.security._permissions_file import set_permissions_tier
     from hachi.core.security._process_containment import run_contained
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
+    from hachi.core.security._read_only_tier import ToolAccess
     from hachi.core.security._sandbox import (
         SandboxBackend,
         container_backend_available,
@@ -64,7 +66,11 @@ if TYPE_CHECKING:
         tool_approvals,
         turn_approvals,
     )
-    from hachi.core.security._untrusted_content import guard_untrusted
+    from hachi.core.security._untrusted_content import (
+        UNTRUSTED_MARK,
+        guard_untrusted,
+        truncate_guarded,
+    )
 
 _EXPORTS = {
     "ActionApprover": "_approvals",
@@ -94,9 +100,11 @@ _EXPORTS = {
     "PermissionResult": "_permissions",
     "generate_permissions_og": "_permissions",
     "permissions_hint": "_permissions",
+    "set_permissions_tier": "_permissions_file",
     "run_contained": "_process_containment",
     "OutboundRateLimiter": "_rate_limit",
     "RateLimiter": "_rate_limit",
+    "ToolAccess": "_read_only_tier",
     "SandboxBackend": "_sandbox",
     "container_backend_available": "_sandbox",
     "create_sandbox_backend": "_sandbox",
@@ -119,13 +127,16 @@ _EXPORTS = {
     "person_attached": "_turn_approvals",
     "tool_approvals": "_turn_approvals",
     "turn_approvals": "_turn_approvals",
+    "UNTRUSTED_MARK": "_untrusted_content",
     "guard_untrusted": "_untrusted_content",
+    "truncate_guarded": "_untrusted_content",
 }
 
 __all__ = [
     "ALLOWLIST_FILENAME",
     "APPROVAL_TIMEOUT_SECONDS",
     "SECRET_STORE_TIMEOUT_S",
+    "UNTRUSTED_MARK",
     "ActionApprover",
     "ArchiveSecurityError",
     "CredentialVault",
@@ -142,6 +153,7 @@ __all__ = [
     "SandboxBackend",
     "SecretStore",
     "SecretStoreTimeoutError",
+    "ToolAccess",
     "TreeScanError",
     "TurnApprovals",
     "ValidationResult",
@@ -170,9 +182,11 @@ __all__ = [
     "scan",
     "scan_tree",
     "secret_fingerprint",
+    "set_permissions_tier",
     "set_secret_with_timeout",
     "split_command",
     "tool_approvals",
+    "truncate_guarded",
     "turn_approvals",
     "validate_outbound_url",
     "write_dotenv_value",

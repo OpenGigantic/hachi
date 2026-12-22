@@ -3663,6 +3663,94 @@ for (const logo of logos) {
 - Avoid: Never allow a program by name alone when it can run other programs.
   List the forms that are safe, and assume the agent wrote every config file the program reads.
 - Locked by: `tests/unit/tools/test_guided_command_execution.py`, `tests/unit/core/security/test_command_policy.py`.
+### BB-354: `hachi run` exited 0 when the task wasn't finished
+
+- Symptom: `hachi run "<task>"` printed a blank line and exited 0 when the model's server sent a web page or an empty reply.
+  It also exited 0 when a spending limit, the step limit, or the model's output limit stopped the task, so a script couldn't tell.
+  Errors went to stdout, where a script reads the reply.
+- Root cause: The stream reader skipped every line that wasn't an event, so a web page, or a failure sent with status 200, became an empty reply.
+  The loop reports a stopped turn in its reply, and `_run_once` treated each reply as success.
+- Fix: `src/hachi/core/llm/_answer_wait.py` and `_provider_reply.py` raise `ProviderReplyError` for a web page, a reported failure, and text that isn't a reply.
+  `turn_outcome` reads how a turn ended, and `src/hachi/cli/run_status.py` maps that to the exit status: 1 for a failure and 3 for a task that was stopped.
+  Everything but the reply goes to stderr, with the next step to take.
+- Avoid: Never treat "no exception" as success: check that a reply arrived and that the turn finished before you report it.
+- Locked by: `tests/integration/test_run_exit_status.py`, `tests/unit/core/agent/test_turn_outcome.py`, `tests/unit/gateway/test_provider_reply_errors.py`.
+### BB-355: A damaged database stopped the start with a hint about API keys
+
+- Symptom: With a damaged `sessions.db`, `jobs.db`, or `memory_records.db`, `hachi run` said "file is not a database" and told the user to set an API key.
+  The gateway started, said it was ready, and then failed each session.
+  A damaged `memory_index.db` turned memory off without a word.
+- Root cause: SQLite's error doesn't name the file, and the start gave one hint for every failure.
+  The memory index logged its failure at debug level only.
+- Fix: Each start checks the databases first, names the damaged file and what it holds, and changes nothing.
+  `hachi doctor` lists damaged databases, and `hachi doctor --fix` renames them, together with their `-wal` and `-shm` files.
+  `MemoryIndex` moves its own damaged file aside and builds a new one, because the memory files hold everything in it.
+- Avoid: Name the file in every storage error, and never print a hint that doesn't follow from the error.
+  Move a damaged database together with its `-wal` file, or SQLite applies the old log to the new database.
+- Locked by: `tests/integration/test_damaged_database_start.py`, `tests/unit/core/test_damaged_databases.py`.
+### BB-356: A silent model server held a turn for three minutes
+
+- Symptom: When the server accepted a request and never answered, a turn took 184 seconds, showed nothing, and ignored Stop.
+  With an Anthropic model there was no limit at all.
+- Root cause: One 60-second read timeout covered every phase, and the loop repeated it three times with pauses of 1 and 2 seconds.
+  `AnthropicClient` passed `timeout=None`, which turns the SDK's 600-second limit off, and the SDK's own two retries multiplied the loop's three.
+  `routing.resilience.timeout_s` was documented, and nothing read it.
+- Fix: `ModelHttpClient` waits 10 seconds for a connection and `timeout_s` (60 seconds) for the answer to open.
+  After that it allows 10 minutes of silence, so a long reasoning step isn't cut off.
+  A wait that ran out isn't repeated, and a stopped turn ends as stopped.
+  `hachi run` says on stderr that it is waiting, after 10 seconds and then every 30.
+- Avoid: Give each phase of a request its own limit, and multiply every timeout by every layer of retries before you choose one.
+  Never pass `None` as a timeout to mean "the default": read what the library does with it.
+- Locked by: `tests/integration/test_silent_model_server.py`, `tests/unit/cli/test_waiting_notice.py`.
+### BB-357: `hachi config-validate` crashed on a bad value and accepted misspelled keys
+
+- Symptom: A bad value ended in a traceback, and `max_sesion_cost_usd` passed as "Config OK", so the user had no spending cap and no sign of it.
+  `hachi run` answered a bad value with a hint about API keys, and ran on the defaults when the file couldn't be parsed.
+- Root cause: The settings models ignore unknown keys, and only the names of whole sections were checked.
+  `config-validate` and `doctor` loaded the settings without catching the validation error, and `_run_once` skipped the check that other starts do.
+- Fix: `src/hachi/core/config/_settings_problems.py` compares each key with the settings models and suggests the closest one.
+  It describes a bad value without repeating it.
+  `config-validate` reports each problem with its file, key, and suggestion, and a normal start warns about an unknown key and carries on.
+- Avoid: When a model ignores unknown fields, compare the input with the model's fields and report the rest.
+  Never put a rejected setting value in a message, because it can be a secret.
+- Locked by: `tests/integration/test_settings_file_problems.py`, `tests/unit/core/test_settings_problems.py`.
+
+### BB-358: The sandbox tier could change files, settings, and connected accounts
+
+- Symptom: The `sandbox` tier is documented as read-only, but the agent could write to the allowed folder, and tools that send messages, save skills, add schedules, or change settings ran without a permission check.
+- Root cause: The tier's default, and so every generated `device-permissions.og`, said `allow_write=true`, and values in the file win over the tier's defaults.
+  Only tools that ask the permission gate were restricted, and most tools that change something outside the filesystem never asked it.
+- Fix: `src/hachi/core/security/_read_only_tier.py` decides what the tier allows.
+  The gate refuses every write, delete, and changing command there, whatever the file says, and leaves the user's file as it is.
+  `ToolRegistry.execute` runs only the tools listed as reading, so sub-agents and tools registered later get the same limit.
+- Avoid: Enforce a tier's promise in code, never only in the default text of a file that the user already has.
+  When a tier restricts tools, list what may run and refuse the rest, at the one place that runs every tool.
+- Locked by: `tests/unit/core/security/test_read_only_tier.py`, `tests/integration/test_sandbox_tier_session.py`.
+
+### BB-360: File content reached the model without the untrusted-content label
+
+- Symptom: Text from the web, email, MCP servers, and channels was labeled as data, but text that the agent read from a file, a terminal command, or a recording was not.
+  A long attachment had the start of the label but not its end.
+- Root cause: Each source calls `guard_untrusted` itself, and the file, terminal, and voice tools never did.
+  Long tool results and attachments were cut by length after they were labeled, which removed the closing marker.
+- Fix: `src/hachi/tools/_file_labels.py` labels what those tools read, and keeps Hachi's own messages and exit codes outside the label.
+  `truncate_guarded` applies the limit to the content instead of the label, so a file that fit before still fits.
+  Content that holds a marker gets markers with a random tag, so it can't end its own label.
+- Avoid: Label every source of text that somebody else could have written, and cut labeled text only with `truncate_guarded`.
+  Never escape or change the text inside the label, because the agent copies it to edit the file.
+- Locked by: `tests/unit/tools/test_file_content_labels.py`.
+
+### BB-371: Choosing a permission tier threw away the user's own rules
+
+- Symptom: After `hachi permissions --tier`, the web settings page, or setup changed the tier, folders the user had blocked were reachable again, and their allowed folders, commands, and comments were gone.
+- Root cause: Each place generated a new `device-permissions.og` for the tier and wrote it over the old one.
+  The settings page kept only the allowed folders, and kept them even when they were just the old tier's default.
+- Fix: `set_permissions_tier` in `src/hachi/core/security/_permissions_file.py` edits the file, and every place uses it.
+  A rule the user changed stays, and a rule that is still the old tier's default becomes the new tier's default.
+  A blocked folder is never removed, and a file that can't be read is kept as a `.bak` copy.
+- Avoid: Never write a generated file over one that the user edits.
+  Comparing a value with a default isn't enough to tell whose it is, because the values of two tiers can match, so record what the user set (`user_rules`).
+- Locked by: `tests/integration/test_permission_tier_choice.py::TestTheUsersRulesSurvive`.
 
 ### BB-351: Refreshing four web UI pages showed the API's error JSON
 
@@ -3692,3 +3780,45 @@ for (const logo of logos) {
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
 -->
+
+### BB-361: "Always allow" in the web chat saved a rule that nothing reads
+
+- Symptom: The chat's "Always allow" wrote an `always_allow` entry to `settings.toml` and promised never to ask again, but Hachi asked again in the next session.
+  On the run screen it allowed the request only once.
+- Root cause: `icAlwaysAllow` and `runAlwaysAllow` in `frontend/src/lib/store/store.ts` posted to `/sessions/current/permissions/always-allow`, and no permission check reads what that route saves.
+- Fix: Both buttons approve the waiting request for the rest of the session, and the message says so.
+- Avoid: Before a button promises something lasting, find the code that reads what it saves.
+- Locked by: `frontend/src/lib/data/domains/chat_approvals.test.ts`.
+
+### BB-362: The web chat turned underscores inside a word into italics
+
+- Symptom: `run_terminal_command` in a message showed as "runterminalcommand", with "terminal" in italics.
+- Root cause: The inline pattern in `frontend/src/components/ui/Markdown.tsx` matched any pair of underscores, and Markdown counts only those at the edge of a word.
+- Fix: `isInsideWord` in `frontend/src/components/ui/emphasis.ts` leaves those underscores as text, for every alphabet.
+- Avoid: Test text rendering with identifiers and file names, which are what an agent writes most.
+- Locked by: `frontend/src/components/ui/Markdown.test.tsx`.
+
+### BB-363: Recall answered the message before the current one
+
+- Symptom: From the second message on, Hachi recalled facts for your previous message, so a question on a new topic got none that fit.
+  BB-24 describes the same lag for past sessions.
+- Root cause: `_chat_impl_inner` used the search result queued after the last turn and searched again only when there was none.
+- Fix: `recall_for_message` in `src/hachi/core/memory/_recall.py` searches for the current message, and the queued result stands in only when that search fails (ADR-0011).
+- Avoid: Test recall with two messages on different topics, and let background jobs finish between them.
+- Locked by: `tests/integration/test_past_conversation_recall.py`.
+
+### BB-364: A deleted conversation stayed in the interaction log
+
+- Symptom: After you deleted a session, its questions and answers were still in `sessions.db`, for up to 90 days.
+- Root cause: `delete_session` and `delete_sessions_before` removed the session's messages, and `interaction_log` holds a second copy of the same text.
+- Fix: A trigger on `sessions` removes the copy however the session is deleted, and SQLite overwrites the deleted text on disk.
+- Avoid: When you store a second copy of what someone wrote, delete it where the first copy is deleted, and test for the words in the database file.
+- Locked by: `tests/unit/core/sessions/test_turn_search.py`.
+
+### BB-365: Keyword search over memory found no words outside ASCII
+
+- Symptom: A fact saved in a script other than Latin was never found by its own words.
+- Root cause: `_index.py` read only `[A-Za-z0-9]` from the query and used the `ascii` tokenizer, which treats all other letters as part of one word.
+- Fix: `src/hachi/core/storage/_full_text.py` splits queries and stored text alike, by Unicode category, and an index built the old way is replaced.
+- Avoid: Test text search with a script that has combining marks, such as Devanagari.
+- Locked by: `tests/unit/core/test_memory_index_languages.py`.

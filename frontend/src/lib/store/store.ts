@@ -52,7 +52,6 @@ import {
   initialBudget,
   initialTaskSpent,
 } from '../data/fixtures';
-import { apiSend } from '../data/client';
 import type { SpendCap } from '../data/spendCap';
 import type {
   Approval,
@@ -1384,27 +1383,11 @@ export const useStore = create<State & Actions>()(
         },
 
         icAlwaysAllow: () => {
-          // Always-allow: persist to gateway via POST /sessions/{id}/permissions/always-allow
-          // then fall through to the same optimistic path as icAllow.
-          const _ic = get().inContext;
-          if (!_ic) return;
+          if (!get().inContext) return;
 
           if (get().dataMode === 'live') {
-            // Persist always-allow rule to the gateway; report a failure to the user.
-            void (async () => {
-              try {
-                await apiSend('POST', `/sessions/current/permissions/always-allow`, {
-                  request: _ic.request,
-                  action: _ic.action,
-                });
-                // On success, answer the request for the rest of the session
-                void allowLeashLive(true);
-                toast("Always allowed. Hachi won't ask again for this", 'success');
-              } catch {
-                // Endpoint returned an error: tell the user, don't silently proceed
-                toast('Could not save always-allow rule. Please try again', 'blocked');
-              }
-            })();
+            void allowLeashLive(true);
+            toast("Allowed. Hachi won't ask again for this in this session", 'success');
             return;
           }
 
@@ -1664,44 +1647,17 @@ export const useStore = create<State & Actions>()(
         },
 
         runAlwaysAllow: () => {
-          const rl = get().runLeash;
           if (get().dataMode === 'live') {
-            if (rl) {
-              // Persist the always-allow rule; report a failure to the user
-              void (async () => {
-                try {
-                  await apiSend('POST', `/sessions/current/permissions/always-allow`, {
-                    request: rl.request,
-                    action: rl.action,
-                  });
-                  set((s) => ({
-                    runLeash: null,
-                    runStreaming: true,
-                    runLines: [
-                      ...s.runLines,
-                      { text: '✓ always allowed, continuing', tone: 'success' },
-                    ],
-                  }));
-                  void allowLeashLive();
-                  toast("Saved. Hachi won't ask again for this", 'success');
-                } catch {
-                  // Endpoint returned an error: tell the user
-                  toast('Could not save always-allow rule. Please try again', 'blocked');
-                }
-              })();
-            } else {
-              // No leash context: allow without saving a rule
-              set((s) => ({
-                runLeash: null,
-                runStreaming: true,
-                runLines: [
-                  ...s.runLines,
-                  { text: '✓ always allowed, continuing', tone: 'success' },
-                ],
-              }));
-              void allowLeashLive();
-              toast("Saved. Hachi won't ask again for this", 'success');
-            }
+            set((s) => ({
+              runLeash: null,
+              runStreaming: true,
+              runLines: [
+                ...s.runLines,
+                { text: '✓ allowed for this session, continuing', tone: 'success' },
+              ],
+            }));
+            void allowLeashLive(true);
+            toast("Allowed. Hachi won't ask again for this in this session", 'success');
             return;
           }
 

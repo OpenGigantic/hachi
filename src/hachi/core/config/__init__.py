@@ -3,8 +3,9 @@
 Code outside this package imports only the names below. The modules inside are
 private: ``_settings`` defines the settings models, ``_loader`` reads them from the
 settings files and the environment (the one place that reads environment
-variables), ``_validate`` checks a settings file, ``_cost_caps`` checks a cost cap
-that the user sets, ``_paths`` resolves Hachi's folders, ``_timezones`` resolves the
+variables), ``_validate`` checks the loaded settings, ``_settings_problems`` finds
+misspelled keys and bad values in the file, ``_cost_caps`` checks a cost cap that the
+user sets, ``_paths`` resolves Hachi's folders, ``_timezones`` resolves the
 user's timezone, ``_onboarding`` runs first-run setup, ``_first_start`` keeps that
 setup off a provider the user chose, and ``_suggestion_chips`` picks the starter prompts.
 """
@@ -60,11 +61,21 @@ if TYPE_CHECKING:
         VoiceSettings,
         default_config,
     )
+    from hachi.core.config._settings_problems import (
+        SettingsProblem,
+        describe_validation_error,
+        find_bad_values,
+        find_unknown_keys,
+    )
     from hachi.core.config._suggestion_chips import chips_for_context, render_chips_text
     from hachi.core.config._timezones import DEFAULT_TIMEZONE, resolve_timezone_name, resolve_tzinfo
     from hachi.core.config._validate import validate_config
 
 _EXPORTS = {
+    "SettingsProblem": "_settings_problems",
+    "describe_validation_error": "_settings_problems",
+    "find_bad_values": "_settings_problems",
+    "find_unknown_keys": "_settings_problems",
     "InvalidCostCapError": "_cost_caps",
     "parse_cost_cap": "_cost_caps",
     "SettingsFileError": "_first_start",
@@ -135,13 +146,17 @@ __all__ = [
     "RoutingSettings",
     "SearchSettings",
     "SettingsFileError",
+    "SettingsProblem",
     "VoiceSettings",
     "apply_connection_answers",
     "chips_for_context",
     "default_api_key_env_for",
     "default_config",
     "default_model_for",
+    "describe_validation_error",
     "ensure_directories",
+    "find_bad_values",
+    "find_unknown_keys",
     "forget_provider_api_key",
     "get_hachi_paths",
     "is_same_address",

@@ -58,6 +58,7 @@ from hachi.core.obs.trace import (
     detach_otel_context,
 )
 from hachi.core.obs.tracing import span
+from hachi.core.security import ToolAccess, truncate_guarded
 
 logger = logging.getLogger(__name__)
 
@@ -92,10 +93,7 @@ def _compress_tool_output(text: str, max_chars: int = _TOOL_OUTPUT_MAX_CHARS) ->
     limit, the excess is dropped and a one-line note is appended so the model
     knows the output was cut. Non-tool (ToolResultBlocks) paths never call this.
     """
-    if len(text) <= max_chars:
-        return text
-    total = len(text)
-    return text[:max_chars] + f"\n[truncated: {total} chars total, showing first {max_chars}]"
+    return truncate_guarded(text, max_chars)
 
 
 def _is_retryable_llm_error(exc: Exception) -> bool:
@@ -105,6 +103,8 @@ def _is_retryable_llm_error(exc: Exception) -> bool:
     ``status_code``; httpx exposes ``response.status_code``) and falls back to
     message heuristics for connection/timeout errors that carry no status.
     """
+    if getattr(exc, "transient", None) is False:  # Such as a wait that ran out (BB-356).
+        return False
     status = getattr(exc, "status_code", None)
     if status is None:
         response = getattr(exc, "response", None)
@@ -175,7 +175,8 @@ class ToolRegistry:
     Separates the tool schemas (for the LLM) from the actual Python implementations.
     """
 
-    def __init__(self):
+    def __init__(self, access: ToolAccess | None = None) -> None:
+        self.access = access or ToolAccess("unrestricted")
         self._tools: dict[str, Callable[..., Any]] = {}
         self._schemas: list[dict[str, Any]] = []
         # tool_name -> lazy-loading group. Default "core" means a tool is always
@@ -372,6 +373,8 @@ class ToolRegistry:
             return f"Error: Tool '{tool_call.name}' is not registered."
 
         func = self._tools[tool_call.name]
+        if (refusal := self.access.refusal(tool_call.name, func)) is not None:
+            return refusal
         try:
             result = func(**tool_call.input)
             return result
@@ -708,6 +711,8 @@ class ExecutionLoop:
             except (_StreamCancelled, _StreamTimedOut):
                 raise  # propagate to run() without retry
             except Exception as exc:
+                if self._cancel_event.is_set():
+                    raise _StreamCancelled("".join(streamed_parts)) from exc
                 if (
                     chunks_yielded > 0
                     or attempt >= _MAX_LLM_RETRIES

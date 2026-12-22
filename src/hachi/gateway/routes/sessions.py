@@ -11,7 +11,7 @@ import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, params
 from fastapi.responses import StreamingResponse
 
-from hachi.core.security import person_attached
+from hachi.core.security import person_attached, truncate_guarded
 from hachi.gateway._startup import resolve_thread_limiter
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.schemas.sessions import (
@@ -37,6 +37,7 @@ def _build_augmented_prompt(prompt: str, attachment_ids: list[str]) -> str:
         return prompt
     try:
         from hachi.core.config import get_hachi_paths
+        from hachi.core.sessions import ATTACHED_FILE
         from hachi.core.storage import FileMetaStore, LocalStorageProvider
 
         paths = get_hachi_paths()
@@ -60,8 +61,9 @@ def _build_augmented_prompt(prompt: str, attachment_ids: list[str]) -> str:
                 elif meta.extracted_text_ref:
                     try:
                         with storage.open(meta.extracted_text_ref) as f:
-                            text = f.read(4096).decode("utf-8", errors="replace")
-                        parts.append(f"[Attached file: {meta.name}]\n{text}")
+                            text = f.read().decode("utf-8", errors="replace")
+                        shown = truncate_guarded(text, 4096)
+                        parts.append(f"{ATTACHED_FILE}{meta.name}]\n{shown}")
                     except Exception:
                         parts.append(f"[Attached file: {meta.name} — extraction pending]")
                 else:

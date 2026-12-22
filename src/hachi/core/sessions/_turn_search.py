@@ -1,0 +1,211 @@
+"""Keyword search over what the user and the assistant said, in every session.
+
+``sessions.db`` keeps an FTS5 index of the ``messages`` table. Triggers update it inside
+the same transaction as the message, so a message is searchable once it is logged, and a
+session deleted anywhere, in this process or another, leaves no words behind.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import sqlite3
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from hachi.core.security import UNTRUSTED_MARK
+from hachi.core.storage import FTS_TOKENIZER, match_any_word
+
+if TYPE_CHECKING:
+    import threading
+    from collections.abc import Sequence
+
+# A user's message starts the text of each attached file with this, the file's name, and "]".
+ATTACHED_FILE = "[Attached file: "
+# Hachi starts a message with this when it wakes a paused task with a result from outside.
+RESUMED_TASK = "[RESUME] "
+# Where a person types to Hachi. Any other surface can pass on someone else's text.
+_TYPED_SURFACES = frozenset({"cli", "tui", "web"})
+
+# The index reads its text from the view, so tool output never reaches it.
+_SCHEMA = (
+    "CREATE VIEW turns AS SELECT id, content FROM messages WHERE role IN ('user', 'assistant')",
+    "CREATE VIRTUAL TABLE turn_text USING fts5("
+    f'content, content=turns, content_rowid=id, tokenize="{FTS_TOKENIZER}")',
+    # What is known about a message when it is logged. ``record_origin`` adds the rest, and a
+    # message from a version that didn't record it keeps this: typed by the user unless its
+    # text is marked as something else, and with unknown tools if it is an answer.
+    f"""CREATE VIEW logged_origin AS
+    SELECT id, session_id, is_typed, role = 'user' AND (NOT is_typed OR has_file),
+        CASE role WHEN 'user' THEN '[]' END
+    FROM (
+        SELECT id, session_id, role, instr(content, '{ATTACHED_FILE}') > 0 AS has_file,
+            role = 'user'
+                AND instr(content, '{RESUMED_TASK}') != 1
+                AND instr(
+                    substr(content, 1, instr(content || '{ATTACHED_FILE}', '{ATTACHED_FILE}')),
+                    '{UNTRUSTED_MARK}'
+                ) = 0 AS is_typed
+        FROM messages WHERE role IN ('user', 'assistant')
+    )""",  # noqa: S608 (constants of this program, which a view can't take as parameters)
+    "CREATE TABLE turn_origin (message_id INTEGER PRIMARY KEY, session_id TEXT NOT NULL,"
+    " from_user INTEGER NOT NULL, holds_outside_text INTEGER NOT NULL, tools TEXT)",
+    "CREATE INDEX turn_origin_session ON turn_origin(session_id, message_id)",
+    "CREATE TRIGGER turn_added AFTER INSERT ON messages"
+    " WHEN new.role IN ('user', 'assistant') BEGIN"
+    " INSERT INTO turn_text(rowid, content) VALUES (new.id, new.content);"
+    " INSERT INTO turn_origin SELECT * FROM logged_origin WHERE id = new.id; END",
+    "CREATE TRIGGER turn_removed AFTER DELETE ON messages"
+    " WHEN old.role IN ('user', 'assistant') BEGIN"
+    " INSERT INTO turn_text(turn_text, rowid, content)"
+    " VALUES ('delete', old.id, old.content);"
+    " DELETE FROM turn_origin WHERE message_id = old.id; END",
+    # The log repeats the session's text. Merging the index then drops the words that
+    # belonged only to the deleted messages, which it otherwise keeps for a while.
+    "CREATE TRIGGER session_removed AFTER DELETE ON sessions BEGIN"
+    " DELETE FROM interaction_log WHERE session_id = old.id;"
+    " INSERT INTO turn_text(turn_text) VALUES ('optimize'); END",
+    "INSERT INTO turn_text(turn_text) VALUES ('rebuild')",
+    "INSERT INTO turn_origin SELECT * FROM logged_origin",
+)
+_SEARCH = """
+WITH hits AS (
+    SELECT rowid AS id, rank FROM turn_text WHERE turn_text MATCH ? ORDER BY rank LIMIT ?
+)
+SELECT m.id, m.session_id, m.role, m.content, m.timestamp, o.from_user,
+    (SELECT max(e.holds_outside_text) FROM turn_origin AS e
+        WHERE e.session_id = o.session_id AND e.message_id <= o.message_id),
+    (SELECT json_group_array(json(e.tools)) FROM turn_origin AS e
+        WHERE e.session_id = o.session_id AND e.message_id <= o.message_id)
+FROM hits JOIN messages AS m ON m.id = hits.id JOIN turn_origin AS o ON o.message_id = hits.id
+ORDER BY hits.rank
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class Turn:
+    """One message of a conversation, found by a search.
+
+    Attributes:
+        id: The message's id, which is never reused.
+        session_id: The session it belongs to.
+        role: ``user`` or ``assistant``.
+        text: The whole message.
+        said_at: When it was logged.
+        tools: The tools its session had used by then, in alphabetical order. Any answer can
+            repeat what an earlier tool returned. None when an answer up to then comes from
+            a version that didn't record its tools.
+        from_user: Whether the user typed it. False for an answer, and for text that came in
+            through a channel, an app, a schedule, or a resumed task.
+        after_outside_text: Whether its session held an attached file or a message that the
+            user didn't type by then. An answer can repeat such text.
+    """
+
+    id: int
+    session_id: str
+    role: str
+    text: str
+    said_at: datetime.datetime
+    tools: tuple[str, ...] | None
+    from_user: bool
+    after_outside_text: bool
+
+
+class TurnStore:
+    """What the user and the assistant said in every session, searchable by its words."""
+
+    def __init__(self, conn: sqlite3.Connection, lock: threading.Lock) -> None:
+        """Use an open ``sessions.db``, and index its messages if that was never done.
+
+        Args:
+            conn: The session store's connection, with its tables created.
+            lock: The lock that guards the connection.
+        """
+        self._conn = conn
+        self._lock = lock
+        conn.execute("PRAGMA secure_delete = ON")  # Overwrite deleted text on disk.
+        if not self._is_indexed():
+            self._create_index()
+
+    def _is_indexed(self) -> bool:
+        found = self._conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'turn_text'")
+        return found.fetchone() is not None
+
+    def _create_index(self) -> None:
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if not self._is_indexed():  # Another process may have created it during the wait.
+                for statement in _SCHEMA:
+                    conn.execute(statement)
+            conn.commit()
+        except sqlite3.Error:
+            conn.rollback()
+            raise
+
+    def record_origin(self, session_id: str, *, surface: str, tools: Sequence[str] | None) -> None:
+        """Keep where a session's newest message and answer came from.
+
+        Args:
+            session_id: The session.
+            surface: Where the message was sent, such as ``cli``, ``web``, or ``api``.
+            tools: The tools used for the answer, empty if it used none, or None if unknown.
+        """
+        is_typed = surface in _TYPED_SURFACES
+        used = None if tools is None else json.dumps(list(tools))
+        with self._lock:
+            self._conn.execute(
+                "UPDATE turn_origin SET from_user = from_user AND ?,"
+                " holds_outside_text = holds_outside_text OR NOT ? WHERE message_id ="
+                " (SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'user')",
+                (is_typed, is_typed, session_id),
+            )
+            self._conn.execute(
+                "UPDATE turn_origin SET tools = ? WHERE message_id ="
+                " (SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'assistant')",
+                (used, session_id),
+            )
+            self._conn.commit()
+
+    def search(self, query: str, limit: int) -> list[Turn]:
+        """Find the messages that share the most, and the rarest, words with *query*.
+
+        Args:
+            query: The text to search for.
+            limit: The most messages to return.
+
+        Returns:
+            The messages, best match first.
+        """
+        expression = match_any_word(query)
+        if not expression:
+            return []
+        with self._lock:
+            rows = self._conn.execute(_SEARCH, (expression, limit)).fetchall()
+        return [
+            Turn(
+                id=row[0],
+                session_id=row[1],
+                role=row[2],
+                text=row[3],
+                said_at=_read_time(row[4]),
+                from_user=bool(row[5]),
+                after_outside_text=bool(row[6]),
+                tools=_read_tools(row[7]),
+            )
+            for row in rows
+        ]
+
+
+def _read_time(stored: str) -> datetime.datetime:
+    moment = datetime.datetime.fromisoformat(stored)
+    return moment if moment.tzinfo else moment.replace(tzinfo=datetime.UTC)
+
+
+def _read_tools(stored: str) -> tuple[str, ...] | None:
+    """Combine the tool lists of a session's answers; None when one of them is unknown."""
+    answers: list[list[str] | None] = json.loads(stored)
+    known = [tools for tools in answers if tools is not None]
+    if len(known) < len(answers):
+        return None
+    return tuple(sorted({tool for tools in known for tool in tools}))
