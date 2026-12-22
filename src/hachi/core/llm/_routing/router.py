@@ -101,10 +101,13 @@ class ResolvedModel(NamedTuple):
             primary model with the fallback chain wired in.
         descriptor: The :class:`~hachi.core.llm._routing.descriptor.ModelDescriptor` of
             the primary model.
+        provider_kind: The kind of the primary model's provider, which decides the message
+            format. ``descriptor.provider`` is the provider's name in the registry.
     """
 
     client: BaseLLMClient
     descriptor: ModelDescriptor
+    provider_kind: str = ""
 
 
 class ModelRouter:
@@ -306,7 +309,9 @@ class ModelRouter:
             [d.id for d in fallback_descs],
         )
 
-        return ResolvedModel(client=resilient, descriptor=primary_desc)
+        kinds = {provider.name: provider.kind for provider in self._configured_providers()}
+        kind = kinds.get(primary_desc.provider, primary_desc.provider)
+        return ResolvedModel(client=resilient, descriptor=primary_desc, provider_kind=kind)
 
     def _build_client(self, desc: ModelDescriptor) -> BaseLLMClient:
         """Build a raw (non-resilient) client for *desc* via its provider adapter."""

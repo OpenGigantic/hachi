@@ -3689,6 +3689,7 @@ for (const logo of logos) {
 - Fix: `find_serving_provider` in `src/hachi/core/llm/_routing/serving.py` picks among `[provider]` and `[providers]` only, and background calls use it too.
   A provider that lists the model wins over a guess from its name.
   The router drops a model that no configured provider serves and warns about it, and a second provider of the same kind gets its own name in the registry.
+  `ResolvedModel.provider_kind` carries the kind, which decides the format of an image message.
 - Avoid: Never read permission to send the user's text from a key in the environment.
   When a lookup among the user's providers fails, stop instead of building a client from defaults.
   Test routing with real sockets and a decoy for every other provider, because a mocked client can't show where the text went.

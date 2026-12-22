@@ -389,7 +389,9 @@ def _make_view_image(
 
                 resolved = router.select(Capability.VISION, RouteConstraints(needs_vision=True))
                 vision_client = resolved.client
-                vision_provider = resolved.descriptor.provider
+                vision_provider = (
+                    getattr(resolved, "provider_kind", "") or resolved.descriptor.provider
+                )
 
                 # Resize before encoding.
                 raw, media_type = _resize_if_needed(raw, media_type)

@@ -168,6 +168,30 @@ def test_an_image_goes_to_a_configured_provider_that_can_read_it(
     assert "Vision analysis" in result
 
 
+def test_an_image_for_a_second_anthropic_provider_has_anthropics_format(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Boot,
+    image: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BB-366: the second provider's name in the registry is not its kind."""
+    second = (
+        '[routing.capabilities]\nvision = ["claude-opus-4-8"]\n[providers.second]\n'
+        'kind = "anthropic"\nmodel = "claude-opus-4-8"\n'
+    )
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", chosen.url)
+    configure(chosen, "anthropic", "a-model-without-vision", more=MAY_READ + second)
+
+    result = _use_tool(boot(), "view_image", path=str(image))
+
+    assert "Vision analysis" in result
+    [request] = chosen.requests
+    assert request["model"] == "claude-opus-4-8"
+    assert '"media_type":"image/png"' in request["body"].replace(" ", "")
+    assert "image_url" not in request["body"]
+
+
 @pytest.mark.parametrize("model", ["", "claude-haiku-4-5"])
 def test_a_sub_agent_stays_with_the_configured_provider(
     decoy: ModelServer, chosen: ModelServer, boot: Boot, model: str
