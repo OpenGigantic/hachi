@@ -3664,6 +3664,31 @@ for (const logo of logos) {
   List the forms that are safe, and assume the agent wrote every config file the program reads.
 - Locked by: `tests/unit/tools/test_guided_command_execution.py`, `tests/unit/core/security/test_command_policy.py`.
 
+### BB-358: The sandbox tier could change files, settings, and connected accounts
+
+- Symptom: The `sandbox` tier is documented as read-only, but the agent could write to the allowed folder, and tools that send messages, save skills, add schedules, or change settings ran without a permission check.
+- Root cause: The tier's default, and so every generated `device-permissions.og`, said `allow_write=true`, and values in the file win over the tier's defaults.
+  Only tools that ask the permission gate were restricted, and most tools that change something outside the filesystem never asked it.
+- Fix: `src/hachi/core/security/_read_only_tier.py` decides what the tier allows.
+  The gate refuses every write, delete, and changing command there, whatever the file says, and leaves the user's file as it is.
+  `ToolRegistry.execute` runs only the tools listed as reading, so sub-agents and tools registered later get the same limit.
+- Avoid: Enforce a tier's promise in code, never only in the default text of a file that the user already has.
+  When a tier restricts tools, list what may run and refuse the rest, at the one place that runs every tool.
+- Locked by: `tests/unit/core/security/test_read_only_tier.py`, `tests/integration/test_sandbox_tier_session.py`.
+
+### BB-360: File content reached the model without the untrusted-content label
+
+- Symptom: Text from the web, email, MCP servers, and channels was labeled as data, but text that the agent read from a file, a terminal command, or a recording was not.
+  A long attachment had the start of the label but not its end.
+- Root cause: Each source calls `guard_untrusted` itself, and the file, terminal, and voice tools never did.
+  Long tool results and attachments were cut by length after they were labeled, which removed the closing marker.
+- Fix: `src/hachi/tools/_file_labels.py` labels what those tools read, and keeps Hachi's own messages and exit codes outside the label.
+  `truncate_guarded` applies the limit to the content instead of the label, so a file that fit before still fits.
+  Content that holds a marker gets markers with a random tag, so it can't end its own label.
+- Avoid: Label every source of text that somebody else could have written, and cut labeled text only with `truncate_guarded`.
+  Never escape or change the text inside the label, because the agent copies it to edit the file.
+- Locked by: `tests/unit/tools/test_file_content_labels.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

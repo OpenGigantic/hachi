@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.security._process_containment import run_contained
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
+    from hachi.core.security._read_only_tier import ToolAccess
     from hachi.core.security._sandbox import (
         SandboxBackend,
         container_backend_available,
@@ -64,7 +65,7 @@ if TYPE_CHECKING:
         tool_approvals,
         turn_approvals,
     )
-    from hachi.core.security._untrusted_content import guard_untrusted
+    from hachi.core.security._untrusted_content import guard_untrusted, truncate_guarded
 
 _EXPORTS = {
     "ActionApprover": "_approvals",
@@ -97,6 +98,7 @@ _EXPORTS = {
     "run_contained": "_process_containment",
     "OutboundRateLimiter": "_rate_limit",
     "RateLimiter": "_rate_limit",
+    "ToolAccess": "_read_only_tier",
     "SandboxBackend": "_sandbox",
     "container_backend_available": "_sandbox",
     "create_sandbox_backend": "_sandbox",
@@ -120,6 +122,7 @@ _EXPORTS = {
     "tool_approvals": "_turn_approvals",
     "turn_approvals": "_turn_approvals",
     "guard_untrusted": "_untrusted_content",
+    "truncate_guarded": "_untrusted_content",
 }
 
 __all__ = [
@@ -142,6 +145,7 @@ __all__ = [
     "SandboxBackend",
     "SecretStore",
     "SecretStoreTimeoutError",
+    "ToolAccess",
     "TreeScanError",
     "TurnApprovals",
     "ValidationResult",
@@ -173,6 +177,7 @@ __all__ = [
     "set_secret_with_timeout",
     "split_command",
     "tool_approvals",
+    "truncate_guarded",
     "turn_approvals",
     "validate_outbound_url",
     "write_dotenv_value",

@@ -143,6 +143,13 @@ An invalid name is ignored (the host is used) rather than propagated to an API.
 
 `tier` choices: `"sandbox"` (read-only), `"guided"` (workspace write + shell approval), `"unrestricted"` (no confirmation prompts).
 
+In the `"sandbox"` tier, Hachi reads files in the allowed folders, searches the web, uses its skills, and reads from the accounts you connected.
+It still saves what it learns to its own memory.
+It can't change files, send messages, or change skills, schedules, or settings, and it doesn't ask you to approve such a change.
+It also can't use tools from MCP servers, or skill tools that send anything other than a `GET` request, because Hachi can't tell what those change.
+The tier decides this even when `device-permissions.og` says `allow_write=true`.
+If you turn on the terminal in that file, only commands that read can run, such as `cat`, `find`, and `git log`.
+
 In the `"guided"` tier, the web UI and the terminal UI ask you before Hachi runs a command that isn't on the allowed list, uses a path outside the allowed folders, deletes a file, or does something like sending an email.
 They also ask about a command on the allowed list when this form of it isn't known to be safe.
 For example, `git status`, `git commit`, and `npm ls` run right away, but Hachi asks about `npm run`, `npx`, `pip download`, `git clone`, `git push`, and `find -delete`, because they can run arbitrary code, delete files, or send data out.

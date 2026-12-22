@@ -27,6 +27,7 @@ from typing import Literal
 from hachi.core.config import get_hachi_paths
 from hachi.core.security._blocked_folders import blocked_folder_exposure, is_inside, unwrapped
 from hachi.core.security._command_policy import refuse_command, refuse_repository_write
+from hachi.core.security._read_only_tier import is_read_only, refuse_changes, refuse_operation
 
 # ==========================================
 # Data Models (Immutable)
@@ -243,14 +244,15 @@ _DEFAULT_BLOCKED = (
 # Tier Default Configurations
 # ==========================================
 # Each tier defines the default config values per permission category.
-# User-provided values in device-permissions.og override these.
+# User-provided values in device-permissions.og override these, except that the sandbox
+# tier is always read-only.
 
 _TIER_DEFAULTS: dict[str, dict[str, dict[str, str]]] = {
     "sandbox": {
         "filesystem": {
             "allowed_paths": str(_HOME / "Desktop"),
             "blocked_paths": ", ".join(str(p) for p in _DEFAULT_BLOCKED),
-            "allow_write": "true",
+            "allow_write": "false",
             "allow_delete": "false",
             "max_file_size_mb": "50",
         },
@@ -417,13 +419,14 @@ class PermissionGate:
         allow_all = raw_allowed.strip() == "*"
         allowed = () if allow_all else tuple(_resolve_path(p) for p in _parse_csv(raw_allowed))
         blocked = tuple(_resolve_path(p) for p in _parse_csv(raw_blocked))
+        changes = not is_read_only(self._tier)
 
         return FilesystemRules(
             allowed_paths=allowed,
             blocked_paths=blocked,
             allow_all=allow_all,
-            allow_write=cfg.get("allow_write", "true").lower() == "true",
-            allow_delete=cfg.get("allow_delete", "false").lower() == "true",
+            allow_write=changes and cfg.get("allow_write", "true").lower() == "true",
+            allow_delete=changes and cfg.get("allow_delete", "false").lower() == "true",
             max_file_size_mb=int(cfg.get("max_file_size_mb", "50")),
         )
 
@@ -536,7 +539,7 @@ class PermissionGate:
 
         Evaluation order:
             1. Resolve to canonical absolute path.
-            2. Blocked paths check → DENY (always wins).
+            2. Blocked paths, and any change in the sandbox tier → DENY (always wins).
             3. Allow-all check → proceed to operation check.
             4. Allowed paths check → if match, proceed to operation check.
             5. Default → DENY.
@@ -548,8 +551,10 @@ class PermissionGate:
         # UNC paths (\\server\share or //server/share) bypass blocked-path checks
         # because they resolve to network locations that cannot be matched against
         # the local allowed_paths list.
-        if _is_unc(path):
-            return PermissionResult.refused("UNC network paths are not permitted.")
+        refusal = "UNC network paths are not permitted." if _is_unc(path) else None
+        refusal = refusal or refuse_operation(self._tier, operation)
+        if refusal is not None:
+            return PermissionResult.refused(refusal)
 
         try:
             resolved = _resolve_path(path)
@@ -653,7 +658,8 @@ class PermissionGate:
 
         Evaluation order:
             1. Is terminal enabled? → DENY if not.
-            2. Check blocked_commands (substring match) → DENY.
+            2. Check blocked_commands (substring match), and in the sandbox tier
+               any command that may change something → DENY.
             3. Is allowed_commands '*'? → ALLOW.
             4. Check allowed_commands (exact name), then the safe forms of that
                command (``refuse_command``) → ALLOW.
@@ -668,7 +674,9 @@ class PermissionGate:
                 f"Set terminal enabled=true in {permissions_hint()}.",
             )
 
-        blocked = self.blocked_pattern_denial(command)
+        change = refuse_changes(self._tier, command)
+        blocked = PermissionResult.refused(change) if change else None
+        blocked = blocked or self.blocked_pattern_denial(command)
         if blocked is not None:
             return blocked
 

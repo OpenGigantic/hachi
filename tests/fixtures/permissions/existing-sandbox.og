@@ -1,0 +1,57 @@
+# ============================================================
+#  Hachi Device Permissions
+#  Controls what the agent can access on your device.
+#  Edit this file anytime, or run: hachi permissions
+# ============================================================
+
+::meta
+  title: Device Permissions Configuration
+  version: 1.0.0
+  domain: security|permissions|device|filesystem|terminal
+  scope: core
+
+::index
+  # node-id          | type     | scope  | conf | keywords
+  device_access       | concept  | all    | 1.0  | tier, level, mode
+  filesystem          | concept  | all    | 1.0  | folders, paths, read, write
+  terminal            | concept  | all    | 1.0  | shell, cmd, bash, execute
+  mcp_filesystem      | concept  | all    | 1.0  | mcp, server, context
+
+# ────────────────────────────────────────────────────────────
+::node[device_access]
+->[:role=permission]
+::dense
+Master device access tier configuration. Currently set to: sandbox
+::config
+tier=sandbox
+
+# ────────────────────────────────────────────────────────────
+::node[filesystem]
+->[:role=permission]
+::dense
+Controls which local directories the agent is permitted to read, write, and delete.
+::config
+allowed_paths={allowed}
+blocked_paths={blocked}
+allow_write=true
+allow_delete=false
+max_file_size_mb=50
+
+# ────────────────────────────────────────────────────────────
+::node[terminal]
+->[:role=permission]
+::dense
+Controls whether the agent can execute shell commands, and which commands are allowed or blocked.
+::config
+enabled=false
+allowed_commands=
+blocked_commands=
+timeout=120
+
+# ────────────────────────────────────────────────────────────
+::node[mcp_filesystem]
+->[:role=permission]
+::dense
+Controls whether the native MCP filesystem server is started for IDE-like context integration.
+::config
+enabled=true
