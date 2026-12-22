@@ -16,10 +16,11 @@ import { registerLoader } from '../live';
 import { useStore } from '../../store/store';
 import {
   allowAlways,
-  approvalFromEvent,
   approve,
+  closeDecidedLeash,
   decline,
   loadApprovals,
+  openLeash,
 } from '../../../features/approvals/data';
 import { loadDailySpend } from './spend';
 import * as recovery from './chat_recovery';
@@ -619,13 +620,9 @@ function handleSseMessage(eventType: string, payload: Record<string, unknown>): 
     }
 
     case 'permission.requested': {
-      const approval = approvalFromEvent(payload);
-      if (!approval) break;
-      const { request, action, why } = approval;
-      const msgId = _hachiMsgId ?? 0;
-      store.hydrate({
-        inContext: { msgId, approvalId: approval.id, request, action, why },
-      });
+      const leash = openLeash(payload, _hachiMsgId ?? 0);
+      if (!leash) break;
+      const { request, action, why } = leash;
       // M10: notify the user if they've switched to another tab
       notifyApprovalPending(request);
       // Also refresh the formal approvals list from the authoritative registry
@@ -646,11 +643,8 @@ function handleSseMessage(eventType: string, payload: Record<string, unknown>): 
     case 'permission.decided': {
       // A permission was approved/denied. The backend emits "permission.decided"
       // (there is no "permission.resolved" event). Refresh the approvals list so
-      // the now-resolved request drops off the Leash screen, and close the
-      // in-context leash if it shows a request that timed out or was answered elsewhere.
-      if (store.inContext?.approvalId === approvalFromEvent(payload)?.id) {
-        store.hydrate({ inContext: null });
-      }
+      // the now-resolved request drops off the Leash screen and out of the chat.
+      closeDecidedLeash(payload);
       void loadApprovals();
       break;
     }

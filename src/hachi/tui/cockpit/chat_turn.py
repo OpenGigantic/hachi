@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from hachi.client.gateway import GatewayError
+from hachi.core.events import BUDGET_UNENFORCED
 
 if TYPE_CHECKING:
     from hachi.client.sse import RuntimeEvent
@@ -20,9 +21,6 @@ Dispatch = Callable[..., object]
 
 # A turn runs the whole agent loop, so the 15s metadata timeout is far too short.
 TURN_TIMEOUT_SECONDS = 900.0
-
-# Sent when a dollar cap is set but Hachi has no price for the model. The turn goes on.
-BUDGET_UNENFORCED = "budget.unenforced"
 
 
 class TurnGateway(Protocol):

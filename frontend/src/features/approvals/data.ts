@@ -6,7 +6,7 @@
 import { invalidate } from '../../lib/data/cache';
 import { apiGet, apiSend, USE_MOCKS } from '../../lib/data/client';
 import { registerLoader } from '../../lib/data/live';
-import type { Approval, AuditEntry } from '../../lib/data/types';
+import type { Approval, AuditEntry, InContextLeash } from '../../lib/data/types';
 import { useStore } from '../../lib/store/store';
 import { EMPTY_VALUE } from '../../lib/ui/format';
 
@@ -292,6 +292,22 @@ export function approvalFromEvent(payload: Record<string, unknown>): Approval | 
     reason: text('reason'),
     policy_summary: text('policy_summary'),
   });
+}
+
+/** Show the request in a "permission.requested" event under a chat message, and return it. */
+export function openLeash(payload: Record<string, unknown>, msgId: number): InContextLeash | null {
+  const approval = approvalFromEvent(payload);
+  if (!approval) return null;
+  const { id: approvalId, request, action, why } = approval;
+  const inContext = { msgId, approvalId, request, action, why };
+  useStore.getState().hydrate({ inContext });
+  return inContext;
+}
+
+/** Close the chat's request if a "permission.decided" event says it was answered or timed out. */
+export function closeDecidedLeash(payload: Record<string, unknown>): void {
+  const { inContext, hydrate } = useStore.getState();
+  if (inContext?.approvalId === approvalFromEvent(payload)?.id) hydrate({ inContext: null });
 }
 
 // ============================================================
