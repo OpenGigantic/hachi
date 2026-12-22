@@ -126,6 +126,8 @@ export function retriedPromptMessages(
   fallback: string,
 ): ChatMessage[] {
   return messages.map((m) =>
-    m.id === hachiMsgId && m.text === fallback ? { ...m, text: response || fallback } : m,
+    m.id === hachiMsgId && m.text === fallback && response
+      ? { ...m, text: response, error: false }
+      : m,
   );
 }

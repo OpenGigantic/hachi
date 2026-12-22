@@ -3835,3 +3835,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `src/hachi/core/storage/_full_text.py` splits queries and stored text alike, by Unicode category, and an index built the old way is replaced.
 - Avoid: Test text search with a script that has combining marks, such as Devanagari.
 - Locked by: `tests/unit/core/test_memory_index_languages.py`.
+
+### BB-378: The web UI kept asking to send a message that had been answered
+
+- Symptom: When a saved session couldn't take a message, the web UI sent the message again in a new one.
+  The reply came, but the chat stayed on "Session refreshed. Please send your message again." with a "Retry" button.
+- Root cause: `Conversation.tsx` built its message list again only when a message was added or while one was streaming, and this reply arrives in one piece in a message that is already there.
+  `retriedPromptMessages` also left that message marked as failed.
+- Fix: The list follows the text of its last message, streaming or not, and the reply clears the failed mark.
+- Avoid: When you list what a memoized value depends on, include every way its data changes, not only the common one.
+- Locked by: `frontend/tests/expired-session-reply.test.tsx`.
