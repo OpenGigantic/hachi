@@ -1,0 +1,184 @@
+"""HTTP clients that limit how long Hachi waits for a model to say something.
+
+Before a server has sent anything, silence means that it is down, busy, or at another
+address, so the wait is short and nothing repeats it. Once the server has opened its
+answer, a model may think for minutes before the next word, so the wait is long (BB-356).
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import anthropic
+import httpx
+
+from hachi.core.llm._provider_reply import (
+    ProviderReplyError,
+    is_web_page,
+    server_of,
+    unreadable_message,
+    web_page_message,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from httpx._client import UseClientDefault
+
+    _Auth = (
+        tuple[str | bytes, str | bytes]
+        | Callable[[httpx.Request], httpx.Request]
+        | httpx.Auth
+        | UseClientDefault
+        | None
+    )
+
+CONNECT_SECONDS = 10.0
+FIRST_ANSWER_SECONDS = 60.0
+# The read timeout that the Anthropic and OpenAI SDKs use.
+SILENCE_SECONDS = 600.0
+
+
+class _WatchedStream(httpx.SyncByteStream):
+    """The body of an answer. A silence in it that is too long says which server went quiet."""
+
+    def __init__(self, body: httpx.SyncByteStream, silence: ProviderReplyError) -> None:
+        self._body = body
+        self._silence = silence
+
+    def __iter__(self) -> Iterator[bytes]:
+        try:
+            yield from self._body
+        except httpx.ReadTimeout as exc:
+            raise self._silence from exc
+
+    def close(self) -> None:
+        """Close the connection's side of the body."""
+        self._body.close()
+
+
+class ModelHttpClient(httpx.Client):
+    """An HTTP client that fails once when a model's server stays silent.
+
+    Attributes:
+        first_answer_seconds: How long a streamed request waits for the server to
+            open its answer.
+        error_type: The error to raise.
+        streams_declare_events: Whether a streamed answer always has the event stream
+            content type. Some compatible servers leave it out.
+    """
+
+    error_type: type[ProviderReplyError] = ProviderReplyError
+    streams_declare_events = False
+
+    def __init__(self, limits: httpx.Timeout, first_answer_seconds: float) -> None:
+        """Set how long to wait.
+
+        Args:
+            limits: The limits for a reply that arrives in one piece.
+            first_answer_seconds: The attribute of the same name.
+        """
+        super().__init__(timeout=limits)
+        self.first_answer_seconds = first_answer_seconds
+
+    def send(
+        self,
+        request: httpx.Request,
+        *,
+        stream: bool = False,
+        auth: _Auth = httpx.USE_CLIENT_DEFAULT,
+        follow_redirects: bool | UseClientDefault = httpx.USE_CLIENT_DEFAULT,
+    ) -> httpx.Response:
+        """Send *request* and return the answer.
+
+        Args:
+            request: The request to send.
+            stream: Whether the caller reads the answer as it arrives.
+            auth: As for ``httpx.Client.send``.
+            follow_redirects: As for ``httpx.Client.send``.
+
+        Raises:
+            ProviderReplyError: The server stayed silent, or sent a web page.
+        """
+        limits = request.extensions.get("timeout", {})
+        wait = limits.get("read")
+        if stream:
+            limits["read"] = wait = self.first_answer_seconds
+        elif wait is not None:
+            limits["read"] = wait = max(wait, self.first_answer_seconds)
+        server = server_of(request.url)
+        try:
+            response = super().send(
+                request, stream=stream, auth=auth, follow_redirects=follow_redirects
+            )
+        except httpx.ReadTimeout as exc:
+            raise self.error_type(_no_answer_message(server, wait)) from exc
+        if is_web_page(response):
+            response.close()
+            raise self.error_type(web_page_message(server))
+        content_type = response.headers.get("content-type", "")
+        if (
+            stream
+            and self.streams_declare_events
+            and response.is_success
+            and "text/event-stream" not in content_type
+        ):
+            response.close()
+            raise self.error_type(unreadable_message(server))
+        if stream and isinstance(response.stream, httpx.SyncByteStream):
+            # The transport reads this limit again for each part of the body.
+            limits["read"] = SILENCE_SECONDS
+            response.stream = _WatchedStream(
+                response.stream, self.error_type(_stopped_message(server))
+            )
+        return response
+
+
+class _AnthropicReplyError(ProviderReplyError, anthropic.AnthropicError):
+    """A ``ProviderReplyError`` that the Anthropic SDK passes on without a retry."""
+
+
+class AnthropicHttpClient(ModelHttpClient, anthropic.DefaultHttpxClient):
+    """The SDK's own HTTP client, with the limits of ``ModelHttpClient``."""
+
+    error_type = _AnthropicReplyError
+    streams_declare_events = True
+
+    def __init__(self, timeout: float | None) -> None:
+        """Set how long to wait.
+
+        Args:
+            timeout: Seconds to wait for any answer. None waits as long as the SDK does,
+                or ``FIRST_ANSWER_SECONDS`` for a streamed answer to open.
+        """
+        limits = httpx.Timeout(timeout or SILENCE_SECONDS, connect=CONNECT_SECONDS)
+        super().__init__(limits, timeout or FIRST_ANSWER_SECONDS)
+
+
+def limit_first_answer(client: object, seconds: float) -> None:
+    """Set how long *client* waits for its server to open an answer.
+
+    A client without a ``ModelHttpClient`` keeps its own limits.
+
+    Args:
+        client: A model client.
+        seconds: The ``routing.resilience.timeout_s`` setting. Zero or less changes nothing.
+    """
+    http = getattr(client, "_http", None)
+    if isinstance(http, ModelHttpClient) and seconds > 0:
+        http.first_answer_seconds = seconds
+
+
+def _no_answer_message(server: str, seconds: float | None) -> str:
+    return (
+        f"{server} did not start answering within {seconds or 0:g} seconds. Check that the "
+        "server is running and that provider.base_url in settings.toml is right. If the "
+        "model needs longer to start, raise routing.resilience.timeout_s."
+    )
+
+
+def _stopped_message(server: str) -> str:
+    return (
+        f"{server} opened its answer and then sent nothing for {SILENCE_SECONDS / 60:g} "
+        "minutes. Run the task again, or choose another model."
+    )

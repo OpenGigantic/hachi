@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from hachi.core.config._settings import ProviderSettings, ResolvedConfig
+from hachi.core.config._settings_problems import describe_validation_error
 from hachi.core.errors import ConfigError
 from hachi.core.security import generate_permissions_og
 
@@ -47,12 +48,8 @@ def load_saved_settings(paths: HachiPaths) -> ResolvedConfig:
     try:
         return ResolvedConfig.model_validate(saved)
     except ValidationError as exc:
-        # The rejected values stay out of the message, because a header can hold a token.
-        problems = "; ".join(
-            f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
-            for error in exc.errors(include_input=False, include_url=False)
-        )
-        raise SettingsFileError(f"{path}: {problems}") from exc
+        problems = "\n".join(f"  {problem}" for problem in describe_validation_error(exc))
+        raise SettingsFileError(f"{path}:\n{problems}") from exc
 
 
 def has_chosen_provider(

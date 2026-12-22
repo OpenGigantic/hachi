@@ -3,8 +3,9 @@
 Code outside this package imports only the names below. The modules inside are
 private: ``_atomic_io`` writes files so a crash never leaves half of one,
 ``_file_lock`` serializes writers across processes, ``_checkpoints`` keeps the
-copies that undo restores, ``_migrations`` upgrades SQLite schemas, ``_full_text``
-sets how SQLite searches text, and ``_files`` stores, scans, and extracts uploaded files.
+copies that undo restores, ``_migrations`` upgrades SQLite schemas,
+``_damaged_databases`` finds a damaged one and moves it aside, ``_full_text`` sets how
+SQLite searches text, and ``_files`` stores, scans, and extracts uploaded files.
 """
 
 from typing import TYPE_CHECKING
@@ -20,6 +21,11 @@ if TYPE_CHECKING:
         quarantine_corrupt_file,
     )
     from hachi.core.storage._checkpoints import CheckpointManager
+    from hachi.core.storage._damaged_databases import (
+        is_damage,
+        is_damaged_database,
+        set_aside_database,
+    )
     from hachi.core.storage._file_lock import file_lock
     from hachi.core.storage._file_spool import FileTooLargeError
     from hachi.core.storage._files import (
@@ -45,6 +51,9 @@ _EXPORTS = {
     "atomic_write_text": "_atomic_io",
     "quarantine_corrupt_file": "_atomic_io",
     "CheckpointManager": "_checkpoints",
+    "is_damage": "_damaged_databases",
+    "is_damaged_database": "_damaged_databases",
+    "set_aside_database": "_damaged_databases",
     "file_lock": "_file_lock",
     "FileTooLargeError": "_file_spool",
     "ContentExtractor": "_files",
@@ -86,8 +95,11 @@ __all__ = [
     "file_lock",
     "find_excerpt",
     "find_extractor",
+    "is_damage",
+    "is_damaged_database",
     "match_any_word",
     "quarantine_corrupt_file",
+    "set_aside_database",
 ]
 
 if not TYPE_CHECKING:
