@@ -3698,6 +3698,7 @@ for (const logo of logos) {
 - Fix: `ModelHttpClient` waits 10 seconds for a connection and `timeout_s` (60 seconds) for the answer to open.
   After that it allows 10 minutes of silence, so a long reasoning step isn't cut off.
   A wait that ran out isn't repeated, and a stopped turn ends as stopped.
+  A background call on Anthropic waits 30 seconds.
   `hachi run` says on stderr that it is waiting, after 10 seconds and then every 30.
 - Avoid: Give each phase of a request its own limit, and multiply every timeout by every layer of retries before you choose one.
   Never pass `None` as a timeout to mean "the default": read what the library does with it.
