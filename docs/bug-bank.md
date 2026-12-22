@@ -3574,6 +3574,20 @@ for (const logo of logos) {
 - Avoid: Pass `control_plane`, `_require_auth`, and `_check_session_ownership` to every router that exposes session-scoped state or actions, and offload owner lookups to a worker thread.
 - Locked by: `tests/test_approval_session_ownership.py`.
 
+### BB-346: A guided session refused instead of asking for approval
+
+- Symptom: In the guided tier, the web UI and the terminal UI never showed an approval request.
+  `GET /approvals` was always empty, and every command or path outside the rules was refused.
+- Root cause: `boot_agent` built the asking gate only when it got `on_permission_request`, and the gateway never passed one.
+  The asking gate also asked about every denial and let an approval override it, so turning it on as it was would have opened `~/.ssh` with one click.
+  The terminal UI sent decisions the gateway rejects, and the web chat answered the first waiting request instead of the one it showed.
+- Fix: `build_session_permissions` gives a guided gateway session a gate and an approver that park requests in `PendingApprovalRegistry`.
+  `PermissionResult.final` marks the denials no approval can lift, and `src/hachi/core/security/_blocked_folders.py` finds a blocked folder inside a command that would otherwise ask.
+  Only a turn posted to `/sessions/{id}/messages` can ask, and ending the turn denies what still waits.
+  Those turns run on threads of their own, so the gateway can still take the answer.
+- Avoid: Mark a denial that must hold with `PermissionResult.refused`, and make a turn prove that a person is there before it waits for one.
+- Locked by: `tests/integration/test_gateway_approvals.py`, `tests/unit/core/security/test_permission_approvals.py`, `tests/unit/tools/test_terminal_approvals.py`, `tests/unit/gateway/test_session_stream.py`, `frontend/src/lib/data/domains/chat_approvals.test.ts`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

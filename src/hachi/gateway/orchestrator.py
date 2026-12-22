@@ -19,7 +19,7 @@ import os
 import threading
 import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -82,18 +82,16 @@ from hachi.core.obs.trace import TraceContext
 from hachi.core.obs.trace import bind as _bind_trace_ctx
 from hachi.core.obs.tracing import configure_from_env, span
 from hachi.core.security import (
+    APPROVAL_TIMEOUT_SECONDS,
     ActionApprover,
     CredentialVault,
-    HandlerApprover,
-    InteractivePermissionGate,
     PermissionDecision,
     PermissionGate,
     PermissionRequest,
-    PolicyApprover,
-    RegistryApprover,
     SecretStore,
+    build_session_permissions,
     create_default_secret_store,
-    get_approval_registry,
+    turn_approvals,
 )
 from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
@@ -408,6 +406,7 @@ class AgentSession:
         self.integrations = integrations
         self.mcp_manager = mcp_manager
         self.permission_gate = permission_gate
+        self.action_approver: ActionApprover | None = None  # Set by boot_agent.
         self.model_name = model_name
         self._original_system_prompt = loop.base_system_prompt
         self._event_emitter = event_emitter or (lambda *_a, **_kw: None)
@@ -1488,7 +1487,9 @@ class AgentSession:
         # 5. Add user message and run with TurnContext (no mutation)
         self.loop.add_user_message(user_input)
         # loop.run() may return None (e.g. empty content path); normalize to str
-        response: str = self.loop.run(turn_context=turn_context) or ""
+        with turn_approvals(self.action_approver) as approvals:
+            turn_context = replace(turn_context, approvals=approvals)
+            response: str = self.loop.run(turn_context=turn_context) or ""
 
         # 5b. If the loop suspended this turn, persist a durable WAITING run + arm its wait
         #     condition. This gives the wake/recover/sweep subsystem and
@@ -1639,6 +1640,7 @@ class AgentSession:
         # creates its own ThreadPoolExecutor per session; leaving it running
         # after session close leaks 4 worker threads per ended session).
         try:
+            self.loop.cancel()  # Ends a turn that waits for approval, which denies it.
             self.loop.shutdown(wait=False)
         except Exception:
             # Log tool-pool shutdown failures instead of swallowing them.
@@ -2343,6 +2345,7 @@ def boot_agent(
     on_permission_request: Callable[[PermissionRequest], PermissionDecision] | None = None,
     resume_session_id: str | None = None,
     session_id: str | None = None,
+    approval_timeout: float = APPROVAL_TIMEOUT_SECONDS,
 ) -> AgentSession:
     """Factory function to initialize and boot the Hachi agent.
 
@@ -2363,7 +2366,9 @@ def boot_agent(
             for example by asking the user.
         resume_session_id: The id of a persisted session whose history the new
             session starts from, or None for a fresh session.
-        session_id: Originating gateway session ID for approval ownership checks.
+        session_id: The gateway session, whose client can answer permission requests
+            when *on_permission_request* is None.
+        approval_timeout: Seconds a request waits for that answer before it is denied.
 
     Returns:
         An active AgentSession ready to receive user input.
@@ -2416,32 +2421,10 @@ def boot_agent(
     # 0. Load Device Permissions (BEFORE anything else)
     permissions_file = get_workspace_dir() / "device-permissions.og"
     gate = PermissionGate(permissions_file)
-    runtime_gate: Any = gate
-
-    if on_permission_request:
-        runtime_gate = InteractivePermissionGate(
-            base_gate=gate,
-            approval_handler=on_permission_request,
-            event_emitter=emit_runtime_event,
-        )
-
-    # Build the session-scoped ActionApprover for destructive tool actions.
-    # Selection priority:
-    #   1. TUI path: on_permission_request is set → HandlerApprover (reuses TUI modal).
-    #   2. Gateway/API path: no handler but context exists → RegistryApprover (parks in
-    #      the PendingApprovalRegistry so Agent B's /approvals endpoint can resolve it).
-    #   3. No human context at all → PolicyApprover (tier-gated: allow unrestricted, deny
-    #      guided/sandbox with an actionable message).
-    action_approver: ActionApprover
-    if on_permission_request is not None:
-        action_approver = HandlerApprover(on_permission_request, emit_runtime_event)
-    elif isinstance(runtime_gate, InteractivePermissionGate):
-        # InteractivePermissionGate without a handler = gateway context.
-        action_approver = RegistryApprover(
-            get_approval_registry(), emit_runtime_event, session_id=session_id
-        )
-    else:
-        action_approver = PolicyApprover(gate.tier)
+    runtime_gate: Any
+    runtime_gate, action_approver = build_session_permissions(
+        gate, emit_runtime_event, on_permission_request, session_id, approval_timeout
+    )
 
     emit_runtime_event(
         BOOT_PROGRESS,
@@ -2465,22 +2448,9 @@ def boot_agent(
     if _config_tier and _config_tier != gate.tier:
         try:
             gate = PermissionGate(permissions_file)
-            if on_permission_request:
-                runtime_gate = InteractivePermissionGate(
-                    base_gate=gate,
-                    approval_handler=on_permission_request,
-                    event_emitter=emit_runtime_event,
-                )
-            else:
-                runtime_gate = gate
-            if on_permission_request is not None:
-                action_approver = HandlerApprover(on_permission_request, emit_runtime_event)
-            elif isinstance(runtime_gate, InteractivePermissionGate):
-                action_approver = RegistryApprover(
-                    get_approval_registry(), emit_runtime_event, session_id=session_id
-                )
-            else:
-                action_approver = PolicyApprover(gate.tier)
+            runtime_gate, action_approver = build_session_permissions(
+                gate, emit_runtime_event, on_permission_request, session_id, approval_timeout
+            )
             logger.info(
                 "boot_agent: rebuilt gate to tier=%r (was %r per .og)",
                 gate.tier,
@@ -3020,6 +2990,7 @@ def boot_agent(
         read_models=read_models,
         job_queue=job_queue,
     )
+    session.action_approver = action_approver
     session.set_session_store(session_store, model=model_name)
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.
     if max_daily_cost_usd:

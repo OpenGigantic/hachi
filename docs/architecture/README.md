@@ -113,6 +113,12 @@ Failed writes surface in the `jobs/failed` read-model (visible in the TUI badge)
 `PermissionGate` wraps every OS-touching tool call and checks the gate at call time, not as a prompt.
 Denials emit `tool.call.denied` runtime events.
 
+In a guided gateway session, `InteractivePermissionGate` turns an ordinary denial into an approval request.
+`PermissionResult.final` marks the denials that no approval can lift, and the gate refuses those without asking.
+A request waits in `PendingApprovalRegistry` until `POST /approvals/{id}` answers it, it times out, or its turn ends (`src/hachi/core/security/_turn_approvals.py`).
+Only a turn posted to `/sessions/{id}/messages` has a person to ask.
+Every other turn, and every sub-agent, is refused at once.
+
 ## Sub-agent delegation (`src/hachi/core/agent/_sub_agent.py`)
 
 `delegate_task(role="...", task="...")` creates a scoped `ToolRegistry`, loads the matching `brain-<role>.og` via `RoleResolver`, and runs a child `ExecutionLoop` in isolation.

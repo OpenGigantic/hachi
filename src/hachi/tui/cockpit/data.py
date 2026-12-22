@@ -200,12 +200,13 @@ class CockpitData:
     ) -> dict[str, object]:
         """Decide on an approval request.
 
-        *action* must be one of: 'allow', 'deny', 'always'.
+        *action* must be one of: 'allow' (once), 'deny', 'always' (for the session).
         Returns the raw API response dict, or {} on error.
         """
+        decision = {"allow": "allow_once", "always": "approve"}.get(action, action)
         return self._call(
-            f"decide_approval({request_id!r}, {action!r})",
-            lambda client: client.decide_approval(request_id, action, rationale=rationale),
+            f"decide_approval({request_id!r}, {decision!r})",
+            lambda client: client.decide_approval(request_id, decision, rationale=rationale),
             dict,
         )
 
@@ -428,15 +429,11 @@ class CockpitData:
         """Create a chat session and return its id, or None offline/on error."""
         return self._call("start_session()", _new_session_id, lambda: None)
 
-    def send(
-        self, session_id: str, text: str, timeout: float | None = None
-    ) -> dict[str, object]:
+    def send(self, session_id: str, text: str, timeout: float | None = None) -> dict[str, object]:
         """Send a chat message to *session_id* and raise if the gateway rejects it."""
         if self._client is None:
             raise GatewayError("No gateway connection is available.")
-        result: dict[str, object] = self._client.send_message(
-            session_id, text, timeout=timeout
-        )
+        result: dict[str, object] = self._client.send_message(session_id, text, timeout=timeout)
         return result
 
     def stream(

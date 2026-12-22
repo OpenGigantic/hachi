@@ -11,6 +11,8 @@ import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, params
 from fastapi.responses import StreamingResponse
 
+from hachi.core.security import person_attached
+from hachi.gateway._startup import resolve_thread_limiter
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.schemas.sessions import (
     AlwaysAllowRequest,
@@ -177,13 +179,25 @@ def _add_message_routes(
     _check_session_ownership: Callable[[str, str | None], None],
 ) -> None:
     """Add the route that sends a message, or answers a slash command, in a session."""
+    # A turn holds its thread while it waits for a person to answer an approval request.
+    # Turns get threads of their own, so the routes that deliver the answer keep theirs.
+    turn_threads = anyio.CapacityLimiter(resolve_thread_limiter())
 
     @sessions.post(
         "/{session_id}/messages",
         response_model=SessionMessageResponse,
         response_model_exclude_none=True,
     )
-    def post_message(session_id: str, payload: SessionMessageRequest, request: Request) -> Any:
+    async def post_message(
+        session_id: str, payload: SessionMessageRequest, request: Request
+    ) -> Any:
+        return await anyio.to_thread.run_sync(
+            _run_turn, session_id, payload, request, limiter=turn_threads
+        )
+
+    def _run_turn(
+        session_id: str, payload: SessionMessageRequest, request: Request
+    ) -> dict[str, Any]:
         _check_session_ownership(session_id, _require_auth(request))
         # Ingress idempotency: a duplicate POST (client retry, reconnect, or
         # double-click) carrying the same key replays the prior turn's
@@ -192,15 +206,16 @@ def _add_message_routes(
         idem_key = (request.headers.get("Idempotency-Key") or payload.idempotency_key or "").strip()
         store = resolve_session_store() if idem_key else None
         if store is not None:
-            prior = store.get_idempotent_response(session_id, idem_key)
+            prior: dict[str, Any] | None = store.get_idempotent_response(session_id, idem_key)
             if prior is not None:
                 return prior
         # Intercept slash commands before the LLM.
-        slash_result = handle_slash_command(control_plane, payload.prompt)
+        slash_result: dict[str, Any] | None = handle_slash_command(control_plane, payload.prompt)
         if slash_result is not None:
             return slash_result
         augmented = _build_augmented_prompt(payload.prompt, payload.attachment_ids)
-        result = control_plane.send_message(session_id=session_id, prompt=augmented)
+        with person_attached():
+            result = control_plane.send_message(session_id=session_id, prompt=augmented)
         # Persist only on success (send_message raises on failure → left retryable).
         if store is not None:
             store.save_idempotent_response(session_id, idem_key, result)

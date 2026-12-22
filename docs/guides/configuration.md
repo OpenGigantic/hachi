@@ -133,7 +133,19 @@ An invalid name is ignored (the host is used) rather than propagated to an API.
 
 `tier` choices: `"sandbox"` (read-only), `"guided"` (workspace write + shell approval), `"unrestricted"` (no confirmation prompts).
 
+In the `"guided"` tier, the web UI and the terminal UI ask you before Hachi runs a command that isn't on the allowed list, uses a path outside the allowed folders, deletes a file, or does something like sending an email.
+You can allow the request once, allow it for the rest of the session, or deny it.
+A request that nobody answers within 3 minutes is denied.
+
+No approval opens a blocked folder, runs a blocked command, or lifts the size limit, `allow_write=false`, or a disabled terminal.
+Hachi recognizes a blocked folder from the text of the command, so read a script before you allow it: what an approved program does after it starts is up to that program.
+
+`hachi run "..."`, schedules, sub-agents, channels, and the OpenAI-compatible API have nobody to ask, so Hachi refuses there right away.
+
 #### [permissions.ask_before]
+
+Hachi saves these settings but doesn't act on them yet.
+The tier decides what it asks about.
 
 | Key | Type | Default | Effect |
 |-----|------|---------|--------|
