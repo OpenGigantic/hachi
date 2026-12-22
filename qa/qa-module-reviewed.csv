@@ -6,6 +6,7 @@ tests/integration/test_memory_api_without_vault.py,Memory & Context
 tests/integration/test_memory_cli_without_vault.py,Memory & Context
 tests/integration/test_memory_snapshot_from_files.py,Memory & Context
 tests/integration/test_native_integration_tools.py,Tools & Integrations
+tests/integration/test_past_conversation_recall.py,Memory & Context
 tests/integration/test_serve_api_prefix.py,API & Gateway
 tests/integration/test_session_spend_caps.py,Agent Orchestration
 tests/integration/test_shared_memory_provider.py,Memory & Context
@@ -365,15 +366,18 @@ tests/unit/core/agent/test_spend_caps.py,Agent Orchestration
 tests/unit/core/runtime/test_job_handlers.py,Jobs & Scheduling
 tests/unit/core/security/test_command_policy.py,Security & Trust
 tests/unit/core/security/test_process_containment.py,Security & Trust
+tests/unit/core/sessions/test_turn_search.py,Memory & Context
 tests/unit/core/storage/test_document_extraction.py,Files & Workspace
 tests/unit/core/test_atomic_io.py,Persistence & Data Integrity
 tests/unit/core/test_memory_delegations.py,Memory & Context
 tests/unit/core/test_memory_embeddings.py,Memory & Context
 tests/unit/core/test_memory_episodes.py,Memory & Context
+tests/unit/core/test_memory_index_languages.py,Memory & Context
 tests/unit/core/test_memory_listing.py,Memory & Context
 tests/unit/core/test_memory_profiles.py,Memory & Context
 tests/unit/core/test_memory_provider.py,Memory & Context
 tests/unit/core/test_memory_quarantine.py,Security & Trust
+tests/unit/core/test_memory_recall.py,Memory & Context
 tests/unit/core/test_memory_redaction.py,Security & Trust
 tests/unit/core/test_memory_settings.py,Memory & Context
 tests/unit/core/test_memory_snapshot.py,Memory & Context

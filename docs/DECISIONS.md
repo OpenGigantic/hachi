@@ -2577,3 +2577,13 @@ Why.
 A result that is red whatever the code does teaches people to merge past it, and pull requests were merged that way.
 GitHub offers no limit on the wait for a machine, and on 2026-12-13 its staff said macOS capacity should recover in January and February 2027 ([discussion](https://github.com/orgs/community/discussions/211885)).
 When it does, moving the macOS job back into `ci.yml` is worth considering, since it would then block through the same gate.
+
+## Recall what was said, for the current message (proposed, 2026-12-23)
+
+Found.
+From the second message of a session on, recall answered the previous message, and memory held only what a model had extracted.
+The "Episodic recall offloaded from inline turn path" entry (2026-06-28) accepted the lag because ChromaDB was slow to read, and ADR-0010 removed ChromaDB.
+
+Proposed.
+Search the original messages and the saved facts for the current message, and show them with their dates.
+[ADR-0011](architecture/adr/0011-recall-what-was-said.md) has the reasons and the alternatives, and replaces the 2026-06-28 entry once a maintainer accepts it.
