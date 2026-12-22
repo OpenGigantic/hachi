@@ -6,18 +6,43 @@ import sys
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Prompt
 
 from hachi.core.config import (
     OnboardingService,
+    ResolvedConfig,
+    SettingsFileError,
     default_api_key_env_for,
     get_hachi_paths,
     load_effective_config,
+    load_saved_settings,
     persist_provider_api_key_with_fallback,
+    write_first_permissions,
 )
 
 console = Console()
+
+
+def _load_usable_settings() -> ResolvedConfig:
+    """Read the settings file, or stop the start and say what is wrong with it.
+
+    Starting on the defaults instead would send prompts to another provider and drop
+    the spending limits the file sets.
+
+    Raises:
+        typer.Exit: If the file can't be parsed or holds an invalid value.
+    """
+    try:
+        return load_saved_settings(get_hachi_paths())
+    except SettingsFileError as exc:
+        console.print(
+            f"[bold red]Hachi can't use your settings file.[/bold red]\n{escape(exc.detail)}\n"
+            "Fix the file, or move it away to set up Hachi again. Hachi didn't change it.",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1) from exc
 
 
 def _run_first_launch_setup() -> None:
@@ -27,10 +52,11 @@ def _run_first_launch_setup() -> None:
     ``_apply_quick_setup_if_needed`` covers both without asking.
 
     Raises:
-        typer.Exit: If the user cancels, or an answer can't be used.
+        typer.Exit: If the user cancels, or an answer or the settings file can't be used.
     """
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return
+    _load_usable_settings()
     service = OnboardingService()
     if not service.needs_setup() or service.best_provider_from_env():
         return
@@ -53,9 +79,15 @@ def _apply_quick_setup_if_needed() -> None:
     Uses :meth:`~hachi.core.config.OnboardingService.best_provider_from_env`
     to pick the highest-priority provider whose credentials are present. Falls
     back to anthropic (the key may be missing; ``_pre_flight_check`` surfaces that).
+    A provider the user chose, and every other saved setting, stays as it is.
+
+    Raises:
+        typer.Exit: If the settings file can't be used.
     """
+    permission_tier = _load_usable_settings().permissions.tier
     service = OnboardingService()
     if not service.needs_setup():
+        write_first_permissions(get_hachi_paths(), permission_tier)
         return
 
     provider = service.best_provider_from_env() or {
@@ -68,7 +100,7 @@ def _apply_quick_setup_if_needed() -> None:
         "lightning",
         {
             "provider": provider,
-            "permission_tier": "guided",
+            "permission_tier": permission_tier,
         },
     )
     service.apply_setup(plan)
@@ -185,7 +217,8 @@ def _pre_flight_check() -> bool:
     service = OnboardingService()
     api_key_env = getattr(cfg.provider, "api_key_env", None)
     ok, msg = service.validate_provider(kind=cfg.provider.kind, api_key_env=api_key_env)
-    if ok:
+    # validate_provider doesn't know a keyless endpoint or a key named by api_key_ref.
+    if ok or not service.needs_provider_key():
         return True
 
     env_name = api_key_env or default_api_key_env_for(cfg.provider.kind) or "YOUR_API_KEY_ENV"

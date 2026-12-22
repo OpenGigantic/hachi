@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.config import (
+    default_config,
     ensure_directories,
     get_hachi_paths,
     load_effective_config,
@@ -143,9 +144,10 @@ def ensure_workspace() -> None:
     secondary_brain = skills_dir / "brain.og"
     _heal_legacy_brand(secondary_brain, bundled_default)
 
-    # Create canonical TOML config if it doesn't exist
+    # Create canonical TOML config if it doesn't exist. Environment variables apply on
+    # every load, so the file holds only defaults, and no provider until one is chosen.
     if not paths.global_config_toml.exists():
-        write_global_config(load_effective_config(paths=paths), paths=paths)
+        write_global_config(default_config(), paths=paths)
 
 
 # ==========================================

@@ -353,6 +353,7 @@ tests/test_web_gui_diag.py,API & Gateway
 tests/test_webhook_guard.py,API & Gateway
 tests/test_workspace_brand_heal.py,Files & Workspace
 tests/test_zero_config_onboarding.py,Configuration & Onboarding
+tests/unit/cli/test_first_run_setup.py,Configuration & Onboarding
 tests/unit/channels/test_channel_registry.py,Messaging & Channels
 tests/unit/channels/test_failure_reporting.py,Messaging & Channels
 tests/unit/channels/test_polling.py,Messaging & Channels

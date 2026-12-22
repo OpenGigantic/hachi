@@ -377,7 +377,7 @@ class _ConfigMixin(_RuntimeBase):
         state = service.resume_state()
         return {
             "state": state.model_dump(mode="python", exclude_none=True),
-            "needs_setup": service.needs_setup(),
+            "needs_setup": service.needs_setup() or service.needs_provider_key(),
             "environment": service.detect_environment(),
         }
 

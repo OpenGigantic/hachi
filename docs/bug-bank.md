@@ -3567,6 +3567,19 @@ for (const logo of logos) {
 - Avoid: Do not log a traceback for an expected state the user can resolve.
 - Locked by: `tests/unit/core/test_memory_provider.py::test_a_missing_model_warns_once_without_a_traceback`.
 
+### BB-347: Starting Hachi replaced a hand-written provider with a detected or default one
+
+- Symptom: until the setup wizard had run, `hachi serve`, `hachi gateway`, and the terminal UI rewrote a valid `settings.toml`.
+  A working custom endpoint became `anthropic`, or `ollama` when the `ollama` command was on `PATH`, and a `sandbox` tier became `guided`.
+  The terminal UI also opened the wizard for a config that already worked, and a file with a syntax error ended the start in a traceback.
+- Root cause: `OnboardingService.needs_setup` looked only at the steps recorded in `onboarding_state.json`, not at what the settings file said.
+  `ensure_workspace` also wrote the default provider into a new settings file, so the file alone couldn't show whether anyone had chosen it.
+- Fix: `has_chosen_provider` in `src/hachi/core/config/_first_start.py` recognizes a provider the user chose, and automatic setup leaves it alone even when its key is missing.
+  A new settings file holds no provider until one is chosen, automatic setup keeps the saved permission tier, and a settings file that can't be used stops the start with the reason.
+  `settings.example.toml` used `null`, which TOML doesn't have, so a copy of it never loaded; those keys are commented out now.
+- Avoid: Never write over a setting because a separate state file doesn't mention it; read the file you are about to change.
+- Locked by: `tests/unit/cli/test_first_run_setup.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

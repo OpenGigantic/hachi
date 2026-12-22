@@ -29,6 +29,16 @@ Environment variables and `.env` files override both; CLI flags override everyth
 Both paths are listed in `.gitignore`.
 Use `settings.example.toml` (repo root) as a template: copy and rename it, and never commit the real file.
 
+## Automatic setup
+
+`hachi serve`, `hachi gateway`, and the terminal UI set up a provider by themselves only while no settings file names one.
+They use the first provider whose API key is in the environment, or Ollama when its command is installed, and keep everything else in the file.
+With neither, `hachi` in a terminal runs the guided setup.
+
+Once `settings.toml` has a `[provider]` section, a start never changes it.
+If its API key is missing, Hachi names the key and stops, or asks for it in a terminal.
+If the file has a syntax error or an invalid value, Hachi prints the problem and stops without changing the file.
+
 ## Authority model
 
 `settings.toml` is a read-only authority file from the agent's perspective.
