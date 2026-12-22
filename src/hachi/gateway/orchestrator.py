@@ -94,6 +94,7 @@ from hachi.core.security import (
     PermissionGate,
     PermissionRequest,
     SecretStore,
+    ToolAccess,
     build_session_permissions,
     create_default_secret_store,
     turn_approvals,
@@ -2758,7 +2759,7 @@ def boot_agent(
     # 8. Build infrastructure objects needed for tool registration.
     # These are created before the TOOL_SPECS table so BootDeps can reference
     # fully-constructed objects rather than lazy placeholders.
-    tool_registry = ToolRegistry()
+    tool_registry = ToolRegistry(ToolAccess(gate.tier))
     # File-change checkpoints give the user an undo for agent edits (rollback_changes tool).
     checkpoint_manager = CheckpointManager(get_hachi_paths().checkpoints_dir)
     # Proactive scheduling (cron/interval/once), persisted across restarts.

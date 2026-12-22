@@ -3664,6 +3664,43 @@ for (const logo of logos) {
   List the forms that are safe, and assume the agent wrote every config file the program reads.
 - Locked by: `tests/unit/tools/test_guided_command_execution.py`, `tests/unit/core/security/test_command_policy.py`.
 
+### BB-358: The sandbox tier could change files, settings, and connected accounts
+
+- Symptom: The `sandbox` tier is documented as read-only, but the agent could write to the allowed folder, and tools that send messages, save skills, add schedules, or change settings ran without a permission check.
+- Root cause: The tier's default, and so every generated `device-permissions.og`, said `allow_write=true`, and values in the file win over the tier's defaults.
+  Only tools that ask the permission gate were restricted, and most tools that change something outside the filesystem never asked it.
+- Fix: `src/hachi/core/security/_read_only_tier.py` decides what the tier allows.
+  The gate refuses every write, delete, and changing command there, whatever the file says, and leaves the user's file as it is.
+  `ToolRegistry.execute` runs only the tools listed as reading, so sub-agents and tools registered later get the same limit.
+- Avoid: Enforce a tier's promise in code, never only in the default text of a file that the user already has.
+  When a tier restricts tools, list what may run and refuse the rest, at the one place that runs every tool.
+- Locked by: `tests/unit/core/security/test_read_only_tier.py`, `tests/integration/test_sandbox_tier_session.py`.
+
+### BB-360: File content reached the model without the untrusted-content label
+
+- Symptom: Text from the web, email, MCP servers, and channels was labeled as data, but text that the agent read from a file, a terminal command, or a recording was not.
+  A long attachment had the start of the label but not its end.
+- Root cause: Each source calls `guard_untrusted` itself, and the file, terminal, and voice tools never did.
+  Long tool results and attachments were cut by length after they were labeled, which removed the closing marker.
+- Fix: `src/hachi/tools/_file_labels.py` labels what those tools read, and keeps Hachi's own messages and exit codes outside the label.
+  `truncate_guarded` applies the limit to the content instead of the label, so a file that fit before still fits.
+  Content that holds a marker gets markers with a random tag, so it can't end its own label.
+- Avoid: Label every source of text that somebody else could have written, and cut labeled text only with `truncate_guarded`.
+  Never escape or change the text inside the label, because the agent copies it to edit the file.
+- Locked by: `tests/unit/tools/test_file_content_labels.py`.
+
+### BB-371: Choosing a permission tier threw away the user's own rules
+
+- Symptom: After `hachi permissions --tier`, the web settings page, or setup changed the tier, folders the user had blocked were reachable again, and their allowed folders, commands, and comments were gone.
+- Root cause: Each place generated a new `device-permissions.og` for the tier and wrote it over the old one.
+  The settings page kept only the allowed folders, and kept them even when they were just the old tier's default.
+- Fix: `set_permissions_tier` in `src/hachi/core/security/_permissions_file.py` edits the file, and every place uses it.
+  A rule the user changed stays, and a rule that is still the old tier's default becomes the new tier's default.
+  A blocked folder is never removed, and a file that can't be read is kept as a `.bak` copy.
+- Avoid: Never write a generated file over one that the user edits.
+  Comparing a value with a default isn't enough to tell whose it is, because the values of two tiers can match, so record what the user set (`user_rules`).
+- Locked by: `tests/integration/test_permission_tier_choice.py::TestTheUsersRulesSurvive`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
