@@ -3668,3 +3668,20 @@ for (const logo of logos) {
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
 -->
+
+### BB-361: "Always allow" in the web chat saved a rule that nothing reads
+
+- Symptom: The chat's "Always allow" wrote an `always_allow` entry to `settings.toml` and promised never to ask again, but Hachi asked again in the next session.
+  On the run screen it allowed the request only once.
+- Root cause: `icAlwaysAllow` and `runAlwaysAllow` in `frontend/src/lib/store/store.ts` posted to `/sessions/current/permissions/always-allow`, and no permission check reads what that route saves.
+- Fix: Both buttons approve the waiting request for the rest of the session, and the message says so.
+- Avoid: Before a button promises something lasting, find the code that reads what it saves.
+- Locked by: `frontend/src/lib/data/domains/chat_approvals.test.ts`.
+
+### BB-362: The web chat turned underscores inside a word into italics
+
+- Symptom: `run_terminal_command` in a message showed as "runterminalcommand", with "terminal" in italics.
+- Root cause: The inline pattern in `frontend/src/components/ui/Markdown.tsx` matched any pair of underscores, and Markdown counts only those at the edge of a word.
+- Fix: `isInsideWord` in `frontend/src/components/ui/emphasis.ts` leaves those underscores as text, for every alphabet.
+- Avoid: Test text rendering with identifiers and file names, which are what an agent writes most.
+- Locked by: `frontend/src/components/ui/Markdown.test.tsx`.
