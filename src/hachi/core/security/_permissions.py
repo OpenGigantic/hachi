@@ -926,7 +926,7 @@ class InteractivePermissionGate:
         self._emit = event_emitter or (lambda *_a, **_kw: None)
         self._allowed_session_paths: set[tuple[str, str]] = set()
         self._attended = attended
-        self._allowed_session_commands: set[tuple[str, Path]] = set()
+        self._allowed_session_commands: set[tuple[str, Path, str]] = set()
 
     @property
     def summary(self) -> str:
@@ -1040,7 +1040,7 @@ class InteractivePermissionGate:
         denial = self._base.hard_command_denial(command, folder)
         if denial is not None:
             return denial
-        approval = (command.strip(), folder)
+        approval = (command.strip(), folder, reason)  # A new reason asks again.
         if approval in self._allowed_session_commands:
             return PermissionResult(True, "Allowed for current runtime session.")
         shown = reason if cwd is None else f"{reason} Working directory: {folder}"

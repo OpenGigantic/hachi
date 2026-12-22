@@ -80,18 +80,22 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
     denied = check_terminal_paths(review, command, cwd)
     if denied is not None:
         return TerminalVerdict(denied)
-    workspace = check_workspace(review, command, cwd)
+    workspace = check_workspace(review, command, cwd, for_approval=True)
     if workspace.final:
         return TerminalVerdict(_denial(workspace))
     reasons = [*review.concerns, *([] if workspace.allowed else [workspace.reason])]
     denied = _denial(gate.check_command(command, cwd, list(dict.fromkeys(reasons))))
-    # Check again: a path may have become a link to a blocked folder during the wait.
-    denied = denied or check_terminal_paths(_PathReview(gate), command, cwd)
-    if not workspace.allowed:
+    if denied is not None:
         return TerminalVerdict(denied)
-    if reasons:  # The person approved a safe folder, so it must still be safe.
-        denied = denied or _denial(check_workspace(_PathReview(gate), command, cwd))
-    return TerminalVerdict(denied, None if denied else command_environment(gate, command))
+    # Check again: during the wait, a path may have become a link to a blocked folder, or the
+    # repository may have gained a problem that the person didn't see.
+    denied = check_terminal_paths(_PathReview(gate), command, cwd)
+    current = check_workspace(_PathReview(gate), command, cwd, for_approval=True)
+    if denied is None and (current.final or current.reason != workspace.reason):
+        denied = _denial(current)
+    if denied is not None or not current.allowed:
+        return TerminalVerdict(denied)
+    return TerminalVerdict(None, command_environment(gate, command))
 
 
 def shell_script_denial(gate: TerminalGate, shell: str, script: str, cwd: str) -> str | None:

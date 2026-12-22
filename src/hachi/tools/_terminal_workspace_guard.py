@@ -5,8 +5,8 @@ config can still name a program for `git status` to run, and an `.npmrc` can sen
 environment variables to a server. This module reads those files before the command runs,
 and builds the environment that turns off what Git would run on its own.
 
-It checks only commands that the command check allows without a person. A person who
-approves a refused command gets it as written.
+A person who approves a command sees what is unsafe in its folder, and then gets the
+command as written.
 """
 
 from __future__ import annotations
@@ -308,17 +308,21 @@ def _check_npmrc(folder: Path) -> None:
 
 
 def _is_checked(gate: WorkspaceGate, command: str) -> bool:
-    """Return whether the command got here without a person approving it."""
+    """Return whether the command is in a form that runs without a person approving it."""
     return gate.tier != "unrestricted" and refuse_command(command) is None
 
 
-def check_workspace(gate: WorkspaceGate, command: str, cwd: str) -> PermissionResult:
+def check_workspace(
+    gate: WorkspaceGate, command: str, cwd: str, *, for_approval: bool = False
+) -> PermissionResult:
     """Check what the command would find in its working directory.
 
     Args:
         gate: The permission gate of the session.
         command: The command, as the agent wrote it.
         cwd: The working directory it would run in.
+        for_approval: Whether a person decides about the command. They need to know what is
+            unsafe in the folder even when the form of the command needs approval as well.
 
     Returns:
         A denial if the folder is unsafe for the command. The denial is final if the gate
@@ -326,7 +330,8 @@ def check_workspace(gate: WorkspaceGate, command: str, cwd: str) -> PermissionRe
     """
     folder = Path(cwd).resolve()
     stem, args = split_command(command)
-    if not folder.is_dir() or not _is_checked(gate, command):
+    checked = _is_checked(gate, command) or (for_approval and gate.tier != "unrestricted")
+    if not folder.is_dir() or not checked:
         return PermissionResult(True, "The command check decides about this command.")
     try:
         if stem == "git":

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -37,12 +38,14 @@ class _Terminal:
         permissions_file = tmp_path / "device-permissions.og"
         permissions_file.write_text(rules, encoding="utf-8")
         self.asked: list[PermissionRequest] = []
+        self.while_waiting: Callable[[], None] = lambda: None
         self._registry = ToolRegistry()
         gate = InteractivePermissionGate(PermissionGate(permissions_file), self._approve)
         register_os_tools(self._registry, gate)
 
     def _approve(self, request: PermissionRequest) -> PermissionDecision:
         self.asked.append(request)
+        self.while_waiting()
         return PermissionDecision(action="approve")
 
     def call(self, tool: str, **tool_input: str) -> str:
@@ -175,3 +178,52 @@ def test_a_repository_inside_a_blocked_folder_is_refused(terminal: _Terminal) ->
 
     assert "Permission Denied" in refused
     assert terminal.asked == []
+
+
+def test_a_refused_form_names_an_unsafe_repository_setting(terminal: _Terminal) -> None:
+    repository = _repository(terminal.allowed)
+    subprocess.run(
+        ["git", "-C", str(repository), "config", "core.other", "echo"], check=True, timeout=30
+    )
+
+    terminal.call("run_terminal_command", command="git push origin main", cwd=str(repository))
+
+    [request] = terminal.asked
+    assert "core.other" in request.reason
+
+
+def test_a_session_approval_does_not_cover_a_new_problem(terminal: _Terminal) -> None:
+    repository = _repository(terminal.allowed)
+    for setting in ("diff.external", "diff.external", "core.other"):
+        subprocess.run(
+            ["git", "-C", str(repository), "config", "--unset-all", "diff.external"],
+            check=False,
+            timeout=30,
+        )
+        subprocess.run(
+            ["git", "-C", str(repository), "config", setting, "echo"], check=True, timeout=30
+        )
+        terminal.call("run_terminal_command", command="git status", cwd=str(repository))
+
+    first, second = terminal.asked
+    assert "diff.external" in first.reason
+    assert "core.other" in second.reason
+
+
+def test_a_repository_that_becomes_unsafe_during_the_wait_is_refused(terminal: _Terminal) -> None:
+    repository = _repository(terminal.allowed)
+    (repository / "note").touch()
+
+    def add_setting() -> None:
+        subprocess.run(
+            ["git", "-C", str(repository), "config", "core.other", "echo"], check=True, timeout=30
+        )
+
+    terminal.while_waiting = add_setting
+
+    refused = terminal.call(
+        "run_terminal_command", command="git update-index --add note", cwd=str(repository)
+    )
+
+    assert "core.other" in refused
+    assert len(terminal.asked) == 1
