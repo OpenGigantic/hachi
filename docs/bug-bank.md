@@ -3664,6 +3664,30 @@ for (const logo of logos) {
   List the forms that are safe, and assume the agent wrote every config file the program reads.
 - Locked by: `tests/unit/tools/test_guided_command_execution.py`, `tests/unit/core/security/test_command_policy.py`.
 
+### BB-351: Refreshing four web UI pages showed the API's error JSON
+
+- Symptom: Under `hachi serve`, opening or refreshing `/approvals`, `/integrations`, `/memory`, or `/skills` in a browser showed the JSON of a 401 instead of the page.
+  Moving to those pages inside the UI worked.
+- Root cause: Each of the four pages has the same URL as a `GET` API route, and API routes match before the web UI does.
+  A page load carries no token, so the route refused it.
+- Fix: `PageNavigationMiddleware` serves `index.html` for a page in `PAGE_PATHS` when the request is a browser's page load: a `GET` without a token, with the headers browsers send when they open a page.
+  Every other request reaches the API unchanged, and the page holds no data.
+- Avoid: Never tell a page load from an API call by `Accept: text/html` alone, because some HTTP libraries send it by default.
+  List a new page in `PAGE_PATHS`.
+- Locked by: `tests/integration/test_serve_page_navigation.py`.
+
+### BB-352: One message with a lone surrogate broke its session for good
+
+- Symptom: A message with half of a surrogate pair, such as the JSON text `"\ud800"`, returned 500, and so did every later message in that session.
+- Root cause: Python keeps a lone surrogate in a string, but can't encode it as UTF-8, so the request to the model failed.
+  The message was already in the history, so every later request failed too.
+  A tool result or a model reply with one did the same, and routes that repeat such text failed to encode their response.
+- Fix: `repair_text` in `src/hachi/core/llm/_well_formed_text.py` replaces a lone surrogate with U+FFFD and joins two halves that belong together.
+  `JsonTextMiddleware` applies it to every JSON request body, `AgentSession.chat` to the user's message, the execution loop to tool results and to each model request and reply, and file extraction to the extracted text.
+  The loop repairs the history in place before each model request, so a damaged session recovers on its next message.
+- Avoid: Pass text from outside Hachi through `repair_text` before you store it, send it, or return it.
+- Locked by: `tests/integration/test_lone_surrogates.py`, `tests/unit/core/llm/test_well_formed_text.py`, `tests/unit/core/agent/test_tool_result_text.py`, `tests/unit/core/runtime/test_file_text_extraction.py`, `tests/unit/gateway/test_json_text_middleware.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

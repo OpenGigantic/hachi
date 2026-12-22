@@ -5,7 +5,8 @@ private: ``_client`` defines the model client interface and its clients,
 ``_unofficial_providers`` adds clients for web-session providers, ``_routing``
 picks a model for each turn by capability and budget, ``_cost`` tracks spend,
 ``_spend_scope`` holds what a session and its sub-agents share to enforce spending
-caps, and ``_cache_observability`` breaks one call's usage into cache and cost figures.
+caps, ``_cache_observability`` breaks one call's usage into cache and cost figures, and
+``_well_formed_text`` keeps text that can't be encoded out of requests and replies.
 """
 
 from typing import TYPE_CHECKING
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.validate import validate_routing
     from hachi.core.llm._spend_scope import DailyBudget, SpendScope
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
+    from hachi.core.llm._well_formed_text import repair_json, repair_text, stream_well_formed
 
 _EXPORTS = {
     "AnthropicClient": "_client",
@@ -79,6 +81,9 @@ _EXPORTS = {
     "RouteConstraints": "_routing.router",
     "RoutingSnapshot": "_routing.snapshot",
     "validate_routing": "_routing.validate",
+    "repair_json": "_well_formed_text",
+    "repair_text": "_well_formed_text",
+    "stream_well_formed": "_well_formed_text",
 }
 
 __all__ = [
@@ -110,7 +115,10 @@ __all__ = [
     "known_pricing",
     "record_background_usage",
     "record_voice_usage",
+    "repair_json",
+    "repair_text",
     "resolve_available_models",
+    "stream_well_formed",
     "today_utc_str",
     "tool_use_history_block",
     "validate_routing",

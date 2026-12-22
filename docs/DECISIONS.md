@@ -2556,3 +2556,31 @@ Bare `GatewayControlPlane()` instances without a queue keep the inline `resume_r
 Why.
 A handler registered only on an existing session's queue cannot receive wakes after a restart before any session boots.
 `SQLiteJobQueue` already leaves handler-name rows unowned in `jobs.db`, so a process-level queue in `ProcessSharedServices` survives restarts without duplicating worker logic.
+
+## Tell page loads from API calls in the gateway (2026-12-23)
+
+Found.
+Four web UI pages share their URL with a `GET` API route, so a refresh showed the route's JSON (BB-351).
+A test had recorded the clash and suggested moving the pages under `/app/*` or the API under `/api/*`.
+
+Decided.
+Both keep their URLs.
+When the gateway serves the web UI, `PageNavigationMiddleware` gives a browser's page load the page, and every other request the API's answer.
+
+Why.
+Moving the API breaks every client that calls these routes, and moving the pages breaks bookmarks and links.
+The request already says which of the two it wants: a browser marks a page load and never adds a token to it.
+
+## Replace lone surrogates instead of rejecting them (2026-12-23)
+
+Found.
+A string with half of a surrogate pair can't be encoded as UTF-8, and one such message broke its session for good (BB-352).
+Such text can come from a JSON request, a channel, a command-line argument, a file, a tool, or the model.
+
+Decided.
+Hachi replaces each lone surrogate with U+FFFD, the character that stands for unreadable text, and joins two halves that belong together.
+The rule is the same wherever text comes in, and the message goes through.
+
+Why.
+A route could reject the request, but nobody can resend a tool result, a file, or a model reply, so rejecting would need a second rule for those.
+The character carries no meaning on its own, so replacing it loses nothing the sender could have meant.

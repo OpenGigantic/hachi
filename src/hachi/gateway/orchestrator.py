@@ -70,6 +70,7 @@ from hachi.core.llm import (
     UnconfiguredLLMClient,
     clamp_nonnegative_cost_delta,
     create_llm_client,
+    repair_text,
     today_utc_str,
 )
 from hachi.core.mcp import MCPManager, MCPServerConfig
@@ -1234,6 +1235,7 @@ class AgentSession:
                      "web", "webhook", or "schedule". Defaults to "cli". It is
                      recorded on the TurnContext.
         """
+        user_input = repair_text(user_input)
         # Emit session.busy when another turn is already running so UIs can show
         # queued state. The acquire() then blocks until the current turn finishes.
         if not self._chat_lock.acquire(blocking=False):
