@@ -5,7 +5,8 @@ private: ``_settings`` defines the settings models, ``_loader`` reads them from 
 settings files and the environment (the one place that reads environment
 variables), ``_validate`` checks a settings file, ``_paths`` resolves Hachi's
 folders, ``_timezones`` resolves the user's timezone, ``_onboarding`` runs
-first-run setup, and ``_suggestion_chips`` picks the starter prompts.
+first-run setup, ``_first_start`` keeps that setup off a provider the user chose, and
+``_suggestion_chips`` picks the starter prompts.
 """
 
 from typing import TYPE_CHECKING
@@ -13,6 +14,11 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from hachi.core.config._first_start import (
+        SettingsFileError,
+        load_saved_settings,
+        write_first_permissions,
+    )
     from hachi.core.config._loader import (
         load_effective_config,
         read_env,
@@ -51,12 +57,16 @@ if TYPE_CHECKING:
         RoutingSettings,
         SearchSettings,
         VoiceSettings,
+        default_config,
     )
     from hachi.core.config._suggestion_chips import chips_for_context, render_chips_text
     from hachi.core.config._timezones import DEFAULT_TIMEZONE, resolve_timezone_name, resolve_tzinfo
     from hachi.core.config._validate import validate_config
 
 _EXPORTS = {
+    "SettingsFileError": "_first_start",
+    "load_saved_settings": "_first_start",
+    "write_first_permissions": "_first_start",
     "load_effective_config": "_loader",
     "read_env": "_loader",
     "set_env": "_loader",
@@ -93,6 +103,7 @@ _EXPORTS = {
     "RoutingSettings": "_settings",
     "SearchSettings": "_settings",
     "VoiceSettings": "_settings",
+    "default_config": "_settings",
     "chips_for_context": "_suggestion_chips",
     "render_chips_text": "_suggestion_chips",
     "DEFAULT_TIMEZONE": "_timezones",
@@ -119,16 +130,19 @@ __all__ = [
     "RetentionSettings",
     "RoutingSettings",
     "SearchSettings",
+    "SettingsFileError",
     "VoiceSettings",
     "apply_connection_answers",
     "chips_for_context",
     "default_api_key_env_for",
+    "default_config",
     "default_model_for",
     "ensure_directories",
     "forget_provider_api_key",
     "get_hachi_paths",
     "is_same_address",
     "load_effective_config",
+    "load_saved_settings",
     "looks_like_env_var_name",
     "persist_provider_api_key",
     "persist_provider_api_key_with_fallback",
@@ -143,6 +157,7 @@ __all__ = [
     "set_env_default",
     "unset_env",
     "validate_config",
+    "write_first_permissions",
     "write_global_config",
 ]
 

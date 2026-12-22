@@ -109,7 +109,8 @@ def channel_telegram(
     try:
         from hachi.core.config import OnboardingService
 
-        if OnboardingService().needs_setup():
+        service = OnboardingService()
+        if service.needs_setup() or service.needs_provider_key():
             console.print(
                 "[yellow]Note:[/yellow] no working LLM provider is configured yet. "
                 "Run [cyan]hachi quickstart[/cyan] first, or messages will error."

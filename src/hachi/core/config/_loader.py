@@ -369,7 +369,8 @@ def load_effective_config(
 def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None) -> Path:
     """Write the settings to the user's global settings file, keeping its comments.
 
-    Empty provider, channel, and limit tables are left out. The write is atomic.
+    Empty provider, channel, and limit tables are left out, and so is a provider that was
+    never set when the file is new. The write is atomic.
 
     Args:
         config: The settings to write.
@@ -388,6 +389,10 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
         doc.add(tomlkit.comment("Hachi user settings"))
 
     payload = config.model_dump(mode="python", exclude_none=True)
+    # A default in a new file would pass for a provider the user chose (BB-347).
+    is_provider_set = "provider" in config.model_fields_set or config.provider.model_fields_set
+    if not is_provider_set and not paths.global_config_toml.exists():
+        payload.pop("provider")
     # Don't write an empty providers table: it's the default and would clutter the file.
     if not payload.get("providers"):
         payload.pop("providers", None)
