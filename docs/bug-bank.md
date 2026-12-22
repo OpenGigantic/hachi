@@ -3706,7 +3706,6 @@ for (const logo of logos) {
 - Fix: The file lists the current models with Anthropic's published prices and limits, and marks the three retired ids as deprecated, after the current ones.
   Haiku 4.5 still has no `VISION` there, although it reads images, because `tests/test_vision_routing_gate.py` uses it as the model that can't.
   `Pricing` has `long_prompt_tokens` and `long_prompt_mult`, and `known_pricing` applies them for the ledger, the session's cost, and the check before a call.
-  Each model's own cache prices apply to a session's cost; the ledger's background calls still use 0.1x and 1.25x, which is never too low for a Claude model.
 - Avoid: When a provider releases a model, add it with the numbers from the provider's own pricing page, and check for prices that depend on the prompt's length.
   The file's order decides where images go, so keep a model that every account can use first.
 - Locked by: `tests/unit/core/llm/test_claude_models.py`, `tests/unit/core/agent/test_spend_caps.py::test_the_estimate_uses_the_price_of_a_long_prompt`.
