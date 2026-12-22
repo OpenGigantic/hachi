@@ -359,7 +359,7 @@ class ChatView(CockpitView):
           - ``tool.call.completed``  → append a tool-done card
           - ``permission.requested`` → push ApprovalModal (if request_id present)
           - ``session.chat.completed`` / ``session.turn.cancelled`` → finalize line
-          - All others → ignored silently
+          - ``budget.unenforced`` → append a warning card; all others → ignored silently
         """
         et = ev.event_type
         p = ev.payload
@@ -397,8 +397,8 @@ class ChatView(CockpitView):
         elif et == _EV_CHAT_STARTED:
             # Nothing to render; stream is underway
             pass
-
-        # All other event types are intentionally ignored.
+        else:
+            chat_turn.show_budget_notice(self, ev)  # All other event types are ignored.
 
     def _append_to_streaming_line(self, delta: str) -> None:
         """Append *delta* to the last in-progress hachi message."""

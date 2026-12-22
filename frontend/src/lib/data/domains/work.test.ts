@@ -167,3 +167,29 @@ describe('loadWork durable run placement and control actions (BB-240)', () => {
     expect(apiSendMock).toHaveBeenCalledWith('DELETE', '/runs/run-wait-1111', undefined);
   });
 });
+
+describe('loadWork: run budgets (BB-349)', () => {
+  it('gives jobs and durable runs no budget, because the gateway reports none', async () => {
+    apiGetMock.mockImplementation((path: string) => {
+      if (path === '/jobs/active') {
+        return Promise.resolve([
+          { job_id: 'j1', kind: 'embed', label: 'Embed', status: 'running' },
+        ]);
+      }
+      if (path === '/runs') {
+        const updated_at = '2026-12-23T09:00:00Z';
+        return Promise.resolve({
+          runs: [{ run_id: 'r1', session_id: 's1', status: 'waiting', updated_at }],
+        });
+      }
+      return Promise.resolve(path === '/schedules' ? { schedules: [] } : []);
+    });
+
+    await loadWork();
+
+    expect(useStore.getState().runs.map((r) => [r.title, r.budget])).toEqual([
+      ['Embed', undefined],
+      ['Run r1', undefined],
+    ]);
+  });
+});

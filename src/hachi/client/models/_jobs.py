@@ -17,7 +17,6 @@ class TaskRow:
     status: Literal["working", "on-watch", "done", "blocked"]
     progress: float
     spent: float
-    budget: float
     meta: str
     when: str
     error: str  # populated for failed tasks
@@ -40,7 +39,6 @@ class TaskRow:
             status=status,
             progress=0.5 if status == "working" else (1.0 if status == "done" else 0.0),
             spent=0.0,
-            budget=1.0,
             meta=d.get("kind") or "",
             when="running",
             error="",
@@ -56,7 +54,6 @@ class TaskRow:
             status="blocked",
             progress=0.0,
             spent=0.0,
-            budget=1.0,
             meta=d.get("kind") or "",
             when=when,
             error=d.get("error") or "Unknown error",

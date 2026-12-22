@@ -66,7 +66,7 @@ Hachi is a good dog: capable, patient, never needy.
 - Caption under the leash prompt: *"you hold the leash"*
 - Done toast: *"Task complete. Hachi is resting"*
 - Idle: *"Hachi is on watch"* · Working: *"Hachi is working"* · Blocked: *"Hachi is blocked and needs you"*
-- Budget, always visible: *"spent $0.02 of $1.00"*
+- Budget, always visible: *"spent $0.02 of $1.00"* · With no cap set: *"spent $0.02, no per-task cap"*
 
 **Don't:** "🚀 Supercharge your workflow!", "ERROR: permission denied", "I'll get right on that!",
 ALL-CAPS labels, exclamation-heavy hype.

@@ -53,6 +53,7 @@ import {
   initialTaskSpent,
 } from '../data/fixtures';
 import { apiSend } from '../data/client';
+import type { SpendCap } from '../data/spendCap';
 import type {
   Approval,
   HistoryItem,
@@ -117,8 +118,8 @@ interface State extends ConversationHistory {
   // data source: "live" calls the gateway; "mock" keeps seeded fixtures.
   dataMode: 'mock' | 'live';
   // budget
-  spent: number;
-  budget: number;
+  spent: number | undefined; // today's total; undefined until the gateway reports it
+  budget: SpendCap;
   taskSpent: number;
   // domain arrays
   approvals: Approval[];
@@ -198,8 +199,8 @@ interface State extends ConversationHistory {
   // kennel browse mode (true = list mode, no specific item selected)
   kennelBrowseOpen: boolean;
   // spend caps (editable)
-  taskCap: number;
-  dailyCap: number;
+  taskCap: SpendCap;
+  dailyCap: SpendCap;
   // chat
   slashOpen: boolean;
   streaming: boolean;
@@ -350,8 +351,8 @@ interface Actions {
   // settings helpers
   addFolderWithPath: (path: string) => void;
   addCommandWithText: (cmd: string) => void;
-  setTaskCap: (v: number) => void;
-  setDailyCap: (v: number) => void;
+  setTaskCap: (v: SpendCap) => void;
+  setDailyCap: (v: SpendCap) => void;
   // session switching
   switchSession: (sessionId: string) => void;
   newSession: () => void;
@@ -402,8 +403,8 @@ function clearRunIv() {
 // ============================================================
 const domainDefaults = (): Omit<State, 'operator' | 'theme'> => ({
   dataMode: USE_MOCKS ? 'mock' : 'live',
-  spent: USE_MOCKS ? initialSpent : 0,
-  budget: USE_MOCKS ? initialBudget : 5.0,
+  spent: USE_MOCKS ? initialSpent : undefined,
+  budget: USE_MOCKS ? initialBudget : undefined,
   taskSpent: USE_MOCKS ? initialTaskSpent : 0,
   approvals: USE_MOCKS ? initApprovals() : [],
   history: USE_MOCKS ? history : [],
@@ -470,8 +471,8 @@ const domainDefaults = (): Omit<State, 'operator' | 'theme'> => ({
   },
   kennelConsent: null,
   kennelBrowseOpen: false,
-  taskCap: 1.0,
-  dailyCap: USE_MOCKS ? initialBudget : 5.0,
+  taskCap: USE_MOCKS ? 1.0 : undefined,
+  dailyCap: USE_MOCKS ? initialBudget : undefined,
   slashOpen: false,
   streaming: false,
   inContext: null,
@@ -628,7 +629,8 @@ export const useStore = create<State & Actions>()(
         return {
           runs: s.runs.filter((r) => r.id !== rv.id),
           finished: [finItem, ...s.finished],
-          spent: Math.round((s.spent + Math.max(0, s.runSpent - (rv.spent || 0))) * 100) / 100,
+          spent:
+            Math.round(((s.spent ?? 0) + Math.max(0, s.runSpent - (rv.spent || 0))) * 100) / 100,
         };
       };
 
@@ -879,7 +881,7 @@ export const useStore = create<State & Actions>()(
                     status: 'working' as const,
                     progress: 0.12,
                     spent: 0.0,
-                    budget: 1.0,
+                    budget: s.taskCap,
                     meta: 'Retrying',
                     owner: f.owner,
                     when: 'retrying now',
@@ -1374,7 +1376,7 @@ export const useStore = create<State & Actions>()(
               set((s) => ({
                 streaming: false,
                 taskSpent: Math.round((s.taskSpent + 0.02) * 100) / 100,
-                spent: Math.round((s.spent + 0.02) * 100) / 100,
+                spent: Math.round(((s.spent ?? 0) + 0.02) * 100) / 100,
               }));
               toast('Sent. Hachi is resting', 'success');
             });
@@ -1469,7 +1471,7 @@ export const useStore = create<State & Actions>()(
                 set((s) => ({
                   streaming: false,
                   taskSpent: Math.round((s.taskSpent + 0.03) * 100) / 100,
-                  spent: Math.round((s.spent + 0.03) * 100) / 100,
+                  spent: Math.round(((s.spent ?? 0) + 0.03) * 100) / 100,
                 })),
             );
           }, 1600);

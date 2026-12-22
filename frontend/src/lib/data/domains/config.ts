@@ -19,6 +19,8 @@ import { apiGet, apiSend, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { dedupe } from '../dedupe';
 import { useStore } from '../../store/store';
+import { adaptSpendCap } from '../spendCap';
+import type { components } from '../schema';
 import { loadDailySpend } from './spend';
 import type { SafetyLevel, Provider, AskRule } from '../types';
 
@@ -165,28 +167,14 @@ async function _loadConfigImpl(): Promise<void> {
     const askRules = adaptAskRules(rawConfig?.permissions?.ask_before);
     const provider = adaptProvider(rawConfig?.provider);
 
-    // Hydrate spend caps from gateway limits. Fall back to current store values
-    // when fields are absent/null so we never overwrite user-edited in-session values.
-    const currentState = useStore.getState();
-    const limitsRaw = rawConfig?.limits;
-    const taskCap =
-      typeof limitsRaw?.per_task_cap_usd === 'number' && limitsRaw.per_task_cap_usd > 0
-        ? limitsRaw.per_task_cap_usd
-        : currentState.taskCap;
-    const dailyCap =
-      typeof limitsRaw?.daily_cap_usd === 'number' && limitsRaw.daily_cap_usd > 0
-        ? limitsRaw.daily_cap_usd
-        : currentState.dailyCap;
-
-    // `budget` is the denominator shown in the governance bar / home / settings
-    // spend readouts. Keep it in lockstep with the persisted daily cap so the
-    // value survives a refresh (previously only `dailyCap` was hydrated, leaving
-    // `budget` at its 5.0 default → "of $5.00" instead of the saved cap).
+    // `budget` is the denominator in the sidebar and in Settings. Keep it in
+    // lockstep with the saved daily cap so the value survives a refresh.
+    const dailyCap = adaptSpendCap(rawConfig?.limits?.daily_cap_usd);
     useStore.getState().hydrate({
       safety,
       askRules,
       provider,
-      taskCap,
+      taskCap: adaptSpendCap(rawConfig?.limits?.per_task_cap_usd),
       dailyCap,
       budget: dailyCap,
       configLoaded: true,
@@ -312,22 +300,35 @@ export async function setProviderLive(patch: Partial<Provider>): Promise<void> {
 }
 
 /**
- * Persist the spend caps to the gateway via PUT /config/limits.
+ * Save one spend cap via PUT /config/limits, or clear it when `usd` is null.
  *
- * Unlike the optimistic setters above (which swallow network errors), this
- * PROPAGATES failures: the Settings "Save" button needs to distinguish success
- * from failure to keep the unsaved indicator and show the right toast. Pass a
- * non-positive value (or null) to clear a cap. No-ops in mock mode.
+ * Sends only the cap that changed: the gateway keeps a cap it isn't sent and
+ * clears one it is sent as 0. Shows the new cap at once, then reads back what the
+ * gateway stored. A failed save puts the previous cap back, because a cap that was
+ * never saved protects nobody (BB-349).
  */
-export async function setLimitsLive(
-  perTaskCapUsd: number | null,
-  dailyCapUsd: number | null,
+export async function setSpendCapLive(
+  cap: 'taskCap' | 'dailyCap',
+  usd: number | null,
 ): Promise<void> {
-  if (USE_MOCKS) return;
-  await apiSend<GatewayConfig>('PUT', '/config/limits', {
-    per_task_cap_usd: perTaskCapUsd,
-    daily_cap_usd: dailyCapUsd,
-  });
+  const store = useStore.getState();
+  const showCap = cap === 'taskCap' ? store.setTaskCap : store.setDailyCap;
+  const previous = store[cap];
+  showCap(usd);
+  if (!USE_MOCKS) {
+    const saved = usd ?? 0;
+    const body: components['schemas']['LimitsRequest'] =
+      cap === 'taskCap' ? { per_task_cap_usd: saved } : { daily_cap_usd: saved };
+    try {
+      await apiSend('PUT', '/config/limits', body);
+    } catch {
+      showCap(previous);
+      store.showToast('Could not save limits. Try again', 'blocked');
+      return;
+    }
+    await loadDailySpend();
+  }
+  store.showToast('Spend limits saved', 'success');
 }
 
 /**

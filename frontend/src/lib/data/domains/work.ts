@@ -123,7 +123,6 @@ function adaptJob(raw: GatewayJob): Run {
     status,
     progress: status === 'working' ? 0.5 : status === 'done' ? 1.0 : 0,
     spent: 0,
-    budget: 1.0,
     meta: raw.kind,
     when: 'running',
   };
@@ -257,7 +256,6 @@ function adaptDurableRun(raw: GatewayRunStateView): Run | null {
     status: uiStatus,
     progress: uiStatus === 'done' ? 1 : uiStatus === 'working' ? 0.5 : 0,
     spent: 0,
-    budget: 1.0,
     meta: `durable/${raw.status}`,
     owner: raw.wait_kind ?? 'runtime',
     when,

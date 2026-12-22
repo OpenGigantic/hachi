@@ -23,6 +23,7 @@ import { loadDailySpend } from './spend';
 import * as recovery from './chat_recovery';
 import { ensureNotificationPermission, notifyApprovalPending } from '../../notifications';
 import type { Session, ActionCard } from '../types';
+import { BUDGET_UNENFORCED, budgetNoticeCards } from './budget_notice';
 
 // ============================================================
 // 1. Module-level session id, persisted to sessionStorage
@@ -272,7 +273,7 @@ function resetDeltaBuffer(): void {
 //   tick2: taskSpent=0.02, spent=0.07
 //   tick3: taskSpent=0.03, spent=0.08  ← correct; no double-count.
 let _costCumAtTurnStart = 0;
-let _spentAtTurnStart = 0;
+let _spentAtTurnStart: number | undefined;
 // Updated on every usage.updated tick so we always know the last cumulative
 // value; used to seed _costCumAtTurnStart when the next turn opens.
 let _lastKnownCumCost = 0;
@@ -662,7 +663,10 @@ function handleSseMessage(eventType: string, payload: Record<string, unknown>): 
         const turnDelta = Math.max(0, cumCost - _costCumAtTurnStart);
         store.hydrate({
           taskSpent: Math.round(turnDelta * 1000) / 1000,
-          spent: Math.round((_spentAtTurnStart + turnDelta) * 1000) / 1000,
+          // Without the day's total, one turn's cost would pass for today's spend (BB-349).
+          ...(_spentAtTurnStart === undefined
+            ? {}
+            : { spent: Math.round((_spentAtTurnStart + turnDelta) * 1000) / 1000 }),
           ...(isLive ? { runSpent: Math.round(turnDelta * 1000) / 1000 } : {}),
         });
       }
@@ -715,6 +719,9 @@ function handleSseMessage(eventType: string, payload: Record<string, unknown>): 
       break;
     }
 
+    case BUDGET_UNENFORCED:
+      budgetNoticeCards(payload).forEach(upsertCard);
+      break;
     default:
       // Unknown event types are silently ignored
       break;
@@ -771,7 +778,7 @@ export async function startTaskLive(
           status: 'working',
           progress: 0,
           spent: 0,
-          budget: store.budget ?? 1,
+          budget: store.taskCap,
         },
         runLines: [{ text: 'hachi ▸ working on your task', tone: 'muted' }],
         runPack: [],
@@ -1329,6 +1336,9 @@ export function reconstructMessagesFromEvents(events: GatewayEventRecord[]): {
         break;
       }
 
+      case BUDGET_UNENFORCED:
+        reconstructed.at(-1)?.cards.push(...budgetNoticeCards(payload));
+        break;
       default:
         break;
     }

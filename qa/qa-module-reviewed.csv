@@ -412,5 +412,6 @@ tests/unit/tui/cockpit/test_cockpit_data_fallback.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_screen_boundaries.py,CLI & Terminal UI
 tests/unit/cli/test_activity_log.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_memory_view_actions.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_spend_cap_display.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_tui_error_boundaries.py,CLI & Terminal UI
 tests/unit/webui/test_webui_assets.py,CLI & Terminal UI

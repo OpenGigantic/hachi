@@ -35,7 +35,7 @@ from hachi.tui.theme import (
 if TYPE_CHECKING:
     from textual.app import ComposeResult
 
-    from hachi.client.models import TrustBarSnapshot
+    from hachi.client.models import SpendLimits, TrustBarSnapshot
 
 # Dim color used in design (not in theme.py constants but part of the palette)
 _DIM = "#6E6A74"
@@ -49,12 +49,24 @@ def _bar(filled: int, total: int = 5) -> str:
     return "▓" * filled + "░" * (total - filled)
 
 
-def _spend_bar_fill(cost: float, budget: float = 5.0) -> int:
+def _spend_bar_fill(cost: float, budget: float) -> int:
     """Convert cost/budget ratio to a fill level from 0 to 5."""
     if budget <= 0:
         return 0
     ratio = cost / budget
     return round(ratio * 5)
+
+
+def _today_spend_text(today_usd: float | None, limits: SpendLimits | None) -> Text:
+    """Render today's spend, with a bar only when a daily cap gives it a scale."""
+    if today_usd is None or limits is None:
+        return Text("today's spend: not loaded", style=MUTED)
+    cap = limits.daily_cap_usd
+    if cap is None:
+        return Text(f"${today_usd:.2f} today, no daily cap", style=MUTED)
+    t = Text(f"${today_usd:.2f} / ${cap:.2f} today  ", style=MUTED)
+    t.append(_bar(_spend_bar_fill(today_usd, cap)), style=GREEN)
+    return t
 
 
 def _tier_style(tier: str) -> tuple[str, str]:
@@ -234,11 +246,7 @@ class TrustBar(Widget):
 
         # Spend
         if snap:
-            cost = snap.total_cost_usd
-            budget = 5.0  # default budget display; not yet read from config
-            fill = _spend_bar_fill(cost, budget)
-            t.append(f"${cost:.2f} / ${budget:.2f}  ", style=MUTED)
-            t.append(_bar(fill), style=GREEN)
+            t.append_text(_today_spend_text(snap.today_usd, snap.limits))
 
             # Model name: navy, dotted underline (terminal: use bold navy)
             model = snap.model or EMPTY_VALUE

@@ -9,7 +9,7 @@ from hachi.core.display import EMPTY_VALUE
 
 if TYPE_CHECKING:
     from hachi.client.models._approvals import Approval
-    from hachi.client.models._config import ConfigSnapshot
+    from hachi.client.models._config import ConfigSnapshot, SpendLimits
     from hachi.client.models._jobs import TaskRow
     from hachi.client.models._sessions import SessionInfo
     from hachi.client.models._spend import SpendSnapshot
@@ -25,6 +25,8 @@ class TrustBarSnapshot:
     approval_count: int
     active_job_count: int
     total_cost_usd: float
+    today_usd: float | None  # None until the gateway has reported it
+    limits: SpendLimits | None  # None until the gateway has reported them
     reconnecting: bool
 
     @classmethod
@@ -44,6 +46,8 @@ class TrustBarSnapshot:
             approval_count=len(approvals),
             active_job_count=len(jobs),
             total_cost_usd=sum((m.cost for m in spend.models), 0.0) if spend else 0.0,
+            today_usd=spend.today_usd if spend else None,
+            limits=config.limits if config else None,
             reconnecting=reconnecting,
         )
 

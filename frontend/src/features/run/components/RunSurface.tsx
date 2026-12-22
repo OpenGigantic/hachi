@@ -4,7 +4,7 @@ import { Icon } from '../../../components/icons/Icon';
 import { Terminal } from '../../../components/ui/Terminal';
 import { useFocusTrap } from '../../../lib/hooks/useFocusTrap';
 import { useStore } from '../../../lib/store/store';
-import { fmtUSD } from '../../../lib/ui/format';
+import { fmtTaskSpend } from '../../../lib/ui/format';
 import { statusMeta } from '../../../lib/ui/status';
 import styles from './RunSurface.module.css';
 
@@ -68,8 +68,6 @@ export function RunSurface({ onBack }: RunSurfaceProps) {
       ? 'Hachi is blocked and needs you'
       : 'Hachi is working';
 
-  const spentStr = fmtUSD(runSpent);
-  const budgetStr = fmtUSD(runView?.budget ?? 1.0);
   const canStop = !runDone && !runLeash;
 
   const onit = runPack.filter((p) => p.status === 'working').length;
@@ -134,9 +132,7 @@ export function RunSurface({ onBack }: RunSurfaceProps) {
 
         <div className={styles.spacer} />
 
-        <span className={styles.budget}>
-          spent {spentStr} of {budgetStr}
-        </span>
+        <span className={styles.budget}>{fmtTaskSpend(runSpent, runView?.budget)}</span>
 
         {canStop && (
           <button
