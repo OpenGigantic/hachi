@@ -46,6 +46,9 @@ from hachi.core.llm import (
     LLMResponse,
     Message,
     ToolCall,
+    repair_json,
+    repair_text,
+    stream_well_formed,
     tool_use_history_block,
 )
 from hachi.core.obs.trace import (
@@ -689,7 +692,7 @@ class ExecutionLoop:
             chunks_yielded = 0
             streamed_parts: list[str] = []
             try:
-                gen = self._turn_client.generate_stream(**kwargs)
+                gen = stream_well_formed(self._turn_client, **kwargs)
                 while True:
                     try:
                         chunk = next(gen)
@@ -1289,10 +1292,10 @@ class ExecutionLoop:
                     # content untouched. Only this exact type opts into pass-through,
                     # so tools that return plain dicts keep being stringified.
                     if isinstance(raw_result, ToolResultBlocks):
-                        result_content: Any = list(raw_result.blocks)
-                        result_summary = raw_result.summary or "[multimodal content]"
+                        result_content: Any = repair_json(list(raw_result.blocks))
+                        result_summary = repair_text(raw_result.summary) or "[multimodal content]"
                     else:
-                        result_content = _compress_tool_output(str(raw_result))
+                        result_content = _compress_tool_output(repair_text(str(raw_result)))
                         result_summary = result_content
 
                     self.on_event(
