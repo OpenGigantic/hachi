@@ -3730,6 +3730,17 @@ for (const logo of logos) {
   Don't show a rule in a UI as a fixed text when it depends on a setting.
 - Locked by: `tests/integration/test_permission_tier_texts.py`, `tests/unit/tui/cockpit/test_permission_tier_display.py`, and the BB-372 tests in `frontend/src`.
 
+### BB-370: Sub-agents could create and delete schedules
+
+- Symptom: A sub-agent had `create_schedule` and `delete_schedule`, although scheduling is reserved for the main agent.
+  It could also change the user's profile with `core_save_user_profile_structured`.
+- Root cause: `BLOCKED_TOOL_NAMES` in `src/hachi/tools/delegation_tools.py` holds names as text, and nothing compared them with the registered tools.
+  It listed `schedule_task` and two agent profile tools, which don't exist, and missed the three tools above.
+- Fix: The list has the three missing names and no longer has the two agent profile tools.
+  `schedule_task` stays because an older test requires it, and it is the only name without a tool that the new test accepts.
+- Avoid: Test a list of tool names against the tools of a real session, because a wrong name in a blocklist blocks nothing and raises no error.
+- Locked by: `tests/integration/test_sub_agent_tools.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

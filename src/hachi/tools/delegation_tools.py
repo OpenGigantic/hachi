@@ -159,11 +159,9 @@ BLOCKED_TOOL_NAMES = frozenset(
         "core_delete_memory",
         # User profile (sub-agents must never alter user identity)
         "core_save_user_profile",
+        "core_save_user_profile_structured",
         "core_search_user_profile",
         "core_delete_user_profile",
-        # Agent profile (sub-agents must never alter agent personality)
-        "core_save_agent_profile",
-        "core_delete_agent_profile",
         # Session persistence (sub-agents don't have sessions)
         "core_search_sessions",
         # Workflow control (registered name is core_suspend_workflow)
@@ -171,8 +169,10 @@ BLOCKED_TOOL_NAMES = frozenset(
         # Skill authoring + scheduling are privileged main-agent actions
         "save_skill",
         "schedule_task",
+        "create_schedule",
         "list_schedules",
         "cancel_schedule",
+        "delete_schedule",
     }
 )
 
