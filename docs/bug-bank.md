@@ -3775,6 +3775,64 @@ for (const logo of logos) {
   The loop repairs the history in place before each model request, so a damaged session recovers on its next message.
 - Avoid: Pass text from outside Hachi through `repair_text` before you store it, send it, or return it.
 - Locked by: `tests/integration/test_lone_surrogates.py`, `tests/unit/core/llm/test_well_formed_text.py`, `tests/unit/core/agent/test_tool_result_text.py`, `tests/unit/core/runtime/test_file_text_extraction.py`, `tests/unit/gateway/test_json_text_middleware.py`.
+### BB-350: Background model calls ignored the provider the user chose
+
+- Symptom: With `ANTHROPIC_API_KEY` in the environment, fact extraction sent chat text to Anthropic even when the configured provider was a local server.
+  Without that key, extraction was skipped for every other provider.
+  On Anthropic, session titles and extraction ran on `claude-haiku-4-5`, whatever model the user picked, and the models that the settings page saves for titles and memory did nothing.
+- Root cause: `get_llm_client` built an `AnthropicClient` from the environment, with that class's default model, and kept it for the life of the process.
+  `extract_facts` checked for the same key again.
+  Titles borrowed the client meant for sub-agents, which uses a cheaper model on Anthropic.
+- Fix: `src/hachi/core/llm/_background.py` builds the client for a background call from the current settings: the provider in `[provider]`, or a configured model that `[routing.capabilities]` names for `title_generation` or `compaction`.
+  On Anthropic the default is its small model, `claude-haiku-5-5`, and elsewhere it is the user's own model.
+  An extraction job carries an id of the provider that the conversation used, and is dropped with a warning when the settings name another one by the time it runs.
+  A model that doesn't call the extraction tool gets a warning and the status `skipped:no_tool_call`.
+- Avoid: Never pick a provider for the user's text because its key is in the environment.
+  Build every model client from the resolved settings, and never from a client class's defaults.
+  Store with a queued job what it needs to reach the same provider later, without secrets.
+- Locked by: `tests/integration/test_background_model_calls.py`, `tests/unit/core/llm/test_background_client.py`.
+### BB-366: Chat and images went to providers the user never configured
+
+- Symptom: With a local Ollama server as the provider and `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the environment, whole chats and images went to OpenAI or Anthropic.
+  It happened with `gpt-oss:20b`, with a proxy that offers `claude-haiku-4-5`, with the `default_model` in `settings.example.toml`, and with `auto = true`.
+  Chat for a local `openai-compatible` server went to the OpenAI account under `[providers]`.
+- Root cause: `ModelRouter` guessed a provider from the model's name or the bundled model list.
+  When that provider wasn't configured, it built a client for it anyway, with the key from the environment.
+  `ProviderRegistry` stored providers by kind, so a second one of the same kind replaced the first.
+- Fix: `find_serving_provider` in `src/hachi/core/llm/_routing/serving.py` picks among `[provider]` and `[providers]` only, and background calls use it too.
+  A provider that lists the model wins over a guess from its name.
+  The router drops a model that no configured provider serves and warns about it, and a second provider of the same kind gets its own name in the registry.
+  `ResolvedModel.provider_kind` carries the kind, which decides the format of an image message.
+- Avoid: Never read permission to send the user's text from a key in the environment.
+  When a lookup among the user's providers fails, stop instead of building a client from defaults.
+  Test routing with real sockets and a decoy for every other provider, because a mocked client can't show where the text went.
+- Locked by: `tests/integration/test_chat_provider.py`, `tests/unit/core/llm/test_serving_provider.py`.
+### BB-367: Current Claude models cost $0, and images went to a retired one
+
+- Symptom: Calls to `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, and other current models counted as $0, so the daily and session cost caps never stopped them.
+  With `auto = true`, an image on Anthropic went to `claude-opus-4`, which Anthropic has retired.
+  Opus 4.8, Sonnet 4.6, and Haiku 4.5 had lower context or output limits than they really have.
+- Root cause: `src/hachi/data/model-registry.json` had no entry newer than the 4.8 generation, and an unlisted model counts as $0 (BB-56).
+  Automatic image routing takes the first vision model in that file.
+  A price had no way to depend on the length of the prompt, and Haiku 5.5 costs five times as much above 100,000 tokens.
+- Fix: The file lists the current models with Anthropic's published prices and limits, and marks the three retired ids as deprecated, after the current ones.
+  `Pricing` has `long_prompt_tokens` and `long_prompt_mult`, and `known_pricing` applies them for the ledger, the session's cost, and the check before a call.
+- Avoid: When a provider releases a model, add it with the numbers from the provider's own pricing page, and check for prices that depend on the prompt's length.
+  The file's order decides where images go, so keep a model that every account can use first.
+- Locked by: `tests/unit/core/llm/test_claude_models.py`, `tests/unit/core/agent/test_spend_caps.py::test_the_estimate_uses_the_price_of_a_long_prompt`.
+### BB-368: Background calls were missing from the daily spend and ignored the caps
+
+- Symptom: Conversation summaries never appeared in the daily spend, and neither did the title of a session with one turn.
+  Titles, summaries, and fact extraction still ran, and were paid for, after a session or daily cap was reached.
+- Root cause: Only the execution loop checked the caps, and background calls don't go through it.
+  Nothing recorded a summary's usage.
+  A title was counted in the session's tracker after the turn had written to the ledger, so it waited for a next turn.
+- Fix: `src/hachi/core/agent/_background_calls.py` wraps the client of each background call, and uses the loop's own `review_call` before it sends anything.
+  A job reads the caps from the settings or the environment, and what was spent from the database, because it can run without the session.
+  `record_session_spend` runs after a turn and after a title, and writes only what the ledger doesn't have yet.
+- Avoid: Build the client for a new background call with `cap_session_client` or `cap_job_client`.
+  Write to the ledger through `record_session_spend` or `record_background_usage`, never both for the same call.
+- Locked by: `tests/integration/test_background_spending.py`, `tests/unit/core/llm/test_spend_scope.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

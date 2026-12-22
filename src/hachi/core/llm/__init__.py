@@ -2,13 +2,14 @@
 
 Code outside this package imports only the names below. The modules inside are
 private: ``_client`` defines the model client interface and its clients,
-``_unofficial_providers`` adds clients for web-session providers, ``_routing``
-picks a model for each turn by capability and budget, ``_cost`` tracks spend,
-``_spend_scope`` holds what a session and its sub-agents share to enforce spending
-caps, ``_cache_observability`` breaks one call's usage into cache and cost figures,
-``_answer_wait`` limits how long a client waits for its server, ``_provider_reply``
-tells a model's reply from a web page, an error, or other text, and
-``_well_formed_text`` keeps text that can't be encoded out of requests and replies.
+``_unofficial_providers`` adds clients for web-session providers, ``_background``
+builds the client for a call outside a turn, ``_routing`` picks a model for each turn
+by capability and budget, ``_cost`` tracks spend, ``_spend_scope`` holds what a session
+and its sub-agents share to enforce spending caps, ``_cache_observability`` breaks one
+call's usage into cache and cost figures, ``_answer_wait`` limits how long a client waits
+for its server, ``_provider_reply`` tells a model's reply from a web page, an error, or
+other text, and ``_well_formed_text`` keeps text that can't be encoded out of requests
+and replies.
 """
 
 from typing import TYPE_CHECKING
@@ -17,6 +18,12 @@ from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
     from hachi.core.llm._answer_wait import limit_first_answer
+    from hachi.core.llm._background import (
+        BackgroundModelError,
+        identify_provider,
+        load_background_client,
+        session_background_client,
+    )
     from hachi.core.llm._client import (
         _OPENAI_COMPAT_PRESETS,
         AnthropicClient,
@@ -48,12 +55,17 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.router import ModelRouter, NoRouteError, RouteConstraints
     from hachi.core.llm._routing.snapshot import RoutingSnapshot
     from hachi.core.llm._routing.validate import validate_routing
+    from hachi.core.llm._session_spend import record_session_spend
     from hachi.core.llm._spend_scope import DailyBudget, SpendScope
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
     from hachi.core.llm._well_formed_text import repair_json, repair_text, stream_well_formed
 
 _EXPORTS = {
     "limit_first_answer": "_answer_wait",
+    "BackgroundModelError": "_background",
+    "identify_provider": "_background",
+    "load_background_client": "_background",
+    "session_background_client": "_background",
     "AnthropicClient": "_client",
     "BaseLLMClient": "_client",
     "LLMNotConfiguredError": "_client",
@@ -72,6 +84,7 @@ _EXPORTS = {
     "record_background_usage": "_cost",
     "record_voice_usage": "_cost",
     "today_utc_str": "_cost",
+    "record_session_spend": "_session_spend",
     "DailyBudget": "_spend_scope",
     "SpendScope": "_spend_scope",
     "tool_use_history_block": "_tool_call_metadata",
@@ -96,6 +109,7 @@ __all__ = [
     "BUNDLED_MODEL_DEFAULTS",
     "_OPENAI_COMPAT_PRESETS",
     "AnthropicClient",
+    "BackgroundModelError",
     "BaseLLMClient",
     "Capability",
     "CostTracker",
@@ -119,13 +133,17 @@ __all__ = [
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
     "create_llm_client",
+    "identify_provider",
     "known_pricing",
     "limit_first_answer",
+    "load_background_client",
     "record_background_usage",
+    "record_session_spend",
     "record_voice_usage",
     "repair_json",
     "repair_text",
     "resolve_available_models",
+    "session_background_client",
     "stream_well_formed",
     "today_utc_str",
     "tool_use_history_block",

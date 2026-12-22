@@ -2614,3 +2614,20 @@ The rule is the same wherever text comes in, and the message goes through.
 Why.
 A route could reject the request, but nobody can resend a tool result, a file, or a model reply, so rejecting would need a second rule for those.
 The character carries no meaning on its own, so replacing it loses nothing the sender could have meant.
+## Send the user's text only to a provider that the settings name (2026-12-23)
+
+Found.
+The router built a client for any model in its bundled list, with whatever key the environment held, so a chat for a local server could go to OpenAI or Anthropic (BB-366).
+
+Decided.
+Once a provider is set, only `[provider]` and the entries in `[providers]` can receive chat, images, sub-agent tasks, or background calls.
+A key in the environment picks a provider only when none is set.
+`find_serving_provider` in `src/hachi/core/llm/_routing/serving.py` is the one place that matches a model to a provider.
+A model that no configured provider serves is dropped with a warning, and a chat turn then uses the model in `[provider]`, as it already did for any other routing failure.
+An image has no such fallback, so `view_image` says what to set.
+Background calls on Anthropic default to its small model, because facts are extracted after every turn and Opus costs 40 times as much.
+`[routing.capabilities]` replaces that default, and other providers use the user's own model.
+
+Why.
+People choose a local or a company provider to decide where their text goes.
+A key often sits in the environment for another tool, so its presence says nothing about that choice.

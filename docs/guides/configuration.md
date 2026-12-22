@@ -120,6 +120,10 @@ Below is a compact summary by section.
 Named additional providers for multi-model routing.
 They take the same fields as `[provider]`.
 
+Hachi sends chat, images, and sub-agent tasks only to `[provider]` and to the providers you name here.
+An API key in the environment doesn't add a provider.
+Only when no provider is set does Hachi pick one from the keys it finds.
+
 ### [agent]
 
 | Key | Type | Default | Effect |
@@ -218,7 +222,9 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
   Text that is mostly numbers, hashes, or encoded data can use more tokens than the estimate.
 - An answer that Hachi has already paid for is returned even when it reaches a cap.
   The cap then stops the next call.
-- Background calls, such as saving facts to memory or summarizing a long conversation, are not checked before they run.
+- Background calls count toward the daily cap, and Hachi checks the session and daily caps before each one.
+  When a cap leaves no room, Hachi skips the call and logs which cap it was.
+  The session then keeps a title made from your first message, the conversation is shortened without a summary, or the facts from that turn aren't saved to memory.
 
 ### [memory]
 
@@ -272,6 +278,30 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 | `auto` | bool | `false` | Derive smart-default routing from the model registry |
 | `capabilities` | dict[str, list[str]] | `{}` | Ordered candidate model-id lists per capability |
 | `model_overrides` | list | `[]` | Extra ModelDescriptor dicts (highest registry precedence) |
+
+A model goes to the provider that lists it, as its `model` or in its `allowed_models`.
+A model that no provider lists goes to your first provider of that vendor's kind, such as `anthropic` for a `claude-` model.
+Hachi warns about a model that none of your providers serves, and answers with the model in `[provider]` instead.
+An image needs a model that reads images from one of your providers; without one, `view_image` says what to set.
+
+Hachi also calls a model in the background, to title a session, to summarize a long conversation, and to save facts to memory.
+These calls use the provider in `[provider]`, whatever other API keys are in the environment.
+On Anthropic they use `claude-haiku-5-5`, its cheapest model, and on any other provider they use the model in `[provider]`.
+To use another model for them, name it under `[routing.capabilities]`:
+
+```toml
+[routing.capabilities]
+title_generation = ["claude-sonnet-5-6"]
+compaction = ["claude-sonnet-5-6"]   # summaries and memory
+```
+
+- If another provider serves the model, set that provider up under `[providers.<name>]`, with the model as its `model` or in its `allowed_models`.
+- Hachi warns about a model that no configured provider serves, and uses the default instead.
+- `default_model` and `auto` don't change these calls.
+- If `allowed_models` in `[provider]` is set and leaves out `claude-haiku-5-5`, Anthropic calls use your own model.
+- Saving facts needs a model that supports tool calls.
+  When a model doesn't call the tool, Hachi logs a warning and `hachi serve` prints a line.
+- A save that is still waiting when you change the provider is dropped with a warning, so text from a chat with one provider doesn't go to another.
 
 #### [routing.resilience]
 

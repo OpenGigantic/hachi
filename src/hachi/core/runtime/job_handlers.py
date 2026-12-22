@@ -46,7 +46,7 @@ def build_job_context(
     """Reconstruct a JobContext from a serializable payload dict.
 
     Imports are deferred to avoid circular dependencies at module load time.
-    Services that are unavailable (e.g., API key missing)
+    Services that are unavailable (e.g., the provider has no key)
     are left as None; handlers are expected to guard against None.
 
     The ``_llm_client_factory`` and ``_memory_writer_factory``
@@ -55,7 +55,8 @@ def build_job_context(
     This avoids monkeypatching module globals and keeps tests hermetic.
 
     Args:
-        payload:                 Serializable job payload dict (``session_id``, etc.).
+        payload:                 Serializable job payload dict (``session_id``, and the
+                                 ``provider_id`` that the conversation used).
         _llm_client_factory:     Optional 0-arg callable that returns a fake LLM client.
         _memory_writer_factory:  Optional 0-arg callable that returns a fake MemoryWriter.
 
@@ -67,8 +68,7 @@ def build_job_context(
 
     # --- LLM client ---
     # Reconstructed from app config so fact-extraction survives a restart.
-    # Uses the shared client from hachi.core.memory.get_llm_client, which is
-    # stateless and safe to call from any process that has ANTHROPIC_API_KEY.
+    # Goes to the provider that the conversation used, in any process (BB-350).
     if _llm_client_factory is not None:
         try:
             ctx.llm_client = _llm_client_factory()
@@ -76,11 +76,15 @@ def build_job_context(
             logger.debug("build_job_context: injected LLM client factory failed")
     else:
         try:
+            from hachi.core.agent import cap_job_client
             from hachi.core.memory import get_llm_client
 
-            ctx.llm_client = get_llm_client()
+            client = get_llm_client(str(payload.get("provider_id", "")))
+            if client is not None:
+                purpose = "saving facts to memory"
+                ctx.llm_client = cap_job_client(client, session_id or "", purpose)
         except Exception:
-            logger.debug("build_job_context: LLM client not available")
+            logger.warning("build_job_context: LLM client not available", exc_info=True)
 
     # --- MemoryWriter over the memory files ---
     if _memory_writer_factory is not None:
@@ -116,6 +120,7 @@ def handle_extract_fact(
     text: str = "",
     _llm_client_factory: Any = None,
     _memory_writer_factory: Any = None,
+    provider_id: str = "",
     **_kwargs: Any,
 ) -> str:
     """Durable handler for background fact extraction into the memory files.
@@ -125,14 +130,14 @@ def handle_extract_fact(
     runtime state are captured in the job payload.
 
     Service resolution order (all lazy, guarded):
-      1. llm_client: ``get_llm_client()`` (AnthropicClient built from
-                     ANTHROPIC_API_KEY; one shared instance).
+      1. llm_client: ``get_llm_client(provider_id)``, built from the settings and closed
+                     when the job ends.
       2. memory_writer: ``MemoryWriter(paths.memory_dir)``.
 
-    Graceful degradation: if the writer OR llm_client cannot be resolved (API key
-    absent, etc.) the handler logs a WARNING and returns a
-    ``"skipped:..."`` status; it does NOT raise.  A raise would mark the job FAILED
-    and trigger an unhelpful retry loop on every restart.
+    Graceful degradation: if the writer OR llm_client cannot be resolved (no key, or
+    the user changed the provider since the job was queued) the handler logs a WARNING
+    and returns a ``"skipped:..."`` status; it does NOT raise.  A raise would mark the
+    job FAILED and trigger an unhelpful retry loop on every restart.
 
     Injection points (for tests; pass as keyword args):
       _llm_client_factory:     0-arg callable returning a fake LLM client.
@@ -142,7 +147,7 @@ def handle_extract_fact(
         logger.debug("handle_extract_fact: empty text; skipping")
         return "skipped:empty_text"
 
-    payload: dict[str, Any] = {"session_id": session_id}
+    payload: dict[str, Any] = {"session_id": session_id, "provider_id": provider_id}
     ctx = build_job_context(
         payload,
         _llm_client_factory=_llm_client_factory,
@@ -160,12 +165,13 @@ def handle_extract_fact(
 
     if ctx.llm_client is None:
         logger.warning(
-            "handle_extract_fact: LLM client not available (ANTHROPIC_API_KEY not set?); "
-            "skipping. session=%r text_len=%d",
+            "handle_extract_fact: no usable model provider; skipping. session=%r text_len=%d",
             session_id,
             len(text),
         )
         return "skipped:no_llm_client"
+
+    from hachi.core.agent import SpendCapReachedError
 
     try:
         from hachi.core.memory import extract_facts
@@ -178,6 +184,8 @@ def handle_extract_fact(
         )
         logger.debug("handle_extract_fact: completed session=%r result=%r", session_id, result)
         return result
+    except SpendCapReachedError:
+        return "skipped:spend_cap"  # the client logged the cap
     except Exception as exc:
         # Catch-all so a transient LLM error doesn't permanently fail the job.
         # The exception is logged at WARNING (not ERROR) so operators see it without
@@ -189,6 +197,10 @@ def handle_extract_fact(
             exc_info=True,
         )
         return f"error:{type(exc).__name__}"
+    finally:
+        close = getattr(ctx.llm_client, "close", None)
+        if callable(close):
+            close()
 
 
 # ---------------------------------------------------------------------------

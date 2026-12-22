@@ -1,4 +1,7 @@
 module,reviewed_primary_category
+tests/integration/test_background_model_calls.py,LLM & Providers
+tests/integration/test_background_spending.py,LLM & Providers
+tests/integration/test_chat_provider.py,LLM & Providers
 tests/integration/test_command_containment.py,Security & Trust
 tests/integration/test_damaged_database_start.py,Persistence & Data Integrity
 tests/integration/test_episodes_from_files.py,Memory & Context
@@ -372,6 +375,10 @@ tests/unit/client/test_gateway_runtime_calls.py,API & Gateway
 tests/unit/core/agent/test_spend_caps.py,Agent Orchestration
 tests/unit/core/agent/test_tool_result_text.py,Agent Orchestration
 tests/unit/core/agent/test_turn_outcome.py,Agent Orchestration
+tests/unit/core/llm/test_background_client.py,LLM & Providers
+tests/unit/core/llm/test_claude_models.py,LLM & Providers
+tests/unit/core/llm/test_serving_provider.py,LLM & Providers
+tests/unit/core/llm/test_spend_scope.py,LLM & Providers
 tests/unit/core/llm/test_well_formed_text.py,Agent Orchestration
 tests/unit/core/runtime/test_file_text_extraction.py,Files & Workspace
 tests/unit/core/runtime/test_job_handlers.py,Jobs & Scheduling

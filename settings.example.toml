@@ -306,6 +306,8 @@ auto = false
 # reasoning   = ["claude-sonnet-4-5", "claude-haiku-4-5"]
 # code        = ["claude-sonnet-4-5"]
 # vision      = ["claude-haiku-4-5"]
+# title_generation = ["claude-haiku-5-5"]   # session titles; default: this model on Anthropic, else your [provider] model
+# compaction  = ["claude-haiku-5-5"]   # summaries and memory; same default
 
 # type: list, default: []
 # effect: extra ModelDescriptor dicts to register (highest precedence in the registry).
