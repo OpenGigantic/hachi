@@ -119,20 +119,21 @@ def test_a_blocked_command_pattern_asks_and_names_the_pattern(tmp_path: Path, co
     assert "is a blocked command pattern" in request.reason
 
 
-def test_a_folder_that_would_contain_a_missing_blocked_folder_can_be_approved(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "command", ["mv x/.ssh {home}", "cp -R x/. {home}", "tar -xf x.tar -C {home}"]
+)
+def test_a_missing_blocked_folder_cannot_be_created_from_its_parent(
+    tmp_path: Path, command: str
 ) -> None:
     person = _Person()
     gate = InteractivePermissionGate(_base_gate(tmp_path), approval_handler=person)
     (tmp_path / "blocked").rmdir()
 
-    assert gate.check_command(f"rm -rf {tmp_path}").allowed
-    assert len(person.asked) == 1
+    result = gate.check_command(command.format(home=tmp_path))
 
-    (tmp_path / "blocked").mkdir()
-
-    assert not gate.check_command(f"rm -rf {tmp_path}").allowed
-    assert len(person.asked) == 1
+    assert not result.allowed
+    assert "cannot be overridden" in result.reason
+    assert person.asked == []
 
 
 def test_another_capitalization_of_a_blocked_folder_is_refused_without_asking(

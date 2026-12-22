@@ -54,17 +54,6 @@ def _has_identity(path: Path, identity: os.stat_result) -> bool:
         return False
 
 
-def _may_exist(path: Path) -> bool:
-    """Return whether *path* exists, or can't be checked."""
-    try:
-        path.stat()
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    except OSError:
-        return True
-    return True
-
-
 def _split(command: str) -> list[str]:
     """Split *command* into arguments the way the terminal tool does."""
     try:
@@ -131,8 +120,8 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
     """Return why *command* must not run in *cwd* if it reaches a blocked folder, else None.
 
     A command reaches a folder when it runs inside it, names it or something in it, or
-    takes a folder that contains it. Listing the names in a containing folder is fine, and
-    so is a containing folder when the blocked one doesn't exist.
+    takes a folder that contains it. Listing the names in a containing folder is fine.
+    A blocked folder that doesn't exist counts too, because a command could create it.
 
     Args:
         command: The command line, or the shell and the script it runs.
@@ -152,7 +141,7 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
             or any(is_inside(path, folder) for path in (cwd, *named))
         ):
             return f"The command uses the blocked directory '{folder}'. {_NO_OVERRIDE}"
-        if _may_exist(folder) and any(is_inside(folder, path) for path in containers):
+        if any(is_inside(folder, path) for path in containers):
             return (
                 f"The command uses a directory that contains the blocked directory '{folder}'. "
                 f"Name a more specific path. {_NO_OVERRIDE}"
