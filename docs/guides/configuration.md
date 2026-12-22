@@ -133,6 +133,9 @@ An invalid name is ignored (the host is used) rather than propagated to an API.
 
 `tier` choices: `"sandbox"` (read-only), `"guided"` (workspace write + shell approval), `"unrestricted"` (no confirmation prompts).
 
+In the `guided` tier, the terminal tool runs only forms of a command that are known to be safe, even when `allowed_commands` lists the command.
+For example, `git status`, `git commit`, and `npm ls` run, but `npm run`, `npx`, `pip download`, `git clone`, `git push`, and `find -delete` don't, because they can run arbitrary code, delete files, or send data out.
+
 #### [permissions.ask_before]
 
 | Key | Type | Default | Effect |

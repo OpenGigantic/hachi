@@ -18,6 +18,7 @@ if TYPE_CHECKING:
         SecretStoreTimeoutError,
         set_secret_with_timeout,
     )
+    from hachi.core.security._command_policy import refuse_command, refuse_launch, split_command
     from hachi.core.security._credential_vault import CredentialVault
     from hachi.core.security._dotenv_store import remove_dotenv_value, write_dotenv_value
     from hachi.core.security._memory_guard import scan
@@ -67,6 +68,9 @@ _EXPORTS = {
     "SECRET_STORE_TIMEOUT_S": "_bounded_store",
     "SecretStoreTimeoutError": "_bounded_store",
     "set_secret_with_timeout": "_bounded_store",
+    "refuse_command": "_command_policy",
+    "refuse_launch": "_command_policy",
+    "split_command": "_command_policy",
     "CredentialVault": "_credential_vault",
     "remove_dotenv_value": "_dotenv_store",
     "write_dotenv_value": "_dotenv_store",
@@ -136,6 +140,8 @@ __all__ = [
     "redact_outbound",
     "redact_secrets",
     "redact_structure",
+    "refuse_command",
+    "refuse_launch",
     "remove_dotenv_value",
     "run_contained",
     "safe_extract",
@@ -144,6 +150,7 @@ __all__ = [
     "scan_tree",
     "secret_fingerprint",
     "set_secret_with_timeout",
+    "split_command",
     "validate_outbound_url",
     "write_dotenv_value",
 ]

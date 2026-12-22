@@ -13,6 +13,7 @@ import os
 import shlex
 import shutil
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -106,7 +107,9 @@ def _raw_write_file(path: str, content: str) -> str:
         return f"Error writing file: {str(e)}"
 
 
-def _raw_run_terminal_command(command: str, cwd: str = ".", timeout: int = 120) -> str:
+def _raw_run_terminal_command(
+    command: str, cwd: str = ".", timeout: int = 120, env: Mapping[str, str] | None = None
+) -> str:
     """Execute a single command (argv-style) and return its stdout and stderr."""
     try:
         target_cwd = Path(cwd).resolve()
@@ -277,7 +280,7 @@ def _raw_run_terminal_command(command: str, cwd: str = ".", timeout: int = 120) 
                 return f"--- STDOUT ---\n{found}\n\nExit Code: 0"
             return f"--- STDERR ---\n{argv[1]}: not found\n\nExit Code: 1"
 
-        result = run_contained(argv, cwd=target_cwd, timeout=timeout)
+        result = run_contained(argv, cwd=target_cwd, timeout=timeout, env=env)
         if result.timed_out:
             return f"Error: Command timed out after {timeout} seconds."
 
@@ -462,17 +465,19 @@ ROLLBACK_CHANGES_SCHEMA = {
 def _make_guarded_run_terminal(gate: Any):
     """Create a permission-gated run_terminal_command tool."""
     from hachi.tools._terminal_path_guard import check_terminal_paths
+    from hachi.tools._terminal_workspace_guard import check_workspace, command_environment
 
     def guarded_run_terminal(command: str, cwd: str = ".") -> str:
         cmd_result = gate.check_command(command)
         if not cmd_result.allowed:
             return f"Permission Denied: {cmd_result.reason}"
 
-        denied = check_terminal_paths(gate, command, cwd)
+        denied = check_terminal_paths(gate, command, cwd) or check_workspace(gate, command, cwd)
         if denied is not None:
             return denied
 
-        return _raw_run_terminal_command(command, cwd, timeout=gate.terminal_timeout)
+        env = command_environment(gate, command)
+        return _raw_run_terminal_command(command, cwd, timeout=gate.terminal_timeout, env=env)
 
     return guarded_run_terminal
 

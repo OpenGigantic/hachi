@@ -3567,6 +3567,20 @@ for (const logo of logos) {
 - Avoid: Do not log a traceback for an expected state the user can resolve.
 - Locked by: `tests/unit/core/test_memory_provider.py::test_a_missing_model_warns_once_without_a_traceback`.
 
+### BB-345: The guided tier ran arbitrary code through allowlisted commands
+
+- Symptom: In the default `guided` tier, an agent wrote a `package.json` in an allowed folder, ran `npm run <script>`, and read a file in `~/.ssh`.
+  `npx`, `pip download`, `git grep -O<program>`, and `find -delete` got around the rules the same way, and `git status` ran whatever program the repository's own config named.
+- Root cause: `PermissionGate.check_command` allowed a command by its executable name.
+  It blocked a few known-bad arguments, so every other sub-command, option, prefix of an option, and config file that runs a program was allowed.
+- Fix: `_command_policy.py` allows only the sub-commands and options known to be safe, and refuses a program given by a path that isn't the installed one.
+  `_terminal_workspace_guard.py` checks the repository's config, location, and submodules, and the project's `.npmrc`, before the command runs, and runs Git with hooks, `core.fsmonitor`, and remotes turned off.
+  The gate refuses writes inside `.git`.
+  The checks don't depend on the allowlist, because each user's `device-permissions.og` has its own copy of it.
+- Avoid: Never allow a program by name alone when it can run other programs.
+  List the forms that are safe, and assume the agent wrote every config file the program reads.
+- Locked by: `tests/unit/tools/test_guided_command_execution.py`, `tests/unit/core/security/test_command_policy.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
