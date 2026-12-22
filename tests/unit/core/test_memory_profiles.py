@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from hachi.core.memory import (
     LIMIT_REACHED,
     PROFILE_LIMIT,
     FTS5MemoryProvider,
     MemoryIndex,
+    MemoryNode,
     MemoryWriter,
+    Profile,
 )
 
 
@@ -45,6 +49,29 @@ def test_a_full_profile_refuses_new_facts_but_keeps_existing_ones(tmp_path: Path
         "profile:"
     )
     assert provider.count_profile("user") == PROFILE_LIMIT
+
+
+@pytest.mark.parametrize("profile", ["user", "agent"])
+def test_facts_that_hachi_saved_on_its_own_leave_room_for_the_users(
+    tmp_path: Path, profile: Profile
+) -> None:
+    """BB-389: after 25 facts from chats, "remember this" was refused."""
+    index = MemoryIndex(tmp_path / "memory", tmp_path / "index.db")
+    writer = MemoryWriter(tmp_path / "memory", graph_index=index)
+    provider = FTS5MemoryProvider()
+    provider.attach_memory_files(index, writer)
+    role = {"user": "preference", "agent": "rule"}[profile]
+    last_year = "2025-12-01T10:00:00Z"
+    writer.write_nodes(
+        [MemoryNode(f"auto-{n}", role, f"From chat {n}.", updated=last_year) for n in range(60)]
+    )
+
+    saved = provider.save_profile_fact(profile, "The blood type is O negative.", "identity")
+
+    assert saved != LIMIT_REACHED
+    snapshot = provider.read_memory_snapshot()
+    assert "O negative" in snapshot
+    assert snapshot.count("\n- [") == 25  # The prompt doesn't grow with the file.
 
 
 def test_the_memory_guard_blocks_a_profile_fact(tmp_path: Path) -> None:

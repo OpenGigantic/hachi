@@ -2631,3 +2631,17 @@ Background calls on Anthropic default to its small model, because facts are extr
 Why.
 People choose a local or a company provider to decide where their text goes.
 A key often sits in the environment for another tool, so its presence says nothing about that choice.
+
+## Limit the facts in the prompt, not the facts that are saved (2026-12-23)
+
+Found.
+A profile held at most 25 facts, so that the prompt stays small (Issue 10).
+Facts that Hachi saves on its own from chats filled those 25 places, and then Hachi refused what the user asked it to remember (BB-389).
+
+Decided.
+Each profile holds up to 200 facts, and every prompt carries the newest 25.
+Recall searches all of them for the message at hand.
+
+Why.
+The prompt is what has to stay small, and 25 facts in it are still the limit from Issue 10.
+A person who asks Hachi to remember something expects that to work, whatever it saved on its own.

@@ -3919,3 +3919,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A file that people can edit will hold bad bytes some day.
   Read what is readable, and never write back less than you read.
 - Locked by: `tests/unit/core/test_memory_bad_bytes.py`.
+
+### BB-389: Hachi refused to remember a fact that the user asked it to remember
+
+- Symptom: After some weeks of use, "remember that my blood type is O negative" was answered with "Profile is full (25/25 entries)".
+- Root cause: A profile was limited to 25 facts, and only saves that the user asked for were checked against the limit.
+  The facts that Hachi saves on its own from chats filled the profile without a check.
+- Fix: A profile holds 200 facts, and every prompt still carries the newest 25 of them.
+- Avoid: When a limit protects the prompt, apply it where the prompt is built, not where a fact is saved.
+- Locked by: `tests/unit/core/test_memory_profiles.py`.

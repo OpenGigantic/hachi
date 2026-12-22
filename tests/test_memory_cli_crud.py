@@ -13,7 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from hachi.cli.main import app
-from hachi.core.memory import FTS5MemoryProvider, MemoryIndex, MemoryWriter
+from hachi.core.memory import PROFILE_LIMIT, FTS5MemoryProvider, MemoryIndex, MemoryWriter
 
 runner = CliRunner()
 
@@ -97,7 +97,7 @@ def test_memory_add_blocked_by_guard_exits(memory: FTS5MemoryProvider) -> None:
 
 
 def test_memory_add_limit_reached_exits(memory: FTS5MemoryProvider) -> None:
-    for n in range(25):
+    for n in range(PROFILE_LIMIT):
         memory.save_profile_fact("user", f"The user owns plant number {n}.", "preference")
 
     result = runner.invoke(app, ["memory", "add", "One fact too many.", "--to", "user"])

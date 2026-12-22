@@ -18,8 +18,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _RECENT_FACTS = 8
-# A profile holds at most this many facts (PROFILE_LIMIT in _profiles.py).
-_PROFILE_LIMIT = 25
+# The newest facts of each profile that are in every prompt; recall finds the others.
+_PROFILE_FACTS = 25
 
 _USER_HEADING = "## User Profile"
 _AGENT_HEADING = "## Agent Persona Directives (Evolution Protocol)"
@@ -55,11 +55,11 @@ def file_snapshot(index: MemoryIndex) -> str:
         hold none of them.
     """
     parts = []
-    profile = _safe(index.read_file_nodes("profile", _PROFILE_LIMIT))
+    profile = _safe(index.read_file_nodes("profile", _PROFILE_FACTS))
     if profile:
         lines = [f"- [{row['category']}] {row['content']}" for row in profile]
         parts.append(_USER_HEADING + "\n" + "\n".join(lines))
-    directives = _safe(index.read_file_nodes("agent", _PROFILE_LIMIT))
+    directives = _safe(index.read_file_nodes("agent", _PROFILE_FACTS))
     if directives:
         lines = [f"- [{row['id']}] {row['content']}" for row in directives]
         parts.append(_AGENT_HEADING + "\n" + "\n".join(lines))

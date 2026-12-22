@@ -12,8 +12,8 @@ This guide covers how Hachi remembers things across turns and sessions, what get
 
 Long-term memory lives in the `.og` memory files under the memory folder (`hachi doctor` shows where):
 
-- `profile.og`: stable facts about the user, at most 25.
-- `agent.og`: directives about the agent's own behavior, at most 25.
+- `profile.og`: stable facts about the user, at most 200.
+- `agent.og`: directives about the agent's own behavior, at most 200.
 - `core_memory.og` and the other files: workspace and task facts.
 - `journal/<session>.og`: one episode per past session.
 
@@ -60,7 +60,8 @@ Every write goes through the memory guard first; a blocked one is kept in `memor
 3. Episodes: when a session ends, its turns are digested into an episode in `journal/<session>.og`.
 
 A node whose name is already in its file gets the new text.
-The profiles hold at most 25 facts each; a save past that is refused, so the agent has to remove one first.
+The profiles hold at most 200 facts each; a save past that is refused, so the agent has to remove one first.
+One process at a time changes the memory files, with a lock beside the memory folder.
 
 A fact that stopped being true can stay in its file as history:
 
@@ -72,7 +73,7 @@ A fact that stopped being true can stay in its file as history:
 The user lives in Pune.
 ```
 
-After that time, recall, the session snapshot, the Memory screen, and the limit of 25 leave the fact out.
+After that time, recall, the session snapshot, the Memory screen, and the limit of 200 leave the fact out.
 A date without a time ends at midnight UTC, at the start of that day.
 A fact that took its place names it in a `supersedes` edge.
 You can add `valid_until` by hand, and `MemoryWriter.replace_node` writes both edges.
@@ -91,7 +92,7 @@ You can add `valid_until` by hand, and `MemoryWriter.replace_node` writes both e
   The agent can still find them with `core_search_sessions`.
 - A deleted conversation is gone from recall at once.
 - Up to `memory.episodic_top_k` past-session episodes follow while there is room.
-- Session snapshot: the user profile from `profile.og`, the agent's directives from `agent.og`, and the eight newest facts, newest first, go into the session-stable, prefix-cached system block.
+- Session snapshot: the newest 25 facts from `profile.og`, the newest 25 directives from `agent.og`, and the eight newest other facts, newest first, go into the session-stable, prefix-cached system block.
   `core/memory/_snapshot.py` builds it and drops any fact the memory guard flags, since the files can be edited by hand.
 - Profiles: `core_delete_memory`, `core_delete_user_profile`, and `DELETE /memory/facts/{id}` remove a node from its file; ids look like `profile:pref-1a2b3c` or `core_memory:fact-1a2b3c`.
 - The Memory screen (`GET /memory`) lists three groups, through `core/memory/_listing.py`: about you, about Hachi, and the workspace, with the blocked writes from `memory_records.db`.

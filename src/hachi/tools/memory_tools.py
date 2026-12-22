@@ -107,7 +107,7 @@ _SCHEMAS: tuple[dict[str, Any], ...] = (
             "Save a user identity or preference fact into the PERMANENT user profile. "
             "Use this for things that define WHO the user is: their name, role, timezone, "
             "communication style, coding preferences, or personal relationships. "
-            "This store is bounded (max 25 entries) — be precise and atomic. "  # prose: ignore
+            "This store is bounded (max 200 entries) — be precise and atomic. "  # prose: ignore
             "For workspace/project facts, use core_save_memory instead."
         ),
         "input_schema": {
@@ -204,7 +204,7 @@ _SCHEMAS: tuple[dict[str, Any], ...] = (
             "knowledge (domain expertise the user has declared). "
             "Use this instead of core_save_user_profile when you want the fact "
             "categorised for structured retrieval. "
-            "The profile is bounded (max 25 entries total) — be precise and atomic."
+            "The profile is bounded (max 200 entries total) — be precise and atomic."
             # prose: on
         ),
         "input_schema": {

@@ -2,8 +2,8 @@
 
 The user profile lives in ``profile.og`` as ``preference`` nodes and the agent's
 directives in ``agent.og`` as ``rule`` nodes, the files MemoryWriter routes those
-roles to. Each profile holds at most 25 facts so the agent
-curates them instead of piling them up, and every fact passes the memory guard
+roles to. Each profile holds at most 200 facts, so the agent curates them instead of
+piling them up, and the newest 25 are in every prompt. Every fact passes the memory guard
 before it is written.
 """
 
@@ -20,8 +20,8 @@ if TYPE_CHECKING:
 
 Profile = Literal["user", "agent"]
 
-# The most facts a profile holds.
-PROFILE_LIMIT = 25
+# The most facts a profile holds. Facts from chats count too (BB-389).
+PROFILE_LIMIT = 200
 # The categories the structured profile tool files a user's facts under.
 PROFILE_CATEGORIES: frozenset[str] = frozenset({"identity", "preferences", "routines", "knowledge"})
 LIMIT_REACHED = "LIMIT_REACHED"
@@ -54,7 +54,7 @@ def save_profile_fact(
         category: Stored with the fact as a keyword, such as ``preference``.
 
     Returns:
-        The fact's id, or ``LIMIT_REACHED`` when the profile already holds 25 other facts.
+        The fact's id, or ``LIMIT_REACHED`` when the profile already holds 200 other facts.
     """
     node = profile_node(profile, content, category)
     fact_id = f"{_FILES[profile]}:{node.name}"
