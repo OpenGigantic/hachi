@@ -3782,18 +3782,22 @@ for (const logo of logos) {
   When a tier restricts tools, list what may run and refuse the rest, at the one place that runs every tool.
 - Locked by: `tests/unit/core/security/test_read_only_tier.py`, `tests/integration/test_sandbox_tier_session.py`.
 
-### BB-360: File content reached the model without the untrusted-content label
+### BB-360: Some outside text reached the model without the untrusted-content label
 
 - Symptom: Text from the web, email, MCP servers, and channels was labeled as data, but text that the agent read from a file, a terminal command, or a recording was not.
+  Neither was most of what GitHub, GitLab, Slack, Notion, Google, and HTTP integrations from skill files returned, what a Python script printed, or the analysis of an image.
   A long attachment had the start of the label but not its end.
-- Root cause: Each source calls `guard_untrusted` itself, and the file, terminal, and voice tools never did.
+- Root cause: Each source calls `guard_untrusted` itself, and these tools never did.
   Long tool results and attachments were cut by length after they were labeled, which removed the closing marker.
 - Fix: `src/hachi/tools/_file_labels.py` labels what those tools read, and keeps Hachi's own messages and exit codes outside the label.
   `truncate_guarded` applies the limit to the content instead of the label, so a file that fit before still fits.
   Content that holds a marker gets markers with a random tag, so it can't end its own label.
+  `src/hachi/integrations/result_labels.py` labels the tools of every integration where they are registered, except the listed tools that only confirm what Hachi did.
+  `python_sandbox`, `view_image`, and HTTP integrations from skill files label their own results, and the caption of an image says that the text in it is data.
 - Avoid: Label every source of text that somebody else could have written, and cut labeled text only with `truncate_guarded`.
+  Make the label the default and list the exceptions, so a new tool that nobody thought about is labeled.
   Never escape or change the text inside the label, because the agent copies it to edit the file.
-- Locked by: `tests/unit/tools/test_file_content_labels.py`.
+- Locked by: `tests/unit/tools/test_file_content_labels.py`, `tests/unit/tools/test_code_and_image_labels.py`, `tests/integration/test_integration_result_labels.py`.
 
 ### BB-371: Choosing a permission tier threw away the user's own rules
 
@@ -3904,6 +3908,30 @@ for (const logo of logos) {
 - Fix: The insert marks a message as not the user's, and only `record_origin` can change that.
 - Avoid: When a mark means that text can be trusted, start without it, and set it only once you know.
 - Locked by: `tests/unit/core/sessions/test_turn_search.py::test_a_message_is_not_the_users_until_its_origin_is_recorded`, `tests/integration/test_past_conversation_recall.py::test_an_apps_message_is_not_the_users_when_saving_its_answer_fails`.
+### BB-369: A chosen permission tier did nothing when a permissions file existed
+
+- Symptom: After `hachi config-set safety_tier sandbox`, or an edit of `settings.toml`, sessions kept the looser tier, while `hachi doctor` and both UIs showed `sandbox`.
+  Running `hachi setup` again, or switching provider when a key was missing, changed the tier to `guided` without asking.
+- Root cause: The gate reads `device-permissions.og`, and everything that showed the tier read `settings.toml`.
+  The check at the start of a session that was meant to notice a difference rebuilt the gate from the same file.
+  Saving any setting also wrote the default tier to `settings.toml`.
+- Fix: `save_permission_tier` writes both files, and `permissions_in_force` builds the gate and answers every question about the tier.
+  When the sources disagree, the strictest applies, with a notice in the CLI and both UIs.
+  A change in a UI also applies to open sessions, which keep their conversation.
+- Avoid: Show a security setting from the object that enforces it, not from the setting.
+  Never give a security option a default that replaces what the user chose earlier.
+- Locked by: `tests/integration/test_permission_tier_choice.py::TestTheTierInForce`, `tests/unit/tui/cockpit/test_permission_tier_display.py`, and the BB-369 tests in `frontend/src`.
+
+### BB-372: Hachi described its permission tiers wrongly
+
+- Symptom: The web UI said that the read-only level "asks before almost everything", and `hachi permissions` showed MCP tools as enabled in `sandbox`.
+  The terminal UI showed the `guided` rules in every tier, and the cookbook named two tiers that don't exist and promised "no network" in `sandbox`.
+- Root cause: Each place had its own text, written by hand, and nothing compared the texts with the tiers.
+- Fix: The CLI and the terminal UI read `TIER_DESCRIPTIONS` in `src/hachi/core/security/_tier_descriptions.py`, and the web UI reads `SAFETY_LEVELS` in `frontend/src/lib/ui/safetyLevels.ts`.
+  The guides say that a web address can carry data out in `sandbox`.
+- Avoid: When a tier changes what it does, change those two files and `docs/guides/configuration.md` in the same commit.
+  Don't show a rule in a UI as a fixed text when it depends on a setting.
+- Locked by: `tests/integration/test_permission_tier_texts.py`, `tests/unit/tui/cockpit/test_permission_tier_display.py`, and the BB-372 tests in `frontend/src`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

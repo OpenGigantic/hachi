@@ -185,6 +185,19 @@
   margin-top: 12px;
 }
 
+.levelNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--type-small-size);
+  color: var(--hachi-working-fg);
+  background: var(--hachi-working-tint);
+  overflow-wrap: anywhere;
+}
+
 .restartNote {
   display: flex;
   align-items: center;

@@ -493,16 +493,31 @@ Hachi ships three tiers that gate what the agent can do:
 
 | Tier | What's allowed |
 |------|---------------|
-| `sandbox` | Read files only; no shell, no network, no writes |
-| `standard` | Read + write within `allowed_paths`; shell commands from allowlist |
-| `lightning` | Full access: trusted environment (dev box, local only) |
+| `sandbox` | Read files in the allowed folders, search and read the web, and read connected accounts. No changes to files, no messages, no MCP tools, and no approvals that allow them. |
+| `guided` | Also change files in the allowed folders and run the allowed commands that are known to be safe. Hachi asks before other folders and commands, deleting a file, or sending an email. |
+| `unrestricted` | Everything except blocked folders and commands, without asking. Use it only on a computer you trust Hachi with. |
 
-Set the tier in `settings.toml`:
+The `sandbox` tier isn't offline.
+A web address can carry data out, so text that Hachi read in a file can leave your computer in a search or in the address of a page it opens.
+Keep files that must stay private out of the allowed folders in every tier.
+
+Choose the tier with a command:
+
+```bash
+hachi permissions --tier guided
+```
+
+Or set it in `settings.toml`, and to the same value in `device-permissions.og`, because Hachi uses the stricter of the two:
 
 ```toml
 [permissions]
-tier = "standard"
-allowed_paths = ["~/projects", "~/Downloads"]
+tier = "guided"
+```
+
+The allowed folders are in `device-permissions.og`:
+
+```bash
+hachi permissions --allow ~/projects
 ```
 
 Audit what the agent can access:

@@ -19,7 +19,9 @@ from hachi.core.config import (
     get_hachi_paths,
     load_effective_config,
     parse_cost_cap,
+    permissions_in_force,
     resolve_enforced_caps,
+    save_permission_tier,
     write_global_config,
 )
 from hachi.gateway.workspace import get_workspace_dir
@@ -240,6 +242,13 @@ def config_get(
         console.print(f"[bold]{k}[/bold] = {v!r}")
 
 
+def _save_tier(tier: str) -> str | None:
+    """Save the tier where the permission gate reads it, and return what the user must know."""
+    paths = get_hachi_paths()
+    save_permission_tier(tier, paths=paths)
+    return permissions_in_force(paths=paths).notice
+
+
 def config_set(
     key: str = typer.Argument(..., help="Dot-separated key, e.g. provider.model."),
     value: str = typer.Argument(..., help="New value (always stored as a string or parsed)."),
@@ -286,11 +295,14 @@ def config_set(
         raise typer.Exit(1) from exc
 
     write_global_config(cfg)
+    notice = _save_tier(value) if canonical == "permissions.tier" else None
 
     if as_json:
         print(json.dumps({"key": key, "value": value, "ok": True}))
         return
     console.print(f"[green]Set[/green] {key} = {value!r}")
+    if notice:
+        console.print(notice, style="yellow", markup=False)
     console.print("[dim]Restart the agent for changes to take effect.[/dim]")
 
 

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from hachi.core.agent import ToolRegistry
+from hachi.core.security import guard_untrusted
 from hachi.og_engine.parser import OGNode
 
 if TYPE_CHECKING:
@@ -267,9 +268,11 @@ class IntegrationRuntime:
                     resp = client.request(method, url, content=content, headers=headers)
                     resp.raise_for_status()
                     response_body = resp.text
-                    return f"Status: {resp.status_code}\n{response_body[:2000]}"
+                    body_text, _ = guard_untrusted(response_body[:2000], source=node.name)
+                    return f"Status: {resp.status_code}\n{body_text}"
             except httpx.HTTPStatusError as e:
-                return f"HTTP Error {e.response.status_code}: {e.response.text[:500]}"
+                error_text, _ = guard_untrusted(e.response.text[:500], source=node.name)
+                return f"HTTP Error {e.response.status_code}: {error_text}"
             except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
                 return f"Request failed: {e!s}"
 

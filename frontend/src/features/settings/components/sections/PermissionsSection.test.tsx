@@ -26,6 +26,7 @@ afterEach(() => {
   vi.clearAllMocks();
   useStore.setState({
     safety: 'standard',
+    safetyNotice: null,
     configLoaded: false,
     askRules: [],
     allowedFolders: [],
@@ -71,5 +72,48 @@ describe('PermissionsSection safety radiogroup: WAI-ARIA commit on activation', 
     fireEvent.click(screen.getByRole('radio', { name: /Standard/i }));
     expect(mockSetSafetyLive).toHaveBeenCalledTimes(1);
     expect(mockSetSafetyLive).toHaveBeenCalledWith('standard');
+  });
+});
+
+describe('PermissionsSection level descriptions (BB-372)', () => {
+  async function show() {
+    useStore.setState({ safety: 'guarded', configLoaded: true });
+    const { default: PermissionsSection } = await import('./PermissionsSection');
+    render(<PermissionsSection />);
+  }
+
+  it('says that the guarded level is read-only and never asks', async () => {
+    await show();
+
+    const guarded = screen.getByRole('radio', { name: /Guarded/ });
+    expect(guarded.textContent).toContain('read-only');
+    expect(guarded.textContent).not.toContain('asks before');
+  });
+
+  it('says that a new level also applies to open chats', async () => {
+    await show();
+
+    expect(screen.queryByText(/next time Hachi starts/)).toBeNull();
+    expect(screen.getByText(/applies to open chats/)).toBeTruthy();
+  });
+});
+
+describe('PermissionsSection safety notice (BB-369)', () => {
+  async function show(safetyNotice: string | null) {
+    useStore.setState({ safety: 'guarded', safetyNotice, configLoaded: true });
+    const { default: PermissionsSection } = await import('./PermissionsSection');
+    render(<PermissionsSection />);
+  }
+
+  it('explains next to the levels why a stricter one applies', async () => {
+    await show('settings.toml says guided and device-permissions.og says sandbox.');
+
+    expect(screen.getByRole('status').textContent).toContain('settings.toml says guided');
+  });
+
+  it('shows no notice when the saved level is the one in force', async () => {
+    await show(null);
+
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });

@@ -8,13 +8,20 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
 from hachi.cli.commands.onboarding import _run_quickstart_wizard
 from hachi.cli.damaged_databases import HachiDatabase, describe, find_damaged, set_aside
 from hachi.cli.first_run import _load_usable_settings
-from hachi.core.config import OnboardingService, get_hachi_paths, load_effective_config, read_env
+from hachi.core.config import (
+    OnboardingService,
+    get_hachi_paths,
+    load_effective_config,
+    permissions_in_force,
+    read_env,
+)
 from hachi.core.memory import describe_backend
 from hachi.core.security import PermissionGate, create_default_secret_store
 from hachi.gateway.workspace import get_permissions_file
@@ -106,6 +113,7 @@ def doctor(
     }
 
     damaged = find_damaged(thorough=True)
+    permissions = permissions_in_force()
     checks = {
         "python_version": sys.version.split()[0],
         "config_dir_exists": paths.config_dir.exists(),
@@ -115,7 +123,8 @@ def doctor(
         "provider_kind": cfg.provider.kind,
         "provider_model": cfg.provider.model,
         "provider_api_key": "ok" if provider_ok else provider_msg,
-        "permissions_tier": cfg.permissions.tier,
+        "permissions_tier": permissions.tier,
+        "permissions_notice": permissions.notice,
         "skills_loaded": skill_count,
         "skills_health": skills_health,
         "skills_parse_failures": (
@@ -166,9 +175,11 @@ def doctor(
         f"{'[green]✓[/green]' if paths.global_config_toml.exists() else '[yellow]![/yellow]'} "
         f"Config: {paths.global_config_toml}",
         f"{'[green]✓[/green]' if not checks['onboarding_needs_setup'] else '[yellow]![/yellow]'} "
-        f"Permissions tier: [bold]{cfg.permissions.tier}[/bold]",
+        f"Permissions tier: [bold]{permissions.tier}[/bold]",
         f"[cyan]•[/cyan] Skills: {skills_health}",
     ]
+    if permissions.notice:
+        summary_lines.append(f"[yellow]![/yellow] {escape(permissions.notice)}")
     if live_probe_msg is not None:
         mark = "[green]✓[/green]" if live_probe_ok else "[red]✗[/red]"
         summary_lines.append(f"{mark} Live probe: {live_probe_msg}")
@@ -297,7 +308,7 @@ def security_audit(
             "exports.",
         )
 
-    if cfg.permissions.tier == "unrestricted":
+    if "unrestricted" in (cfg.permissions.tier, permissions_in_force(permissions_file).tier):
         add_finding(
             "high",
             "permissions.unrestricted_tier",

@@ -95,7 +95,8 @@ def _apply_quick_setup_if_needed() -> None:
     Uses :meth:`~hachi.core.config.OnboardingService.best_provider_from_env`
     to pick the highest-priority provider whose credentials are present. Falls
     back to anthropic (the key may be missing; ``_pre_flight_check`` surfaces that).
-    A provider the user chose, and every other saved setting, stays as it is.
+    A provider the user chose, every other saved setting, and an existing permissions
+    file stay as they are.
 
     Raises:
         typer.Exit: If the settings file can't be used.
@@ -112,14 +113,10 @@ def _apply_quick_setup_if_needed() -> None:
         "api_key_env": "ANTHROPIC_API_KEY",
     }
 
-    plan = service.build_tier_plan(
-        "lightning",
-        {
-            "provider": provider,
-            "permission_tier": permission_tier,
-        },
-    )
-    service.apply_setup(plan)
+    answers: dict[str, object] = {"provider": provider}
+    if not get_hachi_paths().permissions_file.exists():
+        answers["permission_tier"] = permission_tier
+    service.apply_setup(service.build_tier_plan("lightning", answers))
 
 
 def _save_key(kind: str, env_name: str, key: str) -> None:
@@ -207,10 +204,7 @@ def _interactive_first_run_setup(env_name: str, provider_kind: str) -> bool:
             "kind": alt_kind,
             "model": "gemini-2.0-flash" if alt_kind == "gemini" else "llama3",
         }
-        plan = service.build_tier_plan(
-            "lightning", {"provider": provider_cfg, "permission_tier": "guided"}
-        )
-        service.apply_setup(plan)
+        service.apply_setup(service.build_tier_plan("lightning", {"provider": provider_cfg}))
         console.print(f"[green]✓[/green] Switched to [bold]{provider_cfg['kind']}[/bold].")
         return True
 

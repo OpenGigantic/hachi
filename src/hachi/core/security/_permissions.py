@@ -19,7 +19,7 @@ import os
 import shlex
 import sys
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
@@ -28,7 +28,7 @@ from hachi.core.config import get_hachi_paths
 from hachi.core.security._blocked_folders import blocked_folder_exposure, is_inside, unwrapped
 from hachi.core.security._command_policy import refuse_command, refuse_repository_write
 from hachi.core.security._read_only_tier import is_read_only, refuse_changes, refuse_operation
-from hachi.core.security._tier_rules import read_rules, tier_of
+from hachi.core.security._tier_rules import limit_rules, read_rules, tier_of
 
 # ==========================================
 # Data Models (Immutable)
@@ -378,12 +378,13 @@ class PermissionGate:
             return f"Permission Denied: {result.reason}"
     """
 
-    def __init__(self, permissions_file: Path):
+    def __init__(self, permissions_file: Path, *, at_most: Iterable[str] = ()):
         """Parse device-permissions.og and build immutable rule sets.
 
-        Falls back to Sandbox defaults if the file is missing or malformed.
+        Falls back to Sandbox defaults if the file is missing or malformed. The tier is
+        never looser than any tier in *at_most*.
         """
-        node_map = read_rules(permissions_file)
+        node_map = limit_rules(read_rules(permissions_file), at_most, _TIER_DEFAULTS)
         self._tier = tier_of(node_map, _TIER_DEFAULTS)
 
         # Build immutable rule sets

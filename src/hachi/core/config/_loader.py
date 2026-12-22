@@ -391,6 +391,7 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
         doc.add(tomlkit.comment("Hachi user settings"))
 
     payload = config.model_dump(mode="python", exclude_none=True)
+    _keep_saved_tier(payload["permissions"], doc)
     # A default in a new file would pass for a provider the user chose (BB-347).
     is_provider_set = "provider" in config.model_fields_set or config.provider.model_fields_set
     if not is_provider_set and not paths.global_config_toml.exists():
@@ -411,9 +412,42 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
     for key, value in payload.items():
         doc[key] = value
 
-    # Atomic write: serialize to a temp file then os.replace, so a crash mid-write
-    # can't truncate settings.toml (which would silently reset the user's config).
-    target: Path = paths.global_config_toml
+    return _replace_settings(paths.global_config_toml, doc)
+
+
+def write_tier_setting(tier: str, paths: HachiPaths) -> None:
+    """Write only the permission tier to the user's global settings file.
+
+    Args:
+        tier: The tier the user chose.
+        paths: The Hachi folders to use.
+    """
+    ensure_directories(paths)
+    target = paths.global_config_toml
+    doc = tomlkit.parse(target.read_text(encoding="utf-8") if target.exists() else "")
+    permissions = doc.setdefault("permissions", tomlkit.table())
+    permissions["tier"] = tier
+    _replace_settings(target, doc)
+
+
+def _keep_saved_tier(permissions: dict[str, Any], doc: tomlkit.TOMLDocument) -> None:
+    """Leave the tier in the settings file alone when this save didn't change it.
+
+    Otherwise, saving any other setting would also save a tier that came from the
+    environment or the defaults, and it would compete with the permissions file (BB-369).
+    """
+    saved = doc.get("permissions", {}).get("tier")
+    default = ResolvedConfig().permissions.tier
+    if permissions["tier"] != (os.environ.get("HACHI_PERMISSION_TIER") or saved or default):
+        return
+    if saved is None:
+        del permissions["tier"]
+    else:
+        permissions["tier"] = saved
+
+
+def _replace_settings(target: Path, doc: tomlkit.TOMLDocument) -> Path:
+    """Write *doc* so that a crash can't truncate the file, which would reset the settings."""
     tmp = target.with_name(f"{target.name}.tmp")
     tmp.write_text(tomlkit.dumps(doc), encoding="utf-8")
     os.replace(tmp, target)

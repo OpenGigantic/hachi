@@ -154,6 +154,8 @@ interface State extends ConversationHistory {
   sessions: Session[];
   skillUsage: SkillUsage[];
   safety: SafetyLevel;
+  /** Why the level in force isn't the saved one, or can't be known. */
+  safetyNotice: string | null;
   askRules: AskRule[];
   allowedFolders: string[];
   allowedCommands: string[];
@@ -438,6 +440,7 @@ const domainDefaults = (): Omit<State, 'operator' | 'theme'> => ({
   sessions: USE_MOCKS ? sessions : [],
   skillUsage: USE_MOCKS ? skillUsage : [],
   safety: 'standard',
+  safetyNotice: null,
   askRules: USE_MOCKS ? askRules : [],
   allowedFolders: USE_MOCKS ? allowedFolders : [],
   allowedCommands: USE_MOCKS ? allowedCommands : [],
@@ -756,6 +759,7 @@ export const useStore = create<State & Actions>()(
               // Preserve partial progress so the user resumes where they left off.
               // Reset to step 0 only when starting fresh or after completing the wizard.
               step: s.setup.step > 0 && !s.setup.completed ? s.setup.step : 0,
+              safety: s.setup.step > 0 && !s.setup.completed ? s.setup.safety : s.safety,
               mode: 'onboard' as const,
             },
           })),

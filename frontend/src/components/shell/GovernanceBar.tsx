@@ -6,6 +6,7 @@
 
 import { useStore } from '../../lib/store/store';
 import type { SafetyLevel } from '../../lib/data/types';
+import styles from './GovernanceBar.module.css';
 
 interface PostureMeta {
   label: string;
@@ -24,6 +25,7 @@ function postureMeta(level: SafetyLevel): PostureMeta {
 
 export function GovernanceBar() {
   const safety = useStore((s) => s.safety);
+  const safetyNotice = useStore((s) => s.safetyNotice);
   const reconnecting = useStore((s) => s.reconnecting);
   const operator = useStore((s) => s.operator);
 
@@ -60,6 +62,12 @@ export function GovernanceBar() {
         />
         <span style={{ color: pm.fg, fontWeight: 500 }}>{pm.label}</span>
       </span>
+
+      {safetyNotice && (
+        <span role="status" title={safetyNotice} className={styles.notice}>
+          {safetyNotice}
+        </span>
+      )}
 
       {operator && (
         <>

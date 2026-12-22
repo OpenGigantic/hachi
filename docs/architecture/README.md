@@ -110,6 +110,10 @@ Failed writes surface in the `jobs/failed` read-model (visible in the TUI badge)
 - MCP server toggles
 - Integration scopes
 
+The tier is in `settings.toml` too.
+`permissions_in_force` in `src/hachi/core/config/_permission_tier.py` builds the gate for a session from the strictest tier that either file or `HACHI_PERMISSION_TIER` names, and everything that shows the tier reads it there.
+`save_permission_tier` in the same module writes both files, and every place where a user chooses a tier calls it.
+
 `PermissionGate` wraps every OS-touching tool call and checks the gate at call time, not as a prompt.
 Denials emit `tool.call.denied` runtime events.
 

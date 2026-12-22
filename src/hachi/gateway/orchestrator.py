@@ -32,7 +32,12 @@ from hachi.core.agent import (
     cap_session_client,
     read_ending,
 )
-from hachi.core.config import ResolvedConfig, get_hachi_paths, resolve_enforced_caps
+from hachi.core.config import (
+    ResolvedConfig,
+    get_hachi_paths,
+    permissions_in_force,
+    resolve_enforced_caps,
+)
 from hachi.core.events import (
     BOOT_COMPLETE,
     BOOT_PROGRESS,
@@ -119,6 +124,7 @@ from hachi.gateway.workspace import (
 )
 from hachi.integrations.registry import NATIVE_INTEGRATIONS, ServicesFactory
 from hachi.integrations.rest_adapter import UniversalRestAdapter
+from hachi.integrations.result_labels import register_labeled_tools
 from hachi.integrations.runtime import IntegrationRuntime
 from hachi.integrations.service import IntegrationService
 from hachi.jobs import (
@@ -2423,7 +2429,10 @@ def boot_agent(
 
     # 0. Load Device Permissions (BEFORE anything else)
     permissions_file = get_workspace_dir() / "device-permissions.og"
-    gate = PermissionGate(permissions_file)
+    permissions = permissions_in_force(permissions_file)
+    gate = permissions.gate
+    if permissions.notice:
+        logger.warning("Permission tier: %s", permissions.notice)
     runtime_gate: Any
     runtime_gate, action_approver = build_session_permissions(
         gate, emit_runtime_event, on_permission_request, session_id, approval_timeout
@@ -2442,25 +2451,6 @@ def boot_agent(
     # 1. Load Local Configuration and Brain
     config = load_config()
     brain_prompt = load_brain()
-
-    # Boot reconcile: if settings.toml tier drifts from device-permissions.og tier
-    # (e.g. update_permissions() wrote the .og but a crash prevented the in-process gate
-    # from being rebuilt), rebuild the gate + approver to match config before any tool
-    # registration reads permissions.
-    _config_tier = config.get("permissions", {}).get("tier", "")
-    if _config_tier and _config_tier != gate.tier:
-        try:
-            gate = PermissionGate(permissions_file)
-            runtime_gate, action_approver = build_session_permissions(
-                gate, emit_runtime_event, on_permission_request, session_id, approval_timeout
-            )
-            logger.info(
-                "boot_agent: rebuilt gate to tier=%r (was %r per .og)",
-                gate.tier,
-                _config_tier,
-            )
-        except Exception:
-            logger.warning("boot_agent: gate reconcile failed", exc_info=True)
 
     provider_config = config.get("provider", {})
     model_name = provider_config.get("model") or config.get("agent", {}).get(
@@ -2873,7 +2863,7 @@ def boot_agent(
             continue
 
         for service in services:
-            service.register_tools(tool_registry)
+            register_labeled_tools(service, tool_registry)
             native_registration_count += 1
 
     # Classify tools into lazy-loading groups now that every tool is registered.

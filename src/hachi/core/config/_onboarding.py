@@ -27,9 +27,9 @@ from hachi.core.config._paths import (
     ensure_directories,
     get_hachi_paths,
 )
+from hachi.core.config._permission_tier import save_permission_tier
 from hachi.core.config._provider_answers import apply_connection_answers
 from hachi.core.config._settings import PermissionTier, ProviderKind
-from hachi.core.security import set_permissions_tier
 from hachi.core.storage import atomic_write_json, quarantine_corrupt_file
 from hachi.gateway.workspace import install_optional_skill_pack
 
@@ -895,7 +895,6 @@ class OnboardingService:
                     config.provider.api_key_env = env_name
 
         safety_tier = plan.answers.get("permission_tier")
-        previous_tier = str(config.permissions.tier).strip()
         allowed_paths_raw = plan.answers.get("allowed_paths")
         custom_paths: list[str] | None = None
         if isinstance(allowed_paths_raw, list):
@@ -971,17 +970,11 @@ class OnboardingService:
 
         write_global_config(config, paths=self.paths)
 
-        # Ensure device-permissions.og stays in sync with settings.toml so the first
-        # `hachi run` never pops up a second redundant permissions wizard. Preserve any
-        # pre-existing hand-edited file when neither tier nor allowed_paths changed.
-        perm_file = self.paths.permissions_file
-        should_write_perms = (
-            not perm_file.exists()
-            or custom_paths is not None
-            or (safety_tier is not None and config.permissions.tier != previous_tier)
-        )
-        if should_write_perms:
-            set_permissions_tier(perm_file, config.permissions.tier, custom_paths)
+        # Setup leaves the permissions file alone unless the user chose something in it, but
+        # the first `hachi run` needs one, or it asks the user again.
+        has_permissions = self.paths.permissions_file.exists()
+        if safety_tier is not None or custom_paths is not None or not has_permissions:
+            save_permission_tier(config.permissions.tier, custom_paths, paths=self.paths)
 
         state = self.resume_state()
         state.selected_tier = plan.tier
