@@ -75,6 +75,29 @@ describe('PermissionsSection safety radiogroup: WAI-ARIA commit on activation', 
   });
 });
 
+describe('PermissionsSection level descriptions (BB-372)', () => {
+  async function show() {
+    useStore.setState({ safety: 'guarded', configLoaded: true });
+    const { default: PermissionsSection } = await import('./PermissionsSection');
+    render(<PermissionsSection />);
+  }
+
+  it('says that the guarded level is read-only and never asks', async () => {
+    await show();
+
+    const guarded = screen.getByRole('radio', { name: /Guarded/ });
+    expect(guarded.textContent).toContain('read-only');
+    expect(guarded.textContent).not.toContain('asks before');
+  });
+
+  it('says that a new level also applies to open chats', async () => {
+    await show();
+
+    expect(screen.queryByText(/next time Hachi starts/)).toBeNull();
+    expect(screen.getByText(/applies to open chats/)).toBeTruthy();
+  });
+});
+
 describe('PermissionsSection safety notice (BB-369)', () => {
   async function show(safetyNotice: string | null) {
     useStore.setState({ safety: 'guarded', safetyNotice, configLoaded: true });

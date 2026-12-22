@@ -141,7 +141,7 @@ An invalid name is ignored (the host is used) rather than propagated to an API.
 |-----|------|---------|--------|
 | `tier` | str | `"guided"` | PermissionGate enforcement level |
 
-`tier` choices: `"sandbox"` (read-only), `"guided"` (workspace write + shell approval), `"unrestricted"` (no confirmation prompts).
+`tier` choices: `"sandbox"` (read-only), `"guided"` (works in the allowed folders, asks before risky actions), `"unrestricted"` (no confirmation prompts).
 
 In the `"sandbox"` tier, Hachi reads files in the allowed folders, searches the web, uses its skills, and reads from the accounts you connected.
 It still saves what it learns to its own memory.
@@ -149,6 +149,10 @@ It can't change files, send messages, or change skills, schedules, or settings, 
 It also can't use tools from MCP servers, or skill tools that send anything other than a `GET` request, because Hachi can't tell what those change.
 The tier decides this even when `device-permissions.og` says `allow_write=true`.
 If you turn on the terminal in that file, only commands that read can run, such as `cat`, `find`, and `git log`.
+
+The `"sandbox"` tier isn't offline.
+A web address can carry data out, so text that Hachi read in a file can leave your computer in a search, in the address of a page it opens, or in a `GET` request.
+Keep files that must stay private out of the allowed folders.
 
 When you choose a tier with `hachi config-set safety_tier`, `hachi permissions --tier`, setup, or either UI, Hachi saves it in both `settings.toml` and `device-permissions.og`.
 A choice in a UI applies to open sessions too, once the turn that is running ends.

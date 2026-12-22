@@ -17,7 +17,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
 from hachi.core.display import EMPTY_VALUE
-from hachi.core.security import permissions_hint
+from hachi.core.security import TIER_DESCRIPTIONS, permissions_hint
 from hachi.tui.cockpit.base import CockpitView
 from hachi.tui.theme import (
     AMBER,
@@ -40,6 +40,20 @@ if TYPE_CHECKING:
 _RAIL_ITEMS = ["Permissions", "Budgets", "Approval Rules", "Safety", "Integrations"]
 
 
+def _tier_rules_text(tier: str) -> Text:
+    """Say what Hachi does alone, after asking, and never in *tier*."""
+    rules = TIER_DESCRIPTIONS.get(tier, TIER_DESCRIPTIONS["sandbox"])
+    t = Text()
+    for label, color, actions in (
+        ("on its own", GREEN, rules.alone),
+        ("asks first", AMBER, rules.asks_first),
+        ("never", DANGER, rules.never),
+    ):
+        t.append(f"  {label:<10}  ", style=color)
+        t.append(f"{actions}\n", style=MUTED)
+    return t
+
+
 def _permissions_text(cfg: object, risky_ungated: list) -> Text:  # type: ignore[type-arg]
     """Render the Permissions pane content."""
     tier = getattr(cfg, "tier", "guided")
@@ -53,28 +67,8 @@ def _permissions_text(cfg: object, risky_ungated: list) -> Text:  # type: ignore
         t.append(f"\n{notice}", style=AMBER)
     t.append("\n\n")
 
-    # filesystem block
-    t.append("filesystem ", style=FOREGROUND)
-    t.append("write ", style=MUTED)
-    t.append("✓", style=GREEN)
-    t.append("  delete ", style=MUTED)
-    t.append("✗", style=DANGER)
-    t.append("  max 50 MB\n", style=MUTED)
-    t.append("  allowed  ~/Desktop  ~/Downloads  ~/Documents\n", style=MUTED)
-    t.append("  blocked  ~/.ssh  ~/.hachi  ~/Library  (always on)\n\n", style=MUTED)
-
-    # terminal block
-    t.append("terminal ", style=FOREGROUND)
-    t.append("enabled ", style=MUTED)
-    t.append("✓", style=GREEN)
-    t.append("  timeout 120s\n", style=MUTED)
-    t.append("  allowed  git npm pip ls cd cat ...\n", style=MUTED)
-    t.append("  blocked  rm -rf  shutdown  format  reg delete  (always on)\n\n", style=MUTED)
-
-    # mcp
-    t.append("mcp fs ", style=FOREGROUND)
-    t.append("enabled ", style=MUTED)
-    t.append("✓\n\n", style=GREEN)
+    t.append(_tier_rules_text(tier))
+    t.append("\n")
 
     # safety tier note
     t.append("safety posture: ", style=MUTED)
@@ -90,13 +84,10 @@ def _permissions_text(cfg: object, risky_ungated: list) -> Text:  # type: ignore
         t.append(f"{n} integration tools run WITHOUT an approval gate:\n", style=DANGER)
         t.append(f"  {names}\n", style=MUTED)
         t.append("  [G] require approval for all of these  (recommended)\n", style=NAVY)
-    else:
-        t.append("All risky tools are gated ", style=GREEN)
-        t.append("✓\n", style=GREEN)
+        t.append("\n")
 
-    t.append("\n")
     t.append(f"  edits write {permissions_hint()}\n", style=MUTED)
-    t.append("  changes apply next launch  [H] hot-reload now", style=AMBER)
+    t.append("  a new tier applies to open sessions, an edited file to the next one", style=AMBER)
     return t
 
 
@@ -126,16 +117,12 @@ def _budgets_text(limits: SpendLimits | None) -> Text:
     return t
 
 
-def _approval_rules_text() -> Text:
+def _approval_rules_text(tier: str) -> Text:
     t = Text()
     t.append("approval rules\n\n", style=f"bold {FOREGROUND}")
-    t.append("  tier: guided  (asks before each tool call)\n\n", style=MUTED)
-    t.append("  auto-allow  ", style=GREEN)
-    t.append("read_file  list_dir  search_web\n", style=MUTED)
-    t.append("  auto-deny   ", style=DANGER)
-    t.append("shell(rm*)  delete_*  send_email\n", style=MUTED)
-    t.append("  ask-first   ", style=AMBER)
-    t.append("write_file  browse_web  network_*\n\n", style=MUTED)
+    t.append(f"  tier: {tier}\n\n", style=MUTED)
+    t.append(_tier_rules_text(tier))
+    t.append("\n")
     t.append("  [e] edit rules\n", style=NAVY)
     return t
 
@@ -268,12 +255,14 @@ class GovernanceView(CockpitView):
         caps = self._data.capabilities()
 
         if self._selected == 0:
-            risky_ungated = [c for c in caps if c.risky and c.enabled]
+            # The other tiers ask before an integration changes something, or refuse it.
+            asks = cfg.tier != "unrestricted"
+            risky_ungated = [] if asks else [c for c in caps if c.risky and c.enabled]
             pane.update(_permissions_text(cfg, risky_ungated))
         elif self._selected == 1:
             pane.update(_budgets_text(cfg.limits))
         elif self._selected == 2:
-            pane.update(_approval_rules_text())
+            pane.update(_approval_rules_text(cfg.tier))
         elif self._selected == 3:
             pane.update(_safety_text())
         else:

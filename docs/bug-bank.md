@@ -3715,6 +3715,17 @@ for (const logo of logos) {
   Never give a security option a default that replaces what the user chose earlier.
 - Locked by: `tests/integration/test_permission_tier_choice.py::TestTheTierInForce`, `tests/unit/tui/cockpit/test_permission_tier_display.py`, and the BB-369 tests in `frontend/src`.
 
+### BB-372: Hachi described its permission tiers wrongly
+
+- Symptom: The web UI said that the read-only level "asks before almost everything", and `hachi permissions` showed MCP tools as enabled in `sandbox`.
+  The terminal UI showed the `guided` rules in every tier, and the cookbook named two tiers that don't exist and promised "no network" in `sandbox`.
+- Root cause: Each place had its own text, written by hand, and nothing compared the texts with the tiers.
+- Fix: The CLI and the terminal UI read `TIER_DESCRIPTIONS` in `src/hachi/core/security/_tier_descriptions.py`, and the web UI reads `SAFETY_LEVELS` in `frontend/src/lib/ui/safetyLevels.ts`.
+  The guides say that a web address can carry data out in `sandbox`.
+- Avoid: When a tier changes what it does, change those two files and `docs/guides/configuration.md` in the same commit.
+  Don't show a rule in a UI as a fixed text when it depends on a setting.
+- Locked by: `tests/integration/test_permission_tier_texts.py`, `tests/unit/tui/cockpit/test_permission_tier_display.py`, and the BB-372 tests in `frontend/src`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

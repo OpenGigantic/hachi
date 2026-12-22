@@ -1,4 +1,4 @@
-"""Tests for what the cockpit says about the permission tier (BB-369)."""
+"""Tests for what the cockpit says about the permission tier (BB-369, BB-372)."""
 
 from __future__ import annotations
 
@@ -38,6 +38,9 @@ class _Gateway:
             self.permissions["tier"] = self.limit or chosen
         if request.url.path.startswith("/config"):
             return httpx.Response(200, json={"permissions": self.permissions}, request=request)
+        if request.url.path == "/capabilities":
+            github = {"id": "github", "enabled": True, "configured": True}
+            return httpx.Response(200, json=[github], request=request)
         return httpx.Response(200, json=[], request=request)
 
 
@@ -73,7 +76,7 @@ class _Toasts(Screen[None]):
         self.toasts.append(message)
 
 
-def _show(data: CockpitData, *, change: bool = False) -> tuple[str, str]:
+def _show(data: CockpitData, *, change: bool = False, pane: int = 0) -> tuple[str, str]:
     """Return the text of both views, and the toasts, after an optional tier change."""
 
     async def _body() -> tuple[str, str]:
@@ -82,6 +85,7 @@ def _show(data: CockpitData, *, change: bool = False) -> tuple[str, str]:
             await pilot.app.push_screen(screen)
             view = screen.query_one(GovernanceView)
             view.populate(data)
+            view.move_selection(pane)
             screen.query_one(SettingsView).populate(data)
             if change:
                 view.change_tier()
@@ -140,3 +144,37 @@ def test_a_tier_that_could_not_be_loaded_is_called_unknown() -> None:
     shown, _toasts = _show(CockpitData(None))
 
     assert "The gateway can't be reached, so the tier in force is unknown." in shown
+
+
+_PERMISSIONS, _APPROVAL_RULES = 0, 2
+
+
+@pytest.mark.parametrize("pane", [_PERMISSIONS, _APPROVAL_RULES])
+@pytest.mark.parametrize(
+    ("tier", "asks_first", "never"),
+    [
+        ("sandbox", "asks first nothing, because no approval", "never change files"),
+        ("guided", "asks first other folders and commands", "never use a folder or a command"),
+        ("unrestricted", "asks first nothing never", "never use a folder or a command"),
+    ],
+)
+def test_the_rules_shown_are_those_of_the_tier(
+    connect: Callable[[_Gateway], CockpitData], tier: str, asks_first: str, never: str, pane: int
+) -> None:
+    """Every tier used to show the guided tier's rules, with writing and commands turned on."""
+    shown, _toasts = _show(connect(_Gateway(tier)), pane=pane)
+
+    assert f"tier: {tier}" in shown
+    assert asks_first in shown
+    assert never in shown
+
+
+@pytest.mark.parametrize(
+    ("tier", "warns"), [("sandbox", False), ("guided", False), ("unrestricted", True)]
+)
+def test_only_the_unrestricted_tier_is_said_to_run_tools_without_approval(
+    connect: Callable[[_Gateway], CockpitData], tier: str, warns: bool
+) -> None:
+    shown, _toasts = _show(connect(_Gateway(tier)))
+
+    assert ("run WITHOUT an approval gate" in shown) is warns

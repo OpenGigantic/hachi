@@ -20,7 +20,7 @@ from hachi.core.config import (
     save_permission_tier,
     write_global_config,
 )
-from hachi.core.security import permissions_hint
+from hachi.core.security import TIER_DESCRIPTIONS, is_read_only, permissions_hint
 from hachi.core.skills import install_core_skill_packs, install_skill_pack
 
 if TYPE_CHECKING:
@@ -259,19 +259,19 @@ TIER_INFO = {
     "sandbox": {
         "emoji": "[yellow]Sandbox[/yellow]",
         "label": "Sandbox",
-        "description": "Desktop only, no terminal commands",
+        "description": TIER_DESCRIPTIONS["sandbox"].summary,
         "audience": "trying things out safely",
     },
     "guided": {
         "emoji": "[green]Guided[/green]",
         "label": "Guided",
-        "description": "Choose folders + safe terminal commands",
+        "description": TIER_DESCRIPTIONS["guided"].summary,
         "audience": "everyday personal use",
     },
     "unrestricted": {
         "emoji": "[red]Unrestricted[/red]",
         "label": "Unrestricted",
-        "description": "Full filesystem + full terminal access",
+        "description": TIER_DESCRIPTIONS["unrestricted"].summary,
         "audience": "developers and power users",
     },
 }
@@ -443,7 +443,9 @@ def show_current_permissions(console: Console) -> None:
 
     # Terminal
     if gate._term.enabled:
-        if gate._term.allow_all:
+        if is_read_only(gate.tier):
+            table.add_row("Terminal", "[green]Reading commands only[/green]")
+        elif gate._term.allow_all:
             table.add_row("Terminal", "[green]Full Access[/green]")
         else:
             cmd_count = len(gate._term.allowed_commands)
@@ -454,7 +456,9 @@ def show_current_permissions(console: Console) -> None:
     # MCP
     table.add_row(
         "MCP Filesystem",
-        "[green]Enabled[/green]" if gate.is_mcp_filesystem_enabled() else "[red]Disabled[/red]",
+        "[green]Enabled[/green]"
+        if gate.is_mcp_filesystem_enabled() and not is_read_only(gate.tier)
+        else "[red]Disabled[/red]",
     )
 
     console.print()

@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.security._process_containment import run_contained
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
-    from hachi.core.security._read_only_tier import ToolAccess
+    from hachi.core.security._read_only_tier import ToolAccess, is_read_only
     from hachi.core.security._sandbox import (
         SandboxBackend,
         container_backend_available,
@@ -62,6 +62,7 @@ if TYPE_CHECKING:
         create_default_secret_store,
         read_secret_store_backend,
     )
+    from hachi.core.security._tier_descriptions import TIER_DESCRIPTIONS, TierDescription
     from hachi.core.security._turn_approvals import (
         APPROVAL_TIMEOUT_SECONDS,
         TurnApprovals,
@@ -100,6 +101,8 @@ _EXPORTS = {
     "PermissionResult": "_permissions",
     "generate_permissions_og": "_permissions",
     "permissions_hint": "_permissions",
+    "TIER_DESCRIPTIONS": "_tier_descriptions",
+    "TierDescription": "_tier_descriptions",
     "TierChange": "_permissions_file",
     "read_permissions_tier": "_permissions_file",
     "set_permissions_tier": "_permissions_file",
@@ -107,6 +110,7 @@ _EXPORTS = {
     "OutboundRateLimiter": "_rate_limit",
     "RateLimiter": "_rate_limit",
     "ToolAccess": "_read_only_tier",
+    "is_read_only": "_read_only_tier",
     "SandboxBackend": "_sandbox",
     "container_backend_available": "_sandbox",
     "create_sandbox_backend": "_sandbox",
@@ -137,6 +141,7 @@ __all__ = [
     "ALLOWLIST_FILENAME",
     "APPROVAL_TIMEOUT_SECONDS",
     "SECRET_STORE_TIMEOUT_S",
+    "TIER_DESCRIPTIONS",
     "ActionApprover",
     "ArchiveSecurityError",
     "CredentialVault",
@@ -154,6 +159,7 @@ __all__ = [
     "SecretStore",
     "SecretStoreTimeoutError",
     "TierChange",
+    "TierDescription",
     "ToolAccess",
     "TreeScanError",
     "TurnApprovals",
@@ -166,6 +172,7 @@ __all__ = [
     "get_approval_registry",
     "guard_untrusted",
     "ip_is_public",
+    "is_read_only",
     "load_allowlist",
     "outbound_redaction_disabled",
     "permissions_hint",

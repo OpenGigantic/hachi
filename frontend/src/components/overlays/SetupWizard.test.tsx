@@ -122,6 +122,17 @@ describe('SetupWizard: key step gate (BB-82)', () => {
 
 // ---- T6 / BB-82: Skip advances a step; Set up later closes ----
 
+describe('SetupWizard: safety level descriptions (BB-372)', () => {
+  it('says that the guarded level is read-only and never asks', () => {
+    setupAt({ step: 2, keyAlreadySet: true });
+    render(<SetupWizard />);
+
+    const guarded = screen.getByRole('radio', { name: /Guarded/ });
+    expect(guarded.textContent).toContain('read-only');
+    expect(guarded.textContent).not.toContain('asks before');
+  });
+});
+
 describe('SetupWizard: Skip and Set-up-later (BB-82)', () => {
   it('Skip button is hidden on KEY_STEP when keyAlreadySet=false', () => {
     setupAt({ step: 1, keyAlreadySet: false });

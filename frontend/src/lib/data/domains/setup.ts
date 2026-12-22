@@ -62,7 +62,7 @@ interface GatewayApplyResponse {
 
 /**
  * Map wizard SafetyLevel → gateway permission_tier.
- * guarded  → sandbox   (ask before almost everything)
+ * guarded  → sandbox   (read-only)
  * standard → guided    (ask before risky actions)
  * open     → unrestricted (full access)
  */

@@ -37,23 +37,24 @@ from hachi.core.config import (
     permissions_in_force,
     probe_provider_connection,
 )
+from hachi.core.security import TIER_DESCRIPTIONS
 
 SAFETY_OPTIONS: tuple[SelectOption, ...] = (
     SelectOption(
         value="sandbox",
         label="Sandbox",
-        description="Reads your Desktop, runs no commands",
+        description=TIER_DESCRIPTIONS["sandbox"].summary,
     ),
     SelectOption(
         value="guided",
         label="Guided",
-        description="Chosen folders, asks before risky actions",
+        description=TIER_DESCRIPTIONS["guided"].summary,
         badge="recommended",
     ),
     SelectOption(
         value="unrestricted",
         label="Unrestricted",
-        description="All files and commands, without asking",
+        description=TIER_DESCRIPTIONS["unrestricted"].summary,
     ),
 )
 
