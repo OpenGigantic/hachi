@@ -2639,7 +2639,8 @@ A profile held at most 25 facts, so that the prompt stays small (Issue 10).
 Facts that Hachi saves on its own from chats filled those 25 places, and then Hachi refused what the user asked it to remember (BB-389).
 
 Decided.
-Each profile holds up to 200 facts, and every prompt carries the newest 25.
+Up to 200 facts can be saved to each profile by request, and facts from chats don't count.
+Every prompt carries 25 facts of each profile: first the requested ones, then those from chats, newest first.
 Recall searches all of them for the message at hand.
 
 Why.

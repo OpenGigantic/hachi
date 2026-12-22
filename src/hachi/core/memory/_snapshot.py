@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _RECENT_FACTS = 8
-# The newest facts of each profile that are in every prompt; recall finds the others.
+# How many facts of each profile are in every prompt. Recall finds the others.
 _PROFILE_FACTS = 25
 
 _USER_HEADING = "## User Profile"
@@ -55,11 +55,11 @@ def file_snapshot(index: MemoryIndex) -> str:
         hold none of them.
     """
     parts = []
-    profile = _safe(index.read_file_nodes("profile", _PROFILE_FACTS))
+    profile = _safe(index.read_file_nodes("profile", _PROFILE_FACTS, requested_first=True))
     if profile:
         lines = [f"- [{row['category']}] {row['content']}" for row in profile]
         parts.append(_USER_HEADING + "\n" + "\n".join(lines))
-    directives = _safe(index.read_file_nodes("agent", _PROFILE_FACTS))
+    directives = _safe(index.read_file_nodes("agent", _PROFILE_FACTS, requested_first=True))
     if directives:
         lines = [f"- [{row['id']}] {row['content']}" for row in directives]
         parts.append(_AGENT_HEADING + "\n" + "\n".join(lines))

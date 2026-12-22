@@ -28,18 +28,18 @@ def has_ended(valid_until: str) -> bool:
 
 
 _NODE_HEADER = re.compile(r"^::node\[([^\]]+)\]", re.MULTILINE)
-_EDGE = re.compile(r"^->\[:(updated|valid_until)=([^\]]+)\]", re.MULTILINE)
+_EDGE = re.compile(r"^->\[:(updated|valid_until|evidence)=([^\]]+)\]", re.MULTILINE)
 
 
-def read_node_times(text: str) -> dict[str, dict[str, str]]:
-    """Map each node in an ``.og`` file to the times that are written on it.
+def read_node_edges(text: str) -> dict[str, dict[str, str]]:
+    """Map each node in an ``.og`` file to its times and to the chat that it came from.
 
     The ``.og`` parser keeps no edge attributes, so they are read from the text.
     """
     headers = list(_NODE_HEADER.finditer(text))
-    times: dict[str, dict[str, str]] = {}
+    edges: dict[str, dict[str, str]] = {}
     for header, following in zip_longest(headers, headers[1:]):
         block = text[header.end() : following.start() if following else len(text)]
         before_text = block.partition("\n::")[0]
-        times[header.group(1)] = {key: value.strip() for key, value in _EDGE.findall(before_text)}
-    return times
+        edges[header.group(1)] = {key: value.strip() for key, value in _EDGE.findall(before_text)}
+    return edges

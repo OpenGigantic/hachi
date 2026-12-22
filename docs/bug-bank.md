@@ -4006,7 +4006,10 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: After some weeks of use, "remember that my blood type is O negative" was answered with "Profile is full (25/25 entries)".
 - Root cause: A profile was limited to 25 facts, and only saves that the user asked for were checked against the limit.
-  The facts that Hachi saves on its own from chats filled the profile without a check.
-- Fix: A profile holds 200 facts, and every prompt still carries the newest 25 of them.
+  The facts that Hachi saves on its own from chats filled the profile without a check, and pushed older requested facts out of the prompt.
+- Fix: Only facts saved by request count toward the limit, which is now 200.
+  A fact from a chat has an `evidence` edge, and the index keeps that in `from_chat`.
+  Every prompt still carries 25 facts, the requested ones first.
 - Avoid: When a limit protects the prompt, apply it where the prompt is built, not where a fact is saved.
+  Test a limit with everything that writes to the same place, in the order in which it happens.
 - Locked by: `tests/unit/core/test_memory_profiles.py`.

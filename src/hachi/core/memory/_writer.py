@@ -27,7 +27,7 @@ from itertools import chain, count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.memory._validity import has_ended, read_node_times
+from hachi.core.memory._validity import has_ended, read_node_edges
 from hachi.core.security import scan as guard_scan
 from hachi.core.storage import atomic_write_text, file_lock
 
@@ -458,8 +458,8 @@ def _free_name(name: str, taken: set[str]) -> str:
 
 def _read_ended_ids(path: Path) -> set[str]:
     """Return the names of the nodes in a file that are no longer true."""
-    times = read_node_times(_read_file(path))
-    return {name for name, written in times.items() if has_ended(written.get("valid_until", ""))}
+    nodes = read_node_edges(_read_file(path))
+    return {name for name, edges in nodes.items() if has_ended(edges.get("valid_until", ""))}
 
 
 def _read_node_ids(path: Path) -> set[str]:

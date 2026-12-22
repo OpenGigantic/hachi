@@ -157,7 +157,7 @@ class MemoryProvider(ABC):
         return []
 
     def count_profile(self, profile: Profile) -> int:
-        """Return how many facts a profile holds; a backend without profiles holds none."""
+        """Return how many facts count toward a profile's limit; none without profiles."""
         return 0
 
     def delete_profile_fact(self, profile: Profile, fact_id: str) -> bool:  # noqa: ARG002 (a default; backends with profiles override it)

@@ -209,18 +209,18 @@ class FTS5MemoryProvider(MemoryProvider):
 
     def count_memory(self) -> MemoryCounts:
         """Count the facts in the memory files and the records kept beside them."""
-        index = self._graph_index
+        index: MemoryIndex | None = self._graph_index
         records = self._records
         return MemoryCounts(
-            core_memory=index.count_facts() if index is not None else 0,
-            user_profile=self.count_profile("user"),
-            agent_profile=self.count_profile("agent"),
+            core_memory=index.count_facts() if index else 0,
+            user_profile=index.count_file_nodes("profile", with_chats=True) if index else 0,
+            agent_profile=index.count_file_nodes("agent", with_chats=True) if index else 0,
             delegation_log=records.count_delegations() if records is not None else 0,
             quarantine=records.count_quarantine() if records is not None else 0,
         )
 
     def count_profile(self, profile: Profile) -> int:
-        """Count the facts in ``profile.og`` or ``agent.og``."""
+        """Count the facts in ``profile.og`` or ``agent.og`` that count toward the limit."""
         if self._graph_index is None:
             return 0
         return count_profile(self._graph_index, profile)

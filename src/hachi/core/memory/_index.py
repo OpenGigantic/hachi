@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.memory._validity import has_ended, read_node_times
+from hachi.core.memory._validity import has_ended, read_node_edges
 from hachi.core.storage import FTS_TOKENIZER, is_damage, match_any_word, set_aside_database
 
 if TYPE_CHECKING:
@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS mem_nodes (
     name        TEXT NOT NULL,
     keywords    TEXT NOT NULL DEFAULT '',
     dense       TEXT NOT NULL DEFAULT '',
-    updated_at  TEXT NOT NULL
+    updated_at  TEXT NOT NULL,
+    from_chat   INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS mem_meta (
@@ -106,6 +107,11 @@ class MemoryIndex:
     def _create_tables(self) -> None:
         with self._conn() as conn:
             conn.executescript(_FTS5_SCHEMA)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(mem_nodes)")}
+            if "from_chat" not in columns:
+                conn.execute(
+                    "ALTER TABLE mem_nodes ADD COLUMN from_chat INTEGER NOT NULL DEFAULT 0"
+                )
             row = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'mem_fts'").fetchone()
             # An index that splits words another way is replaced; the next refresh fills it.
             if row is None or row["sql"] != _CREATE_TEXT_INDEX:
@@ -141,14 +147,14 @@ class MemoryIndex:
                 return 0
 
         refreshed_at = datetime.now(UTC).isoformat()
-        nodes: list[dict[str, str]] = []
+        nodes: list[dict[str, str | int]] = []
         for og_file in og_files:
             rel = og_file.relative_to(self._memory_dir)
             file_stem = rel.stem  # e.g. "profile" from "profile.og"
             try:
                 text = self._read_text(og_file)
                 parsed = parse_og_text(text, str(og_file))
-                times = read_node_times(text)
+                edges = read_node_edges(text)
                 # A node added by hand has no time of its own.
                 edited_at = datetime.fromtimestamp(og_file.stat().st_mtime, UTC).isoformat()
             except Exception as exc:
@@ -156,7 +162,7 @@ class MemoryIndex:
                 continue
 
             for node in parsed.nodes:
-                written = times.get(node.name, {})
+                written = edges.get(node.name, {})
                 if has_ended(written.get("valid_until", "")):
                     continue  # It stays in the file as history.
                 # The same id on every OS, so it reads as a URL path (BB-144).
@@ -172,6 +178,7 @@ class MemoryIndex:
                         "keywords": kw_text,
                         "dense": node.dense or "",
                         "updated_at": written.get("updated", edited_at),
+                        "from_chat": int("evidence" in written),
                         "searchable": searchable,
                     }
                 )
@@ -186,9 +193,9 @@ class MemoryIndex:
             if nodes:
                 conn.executemany(
                     "INSERT OR REPLACE INTO mem_nodes"
-                    " (node_id, file_stem, node_type, name, keywords, dense, updated_at)"
+                    " (node_id, file_stem, node_type, name, keywords, dense, updated_at, from_chat)"
                     " VALUES (:node_id, :file_stem, :node_type,"
-                    " :name, :keywords, :dense, :updated_at)",
+                    " :name, :keywords, :dense, :updated_at, :from_chat)",
                     nodes,
                 )
                 conn.executemany(
@@ -257,12 +264,16 @@ class MemoryIndex:
             row = conn.execute("SELECT value FROM mem_meta WHERE key = 'refreshed_at'").fetchone()
             return str(row[0]) if row else ""
 
-    def read_file_nodes(self, file_name: str, limit: int) -> list[dict[str, str]]:
+    def read_file_nodes(
+        self, file_name: str, limit: int, *, requested_first: bool = False
+    ) -> list[dict[str, str]]:
         """Return the newest nodes of one top-level memory file, such as ``profile``.
 
         Args:
             file_name: The file's name without ``.og``; files in subfolders don't match.
             limit: The most nodes to return.
+            requested_first: Put what Hachi was asked to save before what it saved on its
+                own from a chat.
 
         Returns:
             Nodes shaped like search results, newest first.
@@ -270,10 +281,24 @@ class MemoryIndex:
         with self._conn() as conn:
             rows = conn.execute(
                 "SELECT node_id, node_type, dense, name, updated_at FROM mem_nodes"
-                " WHERE node_id LIKE ? ORDER BY updated_at DESC LIMIT ?",
-                (f"{file_name}:%", limit),
+                " WHERE node_id LIKE ? ORDER BY from_chat * ?, updated_at DESC LIMIT ?",
+                (f"{file_name}:%", int(requested_first), limit),
             ).fetchall()
         return [_result(row) for row in rows]
+
+    def count_file_nodes(self, file_name: str, *, with_chats: bool) -> int:
+        """Count the nodes of one top-level memory file.
+
+        Args:
+            file_name: The file's name without ``.og``.
+            with_chats: Whether to count what Hachi saved on its own from chats, too.
+        """
+        with self._conn() as conn:
+            (count,) = conn.execute(
+                "SELECT COUNT(*) FROM mem_nodes WHERE node_id LIKE ? AND from_chat <= ?",
+                (f"{file_name}:%", int(with_chats)),
+            ).fetchone()
+        return int(count)
 
     def read_recent_facts(self, limit: int) -> list[dict[str, str]]:
         """Return the newest fact and task nodes, outside the profile and agent files.
