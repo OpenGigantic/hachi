@@ -196,6 +196,23 @@ def test_facts_are_not_extracted_past_the_daily_cap(
 
 
 @pytest.mark.usefixtures("decoy")
+def test_no_facts_are_extracted_while_a_cap_in_the_environment_is_unreadable(
+    chosen: ModelServer, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """BB-373: the job read a cap that isn't a number as no cap, and sent the call."""
+    configure(chosen, *PRICED)
+    monkeypatch.setenv("HACHI_MAX_DAILY_COST_USD", "five")
+
+    with caplog.at_level(logging.WARNING):
+        result = handle_extract_fact(session_id="s1", text=EXCHANGE)
+
+    assert not result.startswith("extracted")
+    assert chosen.requests == []
+    [line] = [r.getMessage() for r in caplog.records]
+    assert "HACHI_MAX_DAILY_COST_USD" in line
+
+
+@pytest.mark.usefixtures("decoy")
 @pytest.mark.parametrize("limit", ["max_session_cost_usd = 0.5", "max_session_tokens = 9000"])
 def test_facts_are_not_extracted_past_the_sessions_cap(chosen: ModelServer, limit: str) -> None:
     configure(chosen, *PRICED, more=f"[limits]\n{limit}\n")

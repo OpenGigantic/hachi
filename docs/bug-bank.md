@@ -3725,9 +3725,10 @@ for (const logo of logos) {
 - Fix: `LimitsSettings` checks its five caps, and `resolve_enforced_caps` checks the variables with the same two functions.
   Every start calls both, and says which file and key, or which variable, to fix.
   A running gateway answers `invalid_settings` with the same message, and the web UI shows it.
+  The job that saves facts reads the caps with the same function, so it sends nothing while one can't be read, and logs the reason.
   `hachi config-set session_cost_cap_usd` still replaces a bad cap that an earlier version saved.
 - Avoid: Put a rule for a setting on its settings model, so that every way in passes it, and never skip a safety limit that can't be parsed.
-- Locked by: `tests/integration/test_unusable_spending_caps.py`, `tests/unit/gateway/test_unusable_settings_reply.py`, `frontend/src/lib/data/domains/config.unusableSettings.test.ts`.
+- Locked by: `tests/integration/test_unusable_spending_caps.py`, `tests/integration/test_background_spending.py`, `tests/unit/gateway/test_unusable_settings_reply.py`, `frontend/src/lib/data/domains/config.unusableSettings.test.ts`.
 ### BB-376: A connection that broke in the middle of an answer lost the text
 
 - Symptom: When the connection to the model broke after half an answer, `hachi run` printed only the error, and the conversation forgot the half that had arrived.
