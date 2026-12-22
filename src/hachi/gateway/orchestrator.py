@@ -65,6 +65,7 @@ from hachi.core.events import (
 from hachi.core.llm import (
     BaseLLMClient,
     CostTracker,
+    DailyBudget,
     Message,
     UnconfiguredLLMClient,
     clamp_nonnegative_cost_delta,
@@ -1386,7 +1387,10 @@ class AgentSession:
             today = today_utc_str()
             spent = self._session_store.get_daily_spend(today)
             if spent >= self._max_daily_cost_usd:
-                return f"daily cost cap reached (~${spent:.4f} >= ${self._max_daily_cost_usd:.2f})"
+                return (
+                    f"daily cost cap reached (~${spent:.4f} >= ${self._max_daily_cost_usd:.2f}). "
+                    "Raise `limits.max_daily_cost_usd`, then start a new session."
+                )
         except Exception:
             logger.warning(
                 "_daily_cap_exceeded: failed to read daily spend; skipping cap check",
@@ -1570,7 +1574,8 @@ class AgentSession:
             # Generate a session title once, from the opening exchange. Runs on the
             # job queue so it never blocks this turn (drained at the next turn /
             # shutdown); falls back to inline generation when no queue is wired.
-            if not self._title_generated:
+            # A turn stopped by a cap has no exchange to title, and the title costs a call.
+            if not (self._title_generated or response.startswith("[BUDGET LIMIT REACHED]")):
                 self._title_generated = True
                 self._enqueue_title_job(self._session_id, user_input, response or "")
 
@@ -3018,6 +3023,12 @@ def boot_agent(
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.
     if max_daily_cost_usd:
         session._max_daily_cost_usd = max_daily_cost_usd
+        # The loop and its sub-agents check the cap again before each call (BB-348).
+        cost_tracker.spend_scope.daily_budget = DailyBudget(
+            limit_usd=max_daily_cost_usd,
+            read_ledger=lambda: session_store.get_daily_spend(today_utc_str()),
+            read_recorded=lambda: session._last_recorded_cost_usd,
+        )
     if resume_session_id:
         try:
             seeded = session.resume_from_session(resume_session_id)

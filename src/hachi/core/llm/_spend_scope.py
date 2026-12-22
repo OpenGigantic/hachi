@@ -1,0 +1,97 @@
+"""The spending state that a session's loop shares with its sub-agents' loops.
+
+It travels with the session's cost tracker, which every sub-agent already receives, so a
+limit kept here can't be left out of a delegated task (BB-69, BB-348).
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from hachi.core.llm._cost import CostSnapshot, _PricingProvider
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class DailyBudget:
+    """The daily cost cap, and where to read what has been spent today.
+
+    Attributes:
+        limit_usd: The cap in USD.
+        read_ledger: Returns today's spend from the ledger that every session writes to.
+        read_recorded: Returns how much of this session's cost the ledger already holds.
+    """
+
+    limit_usd: float
+    read_ledger: Callable[[], float]
+    read_recorded: Callable[[], float]
+
+    def spent_usd(self, session_cost_usd: float) -> float:
+        """Return what has been spent today, including the turn in progress.
+
+        A session writes to the ledger when a turn ends, so its cost since then is added
+        here. If the ledger can't be read, only that cost counts, because a database
+        problem shouldn't stop every turn.
+
+        Args:
+            session_cost_usd: This session's total cost so far.
+        """
+        unrecorded = max(0.0, session_cost_usd - self.read_recorded())
+        try:
+            return self.read_ledger() + unrecorded
+        except sqlite3.Error:
+            logger.warning(
+                "Could not read today's spend, so the daily cap counts only this session",
+                exc_info=True,
+            )
+            return unrecorded
+
+
+class SpendScope:
+    """What every loop on one cost tracker needs to know to enforce the session's caps."""
+
+    def __init__(self, registry: _PricingProvider | None = None) -> None:
+        """Create the scope for one session.
+
+        Args:
+            registry: The model registry that prices the session's calls, if it has one.
+        """
+        self.registry = registry
+        self.daily_budget: DailyBudget | None = None
+        self._turn_start: CostSnapshot | None = None
+        self._shown_warnings: set[str] = set()
+        self._lock = threading.Lock()
+
+    def begin_turn(self, spent: CostSnapshot) -> CostSnapshot:
+        """Start a session turn at *spent*, and return it.
+
+        Only the session's own loop calls this, before the first model call of a turn, and
+        a session runs one turn at a time. Every loop copies the value when it starts, so a
+        sub-agent that is still running when the next turn starts keeps its own turn's
+        start, and its spending counts toward both turns.
+        """
+        self._turn_start = spent
+        return spent
+
+    def join_turn(self, spent: CostSnapshot) -> CostSnapshot:
+        """Return where the session's turn started, or *spent* outside a session turn.
+
+        A sub-agent runs inside its parent's turn, so what it spends counts toward the
+        same per-turn caps instead of getting a full allowance of its own.
+        """
+        return self._turn_start or spent
+
+    def claim_warning(self, message: str) -> bool:
+        """Return whether the session has not shown *message* yet, and mark it as shown."""
+        with self._lock:
+            is_first = message not in self._shown_warnings
+            self._shown_warnings.add(message)
+            return is_first

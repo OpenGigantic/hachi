@@ -1,0 +1,295 @@
+"""Decide whether a model call could cross a spending cap, before the call is sent.
+
+The functions are pure: the execution loop passes in the caps and what has been spent,
+and gets back the reason to refuse the call, or ``None``.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import math
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
+
+from hachi.core.llm import SpendScope, UnconfiguredLLMClient, known_pricing
+from hachi.core.security import ip_is_public
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping, Sequence
+
+    from hachi.core.llm import (
+        BaseLLMClient,
+        CostTracker,
+        DailyBudget,
+        Message,
+    )
+
+# A cap needs an estimate that errs high, so this doesn't use og_engine's
+# ``estimate_tokens`` (about four characters per token). Real claude-haiku-5-5 calls
+# billed about 2.6 bytes per token of English prompt and tool schema. Counting bytes
+# also covers scripts such as Devanagari and Chinese, at three bytes per character.
+_BYTES_PER_TOKEN = 2.5
+
+# The most that Claude bills for one image, which depends on its size in pixels. Its
+# base64 text would count as hundreds of thousands of tokens.
+_IMAGE_TOKENS = 4_784
+
+# The most that Claude adds to a request that has tools, for its own instructions.
+_TOOL_USE_TOKENS = 675
+
+_OLLAMA_PORT = 11434
+
+
+@dataclass(frozen=True, slots=True)
+class Cap:
+    """One spending cap, and what already counts toward it.
+
+    Attributes:
+        period: What the cap covers.
+        unit: Whether ``limit`` and ``spent`` are USD or tokens.
+        limit: The cap, where 0 means there is none.
+        spent: What has been used so far in the period.
+    """
+
+    period: Literal["session", "turn", "daily"]
+    unit: Literal["cost", "token"]
+    limit: float
+    spent: float
+
+    @property
+    def setting(self) -> str:
+        """The setting that changes this cap."""
+        return f"limits.max_{self.period}_{'cost_usd' if self.unit == 'cost' else 'tokens'}"
+
+
+@dataclass(frozen=True, slots=True)
+class CallEstimate:
+    """The most that one model call could use.
+
+    Attributes:
+        input_tokens: Estimated size of the request.
+        output_tokens: The client's output limit, or 0 when it doesn't expose one.
+        cost_usd: The cost of both, or ``None`` when the model has no known price.
+    """
+
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    """Why the loop doesn't send a call. ``status`` tells the caps from the safety ceiling."""
+
+    reason: str
+    status: Literal["cap", "safety_ceiling"] = "cap"
+
+
+@dataclass(frozen=True, slots=True)
+class CallReview:
+    """What the caps say about a call: why to refuse it, and what the user should know."""
+
+    refusal: Refusal | None = None
+    warning: str | None = None
+
+
+def scope_of(tracker: CostTracker | None) -> SpendScope:
+    """Return the tracker's spend scope, or an empty one when it has none to share."""
+    return getattr(tracker, "spend_scope", None) or SpendScope()
+
+
+def session_caps(
+    tracker: CostTracker | None, max_tokens: int, max_cost_usd: float
+) -> tuple[Cap, ...]:
+    """Return the per-session caps with what the session and its sub-agents have spent."""
+    if tracker is None:
+        return ()
+    spent = tracker.snapshot()
+    return (
+        Cap("session", "token", max_tokens, spent.total_tokens),
+        Cap("session", "cost", max_cost_usd, spent.estimated_cost_usd),
+    )
+
+
+def turn_caps(
+    tracker: CostTracker | None, limits: tuple[int, float], start: tuple[int, float]
+) -> tuple[Cap, ...]:
+    """Return the per-turn caps with what has been spent since the turn started.
+
+    Args:
+        tracker: The session's cost tracker.
+        limits: The token cap and the cost cap.
+        start: The session's tokens and cost when the turn started.
+    """
+    if tracker is None:
+        return ()
+    spent = tracker.snapshot()
+    return (
+        Cap("turn", "token", limits[0], spent.total_tokens - start[0]),
+        Cap("turn", "cost", limits[1], spent.estimated_cost_usd - start[1]),
+    )
+
+
+def daily_caps(tracker: CostTracker | None, budget: DailyBudget | None) -> tuple[Cap, ...]:
+    """Return the daily cost cap with today's spend across sessions, if one is set."""
+    if tracker is None or budget is None:
+        return ()
+    spent_usd = budget.spent_usd(tracker.snapshot().estimated_cost_usd)
+    return (Cap("daily", "cost", budget.limit_usd, spent_usd),)
+
+
+def review_call(
+    client: BaseLLMClient,
+    request: Mapping[str, Any],
+    caps: Sequence[Cap],
+    scope: SpendScope,
+) -> CallReview:
+    """Judge a call by its worst case: the whole request plus the client's output limit.
+
+    Args:
+        client: The model client that would send the request.
+        request: The keyword arguments for the client.
+        caps: The session, turn, and daily caps.
+        scope: The session's spend scope, for the registry that prices its models.
+    """
+    # An unconfigured client sends nothing; let it explain how to set up a provider.
+    if not any(cap.limit > 0 for cap in caps) or isinstance(client, UnconfiguredLLMClient):
+        return CallReview()
+    model = str(getattr(client, "model", "unknown"))
+    estimate = estimate_call(
+        estimate_input_tokens(**request),
+        int(getattr(client, "max_tokens", 0) or 0),
+        known_pricing(model, scope.registry),
+    )
+    reason = crossed_cap_reason(caps, estimate)
+    return CallReview(
+        refusal=Refusal(reason) if reason else None,
+        warning=unenforced_cap_warning(caps, estimate, model, str(getattr(client, "base_url", ""))),
+    )
+
+
+def estimate_input_tokens(
+    messages: Sequence[Message],
+    system_prompt: str,
+    tools: Sequence[dict[str, Any]],
+    dynamic_system: str = "",
+) -> int:
+    """Estimate how many input tokens a request holds, erring on the high side."""
+    system_tokens = _text_tokens(system_prompt) + _text_tokens(dynamic_system)
+    tool_tokens = sum(_text_tokens(str(schema)) for schema in tools)
+    if tools:
+        tool_tokens += _TOOL_USE_TOKENS
+    return system_tokens + tool_tokens + sum(_content_tokens(m.content) for m in messages)
+
+
+def _text_tokens(text: str) -> int:
+    return math.ceil(len(text.encode("utf-8", "surrogatepass")) / _BYTES_PER_TOKEN)
+
+
+def _content_tokens(content: str | list[dict[str, Any]]) -> int:
+    if isinstance(content, str):
+        return _text_tokens(content)
+    return sum(_block_tokens(block) for block in content)
+
+
+def _block_tokens(block: dict[str, Any]) -> int:
+    if block.get("type") in {"image", "image_url"}:  # Anthropic's and OpenAI's formats
+        return _IMAGE_TOKENS
+    nested = block.get("content")
+    if isinstance(nested, list):  # a tool result that holds blocks of its own
+        return _content_tokens(nested)
+    return _text_tokens(str(block))
+
+
+def estimate_call(
+    input_tokens: int,
+    output_tokens: int,
+    pricing: tuple[float, float, float, float] | None,
+) -> CallEstimate:
+    """Return the worst case for a call.
+
+    Args:
+        input_tokens: Estimated size of the request.
+        output_tokens: The most the model may generate.
+        pricing: What ``known_pricing`` returned for the model.
+    """
+    cost_usd = None
+    if pricing is not None:
+        input_price, output_price, _cache_read, cache_write = pricing
+        # Writing the prompt to the provider's cache can cost more than sending it.
+        input_cost = input_tokens * input_price * max(1.0, cache_write)
+        cost_usd = (input_cost + output_tokens * output_price) / 1_000_000
+    return CallEstimate(input_tokens, output_tokens, cost_usd)
+
+
+def reached_cap_reason(caps: Iterable[Cap]) -> str | None:
+    """Return why no more calls may run, or ``None`` while every cap has room."""
+    for cap in caps:
+        if 0 < cap.limit <= cap.spent:
+            return (
+                f"{cap.period} {cap.unit} cap reached: {_amount(cap, cap.spent)} of "
+                f"{_limit(cap)} used. Raise `{cap.setting}`, then start a new session."
+            )
+    return None
+
+
+def crossed_cap_reason(caps: Iterable[Cap], estimate: CallEstimate) -> str | None:
+    """Return why *estimate* doesn't fit under the caps, or ``None`` when it does.
+
+    A cost cap can't judge a call whose model has no known price, so it is skipped.
+    """
+    for cap in caps:
+        call: float | None = estimate.input_tokens + estimate.output_tokens
+        if cap.unit == "cost":
+            call = estimate.cost_usd
+        if call is not None and cap.limit > 0 and cap.spent + call > cap.limit:
+            return (
+                f"{cap.period} {cap.unit} cap of {_limit(cap)}: {_amount(cap, cap.spent)} used, "
+                f"and the next call could use up to {_amount(cap, call)}. Raise "
+                f"`{cap.setting}` or lower `agent.max_tokens` (this call allows "
+                f"{estimate.output_tokens:,}), then start a new session."
+            )
+    return None
+
+
+def _amount(cap: Cap, value: float) -> str:
+    return f"${value:.4f}" if cap.unit == "cost" else f"{value:,.0f} tokens"
+
+
+def _limit(cap: Cap) -> str:
+    # A cap is a round number the user typed, so show it that way unless it has more digits.
+    is_whole_cents = cap.unit == "cost" and round(cap.limit, 2) == cap.limit
+    return f"${cap.limit:.2f}" if is_whole_cents else _amount(cap, cap.limit)
+
+
+def unenforced_cap_warning(
+    caps: Iterable[Cap], estimate: CallEstimate, model: str, base_url: str
+) -> str | None:
+    """Return a warning when a cost cap is set but *model* has no known price.
+
+    A local model costs nothing, so its cost cap has nothing to enforce.
+    """
+    is_capped = any(cap.unit == "cost" and cap.limit > 0 for cap in caps)
+    if not is_capped or estimate.cost_usd is not None or is_local_server(base_url):
+        return None
+    return (
+        f"Hachi has no price for {model}, so it counts its cost as $0 and your cost cap "
+        "can't stop it. Set `limits.max_session_tokens` or `limits.max_turn_tokens` instead."
+    )
+
+
+def is_local_server(base_url: str) -> bool:
+    """Return whether a model server runs on this machine or network, or is Ollama."""
+    try:
+        address = urlsplit(base_url if "//" in base_url else f"//{base_url}")
+        host, port = (address.hostname or "").lower(), address.port
+    except ValueError:
+        return False
+    if port == _OLLAMA_PORT or host == "localhost" or host.endswith((".localhost", ".local")):
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:  # a host name, not an address
+        return False
+    return not ip_is_public(host)

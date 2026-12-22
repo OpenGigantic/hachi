@@ -508,6 +508,20 @@ class ResilientClient(BaseLLMClient):
         return bool(getattr(self._inner, "supports_vision", False))
 
     @property
+    def max_tokens(self) -> int:
+        """Return the most output tokens one call can use, on the primary or a fallback.
+
+        It is 0 when no client in the chain says how many it may generate.
+        """
+        clients = [self._inner, *(client for client, _recorder in self._fallbacks)]
+        return max(int(getattr(client, "max_tokens", 0) or 0) for client in clients)
+
+    @property
+    def base_url(self) -> str:
+        """Return the primary client's server address, or an empty string if it has none."""
+        return str(getattr(self._inner, "base_url", ""))
+
+    @property
     def _health(self) -> ProviderHealth:
         """Current health snapshot (convenience attribute)."""
         return self._recorder.snapshot()

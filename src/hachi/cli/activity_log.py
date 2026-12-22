@@ -15,6 +15,7 @@ from rich.text import Text
 
 from hachi.core.events import (
     BUDGET_EXCEEDED,
+    BUDGET_UNENFORCED,
     LLM_RETRY,
     MCP_SERVER_FAILED,
     MCP_SERVER_READY,
@@ -46,6 +47,11 @@ _LINES: dict[str, tuple[str, str, _Describe]] = {
     SUBAGENT_COMPLETED: ("·", "dim", lambda p: f"The {_words(p.get('role'))} finished"),
     SESSION_CANCELLED: ("■", "yellow", lambda _: "Stopped by you"),
     BUDGET_EXCEEDED: ("!", "yellow", lambda p: f"Stopped: {p.get('reason')}"),
+    BUDGET_UNENFORCED: (
+        "!",
+        "yellow",
+        lambda _: "This model has no known price: set a token cap, not a cost cap",
+    ),
     LLM_RETRY: ("!", "yellow", lambda _: "The model did not answer, trying again"),
     MCP_SERVER_READY: ("✓", "green", lambda p: f"Connected to {p.get('server')}"),
     MCP_SERVER_FAILED: ("!", "yellow", lambda p: f"Could not connect to {p.get('server')}"),

@@ -128,10 +128,17 @@ delete_files = true
 
 # ---------------------------------------------------------------------------
 # [limits]: cost and token safety caps (null = no cap)
+# Before each model call, Hachi adds the most the call could use (the prompt plus
+# agent.max_tokens of output) to what is already spent, and refuses the call if the
+# total would cross a cap. A cap smaller than one call refuses every call: with the
+# default agent.max_tokens, a first call can use about 18,000 tokens, which is about
+# $0.05 on claude-haiku-4-5 and $0.27 on claude-opus-4-8. The examples below suit
+# claude-haiku-4-5, so use higher cost caps for a model that costs more.
+# Cost caps need a model with a known price. Use a token cap for any other model.
 # ---------------------------------------------------------------------------
 [limits]
 # type: float | null, default: null
-# effect: rolling calendar-day total spend cap in USD; session is blocked when reached.
+# effect: calendar-day (UTC) total spend cap in USD across all sessions.
 # max_daily_cost_usd = 5.0
 
 # type: float | null, default: null
@@ -139,16 +146,17 @@ delete_files = true
 # max_session_cost_usd = 1.0
 
 # type: float | null, default: null
-# effect: per-turn spend cap in USD; turn is aborted when exceeded.
-# max_turn_cost_usd = 0.10
+# effect: per-turn spend cap in USD, including the turn's sub-agents.
+# max_turn_cost_usd = 0.50
 
 # type: int | null, default: null
 # effect: per-session token limit (input + output combined).
-# max_session_tokens = 200000
+# max_session_tokens = 1000000
 
 # type: int | null, default: null
-# effect: per-turn token limit.
-# max_turn_tokens = 8192
+# effect: per-turn token limit (input + output of every call in the turn). Each call
+#         sends the conversation again, so 200000 is about 10 calls.
+# max_turn_tokens = 200000
 
 # ---------------------------------------------------------------------------
 # [memory]: session and semantic memory backends

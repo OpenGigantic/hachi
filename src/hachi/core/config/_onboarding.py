@@ -13,6 +13,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from hachi.core import security
+from hachi.core.config._cost_caps import parse_cost_cap
 from hachi.core.config._first_start import has_chosen_provider
 from hachi.core.config._loader import (
     load_effective_config,
@@ -919,9 +920,10 @@ class OnboardingService:
                     if raw_val is None:
                         setattr(config.limits, limit_field, None)
                     elif isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
-                        if float(raw_val) <= 0:
+                        cap = parse_cost_cap(raw_val, f"limits.{limit_field}")
+                        if cap <= 0:
                             raise ValueError(f"limits.{limit_field} must be positive")
-                        setattr(config.limits, limit_field, float(raw_val))
+                        setattr(config.limits, limit_field, cap)
                     else:
                         raise ValueError(f"limits.{limit_field} must be a positive number")
 

@@ -111,6 +111,23 @@ def test_apply_setup_writes_custom_allowed_paths_and_cost_cap(tmp_path: Path) ->
     assert cfg.limits.max_session_cost_usd == pytest.approx(1.5)
 
 
+@pytest.mark.parametrize("cap", [float("inf"), float("nan"), -1.0, 0.0])
+@pytest.mark.parametrize(
+    "field", ["max_daily_cost_usd", "max_session_cost_usd", "max_turn_cost_usd"]
+)
+def test_apply_setup_rejects_a_cost_cap_that_caps_nothing(
+    field: str, cap: float, tmp_path: Path
+) -> None:
+    """BB-348: `inf` and `nan` were saved, and no call can ever cross them."""
+    paths = _paths(tmp_path)
+    service = OnboardingService(paths=paths)
+    plan = service.build_tier_plan("lightning", {"limits": {field: cap}})
+
+    with pytest.raises(ValueError, match=field):
+        service.apply_setup(plan)
+    assert not paths.global_config_toml.exists()
+
+
 def test_apply_setup_preserves_existing_permissions_when_tier_unchanged_and_no_override(
     tmp_path: Path,
 ) -> None:

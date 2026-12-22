@@ -33,6 +33,7 @@ from hachi.core.config import (
     default_api_key_env_for,
     get_hachi_paths,
     load_effective_config,
+    parse_cost_cap,
     probe_provider_connection,
 )
 
@@ -73,10 +74,7 @@ def _parse_cost_cap(raw: str) -> float | None:
     cleaned = raw.strip().lstrip("$").strip().lower()
     if not cleaned or cleaned in {"none", "off", "0", "unlimited", "skip"}:
         return None
-    val = float(cleaned)
-    if val <= 0:
-        return None
-    return val
+    return parse_cost_cap(cleaned, "The spending limit") or None
 
 
 @dataclass(frozen=True, slots=True)

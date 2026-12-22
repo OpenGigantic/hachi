@@ -3,8 +3,9 @@
 Code outside this package imports only the names below. The modules inside are
 private: ``_client`` defines the model client interface and its clients,
 ``_unofficial_providers`` adds clients for web-session providers, ``_routing``
-picks a model for each turn by capability and budget, ``_cost`` tracks spend, and
-``_cache_observability`` breaks one call's usage into cache and cost figures.
+picks a model for each turn by capability and budget, ``_cost`` tracks spend,
+``_spend_scope`` holds what a session and its sub-agents share to enforce spending
+caps, and ``_cache_observability`` breaks one call's usage into cache and cost figures.
 """
 
 from typing import TYPE_CHECKING
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from hachi.core.llm._cost import (
         CostTracker,
         clamp_nonnegative_cost_delta,
+        known_pricing,
         record_background_usage,
         record_voice_usage,
         today_utc_str,
@@ -41,6 +43,7 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.router import ModelRouter, NoRouteError, RouteConstraints
     from hachi.core.llm._routing.snapshot import RoutingSnapshot
     from hachi.core.llm._routing.validate import validate_routing
+    from hachi.core.llm._spend_scope import DailyBudget, SpendScope
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
 
 _EXPORTS = {
@@ -58,9 +61,12 @@ _EXPORTS = {
     "resolve_available_models": "_client",
     "CostTracker": "_cost",
     "clamp_nonnegative_cost_delta": "_cost",
+    "known_pricing": "_cost",
     "record_background_usage": "_cost",
     "record_voice_usage": "_cost",
     "today_utc_str": "_cost",
+    "DailyBudget": "_spend_scope",
+    "SpendScope": "_spend_scope",
     "tool_use_history_block": "_tool_call_metadata",
     "Capability": "_routing.capability",
     "classify_turn_capability": "_routing.classifier",
@@ -82,6 +88,7 @@ __all__ = [
     "BaseLLMClient",
     "Capability",
     "CostTracker",
+    "DailyBudget",
     "LLMNotConfiguredError",
     "LLMResponse",
     "Message",
@@ -93,12 +100,14 @@ __all__ = [
     "RouteConstraints",
     "RoutingPolicy",
     "RoutingSnapshot",
+    "SpendScope",
     "TokenUsage",
     "ToolCall",
     "UnconfiguredLLMClient",
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
     "create_llm_client",
+    "known_pricing",
     "record_background_usage",
     "record_voice_usage",
     "resolve_available_models",
