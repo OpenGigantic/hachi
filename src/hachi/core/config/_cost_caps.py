@@ -1,4 +1,4 @@
-"""The one rule for which numbers can be a cost cap, for every way to set one."""
+"""The one rule for which numbers can be a spending cap, for every way to set one."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from hachi.core.errors import ConfigError
 
 
 class InvalidCostCapError(ConfigError, ValueError):
-    """A cost cap isn't a finite number of zero or more."""
+    """A spending cap isn't a number that Hachi can enforce."""
 
 
 def parse_cost_cap(value: float | str, setting: str) -> float:
@@ -31,5 +31,26 @@ def parse_cost_cap(value: float | str, setting: str) -> float:
     if not math.isfinite(cap) or cap < 0:
         raise InvalidCostCapError(
             f"{setting} must be a finite number, 0 or more (0 means no cap)", http_status=400
+        )
+    return cap
+
+
+def parse_token_cap(value: int | str, setting: str) -> int:
+    """Return a cap in tokens, where 0 means no cap.
+
+    Args:
+        value: What the user entered.
+        setting: The name of the setting, for the error message.
+
+    Raises:
+        InvalidCostCapError: *value* isn't a whole number of zero or more.
+    """
+    try:
+        cap = int(value)
+    except (TypeError, ValueError):
+        cap = -1
+    if cap < 0:
+        raise InvalidCostCapError(
+            f"{setting} must be a whole number, 0 or more (0 means no cap)", http_status=400
         )
     return cap

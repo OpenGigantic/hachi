@@ -14,6 +14,7 @@ tests/integration/test_settings_file_problems.py,Configuration & Onboarding
 tests/integration/test_shared_memory_provider.py,Memory & Context
 tests/integration/test_silent_model_server.py,LLM & Providers
 tests/integration/test_sqlite_memory_session.py,Memory & Context
+tests/integration/test_unusable_spending_caps.py,Configuration & Onboarding
 tests/test_action_approval.py,Routing & Permissions
 tests/test_agent_session_shutdown.py,Core Runtime & Lifecycle
 tests/test_anthropic_truncated_tool_call.py,LLM & Providers
@@ -397,6 +398,7 @@ tests/unit/gateway/test_provider_reply_errors.py,API & Gateway
 tests/unit/gateway/test_session_stream.py,API & Gateway
 tests/unit/gateway/test_spend_limits_update.py,API & Gateway
 tests/unit/gateway/test_slash_commands.py,API & Gateway
+tests/unit/gateway/test_unusable_settings_reply.py,API & Gateway
 tests/unit/integrations/test_calendar_free_slot.py,Jobs & Scheduling
 tests/unit/integrations/test_google_client.py,Tools & Integrations
 tests/unit/integrations/test_google_drive_upload.py,Files & Workspace

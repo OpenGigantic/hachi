@@ -187,6 +187,10 @@ All values default to `null` (no cap).
 | `max_session_tokens` | int\|null | Per-session token limit (input + output) |
 | `max_turn_tokens` | int\|null | Per-turn token limit (input + output of every call in the turn) |
 
+A cap must be a finite number of 0 or more, and a token cap must be a whole number.
+0 means no cap.
+Hachi doesn't start with any other cap, because it couldn't stop anything, and says which file or environment variable to fix.
+
 Before each model call, Hachi adds the most that the call could use to what is already spent, and refuses the call if the total would cross a cap.
 The most a call could use is the prompt plus `agent.max_tokens` of output.
 Sub-agents count toward the session, turn, and daily caps of the session that started them.
@@ -490,11 +494,14 @@ They are interpreted in the resolved zone and sent with that offset attached, so
 | `HACHI_PERMISSION_TIER` | unset | Override the permission tier (`sandbox`/`guided`/`unrestricted`). |
 | `HACHI_MAX_SESSION_COST_USD` | `0` (off) | Refuse a model call that could take the session's estimated spend past this (USD). |
 | `HACHI_MAX_SESSION_TOKENS` | `0` (off) | Refuse a model call that could take the session's total tokens past this. |
+| `HACHI_MAX_TURN_COST_USD` | `0` (off) | Refuse a model call that could take the turn's estimated spend past this (USD). |
+| `HACHI_MAX_TURN_TOKENS` | `0` (off) | Refuse a model call that could take the turn's total tokens past this. |
+| `HACHI_MAX_DAILY_COST_USD` | `0` (off) | Refuse a model call that could take today's estimated spend (UTC) past this (USD). |
 | `HACHI_CHANNEL_RATE_LIMIT` | `30` | Max channel-webhook messages per sender per minute. |
 | `HACHI_OPENAI_RATE_LIMIT` | `60` | Max `/v1/chat/completions` requests per minute. |
 | `HACHI_CHANNEL_ALLOWLIST` | unset | Comma list of `sender` or `channel:sender` allowed to use the webhook. |
 
-Budget caps can also be set in `settings.toml`:
+Budget caps can also be set in `settings.toml`, which wins over a variable:
 
 ```toml
 [limits]

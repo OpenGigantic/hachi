@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from hachi.core.config._cost_caps import parse_cost_cap, parse_token_cap
+
 ConfigVersion = Literal[1]
 ProviderKind = Literal[
     "anthropic",
@@ -146,6 +148,16 @@ class LimitsSettings(BaseModel):
     max_session_tokens: int | None = None
     max_turn_cost_usd: float | None = None
     max_turn_tokens: int | None = None
+
+    @field_validator("max_daily_cost_usd", "max_session_cost_usd", "max_turn_cost_usd")
+    @classmethod
+    def _check_cost_cap(cls, value: float | None) -> float | None:
+        return None if value is None else parse_cost_cap(value, "The cap")
+
+    @field_validator("max_session_tokens", "max_turn_tokens")
+    @classmethod
+    def _check_token_cap(cls, value: int | None) -> int | None:
+        return None if value is None else parse_token_cap(value, "The cap")
 
 
 class CapabilityState(BaseModel):
