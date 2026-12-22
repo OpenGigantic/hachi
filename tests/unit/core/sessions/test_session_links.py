@@ -66,6 +66,28 @@ def test_each_run_of_a_conversation_has_a_higher_number(store: SessionStore) -> 
     assert runs == [1, 2, 3]
 
 
+def _ended_at(store: SessionStore, saved_id: str) -> object:
+    session = store.get_session(saved_id)
+    assert session is not None
+    return session["ended_at"]
+
+
+def test_only_the_last_agent_of_a_conversation_ends_it(tmp_path: Path) -> None:
+    """The agent before it stops later, when its turn is done (BB-379)."""
+    path = str(tmp_path / "sessions.db")
+    before, after = SessionStore(db_path=path), SessionStore(db_path=path)
+    saved_id = before.start_session(model="m")
+    before.links.link(saved_id, "gateway-id")
+    after.links.reopen(saved_id, "gateway-id", "m")
+
+    before.end_session(saved_id)
+    assert _ended_at(after, saved_id) is None
+    after.end_session(saved_id)
+    assert _ended_at(after, saved_id) is not None
+    before.shutdown()
+    after.shutdown()
+
+
 def test_a_gateway_session_cannot_reopen_the_conversation_of_another(store: SessionStore) -> None:
     saved_id = store.start_session(model="m")
     store.links.link(saved_id, "gateway-id")

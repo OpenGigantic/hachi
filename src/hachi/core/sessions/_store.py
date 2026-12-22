@@ -298,11 +298,14 @@ class SessionStore:
         """Mark a session as ended and record the final turn count.
 
         Flushes any pending message writes first so the turn count is accurate.
+        A session that another agent carries on is still open, so it isn't marked.
 
         Args:
             session_id: The session to close.
         """
         self.flush_sync()
+        if self.links.is_carried_on(session_id):
+            return
         now = datetime.datetime.now(datetime.UTC).isoformat()
 
         with self._lock:

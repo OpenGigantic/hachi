@@ -2632,6 +2632,8 @@ A message for either one starts an agent that carries on in the same row, and no
   Approvals and grants live in memory and end with the process.
 - `DELETE` with the UUID closes a session for good and keeps its history.
   `DELETE` with the saved id removes both.
+- An agent that replaces a live one, for example after a provider change, carries on in the same row too (BB-379).
+- Channel senders and OpenAI-style clients have no session id to come back with, so after a restart they start a new conversation, as before.
 - Each run of a session numbers its events from its run number times 10,000,000, so an old cursor is always below the new events.
 - The session's surface is saved too.
   If it is missing it counts as `api`, so memory never recalls an app's text as the user's words.

@@ -3845,3 +3845,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The list follows the text of its last message, streaming or not, and the reply clears the failed mark.
 - Avoid: When you list what a memoized value depends on, include every way its data changes, not only the common one.
 - Locked by: `frontend/tests/expired-session-reply.test.tsx`.
+
+### BB-379: A provider change emptied every live conversation
+
+- Symptom: After you changed the provider in the settings, the next message of an open conversation was answered without its history.
+  The session list showed the conversation as ended and a new one without an owner next to it.
+  A client that followed the events by number saw no more of them.
+- Root cause: The change starts a new agent for each live session, and `_reload_agents` started it without the session's saved conversation.
+- Fix: A new agent for a live session carries on in the same row, like one after a restart (BB-353).
+  It reads the conversation again before its first turn, because the agent before it can still be in a turn.
+  `end_session` leaves a row alone that a later agent carries on.
+- Avoid: When you replace an object that holds state, list what it holds and test each part after the change, also with a turn running.
+- Locked by: `tests/integration/test_provider_change.py` and `tests/unit/core/sessions/test_session_links.py`.

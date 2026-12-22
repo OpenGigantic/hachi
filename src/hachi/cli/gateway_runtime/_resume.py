@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.events import EVENTS_PER_RUN, SESSION_CHAT_STARTED, SESSION_PERSISTED
+from hachi.gateway._session_conversation import read_again_before_first_turn
 from hachi.gateway.control_plane import GatewayEvent
 
 if TYPE_CHECKING:
@@ -84,13 +85,23 @@ class _ResumeMixin(_RuntimeBase):
     def _boot_session_agent(
         self, session_id: str, resume_session_id: str | None = None
     ) -> AgentSession:
-        """Boot an agent, which carries on its own conversation if both ids are the same.
+        """Boot an agent, which carries on its own conversation if it has one.
 
-        That conversation is saved under another id, which this looks up.
+        It has one if both ids are the same, or if the agent replaces a live one, for example
+        after the provider changed (BB-379). The conversation is saved under another id.
         """
-        if resume_session_id == session_id and (saved := self.find_saved_session(session_id)):
-            resume_session_id = saved.saved_id
-        return super()._boot_session_agent(session_id, resume_session_id)
+        with self._agents_lock:
+            is_replacement = resume_session_id is None and session_id in self._agents
+        if not is_replacement and resume_session_id != session_id:
+            return super()._boot_session_agent(session_id, resume_session_id)
+
+        saved = self.find_saved_session(session_id)
+        if saved is None:
+            return super()._boot_session_agent(session_id, resume_session_id)
+        agent = super()._boot_session_agent(session_id, saved.saved_id)
+        if is_replacement:
+            read_again_before_first_turn(agent, gateway_id=session_id, saved_id=saved.saved_id)
+        return agent
 
     def unsaved_turn_events(self, gateway_id: str) -> list[GatewayEvent]:
         """Return the events of the turn that runs now, whose messages aren't saved yet."""

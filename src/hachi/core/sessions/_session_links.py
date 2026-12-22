@@ -76,6 +76,7 @@ class SessionLinks:
         """
         self._conn = conn
         self._lock = lock
+        self._runs: dict[str, int] = {}  # The run that this store's agent started, by saved id.
         if self._missing_columns():
             self._add_columns()
 
@@ -112,6 +113,7 @@ class SessionLinks:
                 (gateway_id, saved_id),
             )
             self._conn.commit()
+            self._runs[saved_id] = 1
         return 1
 
     def save_surface(self, gateway_id: str, surface: str) -> None:
@@ -168,10 +170,25 @@ class SessionLinks:
                 (saved_id,),
             ).fetchone()
             self._conn.commit()
-        if updated.rowcount == 0:
-            return None
-        run, total_tokens, total_cost_usd, title, surface = row
+            if updated.rowcount == 0:
+                return None
+            run, total_tokens, total_cost_usd, title, surface = row
+            self._runs[saved_id] = run
         return ReopenedSession(run, total_tokens, total_cost_usd, bool(title), surface)
+
+    def is_carried_on(self, saved_id: str) -> bool:
+        """Return whether another agent has carried on a conversation of this store's agent.
+
+        The conversation hasn't ended then, although this store's agent has (BB-379).
+
+        Args:
+            saved_id: The conversation.
+        """
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT runs FROM sessions WHERE id = ?", (saved_id,)
+            ).fetchone()
+            return row is not None and row[0] > self._runs.get(saved_id, row[0])
 
     def close(self, saved_id: str) -> bool:
         """Mark a conversation as closed by its client, and return whether it was open.

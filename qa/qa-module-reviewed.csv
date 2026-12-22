@@ -9,6 +9,7 @@ tests/integration/test_memory_cli_without_vault.py,Memory & Context
 tests/integration/test_memory_snapshot_from_files.py,Memory & Context
 tests/integration/test_native_integration_tools.py,Tools & Integrations
 tests/integration/test_past_conversation_recall.py,Memory & Context
+tests/integration/test_provider_change.py,API & Gateway
 tests/integration/test_run_exit_status.py,CLI & Terminal UI
 tests/integration/test_serve_api_prefix.py,API & Gateway
 tests/integration/test_serve_page_navigation.py,API & Gateway

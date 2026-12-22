@@ -448,6 +448,7 @@ class AgentSession:
         # Tracks the cumulative cost after the previous turn so we can compute the
         # per-turn delta for the daily spend ledger (CostTracker is cumulative).
         self._last_recorded_cost_usd: float = 0.0
+        self.before_first_turn: Callable[[], None] | None = None
         # Same idea for tokens, so the interaction_log records a per-turn token count.
         self._last_recorded_tokens: int = 0
 
@@ -1250,6 +1251,8 @@ class AgentSession:
             self._chat_lock.acquire()  # blocks until the current turn is done
 
         try:
+            if self.before_first_turn is not None:
+                self.before_first_turn()
             return self._chat_impl(user_input, surface=surface or self.surface)
         finally:
             self._chat_lock.release()
