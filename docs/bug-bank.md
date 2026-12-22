@@ -3663,6 +3663,21 @@ for (const logo of logos) {
 - Avoid: Never allow a program by name alone when it can run other programs.
   List the forms that are safe, and assume the agent wrote every config file the program reads.
 - Locked by: `tests/unit/tools/test_guided_command_execution.py`, `tests/unit/core/security/test_command_policy.py`.
+### BB-350: Background model calls ignored the provider the user chose
+
+- Symptom: With `ANTHROPIC_API_KEY` in the environment, fact extraction sent chat text to Anthropic even when the configured provider was a local server.
+  Without that key, extraction was skipped for every other provider.
+  On Anthropic, session titles and extraction ran on `claude-haiku-4-5`, whatever model the user picked, and the models that the settings page saves for titles and memory did nothing.
+- Root cause: `get_llm_client` built an `AnthropicClient` from the environment, with that class's default model, and kept it for the life of the process.
+  `extract_facts` checked for the same key again.
+  Titles borrowed the client meant for sub-agents, which uses a cheaper model on Anthropic.
+- Fix: `src/hachi/core/llm/_background.py` builds the client for a background call from the current settings: the provider and model in `[provider]`, or a configured model that `[routing.capabilities]` names for `title_generation` or `compaction`.
+  An extraction job carries an id of the provider that the conversation used, and is dropped with a warning when the settings name another one by the time it runs.
+  A model that doesn't call the extraction tool gets a warning and the status `skipped:no_tool_call`.
+- Avoid: Never pick a provider for the user's text because its key is in the environment.
+  Build every model client from the resolved settings, and never from a client class's defaults.
+  Store with a queued job what it needs to reach the same provider later, without secrets.
+- Locked by: `tests/integration/test_background_model_calls.py`, `tests/unit/core/llm/test_background_client.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

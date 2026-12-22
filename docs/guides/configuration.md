@@ -255,6 +255,23 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 | `capabilities` | dict[str, list[str]] | `{}` | Ordered candidate model-id lists per capability |
 | `model_overrides` | list | `[]` | Extra ModelDescriptor dicts (highest registry precedence) |
 
+Hachi also calls a model in the background, to title a session, to summarize a long conversation, and to save facts to memory.
+These calls use the provider and model in `[provider]`, whatever other API keys are in the environment.
+To use another model for them, such as a cheaper one, name it under `[routing.capabilities]`:
+
+```toml
+[routing.capabilities]
+title_generation = ["claude-haiku-4-5"]
+compaction = ["claude-haiku-4-5"]   # summaries and memory
+```
+
+- If another provider serves the model, set that provider up under `[providers.<name>]`, with the model as its `model` or in its `allowed_models`.
+- Hachi warns about a model that no configured provider serves, and uses your own model instead.
+- `default_model` and `auto` don't change these calls.
+- Saving facts needs a model that supports tool calls.
+  When a model doesn't call the tool, Hachi logs a warning and `hachi serve` prints a line.
+- A save that is still waiting when you change the provider is dropped with a warning, so text from a chat with one provider doesn't go to another.
+
 #### [routing.resilience]
 
 | Key | Type | Default | Effect |

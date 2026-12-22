@@ -30,7 +30,7 @@ from hachi.core.agent import (
     TurnContext,
     build_stable_base,
 )
-from hachi.core.config import get_hachi_paths, read_env
+from hachi.core.config import ResolvedConfig, get_hachi_paths, read_env
 from hachi.core.events import (
     BOOT_COMPLETE,
     BOOT_PROGRESS,
@@ -64,12 +64,15 @@ from hachi.core.events import (
 )
 from hachi.core.llm import (
     BaseLLMClient,
+    Capability,
     CostTracker,
     DailyBudget,
     Message,
     UnconfiguredLLMClient,
     clamp_nonnegative_cost_delta,
     create_llm_client,
+    identify_provider,
+    session_background_client,
     today_utc_str,
 )
 from hachi.core.mcp import MCPManager, MCPServerConfig
@@ -1110,9 +1113,7 @@ class AgentSession:
         fallback baked into :func:`generate_title`. Persisting is guarded so a
         store hiccup never surfaces as a turn error.
         """
-        # Prefer the cheaper sub-agent client (a smaller model on Anthropic);
-        # fall back to the main loop client when no sub-agent client is wired.
-        client = getattr(self, "_sub_agent_client", None) or getattr(self.loop, "llm_client", None)
+        client = getattr(self, "_title_client", None) or getattr(self.loop, "llm_client", None)
         # Pass cost_tracker so title-generation tokens are counted in the session's
         # cumulative spend.  The ``cost_tracker`` kwarg on generate_title is optional;
         # the inspect guard means a titler without it never breaks title generation.
@@ -1656,6 +1657,8 @@ class AgentSession:
         for client in (
             getattr(self.loop, "llm_client", None),
             getattr(self, "_sub_agent_client", None),
+            getattr(self, "_title_client", None),
+            getattr(self.memory, "_llm_client", None),
         ):
             close = getattr(client, "close", None)
             if callable(close):
@@ -2667,7 +2670,6 @@ def boot_agent(
     _model_router = None
     _provider_registry = None
     try:
-        from hachi.core.config import ResolvedConfig
         from hachi.core.llm import ModelRegistry, ModelRouter, RoutingPolicy
         from hachi.core.providers.registry import ProviderRegistry
         from hachi.core.resilience import RetryPolicy
@@ -2748,10 +2750,12 @@ def boot_agent(
     )
 
     # 7. Initialize the Memory Manager.
-    # Pass the shared LLM client so background memory ops (fact extraction,
-    # sliding-window summary) reuse the already-open HTTP/TLS connection pool
-    # instead of constructing a new AnthropicClient on every background job.
-    memory = MemoryManager(max_active_messages=30, job_queue=job_queue, llm_client=client)
+    # Background calls go to the user's own provider and model, unless the settings
+    # name another model for them (BB-350).
+    settings = ResolvedConfig.model_validate(config)
+    summary_client = session_background_client(settings, Capability.COMPACTION, client)
+    memory = MemoryManager(max_active_messages=30, job_queue=job_queue, llm_client=summary_client)
+    memory.provider_id = identify_provider(settings.provider)
 
     emit_runtime_event(
         BOOT_PROGRESS,
@@ -3024,6 +3028,7 @@ def boot_agent(
                 exc_info=True,
             )
     session._sub_agent_client = sub_agent_client  # closed on shutdown alongside the main client
+    session._title_client = session_background_client(settings, Capability.TITLE_GENERATION, client)
     session._browser_controller = browser_controller  # closed on shutdown (no-op if never used)
     # M1: episodic recall top-k from memory settings (0 = disabled).
     session._episodic_top_k = _memory_settings.episodic_top_k

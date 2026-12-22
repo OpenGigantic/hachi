@@ -2,10 +2,11 @@
 
 Code outside this package imports only the names below. The modules inside are
 private: ``_client`` defines the model client interface and its clients,
-``_unofficial_providers`` adds clients for web-session providers, ``_routing``
-picks a model for each turn by capability and budget, ``_cost`` tracks spend,
-``_spend_scope`` holds what a session and its sub-agents share to enforce spending
-caps, and ``_cache_observability`` breaks one call's usage into cache and cost figures.
+``_unofficial_providers`` adds clients for web-session providers, ``_background``
+builds the client for a call outside a turn, ``_routing`` picks a model for each turn
+by capability and budget, ``_cost`` tracks spend, ``_spend_scope`` holds what a session
+and its sub-agents share to enforce spending caps, and ``_cache_observability`` breaks
+one call's usage into cache and cost figures.
 """
 
 from typing import TYPE_CHECKING
@@ -13,6 +14,12 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from hachi.core.llm._background import (
+        BackgroundModelError,
+        identify_provider,
+        load_background_client,
+        session_background_client,
+    )
     from hachi.core.llm._client import (
         _OPENAI_COMPAT_PRESETS,
         AnthropicClient,
@@ -47,6 +54,10 @@ if TYPE_CHECKING:
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
 
 _EXPORTS = {
+    "BackgroundModelError": "_background",
+    "identify_provider": "_background",
+    "load_background_client": "_background",
+    "session_background_client": "_background",
     "AnthropicClient": "_client",
     "BaseLLMClient": "_client",
     "LLMNotConfiguredError": "_client",
@@ -85,6 +96,7 @@ __all__ = [
     "BUNDLED_MODEL_DEFAULTS",
     "_OPENAI_COMPAT_PRESETS",
     "AnthropicClient",
+    "BackgroundModelError",
     "BaseLLMClient",
     "Capability",
     "CostTracker",
@@ -107,10 +119,13 @@ __all__ = [
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
     "create_llm_client",
+    "identify_provider",
     "known_pricing",
+    "load_background_client",
     "record_background_usage",
     "record_voice_usage",
     "resolve_available_models",
+    "session_background_client",
     "today_utc_str",
     "tool_use_history_block",
     "validate_routing",

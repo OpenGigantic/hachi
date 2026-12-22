@@ -351,10 +351,10 @@ class ModelRouter:
 
 
 # Kinds that serve models from many vendors under ``vendor/model`` ids.
-_GATEWAY_KINDS = frozenset({"groq", "ollama", "openai-compatible", "openrouter", "together"})
+GATEWAY_KINDS = frozenset({"groq", "ollama", "openai-compatible", "openrouter", "together"})
 
 
-def _infer_provider(model_id: str, default_provider: str | None = None) -> str:
+def infer_provider(model_id: str, default_provider: str | None = None) -> str:
     """Guess a provider ``kind`` from a model id's naming family.
 
     When a non-Anthropic provider is configured (for example OpenRouter, Ollama,
@@ -363,7 +363,7 @@ def _infer_provider(model_id: str, default_provider: str | None = None) -> str:
     silently defaulting to ``"anthropic"``. On a gateway, a ``vendor/model`` id
     stays there too, whatever the vendor.
     """
-    if default_provider in _GATEWAY_KINDS and "/" in model_id:
+    if default_provider in GATEWAY_KINDS and "/" in model_id:
         return default_provider
     lowered = model_id.lower()
     if lowered.startswith(("gpt-", "o1", "o1-", "o3", "o3-", "o4", "o4-")) or "openai" in lowered:
@@ -383,7 +383,7 @@ def _synthetic_descriptor(model_id: str, *, default_provider: str | None = None)
 
     return ModelDescriptor(
         id=model_id,
-        provider=_infer_provider(model_id, default_provider=default_provider),
+        provider=infer_provider(model_id, default_provider=default_provider),
         capabilities=frozenset({Capability.REASONING}),
         context_window=200_000,
         max_output=8_192,

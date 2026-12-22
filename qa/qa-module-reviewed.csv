@@ -1,4 +1,5 @@
 module,reviewed_primary_category
+tests/integration/test_background_model_calls.py,LLM & Providers
 tests/integration/test_command_containment.py,Security & Trust
 tests/integration/test_episodes_from_files.py,Memory & Context
 tests/integration/test_file_extracted_event.py,Observability
@@ -362,6 +363,7 @@ tests/unit/client/test_gateway_error_parsing.py,API & Gateway
 tests/unit/client/test_gateway_request_failures.py,API & Gateway
 tests/unit/client/test_gateway_runtime_calls.py,API & Gateway
 tests/unit/core/agent/test_spend_caps.py,Agent Orchestration
+tests/unit/core/llm/test_background_client.py,LLM & Providers
 tests/unit/core/runtime/test_job_handlers.py,Jobs & Scheduling
 tests/unit/core/security/test_command_policy.py,Security & Trust
 tests/unit/core/security/test_process_containment.py,Security & Trust

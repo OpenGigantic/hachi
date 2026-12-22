@@ -1,0 +1,161 @@
+"""Clients for model calls that run in the background, outside a turn.
+
+Session titles, summaries of long conversations, and fact extraction send chat text to a
+model without the user asking for it. They go to the provider in ``[provider]``, unless
+the user names another configured model for them in ``[routing.capabilities]`` (BB-350).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+
+from hachi.core.config import ProviderSettings, ResolvedConfig, load_effective_config, read_env
+from hachi.core.errors import HachiError
+from hachi.core.llm._client import (
+    _OPENAI_COMPAT_PRESETS,
+    AnthropicClient,
+    BaseLLMClient,
+    create_llm_client,
+)
+from hachi.core.llm._routing import GATEWAY_KINDS, Capability, infer_provider
+from hachi.core.security import create_default_secret_store
+
+logger = logging.getLogger(__name__)
+
+_MAX_OUTPUT_TOKENS = 4096
+# The Anthropic SDK waits 10 minutes by default, which would hold up every queued job.
+_ANTHROPIC_TIMEOUT_SECONDS = 30.0
+
+# Where a provider's address comes from when the settings leave it out.
+_ADDRESS_VARIABLES = {
+    "anthropic": "ANTHROPIC_BASE_URL",
+    "ollama": "OLLAMA_HOST",
+    "openai": "OPENAI_BASE_URL",
+    "openai-compatible": "OPENAI_BASE_URL",
+}
+_OWN_ADDRESSES = {
+    **_OPENAI_COMPAT_PRESETS,
+    "ollama": "http://127.0.0.1:11434/v1",
+    "openai": "https://api.openai.com/v1",
+    "openai-compatible": "https://api.openai.com/v1",
+}
+
+
+class BackgroundModelError(HachiError):
+    """Raised when the configured provider can't take a background call."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail, code="llm.background_model")
+
+
+def identify_provider(provider: ProviderSettings) -> str:
+    """Return an id for a provider's kind and address that is safe to store with a job.
+
+    The address can contain a password, so the id holds only a hash of it.
+    """
+    variable = _ADDRESS_VARIABLES.get(provider.kind)
+    address = (
+        provider.base_url
+        or (read_env(variable) if variable else None)
+        or _OWN_ADDRESSES.get(provider.kind, "")
+    )
+    digest = hashlib.sha256(address.rstrip("/").encode()).hexdigest()
+    return f"{provider.kind}:{digest[:12]}"
+
+
+def load_background_client(capability: Capability, provider_id: str = "") -> BaseLLMClient:
+    """Build the client for a background call from the current settings.
+
+    The settings are read on each call, so a job that runs after a restart, in another
+    process, or after the user changed them gets the same answer as a live session.
+
+    Args:
+        capability: What the call does. ``[routing.capabilities]`` can name its model.
+        provider_id: The :func:`identify_provider` id of the provider that the
+            conversation used. An empty id accepts the configured provider.
+
+    Returns:
+        A new client, which the caller closes.
+
+    Raises:
+        BackgroundModelError: If the configured provider isn't the one the conversation
+            used, or has no usable key.
+    """
+    config = load_effective_config()
+    if provider_id and provider_id != identify_provider(config.provider):
+        raise BackgroundModelError(
+            f"the conversation used the provider {provider_id.partition(':')[0]!r}, and the "
+            f"settings now name {config.provider.kind!r} or another address"
+        )
+    return _build_named_client(config, capability) or _build_client(
+        config, config.provider, config.provider.model
+    )
+
+
+def session_background_client(
+    config: ResolvedConfig, capability: Capability, own: BaseLLMClient
+) -> BaseLLMClient:
+    """Return the client that a live session uses for *capability*.
+
+    Args:
+        config: The settings that the session started with.
+        capability: What the calls do. ``[routing.capabilities]`` can name their model.
+        own: The session's client for the user's own provider and model.
+
+    Returns:
+        A new client for the model that the settings name, or *own* when they name none.
+    """
+    return _build_named_client(config, capability) or own
+
+
+def _build_named_client(config: ResolvedConfig, capability: Capability) -> BaseLLMClient | None:
+    """Build a client for the first usable model that the settings name for *capability*."""
+    names = config.routing.capabilities.get(capability.value, []) if config.routing else []
+    for model in names:
+        provider = _find_provider(config, model)
+        try:
+            if provider is None:
+                raise BackgroundModelError("no configured provider serves it")
+            return _build_client(config, provider, model)
+        except BackgroundModelError as exc:
+            logger.warning(
+                "routing.capabilities.%s names %r, which is not usable: %s. Add the model to "
+                "allowed_models of its provider under [providers].",
+                capability.value,
+                model,
+                exc.detail,
+            )
+    return None
+
+
+def _find_provider(config: ResolvedConfig, model: str) -> ProviderSettings | None:
+    """Return the configured provider that serves *model*, or None.
+
+    A key in the environment doesn't make a provider configured.
+    """
+    own = config.provider
+    configured = (own, *config.providers.values())
+    for provider in configured:
+        if model == provider.model or model in provider.allowed_models:
+            return provider
+    # These serve models from any vendor, so a name such as "gpt-oss" says nothing.
+    if own.kind in GATEWAY_KINDS:
+        return own
+    kind = infer_provider(model, default_provider=own.kind)
+    return next((provider for provider in configured if provider.kind == kind), None)
+
+
+def _build_client(config: ResolvedConfig, provider: ProviderSettings, model: str) -> BaseLLMClient:
+    """Build a client for *model* with the provider's own address, key, and headers."""
+    try:
+        client = create_llm_client(
+            {**provider.model_dump(exclude_none=True), "model": model},
+            secret_store=create_default_secret_store(),
+            max_tokens=min(_MAX_OUTPUT_TOKENS, config.agent.max_tokens),
+        )
+    except ValueError as exc:
+        raise BackgroundModelError(f"the provider {provider.kind!r} is not usable: {exc}") from exc
+    if isinstance(client, AnthropicClient):
+        client.client = client.client.with_options(timeout=_ANTHROPIC_TIMEOUT_SECONDS)
+    return client
