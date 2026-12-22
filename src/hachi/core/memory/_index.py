@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -18,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.memory._validity import has_ended, read_node_times
 from hachi.core.storage import FTS_TOKENIZER, is_damage, match_any_word, set_aside_database
 
 if TYPE_CHECKING:
@@ -132,7 +132,7 @@ class MemoryIndex:
             file_stem = rel.stem  # e.g. "profile" from "profile.og"
             try:
                 parsed = parse_og_file(str(og_file))
-                written = _node_write_times(og_file.read_text(encoding="utf-8"))
+                times = read_node_times(og_file.read_text(encoding="utf-8"))
                 # A node added by hand has no time of its own.
                 edited_at = datetime.fromtimestamp(og_file.stat().st_mtime, UTC).isoformat()
             except Exception as exc:
@@ -140,6 +140,9 @@ class MemoryIndex:
                 continue
 
             for node in parsed.nodes:
+                written = times.get(node.name, {})
+                if has_ended(written.get("valid_until", "")):
+                    continue  # It stays in the file as history.
                 # The same id on every OS, so it reads as a URL path (BB-144).
                 node_id = f"{rel.with_suffix('').as_posix()}:{node.name}"
                 kw_text = " ".join(node.keywords)
@@ -152,7 +155,7 @@ class MemoryIndex:
                         "name": node.name,
                         "keywords": kw_text,
                         "dense": node.dense or "",
-                        "updated_at": written.get(node.name, edited_at),
+                        "updated_at": written.get("updated", edited_at),
                         "searchable": searchable,
                     }
                 )
@@ -324,25 +327,6 @@ class MemoryIndex:
         with self._conn() as conn:
             row = conn.execute("SELECT COUNT(*) FROM mem_nodes").fetchone()
             return int(row[0]) if row else 0
-
-
-_NODE_HEADER = re.compile(r"^::node\[([^\]]+)\]", re.MULTILINE)
-_UPDATED = re.compile(r"->\[:updated=([^\]]+)\]")
-
-
-def _node_write_times(text: str) -> dict[str, str]:
-    """Map each node in an ``.og`` file to the ``updated`` time MemoryWriter stamped on it.
-
-    The ``.og`` parser keeps no edge attributes, so the times are read from the text.
-    """
-    headers = list(_NODE_HEADER.finditer(text))
-    times: dict[str, str] = {}
-    for header, following in zip(headers, [*headers[1:], None], strict=True):
-        block = text[header.end() : following.start() if following else len(text)]
-        updated = _UPDATED.search(block)
-        if updated:
-            times[header.group(1)] = updated.group(1).strip()
-    return times
 
 
 def _result(row: sqlite3.Row) -> dict[str, str]:

@@ -59,8 +59,23 @@ Every write goes through the memory guard first; a blocked one is kept in `memor
    `/remember` and `POST /memory/facts` do the same.
 3. Episodes: when a session ends, its turns are digested into an episode in `journal/<session>.og`.
 
-`MemoryWriter` skips a node whose name is already in its file.
+A node whose name is already in its file gets the new text.
 The profiles hold at most 25 facts each; a save past that is refused, so the agent has to remove one first.
+
+A fact that stopped being true can stay in its file as history:
+
+```text
+::node[user-city]
+->[:role=preference]
+->[:valid_until=2026-06-02T10:15:00Z]
+::dense
+The user lives in Pune.
+```
+
+After that time, recall, the session snapshot, the Memory screen, and the limit of 25 leave the fact out.
+A date without a time ends at midnight UTC, at the start of that day.
+A fact that took its place names it in a `supersedes` edge.
+You can add `valid_until` by hand, and `MemoryWriter.replace_node` writes both edges.
 
 ## Reading and recall
 

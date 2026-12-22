@@ -20,14 +20,19 @@ import logging
 import re
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
+from itertools import chain, count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.memory._validity import has_ended, read_node_times
 from hachi.core.security import scan as guard_scan
 from hachi.core.storage import atomic_write_text
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hachi.core.memory._records import MemoryRecords
 
 logger = logging.getLogger(__name__)
@@ -54,6 +59,8 @@ class MemoryNode:
     status: str = ""
     # When the node was saved, as an ISO 8601 time; empty means now.
     updated: str = ""
+    # The name of the older node that this one replaces.
+    supersedes: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -103,6 +110,8 @@ def _node_block(node: MemoryNode, session_id: str = "") -> str:
         lines.append(f"->[:evidence=session:{node.session_id or session_id}]")
     if node.status:
         lines.append(f"->[:status={node.status}]")
+    if node.supersedes:
+        lines.append(f"->[:supersedes={_one_line(node.supersedes)}]")
     # Write typed edge declarations.
     for edge in node.edges:
         # Normalize: ensure ->[:key=value] format
@@ -210,19 +219,72 @@ class MemoryWriter:
             True when the node was found and removed. An id whose file would fall
             outside the memory folder is refused.
         """
+        return self._edit_node(node_id, _without_node)
+
+    def close_node(self, node_id: str, valid_until: str) -> bool:
+        """Keep a fact in its file as history, because it stopped being true.
+
+        Args:
+            node_id: The fact's id in the index, such as ``profile:pref-1a2b3c``.
+            valid_until: When it stopped, as an ISO 8601 time.
+
+        Returns:
+            Whether the fact was found and changed.
+        """
+        return self._edit_node(node_id, partial(_with_edge, key="valid_until", value=valid_until))
+
+    def confirm_node(self, node_id: str, said_at: str) -> bool:
+        """Give a fact the time when the user said it again.
+
+        Args:
+            node_id: The fact's id in the index.
+            said_at: When the user said it, as an ISO 8601 time.
+
+        Returns:
+            Whether the fact was found and changed.
+        """
+        return self._edit_node(node_id, partial(_with_edge, key="updated", value=said_at))
+
+    def replace_node(self, node_id: str, node: MemoryNode, valid_until: str) -> bool:
+        """Write the fact that is true now, and then close the one that it replaces.
+
+        A crash in between leaves both facts, never neither.
+
+        Args:
+            node_id: The old fact's id in the index.
+            node: The new fact.
+            valid_until: When the old fact stopped being true, as an ISO 8601 time.
+
+        Returns:
+            Whether the new fact replaced the old one. False when there is no such old
+            fact or the memory guard refused the new one, and then nothing changed.
+        """
+        with self._lock:
+            path, name = self._find_node(node_id)
+            if path is None or name not in _read_node_ids(path):
+                return False
+            if not self.write_nodes([replace(node, supersedes=name)]):
+                return False
+            return self.close_node(node_id, valid_until)
+
+    def _find_node(self, node_id: str) -> tuple[Path | None, str]:
+        """Return the memory file that an id names, or None, and the node's name."""
         relative, _, name = node_id.rpartition(":")
-        if not relative or not name:
-            return False
-        root = self._memory_dir.resolve()
         path = (self._memory_dir / f"{relative}.og").resolve()
-        if not path.is_relative_to(root) or not path.is_file():
+        is_ours = path.is_relative_to(self._memory_dir.resolve()) and path.is_file()
+        return (path if relative and name and is_ours else None), name
+
+    def _edit_node(self, node_id: str, change: Callable[[str, str], str]) -> bool:
+        """Apply *change* to the text of a node's file, given the text and the node's name."""
+        path, name = self._find_node(node_id)
+        if path is None:
             return False
         with self._lock:
             text = path.read_text(encoding="utf-8")
-            remaining = _without_node(text, name)
-            if remaining == text:
+            changed = change(text, name)
+            if changed == text:
                 return False
-            atomic_write_text(path, remaining)
+            atomic_write_text(path, changed)
             if self._graph_index is not None:
                 self._graph_index.refresh()
             return True
@@ -249,21 +311,7 @@ class MemoryWriter:
         # Inject the provenance edge into each node before routing.
         if by_agent:
             provenance_edge = f"->[:by=agent:{by_agent}]"
-            nodes = [
-                MemoryNode(
-                    name=n.name,
-                    role=n.role,
-                    dense=n.dense,
-                    keywords=n.keywords,
-                    session_id=n.session_id,
-                    project_slug=n.project_slug,
-                    person_slug=n.person_slug,
-                    edges=list(n.edges) + [provenance_edge],
-                    status=n.status,
-                    updated=n.updated,
-                )
-                for n in nodes
-            ]
+            nodes = [replace(n, edges=[*n.edges, provenance_edge]) for n in nodes]
 
         # Group by target file
         by_file: dict[Path, list[MemoryNode]] = {}
@@ -278,7 +326,7 @@ class MemoryWriter:
                 existing_ids = _read_node_ids(target_path)
 
                 new_blocks: list[str] = []
-                for node in file_nodes:
+                for node in _keep_history(target_path, file_nodes):
                     if node.name in existing_ids:
                         # Update dense content of existing node by rewriting the block
                         _update_dense(target_path, node)
@@ -331,14 +379,58 @@ class MemoryWriter:
 _NODE_ID_RE = re.compile(r"^::node\[([^\]]+)\]", re.MULTILINE)
 
 
-def _without_node(text: str, name: str) -> str:
-    """Return the file text without the block of the node called *name*."""
+def _find_block(text: str, name: str) -> tuple[int, int] | None:
+    """Return where the block of the node called *name* starts and ends in a file's text."""
     header = re.search(rf"^::node\[{re.escape(name)}\][^\n]*\n", text, re.MULTILINE)
     if header is None:
-        return text
+        return None
     following = re.compile(r"^::node\[", re.MULTILINE).search(text, header.end())
-    end = following.start() if following else len(text)
-    return text[: header.start()] + text[end:]
+    return header.start(), following.start() if following else len(text)
+
+
+def _without_node(text: str, name: str) -> str:
+    """Return the file text without the block of the node called *name*."""
+    found = _find_block(text, name)
+    return text if found is None else text[: found[0]] + text[found[1] :]
+
+
+def _with_edge(text: str, name: str, *, key: str, value: str) -> str:
+    """Return the file text with one edge of the node called *name* set to *value*."""
+    found = _find_block(text, name)
+    if found is None:
+        return text
+    start, end = found
+    lines = text[start:end].split("\n")
+    # The edges come before the node's first text block.
+    edges = next((n for n, line in enumerate(lines) if n and line.startswith("::")), len(lines))
+    kept = [line for line in lines[:edges] if not line.startswith(f"->[:{key}=")]
+    kept.append(f"->[:{key}={_one_line(value)}]")
+    return text[:start] + "\n".join(kept + lines[edges:]) + text[end:]
+
+
+def _keep_history(path: Path, nodes: list[MemoryNode]) -> list[MemoryNode]:
+    """Rename each new node that would overwrite a fact that is history in its file."""
+    taken, ended = _read_node_ids(path), _read_ended_ids(path)
+    return [
+        replace(node, name=_free_name(node.name, {*taken, node.supersedes}))
+        if node.supersedes or node.name in ended
+        else node
+        for node in nodes
+    ]
+
+
+def _free_name(name: str, taken: set[str]) -> str:
+    """Return *name*, or the name with the first number that none of *taken* has."""
+    numbered = (f"{name}-{n}" for n in count(2))
+    return next(free for free in chain([name], numbered) if free not in taken)
+
+
+def _read_ended_ids(path: Path) -> set[str]:
+    """Return the names of the nodes in a file that are no longer true."""
+    if not path.exists():
+        return set()
+    times = read_node_times(path.read_text(encoding="utf-8"))
+    return {name for name, written in times.items() if has_ended(written.get("valid_until", ""))}
 
 
 def _read_node_ids(path: Path) -> set[str]:
