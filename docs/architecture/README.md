@@ -94,7 +94,7 @@ Three-layer split:
 | Layer | Location | Purpose |
 |-------|----------|---------|
 | Active context | In-memory message history | Managed per-turn by `MemoryManager`; compacted asynchronously via the jobs queue |
-| SessionStore | `state_dir/sessions.db` (SQLite) | Per-session transcript; every turn appended |
+| SessionStore | `state_dir/sessions.db` (SQLite) | Per-session transcript; every turn appended, also after a restart |
 | Long-term memory | `.og` files in `data_dir/memory/`, indexed in `state_dir/memory_index.db` | Long-lived facts: the user's profile, the agent's directives, workspace facts, and past-session episodes ([memory guide](../guides/memory.md)) |
 
 Memory writes go through the jobs queue (`src/hachi/jobs/queue/`), never inline during the turn.
@@ -151,7 +151,8 @@ The TUI and gateway consume these via `RuntimeReadModels`, so there is no direct
 FastAPI control plane exposing:
 
 - `POST /sessions`: create a session (lazy-boots the agent)
-- `POST /sessions/{id}/messages`: send a message; returns JSON
+- `POST /sessions/{id}/messages`: send a message; returns JSON.
+  After a restart, the owner's first message to a saved session starts its agent again.
 - `GET  /sessions/{id}/events`: JSON snapshot of past events (paginated via `after`/`limit`)
 - `GET  /sessions/{id}/stream`: SSE event stream (the real live-update channel; auto-reconnects)
 - `GET  /health`: liveness probe

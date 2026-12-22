@@ -12,6 +12,7 @@ from hachi.gateway._session_ownership import OwnerAccess
 from hachi.gateway._startup import GatewayStartup, startup_timeout_seconds
 
 if TYPE_CHECKING:
+    from hachi.gateway.saved_sessions import SavedSessions
     from hachi.jobs.queue import JobQueue
 
 PROTOCOL_VERSION = "1.0"
@@ -253,6 +254,8 @@ class GatewayControlPlane:
         self._delete_secret = delete_secret
         self._reload_search_tools = reload_search_tools
         self._owners: OwnerAccess = OwnerAccess()
+        # Carries on the conversations of an earlier gateway process, once it is attached.
+        self.saved_sessions: SavedSessions | None = None
         self._connections: dict[str, dict[str, Any]] = {}
         self._api_sessions: dict[str, str] = {}  # session_key -> session_id (facade sessions)
         self._connections_lock = threading.Lock()
@@ -451,9 +454,8 @@ class GatewayControlPlane:
             if normalized_session_id not in self._connections:
                 # Distinguish a known-but-expired session (has history in SQLite)
                 # from a garbage id so the frontend can recover gracefully.
-                # TODO: full session re-boot-on-resume. For now surface a typed
-                # SessionExpiredError so the caller can create a new session and optionally
-                # replay history via GET /sessions/{id}/events before continuing.
+                # The messages route resumes a session that can carry on before it gets
+                # here, so this one can't: the caller has to create a new session.
                 _known_in_db = self._is_session_in_store(normalized_session_id)
                 raise (
                     SessionExpiredError(normalized_session_id)

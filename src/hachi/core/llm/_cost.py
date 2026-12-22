@@ -463,6 +463,7 @@ class CostTracker:
         self._cache_creation = 0
         self._cost = 0.0
         self._calls = 0
+        self._carried_tokens = 0  # Used before this process resumed the session.
         self._registry = registry
         # What this session's loop shares with its sub-agents' loops about its caps.
         self.spend_scope = SpendScope(registry)
@@ -550,6 +551,17 @@ class CostTracker:
             facc[4] += cost
             facc[5] += 1
 
+    def carry_over(self, total_tokens: int, cost_usd: float) -> None:
+        """Count what a saved session used before, so its caps don't start again at zero.
+
+        Args:
+            total_tokens: The tokens it used. Their split by kind wasn't saved.
+            cost_usd: What they cost.
+        """
+        with self._lock:
+            self._carried_tokens += total_tokens
+            self._cost += cost_usd
+
     def cache_metrics(self, model: str, usage: TokenUsage) -> dict[str, float | int | str]:
         """Return one call's cache hit rate and cost breakdown, for observability.
 
@@ -575,12 +587,13 @@ class CostTracker:
 
     def snapshot(self) -> CostSnapshot:
         with self._lock:
+            new_tokens = self._input + self._output + self._cache_read + self._cache_creation
             return CostSnapshot(
                 input_tokens=self._input,
                 output_tokens=self._output,
                 cache_read_tokens=self._cache_read,
                 cache_creation_tokens=self._cache_creation,
-                total_tokens=self._input + self._output + self._cache_read + self._cache_creation,
+                total_tokens=self._carried_tokens + new_tokens,
                 estimated_cost_usd=self._cost,
                 call_count=self._calls,
             )

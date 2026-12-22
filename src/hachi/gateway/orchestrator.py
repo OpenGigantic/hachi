@@ -102,6 +102,7 @@ from hachi.core.security import (
 )
 from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
+from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway.shared_services import ProcessSharedServices
 from hachi.gateway.workspace import (
     get_skills_dir,
@@ -2367,7 +2368,9 @@ def boot_agent(
         on_permission_request: Optional callback that decides permission requests,
             for example by asking the user.
         resume_session_id: The id of a persisted session whose history the new
-            session starts from, or None for a fresh session.
+            session starts from, or None for a fresh session. When it is the
+            conversation of *session_id*, the new session carries it on instead of
+            copying it.
         session_id: The gateway session, whose client can answer permission requests
             when *on_permission_request* is None.
         approval_timeout: Seconds a request waits for that answer before it is denied.
@@ -2994,7 +2997,7 @@ def boot_agent(
         job_queue=job_queue,
     )
     session.action_approver = action_approver
-    session.set_session_store(session_store, model=model_name)
+    open_conversation(session, session_store, gateway_id=session_id, saved_id=resume_session_id)
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.
     if max_daily_cost_usd:
         session._max_daily_cost_usd = max_daily_cost_usd

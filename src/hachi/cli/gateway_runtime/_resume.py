@@ -1,0 +1,112 @@
+"""Start an agent that carries on a saved conversation, once per session."""
+
+from __future__ import annotations
+
+from concurrent.futures import Future
+from typing import TYPE_CHECKING
+
+from hachi.cli.gateway_runtime._base import _RuntimeBase
+from hachi.core.events import EVENTS_PER_RUN, SESSION_CHAT_STARTED, SESSION_PERSISTED
+from hachi.gateway.control_plane import GatewayEvent
+
+if TYPE_CHECKING:
+    from hachi.core.sessions import SavedSession
+    from hachi.gateway.control_plane import ConnectRequest
+    from hachi.gateway.orchestrator import AgentSession
+
+
+class _ResumeMixin(_RuntimeBase):
+    """Finds saved conversations, and starts one agent for each that is carried on."""
+
+    def register_connection(
+        self, session_id: str, req: ConnectRequest, resume_session_id: str | None = None
+    ) -> None:
+        """Boot and register an agent, and save where its client sends messages from."""
+        super().register_connection(session_id, req, resume_session_id)
+        if req:
+            self._with_session_store(
+                lambda store: store.links.save_surface(session_id, req.surface),
+                create_if_missing=False,
+            )
+
+    def find_saved_session(self, session_id: str) -> SavedSession | None:
+        """Return the conversation that a gateway id or a saved id names, or None."""
+        return self._with_session_store(
+            lambda store: store.links.find(session_id), create_if_missing=False
+        )
+
+    def mark_session_closed(self, saved_id: str) -> bool:
+        """Mark a conversation as closed, and return whether it was open."""
+        closed = self._with_session_store(
+            lambda store: store.links.close(saved_id), create_if_missing=False
+        )
+        return bool(closed)
+
+    def resume_saved_session(self, saved: SavedSession) -> AgentSession | None:
+        """Return the agent of *saved*, started if there is none.
+
+        Callers that arrive while it starts wait for the same agent.
+
+        Returns:
+            The agent, or None if it could not be started.
+        """
+        session_id = saved.gateway_id
+        with self._agents_lock:
+            live = self._agents.get(session_id)
+            if live is not None:
+                return live
+            starting = self._resuming.get(session_id)
+            is_first = starting is None
+            if starting is None:
+                starting = self._resuming[session_id] = Future()
+        if not is_first:
+            return starting.result()
+        agent = None
+        try:
+            agent = super().rehydrate_session(session_id)
+        finally:
+            starting.set_result(agent)
+            with self._agents_lock:
+                del self._resuming[session_id]
+        return agent
+
+    def rehydrate_session(self, session_id: str) -> AgentSession | None:
+        """Restore a session for a run that waited, in the agent that its clients use.
+
+        Args:
+            session_id: The session of the run, by its gateway id or its saved id.
+        """
+        saved = self.find_saved_session(session_id)
+        if saved is not None:
+            return self.resume_saved_session(saved)
+        return super().rehydrate_session(session_id)
+
+    def _boot_session_agent(
+        self, session_id: str, resume_session_id: str | None = None
+    ) -> AgentSession:
+        """Boot an agent, which carries on its own conversation if both ids are the same.
+
+        That conversation is saved under another id, which this looks up.
+        """
+        if resume_session_id == session_id and (saved := self.find_saved_session(session_id)):
+            resume_session_id = saved.saved_id
+        return super()._boot_session_agent(session_id, resume_session_id)
+
+    def unsaved_turn_events(self, gateway_id: str) -> list[GatewayEvent]:
+        """Return the events of the turn that runs now, whose messages aren't saved yet."""
+        with self._agents_lock:
+            agent = self._agents.get(gateway_id)
+            turn_lock = self._chat_locks.get(gateway_id)
+        if agent is None or turn_lock is None or not turn_lock.locked():
+            return []
+        events = agent.snapshot_runtime_events(limit=EVENTS_PER_RUN)
+        started = max(
+            (i for i, event in enumerate(events) if event.name == SESSION_CHAT_STARTED), default=0
+        )
+        turn = events[started:]
+        if any(event.name == SESSION_PERSISTED for event in turn):
+            return []
+        return [
+            GatewayEvent(event.sequence, event.name, event.payload, event.timestamp)
+            for event in turn
+        ]

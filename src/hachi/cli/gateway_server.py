@@ -542,7 +542,9 @@ def _build_gateway_control_plane(
     )
     if runtime is not None:
         from hachi.gateway._session_ownership import OwnerAccess
+        from hachi.gateway.saved_sessions import SavedSessions
 
+        cp.saved_sessions = SavedSessions(cp, runtime)
         cp.set_owner_access(
             OwnerAccess(
                 writer=runtime.set_session_owner,

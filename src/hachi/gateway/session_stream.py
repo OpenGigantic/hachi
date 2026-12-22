@@ -7,10 +7,10 @@ that the session's events can be read.
 from __future__ import annotations
 
 import asyncio
-import functools
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import anyio
 from fastapi import Request
@@ -22,6 +22,9 @@ from hachi.gateway.control_plane import (
     GatewayUnavailableError,
 )
 
+if TYPE_CHECKING:
+    from hachi.gateway.session_view import SessionView
+
 
 @dataclass(frozen=True, slots=True)
 class StreamWindow:
@@ -32,18 +35,49 @@ class StreamWindow:
     max_idle_cycles: int
 
 
-def _handle_disconnect(control_plane: GatewayControlPlane, session_id: str) -> None:
+def _handle_disconnect(control_plane: GatewayControlPlane, session_id: str | None) -> None:
     """Interrupt the session's turn, unless it waits for an approval.
 
     The person may have left the chat to answer the request on the approvals screen.
     The request still times out if nobody does.
     """
-    if not get_approval_registry().pending_for(session_id):
+    if session_id is not None and not _waits_for_approval(session_id):
         control_plane.interrupt(session_id)
 
 
+def _waits_for_approval(session_id: str | None) -> bool:
+    """Return whether an approval request of the session waits for a person."""
+    return session_id is not None and bool(get_approval_registry().pending_for(session_id))
+
+
+@dataclass(frozen=True, slots=True)
+class _Source:
+    """Where the stream reads the session, which it finds anew each time if it has a view."""
+
+    control_plane: GatewayControlPlane
+    session_id: str
+    view: SessionView | None
+
+    def live_session(self) -> str | None:
+        """Return the id of the live session, or None if there is none for this caller."""
+        return self.session_id if self.view is None else self.view.live_session()
+
+    def poll(self, after: int) -> tuple[str | None, dict[str, Any]]:
+        """Return the id of the live session and the next events after a cursor."""
+        if self.view is not None:
+            return self.view.live_session(), self.view.read_events(after, 100)
+        batch = self.control_plane.read_session_events(
+            session_id=self.session_id, after=after, limit=100
+        )
+        return self.session_id, batch
+
+
 async def session_event_stream(
-    control_plane: GatewayControlPlane, request: Request, session_id: str, window: StreamWindow
+    control_plane: GatewayControlPlane,
+    request: Request,
+    session_id: str,
+    window: StreamWindow,
+    view: SessionView | None = None,
 ) -> AsyncIterator[str]:
     """Yield the session's events as they arrive, with keepalives while it is idle.
 
@@ -51,7 +85,11 @@ async def session_event_stream(
     disconnects (which also interrupts a turn that isn't waiting for an approval), or
     when the session closes.
     Polls while an approval request waits for a person don't count as idle.
+
+    With a *view*, each poll finds the session anew, because a client opens the stream of a
+    saved conversation before the message that resumes it, under another id.
     """
+    source = _Source(control_plane, session_id, view)
     cursor = window.after
     idle = 0
     # Use asyncio.Event to avoid busy-polling.  The event is set
@@ -80,17 +118,11 @@ async def session_event_stream(
             if await request.is_disconnected():
                 # On browser disconnect also cancel the server-side turn so the
                 # worker thread stops as well as the coroutine awaiting it.
-                _handle_disconnect(control_plane, session_id)
+                live_id = await anyio.to_thread.run_sync(source.live_session)
+                _handle_disconnect(control_plane, live_id)
                 break
             try:
-                batch = await anyio.to_thread.run_sync(
-                    functools.partial(
-                        control_plane.read_session_events,
-                        session_id=session_id,
-                        after=cursor,
-                        limit=100,
-                    )
-                )
+                live_id, batch = await anyio.to_thread.run_sync(source.poll, cursor)
             except (GatewayProtocolError, GatewayUnavailableError):
                 # Session was closed (or the runtime detached) mid-stream. The
                 # response has already started, so end gracefully instead of
@@ -108,7 +140,7 @@ async def session_event_stream(
                         f"data: {json.dumps(event)}\n\n"
                     )
             else:
-                idle += 0 if get_approval_registry().pending_for(session_id) else 1
+                idle += 0 if _waits_for_approval(live_id) else 1
                 if idle >= window.max_idle_cycles:
                     break
                 yield ": keepalive\n\n"

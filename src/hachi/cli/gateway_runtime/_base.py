@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -89,6 +90,7 @@ class _RuntimeBase:
         # _chat_locks is guarded by _agents_lock for creation/deletion.
         self._chat_locks: dict[str, threading.Lock] = {}
         self._session_lifecycle_tokens: dict[str, object] = {}
+        self._resuming: dict[str, Future[AgentSession | None]] = {}  # Same guard.
         self._retiring_agents: dict[object, list[tuple[AgentSession, str, str]]] = {}
         # Set by _start_gateway_server so the first session boot resumes it.
         self._pending_resume_session_id: str | None = None
@@ -501,11 +503,11 @@ class _RuntimeBase:
 
     def delete_session_record(self, session_id: str) -> bool:
         """Permanently delete a persisted session from the store. True if it existed."""
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return False
-        return bool(agent.delete_session(session_id))
+        return bool(
+            self._with_session_store(
+                lambda s: s.delete_session(session_id), create_if_missing=False
+            )
+        )
 
     def runtime_events(self, session_id: str | None, limit: int) -> list[dict[str, Any]]:
         if session_id:

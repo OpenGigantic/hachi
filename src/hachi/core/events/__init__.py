@@ -13,6 +13,7 @@ from hachi.core._lazy_exports import lazy_exports
 if TYPE_CHECKING:
     from hachi.core.events._bus import EventBus
     from hachi.core.events._read_models import (
+        EVENTS_PER_RUN,
         JobFailureSnapshot,
         JobSnapshot,
         MCPInventorySnapshot,
@@ -87,6 +88,7 @@ _EXPORTS = {
     "MCPServerSnapshot": "_read_models",
     "MemoryRecallSnapshot": "_read_models",
     "PermissionAuditSnapshot": "_read_models",
+    "EVENTS_PER_RUN": "_read_models",
     "RuntimeEventSnapshot": "_read_models",
     "RuntimeReadModelStore": "_read_models",
     "SessionStateSnapshot": "_read_models",
@@ -153,6 +155,7 @@ __all__ = [
     "BUDGET_UNENFORCED",
     "COMPACTION",
     "EVAL_REPORT_GENERATED",
+    "EVENTS_PER_RUN",
     "FILE_EXTRACTED",
     "FILE_UPLOADED",
     "JOB_COMPLETED",

@@ -315,7 +315,7 @@ Cross-lane contract alignment, each one verified:
 
 ## Tracked follow-ups (`TODO`)
 
-- `TODO(issue1)`: full server-side session re-boot-on-resume (current fix makes `session_state` SQLite-tolerant + returns a typed `session_expired`; the frontend then resumes/creates cleanly).
+- Issue 1's full server-side resume is done: see "Carry on a saved conversation after a restart" (2026-12-23).
 - `TODO(issue9)`: modality-tagged daily ledger for a true per-session voice/text/image cost split.
 - `TODO(issue10)`: cosine write-time dedup for paraphrases; bound/TTL `delegation_log`.
   (LRU eviction for `core_memory` is done: recall stamps `last_accessed`, `prune_core_memory` evicts least recently used first.)
@@ -2614,3 +2614,29 @@ The rule is the same wherever text comes in, and the message goes through.
 Why.
 A route could reject the request, but nobody can resend a tool result, a file, or a model reply, so rejecting would need a second rule for those.
 The character carries no meaning on its own, so replacing it loses nothing the sender could have meant.
+
+## Carry on a saved conversation after a restart (2026-12-23)
+
+Found.
+A session has two ids: the UUID that `POST /sessions` returns, and the id of its row in `sessions.db`.
+Issue 1 kept both and left the full resume for later, so after a restart neither id could take a message (BB-353).
+
+Decided.
+Both ids stay, and the row now holds the UUID.
+A message for either one starts an agent that carries on in the same row, and nothing else starts one: not a gateway start, and not a read.
+
+- Only the saved owner can resume a session.
+  To everyone else a UUID looks unknown on every route, and so does a saved id when a message is sent to it.
+  With authentication on, a session without a saved owner stays readable, as before, but nobody can resume it.
+- Permissions are the ones in force now.
+  Approvals and grants live in memory and end with the process.
+- `DELETE` with the UUID closes a session for good and keeps its history.
+  `DELETE` with the saved id removes both.
+- Each run of a session numbers its events from its run number times 10,000,000, so an old cursor is always below the new events.
+- The session's surface is saved too.
+  If it is missing it counts as `api`, so memory never recalls an app's text as the user's words.
+
+Why.
+One id for both would change the ids in every existing database or in every client.
+A new row for each restart, which is what a waiting run got, splits the history and starts the spending caps again at zero.
+A counter in the row gives event numbers that never go back, also when the clock does.
