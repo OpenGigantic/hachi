@@ -69,7 +69,7 @@ def test_fact_extraction_works_without_an_anthropic_key(
     assert SECRET in _memory_text()
 
 
-def test_fact_extraction_on_anthropic_uses_the_users_model(
+def test_fact_extraction_on_anthropic_uses_the_users_key(
     decoy: ModelServer, chosen: ModelServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """BB-350: extraction always ran on claude-haiku-4-5."""
@@ -144,7 +144,7 @@ def test_a_session_sends_its_background_calls_to_the_configured_provider(
     assert chosen.models == {"llama3.1:8b"}
 
 
-def test_a_session_on_anthropic_never_uses_a_model_the_user_did_not_pick(
+def test_a_session_on_anthropic_sends_its_background_calls_to_anthropic(
     decoy: ModelServer,
     chosen: ModelServer,
     boot: Callable[[], AgentSession],
@@ -161,6 +161,90 @@ def test_a_session_on_anthropic_never_uses_a_model_the_user_did_not_pick(
 
     assert decoy.requests == []
     assert chosen.models == {"claude-haiku-5-5"}
+
+
+def test_a_session_on_anthropic_uses_the_small_model_for_background_calls(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Callable[[], AgentSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each turn's title and facts would otherwise be billed at the price of Opus."""
+    configure(chosen, "anthropic", "claude-opus-5-6")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", chosen.url)
+    session = boot()
+
+    session.chat(f"Please remember this. {SECRET}")
+    title = chosen.wait_for("short, specific title")
+    facts = chosen.wait_for("extract_memory_nodes")
+    for n in range(40):
+        session.memory.add_message(Message(role=("user", "assistant")[n % 2], content=f"m{n}"))
+    session.memory.prepare_for_turn()
+    summary = chosen.wait_for("Summarize this dropped conversation")
+
+    background = [(request["model"], request["key"]) for request in (title, facts, summary)]
+    assert background == [("claude-haiku-5-5", "key-of-another-provider")] * 3
+    assert {model for model, _key in chosen.chats} == {"claude-opus-5-6"}
+    assert decoy.requests == []
+
+
+@pytest.mark.parametrize(
+    ("model", "more", "expected"),
+    [
+        ("claude-opus-5-6", "", "claude-haiku-5-5"),
+        (
+            "claude-opus-5-6",
+            '[routing.capabilities]\ncompaction = ["claude-sonnet-5-6"]\n',
+            "claude-sonnet-5-6",
+        ),
+        # Another vendor's server that speaks Anthropic's protocol has no Claude model.
+        ("kimi-k2", "", "kimi-k2"),
+    ],
+    ids=["small-model", "named-model", "other-vendor"],
+)
+def test_the_model_that_extracts_facts_on_anthropic(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    monkeypatch: pytest.MonkeyPatch,
+    model: str,
+    more: str,
+    expected: str,
+) -> None:
+    configure(chosen, "anthropic", model, more=more)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", chosen.url)
+
+    handle_extract_fact(session_id="s1", text=EXCHANGE)
+
+    assert decoy.requests == []
+    assert chosen.models == {expected}
+
+
+@pytest.mark.parametrize(
+    ("allowed", "expected"),
+    [
+        ('["claude-opus-5-6"]', "claude-opus-5-6"),
+        ('["claude-opus-5-6", "claude-haiku-5-5"]', "claude-haiku-5-5"),
+    ],
+)
+def test_the_small_model_must_be_allowed(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    monkeypatch: pytest.MonkeyPatch,
+    allowed: str,
+    expected: str,
+) -> None:
+    """``allowed_models`` limits every call to the provider, so it limits this one too."""
+    configure(chosen, "anthropic", "claude-opus-5-6")
+    settings = get_hachi_paths().global_config_toml
+    text = settings.read_text(encoding="utf-8")
+    settings.write_text(
+        text.replace("[provider]\n", f"[provider]\nallowed_models = {allowed}\n"), encoding="utf-8"
+    )
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", chosen.url)
+
+    handle_extract_fact(session_id="s1", text=EXCHANGE)
+
+    assert chosen.models == {expected}
 
 
 def test_background_calls_use_the_models_set_for_them(

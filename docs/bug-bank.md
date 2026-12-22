@@ -3671,7 +3671,8 @@ for (const logo of logos) {
 - Root cause: `get_llm_client` built an `AnthropicClient` from the environment, with that class's default model, and kept it for the life of the process.
   `extract_facts` checked for the same key again.
   Titles borrowed the client meant for sub-agents, which uses a cheaper model on Anthropic.
-- Fix: `src/hachi/core/llm/_background.py` builds the client for a background call from the current settings: the provider and model in `[provider]`, or a configured model that `[routing.capabilities]` names for `title_generation` or `compaction`.
+- Fix: `src/hachi/core/llm/_background.py` builds the client for a background call from the current settings: the provider in `[provider]`, or a configured model that `[routing.capabilities]` names for `title_generation` or `compaction`.
+  On Anthropic the default is its small model, `claude-haiku-5-5`, and elsewhere it is the user's own model.
   An extraction job carries an id of the provider that the conversation used, and is dropped with a warning when the settings name another one by the time it runs.
   A model that doesn't call the extraction tool gets a warning and the status `skipped:no_tool_call`.
 - Avoid: Never pick a provider for the user's text because its key is in the environment.

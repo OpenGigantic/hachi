@@ -3,6 +3,7 @@
 Session titles, summaries of long conversations, and fact extraction send chat text to a
 model without the user asking for it. They go to the provider in ``[provider]``, unless
 the user names another configured model for them in ``[routing.capabilities]`` (BB-350).
+On Anthropic they use its small model, and on other providers the user's own.
 """
 
 from __future__ import annotations
@@ -26,6 +27,9 @@ logger = logging.getLogger(__name__)
 _MAX_OUTPUT_TOKENS = 4096
 # The Anthropic SDK waits 10 minutes by default, which would hold up every queued job.
 _ANTHROPIC_TIMEOUT_SECONDS = 30.0
+# Anthropic's cheapest current model. Facts are extracted after every turn, which would
+# cost 40 times as much on Opus.
+_SMALL_ANTHROPIC_MODEL = "claude-haiku-5-5"
 
 # Where a provider's address comes from when the settings leave it out.
 _ADDRESS_VARIABLES = {
@@ -89,7 +93,7 @@ def load_background_client(capability: Capability, provider_id: str = "") -> Bas
             f"settings now name {config.provider.kind!r} or another address"
         )
     return _build_named_client(config, capability) or _build_client(
-        config, config.provider, config.provider.model
+        config, config.provider, _default_model(config.provider)
     )
 
 
@@ -104,9 +108,32 @@ def session_background_client(
         own: The session's client for the user's own provider and model.
 
     Returns:
-        A new client for the model that the settings name, or *own* when they name none.
+        A new client for the model that the settings name or for Anthropic's small model,
+        or *own* when the calls use the user's own model.
     """
-    return _build_named_client(config, capability) or own
+    named = _build_named_client(config, capability)
+    if named is not None:
+        return named
+    model = _default_model(config.provider)
+    if model == config.provider.model:
+        return own
+    try:
+        return _build_client(config, config.provider, model)
+    except BackgroundModelError:
+        return own  # A session starts without a key, and its own client says what to set.
+
+
+def _default_model(provider: ProviderSettings) -> str:
+    """Return the model for background calls when the settings name none.
+
+    Other vendors serve their own models through Anthropic's protocol, so only a user of a
+    Claude model gets the small one, and only if ``allowed_models`` permits it.
+    """
+    is_claude = provider.kind == "anthropic" and provider.model.startswith("claude-")
+    allowed = provider.allowed_models
+    if is_claude and (not allowed or _SMALL_ANTHROPIC_MODEL in allowed):
+        return _SMALL_ANTHROPIC_MODEL
+    return provider.model
 
 
 def _build_named_client(config: ResolvedConfig, capability: Capability) -> BaseLLMClient | None:

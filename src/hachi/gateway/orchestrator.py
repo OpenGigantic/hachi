@@ -2750,8 +2750,8 @@ def boot_agent(
     )
 
     # 7. Initialize the Memory Manager.
-    # Background calls go to the user's own provider and model, unless the settings
-    # name another model for them (BB-350).
+    # Background calls go to the user's own provider, unless the settings name another
+    # model for them (BB-350).
     settings = ResolvedConfig.model_validate(config)
     summary_client = session_background_client(settings, Capability.COMPACTION, client)
     memory = MemoryManager(max_active_messages=30, job_queue=job_queue, llm_client=summary_client)

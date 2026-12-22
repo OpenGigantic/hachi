@@ -265,18 +265,20 @@ Hachi warns about a model that none of your providers serves, and answers with t
 An image needs a model that reads images from one of your providers; without one, `view_image` says what to set.
 
 Hachi also calls a model in the background, to title a session, to summarize a long conversation, and to save facts to memory.
-These calls use the provider and model in `[provider]`, whatever other API keys are in the environment.
-To use another model for them, such as a cheaper one, name it under `[routing.capabilities]`:
+These calls use the provider in `[provider]`, whatever other API keys are in the environment.
+On Anthropic they use `claude-haiku-5-5`, its cheapest model, and on any other provider they use the model in `[provider]`.
+To use another model for them, name it under `[routing.capabilities]`:
 
 ```toml
 [routing.capabilities]
-title_generation = ["claude-haiku-4-5"]
-compaction = ["claude-haiku-4-5"]   # summaries and memory
+title_generation = ["claude-sonnet-5-6"]
+compaction = ["claude-sonnet-5-6"]   # summaries and memory
 ```
 
 - If another provider serves the model, set that provider up under `[providers.<name>]`, with the model as its `model` or in its `allowed_models`.
-- Hachi warns about a model that no configured provider serves, and uses your own model instead.
+- Hachi warns about a model that no configured provider serves, and uses the default instead.
 - `default_model` and `auto` don't change these calls.
+- If `allowed_models` in `[provider]` is set and leaves out `claude-haiku-5-5`, Anthropic calls use your own model.
 - Saving facts needs a model that supports tool calls.
   When a model doesn't call the tool, Hachi logs a warning and `hachi serve` prints a line.
 - A save that is still waiting when you change the provider is dropped with a warning, so text from a chat with one provider doesn't go to another.

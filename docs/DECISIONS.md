@@ -2568,6 +2568,8 @@ A key in the environment picks a provider only when none is set.
 `find_serving_provider` in `src/hachi/core/llm/_routing/serving.py` is the one place that matches a model to a provider.
 A model that no configured provider serves is dropped with a warning, and a chat turn then uses the model in `[provider]`, as it already did for any other routing failure.
 An image has no such fallback, so `view_image` says what to set.
+Background calls on Anthropic default to its small model, because facts are extracted after every turn and Opus costs 40 times as much.
+`[routing.capabilities]` replaces that default, and other providers use the user's own model.
 
 Why.
 People choose a local or a company provider to decide where their text goes.
