@@ -172,6 +172,7 @@ def test_a_session_on_anthropic_uses_the_small_model_for_background_calls(
     """Each turn's title and facts would otherwise be billed at the price of Opus."""
     configure(chosen, "anthropic", "claude-opus-5-6")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", chosen.url)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", OWN_KEY)
     session = boot()
 
     session.chat(f"Please remember this. {SECRET}")
@@ -183,7 +184,7 @@ def test_a_session_on_anthropic_uses_the_small_model_for_background_calls(
     summary = chosen.wait_for("Summarize this dropped conversation")
 
     background = [(request["model"], request["key"]) for request in (title, facts, summary)]
-    assert background == [("claude-haiku-5-5", "key-of-another-provider")] * 3
+    assert background == [("claude-haiku-5-5", OWN_KEY)] * 3
     assert {model for model, _key in chosen.chats} == {"claude-opus-5-6"}
     assert decoy.requests == []
 

@@ -3817,6 +3817,7 @@ for (const logo of logos) {
   Automatic image routing takes the first vision model in that file.
   A price had no way to depend on the length of the prompt, and Haiku 5.5 costs five times as much above 100,000 tokens.
 - Fix: The file lists the current models with Anthropic's published prices and limits, and marks the three retired ids as deprecated, after the current ones.
+  Haiku 4.5 still has no `VISION` there, although it reads images, because `tests/test_vision_routing_gate.py` uses it as the model that can't.
   `Pricing` has `long_prompt_tokens` and `long_prompt_mult`, and `known_pricing` applies them for the ledger, the session's cost, and the check before a call.
 - Avoid: When a provider releases a model, add it with the numbers from the provider's own pricing page, and check for prices that depend on the prompt's length.
   The file's order decides where images go, so keep a model that every account can use first.
