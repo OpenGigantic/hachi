@@ -16,7 +16,7 @@ from hachi.cli.commands.gateway import (
 )
 from hachi.cli.launch import _launch_assistant
 from hachi.core.config import OnboardingService, get_hachi_paths
-from hachi.core.security import CredentialVault
+from hachi.core.security import CredentialVault, set_permissions_tier
 from hachi.gateway.workspace import (
     ensure_workspace,
     get_permissions_file,
@@ -187,8 +187,6 @@ def permissions(
     Use --reset to re-run the wizard, --tier to switch tiers,
     or --allow/--block to add paths.
     """
-    from hachi.core.security import generate_permissions_og
-
     permissions_file = get_permissions_file()
 
     # --reset: Re-run the wizard
@@ -206,10 +204,15 @@ def permissions(
             )
             raise typer.Exit(1)
 
-        content = generate_permissions_og(tier)
-        with open(permissions_file, "w", encoding="utf-8") as f:
-            f.write(content)
+        change = set_permissions_tier(permissions_file, tier)
         console.print(f"[bold green]Permission tier set to:[/] {tier}")
+        if change.kept:
+            console.print(f"Kept your settings: {', '.join(change.kept)}.")
+        if change.backup:
+            console.print(
+                "[yellow]Hachi couldn't read the old permissions file, so it wrote a new one.[/] "
+                f"Your blocked folders are in it, and the old file is at {change.backup}."
+            )
         show_current_permissions(console)
         return
 

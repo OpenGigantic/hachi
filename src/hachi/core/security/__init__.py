@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         generate_permissions_og,
         permissions_hint,
     )
+    from hachi.core.security._permissions_file import set_permissions_tier
     from hachi.core.security._process_containment import run_contained
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
     from hachi.core.security._read_only_tier import ToolAccess
@@ -95,6 +96,7 @@ _EXPORTS = {
     "PermissionResult": "_permissions",
     "generate_permissions_og": "_permissions",
     "permissions_hint": "_permissions",
+    "set_permissions_tier": "_permissions_file",
     "run_contained": "_process_containment",
     "OutboundRateLimiter": "_rate_limit",
     "RateLimiter": "_rate_limit",
@@ -174,6 +176,7 @@ __all__ = [
     "scan",
     "scan_tree",
     "secret_fingerprint",
+    "set_permissions_tier",
     "set_secret_with_timeout",
     "split_command",
     "tool_approvals",

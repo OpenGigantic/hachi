@@ -28,6 +28,7 @@ from hachi.core.config import get_hachi_paths
 from hachi.core.security._blocked_folders import blocked_folder_exposure, is_inside, unwrapped
 from hachi.core.security._command_policy import refuse_command, refuse_repository_write
 from hachi.core.security._read_only_tier import is_read_only, refuse_changes, refuse_operation
+from hachi.core.security._tier_rules import read_rules, tier_of
 
 # ==========================================
 # Data Models (Immutable)
@@ -382,26 +383,8 @@ class PermissionGate:
 
         Falls back to Sandbox defaults if the file is missing or malformed.
         """
-        node_map: dict = {}
-
-        if permissions_file.exists():
-            try:
-                from hachi.og_engine.parser import parse_og_file
-
-                og_file = parse_og_file(str(permissions_file))
-                node_map = {n.name: n for n in og_file.nodes}
-            except Exception as e:
-                import logging
-
-                logger = logging.getLogger(__name__)
-                logger.error("Failed to parse device permissions: %s", e)
-                # Malformed file → Sandbox fallback
-
-        # Determine tier
-        device_node = node_map.get("device_access")
-        self._tier = device_node.config.get("tier", "sandbox") if device_node else "sandbox"
-        if self._tier not in _TIER_DEFAULTS:
-            self._tier = "sandbox"
+        node_map = read_rules(permissions_file)
+        self._tier = tier_of(node_map, _TIER_DEFAULTS)
 
         # Build immutable rule sets
         self._fs = self._build_filesystem_rules(node_map)

@@ -150,6 +150,11 @@ It also can't use tools from MCP servers, or skill tools that send anything othe
 The tier decides this even when `device-permissions.og` says `allow_write=true`.
 If you turn on the terminal in that file, only commands that read can run, such as `cat`, `find`, and `git log`.
 
+When you change the tier, Hachi keeps the rules you set in `device-permissions.og`, such as your folders, commands, and comments.
+Rules you didn't change get the new tier's defaults.
+A folder that was blocked stays blocked in every tier, so after a change to `"unrestricted"` you may want to edit `blocked_paths`.
+To start again with a new file, run `hachi permissions --reset`.
+
 In the `"guided"` tier, the web UI and the terminal UI ask you before Hachi runs a command that isn't on the allowed list, uses a path outside the allowed folders, deletes a file, or does something like sending an email.
 They also ask about a command on the allowed list when this form of it isn't known to be safe.
 For example, `git status`, `git commit`, and `npm ls` run right away, but Hachi asks about `npm run`, `npx`, `pip download`, `git clone`, `git push`, and `find -delete`, because they can run arbitrary code, delete files, or send data out.

@@ -3689,6 +3689,18 @@ for (const logo of logos) {
   Never escape or change the text inside the label, because the agent copies it to edit the file.
 - Locked by: `tests/unit/tools/test_file_content_labels.py`.
 
+### BB-371: Choosing a permission tier threw away the user's own rules
+
+- Symptom: After `hachi permissions --tier`, the web settings page, or setup changed the tier, folders the user had blocked were reachable again, and their allowed folders, commands, and comments were gone.
+- Root cause: Each place generated a new `device-permissions.og` for the tier and wrote it over the old one.
+  The settings page kept only the allowed folders, and kept them even when they were just the old tier's default.
+- Fix: `set_permissions_tier` in `src/hachi/core/security/_permissions_file.py` edits the file, and every place uses it.
+  A rule the user changed stays, and a rule that is still the old tier's default becomes the new tier's default.
+  A blocked folder is never removed, and a file that can't be read is kept as a `.bak` copy.
+- Avoid: Never write a generated file over one that the user edits.
+  Comparing a value with a default isn't enough to tell whose it is, because the values of two tiers can match, so record what the user set (`user_rules`).
+- Locked by: `tests/integration/test_permission_tier_choice.py::TestTheUsersRulesSurvive`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
