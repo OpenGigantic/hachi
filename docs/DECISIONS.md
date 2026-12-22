@@ -2556,3 +2556,24 @@ Bare `GatewayControlPlane()` instances without a queue keep the inline `resume_r
 Why.
 A handler registered only on an existing session's queue cannot receive wakes after a restart before any session boots.
 `SQLiteJobQueue` already leaves handler-name rows unowned in `jobs.db`, so a process-level queue in `ProcessSharedServices` survives restarts without duplicating worker logic.
+
+## Keep publishing and missing macOS machines out of the CI result (2026-12-23)
+
+Found.
+Every CI run on `main` since #702 merged on 2026-12-13 ended red or cancelled, and no blocking test, lint, or security check had failed in the 53 runs that finished by 2026-12-22.
+In 32 runs only the GitHub Pages deployment failed: 30 because Pages is off for the repository, and 2 because it found no artifact right after the upload.
+One more run was cancelled while it waited its turn to deploy.
+In 19 runs GitHub found no macOS machine and cancelled the job without running a step, and in 3 runs, 2 of them among those 19, Docker Hub refused the runner's sign-in.
+The scan for known vulnerabilities read only the packages the `security` job installs, so it never saw 37 advisories in the locked `pypdf` of the `files` extra.
+
+Decided.
+The dashboard is published by `qa-dashboard.yml`, which starts after CI passes, and the macOS tests run in `macos.yml`.
+Both need their own workflow, because one cancelled job marks its whole workflow run as cancelled.
+A macOS job that no machine picked up counts as "not tested" and passes with a warning; a failed, stopped, or timed-out one fails.
+The scan reads `uv.lock` for every extra and platform, and the `optional-extras` job runs the tests that skip without an extra.
+CI sets `UV_LOCKED`, so a lock file that doesn't match `pyproject.toml` fails.
+
+Why.
+A result that is red whatever the code does teaches people to merge past it, and pull requests were merged that way.
+GitHub offers no limit on the wait for a machine, and on 2026-12-13 its staff said macOS capacity should recover in January and February 2027 ([discussion](https://github.com/orgs/community/discussions/211885)).
+When it does, moving the macOS job back into `ci.yml` is worth considering, since it would then block through the same gate.
