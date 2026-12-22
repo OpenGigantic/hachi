@@ -19,12 +19,16 @@ export function requestStop(
   onError: (message: string) => void,
 ): void {
   stoppedMsgId = msgId;
+  const fail = (reason: string) => onError(`Could not stop the task. ${reason}`);
   apiSend<components['schemas']['SessionInterruptResponse']>(
     'POST',
     `/sessions/${sessionId}/interrupt`,
-  ).catch((err: unknown) => {
-    onError(`Could not stop the task. ${promptFailureMessage(err)}`);
-  });
+  ).then(
+    ({ interrupted }) => {
+      if (!interrupted) fail("The gateway doesn't run this conversation anymore.");
+    },
+    (err: unknown) => fail(promptFailureMessage(err)),
+  );
 }
 
 /**

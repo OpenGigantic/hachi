@@ -7,7 +7,7 @@ const notice = 'The task was stopped before it was finished.';
 type Event = [string, Record<string, unknown>];
 
 /** A gateway that keeps one event log, and streams what follows the reader's cursor. */
-function fakeGateway({ interruptStatus = 200 } = {}) {
+function fakeGateway({ interruptStatus = 200, interrupted = true } = {}) {
   const log: string[] = [];
   const readers = new Set<{ next: number; send: (frame: string) => void }>();
   const interrupts: string[] = [];
@@ -51,7 +51,7 @@ function fakeGateway({ interruptStatus = 200 } = {}) {
     if (url.pathname.endsWith('/interrupt')) {
       interrupts.push(url.pathname);
       return interruptStatus === 200
-        ? json({ interrupted: true })
+        ? json({ interrupted })
         : json({ code: 'internal', message: 'The gateway is busy.' }, interruptStatus);
     }
     if (url.pathname.endsWith('/messages')) return new Promise<Response>(() => {});
@@ -111,8 +111,15 @@ describe('Stop in a conversation (BB-375)', () => {
     expect(useStore.getState().streaming).toBe(false);
   });
 
-  it('says so when the gateway could not stop the turn', async () => {
-    const gateway = fakeGateway({ interruptStatus: 503 });
+  it.each([
+    ['refuses', { interruptStatus: 503 }, 'The gateway is busy.'],
+    [
+      'has no such turn',
+      { interrupted: false },
+      "The gateway doesn't run this conversation anymore.",
+    ],
+  ])('says so when the gateway %s', async (_case, answer, reason) => {
+    const gateway = fakeGateway(answer);
     await send('do it', gateway);
 
     useStore.getState().stopStreaming();
@@ -123,7 +130,7 @@ describe('Stop in a conversation (BB-375)', () => {
           .getState()
           .toasts.map((t) => t.message)
           .join(),
-      ).toContain('The gateway is busy.'),
+      ).toContain(`Could not stop the task. ${reason}`),
     );
   });
 });
