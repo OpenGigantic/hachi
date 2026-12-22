@@ -3566,6 +3566,13 @@ for (const logo of logos) {
 - Fix: `EmbeddingModelNotDownloadedError` is caught separately and logs one concise warning with the opt-in command, without a traceback, then uses keyword search for the provider's lifetime.
 - Avoid: Do not log a traceback for an expected state the user can resolve.
 - Locked by: `tests/unit/core/test_memory_provider.py::test_a_missing_model_warns_once_without_a_traceback`.
+### BB-336: Approval endpoints lacked per-session ownership enforcement
+
+- Symptom: `GET /approvals` returned every pending request and `POST /approvals/{request_id}` resolved any pending request regardless of which session created it.
+- Root cause: `PermissionRequest` and `RegistryApprover` did not carry the originating `session_id`, and `build_approvals_router` did not receive `_require_auth` or `_check_session_ownership`.
+- Fix: Added optional `session_id` on `PermissionRequest`, `RegistryApprover`, `PendingApprovalRegistry`, and `boot_agent`, forwarded `session_id` directly from `_RuntimeBase._boot_session_agent`, and enforced offloaded C1 ownership checks (with hydrated cache refresh) in `src/hachi/gateway/routes/approvals.py`.
+- Avoid: Pass `control_plane`, `_require_auth`, and `_check_session_ownership` to every router that exposes session-scoped state or actions, and offload owner lookups to a worker thread.
+- Locked by: `tests/test_approval_session_ownership.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

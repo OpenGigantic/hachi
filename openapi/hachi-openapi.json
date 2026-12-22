@@ -3284,7 +3284,7 @@
           "approvals"
         ],
         "summary": "Get Approvals",
-        "description": "List all pending permission requests.\n\nReturns:\n    A JSON object ``{\"pending\": [...]}`` with every unresolved request\n    from the approval registry. Each entry includes ``expiresAt``, an\n    ISO-8601 timestamp the frontend uses for its countdown timer.",
+        "description": "List pending permission requests visible to the authenticated caller.\n\nReturns:\n    A JSON object ``{\"pending\": [...]}`` with unresolved requests from the\n    approval registry scoped to sessions the caller owns (plus unbound or\n    legacy ownerless requests). Each entry includes ``expiresAt``, an\n    ISO-8601 timestamp the frontend uses for its countdown timer.",
         "operationId": "get_approvals_approvals_get",
         "responses": {
           "200": {
@@ -3314,7 +3314,7 @@
           "approvals"
         ],
         "summary": "Post Approval Decision",
-        "description": "Resolve a pending permission request.\n\nArgs:\n    request_id: The opaque ID from the pending-request list.\n    payload: ``{\"action\": \"approve\"|\"deny\"|\"allow_once\", \"rationale\": \"...\"}``\n\nReturns:\n    ``{\"resolved\": true}`` on success.\n\nRaises:\n    404: When ``request_id`` is not found in the registry.\n    422: When ``action`` is not a valid :class:`PermissionDecision` action.",
+        "description": "Resolve a pending permission request owned by the caller.\n\nArgs:\n    request_id: The opaque ID from the pending-request list.\n    payload: ``{\"action\": \"approve\"|\"deny\"|\"allow_once\", \"rationale\": \"...\"}``\n    request: Incoming FastAPI request used for caller ownership checks.\n\nReturns:\n    ``{\"resolved\": true}`` on success.\n\nRaises:\n    403: When ``request_id`` belongs to a session owned by another caller.\n    404: When ``request_id`` is not found in the registry.\n    422: When ``action`` is not a valid :class:`PermissionDecision` action.",
         "operationId": "post_approval_decision_approvals__request_id__post",
         "parameters": [
           {

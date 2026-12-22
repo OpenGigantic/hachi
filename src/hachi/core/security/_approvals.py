@@ -140,11 +140,14 @@ class PendingApprovalRegistry:
 
         Each dict contains:
             ``request_id``, ``operation``, ``tool``, ``target``,
-            ``reason``, ``policy_summary``.
+            ``reason``, ``policy_summary``, and ``session_id`` when bound.
         """
         with self._lock:
-            return [
-                {
+            items: list[dict[str, Any]] = []
+            for e in self._entries.values():
+                if e.event.is_set():
+                    continue
+                item: dict[str, Any] = {
                     "request_id": e.request.request_id,
                     "operation": e.request.operation,
                     "tool": e.request.tool,
@@ -152,9 +155,18 @@ class PendingApprovalRegistry:
                     "reason": e.request.reason,
                     "policy_summary": e.request.policy_summary,
                 }
-                for e in self._entries.values()
-                if not e.event.is_set()
-            ]
+                if e.request.session_id is not None:
+                    item["session_id"] = e.request.session_id
+                items.append(item)
+            return items
+
+    def get_session_id(self, request_id: str) -> str | None:
+        """Return the originating ``session_id`` for *request_id*, or ``None``."""
+        with self._lock:
+            entry = self._entries.get(request_id)
+        if entry is None:
+            return None
+        return entry.request.session_id
 
     def resolve(self, request_id: str, decision: PermissionDecision) -> bool:
         """Record *decision* and unblock any thread waiting on *request_id*.
@@ -396,6 +408,7 @@ class RegistryApprover:
         registry: PendingApprovalRegistry,
         emit: Callable[[str, dict[str, Any]], None],
         timeout: float = 180.0,
+        session_id: str | None = None,
     ) -> None:
         """Create an approver that parks requests in the registry until answered.
 
@@ -403,10 +416,12 @@ class RegistryApprover:
             registry: The process-wide :class:`PendingApprovalRegistry`.
             emit:     Event emitter accepting ``(event_name, payload_dict)``.
             timeout:  Seconds to wait before treating the request as timed-out deny.
+            session_id: Originating gateway session ID used for ownership checks.
         """
         self._registry = registry
         self._emit = emit
         self._timeout = timeout
+        self._session_id = session_id
 
     # ── Internal helpers ──
 
@@ -419,19 +434,20 @@ class RegistryApprover:
             target=summary,
             reason=detail or summary,
             policy_summary=f"action:{action}",
+            session_id=self._session_id,
         )
         request_id = self._registry.create(request)
-        self._emit(
-            "permission.requested",
-            {
-                "request_id": request_id,
-                "operation": request.operation,
-                "tool": request.tool,
-                "target": request.target,
-                "reason": request.reason,
-                "policy_summary": request.policy_summary,
-            },
-        )
+        payload: dict[str, Any] = {
+            "request_id": request_id,
+            "operation": request.operation,
+            "tool": request.tool,
+            "target": request.target,
+            "reason": request.reason,
+            "policy_summary": request.policy_summary,
+        }
+        if self._session_id is not None:
+            payload["session_id"] = self._session_id
+        self._emit("permission.requested", payload)
         return request_id
 
     def _emit_decided(

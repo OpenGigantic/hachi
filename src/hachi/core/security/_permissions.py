@@ -1,5 +1,4 @@
-"""
-Device Permission Gate
+"""Device Permission Gate.
 
 The single enforcement layer for all device access in Hachi.
 Reads ~/.hachi/device-permissions.og on boot and gates every tool call
@@ -34,8 +33,7 @@ from hachi.core.config import get_hachi_paths
 
 @dataclass(frozen=True)
 class PermissionResult:
-    """
-    The outcome of a single permission check.
+    """The outcome of a single permission check.
 
     Attributes:
         allowed: Whether the operation is permitted.
@@ -57,6 +55,7 @@ class PermissionRequest:
     target: str
     reason: str
     policy_summary: str
+    session_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -308,7 +307,7 @@ _TIER_DEFAULTS: dict[str, dict[str, dict[str, str]]] = {
 
 
 def _is_unc(raw: str) -> bool:
-    """Return True if *raw* is a Windows UNC path (``\\\\server\\share`` or ``//server/share``)."""
+    r"""Return True if *raw* is a Windows UNC path (``\\server\share`` or ``//server/share``)."""
     stripped = raw.strip()
     return stripped.startswith("\\\\") or stripped.startswith("//")
 
@@ -338,8 +337,8 @@ def _is_subpath(child: Path, parent: Path) -> bool:
 
 
 def _get_config(node_map: dict, node_name: str, tier: str) -> dict[str, str]:
-    """
-    Get merged config for a permission category.
+    """Get merged config for a permission category.
+
     User-provided values override tier defaults.
     """
     defaults = _TIER_DEFAULTS.get(tier, _TIER_DEFAULTS["sandbox"]).get(node_name, {})
@@ -354,8 +353,7 @@ def _get_config(node_map: dict, node_name: str, tier: str) -> dict[str, str]:
 
 
 class PermissionGate:
-    """
-    The central permission enforcement layer for Hachi.
+    """The central permission enforcement layer for Hachi.
 
     Constructed once on boot from device-permissions.og. Immutable after init.
     All tool functions that touch the device must call check_path() or
@@ -369,8 +367,8 @@ class PermissionGate:
     """
 
     def __init__(self, permissions_file: Path):
-        """
-        Parse device-permissions.og and build immutable rule sets.
+        """Parse device-permissions.og and build immutable rule sets.
+
         Falls back to Sandbox defaults if the file is missing or malformed.
         """
         node_map: dict = {}
@@ -459,8 +457,7 @@ class PermissionGate:
     def _check_path_args(
         self, arg_tokens: list[str], *, assume_paths: bool = False
     ) -> PermissionResult | None:
-        """
-        Scan command argument tokens for filesystem paths that fall inside a blocked_path.
+        """Scan command argument tokens for filesystem paths that fall inside a blocked_path.
 
         Tokens that start with ``-`` or ``--`` (flags) are skipped.  For each
         remaining token that can be resolved as a Path, the canonical form is
@@ -516,8 +513,7 @@ class PermissionGate:
     # ── Public Check Methods ──
 
     def check_path(self, path: str, operation: str) -> PermissionResult:
-        """
-        Check if a filesystem path is accessible for a given operation.
+        """Check if a filesystem path is accessible for a given operation.
 
         Args:
             path: Absolute or relative path to check.
@@ -608,8 +604,7 @@ class PermissionGate:
         return PermissionResult(True, f"Path '{resolved}' is accessible for '{operation}'.")
 
     def check_command(self, command: str) -> PermissionResult:
-        """
-        Check if a terminal command is allowed to execute.
+        """Check if a terminal command is allowed to execute.
 
         Args:
             command: The raw shell command string.
@@ -819,8 +814,8 @@ class PermissionGate:
         )
 
     def get_allowed_paths(self) -> list[Path]:
-        """
-        Resolved absolute paths the agent can access.
+        """Resolved absolute paths the agent can access.
+
         Used by the MCP boot sequence to configure the filesystem server.
         Returns all user-accessible paths (excluding blocked).
         """
@@ -830,8 +825,8 @@ class PermissionGate:
         return list(self._fs.allowed_paths)
 
     def get_system_prompt_injection(self) -> str:
-        """
-        Returns a system prompt block informing the LLM of its boundaries.
+        """Returns a system prompt block informing the LLM of its boundaries.
+
         Prevents the LLM from wasting tokens on operations that will be blocked.
         """
         # prose: off
@@ -1142,8 +1137,7 @@ class DryRunGate:
 
 
 def generate_permissions_og(tier: str, custom_paths: list[str] | None = None) -> str:
-    """
-    Generate the contents of a device-permissions.og file for the given tier.
+    """Generate the contents of a device-permissions.og file for the given tier.
 
     Args:
         tier: One of 'sandbox', 'guided', 'unrestricted'.

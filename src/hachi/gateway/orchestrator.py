@@ -2342,6 +2342,7 @@ def boot_agent(
     on_event: Callable[..., None] | None = None,
     on_permission_request: Callable[[PermissionRequest], PermissionDecision] | None = None,
     resume_session_id: str | None = None,
+    session_id: str | None = None,
 ) -> AgentSession:
     """Factory function to initialize and boot the Hachi agent.
 
@@ -2362,6 +2363,7 @@ def boot_agent(
             for example by asking the user.
         resume_session_id: The id of a persisted session whose history the new
             session starts from, or None for a fresh session.
+        session_id: Originating gateway session ID for approval ownership checks.
 
     Returns:
         An active AgentSession ready to receive user input.
@@ -2435,7 +2437,9 @@ def boot_agent(
         action_approver = HandlerApprover(on_permission_request, emit_runtime_event)
     elif isinstance(runtime_gate, InteractivePermissionGate):
         # InteractivePermissionGate without a handler = gateway context.
-        action_approver = RegistryApprover(get_approval_registry(), emit_runtime_event)
+        action_approver = RegistryApprover(
+            get_approval_registry(), emit_runtime_event, session_id=session_id
+        )
     else:
         action_approver = PolicyApprover(gate.tier)
 
@@ -2472,7 +2476,9 @@ def boot_agent(
             if on_permission_request is not None:
                 action_approver = HandlerApprover(on_permission_request, emit_runtime_event)
             elif isinstance(runtime_gate, InteractivePermissionGate):
-                action_approver = RegistryApprover(get_approval_registry(), emit_runtime_event)
+                action_approver = RegistryApprover(
+                    get_approval_registry(), emit_runtime_event, session_id=session_id
+                )
             else:
                 action_approver = PolicyApprover(gate.tier)
             logger.info(

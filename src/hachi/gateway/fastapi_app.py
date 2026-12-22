@@ -455,7 +455,9 @@ def create_gateway_app(
         control_plane, _require_auth, protected_dependencies, channel_limiter, channel_allowlist
     )
 
-    approvals_router = build_approvals_router(protected_dependencies)
+    approvals_router = build_approvals_router(
+        control_plane, _require_auth, protected_dependencies, _check_session_ownership
+    )
 
     # ==========================================
     # Web UI routes (#1–#6)
