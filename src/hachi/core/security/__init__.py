@@ -71,7 +71,11 @@ if TYPE_CHECKING:
         tool_approvals,
         turn_approvals,
     )
-    from hachi.core.security._untrusted_content import guard_untrusted, truncate_guarded
+    from hachi.core.security._untrusted_content import (
+        UNTRUSTED_MARK,
+        guard_untrusted,
+        truncate_guarded,
+    )
 
 _EXPORTS = {
     "ActionApprover": "_approvals",
@@ -133,6 +137,7 @@ _EXPORTS = {
     "person_attached": "_turn_approvals",
     "tool_approvals": "_turn_approvals",
     "turn_approvals": "_turn_approvals",
+    "UNTRUSTED_MARK": "_untrusted_content",
     "guard_untrusted": "_untrusted_content",
     "truncate_guarded": "_untrusted_content",
 }
@@ -142,6 +147,7 @@ __all__ = [
     "APPROVAL_TIMEOUT_SECONDS",
     "SECRET_STORE_TIMEOUT_S",
     "TIER_DESCRIPTIONS",
+    "UNTRUSTED_MARK",
     "ActionApprover",
     "ArchiveSecurityError",
     "CredentialVault",

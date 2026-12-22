@@ -33,12 +33,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.agent._loop import (
-    INCOMPLETE_RESULT_PREFIX,
-    AgentException,
-    ExecutionLoop,
-    ToolRegistry,
-)
+from hachi.core.agent._loop import AgentException, ExecutionLoop, ToolRegistry
+from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX
 from hachi.core.config import get_hachi_paths
 from hachi.core.llm import AnthropicClient, BaseLLMClient, Message
 from hachi.og_engine.parser import OGFile, parse_og_file

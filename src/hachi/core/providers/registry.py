@@ -160,7 +160,7 @@ class ProviderRegistry:
             }
         )
 
-        def _register_provider_config(pcfg: Any) -> None:
+        def _register_provider_config(pcfg: Any, setting: str = "provider") -> None:
             """Register one ProviderSettings (or dict-like) entry."""
             if isinstance(pcfg, dict):
                 kind = str(pcfg.get("kind", "anthropic")).lower()
@@ -177,12 +177,15 @@ class ProviderRegistry:
                         if val is not None:
                             cfg_dict[attr] = val
 
+            # The first provider of a kind is registered under the kind's name. A later one
+            # gets its own name, or it would take over the first one's chats (BB-366).
+            name = setting if reg.get_by_name(kind) else kind
             if kind == "anthropic":
-                reg.register(AnthropicProvider(provider_config=cfg_dict, secret_store=secret_store))
+                reg.register(AnthropicProvider(cfg_dict, secret_store, name))
             elif kind in _OPENAI_COMPAT_KINDS:
                 reg.register(
                     OpenAICompatProvider(
-                        kind=kind, provider_config=cfg_dict, secret_store=secret_store
+                        kind=kind, provider_config=cfg_dict, secret_store=secret_store, name=name
                     )
                 )
             else:
@@ -206,7 +209,7 @@ class ProviderRegistry:
 
         for _name, pcfg in additional.items():
             try:
-                _register_provider_config(pcfg)
+                _register_provider_config(pcfg, f"providers.{_name}")
             except Exception:
                 logger.warning(
                     "ProviderRegistry.from_config: failed to register provider %r",

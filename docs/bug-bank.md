@@ -3663,6 +3663,112 @@ for (const logo of logos) {
 - Avoid: Never allow a program by name alone when it can run other programs.
   List the forms that are safe, and assume the agent wrote every config file the program reads.
 - Locked by: `tests/unit/tools/test_guided_command_execution.py`, `tests/unit/core/security/test_command_policy.py`.
+### BB-354: `hachi run` exited 0 when the task wasn't finished
+
+- Symptom: `hachi run "<task>"` printed a blank line and exited 0 when the model's server sent a web page or an empty reply.
+  It also exited 0 when a spending limit, the step limit, or the model's output limit stopped the task, so a script couldn't tell.
+  Errors went to stdout, where a script reads the reply.
+- Root cause: The stream reader skipped every line that wasn't an event, so a web page, or a failure sent with status 200, became an empty reply.
+  The loop reports a stopped turn in its reply, and `_run_once` treated each reply as success.
+- Fix: `src/hachi/core/llm/_answer_wait.py` and `_provider_reply.py` raise `ProviderReplyError` for a web page, a reported failure, and text that isn't a reply.
+  `turn_outcome` reads how a turn ended, and `src/hachi/cli/run_status.py` maps that to the exit status: 1 for a failure and 3 for a task that was stopped.
+  Everything but the reply goes to stderr, with the next step to take.
+- Avoid: Never treat "no exception" as success: check that a reply arrived and that the turn finished before you report it.
+- Locked by: `tests/integration/test_run_exit_status.py`, `tests/unit/core/agent/test_turn_outcome.py`, `tests/unit/gateway/test_provider_reply_errors.py`.
+### BB-355: A damaged database stopped the start with a hint about API keys
+
+- Symptom: With a damaged `sessions.db`, `jobs.db`, or `memory_records.db`, `hachi run` said "file is not a database" and told the user to set an API key.
+  The gateway started, said it was ready, and then failed each session.
+  A damaged `memory_index.db` turned memory off without a word.
+- Root cause: SQLite's error doesn't name the file, and the start gave one hint for every failure.
+  The memory index logged its failure at debug level only.
+- Fix: Each start checks the databases first, names the damaged file and what it holds, and changes nothing.
+  `hachi doctor` lists damaged databases, and `hachi doctor --fix` renames them, together with their `-wal` and `-shm` files.
+  `MemoryIndex` moves its own damaged file aside and builds a new one, because the memory files hold everything in it.
+- Avoid: Name the file in every storage error, and never print a hint that doesn't follow from the error.
+  Move a damaged database together with its `-wal` file, or SQLite applies the old log to the new database.
+- Locked by: `tests/integration/test_damaged_database_start.py`, `tests/unit/core/test_damaged_databases.py`.
+### BB-356: A silent model server held a turn for three minutes
+
+- Symptom: When the server accepted a request and never answered, a turn took 184 seconds, showed nothing, and ignored Stop.
+  With an Anthropic model there was no limit at all.
+- Root cause: One 60-second read timeout covered every phase, and the loop repeated it three times with pauses of 1 and 2 seconds.
+  `AnthropicClient` passed `timeout=None`, which turns the SDK's 600-second limit off, and the SDK's own two retries multiplied the loop's three.
+  `routing.resilience.timeout_s` was documented, and nothing read it.
+- Fix: `ModelHttpClient` waits 10 seconds for a connection and `timeout_s` (60 seconds) for the answer to open.
+  After that it allows 10 minutes of silence, so a long reasoning step isn't cut off.
+  A wait that ran out isn't repeated, and a stopped turn ends as stopped.
+  A background call on Anthropic waits 30 seconds.
+  `hachi run` says on stderr that it is waiting, after 10 seconds and then every 30.
+- Avoid: Give each phase of a request its own limit, and multiply every timeout by every layer of retries before you choose one.
+  Never pass `None` as a timeout to mean "the default": read what the library does with it.
+- Locked by: `tests/integration/test_silent_model_server.py`, `tests/unit/cli/test_waiting_notice.py`.
+### BB-357: `hachi config-validate` crashed on a bad value and accepted misspelled keys
+
+- Symptom: A bad value ended in a traceback, and `max_sesion_cost_usd` passed as "Config OK", so the user had no spending cap and no sign of it.
+  `hachi run` answered a bad value with a hint about API keys, and ran on the defaults when the file couldn't be parsed.
+- Root cause: The settings models ignore unknown keys, and only the names of whole sections were checked.
+  `config-validate` and `doctor` loaded the settings without catching the validation error, and `_run_once` skipped the check that other starts do.
+- Fix: `src/hachi/core/config/_settings_problems.py` compares each key with the settings models and suggests the closest one.
+  It describes a bad value without repeating it.
+  `config-validate` reports each problem with its file, key, and suggestion, and a normal start warns about an unknown key and carries on.
+- Avoid: When a model ignores unknown fields, compare the input with the model's fields and report the rest.
+  Never put a rejected setting value in a message, because it can be a secret.
+- Locked by: `tests/integration/test_settings_file_problems.py`, `tests/unit/core/test_settings_problems.py`.
+### BB-373: A negative or infinite spending cap was accepted, so Hachi ran without one
+
+- Symptom: With `max_session_cost_usd = -1` or `inf` in `settings.toml`, Hachi started and spent without a limit.
+  A daily cap of -1 did the opposite and stopped every turn.
+  A cap in an environment variable that wasn't a number, such as `HACHI_MAX_DAILY_COST_USD=lots`, was dropped without a word.
+- Root cause: The rule for caps (BB-348) ran only where a person enters one: the CLI, the setup, and the web UI.
+  The settings model took any number from the file, and `boot_agent` read the variables with a function that skips what it can't parse.
+- Fix: `LimitsSettings` checks its five caps, and `resolve_enforced_caps` checks the variables with the same two functions.
+  Every start calls both, and says which file and key, or which variable, to fix.
+  A running gateway answers `invalid_settings` with the same message, and the web UI shows it.
+  The job that saves facts reads the caps with the same function, so it sends nothing while one can't be read, and logs the reason.
+  `hachi config-set session_cost_cap_usd` still replaces a bad cap that an earlier version saved.
+- Avoid: Put a rule for a setting on its settings model, so that every way in passes it, and never skip a safety limit that can't be parsed.
+- Locked by: `tests/integration/test_unusable_spending_caps.py`, `tests/integration/test_background_spending.py`, `tests/unit/gateway/test_unusable_settings_reply.py`, `frontend/src/lib/data/domains/config.unusableSettings.test.ts`.
+### BB-376: A connection that broke in the middle of an answer lost the text
+
+- Symptom: When the connection to the model broke after half an answer, `hachi run` printed only the error, and the conversation forgot the half that had arrived.
+  When the server closed the connection cleanly, the half passed for the whole answer, with exit status 0.
+- Root cause: The loop raised the error of the broken stream and dropped the text with it.
+  The reader of OpenAI-compatible streams didn't check for the end mark (`[DONE]` or a `finish_reason`), so a stream that just stopped looked complete.
+- Fix: `keep_what_arrived` in `src/hachi/core/llm/_broken_reply.py` returns the text with the reason in `LLMResponse.interruption`.
+  The loop adds a note with the reason, `turn_outcome` reports `broken_off`, and `hachi run` exits 1.
+  A stream without an end mark counts as broken.
+  Tool calls in a reply that broke off never run.
+- Avoid: Treat the end of a stream as the end of a reply only when the protocol's end mark arrived.
+  When something fails after output has reached the user, keep that output and say that it is incomplete.
+- Locked by: `tests/integration/test_run_exit_status.py`, `tests/unit/core/agent/test_broken_reply.py`, `tests/unit/core/agent/test_turn_outcome.py`.
+### BB-374: A turn without an answer was blank in the web UI and the TUI
+
+- Symptom: When the model sent nothing, the web UI showed an empty bubble, and the TUI showed a line whose cursor never went away.
+  A turn that stopped at a limit after some text looked finished, and so did a reply that was cut off or broke off.
+  After a failed turn, the web UI said only "Something went wrong", and the TUI said nothing when the conversation already had a reply.
+  When a turn was quiet for 30 seconds, the web UI stayed blank even if an answer came, and the TUI lost what came after its first text.
+- Root cause: The loop reports these endings only in the text that it returns, as a marker or a note.
+  Clients that follow the stream never got that text, and nothing else told them.
+  The gateway ends a stream after 30 quiet seconds, and both clients took that for the end of the turn.
+- Fix: `read_ending` in `src/hachi/core/agent/_turn_notice.py` splits the reply into the model's text and a notice for a person, with the sentences that `hachi run` uses.
+  The gateway sends `outcome` and `notice` with the answer, the `session.chat.completed` event, and a saved conversation.
+  The loop also streams the note of a reply that isn't whole.
+  A failed turn shows the gateway's message after the text that had arrived.
+  `followTurn` in the web UI and `follow_events` in `src/hachi/client/sse.py` open the stream again until the turn is over.
+- Avoid: When a function reports a failure in its return value, send it to the clients as a field, and check what a client that only follows the stream sees.
+- Locked by: `tests/unit/gateway/test_unanswered_turn_fields.py`, `tests/unit/tui/cockpit/test_chat_unanswered_turn.py`, `tests/unit/core/agent/test_broken_reply.py`, `frontend/src/lib/data/domains/chat_unansweredTurn.test.ts`.
+### BB-377: `hachi session list` crashed on a damaged database, and two settings were dropped
+
+- Symptom: With a damaged `sessions.db`, `hachi session list` and the other commands that read it ended in a traceback.
+  `provider.stream_usage = false` and the whole `[eval_reports]` section did nothing, and Hachi called them unknown.
+- Root cause: Only the commands that start a session checked the databases (BB-355).
+  The code read both settings by name from a plain dict, and the settings models, which drop what they don't know, had no such fields.
+- Fix: Every command runs inside `naming_damaged_databases` in `src/hachi/cli/damaged_databases.py`, which names the damaged database when the command fails on one.
+  `ProviderSettings` has `stream_usage`, and `ResolvedConfig` has `eval_reports`.
+- Avoid: When you read a setting by name, add it to its settings model in the same change.
+  Don't add a setting that nothing reads.
+- Locked by: `tests/integration/test_damaged_database_start.py`, `tests/unit/core/test_settings_match_the_code.py`.
 
 ### BB-358: The sandbox tier could change files, settings, and connected accounts
 
@@ -3705,6 +3811,103 @@ for (const logo of logos) {
   Comparing a value with a default isn't enough to tell whose it is, because the values of two tiers can match, so record what the user set (`user_rules`).
 - Locked by: `tests/integration/test_permission_tier_choice.py::TestTheUsersRulesSurvive`.
 
+### BB-351: Refreshing four web UI pages showed the API's error JSON
+
+- Symptom: Under `hachi serve`, opening or refreshing `/approvals`, `/integrations`, `/memory`, or `/skills` in a browser showed the JSON of a 401 instead of the page.
+  Moving to those pages inside the UI worked.
+- Root cause: Each of the four pages has the same URL as a `GET` API route, and API routes match before the web UI does.
+  A page load carries no token, so the route refused it.
+- Fix: `PageNavigationMiddleware` serves `index.html` for a page in `PAGE_PATHS` when the request is a browser's page load: a `GET` without a token, with the headers browsers send when they open a page.
+  Every other request reaches the API unchanged, and the page holds no data.
+- Avoid: Never tell a page load from an API call by `Accept: text/html` alone, because some HTTP libraries send it by default.
+  List a new page in `PAGE_PATHS`.
+- Locked by: `tests/integration/test_serve_page_navigation.py`.
+
+### BB-352: One message with a lone surrogate broke its session for good
+
+- Symptom: A message with half of a surrogate pair, such as the JSON text `"\ud800"`, returned 500, and so did every later message in that session.
+- Root cause: Python keeps a lone surrogate in a string, but can't encode it as UTF-8, so the request to the model failed.
+  The message was already in the history, so every later request failed too.
+  A tool result or a model reply with one did the same, and routes that repeat such text failed to encode their response.
+- Fix: `repair_text` in `src/hachi/core/llm/_well_formed_text.py` replaces a lone surrogate with U+FFFD and joins two halves that belong together.
+  `JsonTextMiddleware` applies it to every JSON request body, `AgentSession.chat` to the user's message, the execution loop to tool results and to each model request and reply, and file extraction to the extracted text.
+  The loop repairs the history in place before each model request, so a damaged session recovers on its next message.
+- Avoid: Pass text from outside Hachi through `repair_text` before you store it, send it, or return it.
+- Locked by: `tests/integration/test_lone_surrogates.py`, `tests/unit/core/llm/test_well_formed_text.py`, `tests/unit/core/agent/test_tool_result_text.py`, `tests/unit/core/runtime/test_file_text_extraction.py`, `tests/unit/gateway/test_json_text_middleware.py`.
+### BB-350: Background model calls ignored the provider the user chose
+
+- Symptom: With `ANTHROPIC_API_KEY` in the environment, fact extraction sent chat text to Anthropic even when the configured provider was a local server.
+  Without that key, extraction was skipped for every other provider.
+  On Anthropic, session titles and extraction ran on `claude-haiku-4-5`, whatever model the user picked, and the models that the settings page saves for titles and memory did nothing.
+- Root cause: `get_llm_client` built an `AnthropicClient` from the environment, with that class's default model, and kept it for the life of the process.
+  `extract_facts` checked for the same key again.
+  Titles borrowed the client meant for sub-agents, which uses a cheaper model on Anthropic.
+- Fix: `src/hachi/core/llm/_background.py` builds the client for a background call from the current settings: the provider in `[provider]`, or a configured model that `[routing.capabilities]` names for `title_generation` or `compaction`.
+  On Anthropic the default is its small model, `claude-haiku-5-5`, and elsewhere it is the user's own model.
+  An extraction job carries an id of the provider that the conversation used, and is dropped with a warning when the settings name another one by the time it runs.
+  A model that doesn't call the extraction tool gets a warning and the status `skipped:no_tool_call`.
+- Avoid: Never pick a provider for the user's text because its key is in the environment.
+  Build every model client from the resolved settings, and never from a client class's defaults.
+  Store with a queued job what it needs to reach the same provider later, without secrets.
+- Locked by: `tests/integration/test_background_model_calls.py`, `tests/unit/core/llm/test_background_client.py`.
+### BB-366: Chat and images went to providers the user never configured
+
+- Symptom: With a local Ollama server as the provider and `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the environment, whole chats and images went to OpenAI or Anthropic.
+  It happened with `gpt-oss:20b`, with a proxy that offers `claude-haiku-4-5`, with the `default_model` in `settings.example.toml`, and with `auto = true`.
+  Chat for a local `openai-compatible` server went to the OpenAI account under `[providers]`.
+- Root cause: `ModelRouter` guessed a provider from the model's name or the bundled model list.
+  When that provider wasn't configured, it built a client for it anyway, with the key from the environment.
+  `ProviderRegistry` stored providers by kind, so a second one of the same kind replaced the first.
+- Fix: `find_serving_provider` in `src/hachi/core/llm/_routing/serving.py` picks among `[provider]` and `[providers]` only, and background calls use it too.
+  A provider that lists the model wins over a guess from its name.
+  The router drops a model that no configured provider serves and warns about it, and a second provider of the same kind gets its own name in the registry.
+  `ResolvedModel.provider_kind` carries the kind, which decides the format of an image message.
+- Avoid: Never read permission to send the user's text from a key in the environment.
+  When a lookup among the user's providers fails, stop instead of building a client from defaults.
+  Test routing with real sockets and a decoy for every other provider, because a mocked client can't show where the text went.
+- Locked by: `tests/integration/test_chat_provider.py`, `tests/unit/core/llm/test_serving_provider.py`.
+### BB-367: Current Claude models cost $0, and images went to a retired one
+
+- Symptom: Calls to `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, and other current models counted as $0, so the daily and session cost caps never stopped them.
+  With `auto = true`, an image on Anthropic went to `claude-opus-4`, which Anthropic has retired.
+  Opus 4.8, Sonnet 4.6, and Haiku 4.5 had lower context or output limits than they really have.
+- Root cause: `src/hachi/data/model-registry.json` had no entry newer than the 4.8 generation, and an unlisted model counts as $0 (BB-56).
+  Automatic image routing takes the first vision model in that file.
+  A price had no way to depend on the length of the prompt, and Haiku 5.5 costs five times as much above 100,000 tokens.
+- Fix: The file lists the current models with Anthropic's published prices and limits, and marks the three retired ids as deprecated, after the current ones.
+  Haiku 4.5 still has no `VISION` there, although it reads images, because `tests/test_vision_routing_gate.py` uses it as the model that can't.
+  `Pricing` has `long_prompt_tokens` and `long_prompt_mult`, and `known_pricing` applies them for the ledger, the session's cost, and the check before a call.
+- Avoid: When a provider releases a model, add it with the numbers from the provider's own pricing page, and check for prices that depend on the prompt's length.
+  The file's order decides where images go, so keep a model that every account can use first.
+- Locked by: `tests/unit/core/llm/test_claude_models.py`, `tests/unit/core/agent/test_spend_caps.py::test_the_estimate_uses_the_price_of_a_long_prompt`.
+### BB-368: Background calls were missing from the daily spend and ignored the caps
+
+- Symptom: Conversation summaries never appeared in the daily spend, and neither did the title of a session with one turn.
+  Titles, summaries, and fact extraction still ran, and were paid for, after a session or daily cap was reached.
+- Root cause: Only the execution loop checked the caps, and background calls don't go through it.
+  Nothing recorded a summary's usage.
+  A title was counted in the session's tracker after the turn had written to the ledger, so it waited for a next turn.
+- Fix: `src/hachi/core/agent/_background_calls.py` wraps the client of each background call, and uses the loop's own `review_call` before it sends anything.
+  A job reads the caps from the settings or the environment, and what was spent from the database, because it can run without the session.
+  `record_session_spend` runs after a turn and after a title, and writes only what the ledger doesn't have yet.
+- Avoid: Build the client for a new background call with `cap_session_client` or `cap_job_client`.
+  Write to the ledger through `record_session_spend` or `record_background_usage`, never both for the same call.
+- Locked by: `tests/integration/test_background_spending.py`, `tests/unit/core/llm/test_spend_scope.py`.
+### BB-380: Cached tokens of a background call were counted at the wrong price
+
+- Symptom: Cached tokens of background calls counted at up to four times their price on the current Fable, Mythos, Opus, and Sonnet models.
+  A spending cap on an OpenAI model refused a call a little too early.
+- Root cause: `known_pricing` read the cache rates before it looked the model up in the bundled price list, so without a registry every model got the rates of older Anthropic models.
+- Fix: It reads all four numbers from the same price, after the lookup.
+- Avoid: When a price can come from two places, choose the place first, and then read every number from it.
+- Locked by: `tests/unit/core/llm/test_claude_models.py::test_each_kind_of_token_has_its_published_price`.
+### BB-381: A message counted as the user's own words before anyone knew who sent it
+
+- Symptom: When a turn from an app or a schedule failed while its answer was being saved, a later conversation recalled the app's text as something the user had said.
+- Root cause: A new message was marked as typed when it was inserted, and `record_origin` corrected that a moment later, in the same `try` block as the save.
+- Fix: The insert marks a message as not the user's, and only `record_origin` can change that.
+- Avoid: When a mark means that text can be trusted, start without it, and set it only once you know.
+- Locked by: `tests/unit/core/sessions/test_turn_search.py::test_a_message_is_not_the_users_until_its_origin_is_recorded`, `tests/integration/test_past_conversation_recall.py::test_an_apps_message_is_not_the_users_when_saving_its_answer_fails`.
 ### BB-369: A chosen permission tier did nothing when a permissions file existed
 
 - Symptom: After `hachi config-set safety_tier sandbox`, or an edit of `settings.toml`, sessions kept the looser tier, while `hachi doctor` and both UIs showed `sandbox`.
@@ -3746,3 +3949,45 @@ for (const logo of logos) {
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
 -->
+
+### BB-361: "Always allow" in the web chat saved a rule that nothing reads
+
+- Symptom: The chat's "Always allow" wrote an `always_allow` entry to `settings.toml` and promised never to ask again, but Hachi asked again in the next session.
+  On the run screen it allowed the request only once.
+- Root cause: `icAlwaysAllow` and `runAlwaysAllow` in `frontend/src/lib/store/store.ts` posted to `/sessions/current/permissions/always-allow`, and no permission check reads what that route saves.
+- Fix: Both buttons approve the waiting request for the rest of the session, and the message says so.
+- Avoid: Before a button promises something lasting, find the code that reads what it saves.
+- Locked by: `frontend/src/lib/data/domains/chat_approvals.test.ts`.
+
+### BB-362: The web chat turned underscores inside a word into italics
+
+- Symptom: `run_terminal_command` in a message showed as "runterminalcommand", with "terminal" in italics.
+- Root cause: The inline pattern in `frontend/src/components/ui/Markdown.tsx` matched any pair of underscores, and Markdown counts only those at the edge of a word.
+- Fix: `isInsideWord` in `frontend/src/components/ui/emphasis.ts` leaves those underscores as text, for every alphabet.
+- Avoid: Test text rendering with identifiers and file names, which are what an agent writes most.
+- Locked by: `frontend/src/components/ui/Markdown.test.tsx`.
+
+### BB-363: Recall answered the message before the current one
+
+- Symptom: From the second message on, Hachi recalled facts for your previous message, so a question on a new topic got none that fit.
+  BB-24 describes the same lag for past sessions.
+- Root cause: `_chat_impl_inner` used the search result queued after the last turn and searched again only when there was none.
+- Fix: `recall_for_message` in `src/hachi/core/memory/_recall.py` searches for the current message, and the queued result stands in only when that search fails (ADR-0011).
+- Avoid: Test recall with two messages on different topics, and let background jobs finish between them.
+- Locked by: `tests/integration/test_past_conversation_recall.py`.
+
+### BB-364: A deleted conversation stayed in the interaction log
+
+- Symptom: After you deleted a session, its questions and answers were still in `sessions.db`, for up to 90 days.
+- Root cause: `delete_session` and `delete_sessions_before` removed the session's messages, and `interaction_log` holds a second copy of the same text.
+- Fix: A trigger on `sessions` removes the copy however the session is deleted, and SQLite overwrites the deleted text on disk.
+- Avoid: When you store a second copy of what someone wrote, delete it where the first copy is deleted, and test for the words in the database file.
+- Locked by: `tests/unit/core/sessions/test_turn_search.py`.
+
+### BB-365: Keyword search over memory found no words outside ASCII
+
+- Symptom: A fact saved in a script other than Latin was never found by its own words.
+- Root cause: `_index.py` read only `[A-Za-z0-9]` from the query and used the `ascii` tokenizer, which treats all other letters as part of one word.
+- Fix: `src/hachi/core/storage/_full_text.py` splits queries and stored text alike, by Unicode category, and an index built the old way is replaced.
+- Avoid: Test text search with a script that has combining marks, such as Devanagari.
+- Locked by: `tests/unit/core/test_memory_index_languages.py`.

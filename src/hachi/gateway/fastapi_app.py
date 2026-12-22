@@ -27,7 +27,7 @@ from starlette.staticfiles import StaticFiles
 
 # UC-PERM-006: approvals inbox REST surface. core/security/_approvals.py is a foundation
 # module that is always present, so these imports are direct.
-from hachi.core.config import read_env
+from hachi.core.config import SettingsFileError, read_env
 from hachi.core.security import (
     RateLimiter,
 )
@@ -42,8 +42,11 @@ from hachi.gateway.errors import (
     error_response,
     http_exception_handler,
     register_provider_error_handlers,
+    settings_error_handler,
 )
 from hachi.gateway.middleware.api_prefix import API_PREFIXED_SCOPE_KEY, ApiPrefixMiddleware
+from hachi.gateway.middleware.json_text import JsonTextMiddleware
+from hachi.gateway.middleware.page_navigation import PageNavigationMiddleware
 from hachi.gateway.routes.approvals import build_approvals_router
 from hachi.gateway.routes.authoring import build_authoring_router
 from hachi.gateway.routes.channels import build_channels_router
@@ -250,6 +253,8 @@ def create_gateway_app(
 
     app = FastAPI(title="Hachi Gateway", version="1.0.0", lifespan=_lifespan)
 
+    app.add_middleware(JsonTextMiddleware)
+
     _raw_origins = read_env("HACHI_CORS_ORIGINS") or ""
     _cors_origins: list[str] = (
         [o.strip() for o in _raw_origins.split(",") if o.strip()]
@@ -330,6 +335,7 @@ def create_gateway_app(
         return hashlib.sha256(raw_token.encode()).hexdigest()
 
     app.exception_handler(StarletteHTTPException)(http_exception_handler)
+    app.exception_handler(SettingsFileError)(settings_error_handler)
 
     # Issue 1: SessionExpiredError must be registered BEFORE GatewayProtocolError
     # (it is a subclass).  HTTP 410 Gone tells the frontend the session existed but
@@ -566,7 +572,10 @@ def create_gateway_app(
         _dist = Path(frontend_dist)
         if _dist.is_dir():
             app.mount("/", _SPAStaticFiles(directory=str(_dist), html=True), name="frontend")
+            # Four pages share a URL with an API route, which would win on a refresh.
+            app.add_middleware(PageNavigationMiddleware)
             # The UI always calls "/api", so the gateway strips it when it serves the UI.
+            # Added last, so it runs first and page loads can be told from "/api" calls.
             app.add_middleware(ApiPrefixMiddleware)
             _log.info("Frontend mounted from %s", _dist)
         else:

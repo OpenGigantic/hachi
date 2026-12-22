@@ -37,7 +37,9 @@ _BANNER_DATA = (
 )
 # prose: on
 
-_BEGIN = "<<<UNTRUSTED_CONTENT_BEGIN>>>"
+# Text that contains this was labeled by :func:`guard_untrusted`, whatever tag follows.
+UNTRUSTED_MARK = "<<<UNTRUSTED_CONTENT_BEGIN"
+_BEGIN = f"{UNTRUSTED_MARK}>>>"
 _END = "<<<UNTRUSTED_CONTENT_END>>>"
 _MARKER = re.compile("UNTRUSTED_CONTENT", re.IGNORECASE)
 # The line break is spelled out when a tool returns the label inside JSON.

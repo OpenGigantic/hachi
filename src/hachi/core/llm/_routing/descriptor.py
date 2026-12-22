@@ -24,12 +24,18 @@ class Pricing(BaseModel):
     ``cache_read_mult`` and ``cache_write_mult`` are multipliers relative to the
     base ``input_per_mtok`` price. This mirrors the Anthropic-style accounting already
     in ``cost.py``.
+
+    Some models cost more when the prompt is long. A request whose prompt has more than
+    ``long_prompt_tokens`` tokens, cached ones included, pays every price
+    ``long_prompt_mult`` times.
     """
 
     input_per_mtok: float
     output_per_mtok: float
     cache_read_mult: float = 0.1
     cache_write_mult: float = 1.25
+    long_prompt_tokens: int | None = None
+    long_prompt_mult: float = 1.0
 
 
 class ModelDescriptor(BaseModel):

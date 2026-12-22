@@ -12,19 +12,27 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.rule import Rule
+from rich.text import Text
 
+from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import (
     _apply_quick_setup_if_needed,
+    _load_usable_settings,
     _pre_flight_check,
     _run_first_launch_setup,
 )
 from hachi.cli.gateway_server import _resolve_gateway_auth_token, _start_gateway_server
+from hachi.cli.run_status import TOOLS_RAN, RunStatus, explain, run_status
+from hachi.cli.waiting_notice import WaitingNotice
+from hachi.core.agent import TurnOutcome, read_ending, turn_outcome
 from hachi.core.config import permissions_in_force
 from hachi.core.sessions import SessionStore
+from hachi.core.storage import is_damage
 from hachi.gateway.orchestrator import AgentSession, boot_agent
 from hachi.gateway.workspace import ensure_device_permissions, ensure_workspace
 
 console = Console()
+errors = Console(stderr=True)
 
 
 def _render_event(event_type: str, data: dict[str, Any]) -> None:
@@ -121,6 +129,7 @@ def _run_repl() -> None:
     """Start the compatibility Rich REPL agent session."""
     ensure_workspace()
     _apply_quick_setup_if_needed()
+    stop_if_database_damaged()
 
     # Ensure device permissions exist (runs wizard on first launch)
     ensure_device_permissions(console)
@@ -168,7 +177,7 @@ def _run_repl() -> None:
 
             # Render the final response
             console.print(Rule("[bold magenta]Hachi[/bold magenta]", style="magenta"))
-            console.print(Markdown(response))
+            console.print(Markdown(response if response.strip() else read_ending(response).notice))
 
         except KeyboardInterrupt:
             console.print("\n[dim]Session interrupted. Shutting down...[/dim]")
@@ -244,6 +253,7 @@ def _launch_assistant(
     _apply_quick_setup_if_needed()
     if not _pre_flight_check():
         raise typer.Exit(1)
+    stop_if_database_damaged()
     ensure_device_permissions(console)
 
     if repl:
@@ -304,31 +314,54 @@ def _run_once(prompt: str) -> None:
 
     Powers ``hachi run --once`` (and the bare positional ``hachi run "<task>"``):
     boots an agent, runs one :meth:`AgentSession.chat` turn, writes ONLY the reply
-    to stdout so it pipes byte-clean into scripts and CI, then exits. Diagnostics
-    and errors go through ``console`` (Rich/stderr-ish) so they never contaminate
-    the piped reply on success.
+    to stdout so it pipes byte-clean into scripts and CI, then exits with a
+    :class:`RunStatus`. Everything else, errors included, goes to stderr.
     """
-    try:
-        agent: AgentSession = boot_agent()
-    except Exception as exc:  # noqa: BLE001 - any boot failure is a clean exit 1
-        console.print(f"[bold red]Failed to boot agent:[/] {exc}")
-        console.print(
-            "[yellow]Hint: set your provider API key (e.g. ANTHROPIC_API_KEY) "
-            "or run `hachi setup`.[/yellow]"
-        )
-        raise typer.Exit(1) from None
-
-    try:
-        response = agent.chat(prompt)
-    except Exception as exc:  # noqa: BLE001 - a turn failure is a clean exit 1
-        console.print(f"[bold red]Error:[/] {exc}")
-        raise typer.Exit(1) from None
-    finally:
+    _load_usable_settings(errors)
+    stop_if_database_damaged()
+    with WaitingNotice(_say_notice) as notice:
+        agent = _boot_for_one_task(notice)
         try:
-            agent.shutdown()
-        except Exception:  # noqa: BLE001 - shutdown is best-effort
-            pass
+            response = agent.chat(prompt)
+            tools_ran = bool(agent.loop.last_tool_calls)
+        except Exception as exc:  # noqa: BLE001 - a turn failure is a clean exit 1
+            _say_error("Error:", str(exc) or type(exc).__name__)
+            if agent.loop.last_tool_calls:
+                _say_notice(TOOLS_RAN)
+            raise typer.Exit(RunStatus.FAILED) from None
+        finally:
+            try:
+                agent.shutdown()
+            except Exception:  # noqa: BLE001 - shutdown is best-effort
+                pass
 
-    # Raw echo (not console.print): keep stdout unwrapped and ANSI-free so the
-    # reply pipes cleanly into `jq`, files, and downstream commands.
-    typer.echo(response)
+    outcome = turn_outcome(response)
+    if outcome is not TurnOutcome.EMPTY:
+        # Raw echo (not console.print): keep stdout unwrapped and ANSI-free so the
+        # reply pipes cleanly into `jq`, files, and downstream commands.
+        typer.echo(response)
+    if outcome is not TurnOutcome.FINISHED:
+        _say_notice(explain(outcome, tools_ran=tools_ran))
+        raise typer.Exit(run_status(outcome))
+
+
+def _say_error(label: str, reason: str) -> None:
+    """Print a failure on stderr, with *reason* as plain text on the same line."""
+    errors.print(Text.assemble((label, "bold red"), " ", reason), soft_wrap=True)
+
+
+def _say_notice(line: str) -> None:
+    """Print *line* on stderr."""
+    errors.print(Text(line, style="yellow"), soft_wrap=True)
+
+
+def _boot_for_one_task(notice: WaitingNotice) -> AgentSession:
+    """Boot the agent for one task, or say why it can't start and exit."""
+    try:
+        return boot_agent(on_event=notice.on_event)
+    except Exception as exc:  # noqa: BLE001 - any boot failure is a clean exit 1
+        if is_damage(exc):
+            stop_if_database_damaged(thorough=True)
+        _say_error("Failed to boot agent:", str(exc) or type(exc).__name__)
+        _say_notice("Run `hachi doctor` to see what is wrong.")
+        raise typer.Exit(RunStatus.FAILED) from None

@@ -11,6 +11,7 @@ from rich.panel import Panel
 from rich.prompt import Prompt
 
 from hachi.core.config import (
+    InvalidCostCapError,
     OnboardingService,
     ResolvedConfig,
     SettingsFileError,
@@ -19,27 +20,42 @@ from hachi.core.config import (
     load_effective_config,
     load_saved_settings,
     persist_provider_api_key_with_fallback,
+    resolve_enforced_caps,
     write_first_permissions,
 )
 
 console = Console()
 
 
-def _load_usable_settings() -> ResolvedConfig:
+def _load_usable_settings(output: Console | None = None) -> ResolvedConfig:
     """Read the settings file, or stop the start and say what is wrong with it.
 
     Starting on the defaults instead would send prompts to another provider and drop
     the spending limits the file sets.
 
+    Args:
+        output: Where to say what is wrong. Defaults to stdout.
+
     Raises:
-        typer.Exit: If the file can't be parsed or holds an invalid value.
+        typer.Exit: If the file can't be parsed or holds an invalid value, or if an
+            environment variable holds a spending cap that Hachi can't enforce.
     """
     try:
-        return load_saved_settings(get_hachi_paths())
+        settings = load_saved_settings(get_hachi_paths())
+        resolve_enforced_caps(settings.limits.model_dump())
+        return settings
+    except InvalidCostCapError as exc:
+        (output or console).print(
+            f"[bold red]Hachi can't enforce your spending cap.[/bold red]\n{escape(exc.detail)}.\n"
+            "Change the variable or unset it, then start Hachi again.",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1) from exc
     except SettingsFileError as exc:
-        console.print(
+        (output or console).print(
             f"[bold red]Hachi can't use your settings file.[/bold red]\n{escape(exc.detail)}\n"
-            "Fix the file, or move it away to set up Hachi again. Hachi didn't change it.",
+            "Fix the file, then check it with hachi config-validate. Or move it away to set up "
+            "Hachi again. Hachi didn't change it.",
             soft_wrap=True,
         )
         raise typer.Exit(1) from exc

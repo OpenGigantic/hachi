@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from fastapi.responses import JSONResponse
 
-from hachi.core.llm import LLMNotConfiguredError
+from hachi.core.config import SettingsFileError
+from hachi.core.llm import LLMNotConfiguredError, ProviderReplyError
 from hachi.core.security import redact_secrets
 from hachi.gateway.schemas.errors import ErrorResponse
 
@@ -59,6 +60,13 @@ def error_response(
         content=ErrorResponse(code=code, message=message, details=details).model_dump(mode="json"),
         headers=headers,
     )
+
+
+async def settings_error_handler(_request: Request, exc: SettingsFileError) -> JSONResponse:
+    """Say which file and key to fix, when the settings broke under a running gateway."""
+    logger.error("Hachi can't use the settings: %s", exc.detail)
+    message = f"Hachi can't use your settings file. {exc.detail}"
+    return error_response(status_code=exc.http_status, code="invalid_settings", message=message)
 
 
 async def http_exception_handler(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
@@ -173,6 +181,14 @@ def register_provider_error_handlers(app: FastAPI) -> None:
             status_code=503,
             code="provider_not_configured",
             message=str(exc) or "No LLM provider is configured.",
+        )
+
+    @app.exception_handler(ProviderReplyError)
+    async def _provider_reply_error_handler(
+        _request: Request, exc: ProviderReplyError
+    ) -> JSONResponse:
+        return _failed_turn_response(
+            status_code=exc.http_status, code="provider_unavailable", message=exc.detail
         )
 
     @app.exception_handler(httpx.HTTPStatusError)

@@ -153,7 +153,7 @@ def test_a_refusal_states_the_cap_the_spend_the_estimate_and_the_fix() -> None:
     assert "session cost cap" in reply
     assert "$0.15" in reply  # the cap
     assert "$0.1050" in reply  # already spent
-    assert "$0.0842" in reply  # 8,192 output tokens, a short prompt, and a tool
+    assert "$0.0837" in reply  # 8,192 output tokens, a short prompt, and a tool
     assert "limits.max_session_cost_usd" in reply
     assert "agent.max_tokens" in reply
 
@@ -176,6 +176,16 @@ def test_the_prompt_counts_toward_the_estimate() -> None:
 
     assert session.ask("word " * 2_000).startswith(REFUSED)  # about 4,000 tokens of input
     assert session.llm.requests == 0
+
+
+@pytest.mark.parametrize(("words", "requests"), [(10_000, 1), (60_000, 0)])
+def test_the_estimate_uses_the_price_of_a_long_prompt(words: int, requests: int) -> None:
+    """BB-367: Haiku 5.5 costs five times as much for a prompt over 100,000 tokens."""
+    session = _Harness(_PaidModel(model="claude-haiku-5-5"), max_cost_usd=0.03)
+
+    session.ask("word " * words)  # about 20,000 and 120,000 tokens of input
+
+    assert session.llm.requests == requests
 
 
 def test_tool_schemas_count_toward_the_estimate() -> None:

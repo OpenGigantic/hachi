@@ -393,7 +393,9 @@ def _make_view_image(
 
                 resolved = router.select(Capability.VISION, RouteConstraints(needs_vision=True))
                 vision_client = resolved.client
-                vision_provider = resolved.descriptor.provider
+                vision_provider = (
+                    getattr(resolved, "provider_kind", "") or resolved.descriptor.provider
+                )
 
                 # Resize before encoding.
                 raw, media_type = _resize_if_needed(raw, media_type)
@@ -442,7 +444,8 @@ def _make_view_image(
         return (
             f"Image '{label}' ({size_kb} KB, {media_type}) was loaded, but no vision-capable "
             f"model is available. Configure a vision model (e.g. claude-opus-4 or gpt-4o) "
-            f"under [routing.capabilities].vision in settings.toml to enable image analysis."
+            f"under [routing.capabilities].vision in settings.toml, and set up its provider "
+            f"under [providers], to enable image analysis."
         )
 
     return view_image

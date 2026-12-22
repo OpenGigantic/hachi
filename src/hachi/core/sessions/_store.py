@@ -22,11 +22,12 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.config import get_hachi_paths
-from hachi.core.sessions import _modality_spend, _open
+from hachi.core.sessions import _modality_spend, _open, _turn_search
 
 logger = logging.getLogger(__name__)
 
 _BEFORE_CUTOFF = "FROM sessions WHERE started_at < ?"
+
 
 class SessionStore:
     """SQLite-backed session persistence for cross-session search and analytics.
@@ -159,6 +160,7 @@ class SessionStore:
         self._conn.commit()
         _modality_spend.ensure_modality_spend_table(self._conn)
         self._migrate_schema()
+        self.turns = _turn_search.TurnStore(self._conn, self._lock)
 
     def _migrate_schema(self) -> None:
         """Apply additive migrations to databases created by older versions.

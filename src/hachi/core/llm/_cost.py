@@ -9,14 +9,18 @@ meant to give the user live feedback on spend, not billing-grade accuracy.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import logging
 import threading
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from hachi.core.llm._client import TokenUsage
 from hachi.core.llm._spend_scope import SpendScope
+
+if TYPE_CHECKING:
+    from hachi.core.llm._routing.descriptor import Pricing
 
 logger = logging.getLogger(__name__)
 
@@ -34,17 +38,16 @@ class _PricingProvider(Protocol):
 # Prices come from src/hachi/data/model-registry.json, so add models there,
 # not here. This dict is a computed shim so call-sites that key into MODEL_PRICING
 # by exact id continue to work.
-def _build_model_pricing() -> dict[str, tuple[float, float]]:
+def _load_bundled_prices() -> dict[str, Pricing]:
     from hachi.core.llm._routing.registry_data import load_model_registry_json
 
-    result: dict[str, tuple[float, float]] = {}
-    for desc in load_model_registry_json():
-        if desc.pricing is not None:
-            result[desc.id] = (desc.pricing.input_per_mtok, desc.pricing.output_per_mtok)
-    return result
+    return {d.id: d.pricing for d in load_model_registry_json() if d.pricing is not None}
 
 
-MODEL_PRICING: dict[str, tuple[float, float]] = _build_model_pricing()
+_BUNDLED_PRICES = _load_bundled_prices()
+MODEL_PRICING: dict[str, tuple[float, float]] = {
+    model: (price.input_per_mtok, price.output_per_mtok) for model, price in _BUNDLED_PRICES.items()
+}
 # BB-56: an unrecognized model id (e.g. an Ollama-served local model, or any
 # other id with no entry in MODEL_PRICING/the registry) prices at $0 rather than
 # a fictional nonzero guess. A nonzero default makes up a real-looking bill for
@@ -290,13 +293,7 @@ def record_background_usage(
         Estimated USD cost recorded (``0.0`` on a pricing miss or any error).
     """
     try:
-        in_price, out_price = pricing_for(model)
-        cost: float = (
-            usage.input_tokens * in_price
-            + usage.cache_read_tokens * in_price * _CACHE_READ_MULTIPLIER
-            + usage.cache_creation_tokens * in_price * _CACHE_WRITE_MULTIPLIER
-            + usage.output_tokens * out_price
-        ) / 1_000_000
+        cost = _usage_cost(usage, known_pricing(model, prompt_tokens=_prompt_tokens(usage)))
         if cost <= 0:
             return 0.0
 
@@ -328,6 +325,28 @@ def record_background_usage(
         return 0.0
 
 
+def _prompt_tokens(usage: TokenUsage) -> int:
+    return usage.input_tokens + usage.cache_read_tokens + usage.cache_creation_tokens
+
+
+def _usage_cost(usage: TokenUsage, pricing: tuple[float, float, float, float] | None) -> float:
+    """Return the USD cost of one call, or 0.0 when its model has no known price.
+
+    The input counters don't overlap: ``input_tokens`` is what the cache didn't hold, so
+    each counter is priced at its own rate. The cache multipliers are per-model, because
+    providers differ (Anthropic reads at about 0.1x, OpenAI at about 0.5x).
+    """
+    if pricing is None:
+        return 0.0
+    in_price, out_price, cache_read_mult, cache_write_mult = pricing
+    return (
+        usage.input_tokens * in_price
+        + usage.cache_read_tokens * in_price * cache_read_mult
+        + usage.cache_creation_tokens * in_price * cache_write_mult
+        + usage.output_tokens * out_price
+    ) / 1_000_000
+
+
 def pricing_for(model: str) -> tuple[float, float]:
     """Return (input, output) USD-per-Mtoken for a model id (longest prefix wins)."""
     pricing = known_pricing(model)
@@ -335,32 +354,33 @@ def pricing_for(model: str) -> tuple[float, float]:
 
 
 def known_pricing(
-    model: str, registry: _PricingProvider | None = None
+    model: str, registry: _PricingProvider | None = None, prompt_tokens: int = 0
 ) -> tuple[float, float, float, float] | None:
     """Return (input, output, cache_read_mult, cache_write_mult), or ``None`` if unpriced.
 
     The registry's price wins over the bundled table's. ``None`` means nobody has priced
     the model, which :func:`pricing_for` and :class:`CostTracker` count as $0 (BB-56).
+    A model can cost more when *prompt_tokens*, cached ones included, is large (BB-367).
     """
+    price: object | None = None
     if registry is not None:
-        try:
-            result = registry.pricing_for_model(model)
-            if result is not None:
-                return (
-                    float(getattr(result, "input_per_mtok", 0.0)),
-                    float(getattr(result, "output_per_mtok", 0.0)),
-                    float(getattr(result, "cache_read_mult", _CACHE_READ_MULTIPLIER)),
-                    float(getattr(result, "cache_write_mult", _CACHE_WRITE_MULTIPLIER)),
-                )
-        except Exception:
-            pass
-    model = (model or "").lower()
-    best: tuple[float, float] | None = None
-    best_len = -1
-    for prefix, price in MODEL_PRICING.items():
-        if model.startswith(prefix) and len(prefix) > best_len:
-            best, best_len = price, len(prefix)
-    return None if best is None else (*best, _CACHE_READ_MULTIPLIER, _CACHE_WRITE_MULTIPLIER)
+        with contextlib.suppress(Exception):
+            price = registry.pricing_for_model(model)
+    if price is None:
+        model = (model or "").lower()
+        prefixes = [prefix for prefix in _BUNDLED_PRICES if model.startswith(prefix)]
+        if not prefixes:
+            return None
+        price = _BUNDLED_PRICES[max(prefixes, key=len)]
+    threshold = getattr(price, "long_prompt_tokens", None)
+    is_long = threshold is not None and prompt_tokens > threshold
+    scale = float(getattr(price, "long_prompt_mult", 1.0)) if is_long else 1.0
+    return (
+        float(getattr(price, "input_per_mtok", 0.0)) * scale,
+        float(getattr(price, "output_per_mtok", 0.0)) * scale,
+        float(getattr(price, "cache_read_mult", _CACHE_READ_MULTIPLIER)),
+        float(getattr(price, "cache_write_mult", _CACHE_WRITE_MULTIPLIER)),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -473,7 +493,7 @@ class CostTracker:
         # Unlabelled calls are bucketed under "unattributed".
         self._by_feature: dict[str, list[float]] = {}
 
-    def _resolve_pricing(self, model: str) -> tuple[float, float, float, float]:
+    def _resolve_pricing(self, model: str, usage: TokenUsage) -> tuple[float, float, float, float]:
         """Return (input, output, cache_read_mult, cache_write_mult), registry-backed.
 
         The cache multipliers are per-model because providers differ: Anthropic
@@ -483,7 +503,7 @@ class CostTracker:
         module constants when no registry/descriptor pricing is available.
         """
         unpriced = (*_DEFAULT_PRICING, _CACHE_READ_MULTIPLIER, _CACHE_WRITE_MULTIPLIER)
-        return known_pricing(model, self._registry) or unpriced
+        return known_pricing(model, self._registry, _prompt_tokens(usage)) or unpriced
 
     def _provider_for_model(self, model: str) -> str:
         """Return the provider name for *model*, or ``""`` when unknown."""
@@ -509,18 +529,7 @@ class CostTracker:
                      e.g. ``"chat"``, ``"titling"``, ``"extraction"``, ``"compaction"``.
                      Unlabelled calls are bucketed under ``"unattributed"``.
         """
-        in_price, out_price, cache_read_mult, cache_write_mult = self._resolve_pricing(model)
-        # input_tokens, cache_read and cache_creation are SEPARATE, mutually-exclusive
-        # counters (input_tokens is the fresh, non-cached portion), so they are additive:
-        # price fresh input at the base rate, cache reads cheaper, cache writes pricier.
-        # The multipliers are per-model (Anthropic ~0.1x read / 1.25x write; OpenAI ~0.5x
-        # read) so each provider's cache economics are honored, not assumed.
-        cost = (
-            usage.input_tokens * in_price
-            + usage.cache_read_tokens * in_price * cache_read_mult
-            + usage.cache_creation_tokens * in_price * cache_write_mult
-            + usage.output_tokens * out_price
-        ) / 1_000_000
+        cost = _usage_cost(usage, self._resolve_pricing(model, usage))
 
         _feature = feature or "unattributed"
 
@@ -562,7 +571,7 @@ class CostTracker:
         """
         from hachi.core.llm._cache_observability import cache_call_metrics
 
-        in_price, out_price, cache_read_mult, cache_write_mult = self._resolve_pricing(model)
+        in_price, out_price, cache_read_mult, cache_write_mult = self._resolve_pricing(model, usage)
         metrics: dict[str, float | int | str] = cache_call_metrics(
             model=model,
             usage=usage,

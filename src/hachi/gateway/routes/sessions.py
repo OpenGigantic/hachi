@@ -37,6 +37,7 @@ def _build_augmented_prompt(prompt: str, attachment_ids: list[str]) -> str:
         return prompt
     try:
         from hachi.core.config import get_hachi_paths
+        from hachi.core.sessions import ATTACHED_FILE
         from hachi.core.storage import FileMetaStore, LocalStorageProvider
 
         paths = get_hachi_paths()
@@ -62,7 +63,7 @@ def _build_augmented_prompt(prompt: str, attachment_ids: list[str]) -> str:
                         with storage.open(meta.extracted_text_ref) as f:
                             text = f.read().decode("utf-8", errors="replace")
                         shown = truncate_guarded(text, 4096)
-                        parts.append(f"[Attached file: {meta.name}]\n{shown}")
+                        parts.append(f"{ATTACHED_FILE}{meta.name}]\n{shown}")
                     except Exception:
                         parts.append(f"[Attached file: {meta.name} — extraction pending]")
                 else:

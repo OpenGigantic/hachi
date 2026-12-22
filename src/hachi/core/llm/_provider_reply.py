@@ -1,0 +1,161 @@
+"""Tells a model's reply from a web page, an error, or other text.
+
+A server can answer 200 OK without sending a model's reply: a network's sign-in page,
+a wrong address, or a failure described in the body. Hachi must not show those as an
+empty answer (BB-354).
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+
+import httpx
+
+from hachi.core.errors import HachiError
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+_CHECK_ADDRESS = "Check provider.base_url and provider.kind in settings.toml"
+# How many lines of an answer in an unknown format to keep, to look for a reason in it.
+_KEPT_LINES = 200
+
+
+class ProviderReplyError(HachiError):
+    """The model's server sent no usable reply.
+
+    Attributes:
+        transient: False when the same request would fail the same way, so nothing
+            repeats it. None leaves that to the caller's own rules.
+        status_code: The HTTP status that the server put in the body, or None.
+    """
+
+    def __init__(
+        self, detail: str, *, transient: bool | None = False, status_code: int | None = None
+    ) -> None:
+        super().__init__(detail, code="provider.no_usable_reply", http_status=503)
+        self.transient = transient
+        self.status_code = status_code
+
+
+def server_of(url: httpx.URL | str) -> str:
+    """Return the scheme, host, and port of *url*, without any path or credentials."""
+    parsed = httpx.URL(url)
+    return f"{parsed.scheme}://{parsed.netloc.decode('ascii')}"
+
+
+def is_web_page(response: httpx.Response) -> bool:
+    """Return whether *response* is a successful answer that holds a web page."""
+    return response.is_success and "text/html" in response.headers.get("content-type", "").lower()
+
+
+def web_page_message(server: str) -> str:
+    """Say that *server* sent a web page, and what to check."""
+    return (
+        f"{server} sent a web page instead of a model's reply. {_CHECK_ADDRESS}, and "
+        "check whether your network asks you to sign in."
+    )
+
+
+def raise_reported_failure(data: Mapping[str, Any], base_url: str) -> None:
+    """Raise when a decoded body describes a failure instead of holding a reply.
+
+    Args:
+        data: The body, or one part of a streamed answer.
+        base_url: The address that the request went to.
+
+    Raises:
+        ProviderReplyError: The body describes a failure.
+    """
+    reason = _reported_failure(data)
+    if reason is None:
+        return
+    error = data["error"]
+    code = error.get("code") if isinstance(error, dict) else None
+    raise ProviderReplyError(
+        f"{server_of(base_url)} reported an error: {reason}",
+        transient=None,
+        status_code=code if isinstance(code, int) else None,
+    )
+
+
+def unreadable_message(server: str) -> str:
+    """Say that *server* sent something in an unknown format, and what to check."""
+    return f"{server} sent a reply that Hachi can't read. {_CHECK_ADDRESS}."
+
+
+class StreamedReplyCheck:
+    """Checks that a streamed answer is a model's reply and not some other text."""
+
+    def __init__(self, base_url: str) -> None:
+        self._base_url = base_url
+        self._has_part = False
+        self._has_ended = False
+        self._other_lines: list[str] = []
+
+    def is_event(self, line: str) -> bool:
+        """Return whether *line* carries a part of the answer or the end mark."""
+        if line.startswith("data: "):
+            self._has_ended = self._has_ended or line[6:].strip() == "[DONE]"
+            return True
+        is_field = line.startswith(("data:", "event:", "id:", "retry:", ":"))
+        if line and not is_field and len(self._other_lines) < _KEPT_LINES:
+            self._other_lines.append(line)
+        return False
+
+    def read_part(self, text: str) -> dict[str, Any] | None:
+        """Return one decoded part, or None when *text* isn't a JSON object.
+
+        Raises:
+            ProviderReplyError: The part describes a failure.
+        """
+        try:
+            part = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(part, dict):
+            return None
+        self._has_part = True
+        raise_reported_failure(part, self._base_url)
+        choices = part.get("choices")
+        if choices and choices[0].get("finish_reason"):
+            self._has_ended = True
+        return part
+
+    def finish(self) -> None:
+        """Check the whole answer once it has ended. An empty one passes.
+
+        Raises:
+            ProviderReplyError: The server sent something else than a streamed reply, or
+                closed the connection before the reply had ended.
+        """
+        if self._other_lines and not self._has_part:
+            raise _unreadable(self._base_url, "\n".join(self._other_lines))
+        if self._has_part and not self._has_ended:
+            server = server_of(self._base_url)
+            raise ProviderReplyError(
+                f"{server} closed the connection before the reply had ended.", transient=None
+            )
+
+
+def _unreadable(base_url: str, text: str) -> ProviderReplyError:
+    """Return the error for an answer in an unknown format, with any reason *text* gives."""
+    try:
+        reason = _reported_failure(json.loads(text))
+    except ValueError:
+        reason = None
+    server = server_of(base_url)
+    if reason:
+        return ProviderReplyError(f"{server} reported an error: {reason}")
+    return ProviderReplyError(unreadable_message(server))
+
+
+def _reported_failure(data: object) -> str | None:
+    """Return the reason in a body such as ``{"error": {"message": "..."}}``, or None."""
+    error = data.get("error") if isinstance(data, dict) else None
+    if not error:
+        return None
+    if isinstance(error, dict):
+        return str(error.get("message") or error.get("type") or "no reason given")
+    return str(error)

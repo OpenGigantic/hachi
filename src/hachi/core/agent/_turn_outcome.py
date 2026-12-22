@@ -1,0 +1,87 @@
+"""How a turn ended, read from the reply that the execution loop returned.
+
+The loop doesn't raise when something stops a turn. It returns a reply that starts with
+a marker, or ends with a note when the model's answer isn't whole.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from hachi.core.llm import LLMResponse
+
+# ExecutionLoop.run() does NOT raise when max_iterations is exhausted. It
+# returns this prefix in a partial-summary string instead (see run()'s
+# SESSION_ITERATION_LIMIT branch). Callers that need to tell "the task
+# finished" from "the loop was cut off mid-task" (e.g. SubAgentRuntime
+# mapping this to a non-SUCCESS status) must check for this prefix on the
+# returned string. There is no exception to catch.
+INCOMPLETE_RESULT_PREFIX = "[INCOMPLETE]"
+
+# BB-114: ends a returned answer that the output-token limit cut off.
+_CUT_OFF_NOTE = (
+    "\n\n[Response truncated: the model reached its output-token limit. "
+    "Reply 'continue' for the rest.]"
+)
+# BB-376: ends a returned answer that broke off, followed by the reason.
+_BROKEN_OFF_NOTE = "[Response incomplete: "
+
+
+class TurnOutcome(StrEnum):
+    """How a turn ended."""
+
+    FINISHED = "finished"
+    EMPTY = "empty"
+    SPENDING_LIMIT = "spending_limit"
+    STEP_LIMIT = "step_limit"
+    TIME_LIMIT = "time_limit"
+    CANCELLED = "cancelled"
+    SUSPENDED = "suspended"
+    CUT_OFF = "cut_off"
+    BROKEN_OFF = "broken_off"
+
+
+_PREFIXES = {
+    "[BUDGET LIMIT REACHED]": TurnOutcome.SPENDING_LIMIT,
+    INCOMPLETE_RESULT_PREFIX: TurnOutcome.STEP_LIMIT,
+    "[TIME LIMIT REACHED]": TurnOutcome.TIME_LIMIT,
+    "[CANCELLED]": TurnOutcome.CANCELLED,
+    "[WORKFLOW SUSPENDED]": TurnOutcome.SUSPENDED,
+}
+
+
+def turn_outcome(reply: str) -> TurnOutcome:
+    """Return how the turn that produced *reply* ended."""
+    for prefix, outcome in _PREFIXES.items():
+        if reply.startswith(prefix):
+            return outcome
+    if reply.endswith(_CUT_OFF_NOTE):
+        return TurnOutcome.CUT_OFF
+    last_paragraph = reply.rpartition("\n\n")[2]
+    if last_paragraph.startswith(_BROKEN_OFF_NOTE) and last_paragraph.endswith("]"):
+        return TurnOutcome.BROKEN_OFF
+    return TurnOutcome.FINISHED if reply.strip() else TurnOutcome.EMPTY
+
+
+def stop_detail(reply: str, outcome: TurnOutcome) -> tuple[str, str]:
+    """Return what a stopped turn's reply says about its cause, and the model's text in it.
+
+    Only a spending limit and a wait have a cause to name. Only a turn that a person or the
+    time limit stopped has text from the model.
+    """
+    after_marker = reply.partition("]")[2].strip()
+    if outcome in {TurnOutcome.SPENDING_LIMIT, TurnOutcome.SUSPENDED}:
+        return after_marker, ""
+    if outcome is TurnOutcome.TIME_LIMIT:
+        return "", after_marker.partition(" Partial: ")[2]
+    return "", after_marker if outcome is TurnOutcome.CANCELLED else ""
+
+
+def unfinished_note(response: LLMResponse) -> str:
+    """Return what to add to an answer that isn't whole, or an empty string."""
+    if response.interruption:
+        reason = " ".join(response.interruption.split())
+        return f"\n\n{_BROKEN_OFF_NOTE}{reason} Reply 'continue' for the rest.]"
+    return _CUT_OFF_NOTE if response.stop_reason in {"max_tokens", "length"} else ""

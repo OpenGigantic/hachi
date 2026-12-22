@@ -13,6 +13,7 @@ import typer
 from rich.console import Console
 from rich.panel import Panel
 
+from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import _apply_quick_setup_if_needed, _pre_flight_check
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, resident_worker, set_active_runtime
 from hachi.core.config import (
@@ -299,6 +300,7 @@ def _run_gateway_http_server(host: str, port: int, attach_runtime: bool) -> None
     _apply_quick_setup_if_needed()
     if not _pre_flight_check():
         raise typer.Exit(1)
+    stop_if_database_damaged()
     server: GatewayHTTPServer | None = None
     runtime: _InProcessGatewayRuntime | None = None
     try:

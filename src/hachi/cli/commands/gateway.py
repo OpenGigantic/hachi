@@ -15,6 +15,7 @@ from rich.padding import Padding
 from rich.panel import Panel
 
 from hachi.cli.activity_log import ActivityLog
+from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import _apply_quick_setup_if_needed, _pre_flight_check
 from hachi.cli.frontend_build import find_frontend_dist
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, set_active_runtime
@@ -206,6 +207,7 @@ def serve(
     _apply_quick_setup_if_needed()
     if not _pre_flight_check():
         raise typer.Exit(1)
+    stop_if_database_damaged()
 
     log_path = _start_log_file()
     activity = ActivityLog(console)

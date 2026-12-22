@@ -115,9 +115,19 @@ def _hachi_home_env_pairs(home: str) -> list[tuple[str, str]]:
     return pairs
 
 
+def _hermetic_home_parent() -> str | None:
+    """Return where to create the suite's home, or None for the default temp folder.
+
+    Nobody's home is inside /tmp, but on Linux the default temp folder is /tmp. A command
+    on /tmp would then also reach the home's blocked folders, and be refused for that.
+    """
+    in_tmp = Path(tempfile.gettempdir()).resolve().is_relative_to(Path("/tmp").resolve())
+    return "/var/tmp" if in_tmp and os.access("/var/tmp", os.W_OK) else None
+
+
 _REAL_HOME = str(Path.home())
 if os.environ.get("HACHI_PYTEST_REAL_HOME") != "1":
-    _HERMETIC_HOME = tempfile.mkdtemp(prefix="hachi-pytest-home-")
+    _HERMETIC_HOME = tempfile.mkdtemp(prefix="hachi-pytest-home-", dir=_hermetic_home_parent())
     for _var, _target in _hachi_home_env_pairs(_HERMETIC_HOME):
         os.makedirs(_target, exist_ok=True)
         os.environ[_var] = _target
