@@ -41,7 +41,9 @@ interface GatewayAskBeforeSettings {
 }
 
 interface GatewayPermissionsSettings {
+  /** The tier in force, which can be stricter than the saved one. */
   tier?: 'sandbox' | 'guided' | 'unrestricted';
+  tier_notice?: string | null;
   ask_before?: GatewayAskBeforeSettings;
 }
 
@@ -172,6 +174,7 @@ async function _loadConfigImpl(): Promise<void> {
     const dailyCap = adaptSpendCap(rawConfig?.limits?.daily_cap_usd);
     useStore.getState().hydrate({
       safety,
+      safetyNotice: rawConfig?.permissions?.tier_notice ?? null,
       askRules,
       provider,
       taskCap: adaptSpendCap(rawConfig?.limits?.per_task_cap_usd),
@@ -187,6 +190,7 @@ async function _loadConfigImpl(): Promise<void> {
       // the fixture provider/safety config as if it were real gateway data.
       useStore.getState().hydrate({
         safety: 'standard',
+        safetyNotice: "Hachi's settings didn't load, so the safety level in force is unknown.",
         provider: { name: 'anthropic', model: 'claude-haiku-4-5', key: '' },
         configLoaded: true,
       });
@@ -241,7 +245,11 @@ export async function setSafetyLive(level: SafetyLevel): Promise<void> {
     // Re-read config to confirm the write landed and clear any stale dedupe
     // result from a concurrent loadConfig() that ran before the PUT committed.
     await loadConfig();
-    useStore.getState().showToast('Safety level updated', 'success');
+    if (useStore.getState().safety === level) {
+      useStore.getState().showToast('Safety level updated', 'success');
+    } else {
+      useStore.getState().showToast('Saved, but a stricter safety level still applies.', 'blocked');
+    }
   } catch {
     useStore.getState().setSafety(previous);
     useStore.getState().showToast('Permissions not saved. Check that Hachi is running.', 'blocked');

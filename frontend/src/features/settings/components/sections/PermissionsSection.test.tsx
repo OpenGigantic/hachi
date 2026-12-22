@@ -26,6 +26,7 @@ afterEach(() => {
   vi.clearAllMocks();
   useStore.setState({
     safety: 'standard',
+    safetyNotice: null,
     configLoaded: false,
     askRules: [],
     allowedFolders: [],
@@ -71,5 +72,25 @@ describe('PermissionsSection safety radiogroup: WAI-ARIA commit on activation', 
     fireEvent.click(screen.getByRole('radio', { name: /Standard/i }));
     expect(mockSetSafetyLive).toHaveBeenCalledTimes(1);
     expect(mockSetSafetyLive).toHaveBeenCalledWith('standard');
+  });
+});
+
+describe('PermissionsSection safety notice (BB-369)', () => {
+  async function show(safetyNotice: string | null) {
+    useStore.setState({ safety: 'guarded', safetyNotice, configLoaded: true });
+    const { default: PermissionsSection } = await import('./PermissionsSection');
+    render(<PermissionsSection />);
+  }
+
+  it('explains next to the levels why a stricter one applies', async () => {
+    await show('settings.toml says guided and device-permissions.og says sandbox.');
+
+    expect(screen.getByRole('status').textContent).toContain('settings.toml says guided');
+  });
+
+  it('shows no notice when the saved level is the one in force', async () => {
+    await show(null);
+
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });

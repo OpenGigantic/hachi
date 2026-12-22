@@ -59,6 +59,14 @@ class TierChange:
     backup: Path | None = None
 
 
+def read_permissions_tier(path: Path) -> str | None:
+    """Return the tier that the permissions file names, or None if it names none."""
+    rules = read_rules(path)
+    if "tier" not in rules.get(TIER_SECTION, PermissionNode()).config:
+        return None
+    return rules[TIER_SECTION].config["tier"]
+
+
 def set_permissions_tier(path: Path, tier: str, folders: Sequence[str] | None = None) -> TierChange:
     """Put *tier* into the permissions file at *path*, and keep the user's own rules.
 
@@ -78,7 +86,7 @@ def set_permissions_tier(path: Path, tier: str, folders: Sequence[str] | None = 
         _write(path, generate_permissions_og(tier, chosen))
         return TierChange()
     saved = read_rules(path)
-    if TIER_SECTION in saved and "tier" in saved[TIER_SECTION].config:
+    if "tier" in saved.get(TIER_SECTION, PermissionNode()).config:
         rules = rules_for_tier(saved, tier, _TIER_DEFAULTS)
         if chosen:
             rules = set_by_user(rules, _ALLOWED_FOLDERS, ", ".join(chosen))

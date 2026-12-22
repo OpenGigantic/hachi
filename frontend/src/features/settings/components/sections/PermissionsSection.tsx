@@ -126,6 +126,7 @@ function AddChipButton({ label, onClick }: { label: string; onClick: () => void 
 export default function PermissionsSection() {
   const configLoaded = useStore((s) => s.configLoaded);
   const safety = useStore((s) => s.safety);
+  const safetyNotice = useStore((s) => s.safetyNotice);
   const askRules = useStore((s) => s.askRules);
   const allowedFolders = useStore((s) => s.allowedFolders);
   const allowedCommands = useStore((s) => s.allowedCommands);
@@ -279,6 +280,13 @@ export default function PermissionsSection() {
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {safetyNotice && (
+          <div role="status" className={styles.levelNotice}>
+            <Icon name="alert" size={15} />
+            {safetyNotice}
           </div>
         )}
 

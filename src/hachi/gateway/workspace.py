@@ -16,9 +16,11 @@ from hachi.core.config import (
     ensure_directories,
     get_hachi_paths,
     load_effective_config,
+    permissions_in_force,
+    save_permission_tier,
     write_global_config,
 )
-from hachi.core.security import generate_permissions_og, permissions_hint
+from hachi.core.security import permissions_hint
 from hachi.core.skills import install_core_skill_packs, install_skill_pack
 
 if TYPE_CHECKING:
@@ -361,13 +363,7 @@ def run_permissions_wizard(console: Console) -> str:
         if path_input.strip().lower() != "default":
             custom_paths = [p.strip() for p in path_input.split(",") if p.strip()]
 
-    # Generate and write the file
-    content = generate_permissions_og(tier, custom_paths)
-    permissions_file = get_permissions_file()
-    permissions_file.parent.mkdir(parents=True, exist_ok=True)
-
-    with open(permissions_file, "w", encoding="utf-8") as f:
-        f.write(content)
+    save_permission_tier(tier, custom_paths, permissions_file=get_permissions_file())
 
     # Confirmation
     info = TIER_INFO[tier]
@@ -410,18 +406,17 @@ def show_current_permissions(console: Console) -> None:
     from rich.panel import Panel
     from rich.table import Table
 
-    from hachi.core.security import PermissionGate
-
     permissions_file = get_permissions_file()
 
     if not permissions_file.exists():
         console.print(
-            "[yellow]No device-permissions.og found. Run 'hachi run' to set up "
-            "permissions.[/yellow]"
+            "[yellow]No device-permissions.og found, so Hachi uses the sandbox tier. "
+            "Run 'hachi run' to set up permissions.[/yellow]"
         )
         return
 
-    gate = PermissionGate(permissions_file)
+    permissions = permissions_in_force(permissions_file)
+    gate = permissions.gate
 
     # Build info table
     table = Table(show_header=False, box=None, padding=(0, 2))
@@ -472,3 +467,5 @@ def show_current_permissions(console: Console) -> None:
             padding=(1, 1),
         )
     )
+    if permissions.notice:
+        console.print(permissions.notice, style="yellow", markup=False)

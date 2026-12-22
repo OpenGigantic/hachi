@@ -32,7 +32,11 @@ if TYPE_CHECKING:
         generate_permissions_og,
         permissions_hint,
     )
-    from hachi.core.security._permissions_file import set_permissions_tier
+    from hachi.core.security._permissions_file import (
+        TierChange,
+        read_permissions_tier,
+        set_permissions_tier,
+    )
     from hachi.core.security._process_containment import run_contained
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
     from hachi.core.security._read_only_tier import ToolAccess
@@ -96,6 +100,8 @@ _EXPORTS = {
     "PermissionResult": "_permissions",
     "generate_permissions_og": "_permissions",
     "permissions_hint": "_permissions",
+    "TierChange": "_permissions_file",
+    "read_permissions_tier": "_permissions_file",
     "set_permissions_tier": "_permissions_file",
     "run_contained": "_process_containment",
     "OutboundRateLimiter": "_rate_limit",
@@ -147,6 +153,7 @@ __all__ = [
     "SandboxBackend",
     "SecretStore",
     "SecretStoreTimeoutError",
+    "TierChange",
     "ToolAccess",
     "TreeScanError",
     "TurnApprovals",
@@ -163,6 +170,7 @@ __all__ = [
     "outbound_redaction_disabled",
     "permissions_hint",
     "person_attached",
+    "read_permissions_tier",
     "read_secret_store_backend",
     "redact_outbound",
     "redact_secrets",

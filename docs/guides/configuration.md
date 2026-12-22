@@ -150,6 +150,15 @@ It also can't use tools from MCP servers, or skill tools that send anything othe
 The tier decides this even when `device-permissions.og` says `allow_write=true`.
 If you turn on the terminal in that file, only commands that read can run, such as `cat`, `find`, and `git log`.
 
+When you choose a tier with `hachi config-set safety_tier`, `hachi permissions --tier`, setup, or either UI, Hachi saves it in both `settings.toml` and `device-permissions.og`.
+A choice in a UI applies to open sessions too, once the turn that is running ends.
+Every other choice applies to the next session.
+
+If you edit one of the two files by hand and they name different tiers, Hachi uses the stricter one, because it can't tell which one you meant.
+`hachi doctor`, `hachi permissions`, and both UIs show the tier in force and which file says what.
+To settle it, choose a tier again in one of the ways above.
+A missing `device-permissions.og` counts as `"sandbox"`, and so does a file or a tier name that Hachi can't read.
+
 When you change the tier, Hachi keeps the rules you set in `device-permissions.og`, such as your folders, commands, and comments.
 Rules you didn't change get the new tier's defaults.
 A folder that was blocked stays blocked in every tier, so after a change to `"unrestricted"` you may want to edit `blocked_paths`.
@@ -493,7 +502,7 @@ They are interpreted in the resolved zone and sent with that offset attached, so
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `HACHI_PERMISSION_TIER` | unset | Override the permission tier (`sandbox`/`guided`/`unrestricted`). |
+| `HACHI_PERMISSION_TIER` | unset | Use this permission tier (`sandbox`/`guided`/`unrestricted`) if it is stricter than the saved one. It can't make the tier looser. |
 | `HACHI_MAX_SESSION_COST_USD` | `0` (off) | Refuse a model call that could take the session's estimated spend past this (USD). |
 | `HACHI_MAX_SESSION_TOKENS` | `0` (off) | Refuse a model call that could take the session's total tokens past this. |
 | `HACHI_CHANNEL_RATE_LIMIT` | `30` | Max channel-webhook messages per sender per minute. |

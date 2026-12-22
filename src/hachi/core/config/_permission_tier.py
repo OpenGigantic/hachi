@@ -1,0 +1,149 @@
+"""Save the permission tier, and work out which one is in force.
+
+The tier is in the permissions file, next to the rules it governs, and in settings.toml,
+where people look for a setting. Hachi writes both. When a hand edit makes them disagree,
+nobody can tell which one the user meant, so the strictest applies and Hachi says so
+(BB-369).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from hachi.core.config._first_start import SettingsFileError, _read_table
+from hachi.core.config._loader import read_env, write_tier_setting
+from hachi.core.config._paths import get_hachi_paths
+from hachi.core.security import PermissionGate, read_permissions_tier, set_permissions_tier
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+    from hachi.core.config._paths import HachiPaths
+    from hachi.core.security import TierChange
+
+_SETTINGS = "settings.toml"
+_TIER_VARIABLE = "HACHI_PERMISSION_TIER"
+_UNREADABLE = "can't be read"
+_MISSING = "is missing"
+
+
+@dataclass(frozen=True)
+class PermissionsInForce:
+    """The permission rules that a new session gets.
+
+    Attributes:
+        gate: The gate that enforces them.
+        notice: What to tell the user when the places that name a tier disagree, or None.
+    """
+
+    gate: PermissionGate
+    notice: str | None = None
+
+    @property
+    def tier(self) -> str:
+        """The tier in force."""
+        return self.gate.tier
+
+
+@dataclass(frozen=True)
+class _Source:
+    """A place that names a tier, or the reason it can't."""
+
+    place: str
+    tier: str = ""
+    problem: str = ""
+
+    @property
+    def speaks(self) -> bool:
+        return bool(self.tier or self.problem)
+
+    def __str__(self) -> str:
+        return f"{self.place} {self.problem}" if self.problem else f"{self.place} says {self.tier}"
+
+
+def permissions_in_force(
+    permissions_file: Path | None = None, paths: HachiPaths | None = None
+) -> PermissionsInForce:
+    """Return the rules a new session gets, from the settings and the permissions file.
+
+    Args:
+        permissions_file: The permissions file, if it isn't the one in *paths*.
+        paths: The Hachi folders to use. Defaults to the platform folders.
+    """
+    paths = paths or get_hachi_paths()
+    path = permissions_file or paths.permissions_file
+    settings = _read_settings_source(paths)
+    environment = _Source(_TIER_VARIABLE, read_env(_TIER_VARIABLE, "").strip())
+    file = _read_file_source(path)
+
+    limits = [source.tier for source in (settings, environment) if source.speaks]
+    gate = PermissionGate(path, at_most=limits)
+    sources = [source for source in (settings, environment, file) if source.speaks]
+    if all(source.tier == gate.tier for source in sources if source.problem != _MISSING):
+        # A missing file is the sandbox tier too, so it disagrees only with a looser setting.
+        return PermissionsInForce(gate)
+    return PermissionsInForce(
+        gate, f"{_describe(sources, gate.tier)} {_advise(sources, gate.tier)}"
+    )
+
+
+def save_permission_tier(
+    tier: str,
+    folders: Sequence[str] | None = None,
+    *,
+    permissions_file: Path | None = None,
+    paths: HachiPaths | None = None,
+) -> TierChange:
+    """Save the tier the user chose in the permissions file and in settings.toml.
+
+    Args:
+        tier: ``sandbox``, ``guided``, or ``unrestricted``.
+        folders: The allowed folders, if the user chose them too.
+        permissions_file: The permissions file, if it isn't the one in *paths*.
+        paths: The Hachi folders to use. Defaults to the platform folders.
+
+    Returns:
+        Which of the user's earlier rules were kept.
+
+    Raises:
+        SettingsFileError: If settings.toml can't be read. Nothing is saved then.
+    """
+    paths = paths or get_hachi_paths()
+    _read_table(paths.global_config_toml)
+    change = set_permissions_tier(permissions_file or paths.permissions_file, tier, folders)
+    write_tier_setting(tier, paths)
+    return change
+
+
+def _read_settings_source(paths: HachiPaths) -> _Source:
+    try:
+        permissions = _read_table(paths.global_config_toml).get("permissions", {})
+    except SettingsFileError:
+        return _Source(_SETTINGS, problem=_UNREADABLE)
+    named = permissions.get("tier", "") if isinstance(permissions, dict) else ""
+    return _Source(_SETTINGS, str(named).strip())
+
+
+def _read_file_source(path: Path) -> _Source:
+    if not path.exists():
+        return _Source(path.name, problem=_MISSING)
+    tier = read_permissions_tier(path)
+    return _Source(path.name, tier) if tier else _Source(path.name, problem=_UNREADABLE)
+
+
+def _describe(sources: list[_Source], tier: str) -> str:
+    said = " and ".join(str(source) for source in sources)
+    return f"{said}. Hachi uses the strictest, {tier}."
+
+
+def _advise(sources: list[_Source], tier: str) -> str:
+    if any(source.place == _SETTINGS and source.problem for source in sources):
+        return f"Fix {_SETTINGS} to use the saved tier."
+    saved = {source.tier for source in sources if source.place != _TIER_VARIABLE}
+    if saved == {tier}:
+        return f"{_TIER_VARIABLE} can make the tier stricter, not looser."
+    if tier not in saved and any(source.place == _TIER_VARIABLE for source in sources):
+        return f"Unset {_TIER_VARIABLE} to use the saved tier."
+    return "To settle it, choose a tier in the settings or with `hachi permissions --tier <tier>`."

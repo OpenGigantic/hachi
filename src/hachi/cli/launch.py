@@ -19,6 +19,7 @@ from hachi.cli.first_run import (
     _run_first_launch_setup,
 )
 from hachi.cli.gateway_server import _resolve_gateway_auth_token, _start_gateway_server
+from hachi.core.config import permissions_in_force
 from hachi.core.sessions import SessionStore
 from hachi.gateway.orchestrator import AgentSession, boot_agent
 from hachi.gateway.workspace import ensure_device_permissions, ensure_workspace
@@ -147,6 +148,8 @@ def _run_repl() -> None:
             border_style="magenta",
         )
     )
+    if notice := permissions_in_force().notice:
+        console.print(notice, style="yellow", markup=False)
 
     while True:
         try:

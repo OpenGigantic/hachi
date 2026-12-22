@@ -3701,6 +3701,20 @@ for (const logo of logos) {
   Comparing a value with a default isn't enough to tell whose it is, because the values of two tiers can match, so record what the user set (`user_rules`).
 - Locked by: `tests/integration/test_permission_tier_choice.py::TestTheUsersRulesSurvive`.
 
+### BB-369: A chosen permission tier did nothing when a permissions file existed
+
+- Symptom: After `hachi config-set safety_tier sandbox`, or an edit of `settings.toml`, sessions kept the looser tier, while `hachi doctor` and both UIs showed `sandbox`.
+  Running `hachi setup` again, or switching provider when a key was missing, changed the tier to `guided` without asking.
+- Root cause: The gate reads `device-permissions.og`, and everything that showed the tier read `settings.toml`.
+  The check at the start of a session that was meant to notice a difference rebuilt the gate from the same file.
+  Saving any setting also wrote the default tier to `settings.toml`.
+- Fix: `save_permission_tier` writes both files, and `permissions_in_force` builds the gate and answers every question about the tier.
+  When the sources disagree, the strictest applies, with a notice in the CLI and both UIs.
+  A change in a UI also applies to open sessions, which keep their conversation.
+- Avoid: Show a security setting from the object that enforces it, not from the setting.
+  Never give a security option a default that replaces what the user chose earlier.
+- Locked by: `tests/integration/test_permission_tier_choice.py::TestTheTierInForce`, `tests/unit/tui/cockpit/test_permission_tier_display.py`, and the BB-369 tests in `frontend/src`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

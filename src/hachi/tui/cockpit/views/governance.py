@@ -49,6 +49,8 @@ def _permissions_text(cfg: object, risky_ungated: list) -> Text:  # type: ignore
     t.append("permissions", style=f"bold {FOREGROUND}")
     t.append("  tier: ", style=MUTED)
     t.append(tier, style=NAVY)
+    if notice := getattr(cfg, "tier_notice", None):
+        t.append(f"\n{notice}", style=AMBER)
     t.append("\n\n")
 
     # filesystem block
@@ -358,9 +360,16 @@ class GovernanceView(CockpitView):
         except ValueError:
             next_idx = 0
         next_tier = tiers[next_idx]
-        self._data.change_tier(next_tier)
+        saved = self._data.change_tier(next_tier)
         # Re-render using freshly fetched config so the display reflects the change.
         self._render_pane()
+        tier_now = self._data.config().tier
+        if not saved:
+            message = "tier not changed: the gateway didn't save it"
+        elif tier_now != next_tier:
+            message = f"{next_tier} saved, but the stricter tier {tier_now} applies"
+        else:
+            message = f"tier → {next_tier}"
         screen: Any = self.app.screen
         if hasattr(screen, "notify_toast"):
-            screen.notify_toast(f"tier → {next_tier}", glyph="⟳")
+            screen.notify_toast(message, glyph="⟳" if saved else "!")

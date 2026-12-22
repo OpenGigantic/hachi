@@ -5,7 +5,8 @@ private: ``_settings`` defines the settings models, ``_loader`` reads them from 
 settings files and the environment (the one place that reads environment
 variables), ``_validate`` checks a settings file, ``_cost_caps`` checks a cost cap
 that the user sets, ``_paths`` resolves Hachi's folders, ``_timezones`` resolves the
-user's timezone, ``_onboarding`` runs first-run setup, ``_first_start`` keeps that
+user's timezone, ``_permission_tier`` saves the permission tier and tells which one is in
+force, ``_onboarding`` runs first-run setup, ``_first_start`` keeps that
 setup off a provider the user chose, and ``_suggestion_chips`` picks the starter prompts.
 """
 
@@ -43,6 +44,11 @@ if TYPE_CHECKING:
         resolve_provider_model,
     )
     from hachi.core.config._paths import HachiPaths, ensure_directories, get_hachi_paths
+    from hachi.core.config._permission_tier import (
+        PermissionsInForce,
+        permissions_in_force,
+        save_permission_tier,
+    )
     from hachi.core.config._provider_answers import apply_connection_answers, is_same_address
     from hachi.core.config._settings import (
         EvalReportSettings,
@@ -76,6 +82,9 @@ _EXPORTS = {
     "set_env_default": "_loader",
     "unset_env": "_loader",
     "write_global_config": "_loader",
+    "PermissionsInForce": "_permission_tier",
+    "permissions_in_force": "_permission_tier",
+    "save_permission_tier": "_permission_tier",
     "apply_connection_answers": "_provider_answers",
     "is_same_address": "_provider_answers",
     "OnboardingService": "_onboarding",
@@ -127,6 +136,7 @@ __all__ = [
     "ObservabilitySettings",
     "OnboardingService",
     "PermissionTier",
+    "PermissionsInForce",
     "ProviderKind",
     "ProviderProbeResult",
     "ProviderSettings",
@@ -149,6 +159,7 @@ __all__ = [
     "load_saved_settings",
     "looks_like_env_var_name",
     "parse_cost_cap",
+    "permissions_in_force",
     "persist_provider_api_key",
     "persist_provider_api_key_with_fallback",
     "probe_provider_connection",
@@ -158,6 +169,7 @@ __all__ = [
     "resolve_provider_model",
     "resolve_timezone_name",
     "resolve_tzinfo",
+    "save_permission_tier",
     "set_env",
     "set_env_default",
     "unset_env",
