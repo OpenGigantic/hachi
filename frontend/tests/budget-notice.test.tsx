@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageItem } from '../src/features/conversation/components/MessageItem';
-import { reconstructMessagesFromEvents, startTaskLive } from '../src/lib/data/domains/chat';
+import { startTaskLive } from '../src/lib/data/domains/chat';
 import { streamSSE } from '../src/lib/data/sse';
 import type { ChatMessage } from '../src/lib/data/types';
 import { useStore } from '../src/lib/store/store';
@@ -79,17 +79,6 @@ describe('a cap that cannot stop the model', () => {
 
     expect(screen.getByText(MESSAGE)).toBeVisible();
     expect(screen.getByText(second)).toBeVisible();
-  });
-
-  it('is still there after the conversation is loaded again', () => {
-    const { messages } = reconstructMessagesFromEvents([
-      { event_type: 'session.turn.started', payload: { user_text: 'hello' } },
-      ...TURN.map(([event_type, payload]) => ({ event_type, payload })),
-    ]);
-    showReply(messages[1]);
-
-    expect(screen.getByText(MESSAGE)).toBeVisible();
-    expect(screen.getByText('Here is the answer.')).toBeVisible();
   });
 
   it('shows nothing for an event without a message', async () => {

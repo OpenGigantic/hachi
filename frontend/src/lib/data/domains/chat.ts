@@ -25,7 +25,7 @@ import { loadDailySpend } from './spend';
 import * as recovery from './chat_recovery';
 import { ensureNotificationPermission, notifyApprovalPending } from '../../notifications';
 import type { Session, ActionCard } from '../types';
-import { BUDGET_UNENFORCED, budgetNoticeCards } from './budget_notice';
+import * as budgetNotice from './budget_notice';
 
 // ============================================================
 // 1. Module-level session id, persisted to sessionStorage
@@ -724,8 +724,8 @@ function handleSseMessage(eventType: string, payload: Record<string, unknown>): 
       break;
     }
 
-    case BUDGET_UNENFORCED:
-      budgetNoticeCards(payload).forEach(upsertCard);
+    case budgetNotice.BUDGET_UNENFORCED:
+      budgetNotice.budgetNoticeCards(payload).forEach(upsertCard);
       break;
     default:
       // Unknown event types are silently ignored
@@ -968,8 +968,8 @@ export async function startTaskLive(
           }
 
           const eventType = envelope.event_type ?? msg.event;
-          const payload = envelope.payload ?? {};
-          handleSseMessage(eventType, payload);
+          budgetNotice.rememberBudgetNotice(envelope);
+          handleSseMessage(eventType, envelope.payload ?? {});
         },
         onError: (err) => {
           // Only treat real network failures as "reconnecting".
@@ -1178,7 +1178,7 @@ async function loadSessionEventsWindow(
     if (events.length < HISTORY_EVENTS_PAGE_SIZE) break;
   }
 
-  return { events: boundedEvents, lastSeq };
+  return { events: budgetNotice.withBudgetNotices(sessionId, boundedEvents), lastSeq };
 }
 
 /**
@@ -1340,8 +1340,8 @@ export function reconstructMessagesFromEvents(events: GatewayEventRecord[]): {
         break;
       }
 
-      case BUDGET_UNENFORCED:
-        reconstructed.at(-1)?.cards.push(...budgetNoticeCards(payload));
+      case budgetNotice.BUDGET_UNENFORCED:
+        reconstructed.at(-1)?.cards.push(...budgetNotice.budgetNoticeCards(payload));
         break;
       default:
         break;
