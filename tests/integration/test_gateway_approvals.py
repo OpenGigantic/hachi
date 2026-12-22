@@ -298,7 +298,7 @@ def test_a_destructive_action_asks_once(
         ("run_terminal_command", {"command": "grep secret {blocked}/key"}),
         ("run_terminal_command", {"command": "grep secret key", "cwd": "{blocked}"}),
         ("run_shell_script", {"script": "cat {blocked}/key"}),
-        ("run_terminal_command", {"command": "rm -rf {allowed}"}),
+        ("run_terminal_command", {"command": "rm -rf {blocked}"}),
     ],
 )
 def test_a_hard_restriction_is_refused_without_asking(
@@ -314,7 +314,7 @@ def test_a_hard_restriction_is_refused_without_asking(
     assert "Permission Denied" in reply
     assert "secret-value" not in reply
     assert gateway.events(session_id, "permission.requested") == []
-    assert gateway.allowed.exists()
+    assert (gateway.blocked / "key").exists()
 
 
 def test_an_unanswered_request_is_denied(impatient_gateway: _Gateway) -> None:

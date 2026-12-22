@@ -624,12 +624,26 @@ class PermissionGate:
         return None
 
     def hard_command_denial(self, command: str, cwd: Path) -> PermissionResult | None:
-        """Return a denial if *command* hides something no approval can lift, else None."""
+        """Return a denial if *command* reaches something no approval can open, else None."""
         exposure = blocked_folder_exposure(command, cwd, self._fs.blocked_paths)
-        if exposure is not None:
-            return PermissionResult.refused(exposure)
-        nested = self.check_command(unwrapped(command) or command)
-        return nested if nested.final else None
+        return PermissionResult.refused(exposure) if exposure is not None else None
+
+    def blocked_pattern_denial(self, command: str) -> PermissionResult | None:
+        """Return a denial if *command* matches a blocked command pattern, else None."""
+        cmd_tokens_lower = command.strip().lower().split()
+
+        # Blocked commands: multi-token patterns use order-insensitive token matching;
+        # single-token patterns match the token anywhere in the command (covers compound
+        # commands like "echo foo && shutdown /r /t 0").
+        for bc in self._term.blocked_commands:
+            bc_tokens = bc.lower().split()
+            if bc_tokens and all(t in cmd_tokens_lower for t in bc_tokens):
+                return PermissionResult(
+                    False,
+                    f"'{bc}' is a blocked command pattern. "
+                    f"This restriction is in place for your safety.",
+                )
+        return None
 
     def check_command(self, command: str) -> PermissionResult:
         """Check if a terminal command is allowed to execute.
@@ -654,29 +668,9 @@ class PermissionGate:
                 f"Set terminal enabled=true in {permissions_hint()}.",
             )
 
-        cmd_lower = command.strip().lower()
-        cmd_tokens_lower = cmd_lower.split()
-
-        # Blocked commands: multi-token patterns use order-insensitive token matching;
-        # single-token patterns use exact name match against the first token.
-        for bc in self._term.blocked_commands:
-            bc_lower = bc.lower()
-            bc_tokens = bc_lower.split()
-            if len(bc_tokens) > 1:
-                # Multi-token pattern: every pattern token must appear in the command tokens
-                if all(t in cmd_tokens_lower for t in bc_tokens):
-                    return PermissionResult.refused(
-                        f"'{bc}' is a blocked command pattern. "
-                        f"This restriction is in place for your safety.",
-                    )
-            else:
-                # Single-token pattern: match the token anywhere in the command
-                # (covers compound commands like "echo foo && shutdown /r /t 0")
-                if bc_lower in cmd_tokens_lower:
-                    return PermissionResult.refused(
-                        f"'{bc}' is a blocked command pattern. "
-                        f"This restriction is in place for your safety.",
-                    )
+        blocked = self.blocked_pattern_denial(command)
+        if blocked is not None:
+            return blocked
 
         # Allow-all shortcut
         if self._term.allow_all:
@@ -1033,7 +1027,9 @@ class InteractivePermissionGate:
         verdict = self._base.check_command(command)
         if verdict.final or (verdict.allowed and not concerns):
             return verdict
-        reason = " ".join([*([] if verdict.allowed else [verdict.reason]), *concerns])
+        hidden = self._base.blocked_pattern_denial(unwrapped(command))
+        reasons = [result.reason for result in (verdict, hidden) if result and not result.allowed]
+        reason = " ".join(dict.fromkeys([*reasons, *concerns]))
         if not self._can_ask():
             return PermissionResult(False, reason)
         folder = _resolve_path(cwd or ".")

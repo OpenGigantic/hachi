@@ -54,9 +54,17 @@ def test_a_blocked_folder_is_refused_without_asking(tmp_path: Path, operation: s
 
 @pytest.mark.parametrize(
     "command",
-    ["rm -rf /tmp/x", "shutdown now", "cat {blocked}/id_rsa", "code --file={blocked}/id_rsa"],
+    [
+        "cat {blocked}/id_rsa",
+        "code --file={blocked}/id_rsa",
+        "rm -rf {blocked}",
+        "rm -rf {blocked}/..",
+        "bash -c 'rm -rf {blocked}/x'",
+    ],
 )
-def test_a_blocked_command_is_refused_without_asking(tmp_path: Path, command: str) -> None:
+def test_a_command_on_a_blocked_folder_is_refused_without_asking(
+    tmp_path: Path, command: str
+) -> None:
     person = _Person()
     gate = InteractivePermissionGate(_base_gate(tmp_path), approval_handler=person)
 
@@ -97,18 +105,18 @@ def test_an_unlisted_command_that_reaches_a_blocked_folder_is_refused_without_as
 
 
 @pytest.mark.parametrize(
-    "command", ["bash -c 'rm -rf x'", "/bin/rm -rf x", "bash -c 'echo hi;shutdown'"]
+    "command",
+    ["rm -rf x", "shutdown now", "bash -c 'rm -rf x'", "/bin/rm -rf x", "bash -c 'echo;shutdown'"],
 )
-def test_a_blocked_command_inside_another_is_refused_without_asking(
-    tmp_path: Path, command: str
-) -> None:
-    person = _Person()
+def test_a_blocked_command_pattern_asks_and_names_the_pattern(tmp_path: Path, command: str) -> None:
+    person = _Person("deny")
     gate = InteractivePermissionGate(_base_gate(tmp_path), approval_handler=person)
 
     result = gate.check_command(command)
 
-    assert "is a blocked command pattern" in result.reason
-    assert person.asked == []
+    assert not result.allowed
+    [request] = person.asked
+    assert "is a blocked command pattern" in request.reason
 
 
 def test_another_capitalization_of_a_blocked_folder_is_refused_without_asking(

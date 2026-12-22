@@ -151,7 +151,9 @@ It asks about `git commit` too when the repository has commit hooks.
 You can allow the request once, allow it for the rest of the session, or deny it.
 A request that nobody answers within 3 minutes is denied.
 
-No approval opens a blocked folder, runs a blocked command, or lifts the size limit, `allow_write=false`, or a disabled terminal.
+A command that matches `blocked_commands`, such as `rm -rf`, is never run without asking, and the request names the pattern.
+
+No approval opens a blocked folder, or lifts the size limit, `allow_write=false`, or a disabled terminal.
 Hachi recognizes a blocked folder from the text of the command, so read a script before you allow it: what an approved program does after it starts is up to that program.
 
 `hachi run "..."`, schedules, sub-agents, channels, and the OpenAI-compatible API have nobody to ask, so Hachi refuses there right away.
