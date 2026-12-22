@@ -31,8 +31,13 @@ logger = logging.getLogger(__name__)
 Source = Literal["user", "assistant", "fact", "session"]
 
 _MAX_FACTS = 5
-_MAX_TURNS = 15
-_MAX_TURN_CHARS = 1500
+_MAX_TURNS = 50
+# The best matches are shown at length. A short excerpt of each other one leaves room for more.
+_TURNS_AT_LENGTH = 3
+_MAX_LONG_CHARS = 1500
+_MAX_EXCERPT_CHARS: dict[Source, int] = {"user": 600, "assistant": 300}
+# An answer is long, so it matches more words by chance than what the user said.
+_ANSWER_RANK_FACTOR = 2
 # About 3,000 tokens of English. Smaller models answer worse with more than that.
 _MAX_BLOCK_CHARS = 12_000
 
@@ -179,34 +184,46 @@ def message_texts(messages: Iterable[Message]) -> set[str]:
     return texts
 
 
-def recall_turns(
-    turns: TurnSource, query: str, in_context: Collection[str], limit: int = _MAX_TURNS
-) -> list[RecalledItem]:
+def recall_turns(turns: TurnSource, query: str, in_context: Collection[str]) -> list[RecalledItem]:
     """Find past messages worth showing for a new message.
 
     Args:
         turns: Where to search.
         query: The user's new message.
         in_context: The texts the model already sees, which aren't repeated.
-        limit: The most messages to return.
 
     Returns:
         The messages, best match first, with secrets hidden and long ones cut to the part
-        that matches.
+        that matches. They fill about one memory block.
     """
     seen = set(in_context)
     items: list[RecalledItem] = []
+    room = _MAX_BLOCK_CHARS
     # Some matches are left out below, so look at more than are needed.
-    for turn in turns.search(query, 2 * limit):
+    for turn in _user_first(turns.search(query, 2 * _MAX_TURNS)):
         if turn.text in seen or not _is_safe_to_recall(turn):
             continue
         seen.add(turn.text)
-        text = redact_text(find_excerpt(_without_files(turn.text), query, _MAX_TURN_CHARS))
         source: Source = "user" if turn.role == "user" else "assistant"
+        at_length = len(items) < _TURNS_AT_LENGTH
+        size = _MAX_LONG_CHARS if at_length else _MAX_EXCERPT_CHARS[source]
+        text = redact_text(find_excerpt(_without_files(turn.text), query, size))
         items.append(RecalledItem(f"turn:{turn.id}", source, text, turn.said_at))
-        if len(items) == limit:
+        room -= len(text)
+        if len(items) == _MAX_TURNS or room <= 0:
             break
     return items
+
+
+def _user_first(matches: Sequence[Turn]) -> list[Turn]:
+    """Move each answer down to twice its rank, so what the user said comes first."""
+    ranked = enumerate(matches, 1)
+    return [
+        turn
+        for _, turn in sorted(
+            ranked, key=lambda r: r[0] if r[1].role == "user" else r[0] * _ANSWER_RANK_FACTOR
+        )
+    ]
 
 
 def _is_safe_to_recall(turn: Turn) -> bool:
@@ -230,8 +247,8 @@ def render_recall(items: Iterable[RecalledItem]) -> str:
     """Write the memory block for a turn's prompt.
 
     Args:
-        items: What was recalled, most relevant first. The least relevant are left out when
-            the block would get too long.
+        items: What was recalled, most relevant first. One that would make the block too
+            long is left out.
 
     Returns:
         The block, oldest item first, or an empty string without items.
@@ -241,9 +258,9 @@ def render_recall(items: Iterable[RecalledItem]) -> str:
     for item in items:
         day = f"({item.said_at.date().isoformat()}) " if item.said_at else ""
         line = f"- {day}{_LABELS[item.source]}: {item.text}".replace("\n", "\n  ")
+        if size + len(line) + 1 > _MAX_BLOCK_CHARS:
+            continue
         size += len(line) + 1
-        if size > _MAX_BLOCK_CHARS:
-            break
         kept.append((item.said_at.isoformat() if item.said_at else "", line))
     if not kept:
         return ""

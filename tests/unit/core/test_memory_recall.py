@@ -121,6 +121,30 @@ def test_a_long_message_is_cut_to_the_part_about_the_question() -> None:
     assert len(recalled) < 2000
 
 
+def test_only_the_best_matches_are_shown_at_length() -> None:
+    long = "Meera keeps the spare key under the blue pot. " + "It rained all day. " * 90
+    recalled = _recalled(*(_turn(n, f"{n} {long}") for n in range(6)))
+
+    lengths = [len(text) for text in recalled]
+    assert min(lengths[:3]) > 1_400
+    assert max(lengths[3:]) < 700
+    assert all("spare key" in text for text in recalled)
+
+
+def test_an_answer_counts_for_less_than_what_the_user_said() -> None:
+    turns = (
+        _turn(1, "Meera's train leaves at 9.", "assistant", ()),
+        _turn(2, "Meera is a lovely name.", "assistant", ()),
+        _turn(3, "Meera moved to Pune."),
+    )
+
+    assert _recalled(*turns) == [
+        "Meera's train leaves at 9.",
+        "Meera moved to Pune.",
+        "Meera is a lovely name.",
+    ]
+
+
 def test_the_recalled_block_is_dated_and_ordered_by_time() -> None:
     later = datetime.datetime(2026, 6, 1, tzinfo=datetime.UTC)
     block = render_recall(
@@ -159,3 +183,15 @@ def test_the_block_stays_within_its_size() -> None:
     assert len(block) < 14_000
     assert "- (2026-03-02) User: 0 x" in block
     assert "39 x" not in block
+
+
+def test_an_item_that_does_not_fit_leaves_room_for_the_next_one() -> None:
+    items = [
+        RecalledItem(id=f"turn:{n}", source="user", text=text, said_at=_MARCH)
+        for n, text in enumerate(["x" * 9_000, "y" * 9_000, "Meera moved to Pune."])
+    ]
+
+    block = render_recall(items)
+
+    assert "Meera moved to Pune." in block
+    assert "yyy" not in block

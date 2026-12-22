@@ -26,7 +26,8 @@ Keyword search dropped every letter outside ASCII, so a fact in Hindi or Tamil w
    A deleted session leaves the index at once, whichever process deletes it.
 2. We will recall for the message the user just sent.
    The background search after each turn stays: it embeds new facts ahead of time, and its result stands in when the search for the current message fails.
-3. We will show up to 5 facts and 15 messages, within about 3,000 tokens, sorted by date, each with its date and who said it (`src/hachi/core/memory/_recall.py`).
+3. We will show up to 5 facts and 50 messages, within about 3,000 tokens, sorted by date, each with its date and who said it (`src/hachi/core/memory/_recall.py`).
+   The best three are shown at length and the others as short excerpts, and an answer counts for less than what the user said.
    Up to `memory.episodic_top_k` session digests follow while there is room, because they also cover sessions whose answers point 4 leaves out.
 4. We will treat recalled text as a record and not as an instruction.
    The memory guard checks each message when it is recalled, and secrets are hidden.
