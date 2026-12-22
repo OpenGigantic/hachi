@@ -34,6 +34,7 @@ from hachi.tui.theme import (
 if TYPE_CHECKING:
     from textual.app import ComposeResult
 
+    from hachi.client.models import SpendLimits
     from hachi.tui.cockpit.data import CockpitData
 
 _RAIL_ITEMS = ["Permissions", "Budgets", "Approval Rules", "Safety", "Integrations"]
@@ -97,16 +98,28 @@ def _permissions_text(cfg: object, risky_ungated: list) -> Text:  # type: ignore
     return t
 
 
-def _budgets_text() -> Text:
+def _usd_cap(cap: float | None) -> str | None:
+    return None if cap is None else f"${cap:.2f}"
+
+
+def _token_cap(cap: int | None) -> str | None:
+    return None if cap is None else f"{cap:,}".replace(",", " ")
+
+
+def _budgets_text(limits: SpendLimits | None) -> Text:
+    """Render the Budgets pane content. *limits* is None when the gateway hasn't reported them."""
     t = Text()
     t.append("budgets\n\n", style=f"bold {FOREGROUND}")
-    t.append("  daily spend cap   ", style=MUTED)
-    t.append("$5.00\n", style=GREEN)
-    t.append("  per-task cap      ", style=MUTED)
-    t.append("$1.00\n", style=GREEN)
-    t.append("  token cap / turn  ", style=MUTED)
-    t.append("32 000\n\n", style=MUTED)
-    t.append("  Budget caps are enforced by the gateway before each LLM call.\n", style=MUTED)
+    rows = (
+        ("daily spend cap ", _usd_cap(limits.daily_cap_usd) if limits else None),
+        ("per-task cap    ", _usd_cap(limits.per_task_cap_usd) if limits else None),
+        ("token cap / turn", _token_cap(limits.max_turn_tokens) if limits else None),
+    )
+    unset = "no cap" if limits else "not loaded"
+    for label, cap in rows:
+        t.append(f"  {label}  ", style=MUTED)
+        t.append(f"{cap or unset}\n", style=GREEN if cap else MUTED)
+    t.append("\n  Budget caps are enforced by the gateway before each LLM call.\n", style=MUTED)
     t.append("  [e] edit caps\n", style=NAVY)
     return t
 
@@ -256,7 +269,7 @@ class GovernanceView(CockpitView):
             risky_ungated = [c for c in caps if c.risky and c.enabled]
             pane.update(_permissions_text(cfg, risky_ungated))
         elif self._selected == 1:
-            pane.update(_budgets_text())
+            pane.update(_budgets_text(cfg.limits))
         elif self._selected == 2:
             pane.update(_approval_rules_text())
         elif self._selected == 3:

@@ -53,7 +53,6 @@ def _task_inspector(task: TaskRow) -> tuple[list[InspectorField], list[Inspector
         InspectorField(divider=True),
         InspectorField(row=True, label="when", value=task.when or EMPTY_VALUE, color=MUTED),
         InspectorField(row=True, label="spent", value=f"${task.spent:.4f}", color=NAVY),
-        InspectorField(row=True, label="budget", value=f"${task.budget:.2f}", color=_DIM),
     ]
     if task.error:
         fields.append(InspectorField(divider=True))

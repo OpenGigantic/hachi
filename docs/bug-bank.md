@@ -3567,6 +3567,19 @@ for (const logo of logos) {
 - Avoid: Do not log a traceback for an expected state the user can resolve.
 - Locked by: `tests/unit/core/test_memory_provider.py::test_a_missing_model_warns_once_without_a_traceback`.
 
+### BB-349: Both UIs showed a $5.00 daily budget when no cap was set
+
+- Symptom: With no spending limit saved, the terminal UI and the web UI showed today's spend "of $5.00", so you looked protected when nothing would stop the spending.
+  Changing the per-task cap in the web settings also saved that $5.00 as your real daily cap, and there was no way to remove a cap there.
+- Root cause: The terminal UI printed fixed amounts, and the web store started with 5.0 and 1.0.
+  Both web loaders skipped a cap that the gateway reported as null, and the settings page sent both caps whenever one changed.
+- Fix: A cap is an amount, "no cap", or "not loaded", and each state has its own text in both UIs.
+  `setSpendCapLive` sends only the cap that changed, sends 0 to remove one, and puts the old value back when the save fails.
+  The terminal UI compares the daily cap with the whole day's spend instead of one session's, and a run is compared with the per-task cap instead of the daily one.
+- Avoid: Never give a setting that protects the user a made-up default for display.
+  Keep "not set" and "not loaded" apart, and send only the fields the user edited.
+- Locked by: `spend-caps.test.tsx` in `frontend/tests`, `tests/unit/tui/cockpit/test_spend_cap_display.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

@@ -7,6 +7,24 @@ from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
+class SpendLimits:
+    """The spend limits the user saved. ``None`` means that limit isn't set."""
+
+    daily_cap_usd: float | None
+    per_task_cap_usd: float | None
+    max_turn_tokens: int | None
+
+    @classmethod
+    def from_api(cls, d: dict[str, Any]) -> SpendLimits:
+        # The gateway reports an unset limit as null, or leaves the key out.
+        return cls(
+            daily_cap_usd=d.get("daily_cap_usd") or None,
+            per_task_cap_usd=d.get("per_task_cap_usd") or None,
+            max_turn_tokens=d.get("max_turn_tokens") or None,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ConfigSnapshot:
     """Effective gateway config (GET /config + GET /models)."""
 
@@ -16,12 +34,14 @@ class ConfigSnapshot:
     safety: str  # "guarded" | "standard" | "open"
     enable_session_history: bool
     enable_semantic_memory: bool
+    limits: SpendLimits | None  # None until the gateway has reported them
 
     @classmethod
     def from_api(cls, d: dict[str, Any]) -> ConfigSnapshot:
         prov = d.get("provider") or {}
         perms = d.get("permissions") or {}
         mem = d.get("memory") or {}
+        limits = d.get("limits")
         tier = perms.get("tier") or "guided"
         tier_to_safety = {"sandbox": "guarded", "unrestricted": "open"}
         safety = tier_to_safety.get(tier, "standard")
@@ -32,6 +52,7 @@ class ConfigSnapshot:
             safety=safety,
             enable_session_history=bool(mem.get("enable_session_history", True)),
             enable_semantic_memory=bool(mem.get("enable_semantic_memory", True)),
+            limits=SpendLimits.from_api(limits) if limits else None,
         )
 
 

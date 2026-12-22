@@ -75,10 +75,13 @@ class SpendSnapshot:
     turns: tuple[SpendTurn, ...]
     tidies: tuple[SpendTidy, ...]
     models: tuple[SpendModel, ...]
+    today_usd: float  # every session's spend today, not only this one's
 
     @classmethod
     def from_api(cls, d: dict[str, Any]) -> SpendSnapshot:
         turns = tuple(SpendTurn.from_api(t) for t in (d.get("turns") or []))
         tidies = tuple(SpendTidy.from_api(t) for t in (d.get("tidies") or []))
         models = tuple(SpendModel.from_api(m, i) for i, m in enumerate(d.get("models") or []))
-        return cls(turns=turns, tidies=tidies, models=models)
+        # The gateway leaves the day's total out when nothing was spent today.
+        today_usd = d.get("cumulative_usd") or 0.0
+        return cls(turns=turns, tidies=tidies, models=models, today_usd=today_usd)

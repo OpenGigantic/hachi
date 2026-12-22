@@ -3,6 +3,8 @@
 // Source: logic class state (Hachi Web App.dc.html lines 1476–1722)
 // ============================================================
 
+import type { SpendCap } from './spendCap';
+
 export type SafetyLevel = 'guarded' | 'standard' | 'open';
 export type ScreenKey =
   | 'home'
@@ -71,7 +73,8 @@ export interface Run {
   status: 'working' | 'on-watch' | 'done' | 'blocked';
   progress: number;
   spent: number;
-  budget: number;
+  /** The cap on this run's spend. Left out when the gateway reports none for it. */
+  budget?: SpendCap;
   meta?: string;
   owner?: string;
   when?: string;
@@ -312,7 +315,7 @@ export interface ActionCard {
   key: string;
   icon: string;
   title: string;
-  status: 'done' | 'working' | 'pending' | 'blocked';
+  status: 'done' | 'working' | 'pending' | 'blocked' | 'notice';
   cost: number;
   tool?: string;
   detail?: string;

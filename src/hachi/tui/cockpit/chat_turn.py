@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Protocol
 from hachi.client.gateway import GatewayError
 
 if TYPE_CHECKING:
+    from hachi.client.sse import RuntimeEvent
     from hachi.tui.cockpit.views.chat import ChatView
 
 log = logging.getLogger(__name__)
@@ -19,6 +20,9 @@ Dispatch = Callable[..., object]
 
 # A turn runs the whole agent loop, so the 15s metadata timeout is far too short.
 TURN_TIMEOUT_SECONDS = 900.0
+
+# Sent when a dollar cap is set but Hachi has no price for the model. The turn goes on.
+BUDGET_UNENFORCED = "budget.unenforced"
 
 
 class TurnGateway(Protocol):
@@ -116,3 +120,11 @@ def show_send_error(host: ChatView, exc: GatewayError) -> None:
         host._messages.append(host._msg("hachi", f"Could not send: {exc}"))
     host._stop.set()
     host._render_transcript()
+
+
+def show_budget_notice(host: ChatView, event: RuntimeEvent) -> None:
+    """Warn that a dollar cap can't stop spending on this model, and ignore any other event."""
+    message = event.payload.get("message")
+    if event.event_type == BUDGET_UNENFORCED and isinstance(message, str) and message:
+        host._messages.append(host._msg("tool", f"⚠ {message}"))
+        host._render_transcript()

@@ -57,7 +57,7 @@ interface WorkItem {
   // task/run
   steps?: RunStep[];
   progress?: number;
-  budget?: number;
+  budget?: Run['budget'];
   spent?: number;
   meta?: string;
   // routine

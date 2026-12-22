@@ -1,7 +1,8 @@
 // RunCardHome: one running task on the Home screen, with its status, progress, and spend.
 
 import { StatusPill } from '../../../components/ui/StatusPill';
-import { fmtUSD } from '../../../lib/ui/format';
+import type { SpendCap } from '../../../lib/data/spendCap';
+import { fmtTaskSpend } from '../../../lib/ui/format';
 import styles from './RunCardHome.module.css';
 
 // ---- DoingNow run card ----
@@ -12,7 +13,7 @@ interface RunCardHomeProps {
   progress: number;
   meta?: string;
   spent: number;
-  budget: number;
+  budget?: SpendCap;
   onClick: () => void;
 }
 
@@ -56,9 +57,7 @@ export function RunCardHome({
       {/* meta + cost */}
       <div className={styles.footer}>
         <span>{meta}</span>
-        <span className={styles.cost}>
-          spent {fmtUSD(spent)} of {fmtUSD(budget)}
-        </span>
+        <span className={styles.cost}>{fmtTaskSpend(spent, budget)}</span>
       </div>
     </div>
   );

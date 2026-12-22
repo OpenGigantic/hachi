@@ -63,6 +63,25 @@
   border-radius: 10px;
 }
 
+.capDisplay:disabled {
+  color: var(--hachi-muted);
+  cursor: default;
+}
+
+.removeCap {
+  padding: var(--space-3) var(--space-2);
+  background: none;
+  border: none;
+  border-radius: var(--radius-md);
+  font: var(--text-small);
+  color: var(--hachi-trust);
+  cursor: pointer;
+}
+
+.removeCap:hover {
+  background: var(--hachi-trust-tint);
+}
+
 .editIcon {
   color: var(--hachi-muted);
   font-size: 12px;

@@ -11,6 +11,7 @@
 import { apiGet, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { dedupe } from '../dedupe';
+import { adaptSpendCap } from '../spendCap';
 import { useStore } from '../../store/store';
 import type { SpendTurn, SpendTidy, SpendModel } from '../types';
 
@@ -145,22 +146,13 @@ export async function loadDailySpend(): Promise<void> {
   try {
     const data = await apiGet<GatewayDailySpend>('/spend/daily');
 
-    const patch: Record<string, number> = {};
-
-    if (typeof data.spent_usd === 'number') {
-      patch.spent = data.spent_usd;
-    }
-    if (typeof data.daily_cap_usd === 'number' && data.daily_cap_usd > 0) {
-      patch.dailyCap = data.daily_cap_usd;
-      patch.budget = data.daily_cap_usd;
-    }
-    if (typeof data.task_cap_usd === 'number' && data.task_cap_usd > 0) {
-      patch.taskCap = data.task_cap_usd;
-    }
-
-    if (Object.keys(patch).length > 0) {
-      useStore.getState().hydrate(patch);
-    }
+    const dailyCap = adaptSpendCap(data.daily_cap_usd);
+    useStore.getState().hydrate({
+      ...(typeof data.spent_usd === 'number' ? { spent: data.spent_usd } : {}),
+      dailyCap,
+      budget: dailyCap,
+      taskCap: adaptSpendCap(data.task_cap_usd),
+    });
   } catch {
     // Network errors surface the reconnecting banner via client.ts callback.
     // Silently leave the store at its current value.

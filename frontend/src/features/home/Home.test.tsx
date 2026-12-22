@@ -342,6 +342,14 @@ describe('Home runs', () => {
     expect(screen.getByText('spent $0.25 of $2.00')).toBeTruthy();
   });
 
+  it.each([
+    ['no cap', null, 'spent $0.25, no per-task cap'],
+    ['an unknown cap', undefined, 'spent $0.25'],
+  ])('shows a run with %s without a limit (BB-349)', (_state, budget, text) => {
+    show({ runs: [{ ...run(1), budget }] });
+    expect(screen.getByText(text)).toBeTruthy();
+  });
+
   it('says nothing is running once you have sessions', () => {
     show();
     expect(screen.getByText('Nothing running right now.')).toBeTruthy();
