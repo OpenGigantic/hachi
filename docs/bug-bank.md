@@ -3708,6 +3708,19 @@ for (const logo of logos) {
 - Avoid: When a provider releases a model, add it with the numbers from the provider's own pricing page, and check for prices that depend on the prompt's length.
   The file's order decides where images go, so keep a model that every account can use first.
 - Locked by: `tests/unit/core/llm/test_claude_models.py`, `tests/unit/core/agent/test_spend_caps.py::test_the_estimate_uses_the_price_of_a_long_prompt`.
+### BB-368: Background calls were missing from the daily spend and ignored the caps
+
+- Symptom: Conversation summaries never appeared in the daily spend, and neither did the title of a session with one turn.
+  Titles, summaries, and fact extraction still ran, and were paid for, after a session or daily cap was reached.
+- Root cause: Only the execution loop checked the caps, and background calls don't go through it.
+  Nothing recorded a summary's usage.
+  A title was counted in the session's tracker after the turn had written to the ledger, so it waited for a next turn.
+- Fix: `src/hachi/core/agent/_background_calls.py` wraps the client of each background call, and uses the loop's own `review_call` before it sends anything.
+  A job reads the caps from the settings or the environment, and what was spent from the database, because it can run without the session.
+  `record_session_spend` runs after a turn and after a title, and writes only what the ledger doesn't have yet.
+- Avoid: Build the client for a new background call with `cap_session_client` or `cap_job_client`.
+  Write to the ledger through `record_session_spend` or `record_background_usage`, never both for the same call.
+- Locked by: `tests/integration/test_background_spending.py`, `tests/unit/core/llm/test_spend_scope.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

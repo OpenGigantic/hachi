@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.router import ModelRouter, NoRouteError, RouteConstraints
     from hachi.core.llm._routing.snapshot import RoutingSnapshot
     from hachi.core.llm._routing.validate import validate_routing
+    from hachi.core.llm._session_spend import record_session_spend
     from hachi.core.llm._spend_scope import DailyBudget, SpendScope
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
 
@@ -76,6 +77,7 @@ _EXPORTS = {
     "record_background_usage": "_cost",
     "record_voice_usage": "_cost",
     "today_utc_str": "_cost",
+    "record_session_spend": "_session_spend",
     "DailyBudget": "_spend_scope",
     "SpendScope": "_spend_scope",
     "tool_use_history_block": "_tool_call_metadata",
@@ -123,6 +125,7 @@ __all__ = [
     "known_pricing",
     "load_background_client",
     "record_background_usage",
+    "record_session_spend",
     "record_voice_usage",
     "resolve_available_models",
     "session_background_client",

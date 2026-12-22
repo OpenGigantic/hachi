@@ -29,6 +29,7 @@ from hachi.core.agent import (
     ToolRegistry,
     TurnContext,
     build_stable_base,
+    cap_session_client,
 )
 from hachi.core.config import ResolvedConfig, get_hachi_paths, read_env
 from hachi.core.events import (
@@ -72,6 +73,7 @@ from hachi.core.llm import (
     clamp_nonnegative_cost_delta,
     create_llm_client,
     identify_provider,
+    record_session_spend,
     session_background_client,
     today_utc_str,
 )
@@ -1132,6 +1134,8 @@ class AgentSession:
             title = generate_title(user_input, assistant_response, llm_client=client)
         if self._session_store:
             try:
+                if _tracker is not None:
+                    record_session_spend(_tracker, self._session_store, session_id)
                 self._session_store.set_session_title(session_id, title)
             except Exception:
                 # Log title persistence failures instead of swallowing them.
@@ -1532,14 +1536,9 @@ class AgentSession:
             try:
                 tracker = getattr(self.loop, "cost_tracker", None)
                 if tracker is not None:
-                    snap = tracker.snapshot()
-                    self._session_store.record_session_cost(
-                        self._session_id,
-                        snap.total_tokens,
-                        snap.estimated_cost_usd,
-                    )
-                    # Compute the per-turn delta from the cumulative snapshot so the
-                    # daily ledger accumulates exactly what this turn spent.
+                    snap = record_session_spend(tracker, self._session_store, self._session_id)
+                    # Compute the per-turn delta from the cumulative snapshot for the
+                    # turn's row in the interaction log.
                     turn_delta = snap.estimated_cost_usd - self._last_recorded_cost_usd
                     self._last_recorded_cost_usd = snap.estimated_cost_usd
                     # BB-56: a negative delta (e.g. a cost_tracker reset mid-session)
@@ -1550,10 +1549,6 @@ class AgentSession:
                     )
                     _turn_tokens = max(0, snap.total_tokens - self._last_recorded_tokens)
                     self._last_recorded_tokens = snap.total_tokens
-                    if _turn_cost_usd > 0:
-                        # BB-56: key on UTC (matching _daily_cap_exceeded's read side),
-                        # not the host's local date.
-                        self._session_store.record_daily_cost(today_utc_str(), _turn_cost_usd)
             except Exception:
                 # Log cost persistence failures instead of swallowing them.
                 logger.warning(
@@ -3008,7 +3003,7 @@ def boot_agent(
         cost_tracker.spend_scope.daily_budget = DailyBudget(
             limit_usd=max_daily_cost_usd,
             read_ledger=lambda: session_store.get_daily_spend(today_utc_str()),
-            read_recorded=lambda: session._last_recorded_cost_usd,
+            read_recorded=lambda: cost_tracker.spend_scope.recorded_usd,
         )
     if resume_session_id:
         try:
@@ -3028,7 +3023,12 @@ def boot_agent(
                 exc_info=True,
             )
     session._sub_agent_client = sub_agent_client  # closed on shutdown alongside the main client
-    session._title_client = session_background_client(settings, Capability.TITLE_GENERATION, client)
+    title_client = session_background_client(settings, Capability.TITLE_GENERATION, client)
+    caps = (max_session_tokens, max_session_cost_usd)
+    session._title_client = cap_session_client(title_client, cost_tracker, caps, "a session title")
+    memory._llm_client = cap_session_client(
+        summary_client, cost_tracker, caps, "a conversation summary", ledger_feature="compaction"
+    )
     session._browser_controller = browser_controller  # closed on shutdown (no-op if never used)
     # M1: episodic recall top-k from memory settings (0 = disabled).
     session._episodic_top_k = _memory_settings.episodic_top_k

@@ -204,7 +204,9 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
   Text that is mostly numbers, hashes, or encoded data can use more tokens than the estimate.
 - An answer that Hachi has already paid for is returned even when it reaches a cap.
   The cap then stops the next call.
-- Background calls, such as saving facts to memory or summarizing a long conversation, are not checked before they run.
+- Background calls count toward the daily cap, and Hachi checks the session and daily caps before each one.
+  When a cap leaves no room, Hachi skips the call and logs which cap it was.
+  The session then keeps a title made from your first message, the conversation is shortened without a summary, or the facts from that turn aren't saved to memory.
 
 ### [memory]
 

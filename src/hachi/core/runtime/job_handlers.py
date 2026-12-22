@@ -76,9 +76,13 @@ def build_job_context(
             logger.debug("build_job_context: injected LLM client factory failed")
     else:
         try:
+            from hachi.core.agent import cap_job_client
             from hachi.core.memory import get_llm_client
 
-            ctx.llm_client = get_llm_client(str(payload.get("provider_id", "")))
+            client = get_llm_client(str(payload.get("provider_id", "")))
+            if client is not None:
+                purpose = "saving facts to memory"
+                ctx.llm_client = cap_job_client(client, session_id or "", purpose)
         except Exception:
             logger.warning("build_job_context: LLM client not available", exc_info=True)
 
@@ -167,6 +171,8 @@ def handle_extract_fact(
         )
         return "skipped:no_llm_client"
 
+    from hachi.core.agent import SpendCapReachedError
+
     try:
         from hachi.core.memory import extract_facts
 
@@ -178,6 +184,8 @@ def handle_extract_fact(
         )
         logger.debug("handle_extract_fact: completed session=%r result=%r", session_id, result)
         return result
+    except SpendCapReachedError:
+        return "skipped:spend_cap"  # the client logged the cap
     except Exception as exc:
         # Catch-all so a transient LLM error doesn't permanently fail the job.
         # The exception is logged at WARNING (not ERROR) so operators see it without
