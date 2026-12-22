@@ -77,6 +77,7 @@ MODEL_ROUTED = "model.routed"
 # Promoted from raw literals in the codebase (closes taxonomy gap)
 JOB_RETRY = "job.retry"
 BUDGET_EXCEEDED = "budget.exceeded"
+BUDGET_UNENFORCED = "budget.unenforced"
 LLM_RETRY = "llm.retry"
 SESSION_TIME_LIMIT = "session.time.limit"
 

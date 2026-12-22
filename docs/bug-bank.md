@@ -3567,6 +3567,30 @@ for (const logo of logos) {
 - Avoid: Do not log a traceback for an expected state the user can resolve.
 - Locked by: `tests/unit/core/test_memory_provider.py::test_a_missing_model_warns_once_without_a_traceback`.
 
+### BB-348: Spending caps were checked after the money was spent, and did nothing for unpriced models
+
+- Symptom: With a $0.01 session or daily cap, a $0.105 call ran and its reply came back with no warning.
+  With a $0.01 turn cap, the call was paid for and its finished answer was thrown away.
+  With a model that has no known price, all three dollar caps did nothing, and nothing said so.
+  `PUT /config/limits` answered 200 to `Infinity`, `NaN`, and negative numbers, which left no cap.
+  `hachi config-set session_cost_cap_usd` and guided setup accepted `inf` and `nan` too.
+- Root cause: BB-67 estimated the next call only for the fixed token ceiling, and the caps that users set were compared with past spending.
+  The router's `ResilientClient` also hid `max_tokens`, so in a routed session that estimate was zero.
+  The daily cap was read only between turns and never by sub-agents, and each sub-agent got a whole turn cap of its own.
+  Each way to set a cap had its own check, and none of them tested for a finite number.
+- Fix: `src/hachi/core/agent/_spend_guard.py` estimates each call from its prompt and output limit, and the loop refuses it before sending when it could cross a session, turn, or daily cap.
+  The estimate errs high: one token for every 2.5 bytes of text, plus the most that Claude bills for an image and for having tools.
+  Four characters per token, which `estimate_tokens` uses, was a third below what `claude-haiku-5-5` billed.
+  `SpendScope` carries the daily budget and the start of the turn to sub-agents through the shared cost tracker.
+  A finished answer is returned even when it reaches a cap.
+  A model without a known price still counts as $0 (BB-56), and a `budget.unenforced` event and a log warning say once that the cost cap can't stop it.
+  `parse_cost_cap` is the one check for a cost cap that the user sets.
+- Avoid: Check a spending cap against what the next call could cost, before you send it.
+  Compare an estimate that guards a limit with what the provider bills, and make it err high.
+  When a wrapper stands in for a client, expose every attribute that callers read from the client, because a missing one read with a default fails without a sign.
+  When a limit can't be enforced, say so.
+- Locked by: `tests/unit/core/agent/test_spend_caps.py`, `tests/integration/test_session_spend_caps.py`, `tests/unit/gateway/test_spend_limits_update.py`, `tests/test_config_get_set.py`, `tests/test_setup_engine.py`, `tests/test_cli_wizard.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

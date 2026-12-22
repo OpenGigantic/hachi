@@ -147,11 +147,32 @@ All values default to `null` (no cap).
 
 | Key | Type | Effect |
 |-----|------|--------|
-| `max_daily_cost_usd` | float\|null | Rolling calendar-day spend cap in USD |
+| `max_daily_cost_usd` | float\|null | Calendar-day (UTC) spend cap in USD across all sessions |
 | `max_session_cost_usd` | float\|null | Per-session cumulative spend cap in USD |
 | `max_turn_cost_usd` | float\|null | Per-turn spend cap in USD |
 | `max_session_tokens` | int\|null | Per-session token limit (input + output) |
-| `max_turn_tokens` | int\|null | Per-turn token limit |
+| `max_turn_tokens` | int\|null | Per-turn token limit (input + output of every call in the turn) |
+
+Before each model call, Hachi adds the most that the call could use to what is already spent, and refuses the call if the total would cross a cap.
+The most a call could use is the prompt plus `agent.max_tokens` of output.
+Sub-agents count toward the session, turn, and daily caps of the session that started them.
+
+- A cap smaller than one call refuses every call.
+  With the default `agent.max_tokens` of 8192, the first call of a session can use about 18,000 tokens, which is about $0.05 on `claude-haiku-4-5` and $0.27 on `claude-opus-4-8`.
+  The refusal names the cap, what is spent, and the estimate.
+  Raise the cap or lower `agent.max_tokens`, then start a new session.
+- A cost cap needs a model with a known price.
+  Hachi counts any other model as $0 and warns once per session and model that the cost cap can't stop it.
+  Set `max_session_tokens` or `max_turn_tokens` for that model instead.
+  Local servers, such as Ollama, don't get the warning.
+- Each call sends the conversation again, and all of it counts toward the token caps.
+  A `max_turn_tokens` of 200000 is about 10 calls in one turn.
+- The prompt size is an estimate, because only the provider can count tokens exactly.
+  Hachi counts one token for every 2.5 bytes of text, which is slightly more than `claude-haiku-5-5` bills for English text and tool definitions.
+  Text that is mostly numbers, hashes, or encoded data can use more tokens than the estimate.
+- An answer that Hachi has already paid for is returned even when it reaches a cap.
+  The cap then stops the next call.
+- Background calls, such as saving facts to memory or summarizing a long conversation, are not checked before they run.
 
 ### [memory]
 
@@ -433,8 +454,8 @@ They are interpreted in the resolved zone and sent with that offset attached, so
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `HACHI_PERMISSION_TIER` | unset | Override the permission tier (`sandbox`/`guided`/`unrestricted`). |
-| `HACHI_MAX_SESSION_COST_USD` | `0` (off) | Stop a session once estimated spend reaches this (USD). |
-| `HACHI_MAX_SESSION_TOKENS` | `0` (off) | Stop a session once total tokens reach this. |
+| `HACHI_MAX_SESSION_COST_USD` | `0` (off) | Refuse a model call that could take the session's estimated spend past this (USD). |
+| `HACHI_MAX_SESSION_TOKENS` | `0` (off) | Refuse a model call that could take the session's total tokens past this. |
 | `HACHI_CHANNEL_RATE_LIMIT` | `30` | Max channel-webhook messages per sender per minute. |
 | `HACHI_OPENAI_RATE_LIMIT` | `60` | Max `/v1/chat/completions` requests per minute. |
 | `HACHI_CHANNEL_ALLOWLIST` | unset | Comma list of `sender` or `channel:sender` allowed to use the webhook. |

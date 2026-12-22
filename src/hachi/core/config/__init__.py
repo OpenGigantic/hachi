@@ -3,9 +3,10 @@
 Code outside this package imports only the names below. The modules inside are
 private: ``_settings`` defines the settings models, ``_loader`` reads them from the
 settings files and the environment (the one place that reads environment
-variables), ``_validate`` checks a settings file, ``_paths`` resolves Hachi's
-folders, ``_timezones`` resolves the user's timezone, ``_onboarding`` runs
-first-run setup, and ``_suggestion_chips`` picks the starter prompts.
+variables), ``_validate`` checks a settings file, ``_cost_caps`` checks a cost cap
+that the user sets, ``_paths`` resolves Hachi's folders, ``_timezones`` resolves the
+user's timezone, ``_onboarding`` runs first-run setup, and ``_suggestion_chips``
+picks the starter prompts.
 """
 
 from typing import TYPE_CHECKING
@@ -13,6 +14,7 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from hachi.core.config._cost_caps import InvalidCostCapError, parse_cost_cap
     from hachi.core.config._loader import (
         load_effective_config,
         read_env,
@@ -57,6 +59,8 @@ if TYPE_CHECKING:
     from hachi.core.config._validate import validate_config
 
 _EXPORTS = {
+    "InvalidCostCapError": "_cost_caps",
+    "parse_cost_cap": "_cost_caps",
     "load_effective_config": "_loader",
     "read_env": "_loader",
     "set_env": "_loader",
@@ -107,6 +111,7 @@ __all__ = [
     "EvalReportSettings",
     "EventsSettings",
     "HachiPaths",
+    "InvalidCostCapError",
     "JobsSettings",
     "MemorySettings",
     "ObservabilitySettings",
@@ -130,6 +135,7 @@ __all__ = [
     "is_same_address",
     "load_effective_config",
     "looks_like_env_var_name",
+    "parse_cost_cap",
     "persist_provider_api_key",
     "persist_provider_api_key_with_fallback",
     "probe_provider_connection",

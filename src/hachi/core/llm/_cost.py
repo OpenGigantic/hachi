@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from hachi.core.llm._client import TokenUsage
+from hachi.core.llm._spend_scope import SpendScope
 
 logger = logging.getLogger(__name__)
 
@@ -329,13 +330,37 @@ def record_background_usage(
 
 def pricing_for(model: str) -> tuple[float, float]:
     """Return (input, output) USD-per-Mtoken for a model id (longest prefix wins)."""
+    pricing = known_pricing(model)
+    return _DEFAULT_PRICING if pricing is None else pricing[:2]
+
+
+def known_pricing(
+    model: str, registry: _PricingProvider | None = None
+) -> tuple[float, float, float, float] | None:
+    """Return (input, output, cache_read_mult, cache_write_mult), or ``None`` if unpriced.
+
+    The registry's price wins over the bundled table's. ``None`` means nobody has priced
+    the model, which :func:`pricing_for` and :class:`CostTracker` count as $0 (BB-56).
+    """
+    if registry is not None:
+        try:
+            result = registry.pricing_for_model(model)
+            if result is not None:
+                return (
+                    float(getattr(result, "input_per_mtok", 0.0)),
+                    float(getattr(result, "output_per_mtok", 0.0)),
+                    float(getattr(result, "cache_read_mult", _CACHE_READ_MULTIPLIER)),
+                    float(getattr(result, "cache_write_mult", _CACHE_WRITE_MULTIPLIER)),
+                )
+        except Exception:
+            pass
     model = (model or "").lower()
     best: tuple[float, float] | None = None
     best_len = -1
     for prefix, price in MODEL_PRICING.items():
         if model.startswith(prefix) and len(prefix) > best_len:
             best, best_len = price, len(prefix)
-    return best if best is not None else _DEFAULT_PRICING
+    return None if best is None else (*best, _CACHE_READ_MULTIPLIER, _CACHE_WRITE_MULTIPLIER)
 
 
 @dataclass(frozen=True, slots=True)
@@ -439,6 +464,8 @@ class CostTracker:
         self._cost = 0.0
         self._calls = 0
         self._registry = registry
+        # What this session's loop shares with its sub-agents' loops about its caps.
+        self.spend_scope = SpendScope(registry)
         self._provider_map: dict[str, str] = dict(provider_map) if provider_map else {}
         # Per-model accumulators: model_id → [input, output, cache_read, cache_creation, cost, n]
         self._by_model: dict[str, list[float]] = {}
@@ -455,20 +482,8 @@ class CostTracker:
         instead of assuming Anthropic economics for every model. Falls back to the
         module constants when no registry/descriptor pricing is available.
         """
-        if self._registry is not None:
-            try:
-                result = self._registry.pricing_for_model(model)
-                if result is not None:
-                    return (
-                        float(getattr(result, "input_per_mtok", 0.0)),
-                        float(getattr(result, "output_per_mtok", 0.0)),
-                        float(getattr(result, "cache_read_mult", _CACHE_READ_MULTIPLIER)),
-                        float(getattr(result, "cache_write_mult", _CACHE_WRITE_MULTIPLIER)),
-                    )
-            except Exception:
-                pass
-        in_price, out_price = pricing_for(model)
-        return (in_price, out_price, _CACHE_READ_MULTIPLIER, _CACHE_WRITE_MULTIPLIER)
+        unpriced = (*_DEFAULT_PRICING, _CACHE_READ_MULTIPLIER, _CACHE_WRITE_MULTIPLIER)
+        return known_pricing(model, self._registry) or unpriced
 
     def _provider_for_model(self, model: str) -> str:
         """Return the provider name for *model*, or ``""`` when unknown."""

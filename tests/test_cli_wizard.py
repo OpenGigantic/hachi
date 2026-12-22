@@ -1132,6 +1132,27 @@ def test_arrow_setup_can_change_access_and_spending_before_saving(
     assert load_effective_config(paths=paths).limits.max_session_cost_usd == pytest.approx(2.5)
 
 
+@pytest.mark.parametrize("typed", ["inf", "nan", "-5"])
+def test_setup_asks_again_for_a_spending_limit_that_limits_nothing(
+    typed: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-348: these were accepted and left the session without a limit."""
+    paths = _paths(tmp_path)
+    console, _buf = _console()
+    _memory_secret_store(monkeypatch, {"ANTHROPIC_API_KEY": "sk-ant-saved"})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-saved")
+    monkeypatch.setattr("hachi.cli.wizard._guided.find_frontend_dist", lambda: None)
+    answers = iter([typed, "2.50"])
+    monkeypatch.setattr("rich.prompt.Prompt.ask", lambda *_a, **_kw: next(answers))
+    _press(monkeypatch, ["enter", "down", "enter", "up", "enter", "down", "down", "enter"])
+
+    run_guided_setup(
+        console=console, paths=paths, probe_fn=_accepting_probe, interactive_arrows=True
+    )
+
+    assert load_effective_config(paths=paths).limits.max_session_cost_usd == pytest.approx(2.5)
+
+
 def test_rerunning_setup_starts_from_the_saved_access_and_spending(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

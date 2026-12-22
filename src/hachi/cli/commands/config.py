@@ -13,6 +13,7 @@ from hachi.core.config import (
     OnboardingService,
     get_hachi_paths,
     load_effective_config,
+    parse_cost_cap,
     write_global_config,
 )
 from hachi.gateway.workspace import get_workspace_dir
@@ -192,11 +193,7 @@ def config_set(
         elif canonical == "agent.max_tokens":
             cfg.agent.max_tokens = int(value)
         elif canonical == "limits.max_session_cost_usd":
-            parsed = float(value)
-            if parsed < 0:
-                console.print("[red]session_cost_cap_usd must be >= 0[/red]")
-                raise typer.Exit(1)
-            cfg.limits.max_session_cost_usd = parsed
+            cfg.limits.max_session_cost_usd = parse_cost_cap(value, key)
         else:
             console.print(f"[red]Cannot set:[/red] {key!r}  (not a writable key)")
             console.print(

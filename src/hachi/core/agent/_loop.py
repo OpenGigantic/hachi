@@ -30,11 +30,12 @@ import time
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from hachi.core.agent import _safety_guards
+from hachi.core.agent import _safety_guards, _spend_guard
 from hachi.core.agent._tool_results import ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.events import (
     BUDGET_EXCEEDED,
+    BUDGET_UNENFORCED,
     LLM_RETRY,
     SESSION_ITERATION_LIMIT,
     SESSION_TIME_LIMIT,
@@ -724,16 +725,46 @@ class ExecutionLoop:
 
     def _budget_exceeded(self) -> str | None:
         """Return a reason string if a per-session budget cap is hit, else None."""
-        if self.cost_tracker is None or (self.max_cost_usd <= 0 and self.max_tokens <= 0):
-            return None
-        snap = self.cost_tracker.snapshot()
-        if self.max_tokens > 0 and snap.total_tokens >= self.max_tokens:
-            return f"token budget reached ({snap.total_tokens:,} >= {self.max_tokens:,})"
-        if self.max_cost_usd > 0 and snap.estimated_cost_usd >= self.max_cost_usd:
-            return (
-                f"cost budget reached (~${snap.estimated_cost_usd:.4f} >= ${self.max_cost_usd:.2f})"
-            )
-        return None
+        return _spend_guard.reached_cap_reason(self._session_caps())
+
+    def _session_caps(self) -> tuple[_spend_guard.Cap, ...]:
+        return _spend_guard.session_caps(self.cost_tracker, self.max_tokens, self.max_cost_usd)
+
+    def _turn_caps(self) -> tuple[_spend_guard.Cap, ...]:
+        return _spend_guard.turn_caps(
+            self.cost_tracker,
+            (self.max_tokens_per_turn, self.max_cost_per_turn),
+            (self._turn_tokens_start, self._turn_cost_start),
+        )
+
+    def _refuse_every_call(self) -> _spend_guard.Refusal | None:
+        """Return why no call may run at all, or None while the session has room for one."""
+        budget_reason = self._budget_exceeded()
+        if budget_reason:
+            return _spend_guard.Refusal(budget_reason)
+        ceiling_reason = self._safety_ceiling_exceeded()
+        return _spend_guard.Refusal(ceiling_reason, "safety_ceiling") if ceiling_reason else None
+
+    def _refuse_next_call(self, request: dict[str, Any]) -> _spend_guard.Refusal | None:
+        """Return why *request* must not be sent, or None when it fits under every cap.
+
+        Args:
+            request: The keyword arguments for the model client.
+        """
+        scope = _spend_guard.scope_of(self.cost_tracker)
+        daily_caps = _spend_guard.daily_caps(self.cost_tracker, scope.daily_budget)
+        caps = (*self._session_caps(), *self._turn_caps(), *daily_caps)
+        review = _spend_guard.review_call(self._turn_client, request, caps, scope)
+        if review.warning and scope.claim_warning(review.warning):
+            logger.warning(review.warning)
+            self.on_event(BUDGET_UNENFORCED, {"message": review.warning})
+        return review.refusal
+
+    def _stop_at_cap(self, refusal: _spend_guard.Refusal, user_input: str) -> str:
+        """Report a refused call, close the task, and return the turn's reply."""
+        self.on_event(BUDGET_EXCEEDED, {"reason": refusal.reason, "status": refusal.status})
+        self.memory.complete_task(user_input, f"Stopped: {refusal.reason}")
+        return f"[BUDGET LIMIT REACHED] {refusal.reason}"
 
     def _safety_ceiling_exceeded(self) -> str | None:
         """Return a reason string if the hard token safety ceiling is hit, else None.
@@ -811,20 +842,7 @@ class ExecutionLoop:
         the start of this ``run()`` call, so only the spend incurred by the current
         user message is counted, not earlier turns in the same session.
         """
-        if self.cost_tracker is None or (
-            self.max_cost_per_turn <= 0 and self.max_tokens_per_turn <= 0
-        ):
-            return None
-        snap = self.cost_tracker.snapshot()
-        turn_tokens = snap.total_tokens - self._turn_tokens_start
-        turn_cost = snap.estimated_cost_usd - self._turn_cost_start
-        if self.max_tokens_per_turn > 0 and turn_tokens >= self.max_tokens_per_turn:
-            return f"per-turn token limit reached ({turn_tokens:,} >= {self.max_tokens_per_turn:,})"
-        if self.max_cost_per_turn > 0 and turn_cost >= self.max_cost_per_turn:
-            return (
-                f"per-turn cost limit reached (~${turn_cost:.4f} >= ${self.max_cost_per_turn:.2f})"
-            )
-        return None
+        return _spend_guard.reached_cap_reason(self._turn_caps())
 
     @property
     def last_tool_calls(self) -> list[str]:
@@ -901,10 +919,12 @@ class ExecutionLoop:
         # One-time nudge when no spend budget is configured.
         self._emit_budget_nudge()
 
-        # Record the cost/token baseline at turn start so _turn_budget_exceeded()
-        # can compute deltas rather than checking cumulative session totals.
+        # Record the cost/token baseline at turn start so the per-turn caps count only
+        # this turn. Only a session passes a TurnContext; a sub-agent joins its turn.
         if self.cost_tracker is not None:
-            _snap = self.cost_tracker.snapshot()
+            _scope = _spend_guard.scope_of(self.cost_tracker)
+            _start_turn = _scope.join_turn if turn_context is None else _scope.begin_turn
+            _snap = _start_turn(self.cost_tracker.snapshot())
             self._turn_tokens_start = _snap.total_tokens
             self._turn_cost_start = _snap.estimated_cost_usd
 
@@ -956,22 +976,12 @@ class ExecutionLoop:
                         f"{self.max_wall_seconds:.0f}s wall-clock limit.{partial_suffix}"
                     )
 
-                # Stop before spending more if a per-session budget cap was hit.
-                budget_reason = self._budget_exceeded()
-                if budget_reason:
-                    self.on_event(BUDGET_EXCEEDED, {"reason": budget_reason})
-                    self.memory.complete_task(user_input_for_turn, f"Stopped: {budget_reason}")
-                    return f"[BUDGET LIMIT REACHED] {budget_reason}"
-
-                # Always-on token safety ceiling (independent of opt-in budgets).
-                ceiling_reason = self._safety_ceiling_exceeded()
-                if ceiling_reason:
-                    self.on_event(
-                        BUDGET_EXCEEDED,
-                        {"reason": ceiling_reason, "status": "safety_ceiling"},
-                    )
-                    self.memory.complete_task(user_input_for_turn, f"Stopped: {ceiling_reason}")
-                    return f"[BUDGET LIMIT REACHED] {ceiling_reason}"
+                # Stop before spending more if a per-session budget cap or the always-on
+                # token safety ceiling was hit. This comes before compaction, which can
+                # call the model to summarize the messages it drops.
+                refusal = self._refuse_every_call()
+                if refusal:
+                    return self._stop_at_cap(refusal, user_input_for_turn)
 
                 # Apply compaction, clearing, and repair, all behind the memory seam.
                 iter_state = self.memory.prepare_for_turn()
@@ -1015,8 +1025,6 @@ class ExecutionLoop:
                                 {"cleared": _extra_cleared, "tokens_before": _pre_gen_tokens},
                             )
 
-                self.on_event("thinking", {"iteration": iterations})
-
                 # Build the system prompt split into a stable cacheable prefix and a
                 # per-turn tail, so prompt caching reads the brain/.og prefix instead
                 # of rewriting it every turn (time/recall live in the dynamic tail).
@@ -1030,6 +1038,13 @@ class ExecutionLoop:
                 # the cache-split parameter keep working unchanged.
                 if dynamic_system is not None:
                     gen_kwargs["dynamic_system"] = dynamic_system
+
+                # BB-348: refuse a call that could cross a cap while it is still free.
+                refusal = self._refuse_next_call(gen_kwargs)
+                if refusal:
+                    return self._stop_at_cap(refusal, user_input_for_turn)
+
+                self.on_event("thinking", {"iteration": iterations})
 
                 # 1. Ask the LLM to generate the next step (streaming; emits text_delta
                 #    events per chunk so TUI / SSE surfaces can render incrementally).
@@ -1117,9 +1132,10 @@ class ExecutionLoop:
                     except Exception:
                         pass
 
-                # Stop this turn if a per-turn budget cap is now exceeded.
+                # Stop before running tools if a per-turn budget cap is now exceeded. A
+                # finished answer is already paid for, so return it (BB-348).
                 turn_budget_reason = self._turn_budget_exceeded()
-                if turn_budget_reason:
+                if response.tool_calls and turn_budget_reason:
                     self.on_event(BUDGET_EXCEEDED, {"reason": turn_budget_reason})
                     self.memory.complete_task(user_input_for_turn, f"Stopped: {turn_budget_reason}")
                     return f"[BUDGET LIMIT REACHED] {turn_budget_reason}"

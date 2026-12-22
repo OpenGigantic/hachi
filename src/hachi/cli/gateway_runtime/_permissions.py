@@ -6,12 +6,29 @@ from typing import Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.config import (
+    InvalidCostCapError,
     load_effective_config,
+    parse_cost_cap,
     write_global_config,
 )
 from hachi.gateway.control_plane import GatewayProtocolError
 from hachi.gateway.workspace import get_permissions_file
 from hachi.tools.keyword_memory_tools import save_fact
+
+
+def _read_cap(payload: dict[str, Any], field: str) -> float | None:
+    """Return the cap that a limits update sets, or ``None`` when it leaves the cap alone.
+
+    Raises:
+        GatewayProtocolError: The value isn't a finite number of zero or more.
+    """
+    value = payload.get(field)
+    if value is None:
+        return None
+    try:
+        return parse_cost_cap(value, field)
+    except InvalidCostCapError as exc:
+        raise GatewayProtocolError(str(exc)) from exc
 
 
 class _PermissionsMixin(_RuntimeBase):
@@ -68,28 +85,24 @@ class _PermissionsMixin(_RuntimeBase):
 
         Args:
             payload: Dict with optional ``per_task_cap_usd`` and ``daily_cap_usd`` (float, USD).
+                Zero removes a cap, and a missing or null one is left as it is.
 
         Returns:
             Updated config dict.
+
+        Raises:
+            GatewayProtocolError: A cap is negative, infinite, or not a number.
         """
-        per_task = payload.get("per_task_cap_usd")
-        daily = payload.get("daily_cap_usd")
+        per_task = _read_cap(payload, "per_task_cap_usd")
+        daily = _read_cap(payload, "daily_cap_usd")
 
         config = load_effective_config()
         if per_task is not None:
-            try:
-                val = float(per_task)
-                config.limits.max_turn_cost_usd = val if val > 0 else None
-            except (TypeError, ValueError):
-                raise GatewayProtocolError("per_task_cap_usd must be a number") from None
+            config.limits.max_turn_cost_usd = per_task or None
         if daily is not None:
-            try:
-                val = float(daily)
-                # max_daily_cost_usd is the rolling calendar-day cap; distinct from
-                # max_session_cost_usd which caps a single conversation session.
-                config.limits.max_daily_cost_usd = val if val > 0 else None
-            except (TypeError, ValueError):
-                raise GatewayProtocolError("daily_cap_usd must be a number") from None
+            # max_daily_cost_usd is the rolling calendar-day cap; distinct from
+            # max_session_cost_usd which caps a single conversation session.
+            config.limits.max_daily_cost_usd = daily or None
 
         write_global_config(config)
         return config.model_dump(mode="python", exclude_none=True)
