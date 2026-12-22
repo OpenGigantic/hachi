@@ -1,0 +1,71 @@
+"""What to tell a person about a turn that didn't finish its task."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from hachi.core.agent._turn_outcome import TurnOutcome, stop_detail, turn_outcome
+
+_HAPPENED = {
+    TurnOutcome.EMPTY: "The model sent an empty reply.",
+    TurnOutcome.SPENDING_LIMIT: (
+        "Hachi stopped before the task was finished, because it reached a spending limit."
+    ),
+    TurnOutcome.STEP_LIMIT: (
+        "Hachi stopped before the task was finished, because it reached the step limit for "
+        "one turn."
+    ),
+    TurnOutcome.TIME_LIMIT: (
+        "Hachi stopped before the task was finished, because it reached the time limit for "
+        "one turn."
+    ),
+    TurnOutcome.CANCELLED: "The task was stopped before it was finished.",
+    TurnOutcome.SUSPENDED: "The task is waiting for something before it can go on.",
+    TurnOutcome.CUT_OFF: "The reply is cut off, because the model reached its output limit.",
+    TurnOutcome.BROKEN_OFF: "The reply is incomplete, because it broke off before the end.",
+}
+
+# What to do next in a chat. A reply that is cut off or broke off says it itself.
+_NEXT_IN_A_CHAT = {
+    TurnOutcome.EMPTY: "Send the message again, or choose another model in the settings.",
+    TurnOutcome.SPENDING_LIMIT: "",  # The detail says which limit to raise.
+    TurnOutcome.STEP_LIMIT: "Reply 'continue' to go on from there, or give it a smaller task.",
+    TurnOutcome.TIME_LIMIT: "Reply 'continue' to go on from there, or give it a smaller task.",
+    TurnOutcome.CANCELLED: "Send the message again to restart.",
+    TurnOutcome.SUSPENDED: "Reply 'continue' once that is done.",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class TurnEnding:
+    """How a turn ended, in the parts that a chat shows.
+
+    Attributes:
+        outcome: How the turn ended.
+        text: What the model wrote.
+        notice: Why there is no whole answer and what to do next. Empty when ``text`` is
+            the answer, or says itself that it isn't whole.
+    """
+
+    outcome: TurnOutcome
+    text: str
+    notice: str = ""
+
+
+def what_happened(outcome: TurnOutcome) -> str:
+    """Say in one sentence how the turn ended, or nothing for a finished turn."""
+    return _HAPPENED.get(outcome, "")
+
+
+def read_ending(reply: str) -> TurnEnding:
+    """Split the reply that the execution loop returned into what a chat shows."""
+    outcome = turn_outcome(reply)
+    if outcome not in _NEXT_IN_A_CHAT:
+        return TurnEnding(outcome, reply)
+    detail, text = stop_detail(reply, outcome)
+    sentences = (what_happened(outcome), _as_sentence(detail), _NEXT_IN_A_CHAT[outcome])
+    return TurnEnding(outcome, text, " ".join(filter(None, sentences)))
+
+
+def _as_sentence(detail: str) -> str:
+    return f"{detail[0].upper()}{detail[1:].rstrip('.')}." if detail else ""

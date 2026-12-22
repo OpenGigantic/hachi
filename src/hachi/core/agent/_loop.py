@@ -1170,6 +1170,7 @@ class ExecutionLoop:
                         logger.warning(
                             "Final answer isn't whole (stop_reason=%s)", response.stop_reason
                         )
+                        self.on_event("text_delta", {"text": note})  # BB-374
                         return (response.content or "") + note
                     return response.content
 

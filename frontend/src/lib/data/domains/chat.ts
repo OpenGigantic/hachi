@@ -25,6 +25,7 @@ import {
 import { loadDailySpend } from './spend';
 import * as recovery from './chat_recovery';
 import { ensureNotificationPermission, notifyApprovalPending } from '../../notifications';
+import type { components } from '../schema';
 import type { Session, ActionCard } from '../types';
 import * as budgetNotice from './budget_notice';
 
@@ -542,7 +543,11 @@ function driveRunSlice(eventType: string, payload: Record<string, unknown>): voi
       _textLineActive = false;
       // Flush any pending buffered run-line text so it appears before "✓ done"
       flushRunLineBufferSync();
-      const doneLines = [...store.runLines, { text: '✓ done', tone: 'success' }];
+      const ending = recovery.withNotice('', payload.notice);
+      const doneLines = [
+        ...store.runLines,
+        ending ? { text: ending, tone: 'danger' } : { text: '✓ done', tone: 'success' },
+      ];
       const donePack = store.runPack.map((p) => ({ ...p, status: 'done' as const }));
       store.hydrate({
         runDone: true,
@@ -692,7 +697,14 @@ function handleSseMessage(eventType: string, payload: Record<string, unknown>): 
         store.hydrate({ lastUsedModel: completedModel });
       }
       // Turn is done: end streaming state
-      store.hydrate({ streaming: false });
+      store.hydrate({
+        streaming: false,
+        messages: recovery.endedTurnMessages(
+          useStore.getState().messages,
+          _hachiMsgId,
+          payload.notice,
+        ),
+      });
       // Reconcile today's spend with the durable backend ledger (GET /spend/daily)
       // so the live SSE-accumulated value can never drift from backend truth.
       void loadDailySpend();
@@ -794,7 +806,7 @@ export async function startTaskLive(
   try {
     sessionId = await ensureSession();
   } catch (err: unknown) {
-    recovery.applyPromptFailure(useStore.getState(), hachiMsgId, err);
+    failTurn(hachiMsgId, err);
     return;
   }
 
@@ -820,7 +832,7 @@ export async function startTaskLive(
   // Fire the POST in the background. We don't await the full response
   // because the turn streams via SSE. The POST response is the blocking
   // fallback; we rely on SSE events for incremental updates.
-  const postPromise = apiSend<{ session_id: string; response: string }>(
+  const postPromise = apiSend<components['schemas']['SessionMessageResponse']>(
     'POST',
     `/sessions/${sessionId}/messages`,
     // Ingress idempotency: key the turn on the (stable) assistant-bubble id.
@@ -842,9 +854,10 @@ export async function startTaskLive(
         // fill it in and end streaming.
         const msgs = store.messages;
         const msg = msgs.find((m) => m.id === hachiMsgId);
-        if (msg && msg.text === '' && res.response) {
+        const reply = res.notice || res.response;
+        if (msg && msg.text === '' && reply) {
           store.hydrate({
-            messages: msgs.map((m) => (m.id === hachiMsgId ? { ...m, text: res.response } : m)),
+            messages: msgs.map((m) => (m.id === hachiMsgId ? { ...m, text: reply } : m)),
             streaming: false,
           });
           _hachiMsgId = null;
@@ -884,7 +897,7 @@ export async function startTaskLive(
           try {
             const newSessionId = await ensureSession();
             const retryKey = buildTurnKey(_PAGE_NONCE + '-r', hachiMsgId);
-            const retry = await apiSend<{ session_id: string; response: string }>(
+            const retry = await apiSend<components['schemas']['SessionMessageResponse']>(
               'POST',
               `/sessions/${newSessionId}/messages`,
               { prompt: text, attachment_ids: attachmentIds, idempotency_key: retryKey },
@@ -895,7 +908,7 @@ export async function startTaskLive(
               messages: recovery.retriedPromptMessages(
                 retryMsgs,
                 hachiMsgId,
-                retry.response,
+                retry.notice || retry.response,
                 resetText,
               ),
             });
@@ -916,31 +929,9 @@ export async function startTaskLive(
         // HACHI-010: abort the SSE reader so it doesn't linger until idle timeout.
         abortSse();
 
-        // HACHI-002: set the error sentinel on the assistant bubble so the Retry
-        // button in conversation.tsx renders. The store's outer .catch is dead code
-        // (startTaskLive resolves even on POST failure), so we must set it here.
-        const msgs = store.messages;
-        store.hydrate({
-          streaming: false,
-          messages: msgs.map((m) =>
-            m.id === hachiMsgId && m.text === ''
-              ? { ...m, text: 'Something went wrong. Please try again.' }
-              : m,
-          ),
-        });
-        _hachiMsgId = null;
-
-        // Only flag reconnecting for real connectivity loss
-        // (fetch rejected / proxy-down 502-504), not ordinary gateway 5xx.
-        if (isNetworkError(err)) {
-          store.setReconnecting(true);
-        } else {
-          // HACHI-012: surface the gateway error message via toast so the user
-          // gets actionable feedback instead of a silent failure.
-          const msg =
-            err instanceof ApiError && err.message ? err.message : 'Send failed. Please try again';
-          store.showToast(msg, 'blocked');
-        }
+        // HACHI-002, HACHI-012: the store's outer .catch is dead code, because
+        // startTaskLive resolves on a failure, so report it here.
+        failTurn(hachiMsgId, err);
       }
     });
 
@@ -1017,6 +1008,14 @@ export function stopStreamingLive(): void {
   abortSse();
   _hachiMsgId = null;
   resetDeltaBuffer();
+}
+
+/** End a turn that failed, and say why in the conversation and in the run. */
+function failTurn(hachiMsgId: number, err: unknown): void {
+  flushDeltaBufferSync(); // The reason follows the text that has already arrived.
+  const reason = recovery.applyPromptFailure(useStore.getState(), hachiMsgId, err);
+  driveRunSlice('session.chat.completed', { notice: reason });
+  _hachiMsgId = null;
 }
 
 /**
@@ -1330,6 +1329,8 @@ export function reconstructMessagesFromEvents(events: GatewayEventRecord[]): {
       }
 
       case 'session.chat.completed': {
+        const ended = currentHachiIndex === null ? undefined : reconstructed[currentHachiIndex];
+        if (ended) ended.text = recovery.withNotice(ended.text, payload.notice);
         currentHachiIndex = null;
         break;
       }

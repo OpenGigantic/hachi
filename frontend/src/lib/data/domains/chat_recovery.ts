@@ -64,14 +64,34 @@ export function applyPromptFailure(store: RecoveryStore, hachiMsgId: number, err
   return failure.message;
 }
 
-/** Mark the empty assistant bubble as a failed turn with *message*. */
+/** Say in the assistant bubble why the turn failed, after the text it already has. */
 export function failedPromptMessages(
   messages: ChatMessage[],
   hachiMsgId: number,
   message: string,
 ): ChatMessage[] {
+  return messages.map((m) => {
+    if (m.id !== hachiMsgId) return m;
+    return m.text === ''
+      ? { ...m, text: message, error: true }
+      : { ...m, text: withNotice(m.text, message) };
+  });
+}
+
+/** Return *text* with *notice* as its last paragraph. A notice of another type is ignored. */
+export function withNotice(text: string, notice: unknown): string {
+  if (typeof notice !== 'string' || !notice) return text;
+  return text ? `${text}\n\n${notice}` : notice;
+}
+
+/** Say in the assistant bubble why the turn ended without an answer, if it did. */
+export function endedTurnMessages(
+  messages: ChatMessage[],
+  hachiMsgId: number | null,
+  notice: unknown,
+): ChatMessage[] {
   return messages.map((m) =>
-    m.id === hachiMsgId && m.text === '' ? { ...m, text: message, error: true } : m,
+    m.id === hachiMsgId ? { ...m, text: withNotice(m.text, notice) } : m,
   );
 }
 

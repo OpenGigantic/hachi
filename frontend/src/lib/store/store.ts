@@ -1303,7 +1303,7 @@ export const useStore = create<State & Actions>()(
             streaming: true,
             inContext: null,
             messages: s.messages.map((m) =>
-              m.id === retryHachiId ? { ...m, text: '', cards: [] } : m,
+              m.id === retryHachiId ? { ...m, text: '', error: false, cards: [] } : m,
             ),
           }));
           if (get().dataMode === 'live') {

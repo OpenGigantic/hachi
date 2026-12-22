@@ -39,8 +39,8 @@ class _BreakingClient(BaseLLMClient):
         return []
 
 
-def _loop(client: BaseLLMClient) -> ExecutionLoop:
-    loop = ExecutionLoop(client, ToolRegistry(), SubAgentMemory())
+def _loop(client: BaseLLMClient, on_event: Any = None) -> ExecutionLoop:
+    loop = ExecutionLoop(client, ToolRegistry(), SubAgentMemory(), on_event=on_event)
     loop.add_user_message("do it")
     return loop
 
@@ -55,6 +55,19 @@ def test_text_that_arrived_is_returned_once_and_remembered_as_the_model_wrote_it
     assert turn_outcome(reply) is TurnOutcome.BROKEN_OFF
     assert client.requests == 1
     assert loop.memory.history[-1].content == [{"type": "text", "text": "first half"}]
+
+
+def test_the_stream_ends_with_the_same_note_as_the_reply() -> None:
+    """BB-374: a client that shows the stream never learned that the reply isn't whole."""
+    streamed: list[str] = []
+
+    def _collect(name: str, payload: dict[str, Any]) -> None:
+        if name == "text_delta":
+            streamed.append(payload["text"])
+
+    reply = _loop(_BreakingClient("first ", "half"), _collect).run()
+
+    assert "".join(streamed) == reply
 
 
 @pytest.mark.parametrize("pieces", [(), (" \n",)], ids=["nothing", "blank"])

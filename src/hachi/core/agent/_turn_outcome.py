@@ -65,6 +65,20 @@ def turn_outcome(reply: str) -> TurnOutcome:
     return TurnOutcome.FINISHED if reply.strip() else TurnOutcome.EMPTY
 
 
+def stop_detail(reply: str, outcome: TurnOutcome) -> tuple[str, str]:
+    """Return what a stopped turn's reply says about its cause, and the model's text in it.
+
+    Only a spending limit and a wait have a cause to name. Only a turn that a person or the
+    time limit stopped has text from the model.
+    """
+    after_marker = reply.partition("]")[2].strip()
+    if outcome in {TurnOutcome.SPENDING_LIMIT, TurnOutcome.SUSPENDED}:
+        return after_marker, ""
+    if outcome is TurnOutcome.TIME_LIMIT:
+        return "", after_marker.partition(" Partial: ")[2]
+    return "", after_marker if outcome is TurnOutcome.CANCELLED else ""
+
+
 def unfinished_note(response: LLMResponse) -> str:
     """Return what to add to an answer that isn't whole, or an empty string."""
     if response.interruption:

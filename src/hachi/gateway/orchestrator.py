@@ -29,6 +29,7 @@ from hachi.core.agent import (
     ToolRegistry,
     TurnContext,
     build_stable_base,
+    read_ending,
 )
 from hachi.core.config import get_hachi_paths, resolve_enforced_caps
 from hachi.core.events import (
@@ -97,6 +98,7 @@ from hachi.core.security import (
 from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
 from hachi.gateway.shared_services import ProcessSharedServices
+from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.workspace import (
     get_skills_dir,
     get_workspace_dir,
@@ -1596,6 +1598,7 @@ class AgentSession:
                 "turn_id": turn_id,
                 "session_id": self._session_id,
                 "response_preview": (response or "")[:180],
+                **ending_fields(read_ending(response)),
                 # C-MODEL: actual model id for the last turn (None before first turn).
                 "model": self.model_name or None,
                 # Token split for per-turn usage display.

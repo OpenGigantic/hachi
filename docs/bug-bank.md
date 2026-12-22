@@ -3740,6 +3740,19 @@ for (const logo of logos) {
 - Avoid: Treat the end of a stream as the end of a reply only when the protocol's end mark arrived.
   When something fails after output has reached the user, keep that output and say that it is incomplete.
 - Locked by: `tests/integration/test_run_exit_status.py`, `tests/unit/core/agent/test_broken_reply.py`, `tests/unit/core/agent/test_turn_outcome.py`.
+### BB-374: A turn without an answer was blank in the web UI and the TUI
+
+- Symptom: When the model sent nothing, the web UI showed an empty bubble, and the TUI showed a line whose cursor never went away.
+  A turn that stopped at a limit after some text looked finished, and so did a reply that was cut off or broke off.
+  After a failed turn, the web UI said only "Something went wrong", and the TUI said nothing when the conversation already had a reply.
+- Root cause: The loop reports these endings only in the text that it returns, as a marker or a note.
+  Clients that follow the stream never got that text, and nothing else told them.
+- Fix: `read_ending` in `src/hachi/core/agent/_turn_notice.py` splits the reply into the model's text and a notice for a person, with the sentences that `hachi run` uses.
+  The gateway sends `outcome` and `notice` with the answer, the `session.chat.completed` event, and a saved conversation.
+  The loop also streams the note of a reply that isn't whole.
+  A failed turn shows the gateway's message after the text that had arrived.
+- Avoid: When a function reports a failure in its return value, send it to the clients as a field, and check what a client that only follows the stream sees.
+- Locked by: `tests/unit/gateway/test_unanswered_turn_fields.py`, `tests/unit/tui/cockpit/test_chat_unanswered_turn.py`, `tests/unit/core/agent/test_broken_reply.py`, `frontend/src/lib/data/domains/chat_unansweredTurn.test.ts`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

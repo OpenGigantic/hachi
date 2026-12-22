@@ -93,6 +93,7 @@ _EV_CHAT_COMPLETED = SESSION_CHAT_COMPLETED  # "session.chat.completed"
 _EV_CHAT_STARTED = SESSION_CHAT_STARTED  # "session.chat.started"
 _EV_CANCELLED = SESSION_CANCELLED  # "session.turn.cancelled"
 
+
 class _TranscriptMessage:
     """Mutable transcript entry.  speaker: 'you' | 'hachi' | 'tool'."""
 
@@ -391,8 +392,7 @@ class ChatView(CockpitView):
             self._handle_permission_event(p)
 
         elif et in (_EV_CHAT_COMPLETED, _EV_CANCELLED):
-            self._finalize_streaming_line()
-            self._stop.set()
+            chat_turn.end_reply(self, p)
 
         elif et == _EV_CHAT_STARTED:
             # Nothing to render; stream is underway

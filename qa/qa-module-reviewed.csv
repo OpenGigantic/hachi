@@ -399,6 +399,7 @@ tests/unit/gateway/test_provider_reply_errors.py,API & Gateway
 tests/unit/gateway/test_session_stream.py,API & Gateway
 tests/unit/gateway/test_spend_limits_update.py,API & Gateway
 tests/unit/gateway/test_slash_commands.py,API & Gateway
+tests/unit/gateway/test_unanswered_turn_fields.py,API & Gateway
 tests/unit/gateway/test_unusable_settings_reply.py,API & Gateway
 tests/unit/integrations/test_calendar_free_slot.py,Jobs & Scheduling
 tests/unit/integrations/test_google_client.py,Tools & Integrations
@@ -421,6 +422,7 @@ tests/unit/tools/test_guided_command_execution.py,Security & Trust
 tests/unit/tools/test_keyword_memory_tools.py,Memory & Context
 tests/unit/tui/cockpit/test_chat_approval_modal.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_default_view.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_chat_unanswered_turn.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_data_dashboard.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_data_fallback.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_screen_boundaries.py,CLI & Terminal UI
