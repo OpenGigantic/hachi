@@ -31,7 +31,9 @@ Keyword search dropped every letter outside ASCII, so a fact in Hindi or Tamil w
    Up to `memory.episodic_top_k` session digests follow while there is room, because they also cover sessions whose answers point 4 leaves out.
 4. We will treat recalled text as a record and not as an instruction.
    The memory guard checks each message when it is recalled, and secrets are hidden.
-   An answer is recalled only when its session had no attached file, and had used no tool that brings in outside text, by then.
+   A message is recalled only when a person typed it in the command line, the terminal UI, or the web UI.
+   A message from a channel, an app that uses the OpenAI-compatible API, a schedule, or a resumed task isn't, because someone else can have written it.
+   An answer is recalled only when its session had no such message, no attached file, and no use of a tool that brings in outside text, by then.
    Web pages, files, and emails are such text, and so is the text of a file attached to the user's own message, which is cut from it.
    The tools that bring in none are listed by name, so a new tool is left out until someone adds it.
 5. We will split words the same way everywhere, with one tokenizer for all scripts (`src/hachi/core/storage/_full_text.py`).
@@ -56,6 +58,7 @@ Deleting a conversation removes its text from the index and from the interaction
 Negative / cost: each turn's prompt grows by up to about 3,000 tokens when past messages match.
 Answers from sessions that used the web, files, or connected services aren't recalled in full; a session digest keeps the first 120 characters of each answer.
 Planted text that fits in those characters and passes the memory guard can still come back, as before this change.
+What the user writes to Hachi through a channel such as Telegram isn't recalled on its own either, because Hachi doesn't know which sender is the user.
 Languages written without spaces, such as Chinese, Japanese, and Thai, still need vector search.
 The first start after the update builds the index, which took 3 seconds for 100,000 messages.
 

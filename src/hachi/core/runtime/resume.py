@@ -17,6 +17,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from hachi.core.sessions import RESUMED_TASK
+
 logger = logging.getLogger(__name__)
 
 
@@ -139,7 +141,7 @@ def _do_resume(session_id: str, context: dict[str, Any], cursor: int) -> str:
 
     # Build the injection message from the wait result
     wait_result = context.get("wait_result", {})
-    inject_text = f"[RESUME] Wait condition satisfied. Result: {wait_result}"
+    inject_text = f"{RESUMED_TASK}Wait condition satisfied. Result: {wait_result}"
 
     # --- Hot path: session is already live ---
     with runtime._agents_lock:

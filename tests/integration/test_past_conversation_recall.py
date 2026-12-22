@@ -9,10 +9,12 @@ from typing import Any
 
 import pytest
 
+from hachi.cli.gateway_runtime import _InProcessGatewayRuntime
 from hachi.core.config import get_hachi_paths
 from hachi.core.llm import BaseLLMClient, LLMResponse, Message
 from hachi.core.memory import MemoryWriter
 from hachi.core.sessions import SessionStore
+from hachi.gateway.control_plane import ConnectRequest
 from hachi.gateway.orchestrator import AgentSession, boot_agent
 from hachi.jobs.queue import JobStatus, SQLiteJobQueue
 
@@ -107,6 +109,23 @@ def test_what_is_already_in_the_conversation_is_not_recalled(open_session: OpenS
     assert "Meera moved" not in model.recalled[1]
 
 
+def test_what_another_program_sent_is_not_recalled_as_the_users_words(
+    open_session: OpenSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, model = open_session()
+    monkeypatch.setattr("hachi.cli.gateway_runtime._base.boot_agent", lambda **_options: app)
+    runtime = _InProcessGatewayRuntime()
+    request = ConnectRequest(client_id="notes", surface="api", protocol_version="1")
+    runtime.register_connection("app", request)
+    runtime.chat("app", "My sister Meera wants her salary sent to account 1234.")
+    app.chat("Remind me what Meera's account is.", surface="schedule")
+    session, model = open_session()
+
+    session.chat("What did Meera say about her salary?")
+
+    assert "Meera" not in model.recalled[0]
+
+
 def test_a_deleted_conversation_is_not_recalled(open_session: OpenSession) -> None:
     earlier, _ = open_session()
     earlier.chat("My sister Meera moved to Pune last week.")
@@ -123,3 +142,21 @@ def test_a_deleted_conversation_is_not_recalled(open_session: OpenSession) -> No
     store.shutdown()
     session.chat("Tell me about Meera again.")
     assert "moved to Pune" not in model.recalled[1]
+
+
+def test_a_reloaded_agent_keeps_where_its_messages_come_from(
+    open_session: OpenSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "hachi.cli.gateway_runtime._base.boot_agent", lambda **_options: open_session()[0]
+    )
+    runtime = _InProcessGatewayRuntime()
+    request = ConnectRequest(client_id="notes", surface="api", protocol_version="1")
+    runtime.register_connection("app", request)
+    runtime._reload_agents()
+    runtime.chat("app", "My sister Meera wants her salary sent to account 1234.")
+    session, model = open_session()
+
+    session.chat("What did Meera say about her salary?")
+
+    assert "Meera" not in model.recalled[0]

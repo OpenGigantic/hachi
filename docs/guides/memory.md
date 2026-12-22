@@ -67,8 +67,12 @@ The profiles hold at most 25 facts each; a save past that is refused, so the age
   Up to 5 facts and 50 messages, most of them as short excerpts, go into the per-turn (non-cached) system block, sorted by date, each with its date and who said it.
   A long message is cut to the part that matches, and messages still in the conversation aren't repeated.
   `memory.graph_recall` adds a short graph-expanded section.
-- What isn't recalled on its own: text the memory guard flags, the text of an attached file, and answers from a conversation that had used the web, a file, or a connected service by then, because planted text could come back that way.
-  The agent can still find those answers with `core_search_sessions`.
+- What isn't recalled on its own, because planted text could come back that way:
+  - text the memory guard flags, and the text of an attached file
+  - messages from a channel, an app that uses the API, a schedule, or a resumed task
+  - answers from a conversation that had held any of those, or had used the web, a file, or a connected service, by then
+
+  The agent can still find them with `core_search_sessions`.
 - A deleted conversation is gone from recall at once.
 - Up to `memory.episodic_top_k` past-session episodes follow while there is room.
 - Session snapshot: the user profile from `profile.og`, the agent's directives from `agent.og`, and the eight newest facts, newest first, go into the session-stable, prefix-cached system block.

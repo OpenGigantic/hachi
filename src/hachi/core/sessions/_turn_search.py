@@ -13,6 +13,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from hachi.core.security import UNTRUSTED_MARK
 from hachi.core.storage import FTS_TOKENIZER, match_any_word
 
 if TYPE_CHECKING:
@@ -21,36 +22,64 @@ if TYPE_CHECKING:
 
 # A user's message starts the text of each attached file with this, the file's name, and "]".
 ATTACHED_FILE = "[Attached file: "
+# Hachi starts a message with this when it wakes a paused task with a result from outside.
+RESUMED_TASK = "[RESUME] "
+# Where a person types to Hachi. Any other surface can pass on someone else's text.
+_TYPED_SURFACES = frozenset({"cli", "tui", "web"})
 
 # The index reads its text from the view, so tool output never reaches it.
 _SCHEMA = (
     "CREATE VIEW turns AS SELECT id, content FROM messages WHERE role IN ('user', 'assistant')",
     "CREATE VIRTUAL TABLE turn_text USING fts5("
     f'content, content=turns, content_rowid=id, tokenize="{FTS_TOKENIZER}")',
+    # What is known about a message when it is logged. ``record_origin`` adds the rest, and a
+    # message from a version that didn't record it keeps this: typed by the user unless its
+    # text is marked as something else, and with unknown tools if it is an answer.
+    f"""CREATE VIEW logged_origin AS
+    SELECT id, session_id, is_typed, role = 'user' AND (NOT is_typed OR has_file),
+        CASE role WHEN 'user' THEN '[]' END
+    FROM (
+        SELECT id, session_id, role, instr(content, '{ATTACHED_FILE}') > 0 AS has_file,
+            role = 'user'
+                AND instr(content, '{RESUMED_TASK}') != 1
+                AND instr(
+                    substr(content, 1, instr(content || '{ATTACHED_FILE}', '{ATTACHED_FILE}')),
+                    '{UNTRUSTED_MARK}'
+                ) = 0 AS is_typed
+        FROM messages WHERE role IN ('user', 'assistant')
+    )""",  # noqa: S608 (constants of this program, which a view can't take as parameters)
+    "CREATE TABLE turn_origin (message_id INTEGER PRIMARY KEY, session_id TEXT NOT NULL,"
+    " from_user INTEGER NOT NULL, holds_outside_text INTEGER NOT NULL, tools TEXT)",
+    "CREATE INDEX turn_origin_session ON turn_origin(session_id, message_id)",
     "CREATE TRIGGER turn_added AFTER INSERT ON messages"
     " WHEN new.role IN ('user', 'assistant') BEGIN"
-    " INSERT INTO turn_text(rowid, content) VALUES (new.id, new.content); END",
+    " INSERT INTO turn_text(rowid, content) VALUES (new.id, new.content);"
+    " INSERT INTO turn_origin SELECT * FROM logged_origin WHERE id = new.id; END",
     "CREATE TRIGGER turn_removed AFTER DELETE ON messages"
     " WHEN old.role IN ('user', 'assistant') BEGIN"
     " INSERT INTO turn_text(turn_text, rowid, content)"
-    " VALUES ('delete', old.id, old.content); END",
+    " VALUES ('delete', old.id, old.content);"
+    " DELETE FROM turn_origin WHERE message_id = old.id; END",
     # The log repeats the session's text. Merging the index then drops the words that
     # belonged only to the deleted messages, which it otherwise keeps for a while.
     "CREATE TRIGGER session_removed AFTER DELETE ON sessions BEGIN"
     " DELETE FROM interaction_log WHERE session_id = old.id;"
     " INSERT INTO turn_text(turn_text) VALUES ('optimize'); END",
     "INSERT INTO turn_text(turn_text) VALUES ('rebuild')",
+    "INSERT INTO turn_origin SELECT * FROM logged_origin",
 )
-
-_SEARCH = (
-    "SELECT m.id, m.session_id, m.role, m.content, m.timestamp,"
-    " (SELECT json_group_array(json(e.tools)) FROM messages AS e"
-    " WHERE e.session_id = m.session_id AND e.id <= m.id AND e.role = 'assistant'),"
-    " EXISTS (SELECT 1 FROM messages AS e WHERE e.session_id = m.session_id AND e.id <= m.id"
-    " AND e.role = 'user' AND instr(e.content, ?) > 0)"
-    " FROM turn_text JOIN messages AS m ON m.id = turn_text.rowid"
-    " WHERE turn_text MATCH ? ORDER BY turn_text.rank LIMIT ?"
+_SEARCH = """
+WITH hits AS (
+    SELECT rowid AS id, rank FROM turn_text WHERE turn_text MATCH ? ORDER BY rank LIMIT ?
 )
+SELECT m.id, m.session_id, m.role, m.content, m.timestamp, o.from_user,
+    (SELECT max(e.holds_outside_text) FROM turn_origin AS e
+        WHERE e.session_id = o.session_id AND e.message_id <= o.message_id),
+    (SELECT json_group_array(json(e.tools)) FROM turn_origin AS e
+        WHERE e.session_id = o.session_id AND e.message_id <= o.message_id)
+FROM hits JOIN messages AS m ON m.id = hits.id JOIN turn_origin AS o ON o.message_id = hits.id
+ORDER BY hits.rank
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +95,10 @@ class Turn:
         tools: The tools its session had used by then, in alphabetical order. Any answer can
             repeat what an earlier tool returned. None when an answer up to then comes from
             a version that didn't record its tools.
-        after_file: Whether the user had attached a file by then, whose text an answer can repeat.
+        from_user: Whether the user typed it. False for an answer, and for text that came in
+            through a channel, an app, a schedule, or a resumed task.
+        after_outside_text: Whether its session held an attached file or a message that the
+            user didn't type by then. An answer can repeat such text.
     """
 
     id: int
@@ -75,7 +107,8 @@ class Turn:
     text: str
     said_at: datetime.datetime
     tools: tuple[str, ...] | None
-    after_file: bool
+    from_user: bool
+    after_outside_text: bool
 
 
 class TurnStore:
@@ -103,9 +136,6 @@ class TurnStore:
         conn.execute("BEGIN IMMEDIATE")
         try:
             if not self._is_indexed():  # Another process may have created it during the wait.
-                columns = {row[1] for row in conn.execute("PRAGMA table_info(messages)")}
-                if "tools" not in columns:
-                    conn.execute("ALTER TABLE messages ADD COLUMN tools TEXT")
                 for statement in _SCHEMA:
                     conn.execute(statement)
             conn.commit()
@@ -113,18 +143,27 @@ class TurnStore:
             conn.rollback()
             raise
 
-    def record_tools(self, session_id: str, tools: Sequence[str]) -> None:
-        """Keep the names of the tools used for a session's newest answer.
+    def record_origin(self, session_id: str, *, surface: str, tools: Sequence[str] | None) -> None:
+        """Keep where a session's newest message and answer came from.
 
         Args:
             session_id: The session.
-            tools: The tools, or an empty list when the answer used none.
+            surface: Where the message was sent, such as ``cli``, ``web``, or ``api``.
+            tools: The tools used for the answer, empty if it used none, or None if unknown.
         """
+        is_typed = surface in _TYPED_SURFACES
+        used = None if tools is None else json.dumps(list(tools))
         with self._lock:
             self._conn.execute(
-                "UPDATE messages SET tools = ? WHERE id ="
+                "UPDATE turn_origin SET from_user = from_user AND ?,"
+                " holds_outside_text = holds_outside_text OR NOT ? WHERE message_id ="
+                " (SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'user')",
+                (is_typed, is_typed, session_id),
+            )
+            self._conn.execute(
+                "UPDATE turn_origin SET tools = ? WHERE message_id ="
                 " (SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'assistant')",
-                (json.dumps(list(tools)), session_id),
+                (used, session_id),
             )
             self._conn.commit()
 
@@ -142,7 +181,7 @@ class TurnStore:
         if not expression:
             return []
         with self._lock:
-            rows = self._conn.execute(_SEARCH, (ATTACHED_FILE, expression, limit)).fetchall()
+            rows = self._conn.execute(_SEARCH, (expression, limit)).fetchall()
         return [
             Turn(
                 id=row[0],
@@ -150,8 +189,9 @@ class TurnStore:
                 role=row[2],
                 text=row[3],
                 said_at=_read_time(row[4]),
-                tools=_read_tools(row[5]),
-                after_file=bool(row[6]),
+                from_user=bool(row[5]),
+                after_outside_text=bool(row[6]),
+                tools=_read_tools(row[7]),
             )
             for row in rows
         ]

@@ -170,6 +170,7 @@ def schedule_run_due() -> None:
         return
 
     agent = boot_agent()
+    agent.surface = "schedule"
     try:
 
         def fire(schedule: Schedule) -> None:
@@ -206,6 +207,7 @@ def schedule_run_now(
 
     console.print(f"[cyan]Running[/cyan] '{schedule.name}': {schedule.task}")
     agent = boot_agent()
+    agent.surface = "schedule"
     try:
         reply = agent.chat(schedule.task)
         _deliver_schedule_result(schedule, reply)

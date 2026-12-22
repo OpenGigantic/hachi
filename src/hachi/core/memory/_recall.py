@@ -227,11 +227,15 @@ def _user_first(matches: Sequence[Turn]) -> list[Turn]:
 
 
 def _is_safe_to_recall(turn: Turn) -> bool:
-    if turn.role != "user" and (
-        turn.after_file
-        or turn.tools is None
-        or not _TOOLS_WITHOUT_OUTSIDE_TEXT.issuperset(turn.tools)
-    ):
+    if turn.role == "user":
+        is_own = turn.from_user
+    else:
+        is_own = (
+            not turn.after_outside_text
+            and turn.tools is not None
+            and _TOOLS_WITHOUT_OUTSIDE_TEXT.issuperset(turn.tools)
+        )
+    if not is_own:
         return False
     is_safe, _ = guard_scan(_without_files(turn.text))
     return is_safe

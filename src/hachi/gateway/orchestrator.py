@@ -441,6 +441,7 @@ class AgentSession:
         # Session persistence
         self._session_store: SessionStore | None = None
         self._session_id: str | None = None
+        self.surface = "cli"  # Where the session's messages are typed.
         # Auto-title is generated once, from the first turn's exchange.
         self._title_generated: bool = False
         # Tracks the cumulative cost after the previous turn so we can compute the
@@ -1218,7 +1219,7 @@ class AgentSession:
     # Chat Entry Point
     # ==========================================
 
-    def chat(self, user_input: str, *, surface: str = "cli") -> str:  # always returns str
+    def chat(self, user_input: str, *, surface: str = "") -> str:  # always returns str
         """Send a message to the agent and trigger the autonomous loop.
 
         Architecture:
@@ -1237,8 +1238,8 @@ class AgentSession:
         Args:
             user_input: The user's message for this turn.
             surface: The originating surface for this request, e.g. "cli", "tui",
-                     "web", "webhook", or "schedule". Defaults to "cli". It is
-                     recorded on the TurnContext.
+                     "web", "webhook", or "schedule". Defaults to the session's own.
+                     It is recorded on the TurnContext and with the message.
         """
         user_input = repair_text(user_input)
         # Emit session.busy when another turn is already running so UIs can show
@@ -1248,7 +1249,7 @@ class AgentSession:
             self._chat_lock.acquire()  # blocks until the current turn is done
 
         try:
-            return self._chat_impl(user_input, surface=surface)
+            return self._chat_impl(user_input, surface=surface or self.surface)
         finally:
             self._chat_lock.release()
 
@@ -1499,8 +1500,9 @@ class AgentSession:
                     self._session_id, "assistant", response or "", model=self.model_name or None
                 )
                 used = getattr(self.loop, "last_tool_calls", None)
-                if used is not None:
-                    self._session_store.turns.record_tools(self._session_id, used)
+                self._session_store.turns.record_origin(
+                    self._session_id, surface=surface, tools=used
+                )
                 self._emit_event(
                     SESSION_PERSISTED,
                     {
