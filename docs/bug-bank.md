@@ -3685,3 +3685,28 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `isInsideWord` in `frontend/src/components/ui/emphasis.ts` leaves those underscores as text, for every alphabet.
 - Avoid: Test text rendering with identifiers and file names, which are what an agent writes most.
 - Locked by: `frontend/src/components/ui/Markdown.test.tsx`.
+
+### BB-363: Recall answered the message before the current one
+
+- Symptom: From the second message on, Hachi recalled facts for your previous message, so a question on a new topic got none that fit.
+  BB-24 describes the same lag for past sessions.
+- Root cause: `_chat_impl_inner` used the search result queued after the last turn and searched again only when there was none.
+- Fix: `recall_for_message` in `src/hachi/core/memory/_recall.py` searches for the current message, and the queued result stands in only when that search fails (ADR-0011).
+- Avoid: Test recall with two messages on different topics, and let background jobs finish between them.
+- Locked by: `tests/integration/test_past_conversation_recall.py`.
+
+### BB-364: A deleted conversation stayed in the interaction log
+
+- Symptom: After you deleted a session, its questions and answers were still in `sessions.db`, for up to 90 days.
+- Root cause: `delete_session` and `delete_sessions_before` removed the session's messages, and `interaction_log` holds a second copy of the same text.
+- Fix: A trigger on `sessions` removes the copy however the session is deleted, and SQLite overwrites the deleted text on disk.
+- Avoid: When you store a second copy of what someone wrote, delete it where the first copy is deleted, and test for the words in the database file.
+- Locked by: `tests/unit/core/sessions/test_turn_search.py`.
+
+### BB-365: Keyword search over memory found no words outside ASCII
+
+- Symptom: A fact saved in a script other than Latin was never found by its own words.
+- Root cause: `_index.py` read only `[A-Za-z0-9]` from the query and used the `ascii` tokenizer, which treats all other letters as part of one word.
+- Fix: `src/hachi/core/storage/_full_text.py` splits queries and stored text alike, by Unicode category, and an index built the old way is replaced.
+- Avoid: Test text search with a script that has combining marks, such as Devanagari.
+- Locked by: `tests/unit/core/test_memory_index_languages.py`.

@@ -18,6 +18,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.storage import FTS_TOKENIZER, match_any_word
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -39,12 +41,10 @@ CREATE TABLE IF NOT EXISTS mem_meta (
     value TEXT NOT NULL
 );
 
-CREATE VIRTUAL TABLE IF NOT EXISTS mem_fts USING fts5(
-    node_id,
-    text,
-    tokenize='porter ascii'
-);
 """
+_CREATE_TEXT_INDEX = (
+    f'CREATE VIRTUAL TABLE mem_fts USING fts5(node_id, text, tokenize="{FTS_TOKENIZER}")'
+)
 
 
 class MemoryIndex:
@@ -90,6 +90,11 @@ class MemoryIndex:
     def _init_db(self) -> None:
         with self._conn() as conn:
             conn.executescript(_FTS5_SCHEMA)
+            row = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'mem_fts'").fetchone()
+            # An index that splits words another way is replaced; the next refresh fills it.
+            if row is None or row["sql"] != _CREATE_TEXT_INDEX:
+                conn.execute("DROP TABLE IF EXISTS mem_fts")
+                conn.execute(_CREATE_TEXT_INDEX)
 
     # ------------------------------------------------------------------
     # Indexing
@@ -113,6 +118,8 @@ class MemoryIndex:
             try:
                 parsed = parse_og_file(str(og_file))
                 written = _node_write_times(og_file.read_text(encoding="utf-8"))
+                # A node added by hand has no time of its own.
+                edited_at = datetime.fromtimestamp(og_file.stat().st_mtime, UTC).isoformat()
             except Exception as exc:
                 logger.debug("MemoryIndex: skipping %s: %s", og_file, exc)
                 continue
@@ -130,7 +137,7 @@ class MemoryIndex:
                         "name": node.name,
                         "keywords": kw_text,
                         "dense": node.dense or "",
-                        "updated_at": written.get(node.name, refreshed_at),
+                        "updated_at": written.get(node.name, edited_at),
                         "searchable": searchable,
                     }
                 )
@@ -181,18 +188,15 @@ class MemoryIndex:
         Returns:
             Search results: ``{id, content, raw_content, category, timestamp}``.
         """
-        if not query.strip():
-            return []
-
-        safe_query = _match_expression(query)
-        if not safe_query:
+        words = match_any_word(_sanitize_fts5(query))
+        if not words:
             return []
 
         try:
             with self._conn() as conn:
                 rows = conn.execute(
                     """
-                    SELECT n.node_id, n.node_type, n.dense, n.name
+                    SELECT n.node_id, n.node_type, n.dense, n.name, n.updated_at
                     FROM mem_fts AS f
                     JOIN mem_nodes n ON n.node_id = f.node_id
                     WHERE mem_fts MATCH ? AND (? IS NULL OR n.node_id LIKE ?)
@@ -200,7 +204,7 @@ class MemoryIndex:
                     ORDER BY bm25(mem_fts)
                     LIMIT ?
                     """,
-                    (safe_query, file_name, f"{file_name}:%", episodes, top_k),
+                    (f"text : ({words})", file_name, f"{file_name}:%", episodes, top_k),
                 ).fetchall()
         except sqlite3.OperationalError as exc:
             logger.debug("MemoryIndex search error (%s): %s", query, exc)
@@ -231,7 +235,7 @@ class MemoryIndex:
         """
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT node_id, node_type, dense, name FROM mem_nodes"
+                "SELECT node_id, node_type, dense, name, updated_at FROM mem_nodes"
                 " WHERE node_id LIKE ? ORDER BY updated_at DESC LIMIT ?",
                 (f"{file_name}:%", limit),
             ).fetchall()
@@ -248,7 +252,7 @@ class MemoryIndex:
         """
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT node_id, node_type, dense, name FROM mem_nodes"
+                "SELECT node_id, node_type, dense, name, updated_at FROM mem_nodes"
                 " WHERE node_type IN ('fact', 'task')"
                 " AND node_id NOT LIKE 'profile:%' AND node_id NOT LIKE 'agent:%'"
                 " ORDER BY updated_at DESC LIMIT ?",
@@ -292,7 +296,7 @@ class MemoryIndex:
             return []
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT node_id, node_type, dense, name FROM mem_nodes"
+                "SELECT node_id, node_type, dense, name, updated_at FROM mem_nodes"
                 " WHERE node_id IN (SELECT value FROM json_each(?))",
                 (json.dumps(list(node_ids)),),
             ).fetchall()
@@ -305,75 +309,6 @@ class MemoryIndex:
         with self._conn() as conn:
             row = conn.execute("SELECT COUNT(*) FROM mem_nodes").fetchone()
             return int(row[0]) if row else 0
-
-
-# Words too common to tell facts apart. A query made only of these finds nothing.
-_STOPWORDS = frozenset(
-    {
-        "a",
-        "about",
-        "an",
-        "and",
-        "are",
-        "as",
-        "at",
-        "be",
-        "by",
-        "can",
-        "could",
-        "did",
-        "do",
-        "does",
-        "for",
-        "from",
-        "had",
-        "has",
-        "have",
-        "how",
-        "i",
-        "if",
-        "in",
-        "into",
-        "is",
-        "it",
-        "its",
-        "me",
-        "my",
-        "of",
-        "on",
-        "or",
-        "our",
-        "should",
-        "so",
-        "than",
-        "that",
-        "the",
-        "their",
-        "them",
-        "then",
-        "there",
-        "these",
-        "they",
-        "this",
-        "to",
-        "was",
-        "we",
-        "were",
-        "what",
-        "when",
-        "where",
-        "which",
-        "who",
-        "whom",
-        "why",
-        "will",
-        "with",
-        "would",
-        "you",
-        "your",
-    }
-)
-_WORD = re.compile(r"[A-Za-z0-9]+")
 
 
 _NODE_HEADER = re.compile(r"^::node\[([^\]]+)\]", re.MULTILINE)
@@ -402,29 +337,8 @@ def _result(row: sqlite3.Row) -> dict[str, str]:
         "content": row["dense"] or row["name"],
         "raw_content": row["dense"] or row["name"],
         "category": row["node_type"],
-        "timestamp": "",
+        "timestamp": row["updated_at"],
     }
-
-
-def _match_expression(query: str) -> str:
-    """Build an FTS5 MATCH expression that finds facts sharing any meaningful word.
-
-    FTS5 treats words separated by spaces as AND, so a question would need every
-    word, including "what" and "the", in one fact (BB-137). Quoting each remaining
-    word and joining them with OR matches any of them, and BM25 ranks the facts that
-    share more and rarer words first. The porter tokenizer stems both sides.
-
-    Args:
-        query: The text to search for.
-
-    Returns:
-        The MATCH expression, or an empty string when no meaningful word is left.
-    """
-    words = (w.lower() for w in _WORD.findall(_sanitize_fts5(query)))
-    terms = [w for w in dict.fromkeys(words) if w not in _STOPWORDS]
-    if not terms:
-        return ""
-    return "text : (" + " OR ".join(f'"{t}"' for t in terms) + ")"
 
 
 def _sanitize_fts5(query: str) -> str:

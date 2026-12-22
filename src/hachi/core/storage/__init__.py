@@ -3,8 +3,8 @@
 Code outside this package imports only the names below. The modules inside are
 private: ``_atomic_io`` writes files so a crash never leaves half of one,
 ``_file_lock`` serializes writers across processes, ``_checkpoints`` keeps the
-copies that undo restores, ``_migrations`` upgrades SQLite schemas, and ``_files``
-stores, scans, and extracts uploaded files.
+copies that undo restores, ``_migrations`` upgrades SQLite schemas, ``_full_text``
+sets how SQLite searches text, and ``_files`` stores, scans, and extracts uploaded files.
 """
 
 from typing import TYPE_CHECKING
@@ -35,6 +35,7 @@ if TYPE_CHECKING:
         _build_extractor_chain,
         find_extractor,
     )
+    from hachi.core.storage._full_text import FTS_TOKENIZER, find_excerpt, match_any_word
     from hachi.core.storage._migrations import apply_migrations
 
 _EXPORTS = {
@@ -57,10 +58,14 @@ _EXPORTS = {
     "VirusScanHook": "_files",
     "_build_extractor_chain": "_files",
     "find_extractor": "_files",
+    "FTS_TOKENIZER": "_full_text",
+    "find_excerpt": "_full_text",
+    "match_any_word": "_full_text",
     "apply_migrations": "_migrations",
 }
 
 __all__ = [
+    "FTS_TOKENIZER",
     "CheckpointManager",
     "ChecksumError",
     "ContentExtractor",
@@ -79,7 +84,9 @@ __all__ = [
     "atomic_write_json",
     "atomic_write_text",
     "file_lock",
+    "find_excerpt",
     "find_extractor",
+    "match_any_word",
     "quarantine_corrupt_file",
 ]
 
