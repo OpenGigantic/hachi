@@ -3,7 +3,11 @@ import styles from './UncheckedActions.module.css';
 
 // The gateway has no canonical list, so these are typical actions for each safety level.
 const UNCHECKED_BY_LEVEL: Record<string, string[]> = {
-  guarded: ['Reading files inside your project folder'],
+  guarded: [
+    'Reading files inside your project folder',
+    'Searching the web to answer a question',
+    'Reading your calendar and inbox (not sending)',
+  ],
   standard: [
     'Reading files inside your project folder',
     'Searching the web to answer a question',

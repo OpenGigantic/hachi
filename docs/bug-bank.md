@@ -3723,10 +3723,11 @@ for (const logo of logos) {
 
 - Symptom: The web UI said that the read-only level "asks before almost everything", and `hachi permissions` showed MCP tools as enabled in `sandbox`.
   The terminal UI showed the `guided` rules in every tier, and the cookbook named two tiers that don't exist and promised "no network" in `sandbox`.
+  The Approvals page didn't say that `sandbox` searches the web and reads connected accounts without asking.
 - Root cause: Each place had its own text, written by hand, and nothing compared the texts with the tiers.
 - Fix: The CLI and the terminal UI read `TIER_DESCRIPTIONS` in `src/hachi/core/security/_tier_descriptions.py`, and the web UI reads `SAFETY_LEVELS` in `frontend/src/lib/ui/safetyLevels.ts`.
   The guides say that a web address can carry data out in `sandbox`.
-- Avoid: When a tier changes what it does, change those two files and `docs/guides/configuration.md` in the same commit.
+- Avoid: When a tier changes what it does, change those two files, `UncheckedActions.tsx`, and `docs/guides/configuration.md` in the same commit.
   Don't show a rule in a UI as a fixed text when it depends on a setting.
 - Locked by: `tests/integration/test_permission_tier_texts.py`, `tests/unit/tui/cockpit/test_permission_tier_display.py`, and the BB-372 tests in `frontend/src`.
 
