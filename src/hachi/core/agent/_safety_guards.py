@@ -8,6 +8,7 @@ import json
 import time
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.llm import stoppable_by
 from hachi.core.security import tool_approvals
 
 if TYPE_CHECKING:
@@ -45,11 +46,17 @@ def _call_signature(tool_call: ToolCall) -> tuple[str, str]:
     return (tool_call.name, json.dumps(tool_call.input, sort_keys=True, default=str))
 
 
-def _run_with_approvals(
-    approvals: TurnApprovals | None, run: Callable[..., ToolOutcome], *args: object
+def _run_in_turn(
+    approvals: TurnApprovals | None,
+    stop: threading.Event | None,
+    run: Callable[..., ToolOutcome],
+    *args: object,
 ) -> ToolOutcome:
-    """Run a tool on a worker thread, where it can ask for approval if the turn can."""
-    with tool_approvals(approvals):
+    """Run a tool on a worker thread, where it can ask for approval if the turn can.
+
+    A Stop of the turn also ends the tool's own model calls, such as a sub-agent's.
+    """
+    with tool_approvals(approvals), stoppable_by(stop):
         return run(*args)
 
 
@@ -127,7 +134,7 @@ class TurnToolGuard:
         trace_ctx: object,
     ) -> dict[str, concurrent.futures.Future[ToolOutcome]]:
         """Submit allowed tool calls to *pool* and short-circuit guarded ones."""
-        run = functools.partial(_run_with_approvals, self._approvals, executor)
+        run = functools.partial(_run_in_turn, self._approvals, self._cancel_event, executor)
         futures: dict[str, concurrent.futures.Future[ToolOutcome]] = {}
         for tool_call in tool_calls:
             reason = self._rejection_reason(tool_call)

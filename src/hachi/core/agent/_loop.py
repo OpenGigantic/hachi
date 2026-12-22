@@ -48,6 +48,8 @@ from hachi.core.llm import (
     Message,
     ToolCall,
     keep_what_arrived,
+    pause,
+    stoppable_by,
     tool_use_history_block,
 )
 from hachi.core.obs.trace import (
@@ -644,12 +646,14 @@ class ExecutionLoop:
             self._turn_client = self.llm_client
 
     def cancel(self) -> None:
-        """Signal the loop to stop at the start of the next iteration.
+        """Stop the turn within about a second, also while it waits for the model.
 
-        Thread-safe. The current LLM call and any in-progress tool execution
-        finish normally; the loop exits cleanly at the top of the following
-        iteration, preserving well-formed history (all tool_use blocks have
-        matching tool_result blocks).
+        Thread-safe. The reply keeps the text that had arrived, and the history stays
+        well-formed (all tool_use blocks have matching tool_result blocks). A tool that
+        is running isn't interrupted, but the turn no longer waits for it.
+
+        Two waits last longer: a new connection to the model's server, up to 10 seconds,
+        and the call that summarizes a long conversation.
         """
         self._cancel_event.set()
 
@@ -670,11 +674,12 @@ class ExecutionLoop:
         caught immediately in ``run()``) when interrupted mid-stream so the caller
         can commit partial text and return a clean result without touching LLMResponse.
         """
-        delay = _LLM_RETRY_BASE_DELAY
+        delay = 0.0
         for attempt in range(1, _MAX_LLM_RETRIES + 1):
             chunks_yielded = 0
             streamed_parts: list[str] = []
             try:
+                pause(delay)
                 gen = self._turn_client.generate_stream(**kwargs)
                 while True:
                     try:
@@ -702,6 +707,7 @@ class ExecutionLoop:
                     or not _is_retryable_llm_error(exc)
                 ):
                     raise
+                delay = delay * 2 or _LLM_RETRY_BASE_DELAY
                 logger.warning(
                     "LLM stream failed pre-output (attempt %d/%d): %s; retrying in %.1fs",
                     attempt,
@@ -710,8 +716,6 @@ class ExecutionLoop:
                     delay,
                 )
                 self.on_event(LLM_RETRY, {"attempt": attempt, "error": str(exc)})
-                time.sleep(delay)
-                delay *= 2
         return LLMResponse()  # unreachable; satisfies type checker
 
     def _budget_exceeded(self) -> str | None:
@@ -934,8 +938,8 @@ class ExecutionLoop:
 
                 # Cooperative cancel: check before each LLM call so a cancel()
                 # call from another thread stops the loop at the iteration boundary
-                # without interrupting a running LLM call or leaving orphaned
-                # tool_use blocks in history.
+                # without leaving orphaned tool_use blocks in history.
+                # A cancel() during the call ends it in _stream_generate.
                 if self._cancel_event.is_set():
                     partial = "".join(self._partial_text)
                     self.on_event(
@@ -1047,7 +1051,7 @@ class ExecutionLoop:
 
                 try:
                     _llm_model = getattr(self._turn_client, "model", "unknown")
-                    with span("llm.generate", model=_llm_model):
+                    with span("llm.generate", model=_llm_model), stoppable_by(self._cancel_event):
                         response = keep_what_arrived(self._stream_generate, _on_delta, **gen_kwargs)
                         if response is None:
                             # Defense in depth: a resilient/streaming provider path can

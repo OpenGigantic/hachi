@@ -951,7 +951,7 @@
           "sessions"
         ],
         "summary": "Interrupt Session",
-        "description": "Cancel the in-progress turn for a live session.\n\nDelivers a cancellation signal to the session's ``ExecutionLoop`` via\n``ExecutionLoop.cancel()`` (a thread-safe ``threading.Event``). The current\nLLM chunk and any in-progress tool call finish first; the loop exits cleanly\nat the top of the following iteration, preserving message-history integrity.\n\nReturns ``{\"interrupted\": true}`` when the signal was delivered to a live\nsession, and ``{\"interrupted\": false}`` when the session is not live or no\nin-process runtime is attached. It never returns a 5xx.",
+        "description": "Cancel the in-progress turn for a live session.\n\nThe turn ends within about a second, also while it waits for the model, and keeps\nthe text that had arrived. Its message request then returns with the outcome\n``cancelled``. A tool that is running isn't interrupted, but the turn no longer\nwaits for it.\n\nReturns ``{\"interrupted\": true}`` when the signal was delivered to a live\nsession, and ``{\"interrupted\": false}`` when the session is not live or no\nin-process runtime is attached. It never returns a 5xx.",
         "operationId": "interrupt_session_sessions__session_id__interrupt_post",
         "parameters": [
           {

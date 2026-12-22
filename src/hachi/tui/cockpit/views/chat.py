@@ -484,9 +484,8 @@ class ChatView(CockpitView):
         self._render_transcript()
 
     def _interrupt_stream(self) -> None:
-        """Set the stop event to cancel the active stream worker."""
-        self._stop.set()
-        self._finalize_streaming_line()
+        """Stop the running turn."""
+        chat_turn.stop_turn(self)
 
     # ------------------------------------------------------------------
     # Transcript renderer

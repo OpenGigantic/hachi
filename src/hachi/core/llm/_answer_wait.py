@@ -19,6 +19,7 @@ from hachi.core.llm._provider_reply import (
     unreadable_message,
     web_page_message,
 )
+from hachi.core.llm._stop_signal import make_stoppable
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -79,6 +80,7 @@ class ModelHttpClient(httpx.Client):
             first_answer_seconds: The attribute of the same name.
         """
         super().__init__(timeout=limits)
+        make_stoppable(self)
         self.first_answer_seconds = first_answer_seconds
 
     def send(
@@ -126,7 +128,7 @@ class ModelHttpClient(httpx.Client):
             response.close()
             raise self.error_type(unreadable_message(server))
         if stream and isinstance(response.stream, httpx.SyncByteStream):
-            # The transport reads this limit again for each part of the body.
+            # The transport reads this limit once, when the caller starts to read the body.
             limits["read"] = SILENCE_SECONDS
             response.stream = _WatchedStream(
                 response.stream, self.error_type(_stopped_message(server))

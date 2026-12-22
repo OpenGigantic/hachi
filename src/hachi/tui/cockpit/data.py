@@ -436,6 +436,13 @@ class CockpitData:
         result: dict[str, object] = self._client.send_message(session_id, text, timeout=timeout)
         return result
 
+    def interrupt(self, session_id: str) -> None:
+        """Stop the running turn of *session_id*, and raise if the gateway can't."""
+        if self._client is None:
+            raise GatewayError("No gateway connection is available.")
+        if not self._client.interrupt_session(session_id):
+            raise GatewayError("The gateway doesn't run this conversation anymore.")
+
     def stream(
         self,
         session_id: str,

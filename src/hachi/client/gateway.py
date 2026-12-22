@@ -459,6 +459,11 @@ class GatewayClient:
             or {}
         )
 
+    def interrupt_session(self, session_id: str, timeout: float = 10.0) -> bool:
+        """POST /sessions/{session_id}/interrupt → whether a turn was told to stop."""
+        answer = self._post(f"/sessions/{session_id}/interrupt", timeout=timeout) or {}
+        return bool(answer.get("interrupted"))
+
     def create_session(
         self,
         client_id: str = "tui",

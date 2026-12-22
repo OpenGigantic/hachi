@@ -49,11 +49,15 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.snapshot import RoutingSnapshot
     from hachi.core.llm._routing.validate import validate_routing
     from hachi.core.llm._spend_scope import DailyBudget, SpendScope
+    from hachi.core.llm._stop_signal import ModelCallStoppedError, pause, stoppable_by
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
 
 _EXPORTS = {
     "limit_first_answer": "_answer_wait",
     "keep_what_arrived": "_broken_reply",
+    "ModelCallStoppedError": "_stop_signal",
+    "pause": "_stop_signal",
+    "stoppable_by": "_stop_signal",
     "AnthropicClient": "_client",
     "BaseLLMClient": "_client",
     "LLMNotConfiguredError": "_client",
@@ -100,6 +104,7 @@ __all__ = [
     "LLMNotConfiguredError",
     "LLMResponse",
     "Message",
+    "ModelCallStoppedError",
     "ModelDescriptor",
     "ModelRegistry",
     "ModelRouter",
@@ -119,9 +124,11 @@ __all__ = [
     "keep_what_arrived",
     "known_pricing",
     "limit_first_answer",
+    "pause",
     "record_background_usage",
     "record_voice_usage",
     "resolve_available_models",
+    "stoppable_by",
     "today_utc_str",
     "tool_use_history_block",
     "validate_routing",
