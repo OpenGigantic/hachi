@@ -16,7 +16,7 @@ from hachi.core.config._paths import (
     get_hachi_paths,
 )
 from hachi.core.config._settings import ResolvedConfig, default_config
-from hachi.core.config._settings_problems import find_unknown_keys
+from hachi.core.config._settings_problems import find_unknown_keys, load_settings
 
 logger = logging.getLogger(__name__)
 
@@ -330,6 +330,9 @@ def load_effective_config(
         paths: Override the resolved :class:`HachiPaths` (useful in tests).
         strict: When ``True`` (or ``HACHI_CONFIG_STRICT=1``), raise on unknown
             keys or world-writable settings file instead of logging a warning.
+
+    Raises:
+        SettingsFileError: A source holds a value that Hachi can't use.
     """
     strict = strict or bool(os.environ.get("HACHI_CONFIG_STRICT"))
     paths = paths or get_hachi_paths()
@@ -352,11 +355,17 @@ def load_effective_config(
     )
     cli = cli_overrides or {}
 
+    layers = {
+        str(paths.global_config_toml): global_config,
+        str((project_dir or Path()) / ".hachi" / "settings.toml"): project,
+        "The environment": env,
+        "The command's options": cli,
+    }
     merged = defaults
-    for layer in (global_config, project, env, cli):
+    for layer in layers.values():
         merged = _deep_merge(merged, layer)
 
-    return ResolvedConfig.model_validate(merged)
+    return load_settings(merged, layers)
 
 
 def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None) -> Path:

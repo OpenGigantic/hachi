@@ -87,12 +87,13 @@ It's useful in shell scripts and CI.
 
 Only the reply goes to stdout.
 Errors, warnings, and the next step to take go to stderr.
+When a reply is cut off or breaks off, stdout has the part that arrived, with a note at the end that says so.
 The exit status says whether the task was finished:
 
 | Exit status | Meaning |
 |:--|:--|
 | 0 | The task is finished. |
-| 1 | The task failed: Hachi couldn't start, or the model sent an error, a web page, or an empty reply. |
+| 1 | The task failed: Hachi couldn't start, the model sent an error, a web page, or an empty reply, or the reply broke off. |
 | 2 | The command was used the wrong way, for example without a prompt. |
 | 3 | Hachi stopped before the task was finished: at a spending, step, or time limit, or at the model's output limit. |
 | 130 | You pressed Ctrl+C. |

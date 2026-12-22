@@ -55,6 +55,11 @@ model = "claude-haiku-4-5"
 # effect: extra HTTP headers forwarded to the provider (e.g. tenant id, gateway auth).
 # [SENSITIVE] headers = { "X-Tenant-Id" = "acme", "Authorization" = "Bearer tok_…" }
 
+# type: bool, default: true
+# effect: asks an OpenAI-compatible server for the token count of a streamed reply.
+#         Spending caps need it. Set it to false only when the server rejects the request.
+# stream_usage = true
+
 # ---------------------------------------------------------------------------
 # [providers.<name>]: named additional providers for multi-model routing
 # ---------------------------------------------------------------------------
@@ -412,6 +417,23 @@ configured = false
 # effect: enable Slack messaging tools.
 enabled = false
 configured = false
+
+# ---------------------------------------------------------------------------
+# [eval_reports]: scheduled report on failed turns
+# ---------------------------------------------------------------------------
+[eval_reports]
+# type: bool, default: false
+# effect: while the gateway runs, writes a report on failed turns to the state folder,
+#         under eval-reports.
+enabled = false
+
+# type: int, default: 604800 (1 week)
+# effect: seconds between two reports.
+interval_seconds = 604800
+
+# type: int, default: 1000
+# effect: how many recorded turns each report reads at most.
+limit = 1000
 
 # ---------------------------------------------------------------------------
 # [mcp_servers]: Model Context Protocol server registrations

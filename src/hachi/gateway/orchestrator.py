@@ -30,8 +30,9 @@ from hachi.core.agent import (
     TurnContext,
     build_stable_base,
     cap_session_client,
+    read_ending,
 )
-from hachi.core.config import ResolvedConfig, get_hachi_paths, read_env
+from hachi.core.config import ResolvedConfig, get_hachi_paths, resolve_enforced_caps
 from hachi.core.events import (
     BOOT_COMPLETE,
     BOOT_PROGRESS,
@@ -108,6 +109,7 @@ from hachi.core.security import (
 from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
 from hachi.gateway.shared_services import ProcessSharedServices
+from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.workspace import (
     get_skills_dir,
     get_workspace_dir,
@@ -1589,6 +1591,7 @@ class AgentSession:
                 "turn_id": turn_id,
                 "session_id": self._session_id,
                 "response_preview": (response or "")[:180],
+                **ending_fields(read_ending(response)),
                 # C-MODEL: actual model id for the last turn (None before first turn).
                 "model": self.model_name or None,
                 # Token split for per-turn usage display.
@@ -2806,22 +2809,12 @@ def boot_agent(
     # down to register_delegation_tools -> every sub-agent's own ExecutionLoop.
     # A delegated sub-agent must never be able to silently outspend what the user
     # configured for the parent session.
-    limits_cfg = config.get("limits", {}) if isinstance(config.get("limits"), dict) else {}
-    max_daily_cost_usd = _coerce_float(
-        limits_cfg.get("max_daily_cost_usd"), read_env("HACHI_MAX_DAILY_COST_USD")
-    )
-    max_session_cost_usd = _coerce_float(
-        limits_cfg.get("max_session_cost_usd"), read_env("HACHI_MAX_SESSION_COST_USD")
-    )
-    max_session_tokens = _coerce_int(
-        limits_cfg.get("max_session_tokens"), read_env("HACHI_MAX_SESSION_TOKENS")
-    )
-    max_turn_cost_usd = _coerce_float(
-        limits_cfg.get("max_turn_cost_usd"), read_env("HACHI_MAX_TURN_COST_USD")
-    )
-    max_turn_tokens = _coerce_int(
-        limits_cfg.get("max_turn_tokens"), read_env("HACHI_MAX_TURN_TOKENS")
-    )
+    caps = resolve_enforced_caps(config.get("limits") or {})
+    max_daily_cost_usd = _coerce_float(caps.max_daily_cost_usd)
+    max_session_cost_usd = _coerce_float(caps.max_session_cost_usd)
+    max_session_tokens = _coerce_int(caps.max_session_tokens)
+    max_turn_cost_usd = _coerce_float(caps.max_turn_cost_usd)
+    max_turn_tokens = _coerce_int(caps.max_turn_tokens)
 
     def _make_deps() -> BootDeps:
         return BootDeps(

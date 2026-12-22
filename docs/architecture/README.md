@@ -151,7 +151,10 @@ The TUI and gateway consume these via `RuntimeReadModels`, so there is no direct
 FastAPI control plane exposing:
 
 - `POST /sessions`: create a session (lazy-boots the agent)
-- `POST /sessions/{id}/messages`: send a message; returns JSON
+- `POST /sessions/{id}/messages`: send a message; returns JSON.
+  `outcome` says how the turn ended, and `notice` says why when there is no answer from the model.
+  Show `notice` instead of `response` when it is there.
+  The `session.chat.completed` event has both fields too.
 - `GET  /sessions/{id}/events`: JSON snapshot of past events (paginated via `after`/`limit`)
 - `GET  /sessions/{id}/stream`: SSE event stream (the real live-update channel; auto-reconnects)
 - `GET  /health`: liveness probe

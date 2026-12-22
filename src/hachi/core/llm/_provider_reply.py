@@ -91,11 +91,13 @@ class StreamedReplyCheck:
     def __init__(self, base_url: str) -> None:
         self._base_url = base_url
         self._has_part = False
+        self._has_ended = False
         self._other_lines: list[str] = []
 
     def is_event(self, line: str) -> bool:
         """Return whether *line* carries a part of the answer or the end mark."""
         if line.startswith("data: "):
+            self._has_ended = self._has_ended or line[6:].strip() == "[DONE]"
             return True
         is_field = line.startswith(("data:", "event:", "id:", "retry:", ":"))
         if line and not is_field and len(self._other_lines) < _KEPT_LINES:
@@ -116,16 +118,25 @@ class StreamedReplyCheck:
             return None
         self._has_part = True
         raise_reported_failure(part, self._base_url)
+        choices = part.get("choices")
+        if choices and choices[0].get("finish_reason"):
+            self._has_ended = True
         return part
 
     def finish(self) -> None:
         """Check the whole answer once it has ended. An empty one passes.
 
         Raises:
-            ProviderReplyError: The server sent something else than a streamed reply.
+            ProviderReplyError: The server sent something else than a streamed reply, or
+                closed the connection before the reply had ended.
         """
         if self._other_lines and not self._has_part:
             raise _unreadable(self._base_url, "\n".join(self._other_lines))
+        if self._has_part and not self._has_ended:
+            server = server_of(self._base_url)
+            raise ProviderReplyError(
+                f"{server} closed the connection before the reply had ended.", transient=None
+            )
 
 
 def _unreadable(base_url: str, text: str) -> ProviderReplyError:

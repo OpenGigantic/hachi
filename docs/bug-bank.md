@@ -3715,6 +3715,59 @@ for (const logo of logos) {
 - Avoid: When a model ignores unknown fields, compare the input with the model's fields and report the rest.
   Never put a rejected setting value in a message, because it can be a secret.
 - Locked by: `tests/integration/test_settings_file_problems.py`, `tests/unit/core/test_settings_problems.py`.
+### BB-373: A negative or infinite spending cap was accepted, so Hachi ran without one
+
+- Symptom: With `max_session_cost_usd = -1` or `inf` in `settings.toml`, Hachi started and spent without a limit.
+  A daily cap of -1 did the opposite and stopped every turn.
+  A cap in an environment variable that wasn't a number, such as `HACHI_MAX_DAILY_COST_USD=lots`, was dropped without a word.
+- Root cause: The rule for caps (BB-348) ran only where a person enters one: the CLI, the setup, and the web UI.
+  The settings model took any number from the file, and `boot_agent` read the variables with a function that skips what it can't parse.
+- Fix: `LimitsSettings` checks its five caps, and `resolve_enforced_caps` checks the variables with the same two functions.
+  Every start calls both, and says which file and key, or which variable, to fix.
+  A running gateway answers `invalid_settings` with the same message, and the web UI shows it.
+  `hachi config-set session_cost_cap_usd` still replaces a bad cap that an earlier version saved.
+- Avoid: Put a rule for a setting on its settings model, so that every way in passes it, and never skip a safety limit that can't be parsed.
+- Locked by: `tests/integration/test_unusable_spending_caps.py`, `tests/unit/gateway/test_unusable_settings_reply.py`, `frontend/src/lib/data/domains/config.unusableSettings.test.ts`.
+### BB-376: A connection that broke in the middle of an answer lost the text
+
+- Symptom: When the connection to the model broke after half an answer, `hachi run` printed only the error, and the conversation forgot the half that had arrived.
+  When the server closed the connection cleanly, the half passed for the whole answer, with exit status 0.
+- Root cause: The loop raised the error of the broken stream and dropped the text with it.
+  The reader of OpenAI-compatible streams didn't check for the end mark (`[DONE]` or a `finish_reason`), so a stream that just stopped looked complete.
+- Fix: `keep_what_arrived` in `src/hachi/core/llm/_broken_reply.py` returns the text with the reason in `LLMResponse.interruption`.
+  The loop adds a note with the reason, `turn_outcome` reports `broken_off`, and `hachi run` exits 1.
+  A stream without an end mark counts as broken.
+  Tool calls in a reply that broke off never run.
+- Avoid: Treat the end of a stream as the end of a reply only when the protocol's end mark arrived.
+  When something fails after output has reached the user, keep that output and say that it is incomplete.
+- Locked by: `tests/integration/test_run_exit_status.py`, `tests/unit/core/agent/test_broken_reply.py`, `tests/unit/core/agent/test_turn_outcome.py`.
+### BB-374: A turn without an answer was blank in the web UI and the TUI
+
+- Symptom: When the model sent nothing, the web UI showed an empty bubble, and the TUI showed a line whose cursor never went away.
+  A turn that stopped at a limit after some text looked finished, and so did a reply that was cut off or broke off.
+  After a failed turn, the web UI said only "Something went wrong", and the TUI said nothing when the conversation already had a reply.
+  When a turn was quiet for 30 seconds, the web UI stayed blank even if an answer came, and the TUI lost what came after its first text.
+- Root cause: The loop reports these endings only in the text that it returns, as a marker or a note.
+  Clients that follow the stream never got that text, and nothing else told them.
+  The gateway ends a stream after 30 quiet seconds, and both clients took that for the end of the turn.
+- Fix: `read_ending` in `src/hachi/core/agent/_turn_notice.py` splits the reply into the model's text and a notice for a person, with the sentences that `hachi run` uses.
+  The gateway sends `outcome` and `notice` with the answer, the `session.chat.completed` event, and a saved conversation.
+  The loop also streams the note of a reply that isn't whole.
+  A failed turn shows the gateway's message after the text that had arrived.
+  `followTurn` in the web UI and `follow_events` in `src/hachi/client/sse.py` open the stream again until the turn is over.
+- Avoid: When a function reports a failure in its return value, send it to the clients as a field, and check what a client that only follows the stream sees.
+- Locked by: `tests/unit/gateway/test_unanswered_turn_fields.py`, `tests/unit/tui/cockpit/test_chat_unanswered_turn.py`, `tests/unit/core/agent/test_broken_reply.py`, `frontend/src/lib/data/domains/chat_unansweredTurn.test.ts`.
+### BB-377: `hachi session list` crashed on a damaged database, and two settings were dropped
+
+- Symptom: With a damaged `sessions.db`, `hachi session list` and the other commands that read it ended in a traceback.
+  `provider.stream_usage = false` and the whole `[eval_reports]` section did nothing, and Hachi called them unknown.
+- Root cause: Only the commands that start a session checked the databases (BB-355).
+  The code read both settings by name from a plain dict, and the settings models, which drop what they don't know, had no such fields.
+- Fix: Every command runs inside `naming_damaged_databases` in `src/hachi/cli/damaged_databases.py`, which names the damaged database when the command fails on one.
+  `ProviderSettings` has `stream_usage`, and `ResolvedConfig` has `eval_reports`.
+- Avoid: When you read a setting by name, add it to its settings model in the same change.
+  Don't add a setting that nothing reads.
+- Locked by: `tests/integration/test_damaged_database_start.py`, `tests/unit/core/test_settings_match_the_code.py`.
 
 ### BB-358: The sandbox tier could change files, settings, and connected accounts
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import IntEnum
 
-from hachi.core.agent import TurnOutcome
+from hachi.core.agent import TurnOutcome, what_happened
 
 
 class RunStatus(IntEnum):
@@ -16,32 +16,27 @@ class RunStatus(IntEnum):
     STOPPED = 3
 
 
-# What happened and what to do next, for each outcome other than a finished task.
-_EXPLANATIONS = {
+# What to do next on the command line, for each outcome other than a finished task.
+_NEXT_STEPS = {
     TurnOutcome.EMPTY: (
-        "The model sent an empty reply. Run the task again, or choose another model with "
-        "provider.model in settings.toml."
+        "Run the task again, or choose another model with provider.model in settings.toml."
     ),
     TurnOutcome.SPENDING_LIMIT: (
-        "Hachi stopped before the task was finished, because it reached a spending limit. "
         "The reply names the limit. Raise it in settings.toml, then run the task again."
     ),
     TurnOutcome.STEP_LIMIT: (
-        "Hachi stopped before the task was finished, because it reached the step limit for "
-        "one turn. Run hachi run --continue to go on from there, or give it a smaller task."
+        "Run hachi run --continue to go on from there, or give it a smaller task."
     ),
     TurnOutcome.TIME_LIMIT: (
-        "Hachi stopped before the task was finished, because it reached the time limit for "
-        "one turn. Run hachi run --continue to go on from there, or give it a smaller task."
+        "Run hachi run --continue to go on from there, or give it a smaller task."
     ),
-    TurnOutcome.CANCELLED: "The task was stopped before it was finished. Run it again to restart.",
-    TurnOutcome.SUSPENDED: (
-        "The task is waiting for something before it can go on. The reply says what. Run "
-        "hachi run --continue once that is done."
-    ),
+    TurnOutcome.CANCELLED: "Run it again to restart.",
+    TurnOutcome.SUSPENDED: "The reply says what. Run hachi run --continue once that is done.",
     TurnOutcome.CUT_OFF: (
-        "The reply is cut off, because the model reached its output limit. Raise "
-        "agent.max_tokens in settings.toml, or run hachi run --continue and ask for the rest."
+        "Raise agent.max_tokens in settings.toml, or run hachi run --continue and ask for the rest."
+    ),
+    TurnOutcome.BROKEN_OFF: (
+        "The reply says why. Run hachi run --continue and ask for the rest, or run the task again."
     ),
 }
 
@@ -52,7 +47,8 @@ def run_status(outcome: TurnOutcome) -> RunStatus:
     """Return the exit status for a turn that ended with *outcome*."""
     if outcome is TurnOutcome.FINISHED:
         return RunStatus.FINISHED
-    return RunStatus.FAILED if outcome is TurnOutcome.EMPTY else RunStatus.STOPPED
+    has_failed = outcome in {TurnOutcome.EMPTY, TurnOutcome.BROKEN_OFF}
+    return RunStatus.FAILED if has_failed else RunStatus.STOPPED
 
 
 def explain(outcome: TurnOutcome, *, tools_ran: bool) -> str:
@@ -62,5 +58,7 @@ def explain(outcome: TurnOutcome, *, tools_ran: bool) -> str:
         outcome: How the turn ended. A finished turn needs no explanation.
         tools_ran: Whether the turn used a tool, which may have changed something.
     """
-    explanation = _EXPLANATIONS.get(outcome, "")
-    return f"{explanation} {TOOLS_RAN}" if explanation and tools_ran else explanation
+    if outcome is TurnOutcome.FINISHED:
+        return ""
+    explanation = f"{what_happened(outcome)} {_NEXT_STEPS[outcome]}"
+    return f"{explanation} {TOOLS_RAN}" if tools_ran else explanation

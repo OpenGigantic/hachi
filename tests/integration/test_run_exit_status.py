@@ -37,14 +37,50 @@ def _stream(delta: dict[str, object], finish: str = "stop") -> str:
     return "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
 
 
+_FIRST_HALF = 'data: {"choices": [{"delta": {"content": "first half"}}]}\n\n'
+_ANTHROPIC_FIRST_HALF = "".join(
+    f"event: {event['type']}\ndata: {json.dumps(event)}\n\n"
+    for event in (
+        {
+            "type": "message_start",
+            "message": {
+                "id": "m1",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-haiku-4-5",
+                "content": [],
+                "stop_reason": None,
+                "stop_sequence": None,
+                "usage": {"input_tokens": 10, "output_tokens": 1},
+            },
+        },
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "text", "text": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "text_delta", "text": "first half"},
+        },
+    )
+)
+
+
 class _ModelServer(ThreadingHTTPServer):
-    """Sends the same prepared answer to every request."""
+    """Sends the same prepared answer to every request, and closes the connection.
+
+    ``missing_bytes`` is how much more the server announces than it sends. None means that
+    it announces nothing, so only the end of the stream shows whether the answer is whole.
+    """
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.status = 200
         self.content_type = _EVENTS
         self.body = _stream({"content": "the answer"})
+        self.missing_bytes: int | None = 0
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -55,7 +91,8 @@ class _Handler(BaseHTTPRequestHandler):
         body = self.server.body.encode()
         self.send_response(self.server.status)
         self.send_header("Content-Type", self.server.content_type)
-        self.send_header("Content-Length", str(len(body)))
+        if self.server.missing_bytes is not None:
+            self.send_header("Content-Length", str(len(body) + self.server.missing_bytes))
         self.end_headers()
         self.wfile.write(body)
 
@@ -201,6 +238,53 @@ def test_step_limit_exits_3(run_task: Run, server: _ModelServer) -> None:
     assert result.exit_code == 3
     assert "step limit" in result.stderr
     assert "hachi run --continue" in result.stderr
+
+
+@pytest.mark.parametrize("missing_bytes", [100, None], ids=["cut short", "no end mark"])
+def test_connection_that_breaks_in_an_answer_exits_1_and_keeps_the_text(
+    run_task: Run, server: _ModelServer, missing_bytes: int | None
+) -> None:
+    """BB-376: the text that had arrived was thrown away, or passed for the whole answer."""
+    server.body = _FIRST_HALF
+    server.missing_bytes = missing_bytes
+
+    result = run_task()
+
+    assert result.exit_code == 1
+    assert result.stdout.startswith("first half")
+    assert "incomplete" in result.stdout
+    assert "incomplete" in result.stderr
+    assert "hachi run --continue" in result.stderr
+
+
+def test_anthropic_connection_that_breaks_in_an_answer_exits_1_and_keeps_the_text(
+    run_task: Run, server: _ModelServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-376: the same, through the Anthropic SDK."""
+    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+    server.body = _ANTHROPIC_FIRST_HALF
+    server.missing_bytes = 100
+
+    result = run_task(kind="anthropic", model="claude-haiku-4-5")
+
+    assert result.exit_code == 1
+    assert result.stdout.startswith("first half")
+    assert "incomplete" in result.stderr
+
+
+def test_error_in_the_middle_of_an_answer_keeps_the_text_and_the_reason(
+    run_task: Run, server: _ModelServer
+) -> None:
+    """BB-376: only the reason was shown."""
+    server.body = _FIRST_HALF + 'data: {"error": {"message": "the model was unloaded"}}\n\n'
+
+    result = run_task()
+
+    assert result.exit_code == 1
+    assert result.stdout.startswith("first half")
+    assert "the model was unloaded" in result.stdout
 
 
 def test_reply_cut_off_by_the_token_limit_exits_3_and_keeps_the_text(
