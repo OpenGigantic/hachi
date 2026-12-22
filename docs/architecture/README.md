@@ -113,6 +113,15 @@ Failed writes surface in the `jobs/failed` read-model (visible in the TUI badge)
 `PermissionGate` wraps every OS-touching tool call and checks the gate at call time, not as a prompt.
 Denials emit `tool.call.denied` runtime events.
 
+Below the `unrestricted` tier, the command allowlist isn't enough on its own, because `git`, `npm`, `pip`, `find`, and `open` can all run other programs.
+Two more checks apply to commands on the allowlist:
+
+- `src/hachi/core/security/_command_policy.py` lists the sub-commands and options that are safe, and refuses the rest.
+  To allow a new form, add it there, not to `device-permissions.og`.
+- `src/hachi/tools/_terminal_workspace_guard.py` reads the repository's Git config and the project's `.npmrc` before the command runs, refuses settings that aren't known to be safe, and turns off Git hooks for the command.
+
+The gate also refuses to write inside a `.git` folder, because hooks and settings there run the next time Git does.
+
 ## Sub-agent delegation (`src/hachi/core/agent/_sub_agent.py`)
 
 `delegate_task(role="...", task="...")` creates a scoped `ToolRegistry`, loads the matching `brain-<role>.og` via `RoleResolver`, and runs a child `ExecutionLoop` in isolation.

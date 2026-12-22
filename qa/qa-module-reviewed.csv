@@ -363,6 +363,7 @@ tests/unit/client/test_gateway_request_failures.py,API & Gateway
 tests/unit/client/test_gateway_runtime_calls.py,API & Gateway
 tests/unit/core/agent/test_spend_caps.py,Agent Orchestration
 tests/unit/core/runtime/test_job_handlers.py,Jobs & Scheduling
+tests/unit/core/security/test_command_policy.py,Security & Trust
 tests/unit/core/security/test_process_containment.py,Security & Trust
 tests/unit/core/test_atomic_io.py,Persistence & Data Integrity
 tests/unit/core/test_memory_delegations.py,Memory & Context
@@ -404,6 +405,7 @@ tests/unit/og_engine/test_search_order.py,Search & Retrieval
 tests/unit/og_engine/test_serialize_blocks.py,Agent Orchestration
 tests/unit/test_sdk_imports.py,API & Gateway
 tests/unit/tools/test_delegation_log.py,Agent Orchestration
+tests/unit/tools/test_guided_command_execution.py,Security & Trust
 tests/unit/tools/test_keyword_memory_tools.py,Memory & Context
 tests/unit/tui/cockpit/test_chat_approval_modal.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_default_view.py,CLI & Terminal UI

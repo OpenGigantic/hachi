@@ -3629,6 +3629,19 @@ for (const logo of logos) {
 - Fix: Validate `cwd` (and resolve relative command arguments against it in both the guard and `_raw_run_terminal_command`), inspect all copy/move sources, classify `git branch -d/-D/--delete` and `git tag -d/--delete` as `"delete"`, and check non-inline path arguments for other allowed commands against `PermissionGate`.
 - Avoid: Enforce both `cwd` and command path arguments in `_terminal_path_guard.py` before running terminal commands, always resolve relative paths against the effective `target_cwd` in both guard and executor, and classify delete subcommand flags as `"delete"`.
 - Locked by: `tests/test_terminal_cwd_security.py::TestTerminalCwdEnforcement`, `tests/test_terminal_cwd_security.py::TestGitPermissionBoundaries::test_ls_and_mkdir_resolve_relative_paths_against_cwd_not_process_cwd`, and `tests/test_terminal_cwd_security.py::TestGitPermissionBoundaries::test_denies_git_branch_and_tag_delete_when_allow_delete_false`.
+### BB-345: The guided tier ran arbitrary code through allowlisted commands
+
+- Symptom: In the default `guided` tier, an agent wrote a `package.json` in an allowed folder, ran `npm run <script>`, and read a file in `~/.ssh`.
+  `npx`, `pip download`, `git grep -O<program>`, and `find -delete` got around the rules the same way, and `git status` ran whatever program the repository's own config named.
+- Root cause: `PermissionGate.check_command` allowed a command by its executable name.
+  It blocked a few known-bad arguments, so every other sub-command, option, prefix of an option, and config file that runs a program was allowed.
+- Fix: `_command_policy.py` allows only the sub-commands and options known to be safe, and refuses a program given by a path that isn't the installed one.
+  `_terminal_workspace_guard.py` checks the repository's config, location, and submodules, and the project's `.npmrc`, before the command runs, and runs Git with hooks, `core.fsmonitor`, and remotes turned off.
+  The gate refuses writes inside `.git`.
+  The checks don't depend on the allowlist, because each user's `device-permissions.og` has its own copy of it.
+- Avoid: Never allow a program by name alone when it can run other programs.
+  List the forms that are safe, and assume the agent wrote every config file the program reads.
+- Locked by: `tests/unit/tools/test_guided_command_execution.py`, `tests/unit/core/security/test_command_policy.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
