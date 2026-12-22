@@ -305,9 +305,6 @@ interface Actions {
   applyPatch: (target: string, reindexed_ms?: number) => void;
   revertPatch: (target: string) => void;
   rejectPatch: () => void;
-  // integrations
-  connectIntegration: (id: string) => void;
-  disconnectIntegration: (id: string) => void;
   // settings
   setSafety: (level: SafetyLevel) => void;
   toggleAskRule: (id: string) => void;
@@ -1050,39 +1047,6 @@ export const useStore = create<State & Actions>()(
         },
         rejectPatch: () => {
           toast('Rejected. Nothing was written', 'success');
-        },
-
-        // integrations
-        connectIntegration: (id) => {
-          set((s) => ({
-            integrations: s.integrations.map((i) => {
-              if (i.id !== id) return i;
-              if (i.status === 'connected') return i;
-              if (i.status === 'degraded')
-                return {
-                  ...i,
-                  status: 'connected' as const,
-                  risky: false,
-                  can: i.can.replace(' · broad access', ''),
-                };
-              return {
-                ...i,
-                status: 'connected' as const,
-                can: i.name === 'Notion' ? 'read & update pages' : i.can,
-              };
-            }),
-          }));
-          toast('Connected. Hachi can reach it now', 'success');
-        },
-        disconnectIntegration: (id) => {
-          set((s) => ({
-            integrations: s.integrations.map((i) =>
-              i.id === id
-                ? { ...i, status: 'none' as const, can: 'not connected', risky: false }
-                : i,
-            ),
-          }));
-          toast('Disconnected', 'success');
         },
 
         // settings

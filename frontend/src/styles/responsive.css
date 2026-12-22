@@ -108,48 +108,6 @@
     min-height: 44px;
   }
 
-  /* ── Integrations ── */
-
-  .hachi-int-header {
-    padding: 0 16px !important;
-    height: auto !important;
-    min-height: 56px;
-    flex-wrap: wrap;
-    padding-top: 10px !important;
-    padding-bottom: 10px !important;
-    gap: 8px !important;
-  }
-
-  .hachi-int-body {
-    padding: 16px 16px 64px !important;
-  }
-
-  /* Integration cards: collapse 2-col to 1-col */
-  .hachi-int-grid {
-    grid-template-columns: 1fr !important;
-  }
-
-  /* MCP table: hide fixed-width columns, show only server name + status on mobile */
-  .hachi-mcp-table-header span:nth-child(n + 3) {
-    display: none !important;
-  }
-
-  .hachi-mcp-server-row > span:nth-child(n + 2) {
-    display: none !important;
-  }
-
-  /* Show status (first fixed span) but shrink it */
-  .hachi-mcp-table-header span:nth-child(2) {
-    display: inline !important;
-    width: auto !important;
-  }
-
-  .hachi-mcp-server-row > span:nth-child(2) {
-    display: inline-flex !important;
-    width: auto !important;
-    flex-shrink: 0 !important;
-  }
-
   /* ── SetupWizard ── */
 
   .hachi-setup-backdrop {
@@ -224,10 +182,6 @@
 /* ── Large desktop (>=1440px): let fixed 2-col card grids use the extra
    width instead of leaving it empty either side of a capped column count. ── */
 @media (min-width: 1440px) {
-  .hachi-int-grid {
-    grid-template-columns: 1fr 1fr 1fr !important;
-  }
-
   .hachi-fact-grid {
     grid-template-columns: 1fr 1fr 1fr !important;
   }

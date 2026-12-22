@@ -171,7 +171,7 @@ Drop `DATA_GAPS["spend"]`.
 
 Priority: small.
 
-The Integrations screen (`routes/integrations.tsx`) reads real capabilities via `GET /capabilities`, but its connect and disconnect buttons have no endpoint, so they only update local state (`// TODO(no-endpoint)` in `domains/integrations.ts`).
+The Integrations screen (`features/integrations/`) reads real capabilities via `GET /capabilities`, but its connect and disconnect buttons have no endpoint, so they only update local state (`// TODO(no-endpoint)` in `features/integrations/data.ts`).
 `config.capabilities[id]` already has `enabled` / `configured` flags.
 
 Proposed:
@@ -182,7 +182,7 @@ PUT /capabilities/{id}/enabled    body { "enabled": true }
 This mirrors `PUT /schedules/{id}/enabled`.
 A full OAuth "connect" flow is a larger feature; the enable and disable toggle is the minimum to make the buttons real.
 
-Frontend: replace the optimistic-only `connect/disconnect` wrappers in `domains/integrations.ts` with calls to this route.
+Frontend: replace the optimistic-only `connect/disconnect` wrappers in `features/integrations/data.ts` with calls to this route.
 
 ## Gap 7: Chat permission decision from the web (in-context leash)
 

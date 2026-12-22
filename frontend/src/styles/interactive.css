@@ -142,10 +142,6 @@
 }
 
 /* Integrations screen */
-.hachi-int-primary-btn:hover:not(:disabled) {
-  background: var(--hachi-cream);
-}
-
 .hachi-disconnect-btn:hover:not(:disabled) {
   background: var(--hachi-cream);
 }
@@ -269,21 +265,6 @@ g:focus-visible > .og-focus-ring {
 }
 .hachi-kennel-browse-add-btn:hover {
   background: var(--hachi-cream);
-}
-
-/* Integrations MCP delete / confirm-delete button */
-.hachi-mcp-delete-btn {
-  background: transparent;
-  border: none;
-  color: var(--hachi-muted);
-}
-.hachi-mcp-delete-btn:hover:not(:disabled):not([data-confirm="true"]) {
-  background: var(--hachi-cream);
-}
-.hachi-mcp-delete-btn[data-confirm="true"] {
-  background: var(--hachi-danger-tint);
-  border: 0.5px solid var(--hachi-danger);
-  color: var(--hachi-danger);
 }
 
 /* Home screen */

@@ -1,0 +1,129 @@
+.card {
+  background: var(--hachi-surface);
+  border: var(--border);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.logo {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background: var(--hachi-cream);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.name {
+  font-weight: var(--weight-medium);
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.configured {
+  line-height: 0;
+  display: inline-flex;
+  cursor: default;
+}
+
+.configuredIcon {
+  color: var(--hachi-success);
+}
+
+.can {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-top: 1px;
+}
+
+.note,
+.alert {
+  display: flex;
+  gap: 7px;
+  font-size: 12px;
+  padding: 7px 10px;
+  border-radius: var(--space-2);
+}
+
+.note {
+  align-items: flex-start;
+  color: var(--hachi-muted);
+  background: var(--hachi-cream);
+}
+
+.noteIcon {
+  margin-top: 1px;
+}
+
+.alert {
+  align-items: center;
+  color: var(--hachi-danger-fg);
+  background: var(--hachi-danger-tint);
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* The resting colors live here, not inline, so the hover rule can change them (BB-340). */
+.primary {
+  flex: 1;
+  height: 34px;
+  border-radius: var(--radius-md);
+  border: var(--border);
+  background: var(--hachi-canvas);
+  color: var(--hachi-ink);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.primary:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--hachi-cream);
+}
+
+.invite {
+  color: var(--hachi-trust);
+}
+
+.needsKey {
+  border-color: var(--hachi-trust);
+}
+
+.failed {
+  color: var(--hachi-danger);
+  border-color: var(--hachi-danger);
+}
+
+.muted {
+  color: var(--hachi-muted);
+}
+
+.clearing {
+  font-size: 13px;
+  color: var(--hachi-muted);
+  padding: 0 var(--space-1);
+}

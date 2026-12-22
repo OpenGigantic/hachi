@@ -198,7 +198,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: the backend reports `pending_restart` (registered, not connected this session), but `adaptMcpServer.statusMap` and `mcpMeta` had no entry for it and fell back to `starting`.
 - Avoid: keep the frontend status vocabulary in sync with the backend.
   `pending_restart` and `stopped` map to a distinct `pending` ("needs restart") state, not the `starting` fallback.
-- Locked by: `frontend/src/lib/data/domains/integrations.test.ts` (the `adaptMcpServer` real-mapping tests, BB-16).
+- Locked by: `frontend/src/features/integrations/adapters.test.ts` (the `adaptMcpServer` real-mapping tests, BB-16).
 
 ### BB-17: MCP servers table columns misaligned with their headers
 
@@ -214,7 +214,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: the backend (correctly) refuses raw secret-looking env/header values and wants them stored via `/runtime/secrets` then referenced as `secret:<name>`, but the dialog had no support for that two-step flow.
 - Avoid: when a backend requires store-then-reference for secrets, drive it transparently: detect secret-looking env/header keys, `POST /runtime/secrets` first, then send `secret:<name>` in the register payload.
   The raw value never reaches `settings.toml`.
-- Locked by: `frontend/src/lib/data/domains/integrations.test.ts` (the `extractMcpSecrets` transparent secret handling tests).
+- Locked by: `frontend/src/features/integrations/mcpData.test.ts` (the `extractMcpSecrets` transparent secret handling tests).
 
 ### BB-19: Re-registering an MCP server clobbered its persisted `enabled` flag
 
@@ -2941,6 +2941,14 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   OpenAI's own address counts as unchanged when setup saved none.
 - Avoid: Compare the address as well as the kind before you reuse a saved key.
 - Locked by: `tests/test_provider_admin.py::TestAddOrUpdateProvider::test_a_new_address_does_not_get_the_old_key`, `tests/test_gateway_config_mutations.py::test_update_provider_keeps_a_key_only_for_its_own_server`.
+
+### BB-340: The integration card's main button never showed its hover state
+
+- Symptom: Pointing at an integration card's main button, such as Connect or Configure, changed nothing.
+- Root cause: The button set `background` in line, which wins over the `:hover` rule in the stylesheet.
+- Fix: The card's styles live in a CSS Module, so the hover rule applies.
+- Avoid: Don't set in line a property that a state rule changes.
+- Locked by: `frontend/tests/integrations-hover.test.tsx`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

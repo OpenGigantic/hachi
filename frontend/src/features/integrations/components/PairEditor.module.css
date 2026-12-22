@@ -1,0 +1,70 @@
+.hint {
+  margin-top: calc(-1 * var(--space-1));
+}
+
+.pairs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  background: var(--hachi-canvas);
+  border: var(--border);
+  border-radius: var(--space-2);
+  padding: 6px 10px;
+}
+
+.pair {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+
+.pairText {
+  flex: 1;
+  color: var(--hachi-ink);
+}
+
+.remove {
+  border: none;
+  background: transparent;
+  color: var(--hachi-muted);
+  cursor: pointer;
+  padding: 2px var(--space-1);
+  border-radius: var(--space-1);
+  line-height: 1;
+  font-size: 14px;
+}
+
+.entry {
+  display: flex;
+  gap: 6px;
+}
+
+.key {
+  flex: 1;
+}
+
+.value {
+  flex: 2;
+}
+
+.add {
+  height: 36px;
+  padding: 0 var(--space-3);
+  border-radius: var(--space-2);
+  border: var(--border);
+  background: var(--hachi-canvas);
+  color: var(--hachi-trust);
+  font: 500 12px var(--font-body);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.add:disabled {
+  cursor: not-allowed;
+}
+
+.add.emptyKey {
+  opacity: 0.5;
+}

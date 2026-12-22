@@ -20,19 +20,21 @@ import { useFocusTrap } from '../../lib/hooks/useFocusTrap';
 
 /**
  * Start the OAuth flow for an integration.
- * Delegates to startIntegrationOAuth from domains/integrations when available
+ * Delegates to startIntegrationOAuth from features/integrations when available
  * (another agent is adding that function). Falls back gracefully if not yet shipped.
  */
 async function startIntegrationOAuth(id: string): Promise<void> {
   try {
     // Dynamic import so this compiles even before the other agent adds the export.
-    const mod = (await import('../../lib/data/domains/integrations')) as Record<string, unknown>;
+    const mod = (await import('../../features/integrations/data')) as Record<string, unknown>;
     const fn = mod['startIntegrationOAuth'];
     if (typeof fn === 'function') {
       await (fn as (id: string) => Promise<void>)(id);
     } else {
       // Function not yet implemented, so open the integrations tab as a fallback.
-      throw new Error(`startIntegrationOAuth not yet exported from integrations.ts (id=${id})`);
+      throw new Error(
+        `startIntegrationOAuth not yet exported from features/integrations (id=${id})`,
+      );
     }
   } catch (err: unknown) {
     throw err;

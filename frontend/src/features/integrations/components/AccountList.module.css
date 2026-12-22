@@ -1,0 +1,43 @@
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-7) var(--space-5);
+  text-align: center;
+  color: var(--hachi-muted);
+}
+
+.emptyIcon {
+  opacity: 0.35;
+}
+
+.emptyTitle {
+  font-size: 15px;
+  font-weight: var(--weight-medium);
+  color: var(--hachi-ink);
+}
+
+.emptyText {
+  font-size: 13px;
+}
+
+@media (max-width: 767px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Large screens use the extra width instead of leaving it empty on both sides. */
+@media (min-width: 1440px) {
+  .grid {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+}

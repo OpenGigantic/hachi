@@ -1,0 +1,14 @@
+/* Section headings and card surfaces shared by the parts of the Integrations page. */
+.heading {
+  margin: 0 0 var(--space-3);
+  font-family: var(--font-display);
+  font-weight: var(--weight-medium);
+  font-size: 15px;
+  color: var(--hachi-muted);
+}
+
+.panel {
+  background: var(--hachi-surface);
+  border: var(--border);
+  border-radius: var(--radius-lg);
+}

@@ -152,12 +152,12 @@ Shapes are derived from `src/hachi/`; verify against the source if unsure.
 - Map the gateway setup state → the wizard's `setup` store slice; on finish, call `/setup/apply`.
   Keep the mock flow when `USE_MOCKS`.
 
-### Skills and integrations/MCP (`features/skills/`, `routes/integrations.tsx`)
+### Skills and integrations/MCP (`features/skills/`, `features/integrations/`)
 
 - `GET /capabilities` → `Capability[]` where `Capability = { id: string; kind: "native_integration"; enabled: boolean; configured: boolean; secret_ref?: string|null }`.
   These are NATIVE INTEGRATIONS, not `.og` skills.
   So:
-  - `integrations.tsx`: map capabilities → UI `Integration[]` (status from enabled/configured: configured&enabled→"connected", configured&!enabled→"degraded", else "none").
+  - `features/integrations/adapters.ts`: map capabilities → UI `Integration[]` (status from enabled/configured: configured&enabled→"connected", configured&!enabled→"degraded", else "none").
     Also wire `GET /runtime/mcp/inventory` → `{ server_count, total_tool_count, servers: { name, status, tool_count, tools }[] }` → UI `McpServer[]`/`McpTool[]`.
   - `skills.tsx`: there is NO `.og` skill-list endpoint (DATA GAP "skills-og").
     Keep the skills fixtures, but add a small visible "preview, not yet wired to the gateway" badge so the gap is visible.
