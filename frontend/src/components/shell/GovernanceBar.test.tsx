@@ -24,6 +24,22 @@ describe('GovernanceBar (BB-273)', () => {
   });
 });
 
+describe('GovernanceBar safety notice (BB-369)', () => {
+  it('shows why the safety level differs from the saved one', () => {
+    useStore.setState({ safety: 'guarded', safetyNotice: 'Two files name different tiers.' });
+    render(<GovernanceBar />);
+
+    expect(screen.getByRole('status').textContent).toBe('Two files name different tiers.');
+  });
+
+  it('stays quiet when there is nothing to say', () => {
+    useStore.setState({ safetyNotice: null });
+    render(<GovernanceBar />);
+
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+});
+
 describe('GovernanceBar spend', () => {
   // The sidebar's budget widget is the one place that shows today's spend.
   it('leaves the spend amount to the sidebar', () => {

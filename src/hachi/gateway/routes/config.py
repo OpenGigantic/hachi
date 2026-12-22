@@ -52,7 +52,8 @@ def _add_settings_routes(config: APIRouter, control_plane: GatewayControlPlane) 
 
     @config.put("/permissions")
     async def put_permissions(payload: PermissionsRequest) -> Any:
-        return control_plane.update_permissions(payload.model_dump(mode="python"))
+        permissions = payload.model_dump(mode="python")
+        return await anyio.to_thread.run_sync(control_plane.update_permissions, permissions)
 
     @config.put("/memory")
     async def put_memory(payload: MemoryRequest) -> Any:

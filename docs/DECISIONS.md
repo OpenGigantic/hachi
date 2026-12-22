@@ -2645,3 +2645,17 @@ Recall searches all of them for the message at hand.
 Why.
 The prompt is what has to stay small, and 25 facts in it are still the limit from Issue 10.
 A person who asks Hachi to remember something expects that to work, whatever it saved on its own.
+## Use the strictest tier when settings.toml and the permissions file disagree (2026-12-23)
+
+Found.
+The permission gate read its tier only from `device-permissions.og`, and `hachi config-set`, a hand edit, and `HACHI_PERMISSION_TIER` changed only `settings.toml` or the environment (BB-369).
+A user who chose `sandbox` kept the looser tier, and `hachi doctor` and both UIs showed the setting instead of the tier in force.
+
+Decided.
+`save_permission_tier` (`src/hachi/core/config/_permission_tier.py`) writes a chosen tier to both files.
+`permissions_in_force` in the same module uses the strictest tier that `settings.toml`, `HACHI_PERMISSION_TIER`, and the permissions file name, and returns a notice when they disagree.
+A `settings.toml` without a tier has no say, and a missing or unreadable source counts as `sandbox`.
+
+Why.
+Both files are meant to be edited by hand, and nothing records which edit came last, so Hachi can't know which tier the user meant.
+The stricter one can cost the user a refused action and a notice, and the looser one can cost them files.

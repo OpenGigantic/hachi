@@ -17,6 +17,7 @@ import {
   type KeyValidationResult,
 } from '../../lib/data/domains/setup';
 import { useFocusTrap } from '../../lib/hooks/useFocusTrap';
+import { SAFETY_LEVELS } from '../../lib/ui/safetyLevels';
 
 /**
  * Start the OAuth flow for an integration.
@@ -40,24 +41,6 @@ async function startIntegrationOAuth(id: string): Promise<void> {
 }
 
 const KEY_STEP = 1;
-
-const SAFETY_LEVELS = [
-  {
-    k: 'guarded' as const,
-    name: 'Guarded',
-    desc: "Hachi asks before almost everything. Best while you're getting to know it.",
-  },
-  {
-    k: 'standard' as const,
-    name: 'Standard',
-    desc: 'Hachi handles routine, safe work on its own and asks before anything that leaves your machine or deletes things.',
-  },
-  {
-    k: 'open' as const,
-    name: 'Open',
-    desc: 'Hachi acts without asking. For trusted, sandboxed work only.',
-  },
-];
 
 export function SetupWizard() {
   const setup = useStore((s) => s.setup);

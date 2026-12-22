@@ -16,6 +16,8 @@ from hachi.core.config import (
 )
 from hachi.gateway.control_plane import GatewayProtocolError
 
+pytestmark = pytest.mark.usefixtures("isolated_hachi_home")
+
 
 class _FakeStore:
     """In-memory SecretStore double that records writes."""

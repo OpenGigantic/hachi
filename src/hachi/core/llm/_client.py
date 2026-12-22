@@ -137,6 +137,7 @@ class LLMResponse(BaseModel):
             "clean completion apart from a max_tokens cutoff mid-tool-call (BB-54)."
         ),
     )
+    interruption: str = Field(default="", description="Why the reply broke off, if it did.")
 
 
 class BaseLLMClient(abc.ABC):

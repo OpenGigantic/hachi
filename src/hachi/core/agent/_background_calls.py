@@ -18,7 +18,7 @@ from hachi.core.agent._spend_guard import (
     scope_of,
     session_caps,
 )
-from hachi.core.config import load_effective_config, read_env
+from hachi.core.config import load_effective_config, resolve_enforced_caps
 from hachi.core.errors import HachiError
 from hachi.core.llm import (
     BaseLLMClient,
@@ -152,10 +152,10 @@ def cap_job_client(client: BaseLLMClient, session_id: str, purpose: str) -> Capp
 def _read_saved_caps(session_id: str) -> tuple[Cap, ...]:
     from hachi.core.sessions import SessionStore
 
-    limits = load_effective_config().limits
-    daily_usd = _limit(limits.max_daily_cost_usd, "HACHI_MAX_DAILY_COST_USD")
-    session_usd = _limit(limits.max_session_cost_usd, "HACHI_MAX_SESSION_COST_USD")
-    session_tokens = _limit(limits.max_session_tokens, "HACHI_MAX_SESSION_TOKENS")
+    limits = resolve_enforced_caps(load_effective_config().limits.model_dump())
+    daily_usd = limits.max_daily_cost_usd or 0.0
+    session_usd = limits.max_session_cost_usd or 0.0
+    session_tokens = limits.max_session_tokens or 0
     if not (daily_usd or session_usd or session_tokens):
         return ()
     try:
@@ -173,13 +173,3 @@ def _read_saved_caps(session_id: str) -> tuple[Cap, ...]:
         Cap("session", "cost", session_usd, session.get("total_cost_usd") or 0.0),
         Cap("daily", "cost", daily_usd, spent_today),
     )
-
-
-def _limit(saved: float | None, variable: str) -> float:
-    """Return a cap from the settings, else from the environment, else 0 for no cap."""
-    if saved is not None:
-        return float(saved)
-    try:
-        return float(read_env(variable) or 0)
-    except ValueError:
-        return 0.0

@@ -64,6 +64,24 @@ def test_server_does_not_start_on_a_damaged_database(hachi: Hachi, command: str)
     assert str(damaged) in result.stderr
 
 
+@pytest.mark.parametrize(
+    "command",
+    [("session", "list", "--json"), ("session", "stats"), ("eval", "report")],
+    ids=" ".join,
+)
+def test_command_names_the_damaged_database(hachi: Hachi, command: tuple[str, ...]) -> None:
+    """BB-377: the command ended in a traceback."""
+    damaged = _damage("sessions.db")
+
+    result = hachi(*command)
+
+    assert (result.exit_code, result.stdout) == (1, "")
+    assert isinstance(result.exception, SystemExit)
+    assert str(damaged) in result.stderr
+    assert "hachi doctor --fix" in result.stderr
+    assert damaged.read_bytes() == GARBAGE
+
+
 def test_doctor_reports_damaged_databases_and_changes_nothing(hachi: Hachi) -> None:
     damaged = _damage("sessions.db")
 

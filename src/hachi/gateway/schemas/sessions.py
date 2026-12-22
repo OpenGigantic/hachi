@@ -6,6 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from hachi.core.agent import TurnOutcome
 from hachi.gateway.control_plane import PROTOCOL_VERSION
 
 
@@ -49,6 +50,10 @@ class SessionMessageResponse(BaseModel):
     # literal "None") is noise. Excluded from the payload when None via the
     # route's response_model_exclude_none.
     session_id: str | None = None
+    # How the turn ended, and what to show when ``response`` isn't an answer from the model:
+    # why there is none, and what to do next. A slash command has neither.
+    outcome: TurnOutcome | None = None
+    notice: str | None = None
 
 
 class GatewayEventPayload(BaseModel):

@@ -11,6 +11,7 @@ from rich.panel import Panel
 from rich.prompt import Prompt
 
 from hachi.core.config import (
+    InvalidCostCapError,
     OnboardingService,
     ResolvedConfig,
     SettingsFileError,
@@ -19,6 +20,7 @@ from hachi.core.config import (
     load_effective_config,
     load_saved_settings,
     persist_provider_api_key_with_fallback,
+    resolve_enforced_caps,
     write_first_permissions,
 )
 
@@ -35,10 +37,20 @@ def _load_usable_settings(output: Console | None = None) -> ResolvedConfig:
         output: Where to say what is wrong. Defaults to stdout.
 
     Raises:
-        typer.Exit: If the file can't be parsed or holds an invalid value.
+        typer.Exit: If the file can't be parsed or holds an invalid value, or if an
+            environment variable holds a spending cap that Hachi can't enforce.
     """
     try:
-        return load_saved_settings(get_hachi_paths())
+        settings = load_saved_settings(get_hachi_paths())
+        resolve_enforced_caps(settings.limits.model_dump())
+        return settings
+    except InvalidCostCapError as exc:
+        (output or console).print(
+            f"[bold red]Hachi can't enforce your spending cap.[/bold red]\n{escape(exc.detail)}.\n"
+            "Change the variable or unset it, then start Hachi again.",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1) from exc
     except SettingsFileError as exc:
         (output or console).print(
             f"[bold red]Hachi can't use your settings file.[/bold red]\n{escape(exc.detail)}\n"
@@ -83,7 +95,8 @@ def _apply_quick_setup_if_needed() -> None:
     Uses :meth:`~hachi.core.config.OnboardingService.best_provider_from_env`
     to pick the highest-priority provider whose credentials are present. Falls
     back to anthropic (the key may be missing; ``_pre_flight_check`` surfaces that).
-    A provider the user chose, and every other saved setting, stays as it is.
+    A provider the user chose, every other saved setting, and an existing permissions
+    file stay as they are.
 
     Raises:
         typer.Exit: If the settings file can't be used.
@@ -100,14 +113,10 @@ def _apply_quick_setup_if_needed() -> None:
         "api_key_env": "ANTHROPIC_API_KEY",
     }
 
-    plan = service.build_tier_plan(
-        "lightning",
-        {
-            "provider": provider,
-            "permission_tier": permission_tier,
-        },
-    )
-    service.apply_setup(plan)
+    answers: dict[str, object] = {"provider": provider}
+    if not get_hachi_paths().permissions_file.exists():
+        answers["permission_tier"] = permission_tier
+    service.apply_setup(service.build_tier_plan("lightning", answers))
 
 
 def _save_key(kind: str, env_name: str, key: str) -> None:
@@ -195,10 +204,7 @@ def _interactive_first_run_setup(env_name: str, provider_kind: str) -> bool:
             "kind": alt_kind,
             "model": "gemini-2.0-flash" if alt_kind == "gemini" else "llama3",
         }
-        plan = service.build_tier_plan(
-            "lightning", {"provider": provider_cfg, "permission_tier": "guided"}
-        )
-        service.apply_setup(plan)
+        service.apply_setup(service.build_tier_plan("lightning", {"provider": provider_cfg}))
         console.print(f"[green]✓[/green] Switched to [bold]{provider_cfg['kind']}[/bold].")
         return True
 

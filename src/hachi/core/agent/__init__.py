@@ -3,12 +3,12 @@
 Code outside this package imports only the names below. The modules inside are
 private: ``_loop`` runs the model and tool loop and holds the tool registry,
 ``_turn_context`` is the frozen per-turn state, ``_turn_outcome`` says how a turn
-ended, ``_prompt_composer`` builds the system prompt, ``_tool_results`` shapes tool
-output for the model, ``_sub_agent`` runs delegated tasks, ``_background_calls`` keeps
-titles, summaries, and memory jobs under the spending caps, ``_leases`` keeps parallel
-delegations off each other's write targets, ``_workflow_composer`` turns a request
-into a skill and schedule for the user to approve, and ``_idempotency`` stops a
-retried request from acting twice.
+ended, ``_turn_notice`` says it to a person, ``_prompt_composer`` builds the system
+prompt, ``_tool_results`` shapes tool output for the model, ``_sub_agent`` runs
+delegated tasks, ``_background_calls`` keeps titles, summaries, and memory jobs under
+the spending caps, ``_leases`` keeps parallel delegations off each other's write
+targets, ``_workflow_composer`` turns a request into a skill and schedule for the user
+to approve, and ``_idempotency`` stops a retried request from acting twice.
 """
 
 from typing import TYPE_CHECKING
@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.agent._tool_results import ToolResultBlocks
     from hachi.core.agent._turn_context import TurnContext
+    from hachi.core.agent._turn_notice import TurnEnding, read_ending, what_happened
     from hachi.core.agent._turn_outcome import TurnOutcome, turn_outcome
 
 _EXPORTS = {
@@ -56,6 +57,9 @@ _EXPORTS = {
     "SubAgentStatus": "_sub_agent",
     "ToolResultBlocks": "_tool_results",
     "TurnContext": "_turn_context",
+    "TurnEnding": "_turn_notice",
+    "read_ending": "_turn_notice",
+    "what_happened": "_turn_notice",
     "TurnOutcome": "_turn_outcome",
     "turn_outcome": "_turn_outcome",
 }
@@ -75,12 +79,15 @@ __all__ = [
     "ToolRegistry",
     "ToolResultBlocks",
     "TurnContext",
+    "TurnEnding",
     "TurnOutcome",
     "build_stable_base",
     "cap_job_client",
     "cap_session_client",
     "make_idempotency_key",
+    "read_ending",
     "turn_outcome",
+    "what_happened",
 ]
 
 if not TYPE_CHECKING:

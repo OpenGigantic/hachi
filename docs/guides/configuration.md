@@ -114,6 +114,7 @@ Below is a compact summary by section.
 | `api_key_ref` | str\|null | `null` | [SENSITIVE] Secret-store reference |
 | `allowed_models` | list[str] | `[]` | Allowlist; empty = no restriction |
 | `headers` | dict[str,str] | `{}` | [SENSITIVE] Extra HTTP headers |
+| `stream_usage` | bool | `true` | Ask an OpenAI-compatible server for the token count of a streamed reply. Spending caps need it, so turn it off only when the server rejects the request |
 
 ### [providers.\<name\>]
 
@@ -151,7 +152,7 @@ An invalid name is ignored (the host is used) rather than propagated to an API.
 |-----|------|---------|--------|
 | `tier` | str | `"guided"` | PermissionGate enforcement level |
 
-`tier` choices: `"sandbox"` (read-only), `"guided"` (workspace write + shell approval), `"unrestricted"` (no confirmation prompts).
+`tier` choices: `"sandbox"` (read-only), `"guided"` (works in the allowed folders, asks before risky actions), `"unrestricted"` (no confirmation prompts).
 
 In the `"sandbox"` tier, Hachi reads files in the allowed folders, searches the web, uses its skills, and reads from the accounts you connected.
 It still saves what it learns to its own memory.
@@ -159,6 +160,19 @@ It can't change files, send messages, or change skills, schedules, or settings, 
 It also can't use tools from MCP servers, or skill tools that send anything other than a `GET` request, because Hachi can't tell what those change.
 The tier decides this even when `device-permissions.og` says `allow_write=true`.
 If you turn on the terminal in that file, only commands that read can run, such as `cat`, `find`, and `git log`.
+
+The `"sandbox"` tier isn't offline.
+A web address can carry data out, so text that Hachi read in a file can leave your computer in a search, in the address of a page it opens, or in a `GET` request.
+Keep files that must stay private out of the allowed folders.
+
+When you choose a tier with `hachi config-set safety_tier`, `hachi permissions --tier`, setup, or either UI, Hachi saves it in both `settings.toml` and `device-permissions.og`.
+A choice in a UI applies to open sessions too, once the turn that is running ends.
+Every other choice applies to the next session.
+
+If you edit one of the two files by hand and they name different tiers, Hachi uses the stricter one, because it can't tell which one you meant.
+`hachi doctor`, `hachi permissions`, and both UIs show the tier in force and which file says what.
+To settle it, choose a tier again in one of the ways above.
+A missing `device-permissions.og` counts as `"sandbox"`, and so does a file or a tier name that Hachi can't read.
 
 When you change the tier, Hachi keeps the rules you set in `device-permissions.og`, such as your folders, commands, and comments.
 Rules you didn't change get the new tier's defaults.
@@ -202,6 +216,10 @@ All values default to `null` (no cap).
 | `max_turn_cost_usd` | float\|null | Per-turn spend cap in USD |
 | `max_session_tokens` | int\|null | Per-session token limit (input + output) |
 | `max_turn_tokens` | int\|null | Per-turn token limit (input + output of every call in the turn) |
+
+A cap must be a finite number of 0 or more, and a token cap must be a whole number.
+0 means no cap.
+Hachi doesn't start with any other cap, because it couldn't stop anything, and says which file or environment variable to fix.
 
 Before each model call, Hachi adds the most that the call could use to what is already spent, and refuses the call if the total would cross a cap.
 The most a call could use is the prompt plus `agent.max_tokens` of output.
@@ -335,6 +353,14 @@ compaction = ["claude-sonnet-5-6"]   # summaries and memory
 | `endpoint` | str\|null | `null` | OTLP exporter endpoint URL |
 | `metrics_enabled` | bool | `false` | Also initialize the metrics facade |
 | `log_format` | str | `"text"` | Log format: `"text"` (default) \| `"json"` (correlated JSON logs) |
+
+### [eval_reports]
+
+| Key | Type | Default | Effect |
+|-----|------|---------|--------|
+| `enabled` | bool | `false` | While the gateway runs, write a report on failed turns to `eval-reports` in the state folder |
+| `interval_seconds` | int | `604800` | Seconds between two reports (one week) |
+| `limit` | int | `1000` | How many recorded turns each report reads at most |
 
 ### [channels.telegram]
 
@@ -529,14 +555,17 @@ They are interpreted in the resolved zone and sent with that offset attached, so
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `HACHI_PERMISSION_TIER` | unset | Override the permission tier (`sandbox`/`guided`/`unrestricted`). |
+| `HACHI_PERMISSION_TIER` | unset | Use this permission tier (`sandbox`/`guided`/`unrestricted`) if it is stricter than the saved one. It can't make the tier looser. |
 | `HACHI_MAX_SESSION_COST_USD` | `0` (off) | Refuse a model call that could take the session's estimated spend past this (USD). |
 | `HACHI_MAX_SESSION_TOKENS` | `0` (off) | Refuse a model call that could take the session's total tokens past this. |
+| `HACHI_MAX_TURN_COST_USD` | `0` (off) | Refuse a model call that could take the turn's estimated spend past this (USD). |
+| `HACHI_MAX_TURN_TOKENS` | `0` (off) | Refuse a model call that could take the turn's total tokens past this. |
+| `HACHI_MAX_DAILY_COST_USD` | `0` (off) | Refuse a model call that could take today's estimated spend (UTC) past this (USD). |
 | `HACHI_CHANNEL_RATE_LIMIT` | `30` | Max channel-webhook messages per sender per minute. |
 | `HACHI_OPENAI_RATE_LIMIT` | `60` | Max `/v1/chat/completions` requests per minute. |
 | `HACHI_CHANNEL_ALLOWLIST` | unset | Comma list of `sender` or `channel:sender` allowed to use the webhook. |
 
-Budget caps can also be set in `settings.toml`:
+Budget caps can also be set in `settings.toml`, which wins over a variable:
 
 ```toml
 [limits]

@@ -27,6 +27,7 @@ import {
   getAvailableModels,
   removeFolderLive,
   removeCommandLive,
+  setSafetyLive,
   toggleOpToolLive,
 } from './config';
 import { useStore } from '../../store/store';
@@ -62,6 +63,8 @@ describe('loadConfig: safety tier resilience (BB-15)', () => {
     // /config never succeeded → safe default is acceptable here.
     expect(useStore.getState().safety).toBe('standard');
     expect(useStore.getState().configLoaded).toBe(true);
+    // The level isn't known, so it mustn't look like the one in force (BB-369).
+    expect(useStore.getState().safetyNotice).toMatch(/is unknown/);
   });
 
   it('keeps the /config tier when /models REJECTS (no revert to standard)', async () => {
@@ -89,6 +92,50 @@ describe('loadConfig: safety tier resilience (BB-15)', () => {
 
     expect(useStore.getState().safety).toBe('open');
     expect(getAvailableModels()).toHaveLength(1);
+  });
+});
+
+describe('the safety level in force (BB-369)', () => {
+  const NOTICE = 'settings.toml says guided and device-permissions.og says sandbox.';
+
+  function answerWith(permissions: Record<string, unknown>) {
+    apiGetMock.mockImplementation((path: string) =>
+      Promise.resolve(path === '/config' ? { permissions } : []),
+    );
+  }
+
+  function lastToast() {
+    return useStore.getState().toasts.at(-1)?.message;
+  }
+
+  it('keeps the reason why the level differs from the saved one', async () => {
+    answerWith({ tier: 'sandbox', tier_notice: NOTICE });
+    await loadConfig();
+    expect(useStore.getState().safetyNotice).toBe(NOTICE);
+
+    answerWith({ tier: 'sandbox', tier_notice: null });
+    await loadConfig();
+    expect(useStore.getState().safetyNotice).toBeNull();
+  });
+
+  it('confirms a level that took effect', async () => {
+    apiSendMock.mockResolvedValue({});
+    answerWith({ tier: 'guided', tier_notice: null });
+
+    await setSafetyLive('standard');
+
+    expect(useStore.getState().safety).toBe('standard');
+    expect(lastToast()).toBe('Safety level updated');
+  });
+
+  it('says so when a stricter level still applies after a change', async () => {
+    apiSendMock.mockResolvedValue({});
+    answerWith({ tier: 'sandbox', tier_notice: NOTICE });
+
+    await setSafetyLive('standard');
+
+    expect(useStore.getState().safety).toBe('guarded');
+    expect(lastToast()).toBe('Saved, but a stricter safety level still applies.');
   });
 });
 

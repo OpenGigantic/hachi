@@ -8,8 +8,9 @@ by capability and budget, ``_cost`` tracks spend, ``_spend_scope`` holds what a 
 and its sub-agents share to enforce spending caps, ``_cache_observability`` breaks one
 call's usage into cache and cost figures, ``_answer_wait`` limits how long a client waits
 for its server, ``_provider_reply`` tells a model's reply from a web page, an error, or
-other text, and ``_well_formed_text`` keeps text that can't be encoded out of requests
-and replies.
+other text, ``_broken_reply`` keeps the part of a reply that arrived before the connection
+broke, and ``_well_formed_text`` keeps text that can't be encoded out of requests and
+replies.
 """
 
 from typing import TYPE_CHECKING
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
         load_background_client,
         session_background_client,
     )
+    from hachi.core.llm._broken_reply import keep_what_arrived
     from hachi.core.llm._client import (
         _OPENAI_COMPAT_PRESETS,
         AnthropicClient,
@@ -66,6 +68,7 @@ _EXPORTS = {
     "identify_provider": "_background",
     "load_background_client": "_background",
     "session_background_client": "_background",
+    "keep_what_arrived": "_broken_reply",
     "AnthropicClient": "_client",
     "BaseLLMClient": "_client",
     "LLMNotConfiguredError": "_client",
@@ -134,6 +137,7 @@ __all__ = [
     "classify_turn_capability",
     "create_llm_client",
     "identify_provider",
+    "keep_what_arrived",
     "known_pricing",
     "limit_first_answer",
     "load_background_client",

@@ -8,6 +8,7 @@ import { useStore } from '../../../../lib/store/store';
 import { Icon } from '../../../../components/icons/Icon';
 import { Switch } from '../../../../components/ui/Switch';
 import type { SafetyLevel } from '../../../../lib/data/types';
+import { SAFETY_LEVELS } from '../../../../lib/ui/safetyLevels';
 import {
   setSafetyLive,
   setAskRuleLive,
@@ -20,24 +21,6 @@ import {
 import { PanelHeader } from '../panel';
 import styles from './PermissionsSection.module.css';
 import panelStyles from '../panel.module.css';
-
-const SAFETY_LEVELS: { k: SafetyLevel; name: string; desc: string }[] = [
-  {
-    k: 'guarded',
-    name: 'Guarded',
-    desc: "Hachi asks before almost everything. Best while you're getting to know it.",
-  },
-  {
-    k: 'standard',
-    name: 'Standard',
-    desc: 'Hachi handles routine, safe work on its own and asks before anything that leaves your machine or deletes things.',
-  },
-  {
-    k: 'open',
-    name: 'Open',
-    desc: 'Hachi acts without asking. For trusted, sandboxed work only.',
-  },
-];
 
 interface InlineInputProps {
   placeholder: string;
@@ -126,6 +109,7 @@ function AddChipButton({ label, onClick }: { label: string; onClick: () => void 
 export default function PermissionsSection() {
   const configLoaded = useStore((s) => s.configLoaded);
   const safety = useStore((s) => s.safety);
+  const safetyNotice = useStore((s) => s.safetyNotice);
   const askRules = useStore((s) => s.askRules);
   const allowedFolders = useStore((s) => s.allowedFolders);
   const allowedCommands = useStore((s) => s.allowedCommands);
@@ -282,6 +266,13 @@ export default function PermissionsSection() {
           </div>
         )}
 
+        {safetyNotice && (
+          <div role="status" className={styles.levelNotice}>
+            <Icon name="alert" size={15} />
+            {safetyNotice}
+          </div>
+        )}
+
         {effectiveSafety === 'open' && (
           <div className={styles.openWarning}>
             <Icon name="alert" size={15} />
@@ -290,8 +281,8 @@ export default function PermissionsSection() {
         )}
 
         <div className={styles.restartNote}>
-          <Icon name="clock" size={13} />
-          Some changes apply next time Hachi starts.
+          <Icon name="clock" size={13} />A new level also applies to open chats, after the reply
+          that is running.
         </div>
       </div>
 
