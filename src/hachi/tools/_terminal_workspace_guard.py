@@ -19,7 +19,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from hachi.core.errors import PermissionDeniedError
-from hachi.core.security import refuse_command, refuse_launch, run_contained, split_command
+from hachi.core.security import (
+    PermissionResult,
+    refuse_command,
+    refuse_launch,
+    run_contained,
+    split_command,
+)
 from hachi.tools._terminal_path_guard import PathGate
 
 if TYPE_CHECKING:
@@ -109,6 +115,10 @@ _SAFE_NPM_SETTINGS = (
 )
 
 
+class _BlockedLocationError(PermissionDeniedError):
+    """A repository keeps its files or its history in a folder the gate refuses."""
+
+
 class WorkspaceGate(PathGate, Protocol):
     """The parts of a permission gate that these checks use."""
 
@@ -176,7 +186,7 @@ def _check_locations(gate: PathGate, repository: _Repository) -> None:
     for path in (repository.root, repository.git_dir, repository.common_dir, objects):
         decision = gate.check_path(str(path), "list")
         if not decision.allowed:
-            raise PermissionDeniedError(decision.reason)
+            raise _BlockedLocationError(decision.reason)
     if (objects / "info" / "alternates").exists():
         raise PermissionDeniedError(
             f"The Git repository in '{repository.root}' reads objects from another repository, "
@@ -302,30 +312,33 @@ def _is_checked(gate: WorkspaceGate, command: str) -> bool:
     return gate.tier != "unrestricted" and refuse_command(command) is None
 
 
-def check_workspace(gate: WorkspaceGate, command: str, cwd: str) -> str | None:
+def check_workspace(gate: WorkspaceGate, command: str, cwd: str) -> PermissionResult:
     """Check what the command would find in its working directory.
 
     Args:
         gate: The permission gate of the session.
-        command: An allowed command, as the agent wrote it.
+        command: The command, as the agent wrote it.
         cwd: The working directory it would run in.
 
     Returns:
-        A ``"Permission Denied: ..."`` message, or None if the command may run.
+        A denial if the folder is unsafe for the command. The denial is final if the gate
+        refuses the folder that holds the repository.
     """
     folder = Path(cwd).resolve()
     stem, args = split_command(command)
     if not folder.is_dir() or not _is_checked(gate, command):
-        return None
+        return PermissionResult(True, "The command check decides about this command.")
     try:
         if stem == "git":
             _check_git(gate, args, folder)
         elif stem in {"npm", "npx"}:
             _check_npmrc(folder)
         refusal = refuse_launch(command, folder)
+    except _BlockedLocationError as exc:
+        return PermissionResult.refused(str(exc))
     except (PermissionDeniedError, OSError) as exc:
         refusal = str(exc)
-    return None if refusal is None else f"Permission Denied: {refusal}"
+    return PermissionResult(refusal is None, refusal or f"'{folder}' is safe for this command.")
 
 
 def command_environment(gate: WorkspaceGate, command: str) -> dict[str, str] | None:

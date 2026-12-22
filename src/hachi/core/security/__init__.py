@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         PermissionDecision,
         PermissionGate,
         PermissionRequest,
+        PermissionResult,
         generate_permissions_og,
         permissions_hint,
     )
@@ -54,6 +55,14 @@ if TYPE_CHECKING:
         SecretStore,
         create_default_secret_store,
         read_secret_store_backend,
+    )
+    from hachi.core.security._turn_approvals import (
+        APPROVAL_TIMEOUT_SECONDS,
+        TurnApprovals,
+        build_session_permissions,
+        person_attached,
+        tool_approvals,
+        turn_approvals,
     )
     from hachi.core.security._untrusted_content import guard_untrusted
 
@@ -82,6 +91,7 @@ _EXPORTS = {
     "PermissionDecision": "_permissions",
     "PermissionGate": "_permissions",
     "PermissionRequest": "_permissions",
+    "PermissionResult": "_permissions",
     "generate_permissions_og": "_permissions",
     "permissions_hint": "_permissions",
     "run_contained": "_process_containment",
@@ -103,11 +113,18 @@ _EXPORTS = {
     "SecretStore": "_secret_store",
     "create_default_secret_store": "_secret_store",
     "read_secret_store_backend": "_secret_store",
+    "APPROVAL_TIMEOUT_SECONDS": "_turn_approvals",
+    "TurnApprovals": "_turn_approvals",
+    "build_session_permissions": "_turn_approvals",
+    "person_attached": "_turn_approvals",
+    "tool_approvals": "_turn_approvals",
+    "turn_approvals": "_turn_approvals",
     "guard_untrusted": "_untrusted_content",
 }
 
 __all__ = [
     "ALLOWLIST_FILENAME",
+    "APPROVAL_TIMEOUT_SECONDS",
     "SECRET_STORE_TIMEOUT_S",
     "ActionApprover",
     "ArchiveSecurityError",
@@ -118,6 +135,7 @@ __all__ = [
     "PermissionDecision",
     "PermissionGate",
     "PermissionRequest",
+    "PermissionResult",
     "PolicyApprover",
     "RateLimiter",
     "RegistryApprover",
@@ -125,7 +143,9 @@ __all__ = [
     "SecretStore",
     "SecretStoreTimeoutError",
     "TreeScanError",
+    "TurnApprovals",
     "ValidationResult",
+    "build_session_permissions",
     "container_backend_available",
     "create_default_secret_store",
     "create_sandbox_backend",
@@ -136,6 +156,7 @@ __all__ = [
     "load_allowlist",
     "outbound_redaction_disabled",
     "permissions_hint",
+    "person_attached",
     "read_secret_store_backend",
     "redact_outbound",
     "redact_secrets",
@@ -151,6 +172,8 @@ __all__ = [
     "secret_fingerprint",
     "set_secret_with_timeout",
     "split_command",
+    "tool_approvals",
+    "turn_approvals",
     "validate_outbound_url",
     "write_dotenv_value",
 ]

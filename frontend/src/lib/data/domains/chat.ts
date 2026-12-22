@@ -15,8 +15,10 @@ import { streamSSE } from '../sse';
 import { registerLoader } from '../live';
 import { useStore } from '../../store/store';
 import {
-  approveFirstMatching,
-  denyFirstMatching,
+  allowAlways,
+  approvalFromEvent,
+  approve,
+  decline,
   loadApprovals,
 } from '../../../features/approvals/data';
 import { loadDailySpend } from './spend';
@@ -617,13 +619,12 @@ function handleSseMessage(eventType: string, payload: Record<string, unknown>): 
     }
 
     case 'permission.requested': {
-      const request =
-        typeof payload.request === 'string' ? payload.request : 'Permission requested';
-      const action = typeof payload.action === 'string' ? payload.action : '';
-      const why = typeof payload.why === 'string' ? payload.why : '';
+      const approval = approvalFromEvent(payload);
+      if (!approval) break;
+      const { request, action, why } = approval;
       const msgId = _hachiMsgId ?? 0;
       store.hydrate({
-        inContext: { msgId, request, action, why },
+        inContext: { msgId, approvalId: approval.id, request, action, why },
       });
       // M10: notify the user if they've switched to another tab
       notifyApprovalPending(request);
@@ -645,7 +646,11 @@ function handleSseMessage(eventType: string, payload: Record<string, unknown>): 
     case 'permission.decided': {
       // A permission was approved/denied. The backend emits "permission.decided"
       // (there is no "permission.resolved" event). Refresh the approvals list so
-      // the now-resolved request drops off the Leash screen.
+      // the now-resolved request drops off the Leash screen, and close the
+      // in-context leash if it shows a request that timed out or was answered elsewhere.
+      if (store.inContext?.approvalId === approvalFromEvent(payload)?.id) {
+        store.hydrate({ inContext: null });
+      }
       void loadApprovals();
       break;
     }
@@ -1037,17 +1042,16 @@ export function abortSseLive(): void {
 //    and signal the gateway (fire-and-forget approval).
 // ============================================================
 
-export async function allowLeashLive(): Promise<void> {
+export async function allowLeashLive(always = false): Promise<void> {
   const store = useStore.getState();
   const ic = store.inContext;
   if (!ic) return;
   // Clear the leash immediately (optimistic UI update)
   store.hydrate({ inContext: null });
   // Best-effort: POST the decision to the gateway so the backend unblocks.
-  // We match by request text since InContextLeash carries no request_id.
   // Errors are soft: the SSE stream continues regardless.
   try {
-    await approveFirstMatching(ic.request);
+    if (ic.approvalId !== undefined) await (always ? allowAlways : approve)(ic.approvalId);
   } catch {
     // Gateway POST failed. SSE stream continues; decision is best-effort
   }
@@ -1059,7 +1063,7 @@ export async function denyLeashLive(): Promise<void> {
   store.hydrate({ inContext: null });
   // Best-effort: POST the deny decision to the gateway.
   try {
-    await denyFirstMatching(ic?.request);
+    if (ic?.approvalId !== undefined) await decline(ic.approvalId);
   } catch {
     // Gateway POST failed: proceed with local stream abort
   }

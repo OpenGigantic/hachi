@@ -163,8 +163,8 @@ class MemoryFactDeleteResponse(BaseModel):
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # B6: raise the AnyIO default threadpool limit (40) to accommodate concurrent
-    # blocking REST reads (session list, message history, event history) plus
-    # in-flight per-turn send_message threads without queuing.
+    # blocking REST reads (session list, message history, event history) without
+    # queuing. Turns posted to a session run on threads of their own.
     anyio.to_thread.current_default_thread_limiter().total_tokens = resolve_thread_limiter()
     yield
 
@@ -455,7 +455,9 @@ def create_gateway_app(
         control_plane, _require_auth, protected_dependencies, channel_limiter, channel_allowlist
     )
 
-    approvals_router = build_approvals_router(protected_dependencies)
+    approvals_router = build_approvals_router(
+        control_plane, _require_auth, protected_dependencies, _check_session_ownership
+    )
 
     # ==========================================
     # Web UI routes (#1–#6)

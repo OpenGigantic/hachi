@@ -3566,6 +3566,27 @@ for (const logo of logos) {
 - Fix: `EmbeddingModelNotDownloadedError` is caught separately and logs one concise warning with the opt-in command, without a traceback, then uses keyword search for the provider's lifetime.
 - Avoid: Do not log a traceback for an expected state the user can resolve.
 - Locked by: `tests/unit/core/test_memory_provider.py::test_a_missing_model_warns_once_without_a_traceback`.
+### BB-336: Approval endpoints lacked per-session ownership enforcement
+
+- Symptom: `GET /approvals` returned every pending request and `POST /approvals/{request_id}` resolved any pending request regardless of which session created it.
+- Root cause: `PermissionRequest` and `RegistryApprover` did not carry the originating `session_id`, and `build_approvals_router` did not receive `_require_auth` or `_check_session_ownership`.
+- Fix: Added optional `session_id` on `PermissionRequest`, `RegistryApprover`, `PendingApprovalRegistry`, and `boot_agent`, forwarded `session_id` directly from `_RuntimeBase._boot_session_agent`, and enforced offloaded C1 ownership checks (with hydrated cache refresh) in `src/hachi/gateway/routes/approvals.py`.
+- Avoid: Pass `control_plane`, `_require_auth`, and `_check_session_ownership` to every router that exposes session-scoped state or actions, and offload owner lookups to a worker thread.
+- Locked by: `tests/test_approval_session_ownership.py`.
+
+### BB-346: A guided session refused instead of asking for approval
+
+- Symptom: In the guided tier, the web UI and the terminal UI never showed an approval request.
+  `GET /approvals` was always empty, and every command or path outside the rules was refused.
+- Root cause: `boot_agent` built the asking gate only when it got `on_permission_request`, and the gateway never passed one.
+  The asking gate also asked about every denial and let an approval override it, so turning it on as it was would have opened `~/.ssh` with one click.
+  The terminal UI sent decisions the gateway rejects, and the web chat answered the first waiting request instead of the one it showed.
+- Fix: `build_session_permissions` gives a guided gateway session a gate and an approver that park requests in `PendingApprovalRegistry`.
+  `PermissionResult.final` marks the denials no approval can lift, and `src/hachi/core/security/_blocked_folders.py` finds a blocked folder inside a command that would otherwise ask.
+  Only a turn posted to `/sessions/{id}/messages` can ask, and ending the turn denies what still waits.
+  Those turns run on threads of their own, so the gateway can still take the answer.
+- Avoid: Mark a denial that must hold with `PermissionResult.refused`, and make a turn prove that a person is there before it waits for one.
+- Locked by: `tests/integration/test_gateway_approvals.py`, `tests/unit/core/security/test_permission_approvals.py`, `tests/unit/tools/test_terminal_approvals.py`, `tests/unit/gateway/test_session_stream.py`, `frontend/src/lib/data/domains/chat_approvals.test.ts`.
 
 ### BB-347: Starting Hachi replaced a hand-written provider with a detected or default one
 

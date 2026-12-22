@@ -1397,8 +1397,8 @@ export const useStore = create<State & Actions>()(
                   request: _ic.request,
                   action: _ic.action,
                 });
-                // On success, let the live stream continue as "allow once" would
-                void allowLeashLive();
+                // On success, answer the request for the rest of the session
+                void allowLeashLive(true);
                 toast("Always allowed. Hachi won't ask again for this", 'success');
               } catch {
                 // Endpoint returned an error: tell the user, don't silently proceed

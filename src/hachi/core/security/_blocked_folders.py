@@ -1,0 +1,148 @@
+"""Tell whether a path or a command reaches a folder the user blocked.
+
+A blocked folder stays closed even when a person approves a request, so these checks
+look for every spelling of the folder that Hachi can recognize. They read a command as
+text. They can't follow what an approved program does once it runs.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+import shlex
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+_CASE_INSENSITIVE = sys.platform in {"darwin", "win32"}
+_HOME_VARIABLES = re.compile(r"\$\{?HOME\}?(?!\w)|\$env:USERPROFILE|%USERPROFILE%", re.IGNORECASE)
+_WORD_BREAKS = re.compile(r"[\s\"'`;&|()<>{},=:]+")
+_NO_OVERRIDE = "This restriction cannot be overridden."
+_LISTING_STEMS = frozenset({"ls", "dir"})
+
+
+def _fold(text: str) -> str:
+    """Return *text* the way the file system compares names."""
+    return text.casefold() if _CASE_INSENSITIVE else text
+
+
+def is_inside(path: Path, folder: Path) -> bool:
+    """Return whether *path* is *folder* or something in it.
+
+    The folder is recognized by its name and by its identity on disk, so another
+    capitalization or a second mount point of the same folder counts as well.
+    """
+    resolved, target = path.resolve(), folder.resolve()
+    lineage = (resolved, *resolved.parents)
+    if _fold(str(target)) in {_fold(str(part)) for part in lineage}:
+        return True
+    try:
+        identity = target.stat()
+    except OSError:
+        return False
+    return any(_has_identity(part, identity) for part in lineage)
+
+
+def _has_identity(path: Path, identity: os.stat_result) -> bool:
+    try:
+        return os.path.samestat(path.stat(), identity)
+    except OSError:
+        return False
+
+
+def _split(command: str) -> list[str]:
+    """Split *command* into arguments the way the terminal tool does."""
+    try:
+        return shlex.split(command, posix=(os.name != "nt"))
+    except ValueError:
+        return command.split()
+
+
+def unwrapped(command: str) -> str:
+    """Return the words of *command* without quotes, operators, or program folders.
+
+    ``bash -c '/bin/rm -rf x'`` hides ``rm -rf`` from a check that compares whole words.
+    The result lists every word, and the last part of each path.
+    """
+    words = [word for word in _WORD_BREAKS.split(command) if word]
+    return " ".join([*words, *(Path(word).name for word in words if "/" in word or "\\" in word)])
+
+
+def _lists_one_folder(arguments: Sequence[str]) -> bool:
+    """Return whether the command only lists names, without going into subfolders."""
+    if not arguments or Path(arguments[0]).stem.lower() not in _LISTING_STEMS:
+        return False
+    return not any(
+        flag in {"--recursive", "/s", "/S"}
+        or (flag[:1] == "-" and flag[1:2] != "-" and "R" in flag)
+        for flag in arguments[1:]
+    )
+
+
+def _names_folder(text: str, folder: Path) -> bool:
+    """Return whether *text* spells out *folder*, in full or from the home folder."""
+    spellings = [str(folder), str(folder.resolve())]
+    home = Path.home()
+    if folder.is_relative_to(home):
+        spellings.append(f"~/{folder.relative_to(home).as_posix()}")
+    return any(re.search(re.escape(_fold(item)) + r"(?![\w.-])", text) for item in spellings)
+
+
+def _resolved(words: Iterable[str], cwd: Path) -> list[Path]:
+    paths: list[Path] = []
+    for word in words:
+        try:
+            paths.append((cwd / Path(word).expanduser()).resolve())
+        except (OSError, RuntimeError, ValueError):  # Not a path, or an unknown user's home.
+            continue
+    return paths
+
+
+def _wildcard_matches(words: Iterable[str], cwd: Path, folder: Path) -> bool:
+    """Return whether a shell could expand a word to *folder*, its parents, or its contents."""
+    for word in words:
+        if not re.search(r"[*?\[]", word):
+            continue
+        spelled = f"{Path.home()}{word[1:]}" if word[:2] in {"~", "~/"} else word
+        pattern = _fold(os.path.normpath(cwd / spelled))
+        for target in {_fold(str(folder)), _fold(str(folder.resolve()))}:
+            pairs = zip(Path(target).parts, Path(pattern).parts, strict=False)
+            if all(fnmatch.fnmatchcase(name, part) for name, part in pairs):
+                return True
+    return False
+
+
+def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) -> str | None:
+    """Return why *command* must not run in *cwd* if it reaches a blocked folder, else None.
+
+    A command reaches a folder when it runs inside it, names it or something in it, or
+    takes a folder that contains it. Listing the names in a containing folder is fine.
+
+    Args:
+        command: The command line, or the shell and the script it runs.
+        cwd: The folder the command runs in.
+        folders: The folders the user blocked.
+    """
+    expanded = _HOME_VARIABLES.sub("~", command)
+    arguments = _split(expanded)
+    words = [word for word in _WORD_BREAKS.split(expanded) if word.strip("/.")]
+    named = _resolved([*arguments, *words], cwd)
+    containers = [] if _lists_one_folder(arguments) else named
+    text = _fold(expanded)
+    for folder in folders:
+        if (
+            _names_folder(text, folder)
+            or _wildcard_matches(words, cwd, folder)
+            or any(is_inside(path, folder) for path in (cwd, *named))
+        ):
+            return f"The command uses the blocked directory '{folder}'. {_NO_OVERRIDE}"
+        if any(is_inside(folder, path) for path in containers):
+            return (
+                f"The command uses a directory that contains the blocked directory '{folder}'. "
+                f"Name a more specific path. {_NO_OVERRIDE}"
+            )
+    return None

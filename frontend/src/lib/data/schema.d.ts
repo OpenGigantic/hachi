@@ -1260,11 +1260,12 @@ export interface paths {
         };
         /**
          * Get Approvals
-         * @description List all pending permission requests.
+         * @description List pending permission requests visible to the authenticated caller.
          *
          *     Returns:
-         *         A JSON object ``{"pending": [...]}`` with every unresolved request
-         *         from the approval registry. Each entry includes ``expiresAt``, an
+         *         A JSON object ``{"pending": [...]}`` with unresolved requests from the
+         *         approval registry scoped to sessions the caller owns (plus unbound or
+         *         legacy ownerless requests). Each entry includes ``expiresAt``, an
          *         ISO-8601 timestamp the frontend uses for its countdown timer.
          */
         get: operations["get_approvals_approvals_get"];
@@ -1287,16 +1288,18 @@ export interface paths {
         put?: never;
         /**
          * Post Approval Decision
-         * @description Resolve a pending permission request.
+         * @description Resolve a pending permission request owned by the caller.
          *
          *     Args:
          *         request_id: The opaque ID from the pending-request list.
          *         payload: ``{"action": "approve"|"deny"|"allow_once", "rationale": "..."}``
+         *         request: Incoming FastAPI request used for caller ownership checks.
          *
          *     Returns:
          *         ``{"resolved": true}`` on success.
          *
          *     Raises:
+         *         403: When ``request_id`` belongs to a session owned by another caller.
          *         404: When ``request_id`` is not found in the registry.
          *         422: When ``action`` is not a valid :class:`PermissionDecision` action.
          */

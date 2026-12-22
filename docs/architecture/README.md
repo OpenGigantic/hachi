@@ -122,6 +122,12 @@ Two more checks apply to commands on the allowlist:
 
 The gate also refuses to write inside a `.git` folder, because hooks and settings there run the next time Git does.
 
+In a guided gateway session, `InteractivePermissionGate` turns an ordinary denial into an approval request.
+`PermissionResult.final` marks the denials that no approval can lift, and the gate refuses those without asking.
+A request waits in `PendingApprovalRegistry` until `POST /approvals/{id}` answers it, it times out, or its turn ends (`src/hachi/core/security/_turn_approvals.py`).
+Only a turn posted to `/sessions/{id}/messages` has a person to ask.
+Every other turn, and every sub-agent, is refused at once.
+
 ## Sub-agent delegation (`src/hachi/core/agent/_sub_agent.py`)
 
 `delegate_task(role="...", task="...")` creates a scoped `ToolRegistry`, loads the matching `brain-<role>.og` via `RoleResolver`, and runs a child `ExecutionLoop` in isolation.

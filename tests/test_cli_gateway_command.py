@@ -992,7 +992,8 @@ def test_serve_reports_session_activity_and_keeps_log_records_off_the_terminal(
     _ServeFakes(monkeypatch, 9140)
     booted: dict[str, object] = {}
 
-    def _boot(on_event=None, resume_session_id=None) -> object:
+    def _boot(on_event=None, resume_session_id=None, session_id=None) -> object:
+        del resume_session_id, session_id
         booted["on_event"] = on_event
         return object()
 

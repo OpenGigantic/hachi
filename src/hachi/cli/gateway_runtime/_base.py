@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from hachi.cli.gateway_runtime._ownership import run_with_session_store
 from hachi.core.config import get_hachi_paths
+from hachi.core.security import get_approval_registry
 from hachi.core.sessions import SessionStore
 from hachi.gateway.control_plane import ConnectRequest, GatewayEvent, GatewayProtocolError
 from hachi.gateway.orchestrator import AgentSession, boot_agent
@@ -163,17 +164,12 @@ class _RuntimeBase:
     def _boot_session_agent(
         self, session_id: str, resume_session_id: str | None = None
     ) -> AgentSession:
-        """Boot a fresh agent, optionally resuming a prior session's message history.
-
-        Args:
-            session_id: The new gateway session being created.
-            resume_session_id: If set, the prior SessionStore session whose transcript
-                to replay into the new agent's memory before the first turn.
-
-        Returns:
-            A booted :class:`AgentSession` ready to receive user input.
-        """
-        agent = boot_agent(on_event=self._on_event, resume_session_id=resume_session_id)
+        """Boot a fresh agent, optionally replaying *resume_session_id* history."""
+        agent = boot_agent(
+            on_event=self._on_event,
+            resume_session_id=resume_session_id,
+            session_id=session_id,
+        )
         # Expose the resident worker to the module-level readiness probe so it
         # can check worker liveness without coupling probe ↔ runtime instance.
         global _GATEWAY_RESIDENT_WORKER  # noqa: PLW0603
@@ -273,6 +269,7 @@ class _RuntimeBase:
 
         try:
             agent.loop.cancel()
+            get_approval_registry().deny_session(session_id, "the session was closed")
         except Exception:  # Retirement must still be scheduled.
             _logger.warning(
                 "Failed to signal cancellation while closing session %r",
@@ -441,6 +438,7 @@ class _RuntimeBase:
             return {"interrupted": False}
         try:
             agent.loop.cancel()
+            get_approval_registry().deny_session(session_id, "the turn was interrupted")
             return {"interrupted": True}
         except Exception:  # Cancellation failures are reported as a false result.
             _logger.warning(

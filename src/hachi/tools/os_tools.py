@@ -466,34 +466,31 @@ ROLLBACK_CHANGES_SCHEMA = {
 
 def _make_guarded_run_terminal(gate: Any):
     """Create a permission-gated run_terminal_command tool."""
-    from hachi.tools._terminal_path_guard import check_terminal_paths
-    from hachi.tools._terminal_workspace_guard import check_workspace, command_environment
+    from hachi.tools._terminal_approval import review_terminal_command
 
     def guarded_run_terminal(command: str, cwd: str = ".") -> str:
-        cmd_result = gate.check_command(command)
-        if not cmd_result.allowed:
-            return f"Permission Denied: {cmd_result.reason}"
+        verdict = review_terminal_command(gate, command, cwd)
+        if verdict.denial is not None:
+            return verdict.denial
 
-        denied = check_terminal_paths(gate, command, cwd) or check_workspace(gate, command, cwd)
-        if denied is not None:
-            return denied
-
-        env = command_environment(gate, command)
-        return _raw_run_terminal_command(command, cwd, timeout=gate.terminal_timeout, env=env)
+        return _raw_run_terminal_command(
+            command, cwd, timeout=gate.terminal_timeout, env=verdict.environment
+        )
 
     return guarded_run_terminal
 
 
 def _make_guarded_run_shell_script(gate: Any):
     """Create a permission-gated run_shell_script tool."""
+    from hachi.tools._terminal_approval import shell_script_denial
 
     def guarded_run_shell_script(script: str, cwd: str = ".") -> str:
         # Gate on the shell interpreter name: if the user can run powershell/bash,
         # they can run a script through it.
         shell = "powershell" if os.name == "nt" else "bash"
-        cmd_result = gate.check_command(shell)
-        if not cmd_result.allowed:
-            return f"Permission Denied: {cmd_result.reason}"
+        denied = shell_script_denial(gate, shell, script, cwd)
+        if denied is not None:
+            return denied
         return _raw_run_shell_script(script, cwd, timeout=gate.terminal_timeout)
 
     return guarded_run_shell_script

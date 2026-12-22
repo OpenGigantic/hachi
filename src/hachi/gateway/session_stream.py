@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import anyio
 from fastapi import Request
 
+from hachi.core.security import get_approval_registry
 from hachi.gateway.control_plane import (
     GatewayControlPlane,
     GatewayProtocolError,
@@ -31,13 +32,25 @@ class StreamWindow:
     max_idle_cycles: int
 
 
+def _handle_disconnect(control_plane: GatewayControlPlane, session_id: str) -> None:
+    """Interrupt the session's turn, unless it waits for an approval.
+
+    The person may have left the chat to answer the request on the approvals screen.
+    The request still times out if nobody does.
+    """
+    if not get_approval_registry().pending_for(session_id):
+        control_plane.interrupt(session_id)
+
+
 async def session_event_stream(
     control_plane: GatewayControlPlane, request: Request, session_id: str, window: StreamWindow
 ) -> AsyncIterator[str]:
     """Yield the session's events as they arrive, with keepalives while it is idle.
 
     The stream ends after ``window.max_idle_cycles`` idle polls, when the client
-    disconnects (which also interrupts the session's turn), or when the session closes.
+    disconnects (which also interrupts a turn that isn't waiting for an approval), or
+    when the session closes.
+    Polls while an approval request waits for a person don't count as idle.
     """
     cursor = window.after
     idle = 0
@@ -67,7 +80,7 @@ async def session_event_stream(
             if await request.is_disconnected():
                 # On browser disconnect also cancel the server-side turn so the
                 # worker thread stops as well as the coroutine awaiting it.
-                control_plane.interrupt(session_id)
+                _handle_disconnect(control_plane, session_id)
                 break
             try:
                 batch = await anyio.to_thread.run_sync(
@@ -95,7 +108,7 @@ async def session_event_stream(
                         f"data: {json.dumps(event)}\n\n"
                     )
             else:
-                idle += 1
+                idle += 0 if get_approval_registry().pending_for(session_id) else 1
                 if idle >= window.max_idle_cycles:
                     break
                 yield ": keepalive\n\n"

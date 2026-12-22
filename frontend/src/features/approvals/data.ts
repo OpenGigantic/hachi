@@ -268,60 +268,30 @@ export async function declineAll(): Promise<void> {
 }
 
 // ============================================================
-// 8. In-context leash helper
-//    For the chat/run LeashPrompt that fires from the SSE
-//    "permission.requested" event. That event carries no request_id
-//    (see InContextLeash in types.ts), so we can only match by
-//    comparing the `request` text against pending approval `request`
-//    fields. This is a best-effort match: if multiple approvals are
-//    pending the first one wins. The `chat.ts` allowLeashLive /
-//    denyLeashLive functions should call these so the decision
-//    reaches the gateway (requires a chat.ts update by its owner).
+// 8. In-context leash
+//    The chat shows a request as soon as "permission.requested" arrives. The
+//    event carries the same fields as an entry of GET /approvals.
 // ============================================================
 
 /**
- * Allow the first pending approval whose `request` field matches the given
- * request text (case-insensitive prefix). Falls back to the very first pending
- * approval if no text match is found. No-ops when there are no pending approvals.
- *
- * Intended to be called from `allowLeashLive` (chat.ts) once that module is
- * updated to wire in-context leash decisions to the gateway.
+ * Read the request in a "permission.requested" event, or null if the event has no
+ * request_id to answer. Pass the `id` it returns to `approve` or `decline`.
  */
-export async function approveFirstMatching(requestText?: string): Promise<void> {
-  const approvals = useStore.getState().approvals;
-  if (approvals.length === 0) return;
-
-  let target = approvals[0];
-  if (requestText) {
-    const needle = requestText.toLowerCase();
-    const matched = approvals.find(
-      (a) => a.request.toLowerCase().includes(needle) || needle.includes(a.request.toLowerCase()),
-    );
-    if (matched) target = matched;
-  }
-
-  await approve(target.id);
-}
-
-/**
- * Deny the first pending approval (same matching logic as approveFirstMatching).
- *
- * Intended to be called from `denyLeashLive` (chat.ts).
- */
-export async function denyFirstMatching(requestText?: string): Promise<void> {
-  const approvals = useStore.getState().approvals;
-  if (approvals.length === 0) return;
-
-  let target = approvals[0];
-  if (requestText) {
-    const needle = requestText.toLowerCase();
-    const matched = approvals.find(
-      (a) => a.request.toLowerCase().includes(needle) || needle.includes(a.request.toLowerCase()),
-    );
-    if (matched) target = matched;
-  }
-
-  await decline(target.id);
+export function approvalFromEvent(payload: Record<string, unknown>): Approval | null {
+  const text = (key: string) => {
+    const value = payload[key];
+    return typeof value === 'string' && value ? value : undefined;
+  };
+  const requestId = text('request_id');
+  if (!requestId) return null;
+  return adaptApproval({
+    request_id: requestId,
+    operation: text('operation'),
+    tool: text('tool'),
+    target: text('target'),
+    reason: text('reason'),
+    policy_summary: text('policy_summary'),
+  });
 }
 
 // ============================================================
