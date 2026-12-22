@@ -60,11 +60,17 @@ def _cost(model: str, usage: TokenUsage, registry: ModelRegistry | None) -> floa
 
 
 # Small requests, because a long prompt can have a higher price.
+@pytest.mark.parametrize("has_registry", [True, False])
 @pytest.mark.parametrize("model", PUBLISHED)
-def test_each_kind_of_token_has_its_published_price(registry: ModelRegistry, model: str) -> None:
-    """BB-367: the current models counted as $0, so no cost cap could stop them."""
+def test_each_kind_of_token_has_its_published_price(
+    registry: ModelRegistry, model: str, has_registry: bool
+) -> None:
+    """BB-367: the current models counted as $0, so no cost cap could stop them.
+
+    BB-380: without a registry, cached tokens were priced at a rate that some models don't use.
+    """
     costs = [
-        _cost(model, usage, registry) * MILLION / 1_000
+        _cost(model, usage, registry if has_registry else None) * MILLION / 1_000
         for usage in (
             TokenUsage(input_tokens=1_000),
             TokenUsage(cache_creation_tokens=1_000),

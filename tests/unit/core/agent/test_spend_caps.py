@@ -153,7 +153,7 @@ def test_a_refusal_states_the_cap_the_spend_the_estimate_and_the_fix() -> None:
     assert "session cost cap" in reply
     assert "$0.15" in reply  # the cap
     assert "$0.1050" in reply  # already spent
-    assert "$0.0842" in reply  # 8,192 output tokens, a short prompt, and a tool
+    assert "$0.0837" in reply  # 8,192 output tokens, a short prompt, and a tool
     assert "limits.max_session_cost_usd" in reply
     assert "agent.max_tokens" in reply
 

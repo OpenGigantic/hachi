@@ -3834,6 +3834,14 @@ for (const logo of logos) {
 - Avoid: Build the client for a new background call with `cap_session_client` or `cap_job_client`.
   Write to the ledger through `record_session_spend` or `record_background_usage`, never both for the same call.
 - Locked by: `tests/integration/test_background_spending.py`, `tests/unit/core/llm/test_spend_scope.py`.
+### BB-380: Cached tokens of a background call were counted at the wrong price
+
+- Symptom: Cached tokens of background calls counted at up to four times their price on the current Fable, Mythos, Opus, and Sonnet models.
+  A spending cap on an OpenAI model refused a call a little too early.
+- Root cause: `known_pricing` read the cache rates before it looked the model up in the bundled price list, so without a registry every model got the rates of older Anthropic models.
+- Fix: It reads all four numbers from the same price, after the lookup.
+- Avoid: When a price can come from two places, choose the place first, and then read every number from it.
+- Locked by: `tests/unit/core/llm/test_claude_models.py::test_each_kind_of_token_has_its_published_price`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
