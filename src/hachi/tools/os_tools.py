@@ -151,7 +151,10 @@ def _raw_run_terminal_command(command: str, cwd: str = ".", timeout: int = 120) 
         if executable in {"ls", "dir"}:
             list_target = target_cwd
             if len(argv) > 1 and argv[1] not in {".", "./"}:
-                list_target = _normalize_user_path(argv[1])
+                raw_target = Path(argv[1]).expanduser()
+                list_target = (
+                    raw_target if raw_target.is_absolute() else target_cwd / raw_target
+                ).resolve()
             if not list_target.exists():
                 return f"Error: Path '{list_target}' does not exist."
             if list_target.is_file():
@@ -168,9 +171,8 @@ def _raw_run_terminal_command(command: str, cwd: str = ".", timeout: int = 120) 
                 return "Error: mkdir requires at least one directory argument."
             created = []
             for d in dirs:
-                target = _normalize_user_path(d) if not Path(d).is_absolute() else Path(d)
-                if not target.is_absolute():
-                    target = target_cwd / target
+                raw_dir = Path(d).expanduser()
+                target = (raw_dir if raw_dir.is_absolute() else target_cwd / raw_dir).resolve()
                 target.mkdir(parents=True, exist_ok=True)
                 created.append(str(target))
             return f"--- STDOUT ---\nCreated: {', '.join(created)}\n\nExit Code: 0"

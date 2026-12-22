@@ -18,7 +18,7 @@ import anthropic
 import httpx
 from pydantic import BaseModel, Field
 
-from hachi.core.config import read_env
+from hachi.core.config import default_api_key_env_for, read_env
 from hachi.core.llm import _tool_call_metadata as _tc_meta
 from hachi.core.llm._saved_key import read_saved_key
 from hachi.core.security import SecretStore
@@ -943,8 +943,17 @@ def create_llm_client(
         api_key = secret_store.get(str(api_key_ref))
     if not api_key:
         own_url = _OPENAI_COMPAT_PRESETS.get(kind, "https://api.openai.com/v1")
-        api_key = _resolve_api_key(api_key_env) or read_saved_key(
-            kind, api_key_env, secret_store, base_url=base_url, default_base_url=own_url
+        owner = "openai-compatible" if kind == "openai" else kind
+        effective_base = base_url or (
+            read_env("OPENAI_BASE_URL") if owner == "openai-compatible" else None
+        )
+        same_server = not effective_base or str(effective_base).rstrip("/") == own_url.rstrip("/")
+        # BB-340: built-in kinds fall back to their default env var when unset.
+        effective_env = api_key_env or (
+            default_api_key_env_for(owner) if not api_key_ref and same_server else None
+        )
+        api_key = _resolve_api_key(effective_env) or read_saved_key(
+            kind, effective_env, secret_store, base_url=effective_base, default_base_url=own_url
         )
 
     if kind == "anthropic":

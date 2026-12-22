@@ -3614,6 +3614,21 @@ for (const logo of logos) {
 - Avoid: Never give a setting that protects the user a made-up default for display.
   Keep "not set" and "not loaded" apart, and send only the fields the user edited.
 - Locked by: `spend-caps.test.tsx` in `frontend/tests`, `tests/unit/tui/cockpit/test_spend_cap_display.py`.
+### BB-340: Built-in provider kinds ignored their conventional API key env var when `api_key_env` was unset
+
+- Symptom: Setting `[provider] kind = "openrouter"` (or `groq`, `together`, `deepseek`) without `api_key_env` or `api_key_ref` built the LLM client with `api_key=None` even when `OPENROUTER_API_KEY` was exported or saved in the keyring, causing 401 errors while Settings "Test connection" reported OK.
+- Root cause: `create_llm_client` in `src/hachi/core/llm/_client.py` only looked up `api_key_env` from the config dict and never fell back to `default_api_key_env_for(kind)` when both `api_key_ref` and `api_key_env` were unset.
+- Fix: When both `api_key_ref` and `api_key_env` are unset and `base_url` is unset or matches the provider's own URL, `create_llm_client` falls back to `default_api_key_env_for(owner)` (mapping `openai` to `openai-compatible`) for both `_resolve_api_key` and `read_saved_key`.
+- Avoid: Fall back to `default_api_key_env_for(owner)` only when `api_key_ref` and `api_key_env` are both unset and the request still targets the provider's own server (BB-334).
+- Locked by: `tests/test_llm_env_resolution.py::test_builtin_kind_falls_back_to_default_api_key_env`, `tests/test_llm_env_resolution.py::test_builtin_kind_uses_saved_key_when_env_unset`, `tests/test_llm_env_resolution.py::test_custom_base_url_does_not_fall_back_to_default_env_key`, and `tests/test_llm_env_resolution.py::test_explicit_api_key_ref_does_not_fall_back_to_default_env_key`.
+
+### BB-341: Terminal path guard skipped `cwd`, disagreed on relative builtin paths, and missed git delete flags
+
+- Symptom: `run_terminal_command` could run commands with `cwd` inside a blocked directory or outside `allowed_paths`, invoke `git` with `-C`, `--git-dir`, or `--work-tree` targeting restricted paths, copy/move from multiple restricted sources, resolve relative `ls`/`mkdir` paths against the host process cwd instead of `cwd`, or allow `git branch --delete` and `git tag -d`/`--delete` when `allow_delete=false`.
+- Root cause: `PermissionGate.check_command` ignores `cwd` and only enforces `blocked_paths` against `Path.cwd()`, `check_terminal_paths` inspected only a small set of file command stems and only the first source of `cp`/`mv`, `_raw_run_terminal_command` passed relative `ls`/`dir`/`mkdir`/`md` args to `_normalize_user_path` (which resolves against the host process cwd), and `_git_required_op` only recognized `-d`/`-D` on `branch`.
+- Fix: Validate `cwd` (and resolve relative command arguments against it in both the guard and `_raw_run_terminal_command`), inspect all copy/move sources, classify `git branch -d/-D/--delete` and `git tag -d/--delete` as `"delete"`, and check non-inline path arguments for other allowed commands against `PermissionGate`.
+- Avoid: Enforce both `cwd` and command path arguments in `_terminal_path_guard.py` before running terminal commands, always resolve relative paths against the effective `target_cwd` in both guard and executor, and classify delete subcommand flags as `"delete"`.
+- Locked by: `tests/test_terminal_cwd_security.py::TestTerminalCwdEnforcement`, `tests/test_terminal_cwd_security.py::TestGitPermissionBoundaries::test_ls_and_mkdir_resolve_relative_paths_against_cwd_not_process_cwd`, and `tests/test_terminal_cwd_security.py::TestGitPermissionBoundaries::test_denies_git_branch_and_tag_delete_when_allow_delete_false`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
