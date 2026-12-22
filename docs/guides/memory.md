@@ -7,7 +7,7 @@ This guide covers how Hachi remembers things across turns and sessions, what get
 | Layer | Store | Lifetime | Code |
 |---|---|---|---|
 | Active context | in-process message history | current session, compacted | `core/memory/_session.py` (`MemoryManager`) |
-| SessionStore | SQLite transcript (`sessions.db`) | durable, per session | `core/sessions/_store.py` |
+| Past conversations | SQLite transcript (`sessions.db`), searchable word for word | until you delete the session | `core/sessions/` |
 | Long-term memory | `.og` memory files, with a SQLite index beside them | durable, long-lived facts | `core/memory/` |
 
 Long-term memory lives in the `.og` memory files under the memory folder (`hachi doctor` shows where):
@@ -64,9 +64,18 @@ The profiles hold at most 25 facts each; a save past that is refused, so the age
 
 ## Reading and recall
 
-- Per-turn recall: the memory files are searched with the user's message (`top_k=5`), and the results go into the per-turn (non-cached) system block.
-  On turns after the first, this runs as a background prefetch keyed to the prior turn's message and is consumed at the next turn's start, hiding latency.
-  Up to `memory.episodic_top_k` past-session episodes follow the facts, and `memory.graph_recall` adds a short graph-expanded section.
+- Per-turn recall ([ADR-0011](../architecture/adr/0011-recall-what-was-said.md)): the message you just sent is searched for in the memory files and in every past conversation.
+  Up to 5 facts and 50 messages, most of them as short excerpts, go into the per-turn (non-cached) system block, sorted by date, each with its date and who said it.
+  A long message is cut to the part that matches, and messages still in the conversation aren't repeated.
+  `memory.graph_recall` adds a short graph-expanded section.
+- What isn't recalled on its own, because planted text could come back that way:
+  - text the memory guard flags, and the text of an attached file
+  - messages from a channel, an app that uses the API, a schedule, or a resumed task
+  - answers from a conversation that had held any of those, or had used the web, a file, or a connected service, by then
+
+  The agent can still find them with `core_search_sessions`.
+- A deleted conversation is gone from recall at once.
+- Up to `memory.episodic_top_k` past-session episodes follow while there is room.
 - Session snapshot: the user profile from `profile.og`, the agent's directives from `agent.og`, and the eight newest facts, newest first, go into the session-stable, prefix-cached system block.
   `core/memory/_snapshot.py` builds it and drops any fact the memory guard flags, since the files can be edited by hand.
 - Profiles: `core_delete_memory`, `core_delete_user_profile`, and `DELETE /memory/facts/{id}` remove a node from its file; ids look like `profile:pref-1a2b3c` or `core_memory:fact-1a2b3c`.

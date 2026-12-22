@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from fastapi.responses import JSONResponse
 
-from hachi.core.llm import LLMNotConfiguredError
+from hachi.core.llm import LLMNotConfiguredError, ProviderReplyError
 from hachi.core.security import redact_secrets
 from hachi.gateway.schemas.errors import ErrorResponse
 
@@ -173,6 +173,14 @@ def register_provider_error_handlers(app: FastAPI) -> None:
             status_code=503,
             code="provider_not_configured",
             message=str(exc) or "No LLM provider is configured.",
+        )
+
+    @app.exception_handler(ProviderReplyError)
+    async def _provider_reply_error_handler(
+        _request: Request, exc: ProviderReplyError
+    ) -> JSONResponse:
+        return _failed_turn_response(
+            status_code=exc.http_status, code="provider_unavailable", message=exc.detail
         )
 
     @app.exception_handler(httpx.HTTPStatusError)

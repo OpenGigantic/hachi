@@ -251,7 +251,7 @@ def _build_scoped_registry(
     Returns:
         A new ToolRegistry with security-blocked and role-filtered tools removed.
     """
-    scoped = ToolRegistry()
+    scoped = ToolRegistry(parent_registry.access)
 
     # Parse tool patterns into prefix list
     allowed_prefixes = []

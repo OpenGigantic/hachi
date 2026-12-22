@@ -366,10 +366,6 @@ def known_pricing(
     if registry is not None:
         with contextlib.suppress(Exception):
             price = registry.pricing_for_model(model)
-    cache_mults = (
-        float(getattr(price, "cache_read_mult", _CACHE_READ_MULTIPLIER)),
-        float(getattr(price, "cache_write_mult", _CACHE_WRITE_MULTIPLIER)),
-    )
     if price is None:
         model = (model or "").lower()
         prefixes = [prefix for prefix in _BUNDLED_PRICES if model.startswith(prefix)]
@@ -382,7 +378,8 @@ def known_pricing(
     return (
         float(getattr(price, "input_per_mtok", 0.0)) * scale,
         float(getattr(price, "output_per_mtok", 0.0)) * scale,
-        *cache_mults,
+        float(getattr(price, "cache_read_mult", _CACHE_READ_MULTIPLIER)),
+        float(getattr(price, "cache_write_mult", _CACHE_WRITE_MULTIPLIER)),
     )
 
 

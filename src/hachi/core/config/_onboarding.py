@@ -29,7 +29,7 @@ from hachi.core.config._paths import (
 )
 from hachi.core.config._provider_answers import apply_connection_answers
 from hachi.core.config._settings import PermissionTier, ProviderKind
-from hachi.core.security import generate_permissions_og
+from hachi.core.security import set_permissions_tier
 from hachi.core.storage import atomic_write_json, quarantine_corrupt_file
 from hachi.gateway.workspace import install_optional_skill_pack
 
@@ -981,11 +981,7 @@ class OnboardingService:
             or (safety_tier is not None and config.permissions.tier != previous_tier)
         )
         if should_write_perms:
-            perm_file.parent.mkdir(parents=True, exist_ok=True)
-            perm_file.write_text(
-                generate_permissions_og(config.permissions.tier, custom_paths),
-                encoding="utf-8",
-            )
+            set_permissions_tier(perm_file, config.permissions.tier, custom_paths)
 
         state = self.resume_state()
         state.selected_tier = plan.tier

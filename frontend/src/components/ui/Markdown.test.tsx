@@ -324,6 +324,24 @@ describe('Markdown: blockquotes', () => {
   });
 });
 
+describe('Markdown: underscores inside words', () => {
+  it.each([
+    'Use run_terminal_command now',
+    'set __init__file and max_tokens_per_turn',
+    'नमस्ते_दुनिया_है',
+  ])('keeps %s as written', (text) => {
+    const html = renderToString(<Markdown text={text} />);
+    expect(html).toContain(text);
+    expect(html).not.toMatch(/<em|<strong/);
+  });
+
+  it('still reads emphasis around whole words', () => {
+    const html = renderToString(<Markdown text="(_one_) and __two__, then a_b_c _three_" />);
+    expect(html.match(/<em/g)).toHaveLength(2);
+    expect(html.match(/<strong/g)).toHaveLength(1);
+  });
+});
+
 // Horizontal rule
 describe('Markdown: horizontal rule', () => {
   it('renders --- as <hr>', () => {

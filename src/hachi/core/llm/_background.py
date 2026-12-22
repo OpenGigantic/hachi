@@ -13,6 +13,7 @@ import logging
 
 from hachi.core.config import ProviderSettings, ResolvedConfig, load_effective_config, read_env
 from hachi.core.errors import HachiError
+from hachi.core.llm._answer_wait import limit_first_answer
 from hachi.core.llm._client import (
     _OPENAI_COMPAT_PRESETS,
     AnthropicClient,
@@ -180,4 +181,6 @@ def _build_client(config: ResolvedConfig, provider: ProviderSettings, model: str
         raise BackgroundModelError(f"the provider {provider.kind!r} is not usable: {exc}") from exc
     if isinstance(client, AnthropicClient):
         client.client = client.client.with_options(timeout=_ANTHROPIC_TIMEOUT_SECONDS)
+        # The HTTP client raises a shorter limit to its own.
+        limit_first_answer(client, _ANTHROPIC_TIMEOUT_SECONDS)
     return client

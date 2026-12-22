@@ -48,6 +48,10 @@ def run(
     One-shot: ``hachi run --once "your task"`` (or pipe a prompt via stdin) runs a
     single turn, prints the reply, and exits without the TUI. Useful in scripts and CI.
     Fallback: pass --repl for the legacy terminal REPL.
+
+    Exit status of a one-shot run: 0 when the task is finished, 1 when it failed, 2 for
+    wrong usage, and 3 when Hachi stopped before the task was finished, such as at a
+    spending or step limit. The reply goes to stdout, and everything else to stderr.
     """
     # --resume / --continue are no-argument session pickers; a stray token after
     # them (e.g. the old `hachi run --resume <id>` form) now binds to `prompt`, so

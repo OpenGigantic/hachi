@@ -294,6 +294,7 @@ def handle_auto_extract(
 
     try:
         from hachi.core.config import get_hachi_paths
+        from hachi.core.llm import repair_text
         from hachi.core.security import guard_untrusted
         from hachi.core.storage import (
             FileMetaStore,
@@ -319,7 +320,7 @@ def handle_auto_extract(
 
         # Open the blob for extraction.
         with storage.open(file_id) as blob_stream:
-            raw_text = extractor.extract(blob_stream, media_type)
+            raw_text = repair_text(extractor.extract(blob_stream, media_type))
 
         # Wrap extracted text with guard_untrusted before it can reach the model.
         guarded_text, flagged = guard_untrusted(raw_text, source=f"file:{name or file_id}")

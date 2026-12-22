@@ -19,7 +19,9 @@ import httpx
 from pydantic import BaseModel, Field
 
 from hachi.core.config import default_api_key_env_for, read_env
+from hachi.core.llm import _provider_reply
 from hachi.core.llm import _tool_call_metadata as _tc_meta
+from hachi.core.llm._answer_wait import CONNECT_SECONDS, AnthropicHttpClient, ModelHttpClient
 from hachi.core.llm._saved_key import read_saved_key
 from hachi.core.security import SecretStore
 
@@ -316,13 +318,14 @@ class AnthropicClient(BaseLLMClient):
                 environment variable.
             model: The target Claude model identifier.
             max_tokens: The maximum number of tokens to generate.
-            timeout: Per-request timeout in seconds. None uses the SDK default (600s).
+            timeout: Per-request timeout in seconds. None waits 600s, or 60s for a stream to open.
         """
         self.api_key = api_key or read_env("ANTHROPIC_API_KEY")
         if not self.api_key:
             raise ValueError("ANTHROPIC_API_KEY must be provided or set in the environment.")
 
-        self.client = anthropic.Anthropic(api_key=self.api_key, timeout=timeout)
+        self._http = AnthropicHttpClient(timeout)
+        self.client = anthropic.Anthropic(api_key=self.api_key, http_client=self._http)
         self.model = model
         self.max_tokens = max_tokens
 
@@ -504,7 +507,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         # return HTTP 400 on unknown request fields; that keeps chat working at the cost of
         # losing usage metrics for that provider.
         self._stream_usage: bool = stream_usage
-        self._http = httpx.Client(timeout=timeout)
+        self._http = ModelHttpClient(httpx.Timeout(timeout, connect=CONNECT_SECONDS), timeout)
 
     def close(self) -> None:
         """Close the underlying HTTP client and release its connections."""
@@ -716,6 +719,7 @@ class OpenAICompatibleClient(BaseLLMClient):
 
         choices = data.get("choices", [])
         if not choices:
+            _provider_reply.raise_reported_failure(data, self.base_url)
             return LLMResponse(content="", tool_calls=[])
 
         message = choices[0].get("message", {})
@@ -758,6 +762,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         tc_acc: dict[int, dict[str, Any]] = {}
         final_usage: TokenUsage = TokenUsage()
         final_stop_reason: str | None = None
+        check = _provider_reply.StreamedReplyCheck(self.base_url)
 
         with self._http.stream(
             "POST", f"{self.base_url}/chat/completions", headers=headers, json=payload
@@ -765,14 +770,13 @@ class OpenAICompatibleClient(BaseLLMClient):
             resp.read() if resp.is_error else None
             resp.raise_for_status()
             for line in resp.iter_lines():
-                if not line or not line.startswith("data: "):
+                if not check.is_event(line):
                     continue
                 data_str = line[6:]
                 if data_str.strip() == "[DONE]":
                     break
-                try:
-                    data: dict[str, Any] = json.loads(data_str)
-                except json.JSONDecodeError:
+                data = check.read_part(data_str)
+                if data is None:
                     continue
 
                 # Token usage sometimes arrives in the final chunk
@@ -796,6 +800,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                 # Tool-call fragments (BB-241: preserve extra_content across deltas)
                 for tc_delta in delta.get("tool_calls", []) or []:
                     _tc_meta.merge_stream_tool_call_delta(tc_acc, tc_delta)
+            check.finish()
 
         # Reconstruct full tool calls. BB-54: truncated/malformed argument JSON
         # (e.g. a max_tokens cutoff mid-tool-call) must NOT silently become

@@ -69,21 +69,27 @@ Setting the environment variable `HACHI_CONFIG_STRICT=1` (or passing `strict=Tru
 
 - World-writable `settings.toml` (raises `PermissionError`).
 - Malformed TOML in the primary settings file (re-raises `tomllib.TOMLDecodeError`).
-- Unknown top-level keys (raises `ValueError` listing them).
+- Unknown keys, at the top level or inside a section (raises `ValueError` listing them).
 
 Strict mode is recommended for CI and production deployments.
 
 ## Unknown-key validation
 
-The loader compares every top-level key in the parsed TOML against the fields declared on `ResolvedConfig`.
-Unknown keys are logged as a warning:
+The loader compares every key in the parsed TOML with the fields declared on `ResolvedConfig`, at the top level and inside each section.
+Names that you choose yourself, such as `[providers.<name>]`, headers, and `[mcp_servers.<name>]`, aren't checked.
+Hachi ignores an unknown key, logs a warning, and starts, because an older or newer version may have written it:
 
 ```
-settings file /home/user/.config/hachi/settings.toml contains unknown top-level
-key(s): foo, bar. These keys are ignored. Check for typos or consult settings.example.toml.
+settings file /home/user/.config/hachi/settings.toml contains unknown top-level key(s) and key(s) inside a section. Hachi ignores them.
+  limits.max_sesion_cost_usd: Did you mean limits.max_session_cost_usd?
+  limitz: Did you mean limits?
+Run hachi config-validate to check the file.
 ```
 
 Under `HACHI_CONFIG_STRICT=1` this is a hard error.
+
+`hachi config-validate` reports each unknown key and each bad value with the file, the key, and a suggestion, and exits with status 1.
+With `--json`, each of these problems has the fields `file`, `key`, and `suggestion`.
 
 ## Key reference
 
@@ -146,6 +152,18 @@ An invalid name is ignored (the host is used) rather than propagated to an API.
 | `tier` | str | `"guided"` | PermissionGate enforcement level |
 
 `tier` choices: `"sandbox"` (read-only), `"guided"` (workspace write + shell approval), `"unrestricted"` (no confirmation prompts).
+
+In the `"sandbox"` tier, Hachi reads files in the allowed folders, searches the web, uses its skills, and reads from the accounts you connected.
+It still saves what it learns to its own memory.
+It can't change files, send messages, or change skills, schedules, or settings, and it doesn't ask you to approve such a change.
+It also can't use tools from MCP servers, or skill tools that send anything other than a `GET` request, because Hachi can't tell what those change.
+The tier decides this even when `device-permissions.og` says `allow_write=true`.
+If you turn on the terminal in that file, only commands that read can run, such as `cat`, `find`, and `git log`.
+
+When you change the tier, Hachi keeps the rules you set in `device-permissions.og`, such as your folders, commands, and comments.
+Rules you didn't change get the new tier's defaults.
+A folder that was blocked stays blocked in every tier, so after a change to `"unrestricted"` you may want to edit `blocked_paths`.
+To start again with a new file, run `hachi permissions --reset`.
 
 In the `"guided"` tier, the web UI and the terminal UI ask you before Hachi runs a command that isn't on the allowed list, uses a path outside the allowed folders, deletes a file, or does something like sending an email.
 They also ask about a command on the allowed list when this form of it isn't known to be safe.
@@ -291,7 +309,7 @@ compaction = ["claude-sonnet-5-6"]   # summaries and memory
 |-----|------|---------|--------|
 | `max_attempts` | int | `3` | Max retry attempts |
 | `backoff_base_s` | float | `0.5` | Exponential-backoff base in seconds |
-| `timeout_s` | float | `60.0` | Per-attempt timeout in seconds |
+| `timeout_s` | float | `60.0` | How long to wait for a model's server to start answering, in seconds. Raise it for a local model that loads slowly |
 | `breaker_threshold` | int | `5` | Consecutive failures before circuit breaker opens |
 | `breaker_cooldown_s` | float | `30.0` | Cooldown in seconds before breaker re-closes |
 

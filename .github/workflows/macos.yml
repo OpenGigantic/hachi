@@ -1,0 +1,64 @@
+name: macOS
+
+# The sqlite memory backend's tests on macOS. The other platforms run in ci.yml.
+#
+# GitHub often has no macOS machine free. It then cancels the job after 15 to 37 minutes
+# without running a step, and a workflow has no setting for that wait: `timeout-minutes`
+# starts when a machine does. One cancelled job marks its whole workflow run as cancelled,
+# so this job has its own workflow, and a missing machine can't hide the result of ci.yml.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Fail when uv.lock doesn't match pyproject.toml, instead of resolving new versions.
+  UV_LOCKED: "1"
+
+jobs:
+  sqlite-vec:
+    # The result job looks this name up, so change both together.
+    name: sqlite-vec (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run the sqlite memory backend tests
+        uses: ./.github/actions/sqlite-vec-tests
+
+  # Require this check, not the job above. It fails when the tests fail, stop halfway, or
+  # run out of time. It passes with a warning only when no machine ever picked the job up,
+  # because then there is no result to report.
+  result:
+    name: macOS result
+    if: always()
+    needs: sqlite-vec
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Report the macOS result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.sqlite-vec.result }}
+        run: |
+          if [ "$RESULT" = "success" ]; then
+            echo "The macOS tests passed."
+            exit 0
+          fi
+          # A job that no machine picked up has runner_id 0.
+          runner="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.name == "sqlite-vec (macos-latest)") | .runner_id')"
+          if [ "$RESULT" = "cancelled" ] && [ "$runner" = "0" ]; then
+            echo "::warning title=Not tested on macOS::GitHub had no macOS machine for this commit, so its macOS tests did not run. To try again, choose Re-run failed jobs."
+            exit 0
+          fi
+          echo "::error title=macOS tests did not pass::The macOS job ended with the result '$RESULT'. Read its log."
+          exit 1

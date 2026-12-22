@@ -6,11 +6,16 @@ import json
 from typing import TYPE_CHECKING, Any, cast
 
 import typer
+from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 
 from hachi.core.config import (
     OnboardingService,
+    describe_validation_error,
+    find_bad_values,
+    find_unknown_keys,
     get_hachi_paths,
     load_effective_config,
     parse_cost_cap,
@@ -19,7 +24,7 @@ from hachi.core.config import (
 from hachi.gateway.workspace import get_workspace_dir
 
 if TYPE_CHECKING:
-    from hachi.core.config import PermissionTier
+    from hachi.core.config import HachiPaths, PermissionTier, SettingsProblem
 
 console = Console()
 
@@ -49,6 +54,38 @@ def config(
         )
 
 
+def _failed_setting(problem: SettingsProblem, source: str) -> dict[str, Any]:
+    """Return the failed check for one setting. *source* is the file it is in."""
+    return {
+        "name": problem.key,
+        "ok": False,
+        "detail": f"{problem.reason}. {problem.suggestion}".rstrip(),
+        "file": source,
+        "key": problem.key,
+        "suggestion": problem.suggestion,
+    }
+
+
+def _check_effective_config(paths: HachiPaths) -> list[dict[str, Any]]:
+    """Check the settings that Hachi would start with, environment variables included."""
+    from hachi.core.config import validate_config
+
+    try:
+        cfg = load_effective_config()
+    except ValidationError as exc:
+        source = "an environment variable"
+        return [_failed_setting(problem, source) for problem in describe_validation_error(exc)]
+    except (ValueError, OSError) as exc:  # HACHI_CONFIG_STRICT turns warnings into errors.
+        return [{"name": "settings_load", "ok": False, "detail": str(exc)}]
+    service = OnboardingService(paths=paths)
+    key_ok, key_msg = service.validate_provider(
+        kind=cfg.provider.kind, api_key_env=getattr(cfg.provider, "api_key_env", None)
+    )
+    report = validate_config(cfg, provider_key_ok=key_ok, provider_key_detail=key_msg)
+    checks: list[dict[str, Any]] = report["checks"]
+    return checks
+
+
 def config_validate(
     json_output: bool = typer.Option(
         False, "--json", help="Output machine-readable JSON (for CI/automation)."
@@ -62,36 +99,37 @@ def config_validate(
     """
     import tomllib
 
-    from hachi.core.config import validate_config
-
     paths = get_hachi_paths()
     checks: list[dict[str, Any]] = []
 
     # load_effective_config silently falls back to defaults on malformed TOML, so
     # parse the raw file here to surface syntax errors rather than hide them.
     toml_path = paths.global_config_toml
+    bad_values: list[SettingsProblem] = []
     if toml_path.exists():
         try:
             with toml_path.open("rb") as handle:
-                tomllib.load(handle)
+                saved = tomllib.load(handle)
             checks.append({"name": "settings_toml_parses", "ok": True, "detail": str(toml_path)})
-        except Exception as exc:
+            bad_values = find_bad_values(saved)
+            problems = bad_values + find_unknown_keys(saved)
+            checks += [_failed_setting(problem, str(toml_path)) for problem in problems]
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             checks.append(
-                {"name": "settings_toml_parses", "ok": False, "detail": f"parse error: {exc}"}
+                {
+                    "name": "settings_toml_parses",
+                    "ok": False,
+                    "detail": f"parse error: {exc}",
+                    "file": str(toml_path),
+                }
             )
     else:
         checks.append(
             {"name": "settings_toml_parses", "ok": True, "detail": "no settings.toml (defaults)"}
         )
 
-    cfg = load_effective_config()
-    service = OnboardingService(paths=paths)
-    key_ok, key_msg = service.validate_provider(
-        kind=cfg.provider.kind, api_key_env=getattr(cfg.provider, "api_key_env", None)
-    )
-    report = validate_config(cfg, provider_key_ok=key_ok, provider_key_detail=key_msg)
-
-    all_checks = checks + report["checks"]
+    # The other checks need settings that load, and each bad value is reported already.
+    all_checks = checks if bad_values else checks + _check_effective_config(paths)
     overall = all(c["ok"] for c in all_checks)
     result = {"ok": overall, "checks": all_checks}
 
@@ -103,7 +141,11 @@ def config_validate(
     console.print("[bold]Config validation[/bold]")
     for check in all_checks:
         mark = "[green]✓[/green]" if check["ok"] else "[red]✗[/red]"
-        console.print(f"  {mark} {check['name']}  [dim]{check['detail']}[/dim]")
+        source = f" [dim]({escape(check['file'])})[/dim]" if "file" in check else ""
+        console.print(
+            f"  {mark} {escape(check['name'])}  [dim]{escape(check['detail'])}[/dim]{source}",
+            soft_wrap=True,
+        )
     verdict = "[green]Config OK[/green]" if overall else "[red]Hachi config has problems[/red]"
     console.print(f"\n{verdict}")
     raise typer.Exit(0 if overall else 1)

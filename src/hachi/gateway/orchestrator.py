@@ -74,6 +74,7 @@ from hachi.core.llm import (
     create_llm_client,
     identify_provider,
     record_session_spend,
+    repair_text,
     session_background_client,
     today_utc_str,
 )
@@ -81,7 +82,11 @@ from hachi.core.mcp import MCPManager, MCPServerConfig
 from hachi.core.memory import (
     MemoryManager,
     MemoryProvider,
+    MemorySources,
     add_episodes,
+    message_texts,
+    recall_for_message,
+    render_recall,
     save_session_episode,
 )
 from hachi.core.obs.trace import TraceContext
@@ -95,6 +100,7 @@ from hachi.core.security import (
     PermissionGate,
     PermissionRequest,
     SecretStore,
+    ToolAccess,
     build_session_permissions,
     create_default_secret_store,
     turn_approvals,
@@ -440,6 +446,7 @@ class AgentSession:
         # Session persistence
         self._session_store: SessionStore | None = None
         self._session_id: str | None = None
+        self.surface = "cli"  # Where the session's messages are typed.
         # Auto-title is generated once, from the first turn's exchange.
         self._title_generated: bool = False
         # Tracks the cumulative cost after the previous turn so we can compute the
@@ -1217,7 +1224,7 @@ class AgentSession:
     # Chat Entry Point
     # ==========================================
 
-    def chat(self, user_input: str, *, surface: str = "cli") -> str:  # always returns str
+    def chat(self, user_input: str, *, surface: str = "") -> str:  # always returns str
         """Send a message to the agent and trigger the autonomous loop.
 
         Architecture:
@@ -1236,9 +1243,10 @@ class AgentSession:
         Args:
             user_input: The user's message for this turn.
             surface: The originating surface for this request, e.g. "cli", "tui",
-                     "web", "webhook", or "schedule". Defaults to "cli". It is
-                     recorded on the TurnContext.
+                     "web", "webhook", or "schedule". Defaults to the session's own.
+                     It is recorded on the TurnContext and with the message.
         """
+        user_input = repair_text(user_input)
         # Emit session.busy when another turn is already running so UIs can show
         # queued state. The acquire() then blocks until the current turn finishes.
         if not self._chat_lock.acquire(blocking=False):
@@ -1246,7 +1254,7 @@ class AgentSession:
             self._chat_lock.acquire()  # blocks until the current turn is done
 
         try:
-            return self._chat_impl(user_input, surface=surface)
+            return self._chat_impl(user_input, surface=surface or self.surface)
         finally:
             self._chat_lock.release()
 
@@ -1424,37 +1432,18 @@ class AgentSession:
 
         self._memory_snapshot = self._build_frozen_snapshot()
 
-        # 2. Consume async prefetch from previous turn (or sync-fetch on first turn).
-        #    Prefetch includes both semantic + episodic recall so the turn path
-        #    is non-blocking on turns 2+.  Turn 1 falls back to inline for both.
-        recalled = self._pop_prefetch()
-        if not recalled and self._memory_provider is not None:
-            # Turn 1 (no prefetch available yet): run semantic + episodic inline.
-            try:
-                recalled = self.search_memory(user_input, top_k=5)
-            except Exception:
-                # Log synchronous recall failures instead of swallowing them.
-                logger.warning(
-                    "_chat_impl_inner: synchronous memory recall failed for turn %s",
-                    turn_id,
-                    exc_info=True,
-                )
-                recalled = []
-            recalled = add_episodes(
-                recalled, self._memory_provider, user_input, self._episodic_top_k
-            )
+        # 2. Recall for this message. The previous turn's prefetch embeds new facts ahead of
+        #    time, and its result stands in when the search for this message fails.
+        turns = self._session_store.turns if self._session_store else None
+        recalled = recall_for_message(
+            user_input,
+            MemorySources(self._memory_provider, turns, self._episodic_top_k),
+            in_context=message_texts(self.memory.history),
+            prefetched=self._pop_prefetch(),
+        )
 
         # 3. Build the dynamic recall injection
-        recall_block = ""
-        if recalled:
-            lines = [f"- {r['content']}" for r in recalled]
-            # prose: off
-            recall_block = (
-                "\n[Recalled Context]\nRelevant facts from long-term memory:\n"
-                + "\n".join(lines)
-                + "\n"
-            )
-            # prose: on
+        recall_block = render_recall(recalled)
 
         # 3b. Stage-C graph expansion: appends a graph-traversed section to recall_block.
         #     Additive only; never replaces the semantic/episodic floor.  Wrapped in a
@@ -1515,6 +1504,10 @@ class AgentSession:
                 self._session_store.log_message(
                     self._session_id, "assistant", response or "", model=self.model_name or None
                 )
+                used = getattr(self.loop, "last_tool_calls", None)
+                self._session_store.turns.record_origin(
+                    self._session_id, surface=surface, tools=used
+                )
                 self._emit_event(
                     SESSION_PERSISTED,
                     {
@@ -1563,7 +1556,11 @@ class AgentSession:
                 turn_id=turn_id,
                 user_input=user_input,
                 response=response or "",
-                recalled=recalled,
+                # The id of a past message, not its text, which is deleted with its session.
+                recalled=[
+                    {"content": item.text if item.source in {"fact", "session"} else item.id}
+                    for item in recalled
+                ],
                 turn_cost_usd=_turn_cost_usd,
                 turn_tokens=_turn_tokens,
             )
@@ -2665,7 +2662,7 @@ def boot_agent(
     _model_router = None
     _provider_registry = None
     try:
-        from hachi.core.llm import ModelRegistry, ModelRouter, RoutingPolicy
+        from hachi.core.llm import ModelRegistry, ModelRouter, RoutingPolicy, limit_first_answer
         from hachi.core.providers.registry import ProviderRegistry
         from hachi.core.resilience import RetryPolicy
 
@@ -2678,6 +2675,7 @@ def boot_agent(
         if _routing_policy.auto:
             _routing_policy = _routing_policy.derive_auto_policy(_model_registry)
         _retry_policy = RetryPolicy.from_config(_resolved_cfg)
+        limit_first_answer(client, _retry_policy.timeout_s)
         _model_router = ModelRouter(
             registry=_model_registry,
             policy=_routing_policy,
@@ -2765,7 +2763,7 @@ def boot_agent(
     # 8. Build infrastructure objects needed for tool registration.
     # These are created before the TOOL_SPECS table so BootDeps can reference
     # fully-constructed objects rather than lazy placeholders.
-    tool_registry = ToolRegistry()
+    tool_registry = ToolRegistry(ToolAccess(gate.tier))
     # File-change checkpoints give the user an undo for agent edits (rollback_changes tool).
     checkpoint_manager = CheckpointManager(get_hachi_paths().checkpoints_dir)
     # Proactive scheduling (cron/interval/once), persisted across restarts.

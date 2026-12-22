@@ -44,6 +44,8 @@ from hachi.gateway.errors import (
     register_provider_error_handlers,
 )
 from hachi.gateway.middleware.api_prefix import API_PREFIXED_SCOPE_KEY, ApiPrefixMiddleware
+from hachi.gateway.middleware.json_text import JsonTextMiddleware
+from hachi.gateway.middleware.page_navigation import PageNavigationMiddleware
 from hachi.gateway.routes.approvals import build_approvals_router
 from hachi.gateway.routes.authoring import build_authoring_router
 from hachi.gateway.routes.channels import build_channels_router
@@ -249,6 +251,8 @@ def create_gateway_app(
     )
 
     app = FastAPI(title="Hachi Gateway", version="1.0.0", lifespan=_lifespan)
+
+    app.add_middleware(JsonTextMiddleware)
 
     _raw_origins = read_env("HACHI_CORS_ORIGINS") or ""
     _cors_origins: list[str] = (
@@ -566,7 +570,10 @@ def create_gateway_app(
         _dist = Path(frontend_dist)
         if _dist.is_dir():
             app.mount("/", _SPAStaticFiles(directory=str(_dist), html=True), name="frontend")
+            # Four pages share a URL with an API route, which would win on a refresh.
+            app.add_middleware(PageNavigationMiddleware)
             # The UI always calls "/api", so the gateway strips it when it serves the UI.
+            # Added last, so it runs first and page loads can be told from "/api" calls.
             app.add_middleware(ApiPrefixMiddleware)
             _log.info("Frontend mounted from %s", _dist)
         else:

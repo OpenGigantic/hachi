@@ -34,6 +34,7 @@ from hachi.core.devices import (
     probe_audio_info,
     summarize_transcript,
 )
+from hachi.tools._file_labels import label_file_text
 from hachi.tools.os_tools import _normalize_user_path
 
 _BLOCKED_TIERS = {"sandbox"}
@@ -92,7 +93,7 @@ def _make_transcribe_audio(gate: Any | None, stt: SpeechToText | None) -> Callab
             return f"Transcription failed: {exc}"
         except Exception as exc:  # never propagate; the agent should recover/report
             return f"Transcription failed: {exc}"
-        return f"Transcript of {target.name}:\n\n{text}"
+        return f"Transcript of {target.name}:\n\n{label_file_text(text, target.name)}"
 
     return transcribe_audio
 
@@ -338,12 +339,11 @@ def _make_transcribe_and_summarize(
         n = max(int(top_sentences), 1)
         stats = summarize_transcript(transcript, top_sentences=n)
 
-        lines = [
+        heading = (
             f"Transcript of {target.name} "
-            f"({stats['word_count']} words, ~{stats['estimated_reading_seconds']}s to read):",
-            "",
-            "## Summary (key sentences)",
-        ]
+            f"({stats['word_count']} words, ~{stats['estimated_reading_seconds']}s to read):"
+        )
+        lines = ["## Summary (key sentences)"]
         if stats["key_sentences"]:
             for sent in stats["key_sentences"]:
                 lines.append(f"- {sent}")
@@ -352,7 +352,8 @@ def _make_transcribe_and_summarize(
         lines.append("")
         lines.append("## Full transcript")
         lines.append(transcript)
-        return "\n".join(lines)
+        labeled = label_file_text("\n".join(lines), target.name)
+        return f"{heading}\n\n{labeled}"
 
     return transcribe_and_summarize
 

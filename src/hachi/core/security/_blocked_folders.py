@@ -121,6 +121,7 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
 
     A command reaches a folder when it runs inside it, names it or something in it, or
     takes a folder that contains it. Listing the names in a containing folder is fine.
+    A blocked folder that doesn't exist counts too, because a command could create it.
 
     Args:
         command: The command line, or the shell and the script it runs.

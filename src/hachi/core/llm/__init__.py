@@ -5,8 +5,11 @@ private: ``_client`` defines the model client interface and its clients,
 ``_unofficial_providers`` adds clients for web-session providers, ``_background``
 builds the client for a call outside a turn, ``_routing`` picks a model for each turn
 by capability and budget, ``_cost`` tracks spend, ``_spend_scope`` holds what a session
-and its sub-agents share to enforce spending caps, and ``_cache_observability`` breaks
-one call's usage into cache and cost figures.
+and its sub-agents share to enforce spending caps, ``_cache_observability`` breaks one
+call's usage into cache and cost figures, ``_answer_wait`` limits how long a client waits
+for its server, ``_provider_reply`` tells a model's reply from a web page, an error, or
+other text, and ``_well_formed_text`` keeps text that can't be encoded out of requests
+and replies.
 """
 
 from typing import TYPE_CHECKING
@@ -14,6 +17,7 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from hachi.core.llm._answer_wait import limit_first_answer
     from hachi.core.llm._background import (
         BackgroundModelError,
         identify_provider,
@@ -42,6 +46,7 @@ if TYPE_CHECKING:
         record_voice_usage,
         today_utc_str,
     )
+    from hachi.core.llm._provider_reply import ProviderReplyError
     from hachi.core.llm._routing.capability import Capability
     from hachi.core.llm._routing.classifier import classify_turn_capability
     from hachi.core.llm._routing.descriptor import BUNDLED_MODEL_DEFAULTS, ModelDescriptor
@@ -53,8 +58,10 @@ if TYPE_CHECKING:
     from hachi.core.llm._session_spend import record_session_spend
     from hachi.core.llm._spend_scope import DailyBudget, SpendScope
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
+    from hachi.core.llm._well_formed_text import repair_json, repair_text, stream_well_formed
 
 _EXPORTS = {
+    "limit_first_answer": "_answer_wait",
     "BackgroundModelError": "_background",
     "identify_provider": "_background",
     "load_background_client": "_background",
@@ -81,6 +88,7 @@ _EXPORTS = {
     "DailyBudget": "_spend_scope",
     "SpendScope": "_spend_scope",
     "tool_use_history_block": "_tool_call_metadata",
+    "ProviderReplyError": "_provider_reply",
     "Capability": "_routing.capability",
     "classify_turn_capability": "_routing.classifier",
     "BUNDLED_MODEL_DEFAULTS": "_routing.descriptor",
@@ -92,6 +100,9 @@ _EXPORTS = {
     "RouteConstraints": "_routing.router",
     "RoutingSnapshot": "_routing.snapshot",
     "validate_routing": "_routing.validate",
+    "repair_json": "_well_formed_text",
+    "repair_text": "_well_formed_text",
+    "stream_well_formed": "_well_formed_text",
 }
 
 __all__ = [
@@ -111,6 +122,7 @@ __all__ = [
     "ModelRouter",
     "NoRouteError",
     "OpenAICompatibleClient",
+    "ProviderReplyError",
     "RouteConstraints",
     "RoutingPolicy",
     "RoutingSnapshot",
@@ -123,12 +135,16 @@ __all__ = [
     "create_llm_client",
     "identify_provider",
     "known_pricing",
+    "limit_first_answer",
     "load_background_client",
     "record_background_usage",
     "record_session_spend",
     "record_voice_usage",
+    "repair_json",
+    "repair_text",
     "resolve_available_models",
     "session_background_client",
+    "stream_well_formed",
     "today_utc_str",
     "tool_use_history_block",
     "validate_routing",

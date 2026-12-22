@@ -82,6 +82,16 @@ describe('the approval request in a live chat (BB-346)', () => {
     await vi.waitFor(() => expect(decisions).toEqual([['req-mine', 'approve']]));
   });
 
+  it('does the same from the run screen', async () => {
+    const { decisions } = fakeGateway();
+    void startTaskLive('do it', 5);
+
+    await vi.waitFor(() => expect(useStore.getState().inContext).not.toBeNull());
+    useStore.getState().runAlwaysAllow();
+
+    await vi.waitFor(() => expect(decisions).toEqual([['req-mine', 'approve']]));
+  });
+
   it('denies that request', async () => {
     const { decisions } = fakeGateway();
     void startTaskLive('do it', 2);

@@ -19,6 +19,7 @@ from typing import Any
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.security import run_contained
+from hachi.tools._file_labels import label_terminal_output, read_labeled_file
 
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
 
@@ -392,6 +393,8 @@ def _make_guarded_read_file(gate: Any):
                 "Read refused to avoid loading an unverified file."
             )
 
+        if target.is_file():
+            return read_labeled_file(target)
         return _raw_read_file(str(normalized))
 
     return guarded_read_file
@@ -473,9 +476,10 @@ def _make_guarded_run_terminal(gate: Any):
         if verdict.denial is not None:
             return verdict.denial
 
-        return _raw_run_terminal_command(
+        output = _raw_run_terminal_command(
             command, cwd, timeout=gate.terminal_timeout, env=verdict.environment
         )
+        return label_terminal_output(output, command)
 
     return guarded_run_terminal
 
@@ -491,7 +495,8 @@ def _make_guarded_run_shell_script(gate: Any):
         denied = shell_script_denial(gate, shell, script, cwd)
         if denied is not None:
             return denied
-        return _raw_run_shell_script(script, cwd, timeout=gate.terminal_timeout)
+        output = _raw_run_shell_script(script, cwd, timeout=gate.terminal_timeout)
+        return label_terminal_output(output)
 
     return guarded_run_shell_script
 

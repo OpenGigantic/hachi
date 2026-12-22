@@ -3,7 +3,7 @@
 Closes debt D6 (600s Anthropic default; no retry/breaker). Design doc 13 §5.
 
 ``ResilientClient`` decorates any ``BaseLLMClient`` with:
-  - per-call timeout (default 60s, down from 600s)
+  - a limit on the wait for a server to start answering (default 60s)
   - bounded exponential-backoff retry for transient errors (429, 5xx, timeout)
   - circuit-breaker with half-open hysteresis so a flapping provider can't
     oscillate the model mid-task (amendment A12)
@@ -24,7 +24,7 @@ from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
-from hachi.core.llm import BaseLLMClient, LLMResponse, Message
+from hachi.core.llm import BaseLLMClient, LLMResponse, Message, limit_first_answer
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +79,8 @@ class RetryPolicy(BaseModel):
     Args:
         max_attempts: Total number of attempts (1 = no retry).
         backoff_base_s: Base wait in seconds before the first retry; doubles each attempt.
-        timeout_s: Per-call timeout in seconds.  Default 60s (down from the 600s SDK default).
+        timeout_s: How long to wait for a model's server to start answering, in seconds.
+            Default 60s.
         breaker_threshold: Consecutive failures before the breaker opens.
         breaker_cooldown_s: Seconds the breaker stays open before entering half-open.
     """
@@ -348,6 +349,8 @@ class ResilientClient(BaseLLMClient):
         self._policy = policy
         self._recorder = recorder
         self._fallbacks: list[tuple[BaseLLMClient, HealthRecorder]] = fallbacks or []
+        for client in (inner, *(fallback for fallback, _recorder in self._fallbacks)):
+            limit_first_answer(client, policy.timeout_s)
         # Expose `model` attribute from inner for cost tracking / introspection.
         self.model: str = getattr(inner, "model", "unknown")
 

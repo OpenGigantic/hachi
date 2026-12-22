@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 import typer
 from rich.console import Console
 from rich.panel import Panel
+from rich.text import Text
 
 from hachi.cli.commands.onboarding import _run_quickstart_wizard
+from hachi.cli.damaged_databases import HachiDatabase, describe, find_damaged, set_aside
+from hachi.cli.first_run import _load_usable_settings
 from hachi.core.config import OnboardingService, get_hachi_paths, load_effective_config, read_env
 from hachi.core.memory import describe_backend
 from hachi.core.security import PermissionGate, create_default_secret_store
@@ -23,7 +27,10 @@ def doctor(
         False, "--json", help="Output machine-readable JSON (for CI/automation)."
     ),
     fix: bool = typer.Option(
-        False, "--fix", help="Launch guided setup automatically if configuration issues are found."
+        False,
+        "--fix",
+        help="Move damaged databases aside, and launch guided setup if configuration "
+        "issues are found.",
     ),
     live: bool = typer.Option(
         False, "--live", help="Also run a live network probe against the configured provider."
@@ -32,6 +39,7 @@ def doctor(
     """Run environment diagnostics for onboarding and runtime health."""
     import sys
 
+    _load_usable_settings(Console(stderr=True))
     paths = get_hachi_paths()
     cfg = load_effective_config()
     service = OnboardingService(paths=paths)
@@ -97,6 +105,7 @@ def doctor(
         "tracing": read_env("HACHI_TRACING", "off"),
     }
 
+    damaged = find_damaged(thorough=True)
     checks = {
         "python_version": sys.version.split()[0],
         "config_dir_exists": paths.config_dir.exists(),
@@ -119,6 +128,7 @@ def doctor(
         "secret_backend": store.healthcheck(),
         "memory_backend": describe_backend(cfg.memory),
         "environment_detection": service.detect_environment(),
+        "damaged_databases": [str(db.path) for db in damaged],
     }
     live_probe_msg: str | None = None
     live_probe_ok: bool | None = None
@@ -177,8 +187,26 @@ def doctor(
     )
     console.print(Panel(json.dumps(checks, indent=2), title="Hachi Doctor", border_style="green"))
 
+    _report_databases(damaged, fix=fix)
     if fix and needs_attention:
         _run_quickstart_wizard()
+
+
+def _report_databases(damaged: Sequence[HachiDatabase], *, fix: bool) -> None:
+    """Name the damaged databases, and move them aside if *fix* is set."""
+    if not damaged:
+        return
+    lines = (
+        set_aside(damaged)
+        if fix
+        else [
+            "Damaged databases:",
+            *describe(damaged),
+            "Run hachi doctor --fix to move them aside. Hachi keeps the files.",
+        ]
+    )
+    # A panel would break the paths into pieces.
+    console.print(Text("\n".join(lines), style="yellow"), soft_wrap=True)
 
 
 def security_audit(
