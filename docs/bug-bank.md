@@ -3842,6 +3842,13 @@ for (const logo of logos) {
 - Fix: It reads all four numbers from the same price, after the lookup.
 - Avoid: When a price can come from two places, choose the place first, and then read every number from it.
 - Locked by: `tests/unit/core/llm/test_claude_models.py::test_each_kind_of_token_has_its_published_price`.
+### BB-381: A message counted as the user's own words before anyone knew who sent it
+
+- Symptom: When a turn from an app or a schedule failed while its answer was being saved, a later conversation recalled the app's text as something the user had said.
+- Root cause: A new message was marked as typed when it was inserted, and `record_origin` corrected that a moment later, in the same `try` block as the save.
+- Fix: The insert marks a message as not the user's, and only `record_origin` can change that.
+- Avoid: When a mark means that text can be trusted, start without it, and set it only once you know.
+- Locked by: `tests/unit/core/sessions/test_turn_search.py::test_a_message_is_not_the_users_until_its_origin_is_recorded`, `tests/integration/test_past_conversation_recall.py::test_an_apps_message_is_not_the_users_when_saving_its_answer_fails`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
