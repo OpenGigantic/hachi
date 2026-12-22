@@ -178,6 +178,16 @@ def test_the_prompt_counts_toward_the_estimate() -> None:
     assert session.llm.requests == 0
 
 
+@pytest.mark.parametrize(("words", "requests"), [(10_000, 1), (60_000, 0)])
+def test_the_estimate_uses_the_price_of_a_long_prompt(words: int, requests: int) -> None:
+    """BB-367: Haiku 5.5 costs five times as much for a prompt over 100,000 tokens."""
+    session = _Harness(_PaidModel(model="claude-haiku-5-5"), max_cost_usd=0.03)
+
+    session.ask("word " * words)  # about 20,000 and 120,000 tokens of input
+
+    assert session.llm.requests == requests
+
+
 def test_tool_schemas_count_toward_the_estimate() -> None:
     """BB-348: tool definitions are input tokens too."""
     session = _Harness(_PaidModel(), max_tokens=10_000)

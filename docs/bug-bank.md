@@ -3694,6 +3694,19 @@ for (const logo of logos) {
   When a lookup among the user's providers fails, stop instead of building a client from defaults.
   Test routing with real sockets and a decoy for every other provider, because a mocked client can't show where the text went.
 - Locked by: `tests/integration/test_chat_provider.py`, `tests/unit/core/llm/test_serving_provider.py`.
+### BB-367: Current Claude models cost $0, and images went to a retired one
+
+- Symptom: Calls to `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, and other current models counted as $0, so the daily and session cost caps never stopped them.
+  With `auto = true`, an image on Anthropic went to `claude-opus-4`, which Anthropic has retired.
+  Opus 4.8, Sonnet 4.6, and Haiku 4.5 had lower context or output limits than they really have.
+- Root cause: `src/hachi/data/model-registry.json` had no entry newer than the 4.8 generation, and an unlisted model counts as $0 (BB-56).
+  Automatic image routing takes the first vision model in that file.
+  A price had no way to depend on the length of the prompt, and Haiku 5.5 costs five times as much above 100,000 tokens.
+- Fix: The file lists the current models with Anthropic's published prices and limits, and marks the three retired ids as deprecated, after the current ones.
+  `Pricing` has `long_prompt_tokens` and `long_prompt_mult`, and `known_pricing` applies them for the ledger, the session's cost, and the check before a call.
+- Avoid: When a provider releases a model, add it with the numbers from the provider's own pricing page, and check for prices that depend on the prompt's length.
+  The file's order decides where images go, so keep a model that every account can use first.
+- Locked by: `tests/unit/core/llm/test_claude_models.py`, `tests/unit/core/agent/test_spend_caps.py::test_the_estimate_uses_the_price_of_a_long_prompt`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
