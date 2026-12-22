@@ -367,6 +367,7 @@ tests/unit/cli/test_waiting_notice.py,CLI & Terminal UI
 tests/unit/client/test_gateway_error_parsing.py,API & Gateway
 tests/unit/client/test_gateway_request_failures.py,API & Gateway
 tests/unit/client/test_gateway_runtime_calls.py,API & Gateway
+tests/unit/core/agent/test_broken_reply.py,Agent Orchestration
 tests/unit/core/agent/test_spend_caps.py,Agent Orchestration
 tests/unit/core/agent/test_turn_outcome.py,Agent Orchestration
 tests/unit/core/runtime/test_job_handlers.py,Jobs & Scheduling

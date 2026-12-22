@@ -18,6 +18,8 @@ from hachi.core.agent import TurnOutcome, turn_outcome
         ("[TIME LIMIT REACHED] Turn exceeded 600s", TurnOutcome.TIME_LIMIT),
         ("[CANCELLED]", TurnOutcome.CANCELLED),
         ("[WORKFLOW SUSPENDED] waiting for a reply", TurnOutcome.SUSPENDED),
+        ("half\n\n[Response incomplete: it broke off.]", TurnOutcome.BROKEN_OFF),
+        ("It said:\n\n[Response incomplete: it broke off.]\n\nWhy?", TurnOutcome.FINISHED),
     ],
 )
 def test_reply_says_how_the_turn_ended(reply: str, outcome: TurnOutcome) -> None:

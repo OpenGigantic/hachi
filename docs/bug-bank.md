@@ -3727,6 +3727,19 @@ for (const logo of logos) {
   `hachi config-set session_cost_cap_usd` still replaces a bad cap that an earlier version saved.
 - Avoid: Put a rule for a setting on its settings model, so that every way in passes it, and never skip a safety limit that can't be parsed.
 - Locked by: `tests/integration/test_unusable_spending_caps.py`, `tests/unit/gateway/test_unusable_settings_reply.py`, `frontend/src/lib/data/domains/config.unusableSettings.test.ts`.
+### BB-376: A connection that broke in the middle of an answer lost the text
+
+- Symptom: When the connection to the model broke after half an answer, `hachi run` printed only the error, and the conversation forgot the half that had arrived.
+  When the server closed the connection cleanly, the half passed for the whole answer, with exit status 0.
+- Root cause: The loop raised the error of the broken stream and dropped the text with it.
+  The reader of OpenAI-compatible streams didn't check for the end mark (`[DONE]` or a `finish_reason`), so a stream that just stopped looked complete.
+- Fix: `keep_what_arrived` in `src/hachi/core/llm/_broken_reply.py` returns the text with the reason in `LLMResponse.interruption`.
+  The loop adds a note with the reason, `turn_outcome` reports `broken_off`, and `hachi run` exits 1.
+  A stream without an end mark counts as broken.
+  Tool calls in a reply that broke off never run.
+- Avoid: Treat the end of a stream as the end of a reply only when the protocol's end mark arrived.
+  When something fails after output has reached the user, keep that output and say that it is incomplete.
+- Locked by: `tests/integration/test_run_exit_status.py`, `tests/unit/core/agent/test_broken_reply.py`, `tests/unit/core/agent/test_turn_outcome.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

@@ -43,6 +43,10 @@ _EXPLANATIONS = {
         "The reply is cut off, because the model reached its output limit. Raise "
         "agent.max_tokens in settings.toml, or run hachi run --continue and ask for the rest."
     ),
+    TurnOutcome.BROKEN_OFF: (
+        "The reply is incomplete, because it broke off before the end. The reply says why. "
+        "Run hachi run --continue and ask for the rest, or run the task again."
+    ),
 }
 
 TOOLS_RAN = "Hachi had already used tools for this task, so check what changed first."
@@ -52,7 +56,8 @@ def run_status(outcome: TurnOutcome) -> RunStatus:
     """Return the exit status for a turn that ended with *outcome*."""
     if outcome is TurnOutcome.FINISHED:
         return RunStatus.FINISHED
-    return RunStatus.FAILED if outcome is TurnOutcome.EMPTY else RunStatus.STOPPED
+    has_failed = outcome in {TurnOutcome.EMPTY, TurnOutcome.BROKEN_OFF}
+    return RunStatus.FAILED if has_failed else RunStatus.STOPPED
 
 
 def explain(outcome: TurnOutcome, *, tools_ran: bool) -> str:

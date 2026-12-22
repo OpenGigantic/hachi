@@ -33,6 +33,7 @@ from typing import Any
 from hachi.core.agent import _safety_guards, _spend_guard
 from hachi.core.agent._tool_results import ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
+from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, unfinished_note
 from hachi.core.events import (
     BUDGET_EXCEEDED,
     BUDGET_UNENFORCED,
@@ -46,6 +47,7 @@ from hachi.core.llm import (
     LLMResponse,
     Message,
     ToolCall,
+    keep_what_arrived,
     tool_use_history_block,
 )
 from hachi.core.obs.trace import (
@@ -57,12 +59,6 @@ from hachi.core.obs.trace import (
 from hachi.core.obs.tracing import span
 
 logger = logging.getLogger(__name__)
-
-# BB-114: appended to a returned final answer cut off by the output-token limit.
-_TRUNCATED_ANSWER_MARKER = (
-    "\n\n[Response truncated: the model reached its output-token limit. "
-    "Reply 'continue' for the rest.]"
-)
 
 # Transient HTTP statuses worth retrying on (rate limit, overloaded, gateway errors).
 _RETRYABLE_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}
@@ -118,15 +114,6 @@ class AgentException(Exception):
     """Base exception for agent execution errors."""
 
     pass
-
-
-# ExecutionLoop.run() does NOT raise when max_iterations is exhausted. It
-# returns this prefix in a partial-summary string instead (see run()'s
-# SESSION_ITERATION_LIMIT branch). Callers that need to tell "the task
-# finished" from "the loop was cut off mid-task" (e.g. SubAgentRuntime
-# mapping this to a non-SUCCESS status) must check for this prefix on the
-# returned string. There is no exception to catch.
-INCOMPLETE_RESULT_PREFIX = "[INCOMPLETE]"
 
 
 class SuspendWorkflow(Exception):
@@ -1061,7 +1048,7 @@ class ExecutionLoop:
                 try:
                     _llm_model = getattr(self._turn_client, "model", "unknown")
                     with span("llm.generate", model=_llm_model):
-                        response = self._stream_generate(on_delta=_on_delta, **gen_kwargs)
+                        response = keep_what_arrived(self._stream_generate, _on_delta, **gen_kwargs)
                         if response is None:
                             # Defense in depth: a resilient/streaming provider path can
                             # complete with a None value instead of raising when the
@@ -1176,14 +1163,14 @@ class ExecutionLoop:
                 if not response.tool_calls:
                     # Sync facts and log the completed task via the memory seam.
                     self.memory.complete_task(user_input_for_turn, response.content or "")
-                    # BB-114: flag an answer cut off by the output-token limit in the
-                    # returned reply; the loop's own history keeps the model's raw text.
-                    if response.stop_reason in {"max_tokens", "length"}:
+                    # BB-114: flag an answer that isn't whole in the returned reply; the
+                    # loop's own history keeps the model's raw text.
+                    note = unfinished_note(response)
+                    if note:
                         logger.warning(
-                            "Final answer truncated by output-token limit (stop_reason=%s)",
-                            response.stop_reason,
+                            "Final answer isn't whole (stop_reason=%s)", response.stop_reason
                         )
-                        return (response.content or "") + _TRUNCATED_ANSWER_MARKER
+                        return (response.content or "") + note
                     return response.content
 
                 # 3. Execute requested tools and detect skill switches

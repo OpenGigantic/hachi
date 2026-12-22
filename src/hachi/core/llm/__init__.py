@@ -16,6 +16,7 @@ from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
     from hachi.core.llm._answer_wait import limit_first_answer
+    from hachi.core.llm._broken_reply import keep_what_arrived
     from hachi.core.llm._client import (
         _OPENAI_COMPAT_PRESETS,
         AnthropicClient,
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
 
 _EXPORTS = {
     "limit_first_answer": "_answer_wait",
+    "keep_what_arrived": "_broken_reply",
     "AnthropicClient": "_client",
     "BaseLLMClient": "_client",
     "LLMNotConfiguredError": "_client",
@@ -114,6 +116,7 @@ __all__ = [
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
     "create_llm_client",
+    "keep_what_arrived",
     "known_pricing",
     "limit_first_answer",
     "record_background_usage",
