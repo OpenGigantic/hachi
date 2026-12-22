@@ -365,6 +365,7 @@ tests/unit/core/agent/test_spend_caps.py,Agent Orchestration
 tests/unit/core/runtime/test_job_handlers.py,Jobs & Scheduling
 tests/unit/core/security/test_command_policy.py,Security & Trust
 tests/unit/core/security/test_process_containment.py,Security & Trust
+tests/unit/core/storage/test_document_extraction.py,Files & Workspace
 tests/unit/core/test_atomic_io.py,Persistence & Data Integrity
 tests/unit/core/test_memory_delegations.py,Memory & Context
 tests/unit/core/test_memory_embeddings.py,Memory & Context

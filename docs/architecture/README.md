@@ -190,22 +190,33 @@ Settled decisions live in [`DECISIONS.md`](../DECISIONS.md), the running log, ne
 A major architectural choice that needs alternatives analysis and a long-lived reference is promoted to a numbered ADR under [`docs/architecture/adr/`](adr/) (`0001…`) and linked from its `DECISIONS.md` entry.
 The two-tier convention, the copy-me template, and the index are in the [ADR README](adr/README.md); `scripts/check_adrs.py` (advisory in the gate) keeps every ADR well-formed and indexed.
 
-## CI pipeline (`.github/workflows/ci.yml`)
+## CI pipeline (`.github/workflows/`)
+
+These jobs run in `ci.yml` on every pull request and every push to `main`:
 
 | Job | What it checks |
 |-----|---------------|
 | `test` | `pytest -q --cov`: the full suite on Linux, with the coverage floor from `pyproject.toml` |
-| `security` | `hachi security-audit --fail-on-high` (PRs add `--fail-on-medium`); pip-audit; bandit |
-| `lint` | `ruff check src tests` (blocking); full-tree `mypy` (advisory); `mypy-strict-gate.ini` (blocking on PRs); architecture checks: `import-linter` layering (blocking) + `deptry`/`vulture`/complexity totals (advisory); on PRs, the docstring check and the Python part of `scripts/check_standard.py` (blocking); the writing check (blocking) |
+| `optional-extras` | The tests that skip without an optional extra, with every extra and a browser installed |
+| `sqlite-vec` | The sqlite memory backend's tests on Linux and Windows |
+| `security` | `hachi security-audit --fail-on-high --fail-on-medium`; pip-audit on every package in `uv.lock`, for all extras and platforms (blocking on PRs, a warning on `main`); bandit (high severity blocks) |
+| `lint` | `ruff check src tests` (blocking); full-tree `mypy` (advisory); `mypy-strict-gate.ini` (blocking); architecture checks: `import-linter` layering (blocking) + `deptry`/`vulture`/complexity totals (advisory); on PRs, the docstring check and the Python part of `scripts/check_standard.py` (blocking); the writing check (blocking) |
 | `skill-lint` | `python scripts/lint_skills.py`: 0 errors across shipped `.og` files |
 | `eval` | `hachi eval run`: replays the eval corpus through the real loop; blocks loop regressions |
-| `frontend-contract` | re-export OpenAPI, `check:api` diff on `schema.d.ts`, frontend `typecheck`, Vitest, Biome formatting; on PRs, the frontend part of `scripts/check_standard.py` |
+| `frontend-contract` | `npm audit` on the packages the web UI ships (blocking on PRs, a warning on `main`); re-export OpenAPI, `check:api` diff on `schema.d.ts`, frontend `typecheck`, Vitest, Biome formatting; on PRs, the frontend part of `scripts/check_standard.py` |
 | `docker-smoke` | `docker compose config` + build the backend & frontend images |
 | `quality-gate` | Stable aggregate check that fails unless every CI quality job succeeds |
 
+Two more workflows report separately, so what they depend on can't change the result of `ci.yml`:
+
+- `macos.yml` runs the sqlite memory backend's tests on macOS.
+  GitHub cancels the job when it has no macOS machine free.
+  Its `macOS result` check then passes with the warning "Not tested on macOS", and it fails when the tests fail or stop halfway.
+- `qa-dashboard.yml` publishes the test report after `ci.yml` passes on `main` ([QA dashboard](../qa-dashboard.md)).
+
 Protect `main` with required pull requests, code-owner approval, and these status checks:
-`CI / Required quality gate` and `Pull request / Title, description, issue, and commits`.
-The aggregate check includes the full test suite, security, lint and type checks, skill lint, eval, frontend contract, and Docker smoke build.
+`Required quality gate`, `macOS result`, and `Title, description, issue, and commits`.
+The aggregate check includes every job in the table above.
 Keep the branch current with `main` before merging so the checks cover the latest base.
 
 `scripts/preflight.py` runs these same checks locally in one command.
