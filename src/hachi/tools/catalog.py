@@ -84,7 +84,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         # Voice input: transcribe/synthesize audio.  Provider resolved via
-        # ProviderRegistry.get_speech(); falls back to SpeechToText.from_env()
+        # ProviderRegistry.get_speech(); falls back to the saved settings
         # when registry is unavailable.
         name="voice",
         register_fn=lambda d: register_voice_tools(

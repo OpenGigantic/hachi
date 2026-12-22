@@ -483,23 +483,38 @@ If `allowed_models` is set, the list (and what `/model <name>` will switch to) i
 ### Voice input (speech-to-text)
 
 The `transcribe_audio` tool transcribes a local audio file via an OpenAI-compatible `/audio/transcriptions` endpoint.
-Credentials resolve lazily; the tool degrades to a "not configured" hint until set.
+Recordings go only to a server that you chose:
+
+1. The server for the key that `stt_api_key_env` under `[voice]` names, or for the key in `HACHI_STT_API_KEY`.
+2. Without either, the OpenAI-compatible provider in `[provider]` or `[providers]`, with its own address and key.
+
+An `OPENAI_API_KEY` in the environment isn't enough when your settings name another chat provider.
+To use it for speech, name it:
+
+```toml
+[voice]
+stt_api_key_env = "OPENAI_API_KEY"
+tts_api_key_env = "OPENAI_API_KEY"
+```
+
+Until a server is set, the tool answers with the setting that is missing.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `HACHI_STT_API_KEY` | `OPENAI_API_KEY` | API key for transcription (falls back to the OpenAI key). |
-| `HACHI_STT_BASE_URL` | `OPENAI_BASE_URL` or `https://api.openai.com/v1` | Whisper-compatible endpoint (e.g. Groq, a local server). |
+| `HACHI_STT_API_KEY` | unset | API key for transcription. |
+| `HACHI_STT_BASE_URL` | `OPENAI_BASE_URL` or `https://api.openai.com/v1` | Whisper-compatible endpoint (e.g. Groq). It needs its own key. |
 | `HACHI_STT_MODEL` | `whisper-1` | Transcription model id. |
 
 ### Voice output (text-to-speech)
 
 The `speak_text` tool synthesizes speech to a local audio file via an OpenAI-compatible `/audio/speech` endpoint.
-It follows the same lazy-cred + graceful-degradation pattern.
+Text goes only to a server that you chose, by the same rule with `tts_api_key_env` and `HACHI_TTS_API_KEY`.
+The tool can't use ElevenLabs, so with `tts_provider = "elevenlabs"` only the web chat speaks.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `HACHI_TTS_API_KEY` | `OPENAI_API_KEY` | API key for synthesis (falls back to the OpenAI key). |
-| `HACHI_TTS_BASE_URL` | `OPENAI_BASE_URL` or `https://api.openai.com/v1` | Speech-compatible endpoint. |
+| `HACHI_TTS_API_KEY` | unset | API key for synthesis, for the provider in `tts_provider`. |
+| `HACHI_TTS_BASE_URL` | `OPENAI_BASE_URL` or `https://api.openai.com/v1` | Speech-compatible endpoint. It needs its own key. |
 | `HACHI_TTS_MODEL` | `tts-1` | Synthesis model id. |
 | `HACHI_TTS_VOICE` | `alloy` | Default voice (provider-specific). |
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from hachi.core.config import read_env
+from hachi.core.config import ResolvedConfig, read_env
 from hachi.core.llm import Capability
 from hachi.core.providers.base import (
     AIProvider,
@@ -225,7 +225,11 @@ class ProviderRegistry:
 
             _retry = RetryPolicy.from_config(config)
             _voice_cfg = getattr(config, "voice", None)
-            _speech = OpenAICompatibleSpeechProvider.from_config(_voice_cfg, retry_policy=_retry)
+            _speech = OpenAICompatibleSpeechProvider.from_config(
+                _voice_cfg,
+                retry_policy=_retry,
+                config=config if isinstance(config, ResolvedConfig) else None,
+            )
             if _speech.capabilities():
                 reg.register(_speech)
                 logger.debug(

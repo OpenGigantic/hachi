@@ -3844,6 +3844,20 @@ for (const logo of logos) {
 - Avoid: When a price can come from two places, choose the place first, and then read every number from it.
 - Locked by: `tests/unit/core/llm/test_claude_models.py::test_each_kind_of_token_has_its_published_price`.
 
+### BB-382: Speech sent text and recordings to OpenAI because its key was in the environment
+
+- Symptom: With Ollama or Anthropic as the provider and `OPENAI_API_KEY` in the environment, `speak_text`, `transcribe_audio`, `transcribe_and_summarize`, and the web chat's voice sent what you wrote or said to OpenAI.
+  With ElevenLabs as the voice provider, `speak_text` still used OpenAI.
+  With a proxy as the chat provider, speech went around it to `api.openai.com`.
+  A speech address of another company, set without a key, received the OpenAI key.
+- Root cause: Six copies of the key lookup ended with `OPENAI_API_KEY`, whatever the settings said.
+- Fix: `src/hachi/core/providers/_speech_servers.py` chooses the server once, for the tools and the endpoints.
+  A key for speech decides, then the configured OpenAI-compatible provider, which `find_provider_access` finds the way chat does (BB-366).
+  Without either, the answer names the setting that is missing.
+- Avoid: `stt_provider = "openai"` isn't a choice either, because saving any voice setting writes that default.
+  Take a key and its address from the same place.
+- Locked by: `tests/integration/test_speech_provider.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

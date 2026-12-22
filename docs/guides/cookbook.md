@@ -469,8 +469,7 @@ Requires an OpenAI-compatible API key with Whisper access:
 
 ```toml
 [voice]
-stt_provider = "openai"
-# set OPENAI_API_KEY in your environment
+stt_api_key_env = "OPENAI_API_KEY"   # the variable that holds your key
 ```
 
 ### Text to speech
@@ -482,8 +481,9 @@ stt_provider = "openai"
 
 ```toml
 [voice]
-tts_provider = "openai"
-tts_voice    = "nova"   # alloy | echo | fable | onyx | nova | shimmer
+tts_provider    = "openai"
+tts_api_key_env = "OPENAI_API_KEY"
+tts_voice       = "nova"   # alloy | echo | fable | onyx | nova | shimmer
 ```
 
 ## Permissions & security tiers

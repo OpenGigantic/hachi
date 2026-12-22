@@ -26,6 +26,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+from hachi.core.config import load_effective_config
 from hachi.core.devices import (
     AudioPlayer,
     SpeechToText,
@@ -33,6 +34,12 @@ from hachi.core.devices import (
     VoiceError,
     probe_audio_info,
     summarize_transcript,
+)
+from hachi.core.providers import (
+    STT_SETUP,
+    TTS_SETUP,
+    build_speech_to_text,
+    build_text_to_speech,
 )
 from hachi.tools._file_labels import label_file_text
 from hachi.tools.os_tools import _normalize_user_path
@@ -78,15 +85,9 @@ def _make_transcribe_audio(gate: Any | None, stt: SpeechToText | None) -> Callab
             if not getattr(check, "allowed", True):
                 return f"Permission Denied: {getattr(check, 'reason', 'path not allowed')}"
 
-        active = stt or SpeechToText.from_env()
+        active = stt or build_speech_to_text(load_effective_config())
         if not active.is_configured():
-            # prose: off
-            return (
-                "Speech-to-text is not configured. Set OPENAI_API_KEY (or "
-                "HACHI_STT_API_KEY) — optionally HACHI_STT_BASE_URL / "
-                "HACHI_STT_MODEL for a non-OpenAI Whisper endpoint — then try again."
-            )
-            # prose: on
+            return STT_SETUP
         try:
             text = active.transcribe(target)
         except VoiceError as exc:
@@ -135,15 +136,9 @@ def _make_speak_text(gate: Any | None, tts: TextToSpeech | None) -> Callable[...
             if not getattr(check, "allowed", True):
                 return f"Permission Denied: {getattr(check, 'reason', 'path not allowed')}"
 
-        active = tts or TextToSpeech.from_env()
+        active = tts or build_text_to_speech(load_effective_config())
         if not active.is_configured():
-            # prose: off
-            return (
-                "Text-to-speech is not configured. Set OPENAI_API_KEY (or "
-                "HACHI_TTS_API_KEY) — optionally HACHI_TTS_BASE_URL / "
-                "HACHI_TTS_MODEL / HACHI_TTS_VOICE — then try again."
-            )
-            # prose: on
+            return f'{TTS_SETUP} This tool works only with tts_provider = "openai".'
         try:
             out = active.synthesize(text, target, voice=voice or None)
         except VoiceError as exc:
@@ -320,15 +315,9 @@ def _make_transcribe_and_summarize(
             if not getattr(check, "allowed", True):
                 return f"Permission Denied: {getattr(check, 'reason', 'path not allowed')}"
 
-        active = stt or SpeechToText.from_env()
+        active = stt or build_speech_to_text(load_effective_config())
         if not active.is_configured():
-            # prose: off
-            return (
-                "Speech-to-text is not configured. Set OPENAI_API_KEY (or "
-                "HACHI_STT_API_KEY) — optionally HACHI_STT_BASE_URL / "
-                "HACHI_STT_MODEL for a non-OpenAI Whisper endpoint — then try again."
-            )
-            # prose: on
+            return STT_SETUP
         try:
             transcript = active.transcribe(target)
         except VoiceError as exc:
@@ -359,7 +348,7 @@ def _make_transcribe_and_summarize(
 
 
 def _resolve_stt_from_registry(provider_registry: Any | None) -> SpeechToText | None:
-    """Resolve an STT backend from the ProviderRegistry, or ``None`` to fall back to env."""
+    """Resolve an STT backend from the ProviderRegistry, or ``None`` to use the settings."""
     if provider_registry is None:
         return None
     try:
@@ -378,7 +367,7 @@ def _resolve_stt_from_registry(provider_registry: Any | None) -> SpeechToText | 
 
 
 def _resolve_tts_from_registry(provider_registry: Any | None) -> TextToSpeech | None:
-    """Resolve a TTS backend from the ProviderRegistry, or ``None`` to fall back to env."""
+    """Resolve a TTS backend from the ProviderRegistry, or ``None`` to use the settings."""
     if provider_registry is None:
         return None
     try:
@@ -410,9 +399,8 @@ def register_voice_tools(
     :meth:`~hachi.core.providers.registry.ProviderRegistry.get_speech`, gaining
     resilience and capability-routing for free.  Explicit *stt* / *tts* arguments
     take precedence (back-compat: existing callers that pre-build the backends are
-    unchanged).  When neither is provided, the tools fall back to
-    :meth:`~hachi.core.devices.SpeechToText.from_env` / ``TextToSpeech.from_env``
-    at call time.
+    unchanged).  When neither is provided, the tools read the saved settings at call
+    time.
 
     Registers:
     - ``transcribe_audio``: STT, requires an API key

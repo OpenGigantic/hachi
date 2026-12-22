@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from hachi.core.llm._answer_wait import limit_first_answer
     from hachi.core.llm._background import (
         BackgroundModelError,
+        ProviderAccess,
+        find_provider_access,
         identify_provider,
         load_background_client,
         session_background_client,
@@ -63,6 +65,8 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "limit_first_answer": "_answer_wait",
     "BackgroundModelError": "_background",
+    "ProviderAccess": "_background",
+    "find_provider_access": "_background",
     "identify_provider": "_background",
     "load_background_client": "_background",
     "session_background_client": "_background",
@@ -122,6 +126,7 @@ __all__ = [
     "ModelRouter",
     "NoRouteError",
     "OpenAICompatibleClient",
+    "ProviderAccess",
     "ProviderReplyError",
     "RouteConstraints",
     "RoutingPolicy",
@@ -133,6 +138,7 @@ __all__ = [
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
     "create_llm_client",
+    "find_provider_access",
     "identify_provider",
     "known_pricing",
     "limit_first_answer",

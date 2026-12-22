@@ -23,11 +23,22 @@ for free without touching :mod:`~hachi.core.devices`.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
-from hachi.core.config import read_env
+from hachi.core.config import VoiceSettings, load_effective_config, read_env
 from hachi.core.llm import Capability
+from hachi.core.providers._speech_servers import (
+    STT_SETUP,
+    TTS_SETUP,
+    SpeechNotConfiguredError,
+    build_speech_to_text,
+    build_text_to_speech,
+)
 from hachi.core.resilience import HealthRecorder, RetryPolicy, resilient_call
+
+if TYPE_CHECKING:
+    from hachi.core.config import ResolvedConfig
 
 logger = logging.getLogger(__name__)
 
@@ -94,11 +105,11 @@ class OpenAICompatibleSpeechProvider:
             The transcript string.
 
         Raises:
-            RuntimeError: When no STT backend is configured.
+            SpeechNotConfiguredError: When no STT backend is configured.
             :class:`~hachi.core.devices.VoiceError`: On transcription failure.
         """
-        if self._stt is None:
-            raise RuntimeError("No STT backend configured on this SpeechProvider")
+        if self._stt is None or not self._stt.is_configured():
+            raise SpeechNotConfiguredError(STT_SETUP)
 
         import tempfile
         from pathlib import Path
@@ -138,11 +149,11 @@ class OpenAICompatibleSpeechProvider:
             Raw audio bytes.
 
         Raises:
-            RuntimeError: When no TTS backend is configured.
+            SpeechNotConfiguredError: When no TTS backend is configured.
             :class:`~hachi.core.devices.VoiceError`: On synthesis failure.
         """
-        if self._tts is None:
-            raise RuntimeError("No TTS backend configured on this SpeechProvider")
+        if self._tts is None or not self._tts.is_configured():
+            raise SpeechNotConfiguredError(TTS_SETUP)
 
         import tempfile
         from pathlib import Path
@@ -190,96 +201,28 @@ class OpenAICompatibleSpeechProvider:
         voice_cfg: Any | None = None,
         *,
         retry_policy: RetryPolicy | None = None,
+        config: ResolvedConfig | None = None,
     ) -> OpenAICompatibleSpeechProvider:
-        """Build from a ``VoiceSettings`` object or plain dict.
-
-        Precedence (matching established HACHI_* env-key pattern):
-          1. ``voice_cfg`` fields (``stt_api_key``, ``stt_base_url``, etc.)
-          2. ``HACHI_STT_*`` / ``HACHI_TTS_*`` env vars
-          3. ``OPENAI_API_KEY`` / ``OPENAI_BASE_URL`` fallback
-
-        This matches exactly the logic inside
-        :meth:`~hachi.core.devices.SpeechToText.from_env` and
-        :meth:`~hachi.core.devices.TextToSpeech.from_env`, so the fallback is
-        identical regardless of code path.
+        """Build the backends for the servers that the user chose.
 
         Args:
             voice_cfg: A :class:`~hachi.core.config.VoiceSettings` (or dict)
-                from the ``[voice]`` config section, or ``None`` to fall back
-                fully to env vars.
+                from the ``[voice]`` config section, or ``None`` when there is none.
+                Without a key in it, ``HACHI_STT_*`` and ``HACHI_TTS_*`` apply.
             retry_policy: Optional retry/circuit-breaker policy.
+            config: The settings that name the chat provider, which speech uses
+                when nothing is set for speech. Defaults to the saved settings.
 
         Returns:
-            A configured :class:`OpenAICompatibleSpeechProvider`.
+            An :class:`OpenAICompatibleSpeechProvider`, whose capabilities leave out
+            what has no server.
         """
-        from hachi.core.devices import SpeechToText, TextToSpeech
-
-        cfg: dict[str, Any] = {}
-        if voice_cfg is not None:
-            if isinstance(voice_cfg, dict):
-                cfg = voice_cfg
-            else:
-                try:
-                    cfg = voice_cfg.model_dump()
-                except AttributeError:
-                    # Fallback for plain objects.
-                    for attr in (
-                        "stt_api_key",
-                        "stt_base_url",
-                        "stt_model",
-                        "stt_api_key_env",
-                        "tts_api_key",
-                        "tts_base_url",
-                        "tts_model",
-                        "tts_voice",
-                        "tts_api_key_env",
-                    ):
-                        val = getattr(voice_cfg, attr, None)
-                        if val is not None:
-                            cfg[attr] = val
-
-        def _resolve_key(cfg_key: str, env_key: str, fallback_env: str) -> str | None:
-            """Return value from config, then env_key, then fallback_env."""
-            # Also handle api_key_env indirection: if cfg has stt_api_key_env, read that env.
-            key_env_field = cfg_key.replace("_api_key", "_api_key_env")
-            key_env_name = cfg.get(key_env_field)
-            if key_env_name:
-                val = read_env(key_env_name)
-                if val:
-                    return val
-            if cfg.get(cfg_key):
-                return str(cfg[cfg_key])
-            env_val = read_env(env_key)
-            if env_val:
-                return env_val
-            return read_env(fallback_env)
-
-        stt_api_key = _resolve_key("stt_api_key", "HACHI_STT_API_KEY", "OPENAI_API_KEY")
-        stt_base_url = (
-            cfg.get("stt_base_url") or read_env("HACHI_STT_BASE_URL") or read_env("OPENAI_BASE_URL")
+        settings = _with_voice(voice_cfg, config)
+        return cls(
+            stt=build_speech_to_text(settings),
+            tts=build_text_to_speech(settings),
+            retry_policy=retry_policy,
         )
-        stt_model = cfg.get("stt_model") or read_env("HACHI_STT_MODEL")
-
-        tts_api_key = _resolve_key("tts_api_key", "HACHI_TTS_API_KEY", "OPENAI_API_KEY")
-        tts_base_url = (
-            cfg.get("tts_base_url") or read_env("HACHI_TTS_BASE_URL") or read_env("OPENAI_BASE_URL")
-        )
-        tts_model = cfg.get("tts_model") or read_env("HACHI_TTS_MODEL")
-        tts_voice = cfg.get("tts_voice") or read_env("HACHI_TTS_VOICE")
-
-        stt = SpeechToText(
-            api_key=stt_api_key,
-            base_url=stt_base_url,
-            model=stt_model,
-        )
-        tts = TextToSpeech(
-            api_key=tts_api_key,
-            base_url=tts_base_url,
-            model=tts_model,
-            voice=tts_voice,
-        )
-
-        return cls(stt=stt, tts=tts, retry_policy=retry_policy)
 
 
 # ---------------------------------------------------------------------------
@@ -369,13 +312,10 @@ class ElevenLabsSpeechProvider:
             Raw audio bytes in the requested format.
 
         Raises:
-            RuntimeError: When no API key is configured.
+            SpeechNotConfiguredError: When no API key is configured.
         """
         if not self._api_key:
-            raise RuntimeError(
-                "ElevenLabs TTS is not configured. Set elevenlabs_api_key_env "
-                "in [voice] or HACHI_TTS_API_KEY in the environment"
-            )
+            raise SpeechNotConfiguredError(TTS_SETUP)
 
         resolved_voice = voice or self._voice_id
         api_key = self._api_key  # local for closure capture
@@ -432,12 +372,13 @@ class ElevenLabsSpeechProvider:
         voice_cfg: Any | None = None,
         *,
         retry_policy: RetryPolicy | None = None,
+        takes_speech_key: bool = True,
     ) -> ElevenLabsSpeechProvider:
         """Build from a :class:`~hachi.core.config.VoiceSettings` object.
 
         Precedence for the API key:
           1. ``voice_cfg.elevenlabs_api_key_env`` → read that env var
-          2. ``HACHI_TTS_API_KEY``
+          2. ``HACHI_TTS_API_KEY``, with *takes_speech_key*
           3. ``ELEVENLABS_API_KEY``
 
         The voice ID comes from ``voice_cfg.elevenlabs_voice_id`` or
@@ -447,6 +388,8 @@ class ElevenLabsSpeechProvider:
             voice_cfg: A :class:`~hachi.core.config.VoiceSettings` (or dict),
                 or ``None`` to fall back fully to env vars.
             retry_policy: Optional retry/circuit-breaker policy.
+            takes_speech_key: Whether ``HACHI_TTS_API_KEY`` is a key for ElevenLabs.
+                It belongs to the saved ``tts_provider``.
 
         Returns:
             A configured :class:`ElevenLabsSpeechProvider`.
@@ -474,7 +417,8 @@ class ElevenLabsSpeechProvider:
         if key_env_name:
             api_key = read_env(key_env_name)
         if not api_key:
-            api_key = read_env("HACHI_TTS_API_KEY") or read_env("ELEVENLABS_API_KEY")
+            speech_key = read_env("HACHI_TTS_API_KEY") if takes_speech_key else None
+            api_key = speech_key or read_env("ELEVENLABS_API_KEY")
 
         voice_id: str | None = cfg.get("elevenlabs_voice_id") or read_env(
             "HACHI_ELEVENLABS_VOICE_ID"
@@ -510,41 +454,7 @@ def build_stt_provider(
     """
     # STT is always OpenAI-compatible (Whisper).  Build STT side only; TTS=None
     # keeps capabilities() from advertising TTS on this instance.
-    from hachi.core.devices import SpeechToText
-
-    cfg: dict[str, Any] = {}
-    if voice_cfg is not None:
-        if isinstance(voice_cfg, dict):
-            cfg = voice_cfg
-        else:
-            try:
-                cfg = voice_cfg.model_dump()
-            except AttributeError:
-                for attr in ("stt_api_key", "stt_base_url", "stt_model", "stt_api_key_env"):
-                    val = getattr(voice_cfg, attr, None)
-                    if val is not None:
-                        cfg[attr] = val
-
-    def _resolve_key(cfg_key: str, env_key: str, fallback_env: str) -> str | None:
-        key_env_field = cfg_key.replace("_api_key", "_api_key_env")
-        key_env_name = cfg.get(key_env_field)
-        if key_env_name:
-            val = read_env(key_env_name)
-            if val:
-                return val
-        if cfg.get(cfg_key):
-            return str(cfg[cfg_key])
-        env_val = read_env(env_key)
-        if env_val:
-            return env_val
-        return read_env(fallback_env)
-
-    stt_api_key = _resolve_key("stt_api_key", "HACHI_STT_API_KEY", "OPENAI_API_KEY")
-    stt_base_url = (
-        cfg.get("stt_base_url") or read_env("HACHI_STT_BASE_URL") or read_env("OPENAI_BASE_URL")
-    )
-    stt_model = cfg.get("stt_model") or read_env("HACHI_STT_MODEL")
-    stt = SpeechToText(api_key=stt_api_key, base_url=stt_base_url, model=stt_model)
+    stt = build_speech_to_text(_with_voice(voice_cfg))
     return OpenAICompatibleSpeechProvider(stt=stt, tts=None, retry_policy=retry_policy)
 
 
@@ -552,6 +462,7 @@ def build_tts_provider(
     voice_cfg: Any | None = None,
     *,
     retry_policy: RetryPolicy | None = None,
+    provider: str | None = None,
 ) -> OpenAICompatibleSpeechProvider | ElevenLabsSpeechProvider:
     """Return the configured TTS provider (OpenAI or ElevenLabs).
 
@@ -561,72 +472,38 @@ def build_tts_provider(
     Args:
         voice_cfg: A :class:`~hachi.core.config.VoiceSettings` or ``None``.
         retry_policy: Optional retry/circuit-breaker policy.
+        provider: The provider for this call. Defaults to the saved ``tts_provider``.
 
     Returns:
         Either an :class:`OpenAICompatibleSpeechProvider` or an
         :class:`ElevenLabsSpeechProvider` configured for TTS.
     """
-    tts_provider_name: str = "openai"
-    if voice_cfg is not None:
-        try:
-            tts_provider_name = str(voice_cfg.tts_provider or "openai")
-        except AttributeError:
-            if isinstance(voice_cfg, dict):
-                tts_provider_name = str(voice_cfg.get("tts_provider", "openai"))
-
-    if tts_provider_name == "elevenlabs":
-        return ElevenLabsSpeechProvider.from_config(voice_cfg, retry_policy=retry_policy)
+    config = _with_voice(voice_cfg)
+    saved = config.voice.tts_provider if config.voice else "openai"
+    if (provider or saved) == "elevenlabs":
+        return ElevenLabsSpeechProvider.from_config(
+            voice_cfg, retry_policy=retry_policy, takes_speech_key=saved == "elevenlabs"
+        )
 
     # Default: OpenAI-compatible TTS.  Build TTS side only; STT=None so
     # capabilities() does not advertise STT on this TTS-only instance.
-    from hachi.core.devices import TextToSpeech
-
-    cfg: dict[str, Any] = {}
-    if voice_cfg is not None:
-        if isinstance(voice_cfg, dict):
-            cfg = voice_cfg
-        else:
-            try:
-                cfg = voice_cfg.model_dump()
-            except AttributeError:
-                for attr in (
-                    "tts_api_key",
-                    "tts_base_url",
-                    "tts_model",
-                    "tts_voice",
-                    "tts_api_key_env",
-                ):
-                    val = getattr(voice_cfg, attr, None)
-                    if val is not None:
-                        cfg[attr] = val
-
-    def _resolve_key(cfg_key: str, env_key: str, fallback_env: str) -> str | None:
-        key_env_field = cfg_key.replace("_api_key", "_api_key_env")
-        key_env_name = cfg.get(key_env_field)
-        if key_env_name:
-            val = read_env(key_env_name)
-            if val:
-                return val
-        if cfg.get(cfg_key):
-            return str(cfg[cfg_key])
-        env_val = read_env(env_key)
-        if env_val:
-            return env_val
-        return read_env(fallback_env)
-
-    tts_api_key = _resolve_key("tts_api_key", "HACHI_TTS_API_KEY", "OPENAI_API_KEY")
-    tts_base_url = (
-        cfg.get("tts_base_url") or read_env("HACHI_TTS_BASE_URL") or read_env("OPENAI_BASE_URL")
-    )
-    tts_model = cfg.get("tts_model") or read_env("HACHI_TTS_MODEL")
-    tts_voice = cfg.get("tts_voice") or read_env("HACHI_TTS_VOICE")
-    tts = TextToSpeech(api_key=tts_api_key, base_url=tts_base_url, model=tts_model, voice=tts_voice)
+    tts = build_text_to_speech(config, provider)
     return OpenAICompatibleSpeechProvider(stt=None, tts=tts, retry_policy=retry_policy)
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _with_voice(voice_cfg: object, config: ResolvedConfig | None = None) -> ResolvedConfig:
+    """Return the settings with *voice_cfg* as their ``[voice]`` section."""
+    voice = voice_cfg
+    if voice_cfg is not None and not isinstance(voice_cfg, VoiceSettings):
+        read = voice_cfg.get if isinstance(voice_cfg, dict) else partial(getattr, voice_cfg)
+        fields = {name: read(name, None) for name in VoiceSettings.model_fields}
+        voice = VoiceSettings.model_validate({k: v for k, v in fields.items() if v is not None})
+    return (config or load_effective_config()).model_copy(update={"voice": voice})
 
 
 def _media_type_to_ext(media_type: str) -> str:
