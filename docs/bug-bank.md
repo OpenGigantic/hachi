@@ -3753,6 +3753,17 @@ for (const logo of logos) {
   A failed turn shows the gateway's message after the text that had arrived.
 - Avoid: When a function reports a failure in its return value, send it to the clients as a field, and check what a client that only follows the stream sees.
 - Locked by: `tests/unit/gateway/test_unanswered_turn_fields.py`, `tests/unit/tui/cockpit/test_chat_unanswered_turn.py`, `tests/unit/core/agent/test_broken_reply.py`, `frontend/src/lib/data/domains/chat_unansweredTurn.test.ts`.
+### BB-377: `hachi session list` crashed on a damaged database, and two settings were dropped
+
+- Symptom: With a damaged `sessions.db`, `hachi session list` and the other commands that read it ended in a traceback.
+  `provider.stream_usage = false` and the whole `[eval_reports]` section did nothing, and Hachi called them unknown.
+- Root cause: Only the commands that start a session checked the databases (BB-355).
+  The code read both settings by name from a plain dict, and the settings models, which drop what they don't know, had no such fields.
+- Fix: Every command runs inside `naming_damaged_databases` in `src/hachi/cli/damaged_databases.py`, which names the damaged database when the command fails on one.
+  `ProviderSettings` has `stream_usage`, and `ResolvedConfig` has `eval_reports`.
+- Avoid: When you read a setting by name, add it to its settings model in the same change.
+  Don't add a setting that nothing reads.
+- Locked by: `tests/integration/test_damaged_database_start.py`, `tests/unit/core/test_settings_match_the_code.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

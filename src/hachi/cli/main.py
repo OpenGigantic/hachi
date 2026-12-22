@@ -39,6 +39,7 @@ from hachi.cli.commands.schedule import schedule_app
 from hachi.cli.commands.session import session_app
 from hachi.cli.commands.skill import skill_app
 from hachi.cli.commands.upgrade import register as register_upgrade_command
+from hachi.cli.damaged_databases import naming_damaged_databases
 from hachi.cli.launch import _launch_assistant
 from hachi.core.config import read_env
 
@@ -173,6 +174,7 @@ def _main(
     Run `hachi` with no command to start the assistant. Use a subcommand
     (run, setup, doctor, skill, ...) for everything else; `hachi -h` lists them.
     """
+    ctx.with_resource(naming_damaged_databases())  # Also covers the subcommand.
     if ctx.invoked_subcommand is not None:
         return
     _launch_assistant(repl=repl, resume=resume, continue_latest=continue_latest)

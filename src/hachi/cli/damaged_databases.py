@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import sqlite3
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,7 +14,7 @@ from rich.console import Console
 from rich.text import Text
 
 from hachi.core.config import get_hachi_paths
-from hachi.core.storage import is_damaged_database, set_aside_database
+from hachi.core.storage import is_damage, is_damaged_database, set_aside_database
 
 errors = Console(stderr=True)
 
@@ -62,18 +64,38 @@ def stop_if_database_damaged(*, thorough: bool = False) -> None:
     damaged = find_damaged(thorough=thorough)
     if not damaged:
         return
-    stops = any(db.needed for db in damaged)
-    start = "Hachi can't start, because" if stops else "Hachi is starting, but"
+    if any(db.needed for db in damaged):
+        _report("Hachi can't start, because", damaged, style="red")
+        raise typer.Exit(1)
+    _report("Hachi is starting, but", damaged, style="yellow")
+
+
+@contextmanager
+def naming_damaged_databases() -> Iterator[None]:
+    """Say which database is damaged when a command fails on one.
+
+    Raises:
+        typer.Exit: One of Hachi's databases is damaged.
+    """
+    try:
+        yield
+    except sqlite3.DatabaseError as exc:
+        damaged = find_damaged(thorough=True) if is_damage(exc) else []
+        if not damaged:
+            raise
+        _report("Hachi can't finish this command, because", damaged, style="red")
+        raise typer.Exit(1) from None
+
+
+def _report(opening: str, damaged: Sequence[HachiDatabase], *, style: str) -> None:
     subject = "this database is" if len(damaged) == 1 else "these databases are"
-    lines = [f"{start} {subject} damaged:", *describe(damaged), "Hachi didn't change anything."]
+    lines = [f"{opening} {subject} damaged:", *describe(damaged), "Hachi didn't change anything."]
     lines.append(
         "Run hachi doctor --fix to move the damaged file aside and start with a new one. "
         "The damaged file stays in the same folder. If you have a backup, run "
         "hachi restore <backup folder> after that."
     )
-    errors.print(Text("\n".join(lines), style="red" if stops else "yellow"), soft_wrap=True)
-    if stops:
-        raise typer.Exit(1)
+    errors.print(Text("\n".join(lines), style=style), soft_wrap=True)
 
 
 def describe(damaged: Sequence[HachiDatabase]) -> list[str]:

@@ -114,6 +114,7 @@ Below is a compact summary by section.
 | `api_key_ref` | str\|null | `null` | [SENSITIVE] Secret-store reference |
 | `allowed_models` | list[str] | `[]` | Allowlist; empty = no restriction |
 | `headers` | dict[str,str] | `{}` | [SENSITIVE] Extra HTTP headers |
+| `stream_usage` | bool | `true` | Ask an OpenAI-compatible server for the token count of a streamed reply. Spending caps need it, so turn it off only when the server rejects the request |
 
 ### [providers.\<name\>]
 
@@ -297,6 +298,14 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 | `endpoint` | str\|null | `null` | OTLP exporter endpoint URL |
 | `metrics_enabled` | bool | `false` | Also initialize the metrics facade |
 | `log_format` | str | `"text"` | Log format: `"text"` (default) \| `"json"` (correlated JSON logs) |
+
+### [eval_reports]
+
+| Key | Type | Default | Effect |
+|-----|------|---------|--------|
+| `enabled` | bool | `false` | While the gateway runs, write a report on failed turns to `eval-reports` in the state folder |
+| `interval_seconds` | int | `604800` | Seconds between two reports (one week) |
+| `limit` | int | `1000` | How many recorded turns each report reads at most |
 
 ### [channels.telegram]
 

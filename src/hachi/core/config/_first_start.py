@@ -83,10 +83,13 @@ def _is_written_by_default(provider: object) -> bool:
     """Whether *provider* is the complete table Hachi writes without a user's answer.
 
     A table written by hand differs, because it has no empty ``allowed_models`` and
-    ``headers``.
+    ``headers``. One from an earlier version lacks only the settings that came later.
     """
+    if not isinstance(provider, dict) or not {"allowed_models", "headers"} <= provider.keys():
+        return False
     default = ProviderSettings().model_dump(exclude_none=True)
-    return provider in (default, {**default, "api_key_env": "ANTHROPIC_API_KEY"})
+    complete = {**default, **provider}
+    return complete in (default, {**default, "api_key_env": "ANTHROPIC_API_KEY"})
 
 
 def _read_table(path: Path) -> dict[str, Any]:
