@@ -20,6 +20,7 @@ from textual.widgets import Static
 from hachi.core.display import EMPTY_VALUE
 from hachi.tui.cockpit.base import CockpitView
 from hachi.tui.theme import (
+    AMBER,
     BORDER_MUTED,
     BRAND,
     FOREGROUND,
@@ -212,6 +213,8 @@ class SettingsView(CockpitView):
 
         t.append("tier      ", style=_DIM)
         t.append(f"{tier}\n", style=MUTED)
+        if cfg and cfg.tier_notice:
+            t.append(f"{cfg.tier_notice}\n", style=AMBER)
 
         t.append("\n")
         t.append(

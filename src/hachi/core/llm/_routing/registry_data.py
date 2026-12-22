@@ -52,6 +52,8 @@ def _parse_entry(entry: dict[str, Any]) -> ModelDescriptor | None:
                 output_per_mtok=float(entry["output_per_mtok"]),
                 cache_read_mult=float(entry.get("cache_read_mult", 0.1)),
                 cache_write_mult=float(entry.get("cache_write_mult", 1.25)),
+                long_prompt_tokens=entry.get("long_prompt_tokens"),
+                long_prompt_mult=float(entry.get("long_prompt_mult", 1.0)),
             )
 
         tier_rank: int = int(entry.get("tier_rank", 50))

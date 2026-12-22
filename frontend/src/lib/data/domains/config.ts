@@ -41,7 +41,9 @@ interface GatewayAskBeforeSettings {
 }
 
 interface GatewayPermissionsSettings {
+  /** The tier in force, which can be stricter than the saved one. */
   tier?: 'sandbox' | 'guided' | 'unrestricted';
+  tier_notice?: string | null;
   ask_before?: GatewayAskBeforeSettings;
 }
 
@@ -143,6 +145,15 @@ export async function loadConfig(): Promise<void> {
   return dedupe('config', _loadConfigImpl);
 }
 
+/**
+ * Return the gateway's message when it can't use the settings file, or null for any
+ * other error. It names the file and the key to fix (BB-373).
+ */
+function settingsRefusal(err: unknown): string | null {
+  const isRefusal = err instanceof Error && 'code' in err && err.code === 'invalid_settings';
+  return isRefusal ? err.message : null;
+}
+
 async function _loadConfigImpl(): Promise<void> {
   if (USE_MOCKS) {
     // In mock mode, fixtures are already seeded, so just mark config as loaded.
@@ -172,6 +183,7 @@ async function _loadConfigImpl(): Promise<void> {
     const dailyCap = adaptSpendCap(rawConfig?.limits?.daily_cap_usd);
     useStore.getState().hydrate({
       safety,
+      safetyNotice: rawConfig?.permissions?.tier_notice ?? null,
       askRules,
       provider,
       taskCap: adaptSpendCap(rawConfig?.limits?.per_task_cap_usd),
@@ -181,12 +193,15 @@ async function _loadConfigImpl(): Promise<void> {
     });
 
     _hasEverSucceeded = true;
-  } catch {
+  } catch (err) {
+    const refusal = settingsRefusal(err);
+    if (refusal) useStore.getState().showToast(refusal, 'blocked');
     if (!_hasEverSucceeded) {
       // First-load failure: reset to safe defaults so we never present
       // the fixture provider/safety config as if it were real gateway data.
       useStore.getState().hydrate({
         safety: 'standard',
+        safetyNotice: "Hachi's settings didn't load, so the safety level in force is unknown.",
         provider: { name: 'anthropic', model: 'claude-haiku-4-5', key: '' },
         configLoaded: true,
       });
@@ -241,10 +256,15 @@ export async function setSafetyLive(level: SafetyLevel): Promise<void> {
     // Re-read config to confirm the write landed and clear any stale dedupe
     // result from a concurrent loadConfig() that ran before the PUT committed.
     await loadConfig();
-    useStore.getState().showToast('Safety level updated', 'success');
-  } catch {
+    if (useStore.getState().safety === level) {
+      useStore.getState().showToast('Safety level updated', 'success');
+    } else {
+      useStore.getState().showToast('Saved, but a stricter safety level still applies.', 'blocked');
+    }
+  } catch (err) {
     useStore.getState().setSafety(previous);
-    useStore.getState().showToast('Permissions not saved. Check that Hachi is running.', 'blocked');
+    const message = settingsRefusal(err) ?? 'Permissions not saved. Check that Hachi is running.';
+    useStore.getState().showToast(message, 'blocked');
   }
 }
 
@@ -269,12 +289,12 @@ export async function setAskRuleLive(id: string, on: boolean): Promise<void> {
       permissions: { ask_before: { [id]: on } },
     });
     useStore.getState().showToast(`"${ruleLabel}" updated`, 'success');
-  } catch {
+  } catch (err) {
     // Roll back the optimistic flip, because a silently-failed write must not look saved.
     useStore.getState().hydrate({ askRules: previousRules });
-    useStore
-      .getState()
-      .showToast(`Could not update "${ruleLabel}". Check that Hachi is running.`, 'blocked');
+    const message =
+      settingsRefusal(err) ?? `Could not update "${ruleLabel}". Check that Hachi is running.`;
+    useStore.getState().showToast(message, 'blocked');
   }
 }
 
@@ -321,9 +341,9 @@ export async function setSpendCapLive(
       cap === 'taskCap' ? { per_task_cap_usd: saved } : { daily_cap_usd: saved };
     try {
       await apiSend('PUT', '/config/limits', body);
-    } catch {
+    } catch (err) {
       showCap(previous);
-      store.showToast('Could not save limits. Try again', 'blocked');
+      store.showToast(settingsRefusal(err) ?? 'Could not save limits. Try again', 'blocked');
       return;
     }
     await loadDailySpend();

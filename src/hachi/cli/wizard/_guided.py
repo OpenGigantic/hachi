@@ -34,25 +34,27 @@ from hachi.core.config import (
     get_hachi_paths,
     load_effective_config,
     parse_cost_cap,
+    permissions_in_force,
     probe_provider_connection,
 )
+from hachi.core.security import TIER_DESCRIPTIONS
 
 SAFETY_OPTIONS: tuple[SelectOption, ...] = (
     SelectOption(
         value="sandbox",
         label="Sandbox",
-        description="Reads your Desktop, runs no commands",
+        description=TIER_DESCRIPTIONS["sandbox"].summary,
     ),
     SelectOption(
         value="guided",
         label="Guided",
-        description="Chosen folders, asks before risky actions",
+        description=TIER_DESCRIPTIONS["guided"].summary,
         badge="recommended",
     ),
     SelectOption(
         value="unrestricted",
         label="Unrestricted",
-        description="All files and commands, without asking",
+        description=TIER_DESCRIPTIONS["unrestricted"].summary,
     ),
 )
 
@@ -204,10 +206,12 @@ def _run_setup(
 def _starting_limits(inputs: _SetupInputs, tier: str | None) -> tuple[_SafetyChoice, float | None]:
     """Return the access and session spending limit to start from.
 
-    A flag comes first, then what settings.toml already holds, then guided access
+    A flag comes first, then the tier in force and the saved limit, then guided access
     with no limit.
     """
     chosen_tier = _parse_tier(tier)
+    if not chosen_tier and inputs.paths.permissions_file.exists():
+        chosen_tier = permissions_in_force(paths=inputs.paths).tier
     if not inputs.paths.global_config_toml.exists():
         return _SafetyChoice(chosen_tier or "guided", None), None
     config = load_effective_config(paths=inputs.paths)

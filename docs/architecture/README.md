@@ -110,6 +110,10 @@ Failed writes surface in the `jobs/failed` read-model (visible in the TUI badge)
 - MCP server toggles
 - Integration scopes
 
+The tier is in `settings.toml` too.
+`permissions_in_force` in `src/hachi/core/config/_permission_tier.py` builds the gate for a session from the strictest tier that either file or `HACHI_PERMISSION_TIER` names, and everything that shows the tier reads it there.
+`save_permission_tier` in the same module writes both files, and every place where a user chooses a tier calls it.
+
 `PermissionGate` wraps every OS-touching tool call and checks the gate at call time, not as a prompt.
 Denials emit `tool.call.denied` runtime events.
 
@@ -153,6 +157,9 @@ FastAPI control plane exposing:
 - `POST /sessions`: create a session (lazy-boots the agent)
 - `POST /sessions/{id}/messages`: send a message; returns JSON.
   After a restart, the owner's first message to a saved session starts its agent again.
+  `outcome` says how the turn ended, and `notice` says why when there is no answer from the model.
+  Show `notice` instead of `response` when it is there.
+  The `session.chat.completed` event has both fields too.
 - `GET  /sessions/{id}/events`: JSON snapshot of past events (paginated via `after`/`limit`)
 - `GET  /sessions/{id}/stream`: SSE event stream (the real live-update channel; auto-reconnects)
 - `GET  /health`: liveness probe

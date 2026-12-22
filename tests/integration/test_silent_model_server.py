@@ -21,8 +21,11 @@ from hachi.core.config import get_hachi_paths
 from hachi.core.llm import (
     AnthropicClient,
     BaseLLMClient,
+    Capability,
+    Message,
     OpenAICompatibleClient,
     ProviderReplyError,
+    load_background_client,
 )
 
 SHORT = 0.3  # The wait for a first answer in these tests, in seconds.
@@ -106,6 +109,24 @@ def test_server_that_never_answers_is_asked_once(
 
     assert server.requests == 1
     assert f"{server.url} did not start answering" in str(caught.value)
+
+
+def test_a_background_call_on_anthropic_waits_less_than_a_turn(
+    server: _QuietServer, monkeypatch: pytest.MonkeyPatch, isolated_hachi_home: Path
+) -> None:
+    """BB-356: a queued job waited as long as a turn, and held up the jobs behind it."""
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", server.url)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr("hachi.core.llm._background._ANTHROPIC_TIMEOUT_SECONDS", SHORT)
+    settings = get_hachi_paths().global_config_toml
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text('[provider]\nkind = "anthropic"\nmodel = "claude-haiku-5-5"\n')
+    client = load_background_client(Capability.SUMMARIZATION)
+
+    with pytest.raises(ProviderReplyError, match=f"within {SHORT:g} seconds"):
+        client.generate([Message(role="user", content="hi")])
+
+    assert server.requests == 1
 
 
 def test_model_that_thinks_longer_than_the_first_wait_is_not_cut_off(

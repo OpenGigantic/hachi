@@ -49,11 +49,16 @@ model = "claude-haiku-4-5"
 
 # type: list[str], default: []
 # effect: when non-empty, only these model ids are accepted via /model or --model.
-# allowed_models = ["claude-haiku-4-5", "claude-sonnet-4-5"]
+# allowed_models = ["claude-haiku-5-5", "claude-sonnet-5-6"]
 
 # type: dict[str, str], default: {}
 # effect: extra HTTP headers forwarded to the provider (e.g. tenant id, gateway auth).
 # [SENSITIVE] headers = { "X-Tenant-Id" = "acme", "Authorization" = "Bearer tok_…" }
+
+# type: bool, default: true
+# effect: asks an OpenAI-compatible server for the token count of a streamed reply.
+#         Spending caps need it. Set it to false only when the server rejects the request.
+# stream_usage = true
 
 # ---------------------------------------------------------------------------
 # [providers.<name>]: named additional providers for multi-model routing
@@ -108,9 +113,12 @@ temperature = 0.0
 # type: str, default: "guided"
 # effect: selects the PermissionGate enforcement level.
 # choices: "sandbox" | "guided" | "unrestricted"
-# "sandbox":      read-only; no shell or write access.
-# "guided":       agent may write inside workspace; shell commands need approval.
+# "sandbox":      read-only; can still search the web and open web addresses.
+# "guided":       changes files in the allowed folders and runs safe commands; asks
+#                 before other folders and commands, deleting a file, or sending an email.
 # "unrestricted": full tool access with no confirmation prompts.
+# device-permissions.og names a tier too, and Hachi uses the stricter one. Set both with
+# `hachi permissions --tier <tier>`.
 tier = "guided"
 
 [permissions.ask_before]
@@ -303,9 +311,11 @@ auto = false
 # type: dict[str, list[str]], default: {}
 # effect: ordered candidate model-id lists per capability name.
 # [routing.capabilities]
-# reasoning   = ["claude-sonnet-4-5", "claude-haiku-4-5"]
-# code        = ["claude-sonnet-4-5"]
-# vision      = ["claude-haiku-4-5"]
+# reasoning   = ["claude-sonnet-5-6", "claude-haiku-5-5"]
+# code        = ["claude-sonnet-5-6"]
+# vision      = ["claude-haiku-5-5"]
+# title_generation = ["claude-haiku-5-5"]   # session titles; default: this model on Anthropic, else your [provider] model
+# compaction  = ["claude-haiku-5-5"]   # summaries and memory; same default
 
 # type: list, default: []
 # effect: extra ModelDescriptor dicts to register (highest precedence in the registry).
@@ -410,6 +420,23 @@ configured = false
 # effect: enable Slack messaging tools.
 enabled = false
 configured = false
+
+# ---------------------------------------------------------------------------
+# [eval_reports]: scheduled report on failed turns
+# ---------------------------------------------------------------------------
+[eval_reports]
+# type: bool, default: false
+# effect: while the gateway runs, writes a report on failed turns to the state folder,
+#         under eval-reports.
+enabled = false
+
+# type: int, default: 604800 (1 week)
+# effect: seconds between two reports.
+interval_seconds = 604800
+
+# type: int, default: 1000
+# effect: how many recorded turns each report reads at most.
+limit = 1000
 
 # ---------------------------------------------------------------------------
 # [mcp_servers]: Model Context Protocol server registrations

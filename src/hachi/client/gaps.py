@@ -437,6 +437,7 @@ def placeholder_config() -> ConfigSnapshot:
         enable_session_history=True,
         enable_semantic_memory=True,
         limits=None,
+        tier_notice="The gateway can't be reached, so the tier in force is unknown.",
     )
 
 

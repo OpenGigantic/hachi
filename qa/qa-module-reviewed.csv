@@ -1,4 +1,7 @@
 module,reviewed_primary_category
+tests/integration/test_background_model_calls.py,LLM & Providers
+tests/integration/test_background_spending.py,LLM & Providers
+tests/integration/test_chat_provider.py,LLM & Providers
 tests/integration/test_command_containment.py,Security & Trust
 tests/integration/test_damaged_database_start.py,Persistence & Data Integrity
 tests/integration/test_episodes_from_files.py,Memory & Context
@@ -20,6 +23,7 @@ tests/integration/test_settings_file_problems.py,Configuration & Onboarding
 tests/integration/test_shared_memory_provider.py,Memory & Context
 tests/integration/test_silent_model_server.py,LLM & Providers
 tests/integration/test_sqlite_memory_session.py,Memory & Context
+tests/integration/test_unusable_spending_caps.py,Configuration & Onboarding
 tests/test_action_approval.py,Routing & Permissions
 tests/test_agent_session_shutdown.py,Core Runtime & Lifecycle
 tests/test_anthropic_truncated_tool_call.py,LLM & Providers
@@ -372,9 +376,14 @@ tests/unit/cli/test_waiting_notice.py,CLI & Terminal UI
 tests/unit/client/test_gateway_error_parsing.py,API & Gateway
 tests/unit/client/test_gateway_request_failures.py,API & Gateway
 tests/unit/client/test_gateway_runtime_calls.py,API & Gateway
+tests/unit/core/agent/test_broken_reply.py,Agent Orchestration
 tests/unit/core/agent/test_spend_caps.py,Agent Orchestration
 tests/unit/core/agent/test_tool_result_text.py,Agent Orchestration
 tests/unit/core/agent/test_turn_outcome.py,Agent Orchestration
+tests/unit/core/llm/test_background_client.py,LLM & Providers
+tests/unit/core/llm/test_claude_models.py,LLM & Providers
+tests/unit/core/llm/test_serving_provider.py,LLM & Providers
+tests/unit/core/llm/test_spend_scope.py,LLM & Providers
 tests/unit/core/llm/test_well_formed_text.py,Agent Orchestration
 tests/unit/core/runtime/test_file_text_extraction.py,Files & Workspace
 tests/unit/core/runtime/test_job_handlers.py,Jobs & Scheduling
@@ -400,6 +409,7 @@ tests/unit/core/test_memory_snapshot.py,Memory & Context
 tests/unit/core/test_memory_vectors.py,Memory & Context
 tests/unit/core/test_memory_writer.py,Memory & Context
 tests/unit/core/test_package_exports.py,Configuration & Onboarding
+tests/unit/core/test_settings_match_the_code.py,Configuration & Onboarding
 tests/unit/core/test_settings_problems.py,Configuration & Onboarding
 tests/unit/core/test_skills_paths.py,Agent Orchestration
 tests/unit/gateway/test_api_prefix_middleware.py,API & Gateway
@@ -412,6 +422,8 @@ tests/unit/gateway/test_provider_reply_errors.py,API & Gateway
 tests/unit/gateway/test_session_stream.py,API & Gateway
 tests/unit/gateway/test_spend_limits_update.py,API & Gateway
 tests/unit/gateway/test_slash_commands.py,API & Gateway
+tests/unit/gateway/test_unanswered_turn_fields.py,API & Gateway
+tests/unit/gateway/test_unusable_settings_reply.py,API & Gateway
 tests/unit/integrations/test_calendar_free_slot.py,Jobs & Scheduling
 tests/unit/integrations/test_google_client.py,Tools & Integrations
 tests/unit/integrations/test_google_drive_upload.py,Files & Workspace
@@ -433,6 +445,7 @@ tests/unit/tools/test_guided_command_execution.py,Security & Trust
 tests/unit/tools/test_keyword_memory_tools.py,Memory & Context
 tests/unit/tui/cockpit/test_chat_approval_modal.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_default_view.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_chat_unanswered_turn.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_data_dashboard.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_data_fallback.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_screen_boundaries.py,CLI & Terminal UI
@@ -445,3 +458,7 @@ tests/integration/test_sandbox_tier_session.py,Security & Trust
 tests/unit/core/security/test_read_only_tier.py,Security & Trust
 tests/unit/tools/test_file_content_labels.py,Security & Trust
 tests/integration/test_permission_tier_choice.py,Security & Trust
+tests/unit/tui/cockpit/test_permission_tier_display.py,CLI & Terminal UI
+tests/integration/test_permission_tier_texts.py,Security & Trust
+tests/integration/test_integration_result_labels.py,Security & Trust
+tests/unit/tools/test_code_and_image_labels.py,Security & Trust

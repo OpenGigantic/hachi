@@ -9,26 +9,19 @@ from __future__ import annotations
 import tomllib
 from typing import TYPE_CHECKING, Any
 
-from pydantic import ValidationError
-
-from hachi.core.config._settings import ProviderSettings, ResolvedConfig
-from hachi.core.config._settings_problems import describe_validation_error
-from hachi.core.errors import ConfigError
+from hachi.core.config._settings import ProviderSettings
+from hachi.core.config._settings_problems import SettingsFileError, load_settings
 from hachi.core.security import generate_permissions_og
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from hachi.core.config._paths import HachiPaths
-    from hachi.core.config._settings import PermissionTier
+    from hachi.core.config._settings import PermissionTier, ResolvedConfig
 
 # A start records "lightning" when it sets Hachi up by itself. The guided setup records
 # another tier, so the same provider table is a choice when it comes from there.
 _AUTOMATIC_SETUP_TIERS = (None, "lightning")
-
-
-class SettingsFileError(ConfigError):
-    """A settings file exists, but it can't be read or holds a value Hachi doesn't accept."""
 
 
 def load_saved_settings(paths: HachiPaths) -> ResolvedConfig:
@@ -43,13 +36,8 @@ def load_saved_settings(paths: HachiPaths) -> ResolvedConfig:
     Raises:
         SettingsFileError: If the file can't be parsed or holds an invalid value.
     """
-    path = paths.global_config_toml
-    saved = _read_table(path)
-    try:
-        return ResolvedConfig.model_validate(saved)
-    except ValidationError as exc:
-        problems = "\n".join(f"  {problem}" for problem in describe_validation_error(exc))
-        raise SettingsFileError(f"{path}:\n{problems}") from exc
+    saved = _read_table(paths.global_config_toml)
+    return load_settings(saved, {str(paths.global_config_toml): saved})
 
 
 def has_chosen_provider(
@@ -95,10 +83,13 @@ def _is_written_by_default(provider: object) -> bool:
     """Whether *provider* is the complete table Hachi writes without a user's answer.
 
     A table written by hand differs, because it has no empty ``allowed_models`` and
-    ``headers``.
+    ``headers``. One from an earlier version lacks only the settings that came later.
     """
+    if not isinstance(provider, dict) or not {"allowed_models", "headers"} <= provider.keys():
+        return False
     default = ProviderSettings().model_dump(exclude_none=True)
-    return provider in (default, {**default, "api_key_env": "ANTHROPIC_API_KEY"})
+    complete = {**default, **provider}
+    return complete in (default, {**default, "api_key_env": "ANTHROPIC_API_KEY"})
 
 
 def _read_table(path: Path) -> dict[str, Any]:

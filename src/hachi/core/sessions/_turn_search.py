@@ -32,12 +32,11 @@ _SCHEMA = (
     "CREATE VIEW turns AS SELECT id, content FROM messages WHERE role IN ('user', 'assistant')",
     "CREATE VIRTUAL TABLE turn_text USING fts5("
     f'content, content=turns, content_rowid=id, tokenize="{FTS_TOKENIZER}")',
-    # What is known about a message when it is logged. ``record_origin`` adds the rest, and a
-    # message from a version that didn't record it keeps this: typed by the user unless its
-    # text is marked as something else, and with unknown tools if it is an answer.
+    # What a message's own text says about it. A user's message is typed unless the text is
+    # marked as something else, and nothing here tells which tools an answer used.
     f"""CREATE VIEW logged_origin AS
-    SELECT id, session_id, is_typed, role = 'user' AND (NOT is_typed OR has_file),
-        CASE role WHEN 'user' THEN '[]' END
+    SELECT id, session_id, is_typed, role = 'user' AND (NOT is_typed OR has_file) AS has_outside,
+        CASE role WHEN 'user' THEN '[]' END AS tools
     FROM (
         SELECT id, session_id, role, instr(content, '{ATTACHED_FILE}') > 0 AS has_file,
             role = 'user'
@@ -54,7 +53,9 @@ _SCHEMA = (
     "CREATE TRIGGER turn_added AFTER INSERT ON messages"
     " WHEN new.role IN ('user', 'assistant') BEGIN"
     " INSERT INTO turn_text(rowid, content) VALUES (new.id, new.content);"
-    " INSERT INTO turn_origin SELECT * FROM logged_origin WHERE id = new.id; END",
+    # Until ``record_origin`` runs, nobody knows who sent the message (BB-381).
+    " INSERT INTO turn_origin SELECT id, session_id, 0, new.role = 'user', tools"
+    " FROM logged_origin WHERE id = new.id; END",
     "CREATE TRIGGER turn_removed AFTER DELETE ON messages"
     " WHEN old.role IN ('user', 'assistant') BEGIN"
     " INSERT INTO turn_text(turn_text, rowid, content)"
@@ -155,8 +156,9 @@ class TurnStore:
         used = None if tools is None else json.dumps(list(tools))
         with self._lock:
             self._conn.execute(
-                "UPDATE turn_origin SET from_user = from_user AND ?,"
-                " holds_outside_text = holds_outside_text OR NOT ? WHERE message_id ="
+                "UPDATE turn_origin SET (from_user, holds_outside_text) ="
+                " (SELECT is_typed AND ?, has_outside OR NOT ? FROM logged_origin"
+                " WHERE id = message_id) WHERE message_id ="
                 " (SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'user')",
                 (is_typed, is_typed, session_id),
             )

@@ -122,6 +122,17 @@ describe('SetupWizard: key step gate (BB-82)', () => {
 
 // ---- T6 / BB-82: Skip advances a step; Set up later closes ----
 
+describe('SetupWizard: safety level descriptions (BB-372)', () => {
+  it('says that the guarded level is read-only and never asks', () => {
+    setupAt({ step: 2, keyAlreadySet: true });
+    render(<SetupWizard />);
+
+    const guarded = screen.getByRole('radio', { name: /Guarded/ });
+    expect(guarded.textContent).toContain('read-only');
+    expect(guarded.textContent).not.toContain('asks before');
+  });
+});
+
 describe('SetupWizard: Skip and Set-up-later (BB-82)', () => {
   it('Skip button is hidden on KEY_STEP when keyAlreadySet=false', () => {
     setupAt({ step: 1, keyAlreadySet: false });
@@ -228,6 +239,30 @@ describe('SetupWizard: openSetup step preservation (BB-82)', () => {
     } as Parameters<typeof useStore.setState>[0]);
     useStore.getState().openSetup();
     expect(useStore.getState().setup.step).toBe(0);
+  });
+
+  it('openSetup starts from the safety level in force, not from standard (BB-369)', () => {
+    const { setup } = useStore.getState();
+    useStore.setState({
+      safety: 'guarded',
+      setup: { ...setup, step: 0, completed: false, safety: 'standard' },
+    });
+
+    useStore.getState().openSetup();
+
+    expect(useStore.getState().setup.safety).toBe('guarded');
+  });
+
+  it('openSetup keeps the level already picked in a setup that was left halfway (BB-369)', () => {
+    const { setup } = useStore.getState();
+    useStore.setState({
+      safety: 'open',
+      setup: { ...setup, step: 3, completed: false, safety: 'guarded' },
+    });
+
+    useStore.getState().openSetup();
+
+    expect(useStore.getState().setup.safety).toBe('guarded');
   });
 
   it('setupNext on the final step sets completed=true', () => {

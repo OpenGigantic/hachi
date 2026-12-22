@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent import read_ending
 from hachi.gateway._session_ownership import OwnerAccess
 from hachi.gateway._startup import GatewayStartup, startup_timeout_seconds
+from hachi.gateway.turn_endings import ending_fields
 
 if TYPE_CHECKING:
     from hachi.gateway.saved_sessions import SavedSessions
@@ -484,6 +486,7 @@ class GatewayControlPlane:
         return {
             "session_id": response.session_id,
             "response": response.response,
+            **ending_fields(read_ending(response.response)),
         }
 
     def get_or_create_session(
@@ -658,12 +661,13 @@ class GatewayControlPlane:
                     }
                 )
             elif role == "assistant":
+                ending = read_ending(content)
                 seq += 1
                 events.append(
                     {
                         "sequence": seq,
                         "event_type": "text.stream.delta",
-                        "payload": {"text": content},
+                        "payload": {"text": ending.text},
                         "time": ts,
                     }
                 )
@@ -672,7 +676,7 @@ class GatewayControlPlane:
                     {
                         "sequence": seq,
                         "event_type": "session.chat.completed",
-                        "payload": {"model": msg.get("model")},
+                        "payload": {"model": msg.get("model"), **ending_fields(ending)},
                         "time": ts,
                     }
                 )

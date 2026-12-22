@@ -66,6 +66,7 @@ class SpendScope:
         """
         self.registry = registry
         self.daily_budget: DailyBudget | None = None
+        self.recorded_usd = 0.0  # how much of the session's cost the daily ledger holds
         self._turn_start: CostSnapshot | None = None
         self._shown_warnings: set[str] = set()
         self._lock = threading.Lock()
@@ -88,6 +89,25 @@ class SpendScope:
         same per-turn caps instead of getting a full allowance of its own.
         """
         return self._turn_start or spent
+
+    def record_new_spend(
+        self, read_total_usd: Callable[[], float], write: Callable[[float], None]
+    ) -> None:
+        """Add what the session has spent since the last call to the daily ledger.
+
+        A turn and a title can finish at the same time, so the lock covers reading the
+        total and writing the difference, and each dollar is written once (BB-368). If
+        *write* fails, the next call writes the amount again.
+
+        Args:
+            read_total_usd: Returns the session's total cost.
+            write: Adds an amount in USD to the ledger.
+        """
+        with self._lock:
+            total_usd = read_total_usd()
+            if total_usd > self.recorded_usd:
+                write(total_usd - self.recorded_usd)
+            self.recorded_usd = total_usd
 
     def claim_warning(self, message: str) -> bool:
         """Return whether the session has not shown *message* yet, and mark it as shown."""

@@ -9,6 +9,7 @@ from concurrent.futures import Future
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from hachi.cli.gateway_runtime._conversation import carry_session
 from hachi.cli.gateway_runtime._ownership import run_with_session_store
 from hachi.core.config import get_hachi_paths
 from hachi.core.security import get_approval_registry
@@ -351,8 +352,8 @@ class _RuntimeBase:
     def _reload_agents(self) -> None:
         """Reboot cached agents so provider changes apply to live sessions.
 
-        Replacements keep each session's chat lock, so queued turns use the
-        current agent. Failed boots leave the current agent in place.
+        Replacements keep each session's conversation and chat lock, so queued turns
+        use the current agent. Failed boots leave the current agent in place.
         """
         with self._agents_lock:
             sessions = list(self._agents.items())
@@ -365,7 +366,6 @@ class _RuntimeBase:
 
             try:
                 fresh = self._boot_session_agent(session_id)
-                fresh.surface = getattr(old, "surface", "cli")
             except Exception:  # A failed boot leaves the existing agent usable.
                 _logger.warning(
                     "Failed to reload agent for session %r",
@@ -374,6 +374,7 @@ class _RuntimeBase:
                 )
                 continue
 
+            carry_session(old, fresh)
             with self._agents_lock:
                 replaced = self._agents.get(session_id) is old
                 if replaced:
@@ -503,11 +504,10 @@ class _RuntimeBase:
 
     def delete_session_record(self, session_id: str) -> bool:
         """Permanently delete a persisted session from the store. True if it existed."""
-        return bool(
-            self._with_session_store(
-                lambda s: s.delete_session(session_id), create_if_missing=False
-            )
+        deleted = self._with_session_store(
+            lambda s: s.delete_session(session_id), create_if_missing=False
         )
+        return bool(deleted)
 
     def runtime_events(self, session_id: str | None, limit: int) -> list[dict[str, Any]]:
         if session_id:

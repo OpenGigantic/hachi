@@ -157,10 +157,11 @@ def review_call(
     if not any(cap.limit > 0 for cap in caps) or isinstance(client, UnconfiguredLLMClient):
         return CallReview()
     model = str(getattr(client, "model", "unknown"))
+    input_tokens = estimate_input_tokens(**request)
     estimate = estimate_call(
-        estimate_input_tokens(**request),
+        input_tokens,
         int(getattr(client, "max_tokens", 0) or 0),
-        known_pricing(model, scope.registry),
+        known_pricing(model, scope.registry, input_tokens),
     )
     reason = crossed_cap_reason(caps, estimate)
     return CallReview(

@@ -114,11 +114,16 @@ Below is a compact summary by section.
 | `api_key_ref` | str\|null | `null` | [SENSITIVE] Secret-store reference |
 | `allowed_models` | list[str] | `[]` | Allowlist; empty = no restriction |
 | `headers` | dict[str,str] | `{}` | [SENSITIVE] Extra HTTP headers |
+| `stream_usage` | bool | `true` | Ask an OpenAI-compatible server for the token count of a streamed reply. Spending caps need it, so turn it off only when the server rejects the request |
 
 ### [providers.\<name\>]
 
 Named additional providers for multi-model routing.
 They take the same fields as `[provider]`.
+
+Hachi sends chat, images, and sub-agent tasks only to `[provider]` and to the providers you name here.
+An API key in the environment doesn't add a provider.
+Only when no provider is set does Hachi pick one from the keys it finds.
 
 ### [agent]
 
@@ -147,7 +152,7 @@ An invalid name is ignored (the host is used) rather than propagated to an API.
 |-----|------|---------|--------|
 | `tier` | str | `"guided"` | PermissionGate enforcement level |
 
-`tier` choices: `"sandbox"` (read-only), `"guided"` (workspace write + shell approval), `"unrestricted"` (no confirmation prompts).
+`tier` choices: `"sandbox"` (read-only), `"guided"` (works in the allowed folders, asks before risky actions), `"unrestricted"` (no confirmation prompts).
 
 In the `"sandbox"` tier, Hachi reads files in the allowed folders, searches the web, uses its skills, and reads from the accounts you connected.
 It still saves what it learns to its own memory.
@@ -155,6 +160,19 @@ It can't change files, send messages, or change skills, schedules, or settings, 
 It also can't use tools from MCP servers, or skill tools that send anything other than a `GET` request, because Hachi can't tell what those change.
 The tier decides this even when `device-permissions.og` says `allow_write=true`.
 If you turn on the terminal in that file, only commands that read can run, such as `cat`, `find`, and `git log`.
+
+The `"sandbox"` tier isn't offline.
+A web address can carry data out, so text that Hachi read in a file can leave your computer in a search, in the address of a page it opens, or in a `GET` request.
+Keep files that must stay private out of the allowed folders.
+
+When you choose a tier with `hachi config-set safety_tier`, `hachi permissions --tier`, setup, or either UI, Hachi saves it in both `settings.toml` and `device-permissions.og`.
+A choice in a UI applies to open sessions too, once the turn that is running ends.
+Every other choice applies to the next session.
+
+If you edit one of the two files by hand and they name different tiers, Hachi uses the stricter one, because it can't tell which one you meant.
+`hachi doctor`, `hachi permissions`, and both UIs show the tier in force and which file says what.
+To settle it, choose a tier again in one of the ways above.
+A missing `device-permissions.og` counts as `"sandbox"`, and so does a file or a tier name that Hachi can't read.
 
 When you change the tier, Hachi keeps the rules you set in `device-permissions.og`, such as your folders, commands, and comments.
 Rules you didn't change get the new tier's defaults.
@@ -199,6 +217,10 @@ All values default to `null` (no cap).
 | `max_session_tokens` | int\|null | Per-session token limit (input + output) |
 | `max_turn_tokens` | int\|null | Per-turn token limit (input + output of every call in the turn) |
 
+A cap must be a finite number of 0 or more, and a token cap must be a whole number.
+0 means no cap.
+Hachi doesn't start with any other cap, because it couldn't stop anything, and says which file or environment variable to fix.
+
 Before each model call, Hachi adds the most that the call could use to what is already spent, and refuses the call if the total would cross a cap.
 The most a call could use is the prompt plus `agent.max_tokens` of output.
 Sub-agents count toward the session, turn, and daily caps of the session that started them.
@@ -218,7 +240,9 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
   Text that is mostly numbers, hashes, or encoded data can use more tokens than the estimate.
 - An answer that Hachi has already paid for is returned even when it reaches a cap.
   The cap then stops the next call.
-- Background calls, such as saving facts to memory or summarizing a long conversation, are not checked before they run.
+- Background calls count toward the daily cap, and Hachi checks the session and daily caps before each one.
+  When a cap leaves no room, Hachi skips the call and logs which cap it was.
+  The session then keeps a title made from your first message, the conversation is shortened without a summary, or the facts from that turn aren't saved to memory.
 
 ### [memory]
 
@@ -273,6 +297,30 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 | `capabilities` | dict[str, list[str]] | `{}` | Ordered candidate model-id lists per capability |
 | `model_overrides` | list | `[]` | Extra ModelDescriptor dicts (highest registry precedence) |
 
+A model goes to the provider that lists it, as its `model` or in its `allowed_models`.
+A model that no provider lists goes to your first provider of that vendor's kind, such as `anthropic` for a `claude-` model.
+Hachi warns about a model that none of your providers serves, and answers with the model in `[provider]` instead.
+An image needs a model that reads images from one of your providers; without one, `view_image` says what to set.
+
+Hachi also calls a model in the background, to title a session, to summarize a long conversation, and to save facts to memory.
+These calls use the provider in `[provider]`, whatever other API keys are in the environment.
+On Anthropic they use `claude-haiku-5-5`, its cheapest model, and on any other provider they use the model in `[provider]`.
+To use another model for them, name it under `[routing.capabilities]`:
+
+```toml
+[routing.capabilities]
+title_generation = ["claude-sonnet-5-6"]
+compaction = ["claude-sonnet-5-6"]   # summaries and memory
+```
+
+- If another provider serves the model, set that provider up under `[providers.<name>]`, with the model as its `model` or in its `allowed_models`.
+- Hachi warns about a model that no configured provider serves, and uses the default instead.
+- `default_model` and `auto` don't change these calls.
+- If `allowed_models` in `[provider]` is set and leaves out `claude-haiku-5-5`, Anthropic calls use your own model.
+- Saving facts needs a model that supports tool calls.
+  When a model doesn't call the tool, Hachi logs a warning and `hachi serve` prints a line.
+- A save that is still waiting when you change the provider is dropped with a warning, so text from a chat with one provider doesn't go to another.
+
 #### [routing.resilience]
 
 | Key | Type | Default | Effect |
@@ -305,6 +353,14 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 | `endpoint` | str\|null | `null` | OTLP exporter endpoint URL |
 | `metrics_enabled` | bool | `false` | Also initialize the metrics facade |
 | `log_format` | str | `"text"` | Log format: `"text"` (default) \| `"json"` (correlated JSON logs) |
+
+### [eval_reports]
+
+| Key | Type | Default | Effect |
+|-----|------|---------|--------|
+| `enabled` | bool | `false` | While the gateway runs, write a report on failed turns to `eval-reports` in the state folder |
+| `interval_seconds` | int | `604800` | Seconds between two reports (one week) |
+| `limit` | int | `1000` | How many recorded turns each report reads at most |
 
 ### [channels.telegram]
 
@@ -444,7 +500,7 @@ kind = "anthropic"
 model = "claude-haiku-4-5"
 # Hard guardrail: when set, ONLY these models may be selected via /model.
 # Leave empty (or omit) to allow any model the provider exposes.
-allowed_models = ["claude-haiku-4-5", "claude-sonnet-4-5"]
+allowed_models = ["claude-haiku-4-5", "claude-sonnet-5-6"]
 ```
 
 In the TUI, `/model` lists the models the provider currently exposes (discovered live via the provider's models API, falling back to a curated list when offline).
@@ -499,14 +555,17 @@ They are interpreted in the resolved zone and sent with that offset attached, so
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `HACHI_PERMISSION_TIER` | unset | Override the permission tier (`sandbox`/`guided`/`unrestricted`). |
+| `HACHI_PERMISSION_TIER` | unset | Use this permission tier (`sandbox`/`guided`/`unrestricted`) if it is stricter than the saved one. It can't make the tier looser. |
 | `HACHI_MAX_SESSION_COST_USD` | `0` (off) | Refuse a model call that could take the session's estimated spend past this (USD). |
 | `HACHI_MAX_SESSION_TOKENS` | `0` (off) | Refuse a model call that could take the session's total tokens past this. |
+| `HACHI_MAX_TURN_COST_USD` | `0` (off) | Refuse a model call that could take the turn's estimated spend past this (USD). |
+| `HACHI_MAX_TURN_TOKENS` | `0` (off) | Refuse a model call that could take the turn's total tokens past this. |
+| `HACHI_MAX_DAILY_COST_USD` | `0` (off) | Refuse a model call that could take today's estimated spend (UTC) past this (USD). |
 | `HACHI_CHANNEL_RATE_LIMIT` | `30` | Max channel-webhook messages per sender per minute. |
 | `HACHI_OPENAI_RATE_LIMIT` | `60` | Max `/v1/chat/completions` requests per minute. |
 | `HACHI_CHANNEL_ALLOWLIST` | unset | Comma list of `sender` or `channel:sender` allowed to use the webhook. |
 
-Budget caps can also be set in `settings.toml`:
+Budget caps can also be set in `settings.toml`, which wins over a variable:
 
 ```toml
 [limits]

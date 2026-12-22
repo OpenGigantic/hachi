@@ -8,7 +8,7 @@ a user's value can equal some tier's default (BB-371).
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -54,6 +54,20 @@ def tier_of(rules: Rules, defaults: Defaults) -> str:
     """Return the tier that *rules* name, or the strictest one if they name none."""
     tier = rules.get(TIER_SECTION, PermissionNode()).config.get("tier", _FALLBACK_TIER)
     return tier if tier in defaults else _FALLBACK_TIER
+
+
+def limit_rules(rules: Rules, at_most: Iterable[str], defaults: Defaults) -> Rules:
+    """Return *rules* as they apply in the strictest of their own tier and *at_most*.
+
+    Args:
+        rules: The rules in the file.
+        at_most: Tiers that the result may not be looser than. An unknown one is the strictest.
+        defaults: The default rules of every tier, strictest first.
+    """
+    order = list(defaults)
+    known = [tier if tier in defaults else _FALLBACK_TIER for tier in at_most]
+    strictest = min([tier_of(rules, defaults), *known], key=order.index)
+    return rules_for_tier(rules, strictest, defaults)
 
 
 def split_items(value: str) -> list[str]:

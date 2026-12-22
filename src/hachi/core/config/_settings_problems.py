@@ -6,21 +6,19 @@ A rejected value stays out of every message, because a header can hold a token.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
-from hachi.core.config._cost_caps import InvalidCostCapError, parse_cost_cap
-from hachi.core.config._settings import LimitsSettings, ResolvedConfig
+from hachi.core.config._settings import ResolvedConfig
+from hachi.core.errors import ConfigError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
     from pydantic_core import ErrorDetails
-
-_COST_CAPS = tuple(name for name in LimitsSettings.model_fields if name.endswith("_cost_usd"))
 
 # What to write instead, by the start of pydantic's error type.
 _SUGGESTIONS = {
@@ -42,14 +40,50 @@ class SettingsProblem:
         key: The dotted key, such as ``limits.max_turn_tokens``.
         reason: What is wrong with it.
         suggestion: What to write instead.
+        source: The file, or the environment, that it is in, when that is known.
     """
 
     key: str
     reason: str
     suggestion: str = ""
+    source: str = ""
 
     def __str__(self) -> str:
         return f"{self.key}: {self.reason}. {self.suggestion}".rstrip()
+
+
+class SettingsFileError(ConfigError, ValueError):
+    """A settings file exists, but it can't be read or holds a value Hachi doesn't accept.
+
+    Attributes:
+        problems: The values that Hachi can't use. Empty when a file can't be parsed.
+    """
+
+    def __init__(self, detail: str, problems: tuple[SettingsProblem, ...] = ()) -> None:
+        super().__init__(detail, code="config.unusable_settings")
+        self.problems = problems
+
+
+def load_settings(
+    merged: Mapping[str, Any], layers: Mapping[str, Mapping[str, Any]]
+) -> ResolvedConfig:
+    """Return the settings in *merged*, or say which source holds a value Hachi can't use.
+
+    Args:
+        merged: The settings from every source together.
+        layers: What each source holds, from the lowest precedence to the highest.
+
+    Raises:
+        SettingsFileError: A value can't be used. The message names its source and key.
+    """
+    try:
+        return ResolvedConfig.model_validate(merged)
+    except ValidationError as exc:
+        problems = tuple(
+            replace(problem, source=_find_source(problem.key, layers)) for problem in _describe(exc)
+        )
+        lines = [f"{problem.source}:\n  {problem}" for problem in problems]
+        raise SettingsFileError("\n".join(lines), problems) from exc
 
 
 def find_unknown_keys(table: Mapping[str, Any]) -> list[SettingsProblem]:
@@ -66,28 +100,34 @@ def find_bad_values(table: Mapping[str, Any]) -> list[SettingsProblem]:
     try:
         ResolvedConfig.model_validate(table)
     except ValidationError as exc:
-        return describe_validation_error(exc)
-    limits = table.get("limits", {})
-    problems = []
-    for name in _COST_CAPS:
-        if limits.get(name) is None:
-            continue
-        try:
-            parse_cost_cap(limits[name], name)
-        except InvalidCostCapError:
-            reason = "The cap must be a finite number, 0 or more"
-            problems.append(SettingsProblem(f"limits.{name}", reason, "Write 0 for no cap."))
-    return problems
+        return _describe(exc)
+    return []
 
 
-def describe_validation_error(exc: ValidationError) -> list[SettingsProblem]:
+def _describe(exc: ValidationError) -> list[SettingsProblem]:
     """Return a problem for each value that the settings models rejected."""
     return [
         SettingsProblem(
-            ".".join(str(part) for part in error["loc"]), error["msg"], _suggest_value(error)
+            ".".join(str(part) for part in error["loc"]),
+            error["msg"].removeprefix("Value error, "),
+            _suggest_value(error),
         )
         for error in exc.errors(include_url=False)
     ]
+
+
+def _find_source(key: str, layers: Mapping[str, Mapping[str, Any]]) -> str:
+    """Return the source with the highest precedence that sets *key* or a section above it."""
+    found = ""
+    for source, layer in layers.items():
+        value: object = layer
+        for part in key.split("."):
+            if not isinstance(value, dict):
+                break
+            value = value.get(part)
+        if value is not None:
+            found = source
+    return found
 
 
 def _suggest_value(error: ErrorDetails) -> str:

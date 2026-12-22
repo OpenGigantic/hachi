@@ -2395,6 +2395,9 @@ export interface components {
             response: string;
             /** Session Id */
             session_id?: string | null;
+            outcome?: components["schemas"]["TurnOutcome"] | null;
+            /** Notice */
+            notice?: string | null;
         };
         /**
          * SetupApplyRequest
@@ -2414,6 +2417,12 @@ export interface components {
             /** Kennel Id */
             kennel_id: string;
         };
+        /**
+         * TurnOutcome
+         * @description How a turn ended.
+         * @enum {string}
+         */
+        TurnOutcome: "finished" | "empty" | "spending_limit" | "step_limit" | "time_limit" | "cancelled" | "suspended" | "cut_off" | "broken_off";
         /** ValidationError */
         ValidationError: {
             /** Location */

@@ -53,6 +53,7 @@ Every write goes through the memory guard first; a blocked one is kept in `memor
 
 1. Auto-sync: after every clean turn, `sync_turn` queues a durable `extract_fact` job (`core/runtime/job_handlers.py`).
    The job asks the model for typed nodes (facts, preferences, rules, and so on) and writes them to the memory files through `MemoryWriter`, which refreshes the index so the next turn can recall them.
+   The model is the one in `[provider]`, or the one you name for `compaction` in [`[routing.capabilities]`](configuration.md#routing).
    Exchanges under 30 characters are skipped, and `_is_substantive_fact` drops extracted facts that are trivial, such as "ok" or "thanks".
 2. Tools: `core_save_memory` saves workspace facts, and `core_save_user_profile` saves profile facts, through the session's memory provider.
    `/remember` and `POST /memory/facts` do the same.

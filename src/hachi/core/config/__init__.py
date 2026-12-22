@@ -4,10 +4,12 @@ Code outside this package imports only the names below. The modules inside are
 private: ``_settings`` defines the settings models, ``_loader`` reads them from the
 settings files and the environment (the one place that reads environment
 variables), ``_validate`` checks the loaded settings, ``_settings_problems`` finds
-misspelled keys and bad values in the file, ``_cost_caps`` checks a cost cap that the
-user sets, ``_paths`` resolves Hachi's folders, ``_timezones`` resolves the
-user's timezone, ``_onboarding`` runs first-run setup, ``_first_start`` keeps that
-setup off a provider the user chose, and ``_suggestion_chips`` picks the starter prompts.
+misspelled keys and bad values in the file, ``_cost_caps`` checks a spending cap that the
+user sets, ``_enforced_caps`` adds the caps that the environment sets, ``_paths``
+resolves Hachi's folders, ``_timezones`` resolves the user's timezone, ``_permission_tier``
+saves the permission tier and tells which one is in force, ``_onboarding`` runs
+first-run setup, ``_first_start`` keeps that setup off a provider the user chose, and
+``_suggestion_chips`` picks the starter prompts.
 """
 
 from typing import TYPE_CHECKING
@@ -16,11 +18,8 @@ from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
     from hachi.core.config._cost_caps import InvalidCostCapError, parse_cost_cap
-    from hachi.core.config._first_start import (
-        SettingsFileError,
-        load_saved_settings,
-        write_first_permissions,
-    )
+    from hachi.core.config._enforced_caps import resolve_enforced_caps
+    from hachi.core.config._first_start import load_saved_settings, write_first_permissions
     from hachi.core.config._loader import (
         load_effective_config,
         read_env,
@@ -44,6 +43,11 @@ if TYPE_CHECKING:
         resolve_provider_model,
     )
     from hachi.core.config._paths import HachiPaths, ensure_directories, get_hachi_paths
+    from hachi.core.config._permission_tier import (
+        PermissionsInForce,
+        permissions_in_force,
+        save_permission_tier,
+    )
     from hachi.core.config._provider_answers import apply_connection_answers, is_same_address
     from hachi.core.config._settings import (
         EvalReportSettings,
@@ -62,8 +66,8 @@ if TYPE_CHECKING:
         default_config,
     )
     from hachi.core.config._settings_problems import (
+        SettingsFileError,
         SettingsProblem,
-        describe_validation_error,
         find_bad_values,
         find_unknown_keys,
     )
@@ -73,12 +77,12 @@ if TYPE_CHECKING:
 
 _EXPORTS = {
     "SettingsProblem": "_settings_problems",
-    "describe_validation_error": "_settings_problems",
     "find_bad_values": "_settings_problems",
     "find_unknown_keys": "_settings_problems",
     "InvalidCostCapError": "_cost_caps",
     "parse_cost_cap": "_cost_caps",
-    "SettingsFileError": "_first_start",
+    "SettingsFileError": "_settings_problems",
+    "resolve_enforced_caps": "_enforced_caps",
     "load_saved_settings": "_first_start",
     "write_first_permissions": "_first_start",
     "load_effective_config": "_loader",
@@ -87,6 +91,9 @@ _EXPORTS = {
     "set_env_default": "_loader",
     "unset_env": "_loader",
     "write_global_config": "_loader",
+    "PermissionsInForce": "_permission_tier",
+    "permissions_in_force": "_permission_tier",
+    "save_permission_tier": "_permission_tier",
     "apply_connection_answers": "_provider_answers",
     "is_same_address": "_provider_answers",
     "OnboardingService": "_onboarding",
@@ -138,6 +145,7 @@ __all__ = [
     "ObservabilitySettings",
     "OnboardingService",
     "PermissionTier",
+    "PermissionsInForce",
     "ProviderKind",
     "ProviderProbeResult",
     "ProviderSettings",
@@ -153,7 +161,6 @@ __all__ = [
     "default_api_key_env_for",
     "default_config",
     "default_model_for",
-    "describe_validation_error",
     "ensure_directories",
     "find_bad_values",
     "find_unknown_keys",
@@ -164,15 +171,18 @@ __all__ = [
     "load_saved_settings",
     "looks_like_env_var_name",
     "parse_cost_cap",
+    "permissions_in_force",
     "persist_provider_api_key",
     "persist_provider_api_key_with_fallback",
     "probe_provider_connection",
     "provider_requires_api_key",
     "read_env",
     "render_chips_text",
+    "resolve_enforced_caps",
     "resolve_provider_model",
     "resolve_timezone_name",
     "resolve_tzinfo",
+    "save_permission_tier",
     "set_env",
     "set_env_default",
     "unset_env",

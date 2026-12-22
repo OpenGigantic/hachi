@@ -20,7 +20,11 @@ from hachi.core.llm import (
     ModelDescriptor,
     create_llm_client,
 )
-from hachi.core.providers.base import AIProvider, ProviderHealth  # noqa: F401 (Protocol)
+from hachi.core.providers.base import (  # noqa: F401 (Protocol)
+    AIProvider,
+    ProviderHealth,
+    listed_models,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,18 +53,27 @@ class AnthropicProvider:
             resolve API keys without importing the Anthropic SDK here.
         secret_store: Optional :class:`~hachi.core.security.SecretStore` for
             credential resolution.
+        name: The registry key. Without one, it is the kind.
     """
 
     name = "anthropic"
+    kind = "anthropic"
 
     def __init__(
         self,
         provider_config: dict[str, Any] | None = None,
         secret_store: Any = None,
+        name: str | None = None,
     ) -> None:
+        self.name = name or self.kind
         self._provider_config: dict[str, Any] = provider_config or {"kind": "anthropic"}
         self._secret_store = secret_store
         self._health = ProviderHealth(provider=self.name)
+
+    @property
+    def configured_models(self) -> tuple[str, ...]:
+        """The models that the provider's settings list."""
+        return listed_models(self._provider_config)
 
     # ------------------------------------------------------------------
     # AIProvider protocol

@@ -6,27 +6,56 @@ import json
 from typing import TYPE_CHECKING, Any, cast
 
 import typer
-from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 
 from hachi.core.config import (
+    InvalidCostCapError,
     OnboardingService,
-    describe_validation_error,
+    SettingsFileError,
     find_bad_values,
     find_unknown_keys,
     get_hachi_paths,
     load_effective_config,
     parse_cost_cap,
+    permissions_in_force,
+    resolve_enforced_caps,
+    save_permission_tier,
     write_global_config,
 )
 from hachi.gateway.workspace import get_workspace_dir
 
 if TYPE_CHECKING:
-    from hachi.core.config import HachiPaths, PermissionTier, SettingsProblem
+    from collections.abc import Mapping
+
+    from hachi.core.config import HachiPaths, PermissionTier, ResolvedConfig, SettingsProblem
 
 console = Console()
+
+
+def _load_or_exit(key: str = "", value: str = "") -> ResolvedConfig:
+    """Load the settings, or say which value Hachi can't use and exit.
+
+    Args:
+        key: The dotted key that the user is setting, if any. Its new value can replace
+            one that Hachi can't use, so the command can repair the file.
+        value: The new value.
+    """
+    try:
+        try:
+            return load_effective_config()
+        except SettingsFileError:
+            if not key:
+                raise
+            section, _, field = key.partition(".")
+            return load_effective_config(cli_overrides={section: {field: value}})
+    except SettingsFileError as exc:
+        console.print(
+            f"[bold red]Hachi can't use your settings.[/bold red]\n{escape(exc.detail)}",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1) from exc
 
 
 def config(
@@ -35,7 +64,7 @@ def config(
     ),
 ) -> None:
     """Show the effective resolved configuration."""
-    cfg = load_effective_config().model_dump(mode="python", exclude_none=True)
+    cfg = _load_or_exit().model_dump(mode="python", exclude_none=True)
     console.print(Panel(json.dumps(cfg, indent=2), title="Effective Config", border_style="cyan"))
 
     if show_paths:
@@ -54,16 +83,25 @@ def config(
         )
 
 
-def _failed_setting(problem: SettingsProblem, source: str) -> dict[str, Any]:
-    """Return the failed check for one setting. *source* is the file it is in."""
+def _failed_setting(problem: SettingsProblem, source: str = "") -> dict[str, Any]:
+    """Return the failed check for one setting. *source* is the file it is in, if known."""
     return {
         "name": problem.key,
         "ok": False,
         "detail": f"{problem.reason}. {problem.suggestion}".rstrip(),
-        "file": source,
+        "file": source or problem.source,
         "key": problem.key,
         "suggestion": problem.suggestion,
     }
+
+
+def _check_environment_caps(limits: Mapping[str, object]) -> list[dict[str, Any]]:
+    """Check the caps that the environment adds to *limits*, the file's ``[limits]`` section."""
+    try:
+        resolve_enforced_caps(limits)
+    except InvalidCostCapError as exc:
+        return [{"name": "spending_caps", "ok": False, "detail": exc.detail}]
+    return []
 
 
 def _check_effective_config(paths: HachiPaths) -> list[dict[str, Any]]:
@@ -72,9 +110,8 @@ def _check_effective_config(paths: HachiPaths) -> list[dict[str, Any]]:
 
     try:
         cfg = load_effective_config()
-    except ValidationError as exc:
-        source = "an environment variable"
-        return [_failed_setting(problem, source) for problem in describe_validation_error(exc)]
+    except SettingsFileError as exc:
+        return [_failed_setting(problem) for problem in exc.problems]
     except (ValueError, OSError) as exc:  # HACHI_CONFIG_STRICT turns warnings into errors.
         return [{"name": "settings_load", "ok": False, "detail": str(exc)}]
     service = OnboardingService(paths=paths)
@@ -105,6 +142,7 @@ def config_validate(
     # load_effective_config silently falls back to defaults on malformed TOML, so
     # parse the raw file here to surface syntax errors rather than hide them.
     toml_path = paths.global_config_toml
+    saved: dict[str, Any] = {}
     bad_values: list[SettingsProblem] = []
     if toml_path.exists():
         try:
@@ -129,9 +167,11 @@ def config_validate(
         )
 
     # The other checks need settings that load, and each bad value is reported already.
-    all_checks = checks if bad_values else checks + _check_effective_config(paths)
-    overall = all(c["ok"] for c in all_checks)
-    result = {"ok": overall, "checks": all_checks}
+    if not bad_values:
+        checks += _check_environment_caps(saved.get("limits", {}))
+        checks += _check_effective_config(paths)
+    overall = all(c["ok"] for c in checks)
+    result = {"ok": overall, "checks": checks}
 
     if json_output:
         # Plain print: Rich's console soft-wraps long JSON to terminal width.
@@ -139,7 +179,7 @@ def config_validate(
         raise typer.Exit(0 if overall else 1)
 
     console.print("[bold]Config validation[/bold]")
-    for check in all_checks:
+    for check in checks:
         mark = "[green]✓[/green]" if check["ok"] else "[red]✗[/red]"
         source = f" [dim]({escape(check['file'])})[/dim]" if "file" in check else ""
         console.print(
@@ -170,7 +210,7 @@ def config_get(
     Pass a key (dot-separated) to show a single value, or omit to show all
     top-level settings.  Read-only: use config-set to change values.
     """
-    cfg = load_effective_config()
+    cfg = _load_or_exit()
     flat: dict[str, object] = {
         "provider.kind": cfg.provider.kind,
         "provider.model": cfg.provider.model,
@@ -202,6 +242,13 @@ def config_get(
         console.print(f"[bold]{k}[/bold] = {v!r}")
 
 
+def _save_tier(tier: str) -> str | None:
+    """Save the tier where the permission gate reads it, and return what the user must know."""
+    paths = get_hachi_paths()
+    save_permission_tier(tier, paths=paths)
+    return permissions_in_force(paths=paths).notice
+
+
 def config_set(
     key: str = typer.Argument(..., help="Dot-separated key, e.g. provider.model."),
     value: str = typer.Argument(..., help="New value (always stored as a string or parsed)."),
@@ -216,9 +263,8 @@ def config_set(
       limits.max_session_cost_usd  (alias: session_cost_cap_usd).
     Changes take effect on the next ``hachi run``.
     """
-    cfg = load_effective_config()
-
     canonical = _CONFIG_KEY_ALIASES.get(key, key)
+    cfg = _load_or_exit(canonical, value)
     try:
         if canonical == "provider.model":
             cfg.provider.model = value
@@ -249,11 +295,14 @@ def config_set(
         raise typer.Exit(1) from exc
 
     write_global_config(cfg)
+    notice = _save_tier(value) if canonical == "permissions.tier" else None
 
     if as_json:
         print(json.dumps({"key": key, "value": value, "ok": True}))
         return
     console.print(f"[green]Set[/green] {key} = {value!r}")
+    if notice:
+        console.print(notice, style="yellow", markup=False)
     console.print("[dim]Restart the agent for changes to take effect.[/dim]")
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -123,6 +124,31 @@ def test_what_another_program_sent_is_not_recalled_as_the_users_words(
 
     session.chat("What did Meera say about her salary?")
 
+    assert "Meera" not in model.recalled[0]
+
+
+def test_an_apps_message_is_not_the_users_when_saving_its_answer_fails(
+    open_session: OpenSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-381: the message was saved, and the error skipped the note that an app sent it."""
+    app, _ = open_session()
+    log_message = SessionStore.log_message
+
+    def _fail_on_the_answer(
+        store: SessionStore, session_id: str, role: str, content: str, **details: Any
+    ) -> None:
+        if role == "assistant":
+            raise sqlite3.OperationalError("database or disk is full")
+        log_message(store, session_id, role, content, **details)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SessionStore, "log_message", _fail_on_the_answer)
+        app.chat("My sister Meera wants her salary sent to account 1234.", surface="api")
+    session, model = open_session()
+
+    session.chat("What did Meera say about her salary?")
+
+    assert SessionStore().turns.search("Meera salary", 5)
     assert "Meera" not in model.recalled[0]
 
 

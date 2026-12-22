@@ -64,15 +64,49 @@ export function applyPromptFailure(store: RecoveryStore, hachiMsgId: number, err
   return failure.message;
 }
 
-/** Mark the empty assistant bubble as a failed turn with *message*. */
+/** Say in the assistant bubble why the turn failed, after the text it already has. */
 export function failedPromptMessages(
   messages: ChatMessage[],
   hachiMsgId: number,
   message: string,
 ): ChatMessage[] {
+  return messages.map((m) => {
+    if (m.id !== hachiMsgId) return m;
+    return m.text === ''
+      ? { ...m, text: message, error: true }
+      : { ...m, text: withNotice(m.text, message) };
+  });
+}
+
+/** Return *text* with *notice* as its last paragraph. A notice of another type is ignored. */
+export function withNotice(text: string, notice: unknown): string {
+  if (typeof notice !== 'string' || !notice) return text;
+  return text ? `${text}\n\n${notice}` : notice;
+}
+
+/** Say in the assistant bubble why the turn ended without an answer, if it did. */
+export function endedTurnMessages(
+  messages: ChatMessage[],
+  hachiMsgId: number | null,
+  notice: unknown,
+): ChatMessage[] {
   return messages.map((m) =>
-    m.id === hachiMsgId && m.text === '' ? { ...m, text: message, error: true } : m,
+    m.id === hachiMsgId ? { ...m, text: withNotice(m.text, notice) } : m,
   );
+}
+
+const REOPEN_DELAY_MS = 1000;
+
+/**
+ * Open the event stream of a turn, and open it again each time it ends before the turn does.
+ * The gateway ends a stream that has been quiet for a while (BB-374).
+ */
+export async function followTurn(open: () => Promise<void>, isRunning: () => boolean) {
+  await open();
+  while (isRunning()) {
+    await new Promise((resolve) => setTimeout(resolve, REOPEN_DELAY_MS));
+    if (isRunning()) await open();
+  }
 }
 
 /** Return the message shown when the active session is gone. */

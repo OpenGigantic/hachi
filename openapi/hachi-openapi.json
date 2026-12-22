@@ -5782,6 +5782,27 @@
               }
             ],
             "title": "Session Id"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
           }
         },
         "type": "object",
@@ -5819,6 +5840,22 @@
         ],
         "title": "SkillAddRequest",
         "description": "Body for POST /skills/add (G1-T6)."
+      },
+      "TurnOutcome": {
+        "type": "string",
+        "enum": [
+          "finished",
+          "empty",
+          "spending_limit",
+          "step_limit",
+          "time_limit",
+          "cancelled",
+          "suspended",
+          "cut_off",
+          "broken_off"
+        ],
+        "title": "TurnOutcome",
+        "description": "How a turn ended."
       },
       "ValidationError": {
         "properties": {

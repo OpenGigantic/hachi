@@ -22,6 +22,7 @@ from hachi.core.config import HachiPaths, load_effective_config
 from hachi.core.config._settings import ResolvedConfig, default_config
 
 runner = CliRunner()
+pytestmark = pytest.mark.usefixtures("isolated_hachi_home")
 
 _ENV_VARS = (
     "HACHI_MAX_SESSION_COST_USD",

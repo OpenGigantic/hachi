@@ -6,6 +6,7 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 
 from hachi.cli.commands.gateway import (
@@ -15,8 +16,14 @@ from hachi.cli.commands.gateway import (
     serve,
 )
 from hachi.cli.launch import _launch_assistant
-from hachi.core.config import OnboardingService, get_hachi_paths
-from hachi.core.security import CredentialVault, set_permissions_tier
+from hachi.core.config import (
+    OnboardingService,
+    SettingsFileError,
+    get_hachi_paths,
+    permissions_in_force,
+    save_permission_tier,
+)
+from hachi.core.security import CredentialVault
 from hachi.gateway.workspace import (
     ensure_workspace,
     get_permissions_file,
@@ -198,22 +205,7 @@ def permissions(
 
     # --tier: Quick tier switch
     if tier:
-        if tier not in ("sandbox", "guided", "unrestricted"):
-            console.print(
-                f"[bold red]Invalid tier:[/] '{tier}'. Must be: sandbox, guided, unrestricted."
-            )
-            raise typer.Exit(1)
-
-        change = set_permissions_tier(permissions_file, tier)
-        console.print(f"[bold green]Permission tier set to:[/] {tier}")
-        if change.kept:
-            console.print(f"Kept your settings: {', '.join(change.kept)}.")
-        if change.backup:
-            console.print(
-                "[yellow]Hachi couldn't read the old permissions file, so it wrote a new one.[/] "
-                f"Your blocked folders are in it, and the old file is at {change.backup}."
-            )
-        show_current_permissions(console)
+        _set_tier(permissions_file, tier)
         return
 
     # --allow: Add a path to allowed_paths
@@ -228,10 +220,36 @@ def permissions(
 
     # No flags: Show current permissions
     if not permissions_file.exists():
-        console.print("[yellow]No permissions configured yet.[/yellow]")
+        console.print(
+            "[yellow]No permissions configured yet, so Hachi uses the sandbox tier.[/yellow]"
+        )
         console.print("Run [bold]hachi permissions --reset[/bold] to set up permissions.")
         return
 
+    show_current_permissions(console)
+
+
+def _set_tier(permissions_file: Path, tier: str) -> None:
+    """Save the tier for ``--tier``, and show the permissions that are now in force."""
+    if tier not in ("sandbox", "guided", "unrestricted"):
+        console.print(
+            f"[bold red]Invalid tier:[/] '{tier}'. Must be: sandbox, guided, unrestricted."
+        )
+        raise typer.Exit(1)
+
+    try:
+        change = save_permission_tier(tier, permissions_file=permissions_file)
+    except SettingsFileError as exc:
+        console.print(f"[red]The tier wasn't saved:[/red] {escape(exc.detail)}")
+        raise typer.Exit(1) from exc
+    console.print(f"[bold green]Permission tier set to:[/] {tier}")
+    if change.kept:
+        console.print(f"Kept your settings: {', '.join(change.kept)}.")
+    if change.backup:
+        console.print(
+            "[yellow]Hachi couldn't read the old permissions file, so it wrote a new one.[/] "
+            f"Your blocked folders are in it, and the old file is at {change.backup}."
+        )
     show_current_permissions(console)
 
 
@@ -318,8 +336,11 @@ def setup(
     tier: str = typer.Option(
         "lightning", "--tier", help="Setup tier: lightning, recommended, enhanced, power."
     ),
-    permission_tier: str = typer.Option(
-        "guided", "--permission-tier", help="Permission tier: sandbox, guided, unrestricted."
+    permission_tier: str | None = typer.Option(
+        None,
+        "--permission-tier",
+        help="Permission tier: sandbox, guided, unrestricted. Default: the tier you have, "
+        "or guided.",
     ),
 ) -> None:
     """Run or resume setup without launching a session."""
@@ -347,14 +368,11 @@ def setup(
             "model": "gpt-4o-mini",
         }
 
-    plan = service.build_tier_plan(
-        tier,
-        {
-            "provider": provider,
-            "permission_tier": permission_tier,
-        },
-    )
-    service.apply_setup(plan)
+    answers: dict[str, object] = {"provider": provider}
+    if permission_tier is not None:
+        answers["permission_tier"] = permission_tier
+    service.apply_setup(service.build_tier_plan(tier, answers))
+    permissions = permissions_in_force()
 
     # Validate the API key immediately after saving. Surface missing keys now,
     # not cryptically at boot time.
@@ -368,12 +386,14 @@ def setup(
             "[bold green]Setup saved.[/bold green]\n\n"
             f"Tier: [cyan]{tier}[/cyan]\n"
             f"Provider: [cyan]{provider['kind']}[/cyan]\n"
-            f"Permission tier: [cyan]{permission_tier}[/cyan]\n"
+            f"Permission tier: [cyan]{permissions.tier}[/cyan]\n"
             f"{key_status}\n\n"
             "You can rerun setup anytime with [bold]hachi setup[/bold].",
             title="Onboarding",
         )
     )
+    if permissions.notice:
+        console.print(permissions.notice, style="yellow", markup=False)
 
     # Post-setup suggestion chips: starter prompts for the first session.
     try:

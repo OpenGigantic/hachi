@@ -29,8 +29,15 @@ from hachi.core.agent import (
     ToolRegistry,
     TurnContext,
     build_stable_base,
+    cap_session_client,
+    read_ending,
 )
-from hachi.core.config import get_hachi_paths, read_env
+from hachi.core.config import (
+    ResolvedConfig,
+    get_hachi_paths,
+    permissions_in_force,
+    resolve_enforced_caps,
+)
 from hachi.core.events import (
     BOOT_COMPLETE,
     BOOT_PROGRESS,
@@ -64,13 +71,17 @@ from hachi.core.events import (
 )
 from hachi.core.llm import (
     BaseLLMClient,
+    Capability,
     CostTracker,
     DailyBudget,
     Message,
     UnconfiguredLLMClient,
     clamp_nonnegative_cost_delta,
     create_llm_client,
+    identify_provider,
+    record_session_spend,
     repair_text,
+    session_background_client,
     today_utc_str,
 )
 from hachi.core.mcp import MCPManager, MCPServerConfig
@@ -104,6 +115,7 @@ from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
 from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway.shared_services import ProcessSharedServices
+from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.workspace import (
     get_skills_dir,
     get_workspace_dir,
@@ -113,6 +125,7 @@ from hachi.gateway.workspace import (
 )
 from hachi.integrations.registry import NATIVE_INTEGRATIONS, ServicesFactory
 from hachi.integrations.rest_adapter import UniversalRestAdapter
+from hachi.integrations.result_labels import register_labeled_tools
 from hachi.integrations.runtime import IntegrationRuntime
 from hachi.integrations.service import IntegrationService
 from hachi.jobs import (
@@ -1119,9 +1132,7 @@ class AgentSession:
         fallback baked into :func:`generate_title`. Persisting is guarded so a
         store hiccup never surfaces as a turn error.
         """
-        # Prefer the cheaper sub-agent client (a smaller model on Anthropic);
-        # fall back to the main loop client when no sub-agent client is wired.
-        client = getattr(self, "_sub_agent_client", None) or getattr(self.loop, "llm_client", None)
+        client = getattr(self, "_title_client", None) or getattr(self.loop, "llm_client", None)
         # Pass cost_tracker so title-generation tokens are counted in the session's
         # cumulative spend.  The ``cost_tracker`` kwarg on generate_title is optional;
         # the inspect guard means a titler without it never breaks title generation.
@@ -1140,6 +1151,8 @@ class AgentSession:
             title = generate_title(user_input, assistant_response, llm_client=client)
         if self._session_store:
             try:
+                if _tracker is not None:
+                    record_session_spend(_tracker, self._session_store, session_id)
                 self._session_store.set_session_title(session_id, title)
             except Exception:
                 # Log title persistence failures instead of swallowing them.
@@ -1528,14 +1541,9 @@ class AgentSession:
             try:
                 tracker = getattr(self.loop, "cost_tracker", None)
                 if tracker is not None:
-                    snap = tracker.snapshot()
-                    self._session_store.record_session_cost(
-                        self._session_id,
-                        snap.total_tokens,
-                        snap.estimated_cost_usd,
-                    )
-                    # Compute the per-turn delta from the cumulative snapshot so the
-                    # daily ledger accumulates exactly what this turn spent.
+                    snap = record_session_spend(tracker, self._session_store, self._session_id)
+                    # Compute the per-turn delta from the cumulative snapshot for the
+                    # turn's row in the interaction log.
                     turn_delta = snap.estimated_cost_usd - self._last_recorded_cost_usd
                     self._last_recorded_cost_usd = snap.estimated_cost_usd
                     # BB-56: a negative delta (e.g. a cost_tracker reset mid-session)
@@ -1546,10 +1554,6 @@ class AgentSession:
                     )
                     _turn_tokens = max(0, snap.total_tokens - self._last_recorded_tokens)
                     self._last_recorded_tokens = snap.total_tokens
-                    if _turn_cost_usd > 0:
-                        # BB-56: key on UTC (matching _daily_cap_exceeded's read side),
-                        # not the host's local date.
-                        self._session_store.record_daily_cost(today_utc_str(), _turn_cost_usd)
             except Exception:
                 # Log cost persistence failures instead of swallowing them.
                 logger.warning(
@@ -1597,6 +1601,7 @@ class AgentSession:
                 "turn_id": turn_id,
                 "session_id": self._session_id,
                 "response_preview": (response or "")[:180],
+                **ending_fields(read_ending(response)),
                 # C-MODEL: actual model id for the last turn (None before first turn).
                 "model": self.model_name or None,
                 # Token split for per-turn usage display.
@@ -1657,6 +1662,8 @@ class AgentSession:
         for client in (
             getattr(self.loop, "llm_client", None),
             getattr(self, "_sub_agent_client", None),
+            getattr(self, "_title_client", None),
+            getattr(self.memory, "_llm_client", None),
         ):
             close = getattr(client, "close", None)
             if callable(close):
@@ -2428,7 +2435,10 @@ def boot_agent(
 
     # 0. Load Device Permissions (BEFORE anything else)
     permissions_file = get_workspace_dir() / "device-permissions.og"
-    gate = PermissionGate(permissions_file)
+    permissions = permissions_in_force(permissions_file)
+    gate = permissions.gate
+    if permissions.notice:
+        logger.warning("Permission tier: %s", permissions.notice)
     runtime_gate: Any
     runtime_gate, action_approver = build_session_permissions(
         gate, emit_runtime_event, on_permission_request, session_id, approval_timeout
@@ -2447,25 +2457,6 @@ def boot_agent(
     # 1. Load Local Configuration and Brain
     config = load_config()
     brain_prompt = load_brain()
-
-    # Boot reconcile: if settings.toml tier drifts from device-permissions.og tier
-    # (e.g. update_permissions() wrote the .og but a crash prevented the in-process gate
-    # from being rebuilt), rebuild the gate + approver to match config before any tool
-    # registration reads permissions.
-    _config_tier = config.get("permissions", {}).get("tier", "")
-    if _config_tier and _config_tier != gate.tier:
-        try:
-            gate = PermissionGate(permissions_file)
-            runtime_gate, action_approver = build_session_permissions(
-                gate, emit_runtime_event, on_permission_request, session_id, approval_timeout
-            )
-            logger.info(
-                "boot_agent: rebuilt gate to tier=%r (was %r per .og)",
-                gate.tier,
-                _config_tier,
-            )
-        except Exception:
-            logger.warning("boot_agent: gate reconcile failed", exc_info=True)
 
     provider_config = config.get("provider", {})
     model_name = provider_config.get("model") or config.get("agent", {}).get(
@@ -2670,7 +2661,6 @@ def boot_agent(
     _model_router = None
     _provider_registry = None
     try:
-        from hachi.core.config import ResolvedConfig
         from hachi.core.llm import ModelRegistry, ModelRouter, RoutingPolicy, limit_first_answer
         from hachi.core.providers.registry import ProviderRegistry
         from hachi.core.resilience import RetryPolicy
@@ -2752,10 +2742,12 @@ def boot_agent(
     )
 
     # 7. Initialize the Memory Manager.
-    # Pass the shared LLM client so background memory ops (fact extraction,
-    # sliding-window summary) reuse the already-open HTTP/TLS connection pool
-    # instead of constructing a new AnthropicClient on every background job.
-    memory = MemoryManager(max_active_messages=30, job_queue=job_queue, llm_client=client)
+    # Background calls go to the user's own provider, unless the settings name another
+    # model for them (BB-350).
+    settings = ResolvedConfig.model_validate(config)
+    summary_client = session_background_client(settings, Capability.COMPACTION, client)
+    memory = MemoryManager(max_active_messages=30, job_queue=job_queue, llm_client=summary_client)
+    memory.provider_id = identify_provider(settings.provider)
 
     emit_runtime_event(
         BOOT_PROGRESS,
@@ -2813,22 +2805,12 @@ def boot_agent(
     # down to register_delegation_tools -> every sub-agent's own ExecutionLoop.
     # A delegated sub-agent must never be able to silently outspend what the user
     # configured for the parent session.
-    limits_cfg = config.get("limits", {}) if isinstance(config.get("limits"), dict) else {}
-    max_daily_cost_usd = _coerce_float(
-        limits_cfg.get("max_daily_cost_usd"), read_env("HACHI_MAX_DAILY_COST_USD")
-    )
-    max_session_cost_usd = _coerce_float(
-        limits_cfg.get("max_session_cost_usd"), read_env("HACHI_MAX_SESSION_COST_USD")
-    )
-    max_session_tokens = _coerce_int(
-        limits_cfg.get("max_session_tokens"), read_env("HACHI_MAX_SESSION_TOKENS")
-    )
-    max_turn_cost_usd = _coerce_float(
-        limits_cfg.get("max_turn_cost_usd"), read_env("HACHI_MAX_TURN_COST_USD")
-    )
-    max_turn_tokens = _coerce_int(
-        limits_cfg.get("max_turn_tokens"), read_env("HACHI_MAX_TURN_TOKENS")
-    )
+    caps = resolve_enforced_caps(config.get("limits") or {})
+    max_daily_cost_usd = _coerce_float(caps.max_daily_cost_usd)
+    max_session_cost_usd = _coerce_float(caps.max_session_cost_usd)
+    max_session_tokens = _coerce_int(caps.max_session_tokens)
+    max_turn_cost_usd = _coerce_float(caps.max_turn_cost_usd)
+    max_turn_tokens = _coerce_int(caps.max_turn_tokens)
 
     def _make_deps() -> BootDeps:
         return BootDeps(
@@ -2887,7 +2869,7 @@ def boot_agent(
             continue
 
         for service in services:
-            service.register_tools(tool_registry)
+            register_labeled_tools(service, tool_registry)
             native_registration_count += 1
 
     # Classify tools into lazy-loading groups now that every tool is registered.
@@ -3008,7 +2990,7 @@ def boot_agent(
         cost_tracker.spend_scope.daily_budget = DailyBudget(
             limit_usd=max_daily_cost_usd,
             read_ledger=lambda: session_store.get_daily_spend(today_utc_str()),
-            read_recorded=lambda: session._last_recorded_cost_usd,
+            read_recorded=lambda: cost_tracker.spend_scope.recorded_usd,
         )
     if resume_session_id:
         try:
@@ -3028,6 +3010,12 @@ def boot_agent(
                 exc_info=True,
             )
     session._sub_agent_client = sub_agent_client  # closed on shutdown alongside the main client
+    title_client = session_background_client(settings, Capability.TITLE_GENERATION, client)
+    caps = (max_session_tokens, max_session_cost_usd)
+    session._title_client = cap_session_client(title_client, cost_tracker, caps, "a session title")
+    memory._llm_client = cap_session_client(
+        summary_client, cost_tracker, caps, "a conversation summary", ledger_feature="compaction"
+    )
     session._browser_controller = browser_controller  # closed on shutdown (no-op if never used)
     # M1: episodic recall top-k from memory settings (0 = disabled).
     session._episodic_top_k = _memory_settings.episodic_top_k

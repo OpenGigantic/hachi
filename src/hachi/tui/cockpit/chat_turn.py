@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
@@ -29,9 +29,7 @@ class TurnGateway(Protocol):
     def start_session(self) -> str | None:
         """Create a chat session and return its id, or None when the gateway gives none."""
 
-    def send(
-        self, session_id: str, text: str, timeout: float | None = None
-    ) -> dict[str, object]:
+    def send(self, session_id: str, text: str, timeout: float | None = None) -> dict[str, object]:
         """POST one prompt and return the gateway response."""
 
 
@@ -95,29 +93,41 @@ def begin_live_turn(host: ChatView, session_id: str) -> None:
     host._reply_text_seen = False
     host._messages.append(host._msg("hachi", "", is_streaming=True))
     host._render_transcript()
+    host._stop.set()  # The last turn's stream doesn't end by itself.
     host._stop = threading.Event()
-    host._stream_worker = host.run_worker(
-        host._stream_thread_worker, thread=True, exclusive=True
-    )
+    host._stream_worker = host.run_worker(host._stream_thread_worker, thread=True, exclusive=True)
 
 
 def on_send_result(host: ChatView, result: dict[str, object]) -> None:
-    """Render the POST response when SSE produced no text deltas."""
-    text = "" if host._reply_text_seen else str(result.get("response") or "")
-    if not text:
+    """Show the answer to the POST when the stream has shown nothing of the turn."""
+    text = str(result.get("notice") or result.get("response") or "")
+    if host._reply_text_seen or not text:
         return
     host._append_to_streaming_line(text)
     host._finalize_streaming_line()
     host._stop.set()
 
 
-def show_send_error(host: ChatView, exc: GatewayError) -> None:
-    """Show a rejected prompt instead of leaving an empty reply line."""
+def end_reply(host: ChatView, payload: Mapping[str, object]) -> None:
+    """Finish the reply line, and say why when the turn ended without an answer."""
+    notice = payload.get("notice")
+    if notice and any(m.is_streaming for m in host._messages):
+        _add_paragraph(host, str(notice))
     host._finalize_streaming_line()
-    if not any(m.speaker == "hachi" and m.text for m in host._messages):
-        host._messages.append(host._msg("hachi", f"Could not send: {exc}"))
     host._stop.set()
-    host._render_transcript()
+
+
+def show_send_error(host: ChatView, exc: GatewayError) -> None:
+    """Show why the prompt was rejected, or why its turn failed."""
+    failure = "Could not finish" if host._reply_text_seen else "Could not send"
+    _add_paragraph(host, f"{failure}: {exc}")
+    host._finalize_streaming_line()
+    host._stop.set()
+
+
+def _add_paragraph(host: ChatView, text: str) -> None:
+    """Add *text* to the reply in progress, or start one with it."""
+    host._append_to_streaming_line(f"\n\n{text}" if host._reply_text_seen else text)
 
 
 def show_budget_notice(host: ChatView, event: RuntimeEvent) -> None:

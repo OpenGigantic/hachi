@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from hachi.core.config._cost_caps import parse_cost_cap, parse_token_cap
+
 ConfigVersion = Literal[1]
 ProviderKind = Literal[
     "anthropic",
@@ -56,6 +58,9 @@ class ProviderSettings(BaseModel):
     # ``Authorization`` bearer for a gateway placed in front of the model, or a
     # tenant header). Empty (default) = none. Applied by the OpenAI-compat provider.
     headers: dict[str, str] = Field(default_factory=dict)
+    # Asks an OpenAI-compatible server to report the tokens of a streamed reply. Spending
+    # caps need them, so set it to false only for a server that rejects the request.
+    stream_usage: bool = True
 
 
 class AskBeforeSettings(BaseModel):
@@ -146,6 +151,16 @@ class LimitsSettings(BaseModel):
     max_session_tokens: int | None = None
     max_turn_cost_usd: float | None = None
     max_turn_tokens: int | None = None
+
+    @field_validator("max_daily_cost_usd", "max_session_cost_usd", "max_turn_cost_usd")
+    @classmethod
+    def _check_cost_cap(cls, value: float | None) -> float | None:
+        return None if value is None else parse_cost_cap(value, "The cap")
+
+    @field_validator("max_session_tokens", "max_turn_tokens")
+    @classmethod
+    def _check_token_cap(cls, value: int | None) -> int | None:
+        return None if value is None else parse_token_cap(value, "The cap")
 
 
 class CapabilityState(BaseModel):
@@ -285,8 +300,8 @@ class EvalReportSettings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = False
-    interval_seconds: int = 604800  # 1 week
-    limit: int = 1000
+    interval_seconds: int = Field(default=604800, gt=0)  # 1 week
+    limit: int = Field(default=1000, gt=0)
 
 
 class VoiceSettings(BaseModel):
@@ -493,6 +508,8 @@ class ResolvedConfig(BaseModel):
     files: FileSettings = Field(default_factory=FileSettings)
     # Optional [retention] section; absent = conservative defaults (see RetentionSettings).
     retention: RetentionSettings = Field(default_factory=RetentionSettings)
+    # Optional [eval_reports] section; absent = no weekly failure report.
+    eval_reports: EvalReportSettings = Field(default_factory=EvalReportSettings)
     # [mcp_servers.<name>] sections: Model Context Protocol servers registered via the
     # UI/CLI. Kept as raw dicts (parsed by MCPServerConfig.from_toml_entry at boot) so the
     # section survives model_dump(). Without this field the section would be silently
