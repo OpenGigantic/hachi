@@ -107,6 +107,7 @@ from hachi.gateway.workspace import (
 )
 from hachi.integrations.registry import NATIVE_INTEGRATIONS, ServicesFactory
 from hachi.integrations.rest_adapter import UniversalRestAdapter
+from hachi.integrations.result_labels import register_labeled_tools
 from hachi.integrations.runtime import IntegrationRuntime
 from hachi.integrations.service import IntegrationService
 from hachi.jobs import (
@@ -2868,7 +2869,7 @@ def boot_agent(
             continue
 
         for service in services:
-            service.register_tools(tool_registry)
+            register_labeled_tools(service, tool_registry)
             native_registration_count += 1
 
     # Classify tools into lazy-loading groups now that every tool is registered.

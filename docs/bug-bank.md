@@ -3676,18 +3676,22 @@ for (const logo of logos) {
   When a tier restricts tools, list what may run and refuse the rest, at the one place that runs every tool.
 - Locked by: `tests/unit/core/security/test_read_only_tier.py`, `tests/integration/test_sandbox_tier_session.py`.
 
-### BB-360: File content reached the model without the untrusted-content label
+### BB-360: Some outside text reached the model without the untrusted-content label
 
 - Symptom: Text from the web, email, MCP servers, and channels was labeled as data, but text that the agent read from a file, a terminal command, or a recording was not.
+  Neither was most of what GitHub, GitLab, Slack, Notion, Google, and HTTP integrations from skill files returned, what a Python script printed, or the analysis of an image.
   A long attachment had the start of the label but not its end.
-- Root cause: Each source calls `guard_untrusted` itself, and the file, terminal, and voice tools never did.
+- Root cause: Each source calls `guard_untrusted` itself, and these tools never did.
   Long tool results and attachments were cut by length after they were labeled, which removed the closing marker.
 - Fix: `src/hachi/tools/_file_labels.py` labels what those tools read, and keeps Hachi's own messages and exit codes outside the label.
   `truncate_guarded` applies the limit to the content instead of the label, so a file that fit before still fits.
   Content that holds a marker gets markers with a random tag, so it can't end its own label.
+  `src/hachi/integrations/result_labels.py` labels the tools of every integration where they are registered, except the listed tools that only confirm what Hachi did.
+  `python_sandbox`, `view_image`, and HTTP integrations from skill files label their own results, and the caption of an image says that the text in it is data.
 - Avoid: Label every source of text that somebody else could have written, and cut labeled text only with `truncate_guarded`.
+  Make the label the default and list the exceptions, so a new tool that nobody thought about is labeled.
   Never escape or change the text inside the label, because the agent copies it to edit the file.
-- Locked by: `tests/unit/tools/test_file_content_labels.py`.
+- Locked by: `tests/unit/tools/test_file_content_labels.py`, `tests/unit/tools/test_code_and_image_labels.py`, `tests/integration/test_integration_result_labels.py`.
 
 ### BB-371: Choosing a permission tier threw away the user's own rules
 
