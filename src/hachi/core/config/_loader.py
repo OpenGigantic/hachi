@@ -16,6 +16,7 @@ from hachi.core.config._paths import (
     get_hachi_paths,
 )
 from hachi.core.config._settings import ResolvedConfig, default_config
+from hachi.core.config._settings_problems import find_unknown_keys
 
 logger = logging.getLogger(__name__)
 
@@ -87,16 +88,6 @@ def set_env_default(name: str, value: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Known top-level keys in ResolvedConfig (read from model fields, not hard-coded)
-# ---------------------------------------------------------------------------
-
-
-def _known_config_keys() -> frozenset[str]:
-    """Return the set of top-level key names declared on ResolvedConfig."""
-    return frozenset(ResolvedConfig.model_fields.keys())
-
-
-# ---------------------------------------------------------------------------
 # File-permission safety check
 # ---------------------------------------------------------------------------
 
@@ -137,22 +128,24 @@ def _check_file_permissions(path: Path, *, strict: bool = False) -> None:
 def _warn_unknown_keys(parsed: dict[str, Any], path: Path, *, strict: bool = False) -> None:
     """Compare *parsed* TOML against known ResolvedConfig fields and warn/raise on unknowns.
 
-    Only top-level keys are checked. Sub-section extra keys are silently
-    ignored by Pydantic's ``extra="ignore"`` setting on each nested model.
+    Keys inside a section are checked too, because a misspelled spending cap would
+    otherwise be dropped without a word (BB-357).
 
     Args:
         parsed: The raw TOML dict just loaded from *path*.
         path: The file path (for error messages only).
         strict: When ``True``, raise :class:`ValueError` listing all unknown keys.
     """
-    known = _known_config_keys()
-    unknown = sorted(set(parsed.keys()) - known)
-    if not unknown:
+    problems = find_unknown_keys(parsed)
+    if not problems:
         return
+    in_sections = [problem for problem in problems if "." in problem.key]
+    kinds = ["top-level key(s)"] if len(in_sections) < len(problems) else []
+    kinds += ["key(s) inside a section"] if in_sections else []
     msg = (
-        f"settings file {path} contains unknown top-level key(s): "
-        f"{', '.join(unknown)}. "
-        "These keys are ignored. Check for typos or consult settings.example.toml."
+        f"settings file {path} contains unknown {' and '.join(kinds)}. Hachi ignores them.\n"
+        + "\n".join(f"  {problem.key}: {problem.suggestion}" for problem in problems)
+        + "\nRun hachi config-validate to check the file."
     )
     if strict:
         raise ValueError(msg)
@@ -182,7 +175,7 @@ def _read_toml(
         primary: When ``True``, a malformed file emits a louder, actionable
             error message (the user's session will run on defaults, so they need
             to know). Secondary/project files get the quieter path.
-        strict: When ``True``, raise on malformed TOML or unknown top-level keys
+        strict: When ``True``, raise on malformed TOML or unknown keys
             (can also be triggered by ``HACHI_CONFIG_STRICT=1``).
 
     Returns:

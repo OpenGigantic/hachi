@@ -102,6 +102,8 @@ def _is_retryable_llm_error(exc: Exception) -> bool:
     ``status_code``; httpx exposes ``response.status_code``) and falls back to
     message heuristics for connection/timeout errors that carry no status.
     """
+    if getattr(exc, "transient", None) is False:  # Such as a wait that ran out (BB-356).
+        return False
     status = getattr(exc, "status_code", None)
     if status is None:
         response = getattr(exc, "response", None)
@@ -705,6 +707,8 @@ class ExecutionLoop:
             except (_StreamCancelled, _StreamTimedOut):
                 raise  # propagate to run() without retry
             except Exception as exc:
+                if self._cancel_event.is_set():
+                    raise _StreamCancelled("".join(streamed_parts)) from exc
                 if (
                     chunks_yielded > 0
                     or attempt >= _MAX_LLM_RETRIES

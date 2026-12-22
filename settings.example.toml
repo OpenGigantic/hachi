@@ -321,7 +321,9 @@ max_attempts = 3
 backoff_base_s = 0.5
 
 # type: float, default: 60.0
-# effect: per-attempt timeout in seconds.
+# effect: how long to wait for a model's server to start answering, in seconds.
+# Raise it for a local model that loads slowly. Once an answer has started, Hachi
+# waits up to 10 minutes for the next word.
 timeout_s = 60.0
 
 # type: int, default: 5

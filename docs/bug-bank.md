@@ -3663,6 +3663,57 @@ for (const logo of logos) {
 - Avoid: Never allow a program by name alone when it can run other programs.
   List the forms that are safe, and assume the agent wrote every config file the program reads.
 - Locked by: `tests/unit/tools/test_guided_command_execution.py`, `tests/unit/core/security/test_command_policy.py`.
+### BB-354: `hachi run` exited 0 when the task wasn't finished
+
+- Symptom: `hachi run "<task>"` printed a blank line and exited 0 when the model's server sent a web page or an empty reply.
+  It also exited 0 when a spending limit, the step limit, or the model's output limit stopped the task, so a script couldn't tell.
+  Errors went to stdout, where a script reads the reply.
+- Root cause: The stream reader skipped every line that wasn't an event, so a web page, or a failure sent with status 200, became an empty reply.
+  The loop reports a stopped turn in its reply, and `_run_once` treated each reply as success.
+- Fix: `src/hachi/core/llm/_answer_wait.py` and `_provider_reply.py` raise `ProviderReplyError` for a web page, a reported failure, and text that isn't a reply.
+  `turn_outcome` reads how a turn ended, and `src/hachi/cli/run_status.py` maps that to the exit status: 1 for a failure and 3 for a task that was stopped.
+  Everything but the reply goes to stderr, with the next step to take.
+- Avoid: Never treat "no exception" as success: check that a reply arrived and that the turn finished before you report it.
+- Locked by: `tests/integration/test_run_exit_status.py`, `tests/unit/core/agent/test_turn_outcome.py`, `tests/unit/gateway/test_provider_reply_errors.py`.
+### BB-355: A damaged database stopped the start with a hint about API keys
+
+- Symptom: With a damaged `sessions.db`, `jobs.db`, or `memory_records.db`, `hachi run` said "file is not a database" and told the user to set an API key.
+  The gateway started, said it was ready, and then failed each session.
+  A damaged `memory_index.db` turned memory off without a word.
+- Root cause: SQLite's error doesn't name the file, and the start gave one hint for every failure.
+  The memory index logged its failure at debug level only.
+- Fix: Each start checks the databases first, names the damaged file and what it holds, and changes nothing.
+  `hachi doctor` lists damaged databases, and `hachi doctor --fix` renames them, together with their `-wal` and `-shm` files.
+  `MemoryIndex` moves its own damaged file aside and builds a new one, because the memory files hold everything in it.
+- Avoid: Name the file in every storage error, and never print a hint that doesn't follow from the error.
+  Move a damaged database together with its `-wal` file, or SQLite applies the old log to the new database.
+- Locked by: `tests/integration/test_damaged_database_start.py`, `tests/unit/core/test_damaged_databases.py`.
+### BB-356: A silent model server held a turn for three minutes
+
+- Symptom: When the server accepted a request and never answered, a turn took 184 seconds, showed nothing, and ignored Stop.
+  With an Anthropic model there was no limit at all.
+- Root cause: One 60-second read timeout covered every phase, and the loop repeated it three times with pauses of 1 and 2 seconds.
+  `AnthropicClient` passed `timeout=None`, which turns the SDK's 600-second limit off, and the SDK's own two retries multiplied the loop's three.
+  `routing.resilience.timeout_s` was documented, and nothing read it.
+- Fix: `ModelHttpClient` waits 10 seconds for a connection and `timeout_s` (60 seconds) for the answer to open.
+  After that it allows 10 minutes of silence, so a long reasoning step isn't cut off.
+  A wait that ran out isn't repeated, and a stopped turn ends as stopped.
+  `hachi run` says on stderr that it is waiting, after 10 seconds and then every 30.
+- Avoid: Give each phase of a request its own limit, and multiply every timeout by every layer of retries before you choose one.
+  Never pass `None` as a timeout to mean "the default": read what the library does with it.
+- Locked by: `tests/integration/test_silent_model_server.py`, `tests/unit/cli/test_waiting_notice.py`.
+### BB-357: `hachi config-validate` crashed on a bad value and accepted misspelled keys
+
+- Symptom: A bad value ended in a traceback, and `max_sesion_cost_usd` passed as "Config OK", so the user had no spending cap and no sign of it.
+  `hachi run` answered a bad value with a hint about API keys, and ran on the defaults when the file couldn't be parsed.
+- Root cause: The settings models ignore unknown keys, and only the names of whole sections were checked.
+  `config-validate` and `doctor` loaded the settings without catching the validation error, and `_run_once` skipped the check that other starts do.
+- Fix: `src/hachi/core/config/_settings_problems.py` compares each key with the settings models and suggests the closest one.
+  It describes a bad value without repeating it.
+  `config-validate` reports each problem with its file, key, and suggestion, and a normal start warns about an unknown key and carries on.
+- Avoid: When a model ignores unknown fields, compare the input with the model's fields and report the rest.
+  Never put a rejected setting value in a message, because it can be a secret.
+- Locked by: `tests/integration/test_settings_file_problems.py`, `tests/unit/core/test_settings_problems.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

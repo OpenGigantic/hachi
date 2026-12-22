@@ -2668,7 +2668,7 @@ def boot_agent(
     _provider_registry = None
     try:
         from hachi.core.config import ResolvedConfig
-        from hachi.core.llm import ModelRegistry, ModelRouter, RoutingPolicy
+        from hachi.core.llm import ModelRegistry, ModelRouter, RoutingPolicy, limit_first_answer
         from hachi.core.providers.registry import ProviderRegistry
         from hachi.core.resilience import RetryPolicy
 
@@ -2681,6 +2681,7 @@ def boot_agent(
         if _routing_policy.auto:
             _routing_policy = _routing_policy.derive_auto_policy(_model_registry)
         _retry_policy = RetryPolicy.from_config(_resolved_cfg)
+        limit_first_answer(client, _retry_policy.timeout_s)
         _model_router = ModelRouter(
             registry=_model_registry,
             policy=_routing_policy,

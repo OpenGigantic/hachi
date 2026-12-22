@@ -18,6 +18,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.storage import is_damage, set_aside_database
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -88,6 +90,21 @@ class MemoryIndex:
             conn.close()
 
     def _init_db(self) -> None:
+        try:
+            self._create_tables()
+        except sqlite3.DatabaseError as exc:
+            if not is_damage(exc):
+                raise
+            # BB-355: the memory files hold everything that is in the index.
+            kept = set_aside_database(self._db_path)
+            logger.warning(
+                "The memory index was damaged, so Hachi is building a new one from your "
+                "memory files. The damaged file is now %s.",
+                kept,
+            )
+            self._create_tables()
+
+    def _create_tables(self) -> None:
         with self._conn() as conn:
             conn.executescript(_FTS5_SCHEMA)
 
