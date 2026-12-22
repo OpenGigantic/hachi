@@ -815,10 +815,6 @@ export async function startTaskLive(
   // cross-session/cross-section leak; the guard at the top of handleSseMessage reads it).
   _streamSessionId = sessionId;
 
-  // Resume from the module-level cursor so a reused session only streams the
-  // NEW turn's events (see _cursor docs above), not the whole session history.
-  const startAfter = _cursor;
-
   // Snapshot cost baselines so the usage.updated handler can convert the
   // gateway's cumulative estimated_cost_usd into a per-turn delta.
   _costCumAtTurnStart = _lastKnownCumCost;
@@ -829,6 +825,7 @@ export async function startTaskLive(
   _sseAbort = new AbortController();
   const signal = _sseAbort.signal;
 
+  let isAnswered = false;
   // Fire the POST in the background. We don't await the full response
   // because the turn streams via SSE. The POST response is the blocking
   // fallback; we rely on SSE events for incremental updates.
@@ -933,10 +930,14 @@ export async function startTaskLive(
         // startTaskLive resolves on a failure, so report it here.
         failTurn(hachiMsgId, err);
       }
+    })
+    .finally(() => {
+      isAnswered = true;
     });
 
-  // Open the SSE stream concurrently
-  try {
+  // Resume from the module-level cursor so a reused session only streams the
+  // NEW turn's events (see _cursor docs above), not the whole session history.
+  const openStream = async () => {
     await streamSSE(
       `/sessions/${sessionId}/stream`,
       {
@@ -963,22 +964,21 @@ export async function startTaskLive(
           if (isNetworkError(err)) {
             useStore.getState().setReconnecting(true);
           }
-          // Flush any remaining buffered delta on stream error
-          flushDeltaBufferSync();
-        },
-        onClose: () => {
-          // Flush remaining buffered text before marking streaming done.
-          flushDeltaBufferSync();
-          // Stream closed: if still "streaming", end it
-          const store = useStore.getState();
-          if (store.streaming && _hachiMsgId === hachiMsgId) {
-            store.hydrate({ streaming: false });
-            _hachiMsgId = null;
-          }
         },
       },
-      { params: { after: startAfter }, signal },
+      { params: { after: _cursor }, signal },
     );
+    flushDeltaBufferSync();
+    // A stream that ends before the answer has come doesn't end the turn.
+    if (isAnswered && _hachiMsgId === hachiMsgId) {
+      useStore.getState().hydrate({ streaming: false });
+      _hachiMsgId = null;
+    }
+  };
+
+  // Open the SSE stream concurrently
+  try {
+    await recovery.followTurn(openStream, () => _hachiMsgId === hachiMsgId && !signal.aborted);
   } catch {
     // streamSSE never throws, but guard anyway
     useStore.getState().setReconnecting(true);

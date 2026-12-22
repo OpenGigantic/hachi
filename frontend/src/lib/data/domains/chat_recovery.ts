@@ -95,6 +95,20 @@ export function endedTurnMessages(
   );
 }
 
+const REOPEN_DELAY_MS = 1000;
+
+/**
+ * Open the event stream of a turn, and open it again each time it ends before the turn does.
+ * The gateway ends a stream that has been quiet for a while (BB-374).
+ */
+export async function followTurn(open: () => Promise<void>, isRunning: () => boolean) {
+  await open();
+  while (isRunning()) {
+    await new Promise((resolve) => setTimeout(resolve, REOPEN_DELAY_MS));
+    if (isRunning()) await open();
+  }
+}
+
 /** Return the message shown when the active session is gone. */
 export function resetSessionText(isExpired: boolean): string {
   return isExpired

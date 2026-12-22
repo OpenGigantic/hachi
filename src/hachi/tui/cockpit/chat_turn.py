@@ -93,6 +93,7 @@ def begin_live_turn(host: ChatView, session_id: str) -> None:
     host._reply_text_seen = False
     host._messages.append(host._msg("hachi", "", is_streaming=True))
     host._render_transcript()
+    host._stop.set()  # The last turn's stream doesn't end by itself.
     host._stop = threading.Event()
     host._stream_worker = host.run_worker(host._stream_thread_worker, thread=True, exclusive=True)
 

@@ -214,6 +214,36 @@ def stream_events(
         raise GatewayError(f"SSE {url} request failed: {exc}") from exc
 
 
+def follow_events(
+    client: GatewayClient,
+    session_id: str,
+    *,
+    after: int = 0,
+    stop_event: threading.Event,
+    pause_seconds: float = 1.0,
+) -> Iterator[RuntimeEvent]:
+    """Yield a session's events until *stop_event* is set.
+
+    The gateway ends a stream that has been quiet for a while, but a turn can stay quiet
+    for longer. This opens the stream again after the last event it had.
+
+    Args:
+        client: A configured ``GatewayClient``.
+        session_id: The gateway session to subscribe to.
+        after: The sequence number to start after.
+        stop_event: Ends the iteration at the next chunk, or during a pause.
+        pause_seconds: How long to wait before the stream is opened again.
+
+    Raises:
+        GatewayError: On HTTP errors or transport failures.
+    """
+    while not stop_event.is_set():
+        for event in stream_events(client, session_id, StreamQuery(after=after), stop_event):
+            after = max(after, event.sequence)
+            yield event
+        stop_event.wait(pause_seconds)
+
+
 def _iter_chunks(
     response: httpx.Response,
     stop_event: threading.Event | None,

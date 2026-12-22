@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -13,6 +14,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Input
 
 from hachi.client.gateway import GatewayClient
+from hachi.client.sse import follow_events
 from hachi.tui.cockpit.data import CockpitData
 from hachi.tui.cockpit.views.chat import ChatView
 
@@ -103,3 +105,37 @@ def test_a_failed_turn_says_why_after_an_earlier_reply(replies: Answers) -> None
     first, second = replies((200, {"response": "Hi."}), (503, _FAILED))
     assert first == "Hi."
     assert "the model server refused the key" in second
+
+
+def test_a_stream_that_the_gateway_ends_early_is_opened_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BB-374: after 30 quiet seconds the rest of the turn never reached the chat."""
+    asked: list[str] = []
+    pages = iter([[(1, "I'll look.")], [], [(2, " Done.")]])
+
+    def _handle(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params["after"])
+        frames = [
+            {"sequence": n, "event_type": "text.stream.delta", "payload": {"text": text}}
+            for n, text in next(pages)
+        ]
+        body = "".join(f"data: {json.dumps(frame)}\n\n" for frame in frames)
+        return httpx.Response(200, text=body, request=request)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda **kwargs: real_client(**kwargs, transport=httpx.MockTransport(_handle)),
+    )
+    stop = threading.Event()
+    texts = []
+    client = GatewayClient("http://gateway.test")
+    for event in follow_events(client, "s1", stop_event=stop, pause_seconds=0):
+        texts.append(event.payload["text"])
+        if len(texts) == 2:
+            stop.set()
+
+    assert texts == ["I'll look.", " Done."]
+    assert asked == ["0", "1", "1"]

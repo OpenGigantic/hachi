@@ -3745,12 +3745,15 @@ for (const logo of logos) {
 - Symptom: When the model sent nothing, the web UI showed an empty bubble, and the TUI showed a line whose cursor never went away.
   A turn that stopped at a limit after some text looked finished, and so did a reply that was cut off or broke off.
   After a failed turn, the web UI said only "Something went wrong", and the TUI said nothing when the conversation already had a reply.
+  When a turn was quiet for 30 seconds, the web UI stayed blank even if an answer came, and the TUI lost what came after its first text.
 - Root cause: The loop reports these endings only in the text that it returns, as a marker or a note.
   Clients that follow the stream never got that text, and nothing else told them.
+  The gateway ends a stream after 30 quiet seconds, and both clients took that for the end of the turn.
 - Fix: `read_ending` in `src/hachi/core/agent/_turn_notice.py` splits the reply into the model's text and a notice for a person, with the sentences that `hachi run` uses.
   The gateway sends `outcome` and `notice` with the answer, the `session.chat.completed` event, and a saved conversation.
   The loop also streams the note of a reply that isn't whole.
   A failed turn shows the gateway's message after the text that had arrived.
+  `followTurn` in the web UI and `follow_events` in `src/hachi/client/sse.py` open the stream again until the turn is over.
 - Avoid: When a function reports a failure in its return value, send it to the clients as a field, and check what a client that only follows the stream sees.
 - Locked by: `tests/unit/gateway/test_unanswered_turn_fields.py`, `tests/unit/tui/cockpit/test_chat_unanswered_turn.py`, `tests/unit/core/agent/test_broken_reply.py`, `frontend/src/lib/data/domains/chat_unansweredTurn.test.ts`.
 ### BB-377: `hachi session list` crashed on a damaged database, and two settings were dropped

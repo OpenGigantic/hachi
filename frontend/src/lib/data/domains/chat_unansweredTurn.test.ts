@@ -52,7 +52,7 @@ function fakeGateway(answer: { status: number; body: unknown }, ...events: Event
 /** Send one prompt, and return Hachi's bubble once the turn is over. */
 async function bubbleAfterTurn() {
   startTaskLive('do it', bubbleId);
-  await vi.waitFor(() => expect(useStore.getState().streaming).toBe(false));
+  await vi.waitFor(() => expect(useStore.getState().streaming).toBe(false), { timeout: 4000 });
   return useStore.getState().messages.find((m) => m.id === bubbleId);
 }
 
@@ -127,6 +127,49 @@ describe('a turn that ended without an answer (BB-374)', () => {
     ]);
 
     expect(messages.at(-1)?.text).toBe(notice);
+  });
+});
+
+describe('a turn that stays quiet until the gateway ends the stream (BB-374)', () => {
+  beforeEach(() => {
+    bubbleId += 10;
+    useStore.setState({
+      dataMode: 'live',
+      streaming: true,
+      messages: [{ id: bubbleId, role: 'hachi', text: '', cards: [] }],
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** A gateway whose first stream ends early, and whose second one has *events*. */
+  function quietGateway(answer: { status: number; body: unknown }, ...events: Event[]) {
+    let streams = 0;
+    fakeGateway(answer, ...events);
+    const answerRest = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes('/stream')) return answerRest(input, init);
+      streams += 1;
+      return streams === 1 ? new Response(': connected\n\n') : answerRest(input, init);
+    });
+  }
+
+  it('shows the answer that comes later', async () => {
+    quietGateway(
+      { status: 200, body: { response: 'Done.', outcome: 'finished' } },
+      ['text.stream.delta', { text: 'Done.' }],
+      ['session.chat.completed', { outcome: 'finished' }],
+    );
+
+    expect((await bubbleAfterTurn())?.text).toBe('Done.');
+  });
+
+  it('says why it fails later', async () => {
+    const message = 'The model server did not start answering.';
+    quietGateway({ status: 503, body: { code: 'provider_error', message } });
+
+    expect(await bubbleAfterTurn()).toMatchObject({ text: message, error: true });
   });
 });
 
