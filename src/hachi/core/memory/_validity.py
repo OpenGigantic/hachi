@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
+from itertools import zip_longest
 
 
 def has_ended(valid_until: str) -> bool:
@@ -37,7 +38,7 @@ def read_node_times(text: str) -> dict[str, dict[str, str]]:
     """
     headers = list(_NODE_HEADER.finditer(text))
     times: dict[str, dict[str, str]] = {}
-    for header, following in zip(headers, [*headers[1:], None], strict=True):
+    for header, following in zip_longest(headers, headers[1:]):
         block = text[header.end() : following.start() if following else len(text)]
         before_text = block.partition("\n::")[0]
         times[header.group(1)] = {key: value.strip() for key, value in _EDGE.findall(before_text)}

@@ -20,6 +20,7 @@ import logging
 import re
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import chain, count
@@ -28,10 +29,10 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.memory._validity import has_ended, read_node_times
 from hachi.core.security import scan as guard_scan
-from hachi.core.storage import atomic_write_text
+from hachi.core.storage import atomic_write_text, file_lock
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from hachi.core.memory._records import MemoryRecords
 
@@ -183,6 +184,7 @@ class MemoryWriter:
         self._graph_index = graph_index  # optional MemoryIndex; refreshed after writes
         self._records = records
         self._lock = threading.RLock()
+        self._holds_files = False
 
     def write_fact(self, content: str, category: str = "workspace_state") -> str:
         """Convenience: write a single unstructured fact as a ``fact`` node.
@@ -259,13 +261,30 @@ class MemoryWriter:
             Whether the new fact replaced the old one. False when there is no such old
             fact or the memory guard refused the new one, and then nothing changed.
         """
-        with self._lock:
+        with self._changing_files():
             path, name = self._find_node(node_id)
             if path is None or name not in _read_node_ids(path):
                 return False
             if not self.write_nodes([replace(node, supersedes=name)]):
                 return False
             return self.close_node(node_id, valid_until)
+
+    @contextmanager
+    def _changing_files(self) -> Iterator[None]:
+        """Keep every other thread and process from changing the files during one change.
+
+        The lock file is beside the memory folder, not in it, because people sync the folder.
+        """
+        with self._lock:
+            if self._holds_files:
+                yield  # A change that is part of another one.
+                return
+            with file_lock(self._memory_dir):
+                self._holds_files = True
+                try:
+                    yield
+                finally:
+                    self._holds_files = False
 
     def _find_node(self, node_id: str) -> tuple[Path | None, str]:
         """Return the memory file that an id names, or None, and the node's name."""
@@ -279,12 +298,12 @@ class MemoryWriter:
         path, name = self._find_node(node_id)
         if path is None:
             return False
-        with self._lock:
-            text = path.read_text(encoding="utf-8")
+        with self._changing_files():
+            text = _read_file(path)
             changed = change(text, name)
             if changed == text:
                 return False
-            atomic_write_text(path, changed)
+            _write_file(path, changed)
             if self._graph_index is not None:
                 self._graph_index.refresh()
             return True
@@ -320,7 +339,7 @@ class MemoryWriter:
             by_file.setdefault(target, []).append(node)
 
         written = 0
-        with self._lock:
+        with self._changing_files():
             for target_path, file_nodes in by_file.items():
                 target_path.parent.mkdir(parents=True, exist_ok=True)
                 existing_ids = _read_node_ids(target_path)
@@ -377,6 +396,18 @@ class MemoryWriter:
 # ---------------------------------------------------------------------------
 
 _NODE_ID_RE = re.compile(r"^::node\[([^\]]+)\]", re.MULTILINE)
+# Keeps bytes that aren't UTF-8 as they are when a file is read, changed, and written.
+_KEEP_BAD_BYTES = "surrogateescape"
+
+
+def _read_file(path: Path) -> str:
+    """Return a memory file's text, or nothing when there is no file."""
+    return path.read_text(encoding="utf-8", errors=_KEEP_BAD_BYTES) if path.exists() else ""
+
+
+def _write_file(path: Path, text: str) -> None:
+    """Replace a memory file with text that :func:`_read_file` returned, changed or not."""
+    atomic_write_text(path, text, errors=_KEEP_BAD_BYTES)
 
 
 def _find_block(text: str, name: str) -> tuple[int, int] | None:
@@ -427,18 +458,13 @@ def _free_name(name: str, taken: set[str]) -> str:
 
 def _read_ended_ids(path: Path) -> set[str]:
     """Return the names of the nodes in a file that are no longer true."""
-    if not path.exists():
-        return set()
-    times = read_node_times(path.read_text(encoding="utf-8"))
+    times = read_node_times(_read_file(path))
     return {name for name, written in times.items() if has_ended(written.get("valid_until", ""))}
 
 
 def _read_node_ids(path: Path) -> set[str]:
     """Return the set of node names already present in an .og file."""
-    if not path.exists():
-        return set()
-    text = path.read_text(encoding="utf-8", errors="replace")
-    return {m.group(1) for m in _NODE_ID_RE.finditer(text)}
+    return {m.group(1) for m in _NODE_ID_RE.finditer(_read_file(path))}
 
 
 def _append_blocks(path: Path, blocks: list[str]) -> None:
@@ -447,16 +473,14 @@ def _append_blocks(path: Path, blocks: list[str]) -> None:
         header = f"::meta\n  title: {path.stem.replace('-', ' ').title()}\n  version: 1.0.0\n\n"
     else:
         header = ""
-    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    existing = _read_file(path)
     separator = "\n" if existing and not existing.endswith("\n\n") else ""
-    atomic_write_text(path, existing + separator + header + "\n".join(blocks))
+    _write_file(path, existing + separator + header + "\n".join(blocks))
 
 
 def _update_dense(path: Path, node: MemoryNode) -> None:
     """Replace the whole ``::dense`` text of an existing node in place (BB-143)."""
-    if not path.exists():
-        return
-    text = path.read_text(encoding="utf-8")
+    text = _read_file(path)
 
     # The text runs to the next block or node marker, or to the end of the file.
     pattern = re.compile(
@@ -467,4 +491,4 @@ def _update_dense(path: Path, node: MemoryNode) -> None:
     dense = _inert(node.dense)
     new_text = pattern.sub(lambda m: m.group(1) + dense + "\n", text, count=1)
     if new_text != text:
-        atomic_write_text(path, new_text)
+        _write_file(path, new_text)

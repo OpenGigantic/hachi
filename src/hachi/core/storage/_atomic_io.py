@@ -119,14 +119,16 @@ def atomic_write_chunks(path: Path, chunks: Iterable[bytes], *, sha256: str) -> 
         raise
 
 
-def atomic_write_text(path: Path, text: str) -> None:
+def atomic_write_text(path: Path, text: str, *, errors: str = "strict") -> None:
     """Write UTF-8 *text* to *path* atomically.
 
     Args:
         path: Destination file path. Parent directory is created if missing.
         text: The new contents.
+        errors: How to encode what UTF-8 can't hold. ``surrogateescape`` writes back the
+            bytes of a file that was read with it.
     """
-    data = text.encode("utf-8")
+    data = text.encode("utf-8", errors)
     atomic_write_chunks(path, [data], sha256=hashlib.sha256(data).hexdigest())
 
 

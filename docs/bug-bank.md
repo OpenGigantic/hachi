@@ -3897,3 +3897,25 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `src/hachi/core/storage/_full_text.py` splits queries and stored text alike, by Unicode category, and an index built the old way is replaced.
 - Avoid: Test text search with a script that has combining marks, such as Devanagari.
 - Locked by: `tests/unit/core/test_memory_index_languages.py`.
+
+### BB-387: Facts disappeared when two Hachi processes saved at once
+
+- Symptom: With the gateway, a worker, or the CLI running side by side, a saved fact was sometimes gone.
+  Three processes that saved 20 facts each at the same moment lost up to 10 of the 60, and nothing was logged.
+- Root cause: `MemoryWriter` reads a memory file, adds to the text, and writes the whole file back.
+  Its lock covered one writer in one process, so another process's fact, written in between, was overwritten.
+- Fix: `MemoryWriter` holds `file_lock` on the memory folder for each change, from the read to the refreshed index.
+  The lock file is beside the folder, because people sync the folder.
+- Avoid: When a file is read, changed, and written, lock it across processes, and test that with real processes that start together.
+- Locked by: `tests/integration/test_memory_files_shared.py`.
+
+### BB-388: One byte that wasn't UTF-8 hid every fact in a memory file
+
+- Symptom: After an edit in a program that saves in another encoding, Hachi knew nothing from that file, and each save to it failed.
+- Root cause: The index and the writer both read the file as strict UTF-8.
+  The index skipped a file it couldn't read, and the writer raised.
+- Fix: The index reads the rest of the file, shows U+FFFD for each bad byte, and logs the file's name once.
+  The writer reads and writes with `surrogateescape`, so the byte stays as it was.
+- Avoid: A file that people can edit will hold bad bytes some day.
+  Read what is readable, and never write back less than you read.
+- Locked by: `tests/unit/core/test_memory_bad_bytes.py`.
