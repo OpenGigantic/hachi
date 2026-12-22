@@ -5,9 +5,10 @@ yield the same route.  Results are sticky per capability per turn (amendment A12
 
 Algorithm:
   1. candidates ← policy.candidates(cap)  # explicit config order
-     if empty: candidates ← registry.by_capability(cap)
-  2. resolve each id → ModelDescriptor via registry; drop unknowns
-     (A11: unknown ids get a synthetic REASONING descriptor so they're usable)
+     if empty: candidates ← default_model for text, else registry.by_capability(cap)
+  2. resolve each id → ModelDescriptor via registry
+     (A11: unknown ids get a synthetic REASONING descriptor so they're usable);
+     drop models that no configured provider serves (BB-366)
   3. hard-filter: context_window, supports_tools, VISION capability, cost cap
   4. drop models whose provider breaker is OPEN
   5. order survivors: explicit config order wins; else by ``prefer``
@@ -31,11 +32,28 @@ from hachi.core.llm._routing.capability import Capability
 from hachi.core.llm._routing.descriptor import ModelDescriptor
 from hachi.core.llm._routing.policy import RoutingPolicy
 from hachi.core.llm._routing.registry import ModelRegistry
+from hachi.core.llm._routing.serving import (
+    ConfiguredProvider,
+    find_serving_provider,
+    infer_provider,
+)
 from hachi.core.resilience import HealthRecorder, ResilientClient, RetryPolicy
 
 logger = logging.getLogger(__name__)
 
 _MAX_FALLBACKS = 2  # Maximum number of fallback candidates behind the primary.
+
+# What any chat model can do, so ``default_model`` serves these when no list names a model.
+_TEXT_CAPABILITIES = frozenset(
+    {
+        Capability.REASONING,
+        Capability.CODING,
+        Capability.SUMMARIZATION,
+        Capability.TITLE_GENERATION,
+        Capability.COMPACTION,
+        Capability.LONG_CONTEXT,
+    }
+)
 
 
 class NoRouteError(Exception):
@@ -195,12 +213,16 @@ class ModelRouter:
         as its primary LLM client when no per-turn routing is needed.
         Returns a :class:`~hachi.core.resilience.ResilientClient` wrapping the
         raw provider client.
+
+        Raises:
+            NoRouteError: When no configured provider serves the default model.
         """
-        model_id = self._policy.default_model
-        desc = self._registry.get(model_id)
+        desc = self._place(self._policy.default_model)
         if desc is None:
-            # A11: unknown model → synthesise a REASONING descriptor.
-            desc = _synthetic_descriptor(model_id, default_provider=self._primary_provider_name())
+            self._report_unserved([self._policy.default_model], "routing.default_model")
+            raise NoRouteError(
+                Capability.REASONING, "no configured provider serves routing.default_model"
+            )
 
         raw_client = self._build_client(desc)
         recorder = self._get_recorder(desc.provider)
@@ -217,19 +239,22 @@ class ModelRouter:
         # from registry derivation (prefer-order applies).
         explicit_policy_ids = self._policy.candidates(capability)
         has_explicit_order = bool(explicit_policy_ids)
-        if explicit_policy_ids:
-            candidate_ids = explicit_policy_ids
-        else:
-            candidate_ids = [d.id for d in self._registry.by_capability(capability)]
+        candidate_ids = explicit_policy_ids or self._derive_candidates(capability, constraints)
 
-        # Step 2: resolve to ModelDescriptor; unknown ids get synthetic REASONING descriptor.
-        descriptors: list[ModelDescriptor] = []
-        primary_provider = self._primary_provider_name()
-        for mid in candidate_ids:
-            desc = self._registry.get(mid)
-            if desc is None:
-                desc = _synthetic_descriptor(mid, default_provider=primary_provider)
-            descriptors.append(desc)
+        # Step 2: resolve to ModelDescriptor, and keep what a configured provider serves.
+        placed = [(mid, self._place(mid)) for mid in candidate_ids]
+        descriptors = [desc for _mid, desc in placed if desc is not None]
+        # Automatic routing lists every vendor's models, so only the user's own list matters.
+        if has_explicit_order and not self._policy.auto:
+            unserved = [mid for mid, desc in placed if desc is None]
+            self._report_unserved(unserved, f"routing.capabilities.{capability.value}")
+        if not descriptors:
+            raise NoRouteError(
+                capability,
+                f"no configured provider serves a model for it. Name one in "
+                f"routing.capabilities.{capability.value}, and set up its provider under "
+                "[providers]",
+            )
 
         # Step 3: hard-filter by constraints.
         filtered = [d for d in descriptors if _passes_hard_filter(d, constraints)]
@@ -295,35 +320,68 @@ class ModelRouter:
         if self._providers is not None:
             provider = self._providers.get_by_name(desc.provider)
             if provider is not None:
-                try:
-                    client: BaseLLMClient = provider.build_llm_client(desc.id, **opts)
-                    return client
-                except Exception:
-                    logger.debug(
-                        "ModelRouter._build_client: provider %r failed for %r; "
-                        "falling back to create_llm_client",
-                        desc.provider,
-                        desc.id,
-                        exc_info=True,
-                    )
+                client: BaseLLMClient = provider.build_llm_client(desc.id, **opts)
+                return client
 
-        # Fallback: use create_llm_client directly.
+        # Only a router without any provider gets here, because _place drops the rest.
         from hachi.core.llm._client import create_llm_client
 
         return create_llm_client({"kind": desc.provider, "model": desc.id}, **opts)
 
-    def _primary_provider_name(self) -> str | None:
-        """Return the first configured LLM provider's registry name, if any."""
+    def _derive_candidates(
+        self, capability: Capability, constraints: RouteConstraints
+    ) -> list[str]:
+        """Return the models to try for a capability that the policy has no list for."""
+        if capability in _TEXT_CAPABILITIES and constraints.prefer == "balanced":
+            default = self._place(self._policy.default_model)
+            if default is None:
+                return []  # The caller then keeps the user's own model.
+            if _passes_hard_filter(default, constraints):
+                return [default.id]
+        return [d.id for d in self._registry.by_capability(capability)]
+
+    def _place(self, model_id: str) -> ModelDescriptor | None:
+        """Return the model's descriptor with the configured provider that serves it.
+
+        Returns:
+            The descriptor, or None when no configured provider serves the model.
+        """
+        configured = self._configured_providers()
+        primary = configured[0].kind if configured else None
+        desc = self._registry.get(model_id)
+        if desc is None:
+            # A11: unknown model → synthesise a REASONING descriptor.
+            desc = _synthetic_descriptor(model_id, default_provider=primary)
+        if not configured:
+            return desc
+        provider = find_serving_provider(model_id, configured, desc.provider)
+        return desc.model_copy(update={"provider": provider.name}) if provider else None
+
+    def _report_unserved(self, models: list[str], setting: str) -> None:
+        """Tell the user which models a setting names that none of their providers serve."""
+        if not models:
+            return
+        logger.warning(
+            "%s names %s, which no configured provider serves, so it is not used. Add its "
+            "provider under [providers] with the model in allowed_models, or name a model "
+            "of a provider that you set up.",
+            setting,
+            ", ".join(models),
+            extra={"activity": f"{setting} names a model that no configured provider serves"},
+        )
+
+    def _configured_providers(self) -> list[ConfiguredProvider]:
+        """Return the LLM providers from the settings, with ``[provider]`` first."""
         if self._providers is None or not hasattr(self._providers, "llm_providers"):
-            return None
-        try:
-            llm_providers = self._providers.llm_providers()
-        except Exception:  # noqa: BLE001 - a third-party adapter may raise anything
-            return None
-        if not llm_providers:
-            return None
-        name = getattr(llm_providers[0], "name", None)
-        return str(name) if isinstance(name, str) and name else None
+            return []
+        return [
+            ConfiguredProvider(
+                name=str(provider.name),
+                kind=str(getattr(provider, "kind", provider.name)),
+                models=tuple(getattr(provider, "configured_models", ())),
+            )
+            for provider in self._providers.llm_providers()
+        ]
 
     def _get_recorder(self, provider_name: str) -> HealthRecorder:
         """Return (or create) the HealthRecorder for *provider_name*.
@@ -348,33 +406,6 @@ class ModelRouter:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-# Kinds that serve models from many vendors under ``vendor/model`` ids.
-GATEWAY_KINDS = frozenset({"groq", "ollama", "openai-compatible", "openrouter", "together"})
-
-
-def infer_provider(model_id: str, default_provider: str | None = None) -> str:
-    """Guess a provider ``kind`` from a model id's naming family.
-
-    When a non-Anthropic provider is configured (for example OpenRouter, Ollama,
-    or a custom ``openai-compatible`` gateway), an undeclared model id that does
-    not match a specific family must stay on *default_provider* instead of
-    silently defaulting to ``"anthropic"``. On a gateway, a ``vendor/model`` id
-    stays there too, whatever the vendor.
-    """
-    if default_provider in GATEWAY_KINDS and "/" in model_id:
-        return default_provider
-    lowered = model_id.lower()
-    if lowered.startswith(("gpt-", "o1", "o1-", "o3", "o3-", "o4", "o4-")) or "openai" in lowered:
-        return "openai-compatible"
-    if "gemini" in lowered:
-        return "gemini"
-    if "grok" in lowered:
-        return "openai-compatible"  # xAI's API is OpenAI-compatible
-    if lowered.startswith("claude") or "anthropic" in lowered:
-        return "anthropic"
-    return default_provider or "anthropic"
 
 
 def _synthetic_descriptor(model_id: str, *, default_provider: str | None = None) -> ModelDescriptor:

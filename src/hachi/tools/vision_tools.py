@@ -435,7 +435,8 @@ def _make_view_image(
         return (
             f"Image '{label}' ({size_kb} KB, {media_type}) was loaded, but no vision-capable "
             f"model is available. Configure a vision model (e.g. claude-opus-4 or gpt-4o) "
-            f"under [routing.capabilities].vision in settings.toml to enable image analysis."
+            f"under [routing.capabilities].vision in settings.toml, and set up its provider "
+            f"under [providers], to enable image analysis."
         )
 
     return view_image

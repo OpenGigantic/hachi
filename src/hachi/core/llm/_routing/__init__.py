@@ -11,13 +11,12 @@ from hachi.core.llm._routing.descriptor import BUNDLED_MODEL_DEFAULTS, ModelDesc
 from hachi.core.llm._routing.policy import RoutingPolicy
 from hachi.core.llm._routing.registry import ModelRegistry
 from hachi.core.llm._routing.router import (
-    GATEWAY_KINDS,
     ModelRouter,
     NoRouteError,
     ResolvedModel,
     RouteConstraints,
-    infer_provider,
 )
+from hachi.core.llm._routing.serving import ConfiguredProvider, find_serving_provider
 
 __all__ = [
     "Capability",
@@ -31,6 +30,6 @@ __all__ = [
     "ResolvedModel",
     "NoRouteError",
     "budget_constraints",
-    "GATEWAY_KINDS",
-    "infer_provider",
+    "ConfiguredProvider",
+    "find_serving_provider",
 ]

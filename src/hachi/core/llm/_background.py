@@ -18,7 +18,7 @@ from hachi.core.llm._client import (
     BaseLLMClient,
     create_llm_client,
 )
-from hachi.core.llm._routing import GATEWAY_KINDS, Capability, infer_provider
+from hachi.core.llm._routing import Capability, ConfiguredProvider, find_serving_provider
 from hachi.core.security import create_default_secret_store
 
 logger = logging.getLogger(__name__)
@@ -130,20 +130,15 @@ def _build_named_client(config: ResolvedConfig, capability: Capability) -> BaseL
 
 
 def _find_provider(config: ResolvedConfig, model: str) -> ProviderSettings | None:
-    """Return the configured provider that serves *model*, or None.
-
-    A key in the environment doesn't make a provider configured.
-    """
-    own = config.provider
-    configured = (own, *config.providers.values())
-    for provider in configured:
-        if model == provider.model or model in provider.allowed_models:
-            return provider
-    # These serve models from any vendor, so a name such as "gpt-oss" says nothing.
-    if own.kind in GATEWAY_KINDS:
-        return own
-    kind = infer_provider(model, default_provider=own.kind)
-    return next((provider for provider in configured if provider.kind == kind), None)
+    """Return the configured provider that serves *model*, or None."""
+    settings = {"provider": config.provider}
+    settings.update({f"providers.{name}": entry for name, entry in config.providers.items()})
+    configured = [
+        ConfiguredProvider(name, entry.kind, (entry.model, *entry.allowed_models))
+        for name, entry in settings.items()
+    ]
+    serving = find_serving_provider(model, configured)
+    return settings[serving.name] if serving else None
 
 
 def _build_client(config: ResolvedConfig, provider: ProviderSettings, model: str) -> BaseLLMClient:

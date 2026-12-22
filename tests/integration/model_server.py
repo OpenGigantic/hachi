@@ -1,0 +1,167 @@
+"""Model servers on this machine that stand in for real providers, and keep what they receive."""
+
+from __future__ import annotations
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from hachi.core.config import get_hachi_paths
+
+SECRET = "The billing service deploys on Thursdays."
+EXCHANGE = f"User: remember this. {SECRET} Assistant: Noted."
+OWN_KEY = "key-of-the-chosen-provider"
+NODES = {"nodes": [{"name": "deploy-day", "role": "fact", "dense": SECRET}]}
+NO_TOOLS = "registry.ollama.ai/library/gemma:2b does not support tools"
+
+# Every variable that could point a model call at another provider.
+DECOY_KEYS = (
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GROQ_API_KEY",
+    "TOGETHER_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "GEMINI_API_KEY",
+)
+
+
+class ModelServer(ThreadingHTTPServer):
+    """Speaks both model protocols, and keeps each request that reaches it."""
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), ModelHandler)
+        self.requests: list[dict[str, Any]] = []
+        self.supports_tools = True
+        self.refuses_tools = False
+        self._arrived = threading.Condition()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server_port}"
+
+    @property
+    def models(self) -> set[str]:
+        return {request["model"] for request in self.requests}
+
+    @property
+    def chats(self) -> list[tuple[str, str]]:
+        """The model and key of each chat call, which are the calls that stream."""
+        return [(r["model"], r["key"]) for r in self.requests if r["stream"]]
+
+    def keep(self, request: dict[str, Any]) -> None:
+        with self._arrived:
+            self.requests.append(request)
+            self._arrived.notify_all()
+
+    def wait_for(self, text: str) -> dict[str, Any]:
+        """Return the first request whose body contains *text*, once it arrives."""
+
+        def _find() -> dict[str, Any] | None:
+            return next((r for r in self.requests if text in r["body"]), None)
+
+        with self._arrived:
+            found = self._arrived.wait_for(_find, timeout=30)
+        assert found, f"no request with {text!r} arrived"
+        return found
+
+
+class ModelHandler(BaseHTTPRequestHandler):
+    server: ModelServer
+
+    def do_POST(self) -> None:
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        request = json.loads(body)
+        extracts = "extract_memory_nodes" in body
+        key = self.headers.get("x-api-key") or self.headers.get("Authorization", "")
+        self.server.keep(
+            {
+                "model": request["model"],
+                "key": key.removeprefix("Bearer "),
+                "tenant": self.headers.get("X-Tenant"),
+                "stream": bool(request.get("stream")),
+                "body": body,
+            }
+        )
+        if extracts and self.server.refuses_tools:
+            self._send(400, json.dumps({"error": {"message": NO_TOOLS}}))
+        elif self.path.endswith("/messages"):
+            self._send(200, _anthropic_reply(request, extracts))
+        else:
+            self._send(200, _openai_reply(request, extracts and self.server.supports_tools))
+
+    def do_CONNECT(self) -> None:
+        """Keep a call to a real provider, which this server receives as its proxy."""
+        self.server.keep({"model": "", "key": "", "stream": False, "body": self.path})
+        self.send_error(502)
+
+    def _send(self, status: int, text: str) -> None:
+        stream = text.startswith(("event:", "data:"))
+        self.send_response(status)
+        self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+        self.end_headers()
+        self.wfile.write(text.encode())
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Keep the server quiet."""
+
+
+def _openai_reply(request: dict[str, Any], extracts: bool) -> str:
+    usage = {"prompt_tokens": 1_000, "completion_tokens": 1_000}
+    if request.get("stream"):
+        chunks = [
+            {"choices": [{"delta": {"content": "Noted."}, "finish_reason": "stop"}]},
+            {"choices": [], "usage": usage},
+        ]
+        return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+    message: dict[str, Any] = {"content": "A short text"}
+    if extracts:
+        call = {"name": "extract_memory_nodes", "arguments": json.dumps(NODES)}
+        message = {"tool_calls": [{"id": "c1", "function": call}]}
+    return json.dumps({"choices": [{"message": message}], "usage": usage})
+
+
+def _anthropic_reply(request: dict[str, Any], extracts: bool) -> str:
+    text = {"type": "text", "text": "Noted."}
+    call = {"type": "tool_use", "id": "c1", "name": "extract_memory_nodes", "input": NODES}
+    message = {
+        "id": "m1",
+        "type": "message",
+        "role": "assistant",
+        "model": request["model"],
+        "content": [call if extracts else text],
+        "stop_reason": "end_turn",
+        "stop_sequence": None,
+        "usage": {"input_tokens": 1_000, "output_tokens": 1_000},
+    }
+    if not request.get("stream"):
+        return json.dumps(message)
+    events: list[dict[str, Any]] = [
+        {"type": "message_start", "message": {**message, "content": []}},
+        {"type": "content_block_start", "index": 0, "content_block": {**text, "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {**text, "type": "text_delta"}},
+        {"type": "content_block_stop", "index": 0},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": 1_000},
+        },
+        {"type": "message_stop"},
+    ]
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+
+
+def configure(
+    server: ModelServer, kind: str = "ollama", model: str = "llama3.1:8b", more: str = ""
+) -> None:
+    """Save a provider that *server* stands in for as the user's choice."""
+    settings = get_hachi_paths().global_config_toml
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(
+        f'[provider]\nkind = "{kind}"\nmodel = "{model}"\n'
+        f'base_url = "{server.url}/v1"\napi_key_env = "CHOSEN_KEY"\n'
+        f'headers = {{ "X-Tenant" = "ours" }}\n'
+        f'[memory]\nbackend = "fts5_only"\n{more}',
+        encoding="utf-8",
+    )

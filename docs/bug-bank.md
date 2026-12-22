@@ -3678,6 +3678,21 @@ for (const logo of logos) {
   Build every model client from the resolved settings, and never from a client class's defaults.
   Store with a queued job what it needs to reach the same provider later, without secrets.
 - Locked by: `tests/integration/test_background_model_calls.py`, `tests/unit/core/llm/test_background_client.py`.
+### BB-366: Chat and images went to providers the user never configured
+
+- Symptom: With a local Ollama server as the provider and `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the environment, whole chats and images went to OpenAI or Anthropic.
+  It happened with `gpt-oss:20b`, with a proxy that offers `claude-haiku-4-5`, with the `default_model` in `settings.example.toml`, and with `auto = true`.
+  Chat for a local `openai-compatible` server went to the OpenAI account under `[providers]`.
+- Root cause: `ModelRouter` guessed a provider from the model's name or the bundled model list.
+  When that provider wasn't configured, it built a client for it anyway, with the key from the environment.
+  `ProviderRegistry` stored providers by kind, so a second one of the same kind replaced the first.
+- Fix: `find_serving_provider` in `src/hachi/core/llm/_routing/serving.py` picks among `[provider]` and `[providers]` only, and background calls use it too.
+  A provider that lists the model wins over a guess from its name.
+  The router drops a model that no configured provider serves and warns about it, and a second provider of the same kind gets its own name in the registry.
+- Avoid: Never read permission to send the user's text from a key in the environment.
+  When a lookup among the user's providers fails, stop instead of building a client from defaults.
+  Test routing with real sockets and a decoy for every other provider, because a mocked client can't show where the text went.
+- Locked by: `tests/integration/test_chat_provider.py`, `tests/unit/core/llm/test_serving_provider.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

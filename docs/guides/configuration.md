@@ -114,6 +114,10 @@ Below is a compact summary by section.
 Named additional providers for multi-model routing.
 They take the same fields as `[provider]`.
 
+Hachi sends chat, images, and sub-agent tasks only to `[provider]` and to the providers you name here.
+An API key in the environment doesn't add a provider.
+Only when no provider is set does Hachi pick one from the keys it finds.
+
 ### [agent]
 
 | Key | Type | Default | Effect |
@@ -254,6 +258,11 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 | `auto` | bool | `false` | Derive smart-default routing from the model registry |
 | `capabilities` | dict[str, list[str]] | `{}` | Ordered candidate model-id lists per capability |
 | `model_overrides` | list | `[]` | Extra ModelDescriptor dicts (highest registry precedence) |
+
+A model goes to the provider that lists it, as its `model` or in its `allowed_models`.
+A model that no provider lists goes to your first provider of that vendor's kind, such as `anthropic` for a `claude-` model.
+Hachi warns about a model that none of your providers serves, and answers with the model in `[provider]` instead.
+An image needs a model that reads images from one of your providers; without one, `view_image` says what to set.
 
 Hachi also calls a model in the background, to title a session, to summarize a long conversation, and to save facts to memory.
 These calls use the provider and model in `[provider]`, whatever other API keys are in the environment.
