@@ -1,0 +1,21 @@
+[
+  {
+    "schedule_id": "b7093d7b-b842-44a7-88cb-71dc4d8bf75f",
+    "name": "Morning report",
+    "task": "Summarize my notes",
+    "kind": "interval",
+    "run_at": null,
+    "interval_seconds": 3600,
+    "cron": null,
+    "timezone": "utc",
+    "deliver_to": "chat",
+    "webhook_url": null,
+    "condition_skill": null,
+    "enabled": true,
+    "created_at": "2026-12-23T23:24:58.948814+00:00",
+    "last_run": null,
+    "next_run": "2026-12-24T00:24:58.948814+00:00",
+    "run_count": 0,
+    "max_retries": 3
+  }
+]
