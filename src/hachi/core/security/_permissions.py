@@ -29,6 +29,7 @@ from hachi.core.security._ask_before import AskBefore
 from hachi.core.security._blocked_folders import blocked_folder_exposure, is_inside, unwrapped
 from hachi.core.security._command_policy import refuse_command, refuse_repository_write
 from hachi.core.security._read_only_tier import is_read_only, refuse_changes, refuse_operation
+from hachi.core.security._shown_path import shown_path
 from hachi.core.security._tier_rules import limit_rules, read_rules, tier_of
 
 # ==========================================
@@ -130,12 +131,7 @@ def permissions_hint() -> str:
     (``~/Library/Application Support/hachi`` on macOS, ``~/.config/hachi`` on
     Linux). Users were told to go and edit a file that was never there.
     """
-    path = get_hachi_paths().permissions_file
-    try:
-        relative = path.relative_to(Path.home())
-    except ValueError:
-        return str(path)
-    return f"~/{relative}"
+    return shown_path(get_hachi_paths().permissions_file)
 
 
 # Commands that are safe for everyday use

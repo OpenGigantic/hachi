@@ -16,13 +16,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from hachi.core.config import get_hachi_paths
 from hachi.core.security._command_effects import deletion_in, sending_in
+from hachi.core.security._shown_path import shown_path
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-_SENDING = 'so it needs approval while "Before sending anything outside your machine" is on'
-_DELETING = 'so it needs approval while "Before deleting files" is on'
+# Each switch as the settings page names it, and its key in the settings file.
+_SENDING = ("Before sending anything outside your machine", "network_egress")
+_DELETING = ("Before deleting files", "delete_files")
 _MAX_SHOWN_CHARACTERS = 2_000
 
 
@@ -81,16 +84,16 @@ class AskBefore:
         """
         concerns = []
         if self.deleting and (sign := deletion_in(command, cwd, is_shell=is_shell)) is not None:
-            concerns.append(f"It deletes files (`{sign}`), {_DELETING}.")
+            concerns.append(f"It deletes files (`{sign}`), {_because(_DELETING)}.")
         if self.sending and (sign := sending_in(command, cwd, is_shell=is_shell)) is not None:
-            concerns.append(f"It sends data out (`{sign}`), {_SENDING}.")
+            concerns.append(f"It sends data out (`{sign}`), {_because(_SENDING)}.")
         return " ".join(concerns) or None
 
     def action_concern(self, action: str) -> str | None:
         """Return why *action*, which a tool asks for, needs approval in every tier, or None."""
         if self.deleting and _deletes_files(action):
-            return f"It deletes files, {_DELETING}."
-        return f"It sends data out, {_SENDING}." if self.sending else None
+            return f"It deletes files, {_because(_DELETING)}."
+        return f"It sends data out, {_because(_SENDING)}." if self.sending else None
 
     def tool_concern(self, tool: str, tool_input: Mapping[str, object]) -> str | None:
         """Return why a call to *tool* needs approval, or None if it doesn't or asks itself."""
@@ -107,6 +110,16 @@ class AskBefore:
             and not tool_input.get("webhook_url")
         )
         return None if is_local else self.action_concern(tool)
+
+
+def _because(switch: tuple[str, str]) -> str:
+    """Say which switch asks for approval, and where a person finds it."""
+    label, key = switch
+    file = shown_path(get_hachi_paths().global_config_toml)
+    return (
+        f'so it needs approval while "{label}" is on '
+        f"(`{key}` under `[permissions.ask_before]` in {file})"
+    )
 
 
 def _deletes_files(action: str) -> bool:
