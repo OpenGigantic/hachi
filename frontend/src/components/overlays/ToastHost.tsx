@@ -7,10 +7,11 @@
 // Prototype markup: Hachi Web App.dc.html lines 1461–1466
 // ============================================================
 
-import React, { CSSProperties, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../../lib/store/store';
 import { Toast } from '../ui/Toast';
 import type { ToastTone } from '../ui/Toast';
+import styles from './ToastHost.module.css';
 
 const DEFAULT_DURATION_MS = 3200;
 const ERROR_DURATION_MS = 6500;
@@ -45,20 +46,8 @@ export function ToastHost() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [oldest?.id, paused, dismissToast]);
 
-  const wrapStyle: CSSProperties = {
-    position: 'fixed',
-    bottom: 28,
-    left: '50%',
-    transform: 'translateX(-50%)',
-    zIndex: 70,
-    display: 'flex',
-    flexDirection: 'column-reverse',
-    alignItems: 'center',
-    gap: 'var(--space-2)',
-  };
-
   return (
-    <div role="status" aria-live="polite" aria-atomic="false" style={wrapStyle}>
+    <div role="status" aria-live="polite" aria-atomic="false" className={styles.host}>
       {toasts.map((t) => (
         <Toast
           key={t.id}

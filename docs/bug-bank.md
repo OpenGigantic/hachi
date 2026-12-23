@@ -4372,6 +4372,89 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A request waits for the one with the same key that runs now, and then gets its response.
 - Avoid: A check for something that is saved at the end misses everything that is still under way.
 - Locked by: `tests/integration/test_turn_events.py`.
+
+### BB-459: The web chat gave events to the message on the screen
+
+- Symptom: After a quick follow-up, the new question got the answer of the one before in 3 of 10 tries.
+  A tool card stayed at "working" after the answer was there, in 5 of 9 tries.
+- Root cause: `chat.ts` opened a stream for each message and gave each event to the last reply.
+  When the answer to the request arrived first, the stream was closed or already belonged to the next message.
+- Fix: `chatTurns.ts` gives each event to the reply of its `turn_id`, and finds that reply by the message's key or by the answer to the request.
+  One stream per open conversation (`chatStream.ts`) stays open between messages, so late events still settle the tool cards.
+  The answer to the request is the final text.
+- Avoid: Never apply an event to "the current message".
+  Look up the message that the event names.
+- Locked by: `frontend/src/lib/data/domains/chatTurns.test.ts`, `frontend/src/lib/data/domains/chatStream.test.ts`, and `frontend/tests/chat-turns-on-page.test.tsx`.
+
+### BB-460: A reload during an answer hid the question and the rest of the answer
+
+- Symptom: You reloaded the page while Hachi was answering.
+  The question was gone, nothing said that Hachi was still working, and the next message got the rest of the old answer.
+- Root cause: The page loaded saved messages only, which a turn joins when it ends, and opened no stream until you sent something.
+- Fix: `Conversation` reads the history, shows the running turn from it, and follows the stream from there.
+  Whether Hachi works is read from the messages, not kept in a flag of its own.
+- Avoid: State that a reload loses must come back from the gateway.
+  Test each state of a page with a reload.
+- Locked by: `frontend/tests/chat-turns-on-page.test.tsx`.
+
+### BB-461: Two tabs on one conversation mixed up their answers
+
+- Symptom: A tab didn't show what you asked in another tab, and put the other tab's answer under its own next question.
+  Turns from a channel or a schedule had the same problem.
+- Root cause: The page knew only the messages that it had sent itself.
+- Fix: A turn whose key this tab doesn't know gets its own question and answer, in the order in which the turns ran.
+- Avoid: A conversation can have several writers.
+  Show what the gateway says happened, not only what this client did.
+- Locked by: `frontend/src/lib/data/domains/chatTurns.test.ts` and `frontend/tests/chat-turns-on-page.test.tsx`.
+
+### BB-462: Leaving a conversation during an answer lost the answer
+
+- Symptom: You switched to another conversation, or to another page, while Hachi was answering.
+  The answer was missing or incomplete when you came back, and a new conversation wasn't in the list until its first answer was done.
+- Root cause: Leaving closed the stream and dropped the state of the running message.
+  Coming back loaded saved messages only.
+- Fix: Leaving only stops reading, and coming back reads the history and follows the turn again.
+  A conversation that you leave during its first turn stays in the list.
+- Avoid: What a page shows and what Hachi does are separate.
+  Closing one must not end or forget the other.
+- Locked by: `frontend/tests/chat-turns-on-page.test.tsx`.
+
+### BB-463: A message that failed could not be sent again safely
+
+- Symptom: When the connection broke during an answer, a retry ran the whole task again.
+  Retry worked for the last message only, and the partial answer was replaced by the error.
+  Another tab showed the address of the provider and a link for developers as the reason.
+- Root cause: A retry made a new key, so the gateway couldn't know that it was the same message.
+  The event of a failed turn had the text of the exception, not the reason that the request gets.
+- Fix: A message keeps its key for every retry, and each failed reply has its own Retry button.
+  A lost connection keeps the partial answer, and the reply goes on by itself when the stream is back.
+  `failed_turn_message` writes the reason for both the event and the response.
+- Avoid: Make the key when the person sends the message, not when a request is made.
+- Locked by: `frontend/tests/chat-turns-on-page.test.tsx`, `tests/integration/test_turn_events.py`, and `tests/unit/gateway/test_provider_reply_errors.py`.
+
+### BB-464: An approval request appeared outside the view
+
+- Symptom: Hachi waited for your approval, but the buttons were below the visible part of the chat, in 9 of 9 tries.
+  Each decision showed the same notice twice, on top of the message box.
+  When a turn asked for two approvals at once, only the last one was shown.
+- Root cause: The chat scrolled to the end when a message changed, and the request isn't a message.
+  It also scrolled before the new content had its height.
+  Both the button and the store announced the decision.
+- Fix: `useFollowOutput` keeps the end in view whenever the content changes its height, until you scroll up.
+  Then a button says "Hachi needs your answer" and takes you there.
+  Requests wait in a queue, and notices appear at the top of the chat page.
+- Avoid: Follow the height of the content, not a list of things that may change it.
+- Locked by: `frontend/src/features/conversation/useFollowOutput.test.tsx` and `frontend/tests/chat-turns-on-page.test.tsx`.
+
+### BB-465: A long answer lost its start when the page was reloaded
+
+- Symptom: You reloaded the page during a long answer.
+  The question and the first part of the answer were missing until the turn ended.
+- Root cause: `RuntimeReadModels` keeps the last 2,000 events, and a long answer alone has more.
+- Fix: The events of the running turn stay until it ends, up to 20,000.
+- Avoid: A limit on a log must not cut into what is still being read.
+- Locked by: `tests/integration/test_turn_events.py`.
+
 ### BB-471: Deleting a conversation during a turn left that turn behind
 
 - Symptom: You deleted a conversation while Hachi was still answering in it.

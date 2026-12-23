@@ -294,20 +294,15 @@ export function approvalFromEvent(payload: Record<string, unknown>): Approval | 
   });
 }
 
-/** Show the request in a "permission.requested" event under a chat message, and return it. */
-export function openLeash(payload: Record<string, unknown>, msgId: number): InContextLeash | null {
+/** Return the request in an event as the chat shows it under a message, or null as above. */
+export function leashFromEvent(
+  payload: Record<string, unknown>,
+  msgId: number,
+): InContextLeash | null {
   const approval = approvalFromEvent(payload);
   if (!approval) return null;
   const { id: approvalId, request, action, why } = approval;
-  const inContext = { msgId, approvalId, request, action, why };
-  useStore.getState().hydrate({ inContext });
-  return inContext;
-}
-
-/** Close the chat's request if a "permission.decided" event says it was answered or timed out. */
-export function closeDecidedLeash(payload: Record<string, unknown>): void {
-  const { inContext, hydrate } = useStore.getState();
-  if (inContext?.approvalId === approvalFromEvent(payload)?.id) hydrate({ inContext: null });
+  return { msgId, approvalId, request, action, why };
 }
 
 // ============================================================
