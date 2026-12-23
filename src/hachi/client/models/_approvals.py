@@ -101,7 +101,7 @@ class AuditEntry:
         }
         decision = decision_map.get(raw_decision, raw_decision)
         return cls(
-            ts=_format_ts(None),  # no ts from gateway; use now
+            ts=_format_ts(d.get("timestamp")),
             op=d.get("operation") or d.get("tool") or "unknown",
             target=d.get("target") or "",
             policy=d.get("reason") or d.get("operation") or "",

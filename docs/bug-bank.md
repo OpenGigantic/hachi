@@ -4464,3 +4464,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   When the gateway is back, the page loads its session list, spend, and settings again.
 - Avoid: A state that is shown all the time needs a check that runs all the time.
 - Locked by: `frontend/src/lib/hooks/useGatewayHeartbeat.test.ts`.
+
+### BB-450: The reports about sessions covered only the oldest one
+
+- Symptom: The permission audit, the active and failed jobs, the sub-agent reports, and the MCP servers came from the oldest open session.
+  A decision in a second session never showed up, and when the oldest session belonged to another token, the caller saw its reports.
+  "Past decisions" on the leash page forgot everything on a reload.
+- Root cause: The runtime took `next(iter(self._agents.values()))` as if there were one session, and nothing passed the caller on.
+  The page filled "Past decisions" only from its own clicks, because the audit said neither when a decision was made nor about which request.
+- Fix: `_ReportsMixin` in `src/hachi/cli/gateway_runtime/_reports.py` puts the reports of all sessions together.
+  The routes pass it `filter_for` from `src/hachi/gateway/session_view.py`, which leaves out the sessions of other callers.
+  Audit entries carry a time and the id of the request, and the page fills "Past decisions" from them.
+- Avoid: Don't pick one session to answer a question about all of them, and check the owner wherever a route reads a session.
+- Locked by: `tests/integration/test_reports_of_every_session.py`, `frontend/src/features/approvals/Approvals.test.tsx`, and `tests/test_client_models.py::TestAuditEntryFromApi`.

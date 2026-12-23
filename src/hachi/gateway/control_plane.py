@@ -17,6 +17,7 @@ from hachi.gateway.turn_endings import ending_fields
 
 if TYPE_CHECKING:
     from hachi.gateway.saved_sessions import SavedSessions
+    from hachi.gateway.session_view import SessionFilter
     from hachi.jobs.queue import JobQueue
 
 PROTOCOL_VERSION = "1.0"
@@ -119,10 +120,11 @@ class GatewayControlPlane:
         delete_session: Callable[[str], bool] | None = None,
         get_runtime_events: Callable[[str | None, int], list[dict[str, Any]]] | None = None,
         get_mcp_inventory: Callable[[], dict[str, Any]] | None = None,
-        get_active_jobs: Callable[[], list[dict[str, Any]]] | None = None,
-        get_failed_jobs: Callable[[int], list[dict[str, Any]]] | None = None,
-        get_permission_audit: Callable[[int], list[dict[str, Any]]] | None = None,
-        get_subagent_reports: Callable[[str, int], list[dict[str, Any]]] | None = None,
+        get_active_jobs: Callable[[SessionFilter], list[dict[str, Any]]] | None = None,
+        get_failed_jobs: Callable[[int, SessionFilter], list[dict[str, Any]]] | None = None,
+        get_permission_audit: Callable[[int, SessionFilter], list[dict[str, Any]]] | None = None,
+        get_subagent_reports: Callable[[str, int, SessionFilter], list[dict[str, Any]]]
+        | None = None,
         get_capabilities: Callable[[], list[dict[str, Any]]] | None = None,
         get_config: Callable[[], dict[str, Any]] | None = None,
         update_provider: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -839,22 +841,22 @@ class GatewayControlPlane:
         raw["servers"] = enriched
         return raw
 
-    def active_jobs(self) -> Any:
+    def active_jobs(self, may_see: SessionFilter) -> Any:
         handler = self._require_handler(self._get_active_jobs, "active jobs")
-        return handler()
+        return handler(may_see)
 
-    def failed_jobs(self, limit: int = 20) -> Any:
+    def failed_jobs(self, limit: int, may_see: SessionFilter) -> Any:
         handler = self._require_handler(self._get_failed_jobs, "failed jobs")
-        return handler(max(1, min(limit, 200)))
+        return handler(max(1, min(limit, 200)), may_see)
 
-    def permission_audit(self, limit: int = 50) -> Any:
+    def permission_audit(self, limit: int, may_see: SessionFilter) -> Any:
         handler = self._require_handler(self._get_permission_audit, "permission audit")
-        return handler(max(1, min(limit, 500)))
+        return handler(max(1, min(limit, 500)), may_see)
 
-    def subagent_reports(self, query: str = "recent delegation", top_k: int = 10) -> Any:
+    def subagent_reports(self, query: str, top_k: int, may_see: SessionFilter) -> Any:
         handler = self._require_handler(self._get_subagent_reports, "subagent reports")
         query_text = query.strip() if query else "recent delegation"
-        return handler(query_text, max(1, min(top_k, 100)))
+        return handler(query_text, max(1, min(top_k, 100)), may_see)
 
     def capabilities(self) -> Any:
         handler = self._require_handler(self._get_capabilities, "capabilities")

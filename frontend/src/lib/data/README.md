@@ -95,7 +95,7 @@ Shapes are derived from `src/hachi/`; verify against the source if unsure.
   - `PendingApproval = { request_id: string; operation: string; tool: string; target: string; reason: string; policy_summary: string }`
 - `POST /approvals/{request_id}` body `{ action: "approve"|"deny"|"allow_once"; rationale?: string }` → `{ resolved: true }`
 - `GET /permissions/audit?limit=50` → `PermissionAudit[]`
-  - `PermissionAudit = { operation: string; tool: string; target: string; decision: string; reason: string }`
+  - `PermissionAudit = { operation: string; tool: string; target: string; decision: string; reason: string; timestamp: string; request_id: string }`, oldest first, from every open session that the caller may see
 - Map to UI `Approval` (types.ts).
   The UI `Approval` has rich fields (icon/risk/expiresAt/totalMs) the gateway lacks, so synthesize sensible defaults (risk from operation heuristics, no countdown / expiresAt:0).
   Map decisions allow→"allow_once", always→"approve", decline→"deny".

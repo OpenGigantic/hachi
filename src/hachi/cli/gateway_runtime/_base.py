@@ -522,42 +522,6 @@ class _RuntimeBase:
         all_events.sort(key=lambda item: str(item.get("timestamp", "")))
         return all_events[-limit:]
 
-    def mcp_inventory(self) -> dict[str, Any]:
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return {"server_count": 0, "total_tool_count": 0, "servers": []}
-        return asdict(agent.snapshot_mcp_inventory())
-
-    def active_jobs(self) -> list[dict[str, Any]]:
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return []
-        return [asdict(job) for job in agent.snapshot_active_jobs()]
-
-    def failed_jobs(self, limit: int) -> list[dict[str, Any]]:
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return []
-        return [asdict(job) for job in agent.snapshot_failed_jobs(limit=limit)]
-
-    def permission_audit(self, limit: int) -> list[dict[str, Any]]:
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return []
-        return [asdict(item) for item in agent.snapshot_permission_audit(limit=limit)]
-
-    def subagent_reports(self, query: str, top_k: int) -> list[dict[str, Any]]:
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return []
-        reports = agent.query_subagent_reports(query=query, top_k=top_k)
-        return [asdict(item) for item in reports]
-
     def list_schedules(self) -> list[dict[str, Any]]:
         with self._agents_lock:
             agent = next(iter(self._agents.values()), None)
