@@ -2731,7 +2731,8 @@ def boot_agent(
     # model for them (BB-350).
     settings = ResolvedConfig.model_validate(config)
     summary_client = session_background_client(settings, Capability.COMPACTION, client)
-    window = _registry_for_cost and _registry_for_cost.context_window_of(model_name)
+    known = _registry_for_cost and _registry_for_cost.context_window_of(model_name)
+    window = known or client.context_window
     memory = MemoryManager(job_queue=job_queue, llm_client=summary_client, context_window=window)
     memory.provider_id = identify_provider(settings.provider)
 

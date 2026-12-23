@@ -84,6 +84,9 @@ class ModelHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
         request = json.loads(body)
+        if self.path in {"/api/generate", "/api/show"}:  # Questions about the model itself.
+            self._send(200, "{}")
+            return
         extracts = "extract_memory_nodes" in body
         key = self.headers.get("x-api-key") or self.headers.get("Authorization", "")
         self.server.keep(
@@ -105,7 +108,13 @@ class ModelHandler(BaseHTTPRequestHandler):
             self._send(200, self._openai_reply(request, extracts and self.server.supports_tools))
 
     def do_GET(self) -> None:
-        """Keep a request for the list of models, and answer with an empty one."""
+        """Keep a request for the list of models, and answer with an empty one.
+
+        Ollama's list of the models in memory is empty too, as if it had none loaded.
+        """
+        if self.path == "/api/ps":
+            self._send(200, json.dumps({"models": []}))
+            return
         key = self.headers.get("x-api-key") or self.headers.get("Authorization", "")
         self.server.keep(
             {"model": "", "key": key.removeprefix("Bearer "), "stream": False, "body": self.path}

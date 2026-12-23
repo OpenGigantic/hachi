@@ -2824,7 +2824,8 @@ Decided.
 This replaces the numbers of "Token-based window management".
 The history may take half of the model's context window, and at most 60,000 tokens.
 The model registry knows the window.
-A model that it doesn't know, such as a local one, keeps 24,000 tokens.
+For Ollama, Hachi asks the server how much it gives the model (BB-476).
+Other models that the registry doesn't know keep 24,000 tokens.
 `HACHI_MAX_ACTIVE_TOKENS` still sets another budget.
 The thresholds that remove old tool results grow with the budget: to 30,000 and 40,000 tokens.
 In the middle of a task, the model first gets the chance to take notes from these results (BB-470).

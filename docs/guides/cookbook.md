@@ -127,15 +127,21 @@ model = "gpt-4o"
 Local Ollama:
 
 ```bash
-ollama pull llama3
+ollama pull llama3.1
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # or set the context length in the Ollama app
 ```
 
 ```toml
 [provider]
 kind  = "ollama"
-model = "llama3"
+model = "llama3.1"
 # OLLAMA_HOST defaults to http://127.0.0.1:11434/v1
 ```
+
+Hachi's instructions and tools alone take about 6,000 tokens.
+On many computers, Ollama gives a model only 4,096 and cuts the rest, so Hachi doesn't send a request that is longer.
+16,384 tokens are enough for short tasks.
+More takes more memory.
 
 OpenRouter (200+ models, one key):
 

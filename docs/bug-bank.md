@@ -4989,3 +4989,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   Between Latin or Cyrillic letters, or several in a row, they are still refused, and the search for instructions still ignores all of them.
 - Avoid: Before you refuse a character, check which languages are written with it.
 - Locked by: `tests/test_memory_guard.py`.
+
+### BB-476: A local model on Ollama got half of each request
+
+- Symptom: With Ollama's usual settings, Hachi asked a local model the same thing again and again, and gave no answer in 280 seconds.
+- Root cause: Ollama gives a model 4,096 tokens when the computer has less than 24 GiB of video memory.
+  Hachi's instructions and tools take more, so Ollama cut 5,298 tokens to 2,050, and wrote that only to its own log.
+  The OpenAI-compatible interface can't set that length.
+- Fix: `OllamaClient` reads the length that Ollama gives the model.
+  A request that is longer isn't sent, and the message says how to change the length.
+  The history takes at most half of it.
+- Avoid: When you test a provider, use its default settings, and look at what the model received.
+- Locked by: `tests/unit/core/llm/test_ollama_context.py`.
