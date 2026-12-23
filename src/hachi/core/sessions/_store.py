@@ -690,11 +690,12 @@ class SessionStore:
             # Synchronous INSERT: an unknown session_id raises immediately (foreign-key
             # enforcement: start_session must have created the row) and same-connection
             # reads see the row without a flush.
-            self._conn.execute(
+            inserted = self._conn.execute(
                 "INSERT INTO messages (session_id, role, content, tool_name, timestamp, model) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (session_id, role, content, tool_name, now, model),
             )
+            self.turns.add_message(inserted.lastrowid, role, content)
             self._uncommitted += 1
             self._schedule_flush()
             if self._uncommitted >= self._BATCH_SIZE:

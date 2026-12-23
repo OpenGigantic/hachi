@@ -6,16 +6,34 @@ stored and when it is searched for.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections import Counter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
 # Words in any script, with English word endings removed. The `unicode61` default leaves
 # out combining marks, which breaks a word at each vowel sign in Hindi, Tamil, and others.
 FTS_TOKENIZER = "porter unicode61 categories 'L* N* Co Mn Mc'"
+
+# Scripts without spaces between words, and Korean, which writes a word and its endings as one.
+# FTS5 takes a sentence of them for one word, so they are stored as short overlapping pieces.
+_SYLLABLES = (
+    "\u3005-\u3007\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f"  # Japanese
+    "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"  # Chinese
+    "\uac00-\ud7a3"  # Korean
+)
+_LETTERS = (
+    "\u0e00-\u0eff"  # Thai and Lao
+    "\u1000-\u109f\ua9e0-\ua9ff\uaa60-\uaa7f"  # Burmese
+    "\u1780-\u17ff"  # Khmer
+)
+_UNSPACED = re.compile(f"[{_SYLLABLES}]+|[{_LETTERS}]+")
+# Characters in a piece. On questions about 488 passages of Belebele, 2 and 3 found the most.
+_SYLLABLES_IN_PIECE = 2
+_LETTERS_IN_PIECE = 3
 
 # A pasted document can hold thousands of words. The first and last ones hold the request.
 _MAX_TERMS = 64
@@ -94,9 +112,51 @@ def _words(text: str) -> list[str]:
     return "".join(kept).lower().split()
 
 
+def _piece_size(run: str) -> int:
+    return _SYLLABLES_IN_PIECE if re.match(f"[{_SYLLABLES}]", run) else _LETTERS_IN_PIECE
+
+
+def split_unspaced(text: str) -> str:
+    """Write text without spaces as overlapping pieces, so that any part of it can be found.
+
+    Stored text has to go through this for :func:`match_any_word` to find a part of a
+    sentence in Chinese, Japanese, Korean, Thai, Lao, Khmer, or Burmese (BB-401).
+
+    Args:
+        text: The text to store.
+
+    Returns:
+        The text with a piece from each character on. Other scripts stay as they are.
+    """
+
+    def write_pieces(run: re.Match[str]) -> str:
+        size = _piece_size(run[0])
+        return f" {' '.join(run[0][at : at + size] for at in range(len(run[0])))} "
+
+    return _UNSPACED.sub(write_pieces, text)
+
+
+def split_unspaced_words(text: str) -> str:
+    """Return the words that :func:`split_unspaced` changes, already split.
+
+    Args:
+        text: The text to store.
+
+    Returns:
+        The words, or an empty string when none is in such a script.
+    """
+    if not _UNSPACED.search(text):
+        return ""
+    return split_unspaced(" ".join(word for word in text.split() if _UNSPACED.search(word)))
+
+
 def read_words(text: str) -> list[str]:
-    """Return the words of *text* that tell it from others, in order, each once."""
-    return [word for word in dict.fromkeys(_words(text)) if word not in _STOPWORDS]
+    """Return the words of *text* that tell it from others, in order, each once.
+
+    Text without spaces becomes the pieces that :func:`split_unspaced` stores.
+    """
+    terms = dict.fromkeys(term for word in _words(text) for term in _split_word(word))
+    return [term for term in terms if term not in _STOPWORDS]
 
 
 def find_words(text: str, words: Iterable[str]) -> list[str]:
@@ -115,12 +175,30 @@ def _stem(word: str) -> str:
     return word[: max(4, len(word) - 3)]
 
 
+def _split_word(word: str) -> Iterator[str]:
+    """Yield the pieces of a word, and the parts between them, such as a name in Latin letters."""
+    end = 0
+    for run in _UNSPACED.finditer(word):
+        yield from filter(None, [word[end : run.start()]])
+        size = _piece_size(run[0])
+        yield from (run[0][at : at + size] for at in range(max(1, len(run[0]) - size + 1)))
+        end = run.end()
+    yield from filter(None, [word[end:]])
+
+
+def _quote(term: str) -> str:
+    # A part that is shorter than a piece is the start of one.
+    is_start = _UNSPACED.match(term) and len(term) < _piece_size(term)
+    return f'"{term}"{"*" if is_start else ""}'
+
+
 def match_any_word(query: str) -> str:
     """Build an FTS5 MATCH expression that finds texts sharing any meaningful word.
 
     FTS5 treats words separated by spaces as AND, so a question would need every word,
     including "what" and "the", in one text (BB-137). This quotes each remaining word and
     joins them with OR, and BM25 then ranks the texts that share more and rarer words first.
+    Text without spaces becomes the pieces that :func:`split_unspaced` stores.
 
     Args:
         query: The text to search for.
@@ -132,7 +210,7 @@ def match_any_word(query: str) -> str:
     if len(terms) > _MAX_TERMS:
         half = _MAX_TERMS // 2
         terms = [*terms[:half], *terms[-half:]]
-    return " OR ".join(f'"{term}"' for term in terms)
+    return " OR ".join(map(_quote, terms))
 
 
 def find_excerpt(text: str, query: str, size: int) -> str:

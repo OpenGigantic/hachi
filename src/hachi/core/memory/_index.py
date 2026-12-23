@@ -24,6 +24,7 @@ from hachi.core.storage import (
     is_damage,
     match_any_word,
     set_aside_database,
+    split_unspaced,
 )
 
 if TYPE_CHECKING:
@@ -50,8 +51,10 @@ CREATE TABLE IF NOT EXISTS mem_meta (
 );
 
 """
+# Another way to split text needs another column name: an index that was created with other SQL
+# is replaced.
 _CREATE_TEXT_INDEX = (
-    f'CREATE VIRTUAL TABLE mem_fts USING fts5(node_id, text, tokenize="{FTS_TOKENIZER}")'
+    f'CREATE VIRTUAL TABLE mem_fts USING fts5(node_id, pieces, tokenize="{FTS_TOKENIZER}")'
 )
 # So many facts that matter in most conversations come before what the user asked to save.
 _ALWAYS_SHOWN_FIRST = 10
@@ -133,10 +136,15 @@ class MemoryIndex:
             for name in {"from_chat", "always"} - columns:
                 conn.execute(f"ALTER TABLE mem_nodes ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
             row = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'mem_fts'").fetchone()
-            # An index that splits words another way is replaced; the next refresh fills it.
+            # An index that splits words another way is replaced.
             if row is None or row["sql"] != _CREATE_TEXT_INDEX:
                 conn.execute("DROP TABLE IF EXISTS mem_fts")
                 conn.execute(_CREATE_TEXT_INDEX)
+                nodes = conn.execute("SELECT node_id, name, keywords, dense FROM mem_nodes")
+                conn.executemany(
+                    "INSERT INTO mem_fts (node_id, pieces) VALUES (?, ?)",
+                    [(node_id, _pieces(*text)) for node_id, *text in nodes],
+                )
 
     # ------------------------------------------------------------------
     # Indexing
@@ -188,7 +196,6 @@ class MemoryIndex:
                 # The same id on every OS, so it reads as a URL path (BB-144).
                 node_id = f"{rel.with_suffix('').as_posix()}:{node.name}"
                 kw_text = " ".join(node.keywords)
-                searchable = f"{node.name} {kw_text} {node.dense}".strip()
                 nodes.append(
                     {
                         "node_id": node_id,
@@ -200,7 +207,7 @@ class MemoryIndex:
                         "updated_at": written.get("updated", edited_at),
                         "from_chat": int("evidence" in written),
                         "always": int("always" in written),
-                        "searchable": searchable,
+                        "searchable": _pieces(node.name, kw_text, node.dense),
                     }
                 )
 
@@ -221,7 +228,7 @@ class MemoryIndex:
                     nodes,
                 )
                 conn.executemany(
-                    "INSERT INTO mem_fts (node_id, text) VALUES (:node_id, :searchable)",
+                    "INSERT INTO mem_fts (node_id, pieces) VALUES (:node_id, :searchable)",
                     nodes,
                 )
 
@@ -267,7 +274,7 @@ class MemoryIndex:
                     ORDER BY bm25(mem_fts)
                     LIMIT ?
                     """,
-                    (f"text : ({words})", file_name, f"{file_name}:%", episodes, top_k),
+                    (f"pieces : ({words})", file_name, f"{file_name}:%", episodes, top_k),
                 ).fetchall()
         except sqlite3.OperationalError as exc:
             logger.debug("MemoryIndex search error (%s): %s", query, exc)
@@ -413,6 +420,10 @@ class MemoryIndex:
         with self._conn() as conn:
             row = conn.execute("SELECT COUNT(*) FROM mem_nodes").fetchone()
             return int(row[0]) if row else 0
+
+
+def _pieces(name: str, keywords: str, dense: str) -> str:
+    return split_unspaced(f"{name} {keywords} {dense}".strip())
 
 
 def _result(row: sqlite3.Row) -> dict[str, str]:

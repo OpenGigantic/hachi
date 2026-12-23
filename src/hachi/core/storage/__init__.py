@@ -47,6 +47,8 @@ if TYPE_CHECKING:
         find_words,
         match_any_word,
         read_words,
+        split_unspaced,
+        split_unspaced_words,
     )
     from hachi.core.storage._migrations import apply_migrations
 
@@ -78,6 +80,8 @@ _EXPORTS = {
     "find_words": "_full_text",
     "match_any_word": "_full_text",
     "read_words": "_full_text",
+    "split_unspaced": "_full_text",
+    "split_unspaced_words": "_full_text",
     "apply_migrations": "_migrations",
 }
 
@@ -110,6 +114,8 @@ __all__ = [
     "quarantine_corrupt_file",
     "read_words",
     "set_aside_database",
+    "split_unspaced",
+    "split_unspaced_words",
 ]
 
 if not TYPE_CHECKING:

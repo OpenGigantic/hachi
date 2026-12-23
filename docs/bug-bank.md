@@ -4334,3 +4334,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Test what people install, which isn't what the lock file says.
   Give a dependency an upper bound when you pass it objects of another library, or use its private parts.
 - Locked by: `scripts/smoke_installed.py`, in `ci.yml` and `release.yml`.
+### BB-401: Memory search found nothing in text without spaces between words
+
+- Symptom: Without the embedding model, a question in Chinese, Japanese, Thai, Lao, Khmer, or Burmese found no saved fact and no past message, even when it repeated a word of one.
+  In Korean, a word with an ending wasn't found without it, and "Google" wasn't found in "我在Google工作".
+  When a long message was found another way, its excerpt showed the start instead of the matching part.
+- Root cause: BB-365 made the search read every script, but FTS5 still splits text only at spaces and punctuation.
+  A whole sentence in these languages was one word, so only the same sentence matched.
+- Fix: `split_unspaced` in `src/hachi/core/storage/_full_text.py` stores such text as overlapping pieces of 2 or 3 characters, and `match_any_word` and `find_excerpt` look for the same pieces.
+  The memory index is built again once.
+  Past messages get a second table, `turn_pieces`, which is filled once from the messages already there.
+  On 900 questions about 488 passages of the Belebele dataset, the right passage was in the first 5 results for 75% to 93% of them, depending on the language, up from 5% to 30% (Korean: 92%, from 66%).
+  Searching for a part of a word also ignores case in every script now, not only for A to Z.
+- Avoid: Test text search with a language that has no spaces, and ask for a part of the sentence, not for the whole.
+- Locked by: `tests/unit/core/test_memory_index_languages.py`, `tests/unit/core/sessions/test_turn_search.py`, and `tests/unit/core/storage/test_full_text.py`.

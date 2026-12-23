@@ -399,6 +399,7 @@ tests/unit/core/security/test_process_containment.py,Security & Trust
 tests/unit/core/sessions/test_session_links.py,Persistence & Data Integrity
 tests/unit/core/sessions/test_turn_search.py,Memory & Context
 tests/unit/core/storage/test_document_extraction.py,Files & Workspace
+tests/unit/core/storage/test_full_text.py,Memory & Context
 tests/unit/core/test_atomic_io.py,Persistence & Data Integrity
 tests/unit/core/test_damaged_databases.py,Persistence & Data Integrity
 tests/unit/core/test_memory_delegations.py,Memory & Context

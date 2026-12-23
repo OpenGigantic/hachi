@@ -3,8 +3,9 @@
 Code outside this package imports only the names below. The modules inside are
 private: ``_store`` keeps each session's messages, tool calls, costs, and metadata
 in SQLite, ``_session_links`` keeps which gateway session a saved one belongs to,
-``_turn_search`` finds messages by their words, ``_forgotten`` keeps which of them the
-user took back, and ``_titler`` names a session from its first exchange.
+``_turn_search`` finds messages by their words, ``_turn_pieces`` does so for text without
+spaces, ``_repeats`` finds those that say the same as a fact, ``_forgotten`` keeps which of
+them the user took back, and ``_titler`` names a session from its first exchange.
 """
 
 from typing import TYPE_CHECKING

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
@@ -10,7 +11,9 @@ from pathlib import Path
 import pytest
 
 from hachi.core.security import guard_untrusted
-from hachi.core.sessions import ATTACHED_FILE, RESUMED_TASK, SessionStore
+from hachi.core.sessions import ATTACHED_FILE, RESUMED_TASK, Period, SessionStore
+
+_LONG_AGO = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
 
 
 @pytest.fixture
@@ -71,6 +74,46 @@ def test_words_in_any_script_are_found(store: SessionStore, said: str, asked: st
     store.log_message(session, "user", "Something else entirely.")
 
     assert _texts(store, asked) == [said]
+
+
+@pytest.mark.parametrize(
+    ("said", "asked"),
+    [
+        ("我女儿住在北京，喜欢吃饺子。", "谁住在北京？"),
+        ("私の娘は東京に住んでいます。", "東京"),
+        ("ลูกสาวของฉันอยู่ที่กรุงเทพมหานคร", "กรุงเทพ"),
+        ("កូនស្រីរបស់ខ្ញុំរស់នៅភ្នំពេញ", "ភ្នំពេញ"),
+        ("제 딸은 서울에 살고 있어요.", "서울"),
+        ("我在Google工作。", "google"),
+    ],
+)
+def test_a_part_of_text_without_spaces_is_found(store: SessionStore, said: str, asked: str) -> None:
+    """BB-401: a sentence without spaces was one word, so only the whole of it was found."""
+    session = store.start_session()
+    store.log_message(session, "user", said)
+    store.log_message(session, "user", "Something else entirely.")
+
+    assert _texts(store, asked) == [said]
+    assert [turn.text for turn in store.turns.search(asked, 5, Period())] == [said]
+    assert store.turns.search(asked, 5, Period(until=_LONG_AGO)) == []
+
+
+def test_text_with_and_without_spaces_is_ranked_together(store: SessionStore) -> None:
+    session = store.start_session()
+    for text in ("Kubernetes 很难。", "我们的服务部署在Kubernetes上海集群。", "上海的天气很好。"):
+        store.log_message(session, "user", text)
+
+    assert _texts(store, "Kubernetes 上海集群")[0] == "我们的服务部署在Kubernetes上海集群。"
+
+
+def test_a_part_of_a_word_is_found_in_any_case(store: SessionStore) -> None:
+    """BB-401: only the case of the letters A to Z was ignored."""
+    session = store.start_session()
+    store.log_message(session, "user", "Я живу в МОСКВЕ.")
+
+    assert [turn.text for turn in store.turns.find_text("москв", 5, Period())] == [
+        "Я живу в МОСКВЕ."
+    ]
 
 
 @pytest.mark.parametrize("query", ["", "  ", "what is the", '"*()^:-', "zzz"])
@@ -175,6 +218,11 @@ def test_text_from_a_channel_or_a_resumed_task_is_not_the_users(store: SessionSt
     assert [turn.after_outside_text for turn in found] == [False, True, True, True]
 
 
+def _count(path: Path, query: str) -> int:
+    with closing(sqlite3.connect(path)) as conn:
+        return int(conn.execute(query).fetchone()[0])
+
+
 def _word_is_stored(path: Path, word: str) -> bool:
     return word.encode() in b"".join(
         file.read_bytes() for file in path.parent.glob(f"{path.name}*")
@@ -201,6 +249,46 @@ def test_deleting_a_session_removes_its_words_everywhere(tmp_path: Path) -> None
     assert not _word_is_stored(path, "xylophone")
     with closing(sqlite3.connect(path)) as conn:
         conn.execute("INSERT INTO turn_text(turn_text, rank) VALUES ('integrity-check', 1)")
+
+
+def test_deleting_a_session_removes_its_unspaced_text(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.db"
+    store = SessionStore(db_path=str(path))
+    gone, kept = store.start_session(), store.start_session()
+    store.log_message(gone, "user", "我会弹木琴。")
+    store.log_message(kept, "user", "我会吹长号。")
+
+    assert store.delete_session(gone)
+
+    assert _texts(store, "我会弹木琴") == ["我会吹长号。"]
+    store.shutdown()
+    assert _word_is_stored(path, "号")
+    assert not _word_is_stored(path, "琴")
+
+
+def test_a_searchable_database_gets_unspaced_text_once(tmp_path: Path) -> None:
+    """BB-401: a database indexed before the fix is brought up to date when it opens."""
+    path = tmp_path / "sessions.db"
+    store = SessionStore(db_path=str(path))
+    session = store.start_session()
+    _say(store, session, "我女儿住在北京。")
+    _answer(store, session, "北京很大。", "browse_web")
+    store.log_message(session, "tool", "北京的网页", tool_name="read_web_page")
+    store.shutdown()
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executescript(
+            "DROP TRIGGER pieces_removed; DROP TRIGGER session_pieces_removed;"
+            " DROP TABLE turn_pieces;"
+        )
+
+    for _ in range(2):  # Opening it again must not index anything twice.
+        store = SessionStore(db_path=str(path))
+        found = sorted(store.turns.search("北京", 5), key=lambda turn: turn.id)
+        assert [turn.text for turn in found] == ["我女儿住在北京。", "北京很大。"]
+        assert [turn.from_user for turn in found] == [True, False]
+        assert [turn.tools for turn in found] == [(), ("browse_web",)]
+        store.shutdown()
+    assert _count(path, "SELECT count(*) FROM turn_pieces") == 2
 
 
 def test_deleting_old_sessions_removes_their_turns(store: SessionStore) -> None:

@@ -33,6 +33,63 @@ def test_a_fact_in_another_script_is_found(tmp_path: Path, fact: str, question: 
     assert [row["content"] for row in index.search(question)] == [fact]
 
 
+# Each pair is a sentence of a script without spaces between words, and a part of it.
+_PARTS_OF_UNSPACED_TEXT = [
+    ("我女儿住在北京，喜欢吃饺子。", "北京"),
+    ("我女儿住在北京，喜欢吃饺子。", "谁住在北京？"),
+    ("私の娘は東京に住んでいます。", "東京"),
+    ("私の娘は東京に住んでいます。", "娘はどこにいますか"),
+    ("ลูกสาวของฉันอยู่ที่กรุงเทพมหานคร", "กรุงเทพ"),
+    ("ลูกสาวของฉันอยู่ที่กรุงเทพมหานคร", "ลูกสาวอยู่ไหน"),
+    ("កូនស្រីរបស់ខ្ញុំរស់នៅភ្នំពេញ", "ភ្នំពេញ"),
+    ("ကျွန်တော့်သမီးသည်ရန်ကုန်တွင်နေသည်", "ရန်ကုန်"),
+    ("ລູກສາວຂອງຂ້ອຍຢູ່ວຽງຈັນ", "ວຽງຈັນ"),
+    ("제 딸은 서울에 살고 있어요.", "서울"),
+    ("我在Google工作。", "Google"),
+]
+
+
+@pytest.mark.parametrize(("fact", "question"), _PARTS_OF_UNSPACED_TEXT)
+def test_a_part_of_text_without_spaces_is_found(tmp_path: Path, fact: str, question: str) -> None:
+    """BB-401: a sentence without spaces was one word, so only the whole of it was found."""
+    index = _index(tmp_path, fact, "The user likes tea.", "用户喜欢喝茶。", "ผู้ใช้ชอบดื่มชา")
+
+    assert index.search(question)[0]["content"] == fact
+
+
+def test_text_without_spaces_isnt_found_by_letters_in_another_order(tmp_path: Path) -> None:
+    index = _index(tmp_path, "我女儿住在北京。")
+
+    assert index.search("京北") == []
+
+
+def test_an_index_that_keeps_unspaced_text_whole_is_replaced(tmp_path: Path) -> None:
+    """BB-401: an index from before the fix answers wrongly until it is built again."""
+    tokenizer = "porter unicode61 categories 'L* N* Co Mn Mc'"
+    with closing(sqlite3.connect(tmp_path / "index.db")) as conn, conn:
+        conn.execute(
+            f'CREATE VIRTUAL TABLE mem_fts USING fts5(node_id, text, tokenize="{tokenizer}")'
+        )
+        conn.execute("INSERT INTO mem_fts VALUES ('old:fact', '我女儿住在北京。')")
+    MemoryIndex(memory_dir=tmp_path / "memory", db_path=tmp_path / "index.db")
+
+    with closing(sqlite3.connect(tmp_path / "index.db")) as conn:
+        assert conn.execute("SELECT count(*) FROM mem_fts").fetchone() == (0,)
+    assert len(_index(tmp_path, "我女儿住在北京。").search("北京")) == 1
+
+
+def test_a_replaced_index_is_searchable_before_the_next_refresh(tmp_path: Path) -> None:
+    """BB-401: a background job opens the index without a refresh."""
+    index = _index(tmp_path, "我女儿住在北京。")
+    with closing(sqlite3.connect(index.db_path)) as conn, conn:
+        conn.execute("DROP TABLE mem_fts")
+        conn.execute("CREATE VIRTUAL TABLE mem_fts USING fts5(node_id, text)")
+
+    reopened = MemoryIndex(memory_dir=tmp_path / "memory", db_path=index.db_path)
+
+    assert [found["content"] for found in reopened.search("北京")] == ["我女儿住在北京。"]
+
+
 def test_an_index_from_an_older_version_is_rebuilt(tmp_path: Path) -> None:
     with closing(sqlite3.connect(tmp_path / "index.db")) as conn, conn:
         conn.execute(

@@ -17,6 +17,7 @@ from hachi.core.memory import (
 )
 from hachi.core.runtime.forgetting import (
     Stores,
+    erase_forgotten,
     find_sources,
     forget_conversations,
     forget_fact,
@@ -87,6 +88,23 @@ def test_messages_that_share_only_a_few_words_with_a_fact_stay_in_recall(stores:
     assert [message.session_id for message in forgotten.repeats] == [repeated.session_id]
     assert forgotten.kept == 2
     assert len(stores.sessions.turns.search("kitchen dog", limit=9)) == 3
+
+
+def test_text_without_spaces_is_forgotten_and_erased_too(stores: Stores) -> None:
+    """It is in a search index of its own (BB-401)."""
+    said = _say(stores, "我的女儿安娜在杭州上学。")
+    repeated = _say(stores, "你好", "你的女儿安娜在杭州上学。")
+    _say(stores, "杭州今天下雨吗?")
+    _learn(said, "daughter", "用户的女儿安娜在杭州上学。")
+
+    forgotten = forget_fact(stores, "profile:daughter", erase=True)
+
+    assert forgotten is not None
+    assert [message.session_id for message in forgotten.repeats] == [repeated.session_id]
+    assert [turn.text for turn in stores.sessions.turns.search("杭州", 9)] == ["杭州今天下雨吗?"]
+    assert erase_forgotten(stores) == 1
+    stored = get_hachi_paths().sessions_db.read_bytes()
+    assert all(piece.encode() not in stored for piece in ("安娜", "女儿"))
 
 
 def test_a_fact_keeps_each_message_that_taught_it(stores: Stores) -> None:

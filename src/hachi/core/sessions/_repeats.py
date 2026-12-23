@@ -22,10 +22,22 @@ _PASSAGE = 300  # A long answer holds many words that have nothing to do with ea
 _MOST_READ = 50
 _IGNORED = {"user"}  # What a fact calls the person, who never says it.
 
+# Text without spaces is in a table of its own.
 _BEST_MATCHES = """
 SELECT m.id, m.session_id, m.content
-FROM (SELECT rowid AS id FROM turn_text WHERE turn_text MATCH ? ORDER BY rank LIMIT ?) AS hit
-JOIN messages AS m ON m.id = hit.id
+FROM (
+    SELECT * FROM (SELECT rowid AS id FROM turn_text
+        WHERE turn_text MATCH ?1 ORDER BY rank LIMIT ?2)
+    UNION
+    SELECT * FROM (SELECT rowid AS id FROM turn_pieces
+        WHERE turn_pieces MATCH ?1 ORDER BY rank LIMIT ?2)
+) AS hit JOIN messages AS m ON m.id = hit.id
+"""
+_COUNT_HOLDING = """
+SELECT count(*) FROM (
+    SELECT rowid FROM turn_text WHERE turn_text MATCH ?1
+    UNION SELECT rowid FROM turn_pieces WHERE turn_pieces MATCH ?1
+)
 """
 _ASKED_BY = "SELECT max(id) FROM messages WHERE session_id = ? AND role = 'user' AND id <= ?"
 
@@ -63,9 +75,7 @@ def _weigh_words(conn: sqlite3.Connection, fact: str) -> dict[str, float]:
     messages = conn.execute("SELECT count(*) FROM turn_origin").fetchone()[0]
     weights = {}
     for word in read_words(fact):
-        holding = conn.execute(
-            "SELECT count(*) FROM turn_text WHERE turn_text MATCH ?", (f'"{word}"',)
-        ).fetchone()[0]
+        holding = conn.execute(_COUNT_HOLDING, (match_any_word(word),)).fetchone()[0]
         if holding and word not in _IGNORED:
             weights[word] = max(0.0, math.log((messages + 1) / (holding + 0.5)))
     return weights

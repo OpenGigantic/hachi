@@ -74,9 +74,11 @@ def _erase_messages(
                 (row_id, text),
             )
             conn.execute("INSERT INTO turn_text(rowid, content) VALUES (?, ?)", (row_id, ERASED))
+            conn.execute("DELETE FROM turn_pieces WHERE rowid = ?", (row_id,))
         conn.execute("UPDATE messages SET content = ? WHERE id = ?", (ERASED, row_id))
     # Merging drops the words that belonged only to these messages.
     conn.execute("INSERT INTO turn_text(turn_text) VALUES ('optimize')")
+    conn.execute("INSERT INTO turn_pieces(turn_pieces) VALUES ('optimize')")
     conn.execute(
         "UPDATE interaction_log SET user_input = ?, agent_output = ?, memory_hits = '[]'"
         " WHERE session_id = ? AND user_input = ?",
