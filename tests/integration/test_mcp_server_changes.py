@@ -7,7 +7,6 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -161,14 +160,10 @@ def test_a_disabled_server_stays_out_when_its_tools_change(
     assert _offered(registry) == {}
 
 
-def test_a_local_server_can_change_its_tools_too(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_local_server_can_change_its_tools_too(tmp_path: Path) -> None:
     """BB-419: the reader dropped every message without an id."""
     script = tmp_path / "server.py"
     script.write_text(LOCAL_SERVER, encoding="utf-8")
-    # A local server gets a fixed time to start, which this one doesn't need.
-    monkeypatch.setattr("hachi.core.mcp._client.time", SimpleNamespace(sleep=lambda _s: None))
     manager, registry = MCPManager(), ToolRegistry()
     try:
         assert manager.setup_from_config(
@@ -189,11 +184,9 @@ def test_a_change_between_two_turns_reaches_the_next_one(
     chosen: ModelServer,
     boot: Callable[[], AgentSession],
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     script, signal = tmp_path / "server.py", tmp_path / "swap"
     script.write_text(LOCAL_SERVER, encoding="utf-8")
-    monkeypatch.setattr("hachi.core.mcp._client.time", SimpleNamespace(sleep=lambda _s: None))
     arguments = json.dumps([str(script), str(signal)])
     server = f"[mcp_servers.shop]\ncommand = {json.dumps(sys.executable)}\nargs = {arguments}\n"
     configure(chosen, "anthropic", "claude-haiku-4-5", more=server)

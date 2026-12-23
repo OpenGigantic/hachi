@@ -864,6 +864,19 @@ class MemoryManager:
                 break
         return len(messages)
 
+    def hold_conversation(self, messages: list[Message]) -> None:
+        """Start from a conversation that the client keeps, and don't compact it.
+
+        The limits on the active history grow by its size, so they apply to what is added
+        after it. A summary would replace words that the client sends again next time.
+
+        Args:
+            messages: The conversation so far, oldest first.
+        """
+        self.seed_history(messages)
+        self._max_active_messages += len(messages)
+        self._max_active_tokens += self.estimate_token_count()
+
     def _sliding_window_compact(self) -> None:
         """Trim oldest messages when history exceeds the message-count or token budget.
 

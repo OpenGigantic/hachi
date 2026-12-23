@@ -5665,6 +5665,16 @@
             "type": "boolean",
             "title": "Stream",
             "default": false
+          },
+          "stream_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenAIStreamOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": true,
@@ -5683,6 +5693,31 @@
           },
           "content": {
             "title": "Content"
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OpenAIToolCall"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls"
+          },
+          "tool_call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Call Id"
           }
         },
         "additionalProperties": true,
@@ -5692,6 +5727,51 @@
         ],
         "title": "OpenAIMessage",
         "description": "One chat message in the OpenAI-compatible format."
+      },
+      "OpenAIStreamOptions": {
+        "properties": {
+          "include_usage": {
+            "type": "boolean",
+            "title": "Include Usage",
+            "default": false
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "OpenAIStreamOptions",
+        "description": "What a stream contains besides the answer."
+      },
+      "OpenAIToolCall": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "default": ""
+          },
+          "function": {
+            "$ref": "#/components/schemas/OpenAIToolFunction"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "OpenAIToolCall",
+        "description": "A call of one of the client's own tools, in an earlier reply."
+      },
+      "OpenAIToolFunction": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": ""
+          },
+          "arguments": {
+            "title": "Arguments"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "OpenAIToolFunction",
+        "description": "The function that an earlier reply called."
       },
       "PermissionsRequest": {
         "properties": {

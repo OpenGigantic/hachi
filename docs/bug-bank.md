@@ -4698,3 +4698,76 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The reason names the key, its section, and the path of `settings.toml`.
 - Avoid: A refusal that nobody can answer names the setting and its file.
 - Locked by: `tests/unit/core/security/test_ask_before.py` and `tests/integration/test_schedules_in_the_gateway.py`.
+
+### BB-412: About 100 API requests locked everyone out of the gateway
+
+- Symptom: After about 99 streamed requests to `/v1/chat/completions`, the gateway refused every new chat, channel sender, and API request with "Maximum active sessions reached (100)".
+  By then it held about 100 threads and 1 GB of memory, and the conversation list had one entry per request.
+- Root cause: Each streamed request opened a session under a key of its own, and nothing closed it.
+- Fix: A request opens a session, runs one turn in it, and closes it in the same generator's `finally`, also after an error or a hang-up.
+  Its agent stays apart from the agents of the live sessions, and nothing of its conversation is saved.
+  The runtime runs the garbage collector after every tenth request, because the parts of an ended agent refer to each other and hold about 10 MB and two open files that the collector doesn't see.
+- Avoid: Whatever opens a session closes it, in the same function.
+  Send more requests than there are places, and compare threads, memory, and open files at the start and at the end.
+- Locked by: `tests/integration/test_openai_requests.py` and `tests/unit/gateway/test_openai_chat.py`.
+
+### BB-413: API clients shared one conversation, and their history was ignored
+
+- Symptom: A request to `/v1/chat/completions` that wasn't streamed continued one conversation that all clients shared, so a new client's model saw what the previous client had said.
+  A streamed request forgot the history that its client had sent.
+- Root cause: The route used only the last user message, and `complete_chat` had a default session key that the route never replaced.
+  In the OpenAI protocol the client sends the whole conversation each time, and the server keeps nothing.
+- Fix: The agent of a request starts from the messages that the client sent, and only from those.
+  Every one of them is the client's text: a system message reaches the model as a labeled message of the user, and a tool's result is labeled as data.
+  `complete_chat` and `get_or_create_session` need a key now, and only channels use them.
+- Avoid: Don't give a key that separates people a default value.
+  When you implement someone else's protocol, test it with two clients and with a conversation of several messages.
+- Locked by: `tests/integration/test_openai_requests.py` and `tests/unit/gateway/test_openai_messages.py`.
+
+### BB-414: Hanging up on an API request didn't stop its turn
+
+- Symptom: A client that closed the connection of a streamed request left the turn running to its end.
+  In a test, all six files of the turn were still written.
+- Root cause: The code that stops the turn ran after a check of `request.is_disconnected()`.
+  When a client hangs up, Starlette cancels the generator of the response, so that check was never reached, and canceling the generator doesn't stop the turn's thread.
+  The agent also forgets a stop that arrives before its turn begins.
+- Fix: The generator's `finally` stops the turn, repeats that until the turn has ended, and then closes the session.
+  `ChatStream` closes the generator whenever the response ends.
+  A request that isn't streamed also looks for a hang-up while it waits.
+- Avoid: Put the cleanup of a stream in `finally`, never after a check in its loop.
+  Test a hang-up with a real connection, because a fake request that says "disconnected" doesn't cancel anything.
+- Locked by: `tests/integration/test_openai_request_endings.py` and `tests/unit/gateway/test_openai_chat.py`.
+
+### BB-415: API clients got an empty answer instead of an error
+
+- Symptom: When the model failed or a spending cap stopped a streamed request, the client got an empty answer that ended with `finish_reason: "stop"`.
+  Without streaming, a cap was a normal answer with the text "[BUDGET LIMIT REACHED]", and other errors had a format that OpenAI clients can't read.
+  An answer that the output limit cut off also ended with "stop".
+- Root cause: The stream dropped the exception of its turn, and neither mode looked at the turn's `outcome`.
+- Fix: A stream starts with the model's first text, so an earlier error is an HTTP error in OpenAI's format.
+  A later one is an `error` event, on which the OpenAI clients raise, without an end chunk.
+  `UNANSWERED` in `openai_errors.py` gives each way to end without an answer a status and a code, and a cut-off answer ends with "length".
+  A turn that had used a tool, or that a limit stopped, tells the client not to retry by itself.
+- Avoid: Never end a stream normally in a `finally` or after a swallowed exception.
+  When a result has an outcome, handle every value of it, and let a test go through all of them.
+- Locked by: `tests/integration/test_openai_request_endings.py` and `tests/unit/gateway/test_openai_chat.py`.
+
+### BB-416: The API reported zero tokens for every request
+
+- Symptom: `usage` was 0 in every answer of `/v1/chat/completions`, and `stream_options.include_usage` did nothing.
+- Root cause: The zeros were constants in the code.
+- Fix: The counts come from the turn's `usage.updated` events.
+  Cached tokens count as prompt tokens, as they do in OpenAI's API.
+- Avoid: Leave a value out rather than fill in a made-up one.
+- Locked by: `tests/integration/test_openai_requests.py`.
+
+### BB-417: Every local MCP server took seven seconds to start
+
+- Symptom: With one local MCP server in the settings, each new session waited 7 seconds before its first turn, and so did each request to `/v1/chat/completions`.
+- Root cause: The start of a local server slept for 5 seconds to see whether the process exits, and for 2 more in case `npx` was still downloading.
+- Fix: It doesn't wait.
+  The first request stays in the pipe until the server reads it, and the end of the server's output tells that it exited.
+  The answer to that request may take the 7 seconds longer, so a first download has as much time as before.
+- Avoid: Don't sleep to give something time to get ready.
+  Wait for its answer, with a limit.
+- Locked by: `tests/integration/test_mcp_server_start.py`.

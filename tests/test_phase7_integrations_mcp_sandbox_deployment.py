@@ -152,7 +152,6 @@ def test_mcp_start_fails_closed_on_stderr_only_startup_failure(monkeypatch) -> N
         "hachi.core.mcp._client.subprocess.Popen",
         lambda *_a, **_k: _StartupFailProcess(b"fatal startup error"),
     )
-    monkeypatch.setattr("hachi.core.mcp._client.time.sleep", lambda *_a, **_k: None)
 
     conn = MCPServerConnection("stderr-only", "fake")
     assert conn.start() is False

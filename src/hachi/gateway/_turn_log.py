@@ -1,4 +1,8 @@
-"""Log a finished turn, and hand what the user typed to the memory."""
+"""Log a finished turn, and hand what the user typed to the memory.
+
+A request of the OpenAI-compatible API is the exception. Its client keeps the conversation
+and sends all of it each time, so Hachi keeps nothing of it (BB-412).
+"""
 
 from __future__ import annotations
 
@@ -12,6 +16,14 @@ if TYPE_CHECKING:
 
     from hachi.core.memory import MemoryChanges, MemoryManager, MemoryProvider
     from hachi.core.sessions import SessionStore
+
+#: Where the requests of the OpenAI-compatible API come from.
+REQUEST_SURFACE = "openai-api"
+
+
+def is_kept(surface: str) -> bool:
+    """Return whether Hachi keeps the messages that come from *surface*."""
+    return surface != REQUEST_SURFACE
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +68,8 @@ def log_turn(
         memory: The conversation's memory, which queues the search for facts.
         provider: The memory backend, if there is one.
     """
+    if not is_kept(turn.surface):
+        return
     store.log_message(session_id, "user", turn.message)
     store.log_message(session_id, "assistant", turn.answer, model=turn.model or None)
     store.turns.names.name_newest(session_id, turn.turn_id)

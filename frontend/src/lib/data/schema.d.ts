@@ -2347,6 +2347,7 @@ export interface components {
              * @default false
              */
             stream: boolean;
+            stream_options?: components["schemas"]["OpenAIStreamOptions"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -2359,6 +2360,52 @@ export interface components {
             role: string;
             /** Content */
             content?: unknown;
+            /** Tool Calls */
+            tool_calls?: components["schemas"]["OpenAIToolCall"][] | null;
+            /** Tool Call Id */
+            tool_call_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * OpenAIStreamOptions
+         * @description What a stream contains besides the answer.
+         */
+        OpenAIStreamOptions: {
+            /**
+             * Include Usage
+             * @default false
+             */
+            include_usage: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * OpenAIToolCall
+         * @description A call of one of the client's own tools, in an earlier reply.
+         */
+        OpenAIToolCall: {
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            function?: components["schemas"]["OpenAIToolFunction"];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * OpenAIToolFunction
+         * @description The function that an earlier reply called.
+         */
+        OpenAIToolFunction: {
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Arguments */
+            arguments?: unknown;
         } & {
             [key: string]: unknown;
         };

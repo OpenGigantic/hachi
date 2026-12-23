@@ -190,7 +190,10 @@ FastAPI control plane exposing:
   Give each event to the message of its turn, not to the message on the screen.
   A turn goes on when its readers leave, so a client can come back to it.
 - `GET  /health`: liveness probe
-- `POST /v1/chat/completions`: OpenAI-compat facade
+- `POST /v1/chat/completions`: chat completions for OpenAI clients.
+  Each request gets a session and an agent of its own for one turn, which starts from the messages that the client sent.
+  Nothing of it is saved except its cost in the daily spending.
+  `openai_messages.py` reads the conversation, `openai_turn.py` runs the turn, and `openai_errors.py` writes the errors in OpenAI's format.
 
 Start standalone: `uv run hachi gateway --host 127.0.0.1 --port 8787 --runtime`
 
