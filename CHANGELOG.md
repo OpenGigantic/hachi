@@ -11,6 +11,10 @@ Until 1.0, a minor version can include breaking changes.
 - A model that you set with `hachi config-set provider.model` or in the settings is used for chats, also when a list in `[routing.capabilities]` already names it further down.
 - A list in `[routing.capabilities]` that names a model twice uses its first place, and an empty name no longer sends chats to a model that you never chose.
 - `hachi config-set provider.model` no longer says that a Claude model without a key goes before the model you set.
+- A model call that you stop while a fallback model answers counts under that model and at its price, and so does an image that a fallback model looked at.
+- Tries that broke off during the model's thinking or a tool call's arguments count toward the spend and the caps, and so does an image tool's model call that you stop.
+- Stopping while Hachi is still connecting to the model's server no longer counts a call.
+- A stopped call in a long conversation counts about what the provider bills, instead of up to 31 times as much.
 
 ## 0.4.0 - 2026-12-23
 

@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 _CHECK_ADDRESS = "Check provider.base_url and provider.kind in settings.toml"
 # How many lines of an answer in an unknown format to keep, to look for a reason in it.
 _KEPT_LINES = 200
+# How the lines of an event stream begin. The last one begins a comment.
+EVENT_FIELDS = ("data:", "event:", "id:", "retry:", ":")
 
 
 class ProviderReplyError(HachiError):
@@ -99,7 +101,7 @@ class StreamedReplyCheck:
         if line.startswith("data: "):
             self._has_ended = self._has_ended or line[6:].strip() == "[DONE]"
             return True
-        is_field = line.startswith(("data:", "event:", "id:", "retry:", ":"))
+        is_field = line.startswith(EVENT_FIELDS)
         if line and not is_field and len(self._other_lines) < _KEPT_LINES:
             self._other_lines.append(line)
         return False

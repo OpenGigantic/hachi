@@ -11,7 +11,8 @@ call's usage into cache and cost figures, ``_answer_wait`` limits how long a cli
 for its server, ``_provider_rules`` changes a request to what single providers want,
 ``_provider_reply`` tells a model's reply from a web page, an error, or other text,
 ``_broken_reply`` keeps the part of a reply that arrived before the connection
-broke, ``_stop_signal`` lets Stop end a wait for a model, and ``_well_formed_text`` keeps
+broke, ``_request_log`` and ``_unfinished_answer`` tell what an unfinished call used,
+``_stop_signal`` lets Stop end a wait for a model, and ``_well_formed_text`` keeps
 text that can't be encoded out of requests and replies.
 """
 
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.llm._provider_reply import ProviderReplyError, server_of
     from hachi.core.llm._provider_rules import advise_on_refusal
+    from hachi.core.llm._request_log import LoggedRequest, has_logged_requests, log_requests
     from hachi.core.llm._routing.capability import Capability
     from hachi.core.llm._routing.classifier import classify_turn_capability
     from hachi.core.llm._routing.descriptor import BUNDLED_MODEL_DEFAULTS, ModelDescriptor
@@ -79,6 +81,8 @@ if TYPE_CHECKING:
         stoppable_by,
     )
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
+    from hachi.core.llm._unfinished_answer import UnfinishedCall, unfinished_calls
+    from hachi.core.llm._usage_cost import prompt_tokens
     from hachi.core.llm._well_formed_text import repair_json, repair_text, stream_well_formed
 
 _EXPORTS = {
@@ -125,6 +129,9 @@ _EXPORTS = {
     "ProviderReplyError": "_provider_reply",
     "server_of": "_provider_reply",
     "advise_on_refusal": "_provider_rules",
+    "LoggedRequest": "_request_log",
+    "has_logged_requests": "_request_log",
+    "log_requests": "_request_log",
     "Capability": "_routing.capability",
     "classify_turn_capability": "_routing.classifier",
     "BUNDLED_MODEL_DEFAULTS": "_routing.descriptor",
@@ -136,6 +143,9 @@ _EXPORTS = {
     "RouteConstraints": "_routing.router",
     "RoutingSnapshot": "_routing.snapshot",
     "validate_routing": "_routing.validate",
+    "UnfinishedCall": "_unfinished_answer",
+    "unfinished_calls": "_unfinished_answer",
+    "prompt_tokens": "_usage_cost",
     "repair_json": "_well_formed_text",
     "repair_text": "_well_formed_text",
     "stream_well_formed": "_well_formed_text",
@@ -152,6 +162,7 @@ __all__ = [
     "DailyBudget",
     "LLMNotConfiguredError",
     "LLMResponse",
+    "LoggedRequest",
     "Message",
     "ModelCallStoppedError",
     "ModelDescriptor",
@@ -168,6 +179,7 @@ __all__ = [
     "TokenUsage",
     "ToolCall",
     "UnconfiguredLLMClient",
+    "UnfinishedCall",
     "advise_on_refusal",
     "chat_model",
     "clamp_nonnegative_cost_delta",
@@ -175,13 +187,16 @@ __all__ = [
     "create_llm_client",
     "current_stops",
     "find_provider_access",
+    "has_logged_requests",
     "identify_provider",
     "keep_what_arrived",
     "known_pricing",
     "known_voice_cost",
     "limit_first_answer",
     "load_background_client",
+    "log_requests",
     "pause",
+    "prompt_tokens",
     "record_background_usage",
     "record_last_spend",
     "record_late_spend",
@@ -198,6 +213,7 @@ __all__ = [
     "stream_well_formed",
     "today_utc_str",
     "tool_use_history_block",
+    "unfinished_calls",
     "validate_routing",
 ]
 

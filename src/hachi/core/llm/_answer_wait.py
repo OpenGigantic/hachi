@@ -7,6 +7,7 @@ answer, a model may think for minutes before the next word, so the wait is long 
 
 from __future__ import annotations
 
+from contextlib import closing
 from typing import TYPE_CHECKING
 
 import anthropic
@@ -19,12 +20,15 @@ from hachi.core.llm._provider_reply import (
     unreadable_message,
     web_page_message,
 )
-from hachi.core.llm._stop_signal import make_stoppable
+from hachi.core.llm._request_log import log_request
+from hachi.core.llm._stop_signal import ModelCallStoppedError, make_stoppable
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from httpx._client import UseClientDefault
+
+    from hachi.core.llm._request_log import LoggedRequest
 
     _Auth = (
         tuple[str | bytes, str | bytes]
@@ -43,13 +47,18 @@ SILENCE_SECONDS = 600.0
 class _WatchedStream(httpx.SyncByteStream):
     """The body of an answer. A silence in it that is too long says which server went quiet."""
 
-    def __init__(self, body: httpx.SyncByteStream, silence: ProviderReplyError) -> None:
+    def __init__(
+        self, body: httpx.SyncByteStream, silence: ProviderReplyError, logged: LoggedRequest
+    ) -> None:
         self._body = body
         self._silence = silence
+        self._logged = logged
 
     def __iter__(self) -> Iterator[bytes]:
         try:
-            yield from self._body
+            for piece in self._body:
+                self._logged.body += piece
+                yield piece
         except httpx.ReadTimeout as exc:
             raise self._silence from exc
 
@@ -109,31 +118,46 @@ class ModelHttpClient(httpx.Client):
         elif wait is not None:
             limits["read"] = wait = max(wait, self.first_answer_seconds)
         server = server_of(request.url)
+        logged = log_request(request)
         try:
             response = super().send(
-                request, stream=stream, auth=auth, follow_redirects=follow_redirects
+                request, stream=True, auth=auth, follow_redirects=follow_redirects
             )
+            self._refuse_other_formats(response, server, is_streamed=stream)
+            logged.is_answered = response.is_success
+            if not stream:
+                with closing(response):
+                    logged.body += response.read()
         except httpx.ReadTimeout as exc:
             raise self.error_type(_no_answer_message(server, wait)) from exc
+        except (ModelCallStoppedError, KeyboardInterrupt):
+            logged.was_stopped = True
+            raise
+        if stream and isinstance(response.stream, httpx.SyncByteStream):
+            # The transport reads this limit once, when the caller starts to read the body.
+            limits["read"] = SILENCE_SECONDS
+            logged.headers = response.headers
+            response.stream = _WatchedStream(
+                response.stream, self.error_type(_stopped_message(server)), logged
+            )
+        return response
+
+    def _refuse_other_formats(
+        self, response: httpx.Response, server: str, *, is_streamed: bool
+    ) -> None:
+        """Close *response* and raise when it holds something else than a model's answer."""
+        content_type = response.headers.get("content-type", "")
         if is_web_page(response):
             response.close()
             raise self.error_type(web_page_message(server))
-        content_type = response.headers.get("content-type", "")
         if (
-            stream
+            is_streamed
             and self.streams_declare_events
             and response.is_success
             and "text/event-stream" not in content_type
         ):
             response.close()
             raise self.error_type(unreadable_message(server))
-        if stream and isinstance(response.stream, httpx.SyncByteStream):
-            # The transport reads this limit once, when the caller starts to read the body.
-            limits["read"] = SILENCE_SECONDS
-            response.stream = _WatchedStream(
-                response.stream, self.error_type(_stopped_message(server))
-            )
-        return response
 
 
 class _AnthropicReplyError(ProviderReplyError, anthropic.AnthropicError):

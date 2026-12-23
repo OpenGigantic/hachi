@@ -12,7 +12,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
-from hachi.core.llm import SpendScope, TokenUsage, UnconfiguredLLMClient, known_pricing
+from hachi.core.llm import (
+    SpendScope,
+    TokenUsage,
+    UnconfiguredLLMClient,
+    has_logged_requests,
+    known_pricing,
+)
 from hachi.core.security import ip_is_public
 
 if TYPE_CHECKING:
@@ -22,7 +28,6 @@ if TYPE_CHECKING:
         BaseLLMClient,
         CostTracker,
         DailyBudget,
-        LLMResponse,
         Message,
     )
 
@@ -193,9 +198,9 @@ def estimate_input_tokens(
 def record_cut_call(
     tracker: CostTracker | None, client: BaseLLMClient, request: Mapping[str, Any], arrived: str
 ) -> None:
-    """Count a call that ended before the provider said what it used, with an estimate.
+    """Count a call that a Stop or the time limit ended, for a client that logs no requests.
 
-    The provider bills the prompt, and the text it had written (BB-552).
+    ``count_unfinished_calls`` counts the requests in the log, and knows more about them.
 
     Args:
         tracker: Counts what the session spends, if anything does.
@@ -203,22 +208,21 @@ def record_cut_call(
         request: The keyword arguments for *client*, or nothing if it wasn't called yet.
         arrived: The text that had arrived.
     """
-    if tracker is None or not request:
+    if tracker is None or not request or has_logged_requests():
         return
     model = getattr(client, "model", "unknown")
-    tracker.record(model, _estimate_usage(request, arrived), feature="chat")
+    tracker.record(model, estimate_usage(request, arrived), feature="chat")
 
 
-def usage_of(response: LLMResponse, request: Mapping[str, Any]) -> TokenUsage:
-    """Return what a call used, or an estimate if the reply broke off before it said so."""
-    if response.interruption and not response.usage.input_tokens:
-        return _estimate_usage(request, response.content)
-    return response.usage
+def estimate_usage(request: Mapping[str, Any], written: str) -> TokenUsage:
+    """Return the most that a call used, from the bytes that it sent and that came back.
 
-
-def _estimate_usage(request: Mapping[str, Any], arrived: str) -> TokenUsage:
+    Args:
+        request: The keyword arguments for the client.
+        written: What the model had written.
+    """
     return TokenUsage(
-        input_tokens=estimate_input_tokens(**request), output_tokens=_text_tokens(arrived)
+        input_tokens=estimate_input_tokens(**request), output_tokens=_text_tokens(written)
     )
 
 

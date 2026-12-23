@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Literal
 
 from hachi.core.agent._background_calls import (
@@ -95,10 +96,10 @@ class DirectSpending:
         if self.tracker is None:
             saved = cap_job_client(client, None, purpose, ledger_feature=feature)
             return saved.generate(messages, system_prompt)
-        capped = CappedClient(client, self._read_caps, purpose, scope=scope_of(self.tracker))
-        response = capped.generate(messages, system_prompt)
-        self.tracker.record(capped.model, response.usage, feature=feature)
-        return response
+        record = partial(self.tracker.record, feature=feature)
+        scope = scope_of(self.tracker)
+        capped = CappedClient(client, self._read_caps, purpose, scope=scope, record=record)
+        return capped.generate(messages, system_prompt)
 
     def check_speech(self, call: SpeechCall) -> None:
         """Refuse a speech call that could cross a cap, before it is sent.
