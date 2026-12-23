@@ -27,7 +27,11 @@ if TYPE_CHECKING:
         split_command,
     )
     from hachi.core.security._credential_vault import CredentialVault
-    from hachi.core.security._dotenv_store import remove_dotenv_value, write_dotenv_value
+    from hachi.core.security._dotenv_store import (
+        read_dotenv_value,
+        remove_dotenv_value,
+        write_dotenv_value,
+    )
     from hachi.core.security._memory_guard import scan
     from hachi.core.security._net_guard import (
         ValidationResult,
@@ -156,6 +160,7 @@ _EXPORTS = {
     "secret_fingerprint": "_secret_scanner",
     "SecretStore": "_secret_store",
     "create_default_secret_store": "_secret_store",
+    "read_dotenv_value": "_dotenv_store",
     "read_secret_store_backend": "_secret_store",
     "APPROVAL_TIMEOUT_SECONDS": "_turn_approvals",
     "SwitchGate": "_turn_approvals",
@@ -219,6 +224,7 @@ __all__ = [
     "person_attached",
     "pin_url_candidates",
     "pin_url_to_resolved_ip",
+    "read_dotenv_value",
     "read_permissions_tier",
     "read_secret_store_backend",
     "redact_outbound",

@@ -19,6 +19,26 @@ def _make_installer(host: str, port: int):  # type: ignore[no-untyped-def]
     return DaemonInstaller(DaemonConfig(host=host, port=port))
 
 
+def _key_that_is_not_saved() -> str | None:
+    """Return the name of the provider's key if the service needs it and can't find it."""
+    from hachi.core.config import (
+        default_api_key_env_for,
+        get_hachi_paths,
+        load_effective_config,
+        provider_requires_api_key,
+    )
+    from hachi.core.security import create_default_secret_store, read_dotenv_value
+
+    provider = load_effective_config().provider
+    name = provider.api_key_env or default_api_key_env_for(provider.kind)
+    if not name or not provider_requires_api_key(
+        provider.kind, base_url=provider.base_url, api_key_env=provider.api_key_env
+    ):
+        return None
+    saved = read_dotenv_value(get_hachi_paths().config_dir / ".env", name)
+    return None if saved or create_default_secret_store().get(name) else name
+
+
 @daemon_app.command("install")
 def daemon_install(
     host: str = typer.Option("127.0.0.1", "--host", help="Gateway bind address."),
@@ -60,6 +80,15 @@ def daemon_install(
     except Exception as exc:
         console.print(f"[red]daemon install failed:[/red] {exc}")
         raise typer.Exit(1) from exc
+    unsaved = _key_that_is_not_saved()
+    if unsaved:
+        console.print(
+            f"[yellow]Hachi has no saved copy of {unsaved}.[/yellow] The service doesn't see "
+            "what is set only in your terminal, and without a key it stops at once.\n"
+            f"Save the key: hachi secrets --set {unsaved}=<your-key>\n"
+            "Then start the service: hachi daemon start",
+            soft_wrap=True,
+        )
 
 
 @daemon_app.command("uninstall")

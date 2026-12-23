@@ -761,6 +761,9 @@ This powers proactive scheduling: the `schedule run-due` tick happens continuous
 # Install the daemon (auto-starts the gateway on every login)
 hachi daemon install
 
+# The service doesn't see keys that are set only in your terminal, so save yours
+hachi secrets --set ANTHROPIC_API_KEY=<your-key>
+
 # Custom bind address / port
 hachi daemon install --host 0.0.0.0 --port 8888
 

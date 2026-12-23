@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
+import plistlib
 import secrets
 import shutil
 import stat
@@ -159,8 +160,10 @@ def locate_executable() -> Path:
 
     # Fallback: invoke as a Python module.  We return sys.executable so callers
     # can build ``[sys.executable, "-m", "hachi", ...]`` command lists.
+    # The path stays as it is: behind the link of a virtual environment is a Python
+    # that doesn't have Hachi (BB-543).
     if Path(sys.executable).exists():
-        return Path(sys.executable).resolve()
+        return Path(sys.executable).absolute()
 
     raise RuntimeError(
         "Cannot find the 'hachi' executable. "
@@ -264,30 +267,15 @@ def build_launchd_plist(argv: list[str], log_path: Path) -> str:
     Returns:
         XML plist content as a string.
     """
-    args_xml = "\n".join(f"        <string>{a}</string>" for a in argv)
-    return f"""\
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>{_LAUNCHD_LABEL}</string>
-    <key>ProgramArguments</key>
-    <array>
-{args_xml}
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-    <key>StandardOutPath</key>
-    <string>{log_path}</string>
-    <key>StandardErrorPath</key>
-    <string>{log_path}</string>
-</dict>
-</plist>
-"""
+    service = {
+        "Label": _LAUNCHD_LABEL,
+        "ProgramArguments": argv,
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "StandardOutPath": str(log_path),
+        "StandardErrorPath": str(log_path),
+    }
+    return plistlib.dumps(service, sort_keys=False).decode()
 
 
 def build_systemd_unit(argv: list[str], description: str = "Hachi Gateway") -> str:

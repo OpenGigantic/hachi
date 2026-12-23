@@ -5869,3 +5869,22 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Twilio gets an empty `<Response/>` as `text/xml`, and every other answer says that it is plain text.
 - Avoid: Give every HTTP answer a `Content-Type`, and read what the caller expects.
 - Locked by: `test_twilio_gets_an_answer_that_it_accepts`, `test_the_challenge_of_meta_comes_back_as_plain_text`.
+
+### BB-543: The background service was set up with a command that could not start
+
+- Symptom: After `hachi daemon install` the log only said `No module named hachi`.
+  It happened when `hachi` was called by its full path and wasn't on the `PATH`.
+- Root cause: The path of the Python in a virtual environment was followed to the Python behind it, which doesn't have Hachi.
+  `python -m hachi` didn't work either, because the package had no `__main__` module.
+  On macOS, a path with an `&` also made the service file unreadable.
+- Fix: The service uses the Python of the environment, `hachi/__main__.py` exists, and `plistlib` writes the macOS file.
+- Avoid: Run a command that you generate, instead of only comparing its text.
+- Locked by: `test_the_service_starts_when_hachi_is_not_on_the_path`, `test_a_folder_name_with_an_ampersand_stays_whole`.
+
+### BB-544: Installing the service looked fine although it had no key
+
+- Symptom: `hachi daemon install` reported success, and the service ended each time the system started it.
+- Root cause: A key that is set in a terminal isn't passed on to a service, and nobody was told.
+- Fix: The command names a key that isn't saved in Hachi, with the command that saves it.
+- Avoid: When you hand work to another process, check there what it needs, or say what it won't have.
+- Locked by: `test_a_key_that_is_only_in_the_terminal_is_named`, `test_a_saved_key_needs_no_warning`, `test_a_local_model_needs_no_key`.
