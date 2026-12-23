@@ -170,6 +170,18 @@ def test_the_rules_shown_are_those_of_the_tier(
 
 
 @pytest.mark.parametrize(
+    ("tier", "adds"), [("sandbox", False), ("guided", True), ("unrestricted", True)]
+)
+def test_the_rules_say_that_the_ask_before_settings_add_to_the_tier(
+    connect: Callable[[_Gateway], CockpitData], tier: str, adds: bool
+) -> None:
+    """BB-386: in the unrestricted tier, the cockpit said that Hachi asks about nothing."""
+    shown, _toasts = _show(connect(_Gateway(tier)))
+
+    assert ("also asks before it sends data out or deletes files" in shown) is adds
+
+
+@pytest.mark.parametrize(
     ("tier", "warns"), [("sandbox", False), ("guided", False), ("unrestricted", True)]
 )
 def test_only_the_unrestricted_tier_is_said_to_run_tools_without_approval(
@@ -178,3 +190,15 @@ def test_only_the_unrestricted_tier_is_said_to_run_tools_without_approval(
     shown, _toasts = _show(connect(_Gateway(tier)))
 
     assert ("run WITHOUT an approval gate" in shown) is warns
+
+
+@pytest.mark.parametrize("asks", [True, False])
+def test_the_warning_about_missing_approvals_follows_the_ask_before_setting(
+    connect: Callable[[_Gateway], CockpitData], asks: bool
+) -> None:
+    gateway = _Gateway("unrestricted")
+    gateway.permissions["ask_before"] = {"network_egress": asks}
+
+    shown, _toasts = _show(connect(gateway))
+
+    assert ("run WITHOUT an approval gate" in shown) is not asks

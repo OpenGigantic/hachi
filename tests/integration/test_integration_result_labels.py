@@ -46,6 +46,8 @@ def _session(*capabilities: str) -> Iterator[AgentSession]:
     save_permission_tier("unrestricted")
     settings = get_hachi_paths().global_config_toml
     with settings.open("a", encoding="utf-8") as file:
+        # These tests need the tools to run, and nobody is there to approve what they send.
+        file.write("\n[permissions.ask_before]\nnetwork_egress = false\n")
         for capability in capabilities:
             file.write(f"\n[capabilities.{capability}]\nenabled = true\nconfigured = true\n")
     session = boot_agent()

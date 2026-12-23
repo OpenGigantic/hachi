@@ -22,11 +22,11 @@ export const SAFETY_LEVELS: SafetyLevelInfo[] = [
   {
     k: 'standard',
     name: 'Standard',
-    desc: 'Hachi works in your folders and runs safe commands on its own. It asks before other folders and commands, deleting a file, or sending an email.',
+    desc: 'Hachi works in your folders and runs safe commands on its own. It asks before other folders and commands, deleting a file, sending an email, and what you turn on under "Ask before…".',
   },
   {
     k: 'open',
     name: 'Open',
-    desc: 'Hachi acts without asking. For trusted, sandboxed work only.',
+    desc: 'Hachi asks only before what you turn on under "Ask before…". For trusted, sandboxed work only.',
   },
 ];

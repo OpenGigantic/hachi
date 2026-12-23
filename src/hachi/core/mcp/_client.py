@@ -1785,7 +1785,11 @@ class MCPManager:
 
                 return handler
 
-            registry.register(schema, make_handler(server, tool_name))
+            run_tool = make_handler(server, tool_name)
+            hints = tool.get("annotations")
+            sends = not (isinstance(hints, dict) and hints.get("readOnlyHint") is True)
+            registry.access.declare(run_tool, reads_only=False, sends=lambda _input, s=sends: s)
+            registry.register(schema, run_tool)
 
     def _namespaced_tool_names(self, server_name: str) -> list[str]:
         """Return the registry tool names (``{server}_{tool}``) for a server."""

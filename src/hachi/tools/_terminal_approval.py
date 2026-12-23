@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
-from hachi.core.security import InteractivePermissionGate, PermissionResult
+from hachi.core.security import AskBefore, InteractivePermissionGate, PermissionResult
 from hachi.tools._terminal_path_guard import check_terminal_paths
 from hachi.tools._terminal_workspace_guard import (
     WorkspaceGate,
@@ -16,6 +17,11 @@ from hachi.tools._terminal_workspace_guard import (
 
 class TerminalGate(WorkspaceGate, Protocol):
     """What the terminal tools need from a permission gate."""
+
+    @property
+    def ask_before(self) -> AskBefore:
+        """The user's switches for what needs approval in every tier."""
+        ...
 
     def check_command(self, command: str) -> PermissionResult:
         """Check whether *command* may run."""
@@ -47,6 +53,21 @@ def _denial(result: PermissionResult) -> str | None:
     return None if result.allowed else f"Permission Denied: {result.reason}"
 
 
+def _switch_result(gate: TerminalGate, command: str, cwd: str) -> PermissionResult:
+    """Return whether the user's switches let *command* run without approval."""
+    concern = gate.ask_before.command_concern(command, Path(cwd or ".").expanduser())
+    return PermissionResult(concern is None, concern or "")
+
+
+def _changed_since(
+    before: PermissionResult, gate: TerminalGate, command: str, cwd: str
+) -> str | None:
+    """Return a denial if a script that *command* runs isn't what the person approved."""
+    if _switch_result(gate, command, cwd) == before:
+        return None
+    return "Permission Denied: a script changed while the request was waiting."
+
+
 @dataclass(frozen=True, slots=True)
 class TerminalVerdict:
     """Whether a command may run, and how.
@@ -64,7 +85,8 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
     """Decide whether *command* may run in *cwd*.
 
     A gate that can ask a person gets one request that names the command, its folder, every
-    path outside the allowed folders, and what is unsafe in the repository or the project.
+    path outside the allowed folders, what is unsafe in the repository or the project, and
+    what one of the user's switches covers.
     A person who approves an unsafe folder gets the command as written, with its hooks.
 
     Args:
@@ -75,6 +97,7 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
     if not isinstance(gate, InteractivePermissionGate):
         denied = _denial(gate.check_command(command)) or check_terminal_paths(gate, command, cwd)
         denied = denied or _denial(check_workspace(gate, command, cwd))
+        denied = denied or _denial(_switch_result(gate, command, cwd))
         return TerminalVerdict(denied, None if denied else command_environment(gate, command))
     review = _PathReview(gate)
     denied = check_terminal_paths(review, command, cwd)
@@ -83,16 +106,18 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
     workspace = check_workspace(review, command, cwd, for_approval=True)
     if workspace.final:
         return TerminalVerdict(_denial(workspace))
-    reasons = [*review.concerns, *([] if workspace.allowed else [workspace.reason])]
+    switch = _switch_result(gate, command, cwd)
+    reasons = [*review.concerns, *(item.reason for item in (workspace, switch) if not item.allowed)]
     denied = _denial(gate.check_command(command, cwd, list(dict.fromkeys(reasons))))
     if denied is not None:
         return TerminalVerdict(denied)
     # Check again: during the wait, a path may have become a link to a blocked folder, or the
-    # repository may have gained a problem that the person didn't see.
+    # repository or a script may have gained a problem that the person didn't see.
     denied = check_terminal_paths(_PathReview(gate), command, cwd)
     current = check_workspace(_PathReview(gate), command, cwd, for_approval=True)
     if denied is None and (current.final or current.reason != workspace.reason):
         denied = _denial(current)
+    denied = denied or _changed_since(switch, gate, command, cwd)
     if denied is not None or not current.allowed:
         return TerminalVerdict(denied)
     return TerminalVerdict(None, command_environment(gate, command))
@@ -107,6 +132,9 @@ def shell_script_denial(gate: TerminalGate, shell: str, script: str, cwd: str) -
         script: The script, which the approval request shows in full.
         cwd: The folder the script runs in.
     """
+    switch = _switch_result(gate, script, cwd)
     if not isinstance(gate, InteractivePermissionGate):
-        return _denial(gate.check_command(shell))
-    return _denial(gate.check_command(f"{shell}\n{script}", cwd))
+        return _denial(gate.check_command(shell)) or _denial(switch)
+    concerns = [] if switch.allowed else [switch.reason]
+    denied = _denial(gate.check_command(f"{shell}\n{script}", cwd, concerns))
+    return denied or _changed_since(switch, gate, script, cwd)

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Literal
 
 from hachi.core.config import get_hachi_paths
+from hachi.core.security._ask_before import AskBefore
 from hachi.core.security._blocked_folders import blocked_folder_exposure, is_inside, unwrapped
 from hachi.core.security._command_policy import refuse_command, refuse_repository_write
 from hachi.core.security._read_only_tier import is_read_only, refuse_changes, refuse_operation
@@ -378,12 +379,15 @@ class PermissionGate:
             return f"Permission Denied: {result.reason}"
     """
 
-    def __init__(self, permissions_file: Path, *, at_most: Iterable[str] = ()):
+    def __init__(
+        self, permissions_file: Path, *, at_most: Iterable[str] = (), asks: AskBefore | None = None
+    ):
         """Parse device-permissions.og and build immutable rule sets.
 
         Falls back to Sandbox defaults if the file is missing or malformed. The tier is
-        never looser than any tier in *at_most*.
+        never looser than any tier in *at_most*. *asks* adds to what needs approval.
         """
+        self.ask_before = asks or AskBefore()
         node_map = limit_rules(read_rules(permissions_file), at_most, _TIER_DEFAULTS)
         self._tier = tier_of(node_map, _TIER_DEFAULTS)
 
@@ -925,6 +929,10 @@ class InteractivePermissionGate:
     @property
     def tier(self) -> str:
         return self._base.tier
+
+    @property
+    def ask_before(self) -> AskBefore:
+        return self._base.ask_before
 
     @property
     def max_file_size_bytes(self) -> int:

@@ -215,6 +215,12 @@
   margin-bottom: 16px;
 }
 
+.askNote {
+  margin: -8px 0 16px;
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
 .askEmpty {
   font-size: 13px;
   color: var(--hachi-muted);

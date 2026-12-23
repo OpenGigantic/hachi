@@ -183,7 +183,7 @@ The [architecture overview](docs/architecture/README.md) covers the rest.
 
 ### Safety
 
-- Permission tiers: `sandbox` (read-only), `guided` (asks before risky actions), and `unrestricted` (never asks).
+- Permission tiers: `sandbox` (read-only), `guided` (asks before risky actions), and `unrestricted` (asks only before sending data out and deleting files, and you can turn both off).
 - Path and shell checks at call time, and a guard against server-side request forgery.
 - Cost caps per session and per turn, a daily spend ledger, and rate limits per sender.
 - Content from files, commands, the web, email and other integrations, MCP servers, and channels is labeled as data before the model reads it, with a stronger warning when it looks like a prompt injection.

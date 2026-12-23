@@ -18,6 +18,7 @@ Supported integration types:
 
 import logging
 import smtplib
+from collections.abc import Mapping
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import TYPE_CHECKING, Any
@@ -34,6 +35,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _ALLOWED_HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"})
+
+
+def _request_sends(tool_input: Mapping[str, object]) -> bool:
+    """Return whether a call sends an email, or an HTTP request that does more than read."""
+    reads = str(tool_input.get("method", "")).upper() in {"GET", "HEAD"}
+    return not reads or bool(tool_input.get("body"))
 
 
 class IntegrationRuntime:
@@ -124,6 +131,9 @@ class IntegrationRuntime:
             # Build the tool schema from the node's ::tool block
             schema = self._build_tool_schema(node)
             if schema:
+                registry.access.declare(
+                    self._handlers[name], reads_only=False, sends=_request_sends
+                )
                 registry.register(schema, self._handlers[name])
 
     def shutdown(self) -> None:

@@ -2756,7 +2756,7 @@ def boot_agent(
     # 8. Build infrastructure objects needed for tool registration.
     # These are created before the TOOL_SPECS table so BootDeps can reference
     # fully-constructed objects rather than lazy placeholders.
-    tool_registry = ToolRegistry(ToolAccess(gate.tier))
+    tool_registry = ToolRegistry(ToolAccess(gate.tier, gate.ask_before, action_approver))
     # File-change checkpoints give the user an undo for agent edits (rollback_changes tool).
     checkpoint_manager = CheckpointManager(get_hachi_paths().checkpoints_dir)
     # Proactive scheduling (cron/interval/once), persisted across restarts.

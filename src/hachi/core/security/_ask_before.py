@@ -1,0 +1,124 @@
+"""Ask before an action that one of the user's "Ask before…" switches covers.
+
+The switches add to what the permission tier asks about, in every tier. Turning one off
+never allows something that the tier asks about or refuses.
+
+A tool that nobody has listed here counts as sending, so a new integration asks. What
+Hachi sends to the model, search, speech, and memory services that the user set up isn't
+covered, and neither is opening a web page.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from hachi.core.security._command_effects import deletion_in, sending_in
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+_SENDING = 'so it needs approval while "Before sending anything outside your machine" is on'
+_DELETING = 'so it needs approval while "Before deleting files" is on'
+_MAX_SHOWN_CHARACTERS = 2_000
+
+
+def _words(text: str) -> frozenset[str]:
+    return frozenset(text.split())
+
+
+# Tools that change something here, besides those that only read. The permission gate
+# reviews the terminal tools, because it knows the folder that a command runs in.
+_LOCAL_TOOLS = _words(
+    "write_file run_terminal_command run_shell_script rollback_changes generate_presentation "
+    "attach_file view_image save_skill set_agent_config add_mcp_server remove_mcp_server "
+    "delete_schedule buffer_notification browse_web browser_screenshot get_audio_info play_audio "
+    "speak_text transcribe_audio transcribe_and_summarize"
+)
+# Tools that ask through the session's approver themselves, with a better description.
+_TOOLS_THAT_ASK = _words(
+    "google_send_email google_reply_thread google_share_file google_trash_file "
+    "google_delete_event google_delete_task google_delete_contact "
+    "github_create_issue github_update_issue github_comment_on_issue "
+    "github_create_pull_request github_merge_pull_request github_comment_on_pull_request "
+    "github_create_branch github_create_or_update_file"
+)
+_DELETES_BY_NAME = re.compile(
+    r"delete|remove|trash|unlink|purge|erase|wipe|(^|[_-])rm(dir)?([_-]|$)", re.IGNORECASE
+)
+_DELETES_NO_FILE = _words(
+    "delete_event delete_task delete_contact delete_schedule remove_mcp_server"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class AskBefore:
+    """The switches that are on.
+
+    Attributes:
+        sending: Ask before something leaves this machine.
+        deleting: Ask before a file is deleted.
+    """
+
+    sending: bool = False
+    deleting: bool = False
+
+    @property
+    def is_on(self) -> bool:
+        """Whether any switch is on."""
+        return self.sending or self.deleting
+
+    def command_concern(self, command: str, cwd: Path, *, is_shell: bool = True) -> str | None:
+        """Return why *command* needs approval, or None if no switch covers it.
+
+        Args:
+            command: A command line, or a shell script.
+            cwd: The folder it runs in.
+            is_shell: Whether a shell reads *command*, or it is a program in another language.
+        """
+        concerns = []
+        if self.deleting and (sign := deletion_in(command, cwd, is_shell=is_shell)) is not None:
+            concerns.append(f"It deletes files (`{sign}`), {_DELETING}.")
+        if self.sending and (sign := sending_in(command, cwd, is_shell=is_shell)) is not None:
+            concerns.append(f"It sends data out (`{sign}`), {_SENDING}.")
+        return " ".join(concerns) or None
+
+    def action_concern(self, action: str) -> str | None:
+        """Return why *action*, which a tool asks for, needs approval in every tier, or None."""
+        if self.deleting and _deletes_files(action):
+            return f"It deletes files, {_DELETING}."
+        return f"It sends data out, {_SENDING}." if self.sending else None
+
+    def tool_concern(self, tool: str, tool_input: Mapping[str, object]) -> str | None:
+        """Return why a call to *tool* needs approval, or None if it doesn't or asks itself."""
+        if tool in _TOOLS_THAT_ASK:
+            return None
+        if tool == "python_sandbox":
+            code = str(tool_input.get("script_content", ""))
+            return self.command_concern(code, Path(), is_shell=False)
+        if tool == "rollback_changes":
+            return self.action_concern(tool) if self.deleting else None
+        is_local = tool in _LOCAL_TOOLS or (
+            tool == "create_schedule"
+            and tool_input.get("deliver_to") != "webhook"
+            and not tool_input.get("webhook_url")
+        )
+        return None if is_local else self.action_concern(tool)
+
+
+def _deletes_files(action: str) -> bool:
+    if action in {"rollback_changes", "python_sandbox"}:
+        return True
+    return action not in _DELETES_NO_FILE and _DELETES_BY_NAME.search(action) is not None
+
+
+def describe_call(tool: str, tool_input: Mapping[str, object]) -> str:
+    """Return a tool call as one line, for the person who decides on it."""
+    shown = json.dumps(tool_input, ensure_ascii=False, default=str)
+    if len(shown) > _MAX_SHOWN_CHARACTERS:
+        hidden = len(shown) - _MAX_SHOWN_CHARACTERS
+        shown = f"{shown[:_MAX_SHOWN_CHARACTERS]}… and {hidden} more characters"
+    return f"{tool} {shown}"

@@ -13,6 +13,7 @@ if TYPE_CHECKING:
         get_approval_registry,
     )
     from hachi.core.security._archive_safety import ArchiveSecurityError, safe_extract
+    from hachi.core.security._ask_before import AskBefore
     from hachi.core.security._bounded_store import (
         SECRET_STORE_TIMEOUT_S,
         SecretStoreTimeoutError,
@@ -84,6 +85,7 @@ _EXPORTS = {
     "RegistryApprover": "_approvals",
     "get_approval_registry": "_approvals",
     "ArchiveSecurityError": "_archive_safety",
+    "AskBefore": "_ask_before",
     "safe_extract": "_archive_safety",
     "SECRET_STORE_TIMEOUT_S": "_bounded_store",
     "SecretStoreTimeoutError": "_bounded_store",
@@ -150,6 +152,7 @@ __all__ = [
     "UNTRUSTED_MARK",
     "ActionApprover",
     "ArchiveSecurityError",
+    "AskBefore",
     "CredentialVault",
     "HandlerApprover",
     "InteractivePermissionGate",

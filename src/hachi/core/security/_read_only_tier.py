@@ -9,10 +9,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from hachi.core.security._ask_before import AskBefore, describe_call
 from hachi.core.security._command_policy import refuse_command, split_command
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
+
+    from hachi.core.security._approvals import ActionApprover
 
 _READ_ONLY_TIER = "sandbox"
 _READING_OPERATIONS = frozenset({"read", "list"})
@@ -95,23 +98,72 @@ def refuse_changes(tier: str, command: str) -> str | None:
 
 
 class ToolAccess:
-    """Which of a session's tools may run in its permission tier."""
+    """Which of a session's tools may run in its permission tier, and which ask first."""
 
-    def __init__(self, tier: str) -> None:
+    def __init__(
+        self,
+        tier: str,
+        ask_before: AskBefore | None = None,
+        approver: ActionApprover | None = None,
+    ) -> None:
         """Create the access rules for a session.
 
         Args:
             tier: The session's permission tier.
+            ask_before: The user's switches for what needs approval in every tier.
+            approver: Asks the user. Without one, a call that needs approval is refused.
         """
         self._read_only = is_read_only(tier)
+        self._ask_before = ask_before or AskBefore()
+        self._approver = approver
         self._declared: dict[Callable[..., object], bool] = {}
+        self._sends: dict[Callable[..., object], Callable[[Mapping[str, object]], bool]] = {}
 
-    def declare(self, handler: Callable[..., object], *, reads_only: bool) -> None:
-        """Record what a generated tool does, whatever its name suggests."""
+    def declare(
+        self,
+        handler: Callable[..., object],
+        *,
+        reads_only: bool,
+        sends: Callable[[Mapping[str, object]], bool] | None = None,
+    ) -> None:
+        """Record what a generated tool does, whatever its name suggests.
+
+        Args:
+            handler: The tool.
+            reads_only: Whether the sandbox tier may run it.
+            sends: Tells from a call's input whether it sends data out or changes something
+                elsewhere. By default, every call of a tool that isn't *reads_only* does.
+        """
         self._declared[handler] = reads_only
+        self._sends[handler] = sends or (lambda _input: not reads_only)
 
-    def refusal(self, tool_name: str, handler: Callable[..., object]) -> str | None:
-        """Return why the tool may not run, or None if it may."""
-        if not self._read_only or self._declared.get(handler, tool_name in _READING_TOOLS):
+    def refusal(
+        self,
+        tool_name: str,
+        handler: Callable[..., object],
+        tool_input: Mapping[str, object] | None = None,
+    ) -> str | None:
+        """Return why the tool may not run, or None if it may.
+
+        This asks the user, and waits for the answer, if one of the switches covers the call.
+        """
+        reads_only = self._declared.get(handler, tool_name in _READING_TOOLS)
+        if self._read_only:
+            blocked = _refusal(f"'{tool_name}' is blocked")
+            return None if reads_only else f"Permission Denied: {blocked}"
+        concern = None if reads_only else self._concern(tool_name, handler, tool_input or {})
+        if concern is None:
             return None
-        return "Permission Denied: " + _refusal(f"'{tool_name}' is blocked")
+        if self._approver is None:
+            return f"Permission Denied: {concern}"
+        call = describe_call(tool_name, tool_input or {})
+        approved, reason = self._approver.require(tool_name, call, concern)
+        return None if approved else f"Permission Denied: {reason}"
+
+    def _concern(
+        self, tool: str, handler: Callable[..., object], tool_input: Mapping[str, object]
+    ) -> str | None:
+        sends = self._sends.get(handler)
+        if sends is None:
+            return self._ask_before.tool_concern(tool, tool_input)
+        return self._ask_before.action_concern(tool) if sends(tool_input) else None

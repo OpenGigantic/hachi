@@ -360,7 +360,7 @@ class ToolRegistry:
             return f"Error: Tool '{tool_call.name}' is not registered."
 
         func = self._tools[tool_call.name]
-        if (refusal := self.access.refusal(tool_call.name, func)) is not None:
+        if (refusal := self.access.refusal(tool_call.name, func, tool_call.input)) is not None:
             return refusal
         try:
             result = func(**tool_call.input)

@@ -276,7 +276,8 @@ export default function PermissionsSection() {
         {effectiveSafety === 'open' && (
           <div className={styles.openWarning}>
             <Icon name="alert" size={15} />
-            Open lets Hachi act without asking. Reserve it for trusted, sandboxed work.
+            Open lets Hachi act without asking, except for what you turn on under "Ask before…".
+            Reserve it for trusted, sandboxed work.
           </div>
         )}
 
@@ -289,6 +290,12 @@ export default function PermissionsSection() {
       {/* Ask before… */}
       <div className={panelStyles.card}>
         <h3 className={styles.askHeading}>Ask before…</h3>
+        <p className={styles.askNote}>
+          At the Standard and Open levels, Hachi asks before it sends or deletes, and refuses when
+          nobody can answer, such as in a schedule. Turning a rule off allows nothing that the level
+          itself asks about. Hachi recognizes common commands and scripts, but it can't tell what
+          another program does once it runs. Opening a web page doesn't count as sending.
+        </p>
         {askRules.length === 0 ? (
           <div className={styles.askEmpty}>No rules loaded.</div>
         ) : (

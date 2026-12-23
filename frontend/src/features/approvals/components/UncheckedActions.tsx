@@ -39,7 +39,7 @@ export function UncheckedActions({ safety, onOpenSettings }: UncheckedActionsPro
       <div className={styles.card}>
         <div className={styles.intro}>
           Typical for the <strong className={styles.level}>{safety}</strong> level. These run
-          without asking.
+          without asking, unless a rule under "Ask before…" in the settings covers them.
         </div>
         {uncheckedActionsFor(safety).map((action) => (
           <div key={action} className={styles.item}>

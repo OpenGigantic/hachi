@@ -3945,6 +3945,19 @@ for (const logo of logos) {
 - Avoid: Test a list of tool names against the tools of a real session, because a wrong name in a blocklist blocks nothing and raises no error.
 - Locked by: `tests/integration/test_sub_agent_tools.py`.
 
+### BB-386: The switches for what to ask about first were saved, and nothing read them
+
+- Symptom: "Before sending anything outside your machine" and "Before deleting files" were on in the settings, and Hachi sent and deleted without asking.
+  In the unrestricted tier it never asked, and in the guided tier most integrations that send didn't ask.
+- Root cause: `PUT /config/permissions` stored `permissions.ask_before`, and the permission gate, the approvers, and the tool registry decided by the tier alone.
+- Fix: `AskBefore` in `src/hachi/core/security/_ask_before.py` holds the switches, and the permission gate carries them.
+  The terminal tools, `ToolAccess`, and the session's approver ask it in every tier, and refuse when nobody can answer.
+  A tool that isn't on a list of local tools counts as sending.
+  Changing a switch reloads open sessions, and the texts in the UIs and the guides say what a switch covers and that turning one off doesn't loosen the tier.
+  `spend_over_threshold` still does nothing, because a task always stops at its cost cap.
+- Avoid: Before you add a switch, write the test that turns it on and sees the action stop.
+- Locked by: `tests/integration/test_ask_before_switches.py` and `tests/unit/core/security/test_ask_before.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
