@@ -190,7 +190,7 @@ class TelegramAdapter(ChannelAdapter):
         return result if isinstance(result, dict) else {}
 
     def poll_once(self) -> list[InboundMessage]:
-        """Fetch the new messages, first the texts and then what Hachi can't read."""
+        """Fetch the new messages, also those that Hachi can only answer with a notice."""
         result = self._call("getUpdates", {"offset": self._offset, "timeout": self._timeout})
         if not result.get("ok", True):
             logger.warning(
@@ -199,10 +199,14 @@ class TelegramAdapter(ChannelAdapter):
             return []
         updates = result.get("result", []) or []
         self._offset = latest_offset(updates, self._offset)
-        messages = parse_updates(updates)
+        messages = [
+            message
+            for update in updates
+            for message in (*parse_updates([update]), *unreadable_updates([update]))
+        ]
         if self._command_registry is not None and messages:
             messages = self._command_registry.intercept_messages(messages)
-        return [*messages, *unreadable_updates(updates)]
+        return messages
 
     def send(self, message: OutboundMessage) -> None:
         """Send an answer to ``message.recipient_id``, as several messages if it is long."""

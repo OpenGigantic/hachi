@@ -159,10 +159,5 @@ class ChannelTurns:
 
     def _answer(self, message: InboundMessage) -> None:
         self._inbox.start(message.message_id)
-        reply = (
-            OutboundMessage(message.channel, message.sender_id, message.notice)
-            if message.notice
-            else self._router.dispatch(message)
-        )
-        self._adapter.send(reply)
+        self._adapter.send(self._router.dispatch(message))
         self._inbox.finish(message.message_id)

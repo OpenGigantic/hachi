@@ -93,6 +93,9 @@ class ChannelRouter:
                 text="You're not authorized to use this assistant.",
             )
 
+        if message.notice:
+            return OutboundMessage(message.channel, message.sender_id, message.notice)
+
         session = self.session_key(message.channel, message.sender_id)
         try:
             # Wrap inbound channel text in the untrusted-content data envelope

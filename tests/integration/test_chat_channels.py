@@ -296,6 +296,19 @@ def test_a_sender_is_told_what_hachi_did_not_read(
     assert agents.asked == []
 
 
+def test_a_photo_and_a_text_are_answered_in_the_order_they_were_sent(
+    service: _Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use(monkeypatch, lambda text: f"done: {text}")
+    service.push(_update("message", photo=[{}]), _text(_ME, "who is it?"), expected=2)
+
+    _run_telegram()
+
+    [(_, first), (_, second)] = service.sent
+    assert "the photo" in first
+    assert second == "done: who is it?"
+
+
 def test_an_album_gets_one_answer(service: _Service, monkeypatch: pytest.MonkeyPatch) -> None:
     _use(monkeypatch, lambda text: f"done: {text}")
     photo = _update("message", photo=[{}], media_group_id="a1")
