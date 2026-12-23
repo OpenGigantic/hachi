@@ -3815,6 +3815,15 @@ for (const logo of logos) {
   Never escape or change the text inside the label, because the agent copies it to edit the file.
 - Locked by: `tests/unit/tools/test_file_content_labels.py`, `tests/unit/tools/test_code_and_image_labels.py`, `tests/integration/test_integration_result_labels.py`.
 
+### BB-394: Two Hachi processes that started together could fail on a new installation
+
+- Symptom: When `hachi serve` and `hachi run` started at the same moment for the first time, one of them could stop with `database is locked`, `table mem_fts already exists`, or `duplicate column name`.
+- Root cause: Each process created the tables it found missing, and another process could create them between the look and the change.
+  SQLite also refuses to wait for a lock while it switches a new database to WAL mode, whatever the timeout is.
+- Fix: `MemoryIndex`, `SessionStore`, `SQLiteJobQueue`, `RunStateStore`, and `FileMetaStore` hold `file_lock` while they open a database and create its tables.
+- Avoid: Don't rely on `IF NOT EXISTS` or `busy_timeout` alone for a database that several processes create.
+- Locked by: `tests/integration/test_databases_opened_together.py`.
+
 ### BB-390: Switching the provider at first start moved people out of the sandbox
 
 - Symptom: Someone who had chosen the sandbox tier, started Hachi without a key, and picked another provider in the menu ran in the guided tier from then on, without a notice.

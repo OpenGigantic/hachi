@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from hachi.core.events import FILE_UPLOADED, RuntimeEvent, now_iso
 from hachi.core.storage._file_lifecycle import IngestCandidate, commit_ingested_file
+from hachi.core.storage._file_lock import file_lock
 from hachi.core.storage._file_spool import spool_and_hash
 from hachi.core.storage._migrations import apply_migrations
 
@@ -408,14 +409,12 @@ class FileMetaStore:
         """
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._db_path = db_path
-        conn = self._connect()
-        try:
+        # Another process may be creating the database now (BB-394).
+        with file_lock(db_path), contextlib.closing(self._connect()) as conn:
             conn.execute(_FILES_SCHEMA)
             conn.commit()
             # Run additive migrations (idempotent at every boot).
             apply_migrations(conn, "files", _FILES_MIGRATIONS)
-        finally:
-            conn.close()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._db_path), timeout=10.0)

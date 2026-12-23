@@ -102,11 +102,13 @@ class SQLiteJobQueue(JobQueue):
         # access the queue.  SET HERE before _init_db so the pragma takes effect
         # before any schema writes.  Safe to call on an existing DB: WAL is
         # sticky and survives restarts.
-        self._db_conn.execute("PRAGMA journal_mode=WAL")
-        # NORMAL durability: can lose the last committed transaction on an OS
-        # crash, which is acceptable for ephemeral jobs (prefetch/title/facts)
-        # that are meaningless after a restart anyway (see _recover_running).
-        self._db_conn.execute("PRAGMA synchronous=NORMAL")
+        with file_lock(self._db_path):  # Another process may be creating it now (BB-394).
+            self._db_conn.execute("PRAGMA journal_mode=WAL")
+            # NORMAL durability: can lose the last committed transaction on an OS
+            # crash, which is acceptable for ephemeral jobs (prefetch/title/facts)
+            # that are meaningless after a restart anyway (see _recover_running).
+            self._db_conn.execute("PRAGMA synchronous=NORMAL")
+            self._init_db()
         # In-process side-table for callable (``func``) jobs. SQLite cannot persist a
         # live callable, so func-based jobs are dispatched in-process only, the same
         # model InMemoryJobQueue already uses. The SQLite row still records the job for
@@ -118,7 +120,6 @@ class SQLiteJobQueue(JobQueue):
         self._func_table: dict[str, tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any]]] = {}
         self._claims = ExitStack()
         self._claim_slot: int | None = None
-        self._init_db()
         recovered = self._recover_running() if recover else 0
         if recovered:
             logger.info("SQLiteJobQueue: reset %d stale RUNNING jobs to PENDING", recovered)

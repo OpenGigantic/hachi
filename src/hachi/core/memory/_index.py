@@ -18,7 +18,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.memory._validity import has_ended, read_node_edges
-from hachi.core.storage import FTS_TOKENIZER, is_damage, match_any_word, set_aside_database
+from hachi.core.storage import (
+    FTS_TOKENIZER,
+    file_lock,
+    is_damage,
+    match_any_word,
+    set_aside_database,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -90,6 +96,10 @@ class MemoryIndex:
             conn.close()
 
     def _init_db(self) -> None:
+        with file_lock(self._db_path):  # Another process may be creating it now (BB-394).
+            self._create_or_replace_tables()
+
+    def _create_or_replace_tables(self) -> None:
         try:
             self._create_tables()
         except sqlite3.DatabaseError as exc:

@@ -5,7 +5,10 @@ from __future__ import annotations
 import logging
 import sqlite3
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+from hachi.core.storage import file_lock
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,14 +65,15 @@ def open_connection(
         try:
             conn = sqlite3.connect(db_path, check_same_thread=False)
             conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA foreign_keys=ON")
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            # Wait up to 5s for a competing writer instead of immediately raising
-            # "database is locked": multiple sessions open separate connections to
-            # the same sessions.db.
-            conn.execute("PRAGMA busy_timeout=5000")
-            initialize(conn)
+            with file_lock(Path(db_path)):  # Another process may be creating it now (BB-394).
+                conn.execute("PRAGMA foreign_keys=ON")
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                # Wait up to 5s for a competing writer instead of immediately raising
+                # "database is locked": multiple sessions open separate connections to
+                # the same sessions.db.
+                conn.execute("PRAGMA busy_timeout=5000")
+                initialize(conn)
             return conn
         except BaseException as exc:
             if conn is not None:
