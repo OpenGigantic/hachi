@@ -132,7 +132,7 @@ Only when no provider is set does Hachi pick one from the keys it finds.
 | `name` | str | `""` | Display name in TUI/web |
 | `persona` | str | `""` | System-prompt persona prefix |
 | `max_tokens` | int | `8192` | Max tokens per generated turn |
-| `temperature` | float | `0.0` | Sampling temperature |
+| `temperature` | float | `0.0` | No effect: every model uses its own default |
 
 ### [locale]
 
@@ -321,8 +321,8 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 |-----|------|---------|--------|
 | `max_size_bytes` | int | `52428800` | Upload ceiling in bytes (50 MB) |
 | `allowed_types` | list[str] | `[]` | MIME type allowlist; empty = all allowed |
-| `storage_backend` | str | `"local"` | Storage backend (`"local"` is the only active impl) |
-| `scan_hook` | str | `"noop"` | Virus-scan hook (`"clamav"` / `"cloudmersive"` are future seams) |
+| `storage_backend` | str | `"local"` | No effect: files are always stored on this computer |
+| `scan_hook` | str | `"noop"` | No effect: Hachi doesn't scan files for viruses |
 
 You can attach up to 5 files to a message, or name a file by its path.
 Hachi reads any text file, whatever its name, and looks at PNG, JPEG, GIF, and WebP pictures.
@@ -386,7 +386,7 @@ compaction = ["claude-sonnet-5-6"]   # summaries and memory
 | Key | Type | Default | Effect |
 |-----|------|---------|--------|
 | `durable_handlers` | bool | `false` | Use named handlers for background jobs |
-| `worker_count` | int | `1` | Job-queue worker-thread count |
+| `worker_count` | int | `1` | No effect: one thread runs the jobs |
 
 ### [observability]
 
