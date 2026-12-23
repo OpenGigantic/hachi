@@ -10,7 +10,7 @@ export function AttachmentProblems({ attachments }: { attachments: PendingAttach
     <div role="status">
       {unreadable.map((attachment) => (
         <div key={attachment.fileId} className={styles.problem}>
-          <strong>{attachment.name}</strong>
+          <div className={styles.name}>{attachment.name}</div>
           <Markdown text={attachment.problem ?? ''} />
         </div>
       ))}

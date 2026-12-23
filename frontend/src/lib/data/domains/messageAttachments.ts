@@ -24,6 +24,11 @@ const CUT_NOTE = /\n\[truncated: [^\n]*\](?=\n|$)/y;
 const LABEL_START =
   /\n[^\n]*UNTRUSTED EXTERNAL CONTENT \([^\n]*\n<<<UNTRUSTED_CONTENT_BEGIN((?: [0-9a-f]+)?)>>>\n/y;
 
+// The gateway saves the first 50,000 characters of a message, so it can end within a block.
+const SAVED_CHARS = 50_000;
+// The most characters that surround the text of a file in its block.
+const MAX_FRAME_CHARS = 1_000;
+
 /**
  * Take the attached files off the end of a sent message.
  *
@@ -43,11 +48,15 @@ function readBlocks(message: string, start: number): { name: string }[] | null {
   let position = start;
   while (position < message.length) {
     const block = readBlock(message, position);
-    if (!block) return null;
+    if (!block) return isCutOff(message, position) ? found : null;
     found.push({ name: block.name });
     position = skip(/\s*/y, message, block.end);
   }
   return found;
+}
+
+function isCutOff(message: string, position: number): boolean {
+  return message.length >= SAVED_CHARS && message.length - position < MAX_FRAME_CHARS;
 }
 
 function readBlock(message: string, start: number): Block | null {

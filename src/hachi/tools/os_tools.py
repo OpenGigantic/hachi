@@ -79,7 +79,7 @@ def _format_directory_listing(target: Path, max_entries: int = 200) -> str:
 # unrestricted access (e.g., reading config files during startup).
 
 
-def _raw_read_file(path: str, offset: int = 0, limit: int | None = None) -> str:
+def _raw_read_file(path: str, offset: int | None = None, limit: int | None = None) -> str:
     """Read the contents of a local file."""
     try:
         target = _normalize_user_path(path)
@@ -364,7 +364,7 @@ def _raw_run_shell_script(script: str, cwd: str = ".", timeout: int = 120) -> st
 def _make_guarded_read_file(gate: Any):
     """Create a permission-gated read_file tool."""
 
-    def guarded_read_file(path: str, offset: int = 0, limit: int | None = None) -> str:
+    def guarded_read_file(path: str, offset: int | None = None, limit: int | None = None) -> str:
         normalized = _normalize_user_path(path)
         result = gate.check_path(str(normalized), "read")
         if not result.allowed:

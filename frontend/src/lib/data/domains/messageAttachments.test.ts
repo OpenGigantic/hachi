@@ -68,6 +68,13 @@ describe('splitSentMessage', () => {
     expect(splitSentMessage(text)).toEqual({ text, attachments: [] });
   });
 
+  it('hides the start of a block where the saved message ends', () => {
+    const words = 'word '.repeat(9_990).trimEnd();
+    const file = `[Attached file: a.txt]\n${labeled('one')}`;
+    const sent = `${words}\n\n${file}`.slice(0, 50_000);
+    expect(splitSentMessage(sent).text).toBe(words);
+  });
+
   it('keeps such words above a real file', () => {
     const text = '[Attached file: x.txt]\nWhat does this line mean?';
     expect(splitSentMessage(`${text}\n\n[Attached file: a.txt]\n${labeled('one')}`)).toEqual({

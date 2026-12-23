@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
 
@@ -23,5 +24,6 @@ def install_command(extra: str, environment: Path | None = None) -> str:
     if (root / "pipx_metadata.json").is_file():
         return f"pipx install --force {package}"
     if (root.parent / "uv.lock").is_file():
-        return f"uv sync --inexact --extra {extra}"
+        project = shlex.quote(str(root.parent))
+        return f"uv sync --inexact --extra {extra} --project {project}"
     return f"pip install {package}"

@@ -168,7 +168,9 @@ def _list_attachments(**_: Any) -> str:
         return json.dumps({"error": f"Failed to list attachments: {exc}"})
 
 
-def _read_attachment(file_id: str, offset: int = 0, limit: int | None = None, **_: Any) -> str:
+def _read_attachment(
+    file_id: str, offset: int | None = None, limit: int | None = None, **_: Any
+) -> str:
     """Return extracted (guard_untrusted-wrapped) text for *file_id*, or a part of it.
 
     The text isn't put into JSON, which would count its line breaks twice and move the

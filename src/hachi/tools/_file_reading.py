@@ -48,18 +48,20 @@ READ_FILE_SCHEMA: dict[str, Any] = {
 # prose: on
 
 
-def take_part(labeled: str, offset: int = 0, limit: int | None = None) -> str:
+def take_part(labeled: str, offset: int | None = None, limit: int | None = None) -> str:
     """Return the part of a labeled text that a tool call asks for.
 
     Without an offset and a limit, that is the whole text, which the execution loop cuts
     with a note about its length.
     """
-    if not labeled or (offset <= 0 and limit is None):
+    # A model may send a number as text.
+    start, size = int(offset or 0), int(limit or MAX_PART_CHARS)
+    if not labeled or (start <= 0 and limit is None):
         return labeled
-    return take_guarded_part(labeled, offset, min(limit or MAX_PART_CHARS, MAX_PART_CHARS))
+    return take_guarded_part(labeled, start, min(size, MAX_PART_CHARS))
 
 
-def read_labeled_file(path: Path, offset: int = 0, limit: int | None = None) -> str:
+def read_labeled_file(path: Path, offset: int | None = None, limit: int | None = None) -> str:
     """Return the labeled text of the file at *path*, or the error that reading it gave.
 
     Args:

@@ -103,6 +103,23 @@ def test_a_part_says_where_it_is_and_how_much_is_left(call: _Call, folder: Path)
     assert end.endswith("\n[characters 19990 to 20000 of 20000, 0 left]")
 
 
+@pytest.mark.parametrize(
+    ("offset", "limit", "content"),
+    [(None, "9", "line 0000"), ("10", None, _TEXT[10:8_010]), (None, None, _TEXT[:8_000])],
+)
+def test_a_position_can_be_text_or_missing(
+    call: _Call, folder: Path, offset: str | None, limit: str | None, content: str
+) -> None:
+    """BB-456: models send null for a value they leave out, and numbers as text."""
+    path = folder / "long.txt"
+    path.write_text(_TEXT, "utf-8", newline="")
+
+    match = _CONTENT.search(call("read_file", path=str(path), offset=offset, limit=limit))
+
+    assert match is not None
+    assert match[1] == content
+
+
 def test_a_tool_result_that_was_cut_can_be_read_on(call: _Call, folder: Path) -> None:
     """BB-456: the offset counts the same characters as the note on a cut."""
     path = folder / "long.txt"
