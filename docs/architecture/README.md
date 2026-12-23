@@ -132,6 +132,20 @@ A request waits in `PendingApprovalRegistry` until `POST /approvals/{id}` answer
 Only a turn posted to `/sessions/{id}/messages` has a person to ask.
 Every other turn, and every sub-agent, is refused at once.
 
+## MCP servers (`src/hachi/core/mcp/`)
+
+Each session has its own `MCPManager`, with its own connection to every server.
+`_configure_mcp_servers` in `src/hachi/gateway/orchestrator.py` decides which servers may start, and `src/hachi/gateway/mcp_boot.py` starts them side by side.
+
+`OfferedTools` (`_offered_tools.py`) registers a server's tools as `<server>_<tool>`, labels their answers as untrusted, and declares whether they send data.
+A server's `notifications/tools/list_changed` only sets a flag, because the thread that reads it also has to read the new list.
+`OfferedTools.follow` asks for that list after each MCP tool call and at the start of each turn, and registers what is new through the same code as at the start.
+A tool that is added later can't take the name of a tool that Hachi already has.
+
+A 404 to a request that names a session means that the server forgot the session and didn't run the request.
+The client then starts a new session and sends the request once more.
+Any other unanswered call is never sent again (BB-120).
+
 ## Sub-agent delegation (`src/hachi/core/agent/_sub_agent.py`)
 
 `delegate_task(role="...", task="...")` creates a scoped `ToolRegistry`, loads the matching `brain-<role>.og` via `RoleResolver`, and runs a child `ExecutionLoop` in isolation.

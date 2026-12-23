@@ -3,11 +3,65 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from dataclasses import dataclass
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
+from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from hachi.core.mcp import MCPServerConfig
+    from hachi.gateway.orchestrator import AgentSession
 
 _logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class _LiveServer:
+    """What came of connecting a new server in the open chats."""
+
+    status: str  # "ready", "failed", or "pending_restart"
+    tool_count: int
+    message: str
+
+
+def _connect_live(agents: Mapping[str, AgentSession], cfg: MCPServerConfig) -> _LiveServer:
+    """Connect the server in every open chat. Each chat has its own connection."""
+    if not agents:
+        message = "Restart gateway to activate (no active agent session)."
+        return _LiveServer("pending_restart", 0, message)
+    counts: dict[str, int] = {}
+    reasons: dict[str, str] = {}
+
+    def _connect(session_id: str, agent: AgentSession) -> bool:
+        try:
+            result = agent.add_mcp_server_live(cfg, agent.loop.registry)
+        except Exception as exc:  # noqa: BLE001 - one chat's failure is reported, not raised
+            _logger.warning("MCP server %r: a chat can't connect", cfg.name, exc_info=True)
+            reasons[session_id] = str(exc)
+            return False
+        if result.get("ok"):
+            counts[session_id] = int(result.get("tool_count", 0))
+            return True
+        reasons[session_id] = str(result.get("error", "startup failed"))
+        return False
+
+    starts = [ServerStart(sid, partial(_connect, sid, agent)) for sid, agent in agents.items()]
+    connected = dict(start_side_by_side(starts)).values()
+    tool_count = max(counts.values(), default=0)
+    if all(connected):
+        message = f"Connected live: {tool_count} tool(s) available immediately."
+        return _LiveServer("ready", tool_count, message)
+    retry = "server will be retried on next gateway restart."
+    if not any(connected):
+        message = f"Live connect failed ({'; '.join(sorted(set(reasons.values())))}); {retry}"
+        return _LiveServer("failed", 0, message)
+    failed = "; ".join(f"{session_id}: {reason}" for session_id, reason in sorted(reasons.items()))
+    chats = f"Connected in {sum(connected)} of {len(agents)} open chats."
+    return _LiveServer("failed", tool_count, f"{chats} Not in {failed}; {retry}")
 
 
 class _MCPMixin(_RuntimeBase):
@@ -98,44 +152,16 @@ class _MCPMixin(_RuntimeBase):
         tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
         _os.replace(tmp, config_toml)
 
-        # --- 2. Hot-reload: connect the server live in the running agent ---
-        live_status = "pending_restart"
-        live_tool_count = 0
-        live_error: str | None = None
-
+        # --- 2. Hot-reload: connect the server live in every open chat ---
         with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-
-        if agent is not None:
-            try:
-                result = agent.add_mcp_server_live(cfg, agent.loop.registry)
-                if result.get("ok"):
-                    live_status = "ready"
-                    live_tool_count = int(result.get("tool_count", 0))
-                else:
-                    live_status = "failed"
-                    live_error = str(result.get("error", "startup failed"))
-            except Exception as exc:
-                live_status = "failed"
-                live_error = str(exc)
-
-        base_msg = f"MCP server '{name}' registered (transport={transport})."
-        if live_status == "ready":
-            msg = f"{base_msg} Connected live: {live_tool_count} tool(s) available immediately."
-        elif live_status == "failed":
-            msg = (
-                f"{base_msg} Live connect failed ({live_error}); "
-                "server will be retried on next gateway restart."
-            )
-        else:
-            msg = f"{base_msg} Restart gateway to activate (no active agent session)."
-
+            agents = dict(self._agents)
+        live = _connect_live(agents, cfg)
         return {
             "name": name,
             "transport": transport,
-            "message": msg,
-            "live_status": live_status,
-            "tool_count": live_tool_count,
+            "message": f"MCP server '{name}' registered (transport={transport}). {live.message}",
+            "live_status": live.status,
+            "tool_count": live.tool_count,
         }
 
     def _mcp_live_server_names(self) -> set[str]:

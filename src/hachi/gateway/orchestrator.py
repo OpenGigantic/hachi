@@ -20,6 +20,7 @@ import threading
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -118,6 +119,7 @@ from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
 from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway._turn_log import FinishedTurn, log_turn
+from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
 from hachi.gateway.shared_services import ProcessSharedServices
 from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.workspace import (
@@ -884,6 +886,8 @@ class AgentSession:
 
         _emit = emit or (lambda *_: None)
         _emit(MCP_SERVER_STARTING, {"server": cfg.name})
+        # A server that is added again gets a new connection, so the old one ends.
+        self.mcp_manager.remove_server(cfg.name, registry)
         try:
             started = self.mcp_manager.setup_from_config(cfg)
         except Exception as exc:
@@ -1500,6 +1504,9 @@ class AgentSession:
             surface=surface,  # derived from the caller's request surface
         )
 
+        if self.mcp_manager.server_count:
+            self.mcp_manager.follow_tool_changes(self.loop.registry)
+
         # 5. Add user message and run with TurnContext (no mutation)
         self.loop.add_user_message(user_input)
         # loop.run() may return None (e.g. empty content path); normalize to str
@@ -1774,6 +1781,7 @@ def _configure_mcp_servers(
     # Track which server names were launched from .og nodes so TOML entries for
     # the same name are skipped (de-dup: .og wins).
     og_server_names: set[str] = set()
+    starts: list[ServerStart] = []
     for node in skill_engine.get_nodes_by_role("mcp"):
         if not _mcp_enabled_map.get(node.name, True):
             logger.info("_configure_mcp_servers: skipping disabled MCP server %r", node.name)
@@ -1814,24 +1822,8 @@ def _configure_mcp_servers(
                 continue
 
         # Start the server (filesystem with dynamic paths, or other MCP servers unchanged)
-        started = mcp_manager.setup_from_node(node)
+        starts.append(ServerStart(node.name, partial(mcp_manager.setup_from_node, node)))
         og_server_names.add(node.name)
-        if started:
-            emit(
-                MCP_SERVER_READY,
-                {
-                    "server": node.name,
-                    "tool_count": mcp_manager.get_server_tool_count(node.name),
-                },
-            )
-        else:
-            emit(
-                MCP_SERVER_FAILED,
-                {
-                    "server": node.name,
-                    "reason": "startup failed",
-                },
-            )
 
     # Load TOML [mcp_servers] entries so servers registered via the API
     # (written to settings.toml by POST /runtime/mcp/register) survive a restart.
@@ -1880,17 +1872,14 @@ def _configure_mcp_servers(
             mcp_manager.register_boot_failure(server_name, decision.reason)
             continue
 
-        started = mcp_manager.setup_from_config(cfg)
+        starts.append(ServerStart(server_name, partial(mcp_manager.setup_from_config, cfg)))
+
+    for name, started in start_side_by_side(starts):
         if started:
-            emit(
-                MCP_SERVER_READY,
-                {
-                    "server": server_name,
-                    "tool_count": mcp_manager.get_server_tool_count(server_name),
-                },
-            )
+            tool_count = mcp_manager.get_server_tool_count(name)
+            emit(MCP_SERVER_READY, {"server": name, "tool_count": tool_count})
         else:
-            emit(MCP_SERVER_FAILED, {"server": server_name, "reason": "startup failed"})
+            emit(MCP_SERVER_FAILED, {"server": name, "reason": "startup failed"})
 
 
 # ==========================================

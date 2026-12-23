@@ -22,6 +22,7 @@ from hachi.core.config import (
     permissions_in_force,
     read_env,
 )
+from hachi.core.mcp import configured_servers
 from hachi.core.memory import describe_backend
 from hachi.core.security import PermissionGate, create_default_secret_store
 from hachi.gateway.workspace import get_permissions_file
@@ -74,7 +75,9 @@ def doctor(
         engine = SkillEngine()
         engine.load_directory(paths.skills_dir)
         skill_count = engine.node_count
-        mcp_servers_declared = len(engine.get_nodes_by_role("mcp"))
+        mcp_servers_declared = len(
+            configured_servers(engine.get_nodes_by_role("mcp"), cfg.mcp_servers)
+        )
 
         if paths.skills_dir.exists():
             og_files = sorted(paths.skills_dir.glob("**/*.og"))

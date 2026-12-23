@@ -682,6 +682,7 @@ def test_doctor_command_reports_environment(monkeypatch, tmp_path: Path) -> None
         provider=SimpleNamespace(kind="anthropic", model="claude-haiku-4-5", api_key_env=None),
         permissions=SimpleNamespace(tier="guided"),
         memory=MemorySettings(),
+        mcp_servers={},
     )
 
     class FakeOnboardingService:

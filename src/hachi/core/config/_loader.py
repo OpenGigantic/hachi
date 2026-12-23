@@ -430,6 +430,29 @@ def write_tier_setting(tier: str, paths: HachiPaths) -> None:
     _replace_settings(target, doc)
 
 
+def remove_mcp_server_setting(name: str, paths: HachiPaths) -> bool:
+    """Remove an MCP server from the user's global settings file.
+
+    A table that only disables a server stays, because it keeps a bundled server off.
+
+    Args:
+        name: The server's name.
+        paths: The Hachi folders to use.
+
+    Returns:
+        Whether the file defined the server.
+    """
+    target = paths.global_config_toml
+    doc = tomlkit.parse(target.read_text(encoding="utf-8") if target.exists() else "")
+    servers = doc.get("mcp_servers", {})
+    entry = servers.get(name, {})
+    if not (entry.get("command") or entry.get("url")):
+        return False
+    del servers[name]
+    _replace_settings(target, doc)
+    return True
+
+
 def _keep_saved_tier(permissions: dict[str, Any], doc: tomlkit.TOMLDocument) -> None:
     """Leave the tier in the settings file alone when this save didn't change it.
 

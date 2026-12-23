@@ -401,14 +401,24 @@ Built-in capabilities: `google`, `notion`, `slack`.
 ### [mcp_servers.\<name\>]
 
 Each sub-table registers one MCP server.
+The web UI saves the servers that you add here, and `hachi mcp add` writes a skill file instead.
+`hachi mcp list` shows both, and `hachi mcp remove <name>` removes either.
 
 | Key | Type | Effect |
 |-----|------|--------|
-| `command` | str | Shell command to launch the server |
+| `transport` | str | `stdio` (default) for a program on this machine, `http` or `sse` for a server with an address |
+| `command` | str | Program that starts a `stdio` server |
 | `args` | list[str] | Arguments passed to `command` |
+| `url` | str | Address of an `http` or `sse` server |
+| `headers` | dict[str,str] | HTTP headers for each request to that address |
 | `env` | dict[str,str] | Extra environment variables |
-| `timeout_s` | float | Connection timeout in seconds (default: 30) |
+| `request_timeout_seconds` | float | How long Hachi waits for each answer (default: 30) |
+| `boot_timeout_seconds` | float | How long the server gets to start (default: 60) |
 | `enabled` | bool | Set to `false` to disable without removing the entry |
+
+A session starts its servers side by side and waits until each has started or failed.
+When a server takes longer than 8 seconds, `hachi run` names it on stderr.
+When a server announces that its tools changed, Hachi asks for the new list after the current tool call or at the start of the next turn.
 
 ## Quick-start example
 

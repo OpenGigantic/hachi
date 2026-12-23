@@ -4334,3 +4334,56 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Test what people install, which isn't what the lock file says.
   Give a dependency an upper bound when you pass it objects of another library, or use its private parts.
 - Locked by: `scripts/smoke_installed.py`, in `ci.yml` and `release.yml`.
+
+### BB-418: An MCP server that restarted stayed unreachable
+
+- Symptom: After an MCP server with an HTTP address restarted, every call to it failed with a 404 until you opened a new chat.
+  The list of servers still said that it was ready.
+- Root cause: The server gives each client a session id, and a restarted server doesn't know the old one.
+  `HttpTransport` turned the 404 into an ordinary error, stayed "alive", and kept sending the old id.
+- Fix: A 404 to a request with a session id raises `SessionEndedError` and ends the transport.
+  `in_session` starts a new session and sends the request once more, which is safe because the server didn't run it.
+- Avoid: Read what the protocol says about each status, and don't turn all of them into one error text.
+- Locked by: `tests/integration/test_mcp_server_changes.py`.
+
+### BB-419: Hachi never noticed that an MCP server's tools changed
+
+- Symptom: A tool that a server added while a chat was open didn't exist for the model.
+  A tool that it removed was still offered, and calls to it failed.
+- Root cause: The readers dropped every message without an id, so `notifications/tools/list_changed` was lost.
+  A reconnect did fetch the new list, but nothing registered it.
+- Fix: The readers set a flag, and `OfferedTools.follow` fetches and registers the new list after a tool call and at the start of a turn.
+  It uses the code that registers tools at the start, so the names, the untrusted label, and the check for sending are the same.
+- Avoid: When you copy a list from another process, decide how the copy learns about changes.
+- Locked by: `tests/integration/test_mcp_server_changes.py`.
+
+### BB-420: A failed MCP tool looked like a success
+
+- Symptom: A server answered "the record is locked" with `isError`, and the model got that text as the tool's normal result.
+- Root cause: `_call_tool_once` read only the content of the answer.
+- Fix: It raises `ToolFailedError`, so the result reaches the model as an error, with the server's text labeled as untrusted.
+  Such a failure doesn't count against the server's health, because a server that reports it works.
+- Avoid: When you read a reply, look for every field that says how it went.
+- Locked by: `tests/integration/test_mcp_server_changes.py`.
+
+### BB-421: One silent MCP server delayed every start
+
+- Symptom: `hachi run` took 38 seconds with nothing on the screen when a configured server never answered.
+  Two such servers took twice as long.
+- Root cause: `_configure_mcp_servers` started one server after another, and nothing in `hachi run` listened to the events that say so.
+- Fix: The servers start side by side.
+  After 8 seconds, `hachi run` says on stderr which servers it still waits for, and later that it goes on without them.
+- Avoid: When you wait for something outside Hachi, say what you wait for, and don't make independent things wait for each other.
+- Locked by: `tests/unit/gateway/test_mcp_boot.py` and `tests/unit/cli/test_waiting_notice.py`.
+
+### BB-422: A server added in the web UI was missing in open chats and on the command line
+
+- Symptom: With two chats open, only the first got the new server.
+  `hachi mcp list` said that no servers were configured, `hachi mcp remove` didn't find it, and `hachi doctor` didn't count it.
+- Root cause: `register_mcp_server` connected only the first open chat, although each chat has its own connections.
+  The commands read only the skill files, and the web UI writes `settings.toml`.
+- Fix: Every open chat connects, and the answer names the chats that couldn't.
+  Adding a server again ends its old connection first.
+  `configured_servers` in `src/hachi/core/mcp/` lists the servers from both places, and the commands and the agent's `list_mcp_servers` use it.
+- Avoid: When something can be saved in two places, give both a single reader.
+- Locked by: `tests/integration/test_mcp_servers_from_the_web_ui.py`.

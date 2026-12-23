@@ -37,8 +37,14 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from hachi.core.agent import ToolRegistry
 from hachi.core.config import read_env
 from hachi.core.errors import MCPError
+from hachi.core.mcp._offered_tools import OfferedTools, note_tool_change, note_tool_change_in
+from hachi.core.mcp._tool_call import (
+    SessionEndedError,
+    ToolFailedError,
+    answer_or_failure,
+    in_session,
+)
 from hachi.core.resilience import HealthRecorder, RetryPolicy, resilient_call
-from hachi.core.security import guard_untrusted
 
 if TYPE_CHECKING:
     pass
@@ -312,6 +318,9 @@ class MCPTransport(ABC):
     Implementations must support the MCP initialize / tools/list handshake.
     """
 
+    # Set when the server says that its tools changed.
+    tools_changed: threading.Event
+
     @abstractmethod
     def start(self) -> bool:
         """Establish the transport connection.
@@ -389,6 +398,7 @@ class StdioTransport(MCPTransport):
         self._lock = threading.Lock()
         self._response_cv = threading.Condition(self._lock)
         self._responses: dict[Any, dict[str, Any]] = {}
+        self.tools_changed = threading.Event()
         self._reader_thread: threading.Thread | None = None
         # Sentinel set by reader when the read loop exits unexpectedly.
         self._reader_dead: bool = False
@@ -468,6 +478,7 @@ class StdioTransport(MCPTransport):
                     continue
 
                 if not isinstance(response, dict) or "id" not in response:
+                    note_tool_change(response, self.tools_changed)
                     continue
 
                 with self._response_cv:
@@ -682,6 +693,7 @@ class SseTransport(MCPTransport):
         self._lock = threading.Lock()
         self._response_cv = threading.Condition(self._lock)
         self._responses: dict[Any, dict[str, Any]] = {}
+        self.tools_changed = threading.Event()
         self._reader_dead: bool = False
         self._reader_thread: threading.Thread | None = None
         self._message_endpoint: str | None = None  # discovered from SSE handshake
@@ -739,6 +751,7 @@ class SseTransport(MCPTransport):
                                     msg = json.loads(data_str)
                                 except json.JSONDecodeError:
                                     continue
+                                note_tool_change(msg, self.tools_changed)
                                 if "id" in msg:
                                     with self._response_cv:
                                         self._responses[msg["id"]] = msg
@@ -889,6 +902,7 @@ class HttpTransport(MCPTransport):
         # Streamable-HTTP: the server assigns a session id on initialize (returned in
         # the Mcp-Session-Id response header) that must be echoed on later requests.
         self._session_id: str | None = None
+        self.tools_changed = threading.Event()
 
     def start(self) -> bool:
         """Verify the endpoint is reachable (HEAD/GET probe).
@@ -962,20 +976,31 @@ class HttpTransport(MCPTransport):
 
         Returns:
             The parsed JSON-RPC response dict, or ``None`` on error.
+
+        Raises:
+            SessionEndedError: If the server doesn't know the session any more. The
+                transport is dead then, and needs a new session.
         """
-        if not self._client:
+        if not (client := self._client):
             return None
         try:
             _headers = {"Mcp-Session-Id": self._session_id} if self._session_id else None
-            resp = self._client.post(
+            resp = client.post(
                 self._url, json=message, timeout=self._request_timeout_seconds, headers=_headers
             )
+            if resp.status_code == 404 and _headers:
+                # Other calls may still wait on this client, so it isn't closed here.
+                self._alive, self._client = False, None
+                raise SessionEndedError(f"MCP server '{self._name}' ended the session")
             resp.raise_for_status()
             # Capture the session id assigned on initialize for subsequent requests.
             _sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
             if _sid:
                 self._session_id = _sid
+            note_tool_change_in(resp.text, self.tools_changed)
             return self._parse_response_body(resp.text)
+        except SessionEndedError:
+            raise
         except Exception as exc:
             logger.warning("[mcp/http] %s: send_and_receive error: %s", self._name, exc)
             return {"error": {"message": str(exc)}}
@@ -1248,13 +1273,22 @@ class MCPServerConnection:
         # Send initialized notification (fire-and-forget)
         self._send_notification("notifications/initialized", {})
 
-        # Discover available tools
+        self._load_tools()
+        return True
+
+    def _load_tools(self) -> None:
+        """Ask the server for its tools, and keep the known ones if it doesn't answer."""
         tools_response = self._send_request("tools/list", {})
         if tools_response and "result" in tools_response:
             tools = tools_response["result"].get("tools", [])
             self._tools = self._normalize_tools_payload(tools)
 
-        return True
+    def reload_tools(self) -> None:
+        """Ask for the tools again if the server said that they changed."""
+        changed = self._transport.tools_changed
+        if self._transport.is_alive and changed.is_set():
+            changed.clear()
+            in_session(self._load_tools, self._try_reconnect)
 
     def stop(self) -> None:
         """Shut down the transport."""
@@ -1295,6 +1329,7 @@ class MCPServerConnection:
         Raises:
             MCPError: When the circuit breaker is open (fast-fail path), so the loop
                 sets ``is_error=True`` on the tool_result block.
+            ToolFailedError: When the tool ran and reported a failure.
         """
         # Fast-fail when the breaker is open: surface a typed MCPError so the
         # execution loop marks is_error=True on the tool_result block.
@@ -1311,7 +1346,7 @@ class MCPServerConnection:
         if not self._transport.is_alive:
             self._try_reconnect()
 
-        def _attempt() -> str:
+        def _attempt() -> str | ToolFailedError:
             # Inner reconnect: if the transport died between the outer liveness
             # check and now (e.g. a prior call killed it), reconnect once.
             if not self._transport.is_alive:
@@ -1321,10 +1356,12 @@ class MCPServerConnection:
                         f"MCP server '{self.name}' transport is not alive and reconnect failed",
                         context={"server": self.name},
                     )
-            return self._call_tool_once(tool_name, arguments)
+            return answer_or_failure(
+                lambda: self._call_tool_once(tool_name, arguments), self._try_reconnect
+            )
 
         try:
-            result: str = resilient_call(
+            result = resilient_call(
                 _attempt,
                 self._retry_policy,
                 self._health_recorder,
@@ -1336,6 +1373,8 @@ class MCPServerConnection:
                     type(exc).__name__,
                 ),
             )
+            if isinstance(result, ToolFailedError):
+                raise result
             return result
         except MCPError:
             raise
@@ -1382,6 +1421,7 @@ class MCPServerConnection:
             _MCPTimeoutError: No response and the transport is dead (transient; retried).
             _MCPUnansweredCallError: No response on a live transport (NOT retried).
             MCPError: On a JSON-RPC error response (non-transient; will NOT be retried).
+            ToolFailedError: When the tool ran and reported a failure.
         """
         response = self._send_request("tools/call", {"name": tool_name, "arguments": arguments})
 
@@ -1425,6 +1465,8 @@ class MCPServerConnection:
             marker = _MCP_TRUNCATION_MARKER.format(limit=_MCP_RESPONSE_MAX_CHARS)
             raw = raw[:_MCP_RESPONSE_MAX_CHARS] + marker
 
+        if result.get("isError") is True:
+            raise ToolFailedError(raw)
         return raw
 
     def _next_request_id(self) -> int:
@@ -1550,6 +1592,7 @@ class MCPManager:
 
     def __init__(self) -> None:
         self._servers: dict[str, MCPServerConnection] = {}
+        self._offered = OfferedTools(self._servers)
         # Boot failures for servers that failed before entering _servers (e.g. bad
         # TOML config or gate denial). These appear in get_inventory() as "failed"
         # entries so the operator UI always shows a complete picture (Bug 4).
@@ -1743,7 +1786,8 @@ class MCPManager:
         Args:
             registry: The ToolRegistry to mount tools onto.
         """
-        for server_name, server in self._servers.items():
+        # By name, because the servers are here in the order in which they answered.
+        for server_name, server in sorted(self._servers.items()):
             self._register_server_tools(server_name, server, registry)
 
     def _register_server_tools(
@@ -1759,44 +1803,11 @@ class MCPManager:
             server:      The active :class:`MCPServerConnection`.
             registry:    The ToolRegistry to mount tools onto.
         """
-        for tool in server.tools:
-            tool_name = tool.get("name", "")
-            if not tool_name:
-                continue
+        self._offered.offer(server_name, server, registry)
 
-            namespaced_name = f"{server_name}_{tool_name}"
-
-            schema = {
-                "name": namespaced_name,
-                "description": tool.get("description", f"Tool from MCP server '{server_name}'"),
-                "input_schema": tool.get(
-                    "inputSchema", {"type": "object", "properties": {}, "required": []}
-                ),
-            }
-
-            def make_handler(srv: MCPServerConnection, original_name: str) -> Any:
-                def handler(**kwargs: Any) -> str:
-                    raw = srv.call_tool(original_name, kwargs)
-                    guarded, _flagged = guard_untrusted(
-                        raw,
-                        source=f"MCP tool '{original_name}' (server '{srv.name}')",
-                    )
-                    return str(guarded)
-
-                return handler
-
-            run_tool = make_handler(server, tool_name)
-            hints = tool.get("annotations")
-            sends = not (isinstance(hints, dict) and hints.get("readOnlyHint") is True)
-            registry.access.declare(run_tool, reads_only=False, sends=lambda _input, s=sends: s)
-            registry.register(schema, run_tool)
-
-    def _namespaced_tool_names(self, server_name: str) -> list[str]:
-        """Return the registry tool names (``{server}_{tool}``) for a server."""
-        server = self._servers.get(server_name)
-        if server is None:
-            return []
-        return [f"{server_name}_{t.get('name', '')}" for t in server.tools if t.get("name")]
+    def follow_tool_changes(self, registry: ToolRegistry) -> None:
+        """Bring *registry* up to date with the servers whose tools changed."""
+        self._offered.follow(registry)
 
     def register_server_tools(self, server_name: str, registry: ToolRegistry) -> bool:
         """(Re-)register a single live server's tools into ``registry``.
@@ -1816,7 +1827,7 @@ class MCPManager:
         server = self._servers.get(server_name)
         if server is None:
             return False
-        registry.unregister(self._namespaced_tool_names(server_name))
+        self._offered.withdraw(server_name, registry)
         self._register_server_tools(server_name, server, registry)
         return True
 
@@ -1827,8 +1838,7 @@ class MCPManager:
         model immediately, but the connection and inventory entry remain so the
         operator can re-enable it.  Returns the number of tools removed.
         """
-        removed: int = registry.unregister(self._namespaced_tool_names(server_name))
-        return removed
+        return self._offered.withdraw(server_name, registry)
 
     def remove_server(self, server_name: str, registry: ToolRegistry | None = None) -> bool:
         """Tear down a server completely: unregister tools, stop it, drop it.
@@ -1849,7 +1859,7 @@ class MCPManager:
             return False
         if registry is not None:
             try:
-                registry.unregister(self._namespaced_tool_names(server_name))
+                self._offered.withdraw(server_name, registry)
             except Exception:
                 logger.warning(
                     "[mcp] failed to unregister tools for %r", server_name, exc_info=True
