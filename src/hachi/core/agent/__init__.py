@@ -25,7 +25,12 @@ if TYPE_CHECKING:
     from hachi.core.agent._direct_calls import DirectSpending, SpeechCall, SpendLimits
     from hachi.core.agent._idempotency import IdempotencyGuard, make_idempotency_key
     from hachi.core.agent._leases import LeaseManager
-    from hachi.core.agent._loop import ExecutionLoop, SuspendWorkflow, ToolRegistry
+    from hachi.core.agent._loop import (
+        TOOL_THREAD_PREFIX,
+        ExecutionLoop,
+        SuspendWorkflow,
+        ToolRegistry,
+    )
     from hachi.core.agent._prompt_composer import build_stable_base
     from hachi.core.agent._sub_agent import (
         DEFAULT_SUB_AGENT_MODEL,
@@ -53,6 +58,7 @@ _EXPORTS = {
     "LeaseManager": "_leases",
     "ExecutionLoop": "_loop",
     "SuspendWorkflow": "_loop",
+    "TOOL_THREAD_PREFIX": "_loop",
     "ToolRegistry": "_loop",
     "build_stable_base": "_prompt_composer",
     "DEFAULT_SUB_AGENT_MODEL": "_sub_agent",
@@ -73,6 +79,7 @@ _EXPORTS = {
 
 __all__ = [
     "DEFAULT_SUB_AGENT_MODEL",
+    "TOOL_THREAD_PREFIX",
     "DirectSpending",
     "ExecutionLoop",
     "IdempotencyGuard",

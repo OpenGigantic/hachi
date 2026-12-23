@@ -21,12 +21,18 @@ Usage::
 from __future__ import annotations
 
 import logging
+import math
+import time
 
 from textual.app import App
 
 from hachi.tui.cockpit.data import CockpitData
 from hachi.tui.cockpit.screen import CockpitScreen
+from hachi.tui.cockpit.views.chat import ChatView
 from hachi.tui.theme import HACHI_THEME
+
+# A second Ctrl+C within this time closes the app.
+_CTRL_C_SECONDS = 3.0
 
 # ---------------------------------------------------------------------------
 # Shared CSS for the cockpit chrome.
@@ -167,9 +173,44 @@ class CockpitApp(App[None]):
                 client = None
 
         self.cockpit_data: CockpitData = CockpitData(client)
+        self._ctrl_c_at = -math.inf
 
     def on_mount(self) -> None:
         """Register the hachi theme and push the cockpit screen."""
         self.register_theme(HACHI_THEME)
         self.theme = HACHI_THEME.name
         self.push_screen(CockpitScreen())
+
+    async def action_quit(self) -> None:
+        """Stop the running turn, then close the app."""
+        self._start_leaving()
+
+    def _start_leaving(self) -> None:
+        self.run_worker(self._leave(), group="quit", exclusive=True)
+
+    async def _leave(self) -> None:
+        chat = self._chat()
+        if chat is not None:
+            if chat.is_working:
+                self.notify("Stopping the task, then Hachi closes.")
+            await chat.leave()
+        self.exit()
+
+    def action_help_quit(self) -> None:
+        """Handle Ctrl+C: stop the turn, or clear the draft, or close on a second press."""
+        chat = self._chat()
+        done = chat.handle_ctrl_c() if chat is not None else ""
+        now = time.monotonic()
+        if done:
+            self.notify(f"{done} Press Ctrl+Q to quit.")
+        elif now - self._ctrl_c_at < _CTRL_C_SECONDS:
+            self._start_leaving()
+        else:
+            self._ctrl_c_at = now
+            self.notify("Press Ctrl+C again to quit, or Ctrl+Q at any time.")
+
+    def _chat(self) -> ChatView | None:
+        """Return the chat, which lives in the cockpit below any open window."""
+        cockpits = (screen for screen in self.screen_stack if isinstance(screen, CockpitScreen))
+        cockpit = next(cockpits, None)
+        return cockpit.query_one(ChatView) if cockpit is not None else None

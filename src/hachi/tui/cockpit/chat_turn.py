@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Protocol
 from hachi.client.gateway import GatewayError
 from hachi.core.events import (
     BUDGET_UNENFORCED,
+    PERMISSION_DECIDED,
     PERMISSION_REQUESTED,
     SESSION_CHAT_COMPLETED,
     SESSION_CHAT_FAILED,
@@ -77,10 +78,13 @@ class TurnGateway(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class TurnCallbacks:
-    """The UI-thread callbacks one chat turn reports through."""
+    """The UI-thread callbacks one chat turn reports through.
+
+    ``on_session`` returns whether the message should still be sent.
+    """
 
     dispatch: Dispatch
-    on_session: Callable[[str], None]
+    on_session: Callable[[str], bool]
     on_result: Callable[[dict[str, object]], None]
     on_error: Callable[[GatewayError], None]
 
@@ -101,6 +105,10 @@ class ConversationTurns:
         """Return the turns that still run or wait."""
         return [turn for turn in self._turns if not turn.is_ended]
 
+    def are_answered(self) -> bool:
+        """Return whether no request waits for the gateway."""
+        return all(turn.answered.is_set() for turn in self._turns)
+
     def owner_of(self, event: RuntimeEvent) -> ChatTurn | None:
         """Return the turn that *event* belongs to, or None if this chat didn't start it.
 
@@ -114,7 +122,9 @@ class ConversationTurns:
                     turn.turn_id = event.turn_id
         if event.turn_id is not None:
             return next((t for t in self._turns if t.turn_id == event.turn_id), None)
-        latest = self._turns[-1] if self._turns else self.begin()
+        if not self._turns:  # Nothing was sent here, so no request waits for an answer.
+            self.begin().answered.set()
+        latest = self._turns[-1]
         return latest if latest.turn_id is None else None
 
 
@@ -131,7 +141,9 @@ def run_chat_turn(
         resolved_session = session_id or data.start_session()
         if resolved_session is None:
             raise GatewayError("Could not start a session with the gateway.")
-        callbacks.dispatch(callbacks.on_session, resolved_session)
+        if not callbacks.dispatch(callbacks.on_session, resolved_session):
+            callbacks.dispatch(callbacks.on_result, {"notice": _WITHDRAWN})
+            return
         result = data.send(
             resolved_session, prompt.text, timeout=timeout, request_id=prompt.request_id
         )
@@ -172,7 +184,7 @@ def _send_thread_worker(host: ChatView, turn: ChatTurn, text: str) -> None:
                 timeout=TURN_TIMEOUT_SECONDS,
                 callbacks=TurnCallbacks(
                     dispatch=dispatch,
-                    on_session=partial(_begin_live_turn, host),
+                    on_session=partial(_begin_live_turn, host, turn),
                     on_result=partial(_on_send_result, host, turn),
                     on_error=partial(_show_send_error, host, turn),
                 ),
@@ -181,14 +193,22 @@ def _send_thread_worker(host: ChatView, turn: ChatTurn, text: str) -> None:
         turn.answered.set()
 
 
-def _begin_live_turn(host: ChatView, session_id: str) -> None:
-    """Record the session, and read its events unless a stream does that already."""
+def _begin_live_turn(host: ChatView, turn: ChatTurn, session_id: str) -> bool:
+    """Record the session, and read its events unless a stream does that already.
+
+    Returns:
+        False when the person stopped the turn while the session started.
+    """
     host._session_id = session_id
+    if turn.is_withdrawn:
+        return False
     worker = host._stream_worker
-    if worker is not None and not worker.is_finished and not host._stop.is_set():
-        return
-    host._stop = threading.Event()
-    host._stream_worker = host.run_worker(host._stream_thread_worker, thread=True, exclusive=True)
+    if worker is None or worker.is_finished or host._stop.is_set():
+        host._stop = threading.Event()
+        host._stream_worker = host.run_worker(
+            host._stream_thread_worker, thread=True, exclusive=True
+        )
+    return True
 
 
 def apply_event(host: ChatView, event: RuntimeEvent) -> None:
@@ -224,8 +244,12 @@ def _tool_name(payload: Mapping[str, object]) -> str:
 
 
 def _ask_for_approval(host: ChatView, turn: ChatTurn, payload: Mapping[str, object]) -> None:
-    if not turn.is_ended and not turn.answered.is_set():
+    if not turn.is_ended and not turn.has_final_text:
         host._handle_permission_event(payload)
+
+
+def _close_approval(host: ChatView, _turn: ChatTurn, payload: Mapping[str, object]) -> None:
+    host.close_approval(str(payload.get("request_id") or ""))
 
 
 def _show_budget_notice(host: ChatView, turn: ChatTurn, payload: Mapping[str, object]) -> None:
@@ -254,6 +278,7 @@ _SHOW: dict[str, Callable[[ChatView, ChatTurn, Mapping[str, object]], None]] = {
     TOOL_CALL_STARTED: _show_tool_started,
     TOOL_CALL_COMPLETED: _show_tool_completed,
     PERMISSION_REQUESTED: _ask_for_approval,
+    PERMISSION_DECIDED: _close_approval,
     BUDGET_UNENFORCED: _show_budget_notice,
     SESSION_CHAT_COMPLETED: _end_turn,
     SESSION_CHAT_FAILED: _expect_error,

@@ -164,6 +164,20 @@ def test_stop_is_safe_after_a_startup_failure(monkeypatch) -> None:
     assert server.bound_port == 0
 
 
+def test_stopping_prints_nothing(capfd: pytest.CaptureFixture[str]) -> None:
+    """BB-436: leaving the terminal UI ended with a traceback of the server's own shutdown."""
+    server = _server()
+    port = server.start()
+    assert httpx.get(f"http://127.0.0.1:{port}/health", timeout=5.0).status_code == 200
+    thread = server._thread
+    assert thread is not None
+
+    server.stop()
+
+    assert not thread.is_alive()
+    assert capfd.readouterr().err == ""
+
+
 def test_the_readiness_probe_returns_once_the_server_answers() -> None:
     server = _server()
     try:

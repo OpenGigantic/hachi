@@ -24,6 +24,7 @@ Hooks:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 from typing import TYPE_CHECKING, ClassVar
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
     from textual.widget import Widget
 
     from hachi.client.sse import RuntimeEvent
+    from hachi.tui.cockpit.approval import ApprovalModal
     from hachi.tui.cockpit.data import CockpitData
 
 log = logging.getLogger(__name__)
@@ -60,6 +62,10 @@ _DIM = "#6E6A74"
 # full width, which keeps the composer readable at 80x24 (design spec,
 # "Accessibility & responsiveness").
 _RAIL_BREAKPOINT = 90
+
+# How long to wait for a stopped turn before the app closes, and how often to look.
+_LEAVE_SECONDS = 15.0
+_LEAVE_STEP = 0.05
 
 # Starter prompts for the first-run empty state. They name work Hachi can do,
 # so a new user has somewhere to begin (design spec, "Chat workspace").
@@ -166,6 +172,7 @@ class ChatView(CockpitView):
 
         # In-memory transcript. It starts empty: a first run shows the empty
         # state and starter prompts instead of a fabricated conversation.
+        self._approval: ApprovalModal | None = None  # The request that waits, on top.
         self._transcript = Transcript()
         self._messages: list[_TranscriptMessage] = self._transcript.messages
 
@@ -236,6 +243,40 @@ class ChatView(CockpitView):
             self._interrupt_stream()
             return True
         return bool(self.query_one(Composer).text)
+
+    def handle_ctrl_c(self) -> str:
+        """Stop the running turn, or clear the draft.
+
+        Returns:
+            What it did, or nothing when there was neither.
+        """
+        composer = self.query_one(Composer)
+        if self._turns.open_turns():
+            self._interrupt_stream()
+            return "Stopping the task."
+        if composer.text:
+            composer.value = ""
+            return "Cleared the message."
+        return ""
+
+    @property
+    def is_working(self) -> bool:
+        """Whether a message still waits for the gateway."""
+        return not self._turns.are_answered()
+
+    async def leave(self) -> None:
+        """Stop the running turn, and return once the gateway has ended it and saved it.
+
+        That takes about a second. A turn that connects to its model or summarizes a long
+        conversation can take longer, and one that never answers is given up.
+        """
+        if self.is_working:
+            self._interrupt_stream()
+        for _ in range(int(_LEAVE_SECONDS / _LEAVE_STEP)):
+            if not self.is_working:
+                break
+            await asyncio.sleep(_LEAVE_STEP)
+        self._stop.set()
 
     def write(self, text: str) -> None:
         """Put *text* into the composer and focus it."""
@@ -363,11 +404,18 @@ class ChatView(CockpitView):
 
         # Decide through this view's own screen, the cockpit, even under an overlay (BB-186).
         if isinstance(self.screen, CockpitScreen):
-            self.app.push_screen(ApprovalModal(approval, self.screen))
+            self._approval = ApprovalModal(approval, self.screen)
+            self.app.push_screen(self._approval)
             return
         # Outside the cockpit there is no screen to decide through: show inline card
         card = f"⚠ approval needed: {approval.op} → {approval.action}"
         self._transcript.add("tool", card)
+
+    def close_approval(self, request_id: str) -> None:
+        """Take the approval window away when its request was decided elsewhere."""
+        modal = self._approval
+        if modal is not None and modal.request_id == request_id and modal.is_active:
+            modal.dismiss()
 
     def _interrupt_stream(self) -> None:
         """Stop the running turn."""

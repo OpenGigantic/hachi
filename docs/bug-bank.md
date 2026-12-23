@@ -4414,3 +4414,22 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A key press must do something that the person can see.
   Send real key codes through a pseudo terminal, because many terminals send Shift+Enter as Enter.
 - Locked by: `tests/unit/tui/cockpit/test_composer.py`.
+
+### BB-436: Quitting the terminal UI waited for the turn and ended with a traceback
+
+- Symptom: Ctrl+Q while Hachi worked did nothing until the turn was finished, 37 seconds in one case, and for minutes while an approval waited.
+  Every quit then printed a traceback with `CancelledError`.
+  After a stop, the chat didn't say that the turn had stopped, and the composer lost the focus.
+  Ctrl+C only showed a hint.
+- Root cause: The app waits for its threads when it closes, and one of them waited for the answer to the message.
+  Nothing told the gateway to stop the turn.
+  The traceback came from uvicorn: when it is told not to wait for open streams, it leaves out the application's shutdown too, and cancels it instead.
+  A stop that reached the gateway before the turn started was dropped, and the chat closed the reply at `session.turn.cancelled`, before the notice came.
+- Fix: Quitting stops the turn, waits until the gateway has ended and saved it, and then closes the app, in about a second.
+  A stop is sent again until the message is answered, and messages that wait are not sent.
+  Ctrl+C stops the turn or clears the draft, and closes the app on a second press.
+  `StartupReportingServer` lets the application finish.
+  A tool that is running isn't cut off, so `hachi` says when it waits for one.
+- Avoid: Before you wait for a thread, tell what it waits for to end.
+  Check quitting in a pseudo terminal, while a turn runs, because a pilot doesn't show what the terminal shows afterwards.
+- Locked by: `tests/integration/test_tui_stop_and_quit.py`, `tests/test_gateway_startup.py`, and `tests/unit/cli/test_exit_with_running_command.py`.

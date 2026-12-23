@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 from typing import Any
 
 import typer
@@ -24,7 +26,7 @@ from hachi.cli.first_run import (
 from hachi.cli.gateway_server import _resolve_gateway_auth_token, _start_gateway_server
 from hachi.cli.run_status import TOOLS_RAN, RunStatus, explain, run_status
 from hachi.cli.waiting_notice import WaitingNotice
-from hachi.core.agent import TurnOutcome, read_ending, turn_outcome
+from hachi.core.agent import TOOL_THREAD_PREFIX, TurnOutcome, read_ending, turn_outcome
 from hachi.core.config import permissions_in_force
 from hachi.core.sessions import SessionStore
 from hachi.core.storage import is_damage
@@ -33,6 +35,9 @@ from hachi.gateway.workspace import ensure_device_permissions, ensure_workspace
 
 console = Console()
 errors = Console(stderr=True)
+
+# How long the tools of a stopped turn may take to finish before Hachi says that it waits.
+_EXIT_GRACE_SECONDS = 0.5
 
 
 def _render_event(event_type: str, data: dict[str, Any]) -> None:
@@ -307,6 +312,22 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
         if runtime is not None:
             runtime.shutdown()
         server.stop()
+        _say_what_still_runs()
+
+
+def _say_what_still_runs() -> None:
+    """Explain the wait when a command outlives the turn that was stopped.
+
+    Python exits when these threads have ended, so a running tool isn't cut off halfway.
+    """
+    deadline = time.monotonic() + _EXIT_GRACE_SECONDS
+    for thread in threading.enumerate():
+        if not thread.name.startswith(TOOL_THREAD_PREFIX):
+            continue
+        thread.join(max(deadline - time.monotonic(), 0))
+        if thread.is_alive():
+            console.print("A command is still running. Hachi closes when it has finished.")
+            return
 
 
 def _run_once(prompt: str) -> None:

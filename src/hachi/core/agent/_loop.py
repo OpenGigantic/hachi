@@ -66,6 +66,8 @@ from hachi.core.security import ToolAccess, truncate_guarded
 
 logger = logging.getLogger(__name__)
 
+TOOL_THREAD_PREFIX = "hachi-tool"  # The start of the name of every thread that runs a tool.
+
 # Transient HTTP statuses worth retrying on (rate limit, overloaded, gateway errors).
 _RETRYABLE_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}
 _RETRYABLE_HINTS = ("overloaded", "rate limit", "timeout", "timed out", "temporarily", "connection")
@@ -482,7 +484,7 @@ class ExecutionLoop:
         # max_workers=4 is conservative for I/O-bound tools; does not starve other
         # concurrent sessions since each session's loop uses its own pool.
         self._tool_pool = concurrent.futures.ThreadPoolExecutor(
-            max_workers=4, thread_name_prefix="hachi-tool"
+            max_workers=4, thread_name_prefix=TOOL_THREAD_PREFIX
         )
         # Emitted once per ExecutionLoop instance when no budget is configured (budget nudge).
         self._nudge_emitted: bool = False
