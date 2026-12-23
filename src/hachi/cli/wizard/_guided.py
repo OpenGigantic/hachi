@@ -283,6 +283,8 @@ def _choose_provider(
         raise ValueError(
             f"Unknown provider '{provider}'. Choose one of: {', '.join(sorted(valid_kinds))}."
         )
+    if base_url:
+        chosen_kind = _provider_at_an_address(chosen_kind)
 
     # Only offer "keep current" for the plain interactive flow. An explicit
     # --provider/--model/--base-url means the caller wants to change those.
@@ -321,7 +323,7 @@ def _choose_provider(
 
     # "Custom / self-hosted" is collected here, then folded into the ordinary
     # openai-compatible flow so the rest of setup is identical.
-    custom_base_url: str | None = None
+    custom_base_url = _normalize_base_url(base_url) if base_url else None
     if chosen_kind == CUSTOM_ENDPOINT_KIND:
         custom_base_url, model = _resolve_custom_endpoint(inputs, base_url)
         chosen_kind = "openai-compatible"
@@ -332,6 +334,22 @@ def _choose_provider(
         custom_base_url=custom_base_url,
         model=model,
     )
+
+
+def _provider_at_an_address(kind: str) -> str:
+    """Return the provider to set up when --base-url names a server.
+
+    Raises:
+        ValueError: If *kind* has one address of its own.
+    """
+    if kind in {"", "openai-compatible"}:
+        return CUSTOM_ENDPOINT_KIND
+    if kind not in {CUSTOM_ENDPOINT_KIND, "ollama"}:
+        raise ValueError(
+            f"--base-url doesn't go with --provider {kind}. Use --provider custom for a server "
+            "with an OpenAI-compatible API, or --provider ollama."
+        )
+    return kind
 
 
 def _resolve_custom_endpoint(inputs: _SetupInputs, base_url: str | None) -> tuple[str, str | None]:

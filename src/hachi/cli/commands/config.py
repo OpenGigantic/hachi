@@ -279,24 +279,6 @@ def _set_switch(cfg: ResolvedConfig, key: str, value: str) -> None:
     setattr(cfg.permissions.ask_before, key.removeprefix(_SWITCHES), value == "true")
 
 
-def _set_model(config: ResolvedConfig, model: str) -> str | None:
-    """Use *model* for chats, and return a notice if the routing settings name another one."""
-    from hachi.core.llm import chat_model
-    from hachi.gateway.provider_routing import retarget_routing_candidates
-
-    routing = config.routing
-    if routing is not None:
-        retarget_routing_candidates(routing, config.provider.model, model)
-    config.provider.model = model
-    used = chat_model(config)
-    if used == model:
-        return None
-    return (
-        f"The [routing] section in settings.toml names {used} for chats, and that goes before "
-        "the model you set. Remove it there to use the new model."
-    )
-
-
 def config_set(
     key: str = typer.Argument(..., help="Dot-separated key, e.g. provider.model."),
     value: str = typer.Argument(..., help="New value (always stored as a string or parsed)."),
@@ -317,7 +299,9 @@ def config_set(
     notice: str | None = None
     try:
         if canonical == "provider.model":
-            notice = _set_model(cfg, value)
+            from hachi.core.llm import set_chat_model
+
+            notice = set_chat_model(cfg, value)
         elif canonical == "provider.base_url":
             cfg.provider.base_url = value
         elif canonical == "permissions.tier":

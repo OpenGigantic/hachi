@@ -6,6 +6,7 @@ import json
 from unittest.mock import patch
 
 import httpx
+import pytest
 
 from hachi.core.config import ProviderSettings, ResolvedConfig
 from hachi.core.security import ValidationResult
@@ -101,6 +102,35 @@ def test_probe_provider_reuses_saved_key_for_matching_base_url() -> None:
     assert len(captured) == 1
     assert captured[0][1] is not None
     assert captured[0][1]["Authorization"] == "Bearer sk-secret-saved-token"
+
+
+@pytest.mark.parametrize("address", ["https://api.openai.com/v1", "https://other.example/v1"])
+def test_probe_sends_a_hidden_header_only_to_its_own_server(address: str) -> None:
+    """BB-573: the form sent "***" as the header's value."""
+    cfg = _make_config_with_openai()
+    assert cfg.providers is not None
+    cfg.providers["my-openai"].headers = {"X-Team": "ours"}
+    sent: list[dict[str, str]] = []
+
+    def _answer(
+        _url: str, _timeout: float, headers: dict[str, str], **_kwargs: object
+    ) -> tuple[int, bytes]:
+        sent.append(headers)
+        return 200, b'{"data": []}'
+
+    spec = {"kind": "openai-compatible", "name": "my-openai", "base_url": address}
+    with (
+        patch.object(provider_admin, "load_effective_config", return_value=cfg),
+        patch(
+            "hachi.gateway._net_guard.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+        ),
+        patch.object(provider_admin, "_get_capped", side_effect=_answer),
+    ):
+        provider_admin.probe_provider({**spec, "api_key": "typed", "headers": {"X-Team": "***"}})
+
+    own = {"X-Team": "ours"} if "openai.com" in address else {}
+    assert sent == [{"Authorization": "Bearer typed", **own}]
 
 
 def test_probe_provider_pins_resolved_ip_and_sni_for_https() -> None:

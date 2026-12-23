@@ -22,6 +22,7 @@ from hachi.core.config._loader import (
     unset_env,
     write_global_config,
 )
+from hachi.core.config._model_change import follow_provider
 from hachi.core.config._paths import (
     HachiPaths,
     ensure_directories,
@@ -898,6 +899,7 @@ class OnboardingService:
                     previous_kind=current_provider_kind,
                     previous_model=current_provider_model,
                 )
+            follow_provider(config, current_provider_kind, current_provider_model)
             config.provider.headers = _headers_answer(provider, config.provider.headers)
 
             # API key handling. The web wizard sends the raw key as `api_key`;

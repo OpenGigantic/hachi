@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         unset_env,
         write_global_config,
     )
+    from hachi.core.config._model_change import retarget_routing_candidates
     from hachi.core.config._onboarding import (
         PROVIDER_KEY_URLS,
         OnboardingService,
@@ -128,6 +129,7 @@ _EXPORTS = {
     "probe_provider_connection": "_onboarding",
     "provider_requires_api_key": "_onboarding",
     "resolve_provider_model": "_onboarding",
+    "retarget_routing_candidates": "_model_change",
     "HachiPaths": "_paths",
     "ensure_directories": "_paths",
     "get_hachi_paths": "_paths",
@@ -210,6 +212,7 @@ __all__ = [
     "resolve_provider_model",
     "resolve_timezone_name",
     "resolve_tzinfo",
+    "retarget_routing_candidates",
     "save_permission_tier",
     "sendable_key_variable",
     "set_env",

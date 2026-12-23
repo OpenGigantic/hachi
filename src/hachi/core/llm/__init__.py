@@ -32,7 +32,7 @@ if TYPE_CHECKING:
         small_model,
     )
     from hachi.core.llm._broken_reply import keep_what_arrived
-    from hachi.core.llm._chat_model import chat_model
+    from hachi.core.llm._chat_model import chat_model, set_chat_model
     from hachi.core.llm._client import (
         _OPENAI_COMPAT_PRESETS,
         AnthropicClient,
@@ -95,6 +95,7 @@ _EXPORTS = {
     "session_background_client": "_background",
     "small_model": "_background",
     "chat_model": "_chat_model",
+    "set_chat_model": "_chat_model",
     "keep_what_arrived": "_broken_reply",
     "ModelCallStoppedError": "_stop_signal",
     "pause": "_stop_signal",
@@ -207,6 +208,7 @@ __all__ = [
     "resolve_available_models",
     "server_of",
     "session_background_client",
+    "set_chat_model",
     "small_model",
     "stop_requested",
     "stoppable_by",

@@ -118,7 +118,7 @@ def quickstart(
         None,
         "--base-url",
         help=(
-            "Endpoint for --provider custom, e.g. http://127.0.0.1:1234/v1 "
+            "Endpoint for --provider custom or ollama, e.g. http://127.0.0.1:1234/v1 "
             "(LM Studio, vLLM, llama.cpp). http:// is accepted for local services."
         ),
     ),
@@ -157,7 +157,7 @@ def init_command(
         None,
         "--base-url",
         help=(
-            "Endpoint for --provider custom, e.g. http://127.0.0.1:1234/v1 "
+            "Endpoint for --provider custom or ollama, e.g. http://127.0.0.1:1234/v1 "
             "(LM Studio, vLLM, llama.cpp). http:// is accepted for local services."
         ),
     ),

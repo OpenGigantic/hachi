@@ -6143,3 +6143,41 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The client that keeps these calls under the caps (`CappedClient`) counts them all, and the code that reads the reply leaves it to that client.
 - Avoid: Count a call where it's sent, not where its reply is read.
 - Locked by: `test_a_title_whose_answer_breaks_off_is_counted`, `test_facts_whose_answer_breaks_off_are_counted`.
+
+### BB-570: Setup and the agent set a model that chats didn't use
+
+- Symptom: After a person picked a model in the web UI, `hachi quickstart` and the agent's `set_agent_config` said that they had set another one, and chats kept asking the old one.
+  After a change to another provider, that provider was asked for the old provider's model.
+- Root cause: The web UI saves its choice in the lists in `[routing]`, which go before `[provider]`.
+  Only the web UI and `hachi config-set` changed those lists too.
+- Fix: Setup calls `follow_provider`, which clears the lists after a change to another kind of provider.
+  The agent's tool uses `set_chat_model`, as `config-set` does.
+- Avoid: When a setting has two places, let one function write both.
+- Locked by: `test_a_new_model_replaces_the_one_picked_in_the_web`, `test_a_change_says_when_a_list_puts_another_model_first`.
+
+### BB-571: Setup ignored the address of a server
+
+- Symptom: `hachi quickstart --provider openai-compatible --base-url http://127.0.0.1:1234/v1` finished without a word about the address, and chats went to OpenAI with the key from the environment.
+  `--provider ollama` always used this computer.
+- Root cause: Only `--provider custom` read `--base-url`.
+- Fix: The address works with `custom`, `openai-compatible`, `ollama`, and without a provider.
+  Setup refuses it for a provider that has one address of its own.
+- Avoid: Use every option that a person passes, or refuse it.
+- Locked by: `test_setup_uses_the_address_it_was_given`, `test_setup_refuses_an_address_for_a_provider_with_its_own`.
+
+### BB-572: The headers of one server were sent to the next
+
+- Symptom: After a change to another provider or address in setup or the settings, requests to the new server carried the headers that were entered for the old one, which can hold a password.
+- Root cause: A change of server cleared the saved key (BB-335), and not the headers.
+- Fix: `apply_connection_answers` also clears the headers, unless the answers bring new ones.
+- Avoid: Treat a header like a key: it belongs to the server that it was entered for.
+- Locked by: `test_setup_does_not_send_the_headers_of_the_old_server_to_the_new_one`, `test_the_settings_page_keeps_headers_only_for_the_same_server`.
+
+### BB-573: Saving a provider in the web UI replaced its headers with asterisks
+
+- Symptom: When a provider had a header of its own, a change of only its model in the web UI saved `***` as the value of the header, and the server then refused every request.
+  The connection test in that form sent `***` too.
+- Root cause: The form gets `***` in place of each value, and sent it back as if a person had typed it.
+- Fix: `fill_hidden_headers` puts the saved value back, or leaves the header out when the address is another one.
+- Avoid: If a form gets a mask instead of a value, handle that mask when it comes back.
+- Locked by: `test_the_provider_form_keeps_a_header_whose_value_it_hides`, `test_probe_sends_a_hidden_header_only_to_its_own_server`.

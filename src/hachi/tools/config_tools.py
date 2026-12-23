@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.config import load_effective_config
+from hachi.core.llm import set_chat_model
 from hachi.core.mcp import configured_servers
 from hachi.tools._mcp_config_guard import authorize_and_validate_mcp_env
 
@@ -574,10 +575,15 @@ def _make_set_agent_config(get_config_fn: Any, write_config_fn: Any) -> Any:
             updated, err = _apply_config_patch(config, key, value)
             if err:
                 return f"Config update rejected: {err}"
+            notice = ""
+            if key == "provider.model":
+                model, updated.provider.model = updated.provider.model, config.provider.model
+                notice = f" {set_chat_model(updated, model) or ''}".rstrip()
             write_config_fn(updated)
             return (
                 f"Config updated: {key} = {value!r}. "
                 "Restart the agent session for the change to take effect."
+                f"{notice}"
             )
         except Exception as exc:
             return f"Failed to update config: {exc}"
