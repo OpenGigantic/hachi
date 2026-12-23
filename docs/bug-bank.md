@@ -6210,3 +6210,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   The text stays with a note, and a tool call is asked for again.
 - Avoid: Take a streamed reply for whole only after the mark that ends it.
 - Locked by: `test_an_answer_without_its_end_says_that_it_broke_off`, `test_a_tool_call_without_its_end_is_not_run`.
+
+### BB-577: Going back to 0.4.0 broke every chat
+
+- Symptom: After this version had opened the data folder once, each chat of version 0.4.0 stopped with `table mem_fts has no column named text`.
+- Root cause: The keyword index of the memory files got a column with another name, and 0.4.0 fills the old one.
+  It creates its own table only when there is none.
+- Fix: The index has both columns, and each version fills and searches its own.
+- Avoid: Keep a column that a released version writes, or give the new table another name, so that people can go back.
+- Locked by: `test_version_0_4_0_can_still_fill_and_search_the_index`.

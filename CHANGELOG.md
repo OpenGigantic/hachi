@@ -20,6 +20,7 @@ Until 1.0, a minor version can include breaking changes.
 - The last extra provider can be removed in the web UI, and chats no longer go to a removed provider.
 - The key and the headers of a provider stay with its server: an address that you set with `hachi config-set` or `hachi quickstart` doesn't get them, and saving the provider in the web UI keeps their values.
 - When the connection to Claude ends in the middle of an answer, Hachi says so, and never runs a tool with half of its arguments.
+- You can go back to version 0.4.0 after an update: its chats no longer stop with an error about the memory index.
 - `/spend` and the spending caps also count a call for a title or for facts whose answer broke off.
 - The history of a chat and `/model` in the web chat name the model that answers, also when a list or a fallback chose it.
 - A list in `[routing.capabilities]` keeps working when one of its models has no key or a broken server address.
