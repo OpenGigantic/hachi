@@ -20,6 +20,10 @@ from hachi.core.agent._prompt_composer import compose as _compose_prompt
 if TYPE_CHECKING:
     from hachi.core.security import TurnApprovals
 
+# How often the model may be asked in one turn. The caps for cost, tokens, time, and tool
+# calls can end a turn sooner.
+MAX_STEPS_PER_TURN = 50
+
 
 # CPython 3.14 note: frozen+slots dataclasses raise TypeError (not FrozenInstanceError)
 # for assignments to *undeclared* attributes; declared-field mutation still raises
@@ -57,7 +61,7 @@ class TurnContext:
     recalled_context: str | None = None
 
     # Execution parameters
-    max_iterations: int = 15
+    max_iterations: int = MAX_STEPS_PER_TURN
 
     # Origin metadata (for audit/tracing)
     surface: str = "cli"  # "cli", "tui", "web", "webhook", etc.
@@ -78,7 +82,7 @@ class TurnContext:
         user_profile_snapshot: str | None = None,
         agent_profile_snapshot: str | None = None,
         recalled_context: str | None = None,
-        max_iterations: int = 15,
+        max_iterations: int = MAX_STEPS_PER_TURN,
         surface: str = "cli",
         source_ip: str | None = None,
     ) -> "TurnContext":

@@ -51,7 +51,7 @@ def _finish_jobs() -> None:
 
 def _drop_old_messages(session: AgentSession) -> None:
     """Fill the conversation until its oldest messages are summarized."""
-    for n in range(40):
+    for n in range(240):
         session.memory.add_message(Message(role=("user", "assistant")[n % 2], content=f"m{n}"))
     session.memory.prepare_for_turn()
     _finish_jobs()

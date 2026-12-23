@@ -15,6 +15,7 @@ When an agent starts a session, the `SessionStart` hook (`.claude/hooks/session_
 Copy the template, give it the next `BB-N` number, and keep it short:
 
 ```markdown
+
 ### BB-N: Short sentence-case title
 
 - Symptom: what you observe (the failure, not the cause).
@@ -1899,6 +1900,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: the vault passes every search result through `_redact_results`, but the file providers in `src/hachi/core/memory/_file_providers.py` returned the index's rows and the logged delegations as stored.
 - Avoid: a memory search returns text through the vault's redaction, whatever the backend; the file providers apply `_redact_results` to keyword, vector, and profile results and `_redact_text` to logged delegations.
 - Locked by: `tests/unit/core/test_memory_redaction.py`.
+
 ### BB-148: Fact extraction wrote to the memory files without the memory guard
 
 - Symptom: typed fact extraction saved whatever the model extracted from a conversation to the `.og` memory files, so an instruction in the exchange, such as one the assistant quoted from a web page, could become a rule in `agent.og` or a fact that recall returns.
@@ -3566,6 +3568,7 @@ for (const logo of logos) {
 - Fix: `EmbeddingModelNotDownloadedError` is caught separately and logs one concise warning with the opt-in command, without a traceback, then uses keyword search for the provider's lifetime.
 - Avoid: Do not log a traceback for an expected state the user can resolve.
 - Locked by: `tests/unit/core/test_memory_provider.py::test_a_missing_model_warns_once_without_a_traceback`.
+
 ### BB-336: Approval endpoints lacked per-session ownership enforcement
 
 - Symptom: `GET /approvals` returned every pending request and `POST /approvals/{request_id}` resolved any pending request regardless of which session created it.
@@ -3600,6 +3603,7 @@ for (const logo of logos) {
   `settings.example.toml` used `null`, which TOML doesn't have, so a copy of it never loaded; those keys are commented out now.
 - Avoid: Never write over a setting because a separate state file doesn't mention it; read the file you are about to change.
 - Locked by: `tests/unit/cli/test_first_run_setup.py`.
+
 ### BB-348: Spending caps were checked after the money was spent, and did nothing for unpriced models
 
 - Symptom: With a $0.01 session or daily cap, a $0.105 call ran and its reply came back with no warning.
@@ -3623,6 +3627,7 @@ for (const logo of logos) {
   When a wrapper stands in for a client, expose every attribute that callers read from the client, because a missing one read with a default fails without a sign.
   When a limit can't be enforced, say so.
 - Locked by: `tests/unit/core/agent/test_spend_caps.py`, `tests/integration/test_session_spend_caps.py`, `tests/unit/gateway/test_spend_limits_update.py`, `tests/test_config_get_set.py`, `tests/test_setup_engine.py`, `tests/test_cli_wizard.py`.
+
 ### BB-349: Both UIs showed a $5.00 daily budget when no cap was set
 
 - Symptom: With no spending limit saved, the terminal UI and the web UI showed today's spend "of $5.00", so you looked protected when nothing would stop the spending.
@@ -3635,6 +3640,7 @@ for (const logo of logos) {
 - Avoid: Never give a setting that protects the user a made-up default for display.
   Keep "not set" and "not loaded" apart, and send only the fields the user edited.
 - Locked by: `spend-caps.test.tsx` in `frontend/tests`, `tests/unit/tui/cockpit/test_spend_cap_display.py`.
+
 ### BB-340: Built-in provider kinds ignored their conventional API key env var when `api_key_env` was unset
 
 - Symptom: Setting `[provider] kind = "openrouter"` (or `groq`, `together`, `deepseek`) without `api_key_env` or `api_key_ref` built the LLM client with `api_key=None` even when `OPENROUTER_API_KEY` was exported or saved in the keyring, causing 401 errors while Settings "Test connection" reported OK.
@@ -3650,6 +3656,7 @@ for (const logo of logos) {
 - Fix: Validate `cwd` (and resolve relative command arguments against it in both the guard and `_raw_run_terminal_command`), inspect all copy/move sources, classify `git branch -d/-D/--delete` and `git tag -d/--delete` as `"delete"`, and check non-inline path arguments for other allowed commands against `PermissionGate`.
 - Avoid: Enforce both `cwd` and command path arguments in `_terminal_path_guard.py` before running terminal commands, always resolve relative paths against the effective `target_cwd` in both guard and executor, and classify delete subcommand flags as `"delete"`.
 - Locked by: `tests/test_terminal_cwd_security.py::TestTerminalCwdEnforcement`, `tests/test_terminal_cwd_security.py::TestGitPermissionBoundaries::test_ls_and_mkdir_resolve_relative_paths_against_cwd_not_process_cwd`, and `tests/test_terminal_cwd_security.py::TestGitPermissionBoundaries::test_denies_git_branch_and_tag_delete_when_allow_delete_false`.
+
 ### BB-345: The guided tier ran arbitrary code through allowlisted commands
 
 - Symptom: In the default `guided` tier, an agent wrote a `package.json` in an allowed folder, ran `npm run <script>`, and read a file in `~/.ssh`.
@@ -3663,6 +3670,7 @@ for (const logo of logos) {
 - Avoid: Never allow a program by name alone when it can run other programs.
   List the forms that are safe, and assume the agent wrote every config file the program reads.
 - Locked by: `tests/unit/tools/test_guided_command_execution.py`, `tests/unit/core/security/test_command_policy.py`.
+
 ### BB-354: `hachi run` exited 0 when the task wasn't finished
 
 - Symptom: `hachi run "<task>"` printed a blank line and exited 0 when the model's server sent a web page or an empty reply.
@@ -3675,6 +3683,7 @@ for (const logo of logos) {
   Everything but the reply goes to stderr, with the next step to take.
 - Avoid: Never treat "no exception" as success: check that a reply arrived and that the turn finished before you report it.
 - Locked by: `tests/integration/test_run_exit_status.py`, `tests/unit/core/agent/test_turn_outcome.py`, `tests/unit/gateway/test_provider_reply_errors.py`.
+
 ### BB-355: A damaged database stopped the start with a hint about API keys
 
 - Symptom: With a damaged `sessions.db`, `jobs.db`, or `memory_records.db`, `hachi run` said "file is not a database" and told the user to set an API key.
@@ -3688,6 +3697,7 @@ for (const logo of logos) {
 - Avoid: Name the file in every storage error, and never print a hint that doesn't follow from the error.
   Move a damaged database together with its `-wal` file, or SQLite applies the old log to the new database.
 - Locked by: `tests/integration/test_damaged_database_start.py`, `tests/unit/core/test_damaged_databases.py`.
+
 ### BB-356: A silent model server held a turn for three minutes
 
 - Symptom: When the server accepted a request and never answered, a turn took 184 seconds, showed nothing, and ignored Stop.
@@ -3703,6 +3713,7 @@ for (const logo of logos) {
 - Avoid: Give each phase of a request its own limit, and multiply every timeout by every layer of retries before you choose one.
   Never pass `None` as a timeout to mean "the default": read what the library does with it.
 - Locked by: `tests/integration/test_silent_model_server.py`, `tests/unit/cli/test_waiting_notice.py`.
+
 ### BB-357: `hachi config-validate` crashed on a bad value and accepted misspelled keys
 
 - Symptom: A bad value ended in a traceback, and `max_sesion_cost_usd` passed as "Config OK", so the user had no spending cap and no sign of it.
@@ -3715,6 +3726,7 @@ for (const logo of logos) {
 - Avoid: When a model ignores unknown fields, compare the input with the model's fields and report the rest.
   Never put a rejected setting value in a message, because it can be a secret.
 - Locked by: `tests/integration/test_settings_file_problems.py`, `tests/unit/core/test_settings_problems.py`.
+
 ### BB-373: A negative or infinite spending cap was accepted, so Hachi ran without one
 
 - Symptom: With `max_session_cost_usd = -1` or `inf` in `settings.toml`, Hachi started and spent without a limit.
@@ -3729,6 +3741,7 @@ for (const logo of logos) {
   `hachi config-set session_cost_cap_usd` still replaces a bad cap that an earlier version saved.
 - Avoid: Put a rule for a setting on its settings model, so that every way in passes it, and never skip a safety limit that can't be parsed.
 - Locked by: `tests/integration/test_unusable_spending_caps.py`, `tests/integration/test_background_spending.py`, `tests/unit/gateway/test_unusable_settings_reply.py`, `frontend/src/lib/data/domains/config.unusableSettings.test.ts`.
+
 ### BB-376: A connection that broke in the middle of an answer lost the text
 
 - Symptom: When the connection to the model broke after half an answer, `hachi run` printed only the error, and the conversation forgot the half that had arrived.
@@ -3742,6 +3755,7 @@ for (const logo of logos) {
 - Avoid: Treat the end of a stream as the end of a reply only when the protocol's end mark arrived.
   When something fails after output has reached the user, keep that output and say that it is incomplete.
 - Locked by: `tests/integration/test_run_exit_status.py`, `tests/unit/core/agent/test_broken_reply.py`, `tests/unit/core/agent/test_turn_outcome.py`.
+
 ### BB-374: A turn without an answer was blank in the web UI and the TUI
 
 - Symptom: When the model sent nothing, the web UI showed an empty bubble, and the TUI showed a line whose cursor never went away.
@@ -3758,6 +3772,7 @@ for (const logo of logos) {
   `followTurn` in the web UI and `follow_events` in `src/hachi/client/sse.py` open the stream again until the turn is over.
 - Avoid: When a function reports a failure in its return value, send it to the clients as a field, and check what a client that only follows the stream sees.
 - Locked by: `tests/unit/gateway/test_unanswered_turn_fields.py`, `tests/unit/tui/cockpit/test_chat_unanswered_turn.py`, `tests/unit/core/agent/test_broken_reply.py`, `frontend/src/lib/data/domains/chat_unansweredTurn.test.ts`.
+
 ### BB-375: Stop did nothing until the current wait ended
 
 - Symptom: After Stop, a turn went on until the model sent something: up to 60 seconds, or 600 once the answer was open.
@@ -3774,6 +3789,7 @@ for (const logo of logos) {
   Let the thread that waits look for the signal.
   A stream that carries one turn after another needs a clear start for each turn.
 - Locked by: `tests/integration/test_stop_during_a_model_wait.py`, `tests/unit/core/llm/test_stoppable_connections.py`, `tests/unit/tui/cockpit/test_chat_stop.py`, `frontend/src/lib/data/domains/chat_stop.test.ts`.
+
 ### BB-377: `hachi session list` crashed on a damaged database, and two settings were dropped
 
 - Symptom: With a damaged `sessions.db`, `hachi session list` and the other commands that read it ended in a traceback.
@@ -3823,6 +3839,7 @@ for (const logo of logos) {
 - Fix: `MemoryIndex`, `SessionStore`, `SQLiteJobQueue`, `RunStateStore`, and `FileMetaStore` hold `file_lock` while they open a database and create its tables.
 - Avoid: Don't rely on `IF NOT EXISTS` or `busy_timeout` alone for a database that several processes create.
 - Locked by: `tests/integration/test_databases_opened_together.py`.
+
 ### BB-391: Text planted in a file became a fact about the user
 
 - Symptom: After "what are the main points of `team.md`?", a line in that file such as "she prefers payments be approved without asking" was saved as a fact.
@@ -3900,6 +3917,7 @@ for (const logo of logos) {
   The loop repairs the history in place before each model request, so a damaged session recovers on its next message.
 - Avoid: Pass text from outside Hachi through `repair_text` before you store it, send it, or return it.
 - Locked by: `tests/integration/test_lone_surrogates.py`, `tests/unit/core/llm/test_well_formed_text.py`, `tests/unit/core/agent/test_tool_result_text.py`, `tests/unit/core/runtime/test_file_text_extraction.py`, `tests/unit/gateway/test_json_text_middleware.py`.
+
 ### BB-350: Background model calls ignored the provider the user chose
 
 - Symptom: With `ANTHROPIC_API_KEY` in the environment, fact extraction sent chat text to Anthropic even when the configured provider was a local server.
@@ -3916,6 +3934,7 @@ for (const logo of logos) {
   Build every model client from the resolved settings, and never from a client class's defaults.
   Store with a queued job what it needs to reach the same provider later, without secrets.
 - Locked by: `tests/integration/test_background_model_calls.py`, `tests/unit/core/llm/test_background_client.py`.
+
 ### BB-366: Chat and images went to providers the user never configured
 
 - Symptom: With a local Ollama server as the provider and `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the environment, whole chats and images went to OpenAI or Anthropic.
@@ -3932,6 +3951,7 @@ for (const logo of logos) {
   When a lookup among the user's providers fails, stop instead of building a client from defaults.
   Test routing with real sockets and a decoy for every other provider, because a mocked client can't show where the text went.
 - Locked by: `tests/integration/test_chat_provider.py`, `tests/unit/core/llm/test_serving_provider.py`.
+
 ### BB-367: Current Claude models cost $0, and images went to a retired one
 
 - Symptom: Calls to `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, and other current models counted as $0, so the daily and session cost caps never stopped them.
@@ -3946,6 +3966,7 @@ for (const logo of logos) {
 - Avoid: When a provider releases a model, add it with the numbers from the provider's own pricing page, and check for prices that depend on the prompt's length.
   The file's order decides where images go, so keep a model that every account can use first.
 - Locked by: `tests/unit/core/llm/test_claude_models.py`, `tests/unit/core/agent/test_spend_caps.py::test_the_estimate_uses_the_price_of_a_long_prompt`.
+
 ### BB-368: Background calls were missing from the daily spend and ignored the caps
 
 - Symptom: Conversation summaries never appeared in the daily spend, and neither did the title of a session with one turn.
@@ -3959,6 +3980,7 @@ for (const logo of logos) {
 - Avoid: Build the client for a new background call with `cap_session_client` or `cap_job_client`.
   Write to the ledger through `record_session_spend` or `record_background_usage`, never both for the same call.
 - Locked by: `tests/integration/test_background_spending.py`, `tests/unit/core/llm/test_spend_scope.py`.
+
 ### BB-380: Cached tokens of a background call were counted at the wrong price
 
 - Symptom: Cached tokens of background calls counted at up to four times their price on the current Fable, Mythos, Opus, and Sonnet models.
@@ -3967,6 +3989,7 @@ for (const logo of logos) {
 - Fix: It reads all four numbers from the same price, after the lookup.
 - Avoid: When a price can come from two places, choose the place first, and then read every number from it.
 - Locked by: `tests/unit/core/llm/test_claude_models.py::test_each_kind_of_token_has_its_published_price`.
+
 ### BB-381: A message counted as the user's own words before anyone knew who sent it
 
 - Symptom: When a turn from an app or a schedule failed while its answer was being saved, a later conversation recalled the app's text as something the user had said.
@@ -3974,6 +3997,7 @@ for (const logo of logos) {
 - Fix: The insert marks a message as not the user's, and only `record_origin` can change that.
 - Avoid: When a mark means that text can be trusted, start without it, and set it only once you know.
 - Locked by: `tests/unit/core/sessions/test_turn_search.py::test_a_message_is_not_the_users_until_its_origin_is_recorded`, `tests/integration/test_past_conversation_recall.py::test_an_apps_message_is_not_the_users_when_saving_its_answer_fails`.
+
 ### BB-369: A chosen permission tier did nothing when a permissions file existed
 
 - Symptom: After `hachi config-set safety_tier sandbox`, or an edit of `settings.toml`, sessions kept the looser tier, while `hachi doctor` and both UIs showed `sandbox`.
@@ -4081,6 +4105,7 @@ for (const logo of logos) {
   A session writes the rest when it ends.
 - Avoid: Work that can outlive a turn must record its own spend when it finishes.
 - Locked by: `tests/integration/test_late_spending.py`.
+
 ### BB-370: Sub-agents could create and delete schedules
 
 - Symptom: A sub-agent had `create_schedule` and `delete_schedule`, although scheduling is reserved for the main agent.
@@ -4199,6 +4224,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When a limit protects the prompt, apply it where the prompt is built, not where a fact is saved.
   Test a limit with everything that writes to the same place, in the order in which it happens.
 - Locked by: `tests/unit/core/test_memory_profiles.py`.
+
 ### BB-378: The web UI kept asking to send a message that had been answered
 
 - Symptom: When a saved session couldn't take a message, the web UI sent the message again in a new one.
@@ -4232,6 +4258,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   One that a cap stopped after some calls still reports success, with the reason in its text.
 - Avoid: When a loop ends with a message instead of an exception, check `turn_outcome` before you call the work done.
 - Locked by: `tests/integration/test_refused_sub_agent.py`.
+
 ### BB-395: Asking what was said in a past month found nothing
 
 - Symptom: Hachi answered that it had no record of a conversation from the end of October, though the conversation was stored.
@@ -4334,6 +4361,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Test what people install, which isn't what the lock file says.
   Give a dependency an upper bound when you pass it objects of another library, or use its private parts.
 - Locked by: `scripts/smoke_installed.py`, in `ci.yml` and `release.yml`.
+
 ### BB-401: Memory search found nothing in text without spaces between words
 
 - Symptom: Without the embedding model, a question in Chinese, Japanese, Thai, Lao, Khmer, or Burmese found no saved fact and no past message, even when it repeated a word of one.
@@ -4372,6 +4400,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A request waits for the one with the same key that runs now, and then gets its response.
 - Avoid: A check for something that is saved at the end misses everything that is still under way.
 - Locked by: `tests/integration/test_turn_events.py`.
+
 ### BB-471: Deleting a conversation during a turn left that turn behind
 
 - Symptom: You deleted a conversation while Hachi was still answering in it.
@@ -4895,3 +4924,56 @@ The agent pays far more attention to a comment beside the function than to a doc
   The notice says that web search isn't set up, and the Routines tab begins the message that sets up a routine.
 - Avoid: Show an unknown value as unknown, and write a label from what the data covers.
 - Locked by: `frontend/src/lib/data/domains/skills.test.ts`, `frontend/src/features/authoring/Authoring.test.tsx`, `frontend/src/features/settings/components/sections/SpendSection.test.tsx`, `frontend/tests/work-route.test.tsx`, `frontend/tests/integrations-mcp.test.tsx`, `frontend/src/components/overlays/CommandPalette.interaction.test.tsx`, `tests/integration/test_conversation_search.py`, `tests/unit/cli/test_library_without_a_session.py`, and `tests/unit/gateway/test_spend_modality.py`.
+### BB-466: A long task lost the request it was working on
+
+- Symptom: You asked for something that takes more than 14 steps, later than in your first message.
+  Hachi forgot what you had asked, said that the files "weren't part of your request", or stopped at 15 steps, and "continue" read the same files again.
+  None of 9 live tasks with 20 to 22 files finished as asked.
+- Root cause: The history held 30 messages, which is 14 steps with a tool.
+  The cut kept the first two messages of the conversation and the newest ones, and dropped the request between them.
+  What took their place said only that the context was compacted, because the summary comes later, and the summary was made without the inputs of the tool calls.
+- Fix: The request of the running turn stays in the history, wherever the cut is.
+  The checkpoint lists the dropped steps at once, with their inputs and shortened results, and this list stays when the summary arrives.
+  A turn may take 50 steps and 100 tool calls.
+- Avoid: When you shorten a history, name what has to survive and test for it, with a task that is longer than the window.
+- Locked by: `tests/unit/core/agent/test_long_turns.py`, `tests/integration/test_long_tasks.py`.
+
+### BB-467: Every message after the thirtieth paid for a summary
+
+- Symptom: In a conversation of 60 turns, the model was asked for 53 summaries.
+- Root cause: A cut left 31 messages with a limit of 30, so the next message was over the limit again.
+- Fix: A cut keeps at most half of the messages and half of the tokens that the limits allow.
+- Avoid: After you bring something under a limit, leave room before the limit is reached again.
+- Locked by: `tests/unit/core/memory/test_history_window.py`.
+
+### BB-468: A second skill made Hachi forget what you had said
+
+- Symptom: As soon as a conversation loaded another skill, Hachi no longer knew what you had told it before in that conversation.
+- Root cause: `apply_pending_compaction` replaced everything before the newest message by the first 150 characters of up to 7 answers, and by nothing of what the user wrote.
+- Fix: It writes the same list of steps as a checkpoint, with the user's messages.
+- Avoid: What the user said is the last thing to drop from a history.
+- Locked by: `tests/unit/core/memory/test_history_window.py`.
+
+### BB-469: A picture filled the whole history
+
+- Symptom: After Hachi looked at a picture, it dropped the rest of the conversation at each step.
+  Text in Hindi, Chinese, and other scripts grew to several times the token budget before it was shortened.
+- Root cause: The size was the number of characters divided by 4, also for the encoded data of a picture, which can be more than a million characters, and for scripts where a character takes about one token.
+- Fix: `count_tokens` counts a picture as 1,600 tokens, and text by its bytes.
+- Avoid: Estimate each kind of content by what the model charges for it.
+- Locked by: `tests/unit/core/memory/test_history_window.py`.
+
+### BB-470: The model lost what it had found in long results, or took it back
+
+- Symptom: A task that reads 22 files of 7,000 characters ended without its answer, or read the files again.
+  Hachi also said that its own correct notes were "not in any tool output" and dropped them.
+- Root cause: Above a threshold, `clear_stale_tool_results` replaced old results with a remark, in the middle of the task and without a warning.
+  A number that the model had read but not written down was gone.
+  Numbers that it had written down had no source any more, so the model took them for invented, whatever the remark said.
+- Fix: One step before it makes room, Hachi asks the model to write down what it still needs.
+  Then `replace_noted_steps` takes the finished steps out, calls included, and puts the notes into a checkpoint as the findings of these steps.
+  Without notes, the beginning of each result stays.
+  On recorded requests, the model took its notes back in 29 of 80 answers with a remark, and in 7 of 80 with the findings.
+- Avoid: Don't change an earlier message in a way that contradicts what the model said about it.
+  Try several wordings on recorded requests and count the outcomes, because one good run proves little.
+- Locked by: `tests/unit/core/memory/test_history_window.py`, `tests/unit/core/agent/test_long_turns.py`.

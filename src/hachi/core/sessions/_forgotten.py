@@ -6,7 +6,10 @@ loses its text, wherever ``sessions.db`` keeps it.
 
 from __future__ import annotations
 
-import sqlite3
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import sqlite3
 
 ERASED = "[This text was erased.]"
 

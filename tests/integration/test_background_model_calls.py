@@ -135,7 +135,7 @@ def test_a_session_sends_its_background_calls_to_the_configured_provider(
     session.chat(f"Please remember this. {SECRET}")
     chosen.wait_for("short, specific title")
     chosen.wait_for("extract_memory_nodes")
-    for n in range(40):
+    for n in range(240):
         session.memory.add_message(Message(role=("user", "assistant")[n % 2], content=f"m{n}"))
     session.memory.prepare_for_turn()
     chosen.wait_for("Summarize this dropped conversation")
@@ -178,7 +178,7 @@ def test_a_session_on_anthropic_uses_the_small_model_for_background_calls(
     session.chat(f"Please remember this. {SECRET}")
     title = chosen.wait_for("short, specific title")
     facts = chosen.wait_for("extract_memory_nodes")
-    for n in range(40):
+    for n in range(240):
         session.memory.add_message(Message(role=("user", "assistant")[n % 2], content=f"m{n}"))
     session.memory.prepare_for_turn()
     summary = chosen.wait_for("Summarize this dropped conversation")
