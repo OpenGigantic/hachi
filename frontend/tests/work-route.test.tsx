@@ -95,3 +95,32 @@ describe('Work: task rows on a phone (BB-279)', () => {
     }
   });
 });
+
+it('says why a run of a routine did not complete, and what it cost if that is known (BB-410)', () => {
+  const problem = 'send_email: It sends data out.';
+  const routine = {
+    id: 1,
+    title: 'Morning briefing',
+    schedule: 'every day at 08:00',
+    next: 'in 3h',
+    cost: 0,
+    paused: false,
+    runHistory: [
+      { when: '2h ago', cost: null, ok: false, problem },
+      { when: 'Tue 08:00', cost: 0.25, ok: true },
+    ],
+  };
+  useStore.setState({
+    routines: [routine],
+    workFilter: 'routines',
+    selectedWork: null,
+    loaded: { ...useStore.getState().loaded, work: true },
+  });
+  render(<Work />);
+  fireEvent.click(screen.getByText('Morning briefing'));
+
+  expect(screen.getByText(`2h ago: ${problem}`)).toBeTruthy();
+  expect(screen.getByRole('img', { name: 'Failed' })).toBeTruthy();
+  expect(screen.getByText('Tue 08:00')).toBeTruthy();
+  expect(screen.getByText('$0.25')).toBeTruthy();
+});

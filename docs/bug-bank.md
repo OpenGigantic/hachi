@@ -4390,10 +4390,10 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: The runner looked only at whether `session.chat` raised.
   A stopped turn returns a text that says so, and a refused tool returns its refusal to the model, so neither raises.
 - Fix: `read_result` reads the turn's ending with `read_ending`, and the results of its tools for refusals.
-  The scheduler keeps the outcome and the reason of the last 20 runs, and `/schedules`, `/jobs/failed`, and `hachi schedule show` show them.
+  The scheduler keeps the outcome and the reason of the last 20 runs, and `/schedules`, `/jobs/failed`, the web UI's list of routines, and `hachi schedule show` show them.
 - Avoid: A turn that returned isn't a turn that worked.
   Read its `TurnOutcome` before you report success.
-- Locked by: `tests/integration/test_schedules_in_the_gateway.py`, `tests/integration/test_schedule_commands.py`, and `tests/unit/jobs/test_schedule_runs.py`.
+- Locked by: `tests/integration/test_schedules_in_the_gateway.py`, `tests/integration/test_schedule_commands.py`, `tests/unit/jobs/test_schedule_runs.py`, and `frontend/src/lib/data/domains/work.test.ts`.
 
 ### BB-411: A refusal didn't say which setting to change
 

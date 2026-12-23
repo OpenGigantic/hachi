@@ -570,7 +570,9 @@ function WorkDetail({
                         <span style={{ color: col, display: 'inline-flex' }}>
                           <Icon name={ico} size={15} label={h.ok ? 'Succeeded' : 'Failed'} />
                         </span>
-                        <span style={{ flex: 1, fontSize: '13px' }}>{h.when}</span>
+                        <span style={{ flex: 1, fontSize: '13px', overflowWrap: 'anywhere' }}>
+                          {h.problem ? `${h.when}: ${h.problem}` : h.when}
+                        </span>
                         <span
                           style={{
                             fontSize: '13px',
@@ -578,7 +580,7 @@ function WorkDetail({
                             fontVariantNumeric: 'tabular-nums',
                           }}
                         >
-                          {fmtUSD(h.cost)}
+                          {h.cost === null ? EMPTY_VALUE : fmtUSD(h.cost)}
                         </span>
                       </div>
                     );
