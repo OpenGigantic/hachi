@@ -5240,3 +5240,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Read the providers' deprecation pages before each release.
   Name a default model in one place.
 - Locked by: `tests/unit/core/llm/test_current_models.py`, `test_setup_asks_for_a_model_that_the_provider_has`, and `test_a_model_that_cannot_answer_tells_how_to_choose_another`.
+
+### BB-479: A refused folder sent people to a file to edit by hand
+
+- Symptom: Asked for a file outside the allowed folders, Hachi told the user to change `allowed_paths` in `device-permissions.og`.
+- Root cause: The refusal that the model reads named only the file.
+- Fix: The refusal names `hachi permissions --allow <folder>`.
+- Avoid: When a refusal can be lifted with a command, name the command.
+- Locked by: `test_a_folder_that_is_not_allowed_comes_with_the_command_to_allow_it`.

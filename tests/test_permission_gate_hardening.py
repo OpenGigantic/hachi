@@ -306,6 +306,15 @@ def test_allowed_root_boundary_enforced_for_inside_and_outside_paths(tmp_path: P
     assert "not in your allowed directories" in denied.reason
 
 
+def test_a_folder_that_is_not_allowed_comes_with_the_command_to_allow_it(tmp_path: Path) -> None:
+    """BB-479: the refusal sent people to a permissions file to edit by hand."""
+    gate = PermissionGate(_write_permissions_file(tmp_path))
+
+    denied = gate.check_path(str(tmp_path / "plans" / "plan.txt"), "read")
+
+    assert "hachi permissions --allow <folder>" in denied.reason
+
+
 def test_symlink_escape_outside_allowed_root_is_denied(tmp_path: Path) -> None:
     permissions_file = _write_permissions_file(tmp_path)
     gate = PermissionGate(permissions_file)

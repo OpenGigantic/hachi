@@ -565,7 +565,7 @@ class PermissionGate:
             return PermissionResult(
                 False,
                 f"'{resolved}' is not in your allowed directories. "
-                f"Add it to allowed_paths in {permissions_hint()}.",
+                "The user can allow its folder with hachi permissions --allow <folder>.",
                 final=operation == "write" and not self._fs.allow_write,
             )
 
