@@ -385,7 +385,9 @@ class SearchSettings(BaseModel):
     tools (``web_search``, ``extract_url``) are registered automatically.
 
     Attributes:
-        provider:          Provider name.  ``"tavily"`` is the only built-in.
+        provider:          Provider name. Supported built-ins are ``"tavily"``
+                           (requires an API key) and opt-in ``"webrouter"``
+                           (keyless; requires ``hachi-og[webrouter]``).
                            ``None`` (default) = search tools not registered.
         max_calls_per_turn: Hard cap on outbound search/extract calls per agent turn.
                            ``0`` = disabled (no per-turn cap).

@@ -99,6 +99,9 @@ local-models = [
 search = [
     "tavily-python>=0.3.0",
 ]
+webrouter = [
+    "webrouter>=0.19,<0.20",
+]
 browser = [
     "playwright>=1.48.0",
 ]
@@ -483,6 +486,7 @@ python-docx = ["docx"]
 python-pptx = ["pptx"]
 python-multipart = ["multipart"]
 tavily-python = ["tavily"]
+webrouter = ["web_router"]
 opentelemetry-exporter-otlp-proto-http = ["opentelemetry"]
 
 [tool.vulture]
@@ -506,9 +510,11 @@ ignore_names = ["visit_*", "on_*", "test_*", "exc_type", "exc_val", "exc_tb"]
 #   tzdata:           IANA tz database for zoneinfo on Windows; data-only, imported by nothing.
 #   tavily-python:    loaded via importlib.import_module("tavily") in core/providers/
 #                     tavily_provider.py; a dynamic import static analysis cannot see.
+#   webrouter:        loaded via importlib.import_module("web_router") in core/providers/
+#                     webrouter_provider.py; a dynamic import static analysis cannot see.
 #   python-multipart: provides the `multipart` module Starlette imports to parse form/file
 #                     uploads; a runtime dep of the gateway, never imported by Hachi directly.
-DEP002 = ["tzdata", "tavily-python", "python-multipart"]
+DEP002 = ["tzdata", "tavily-python", "webrouter", "python-multipart"]
 # DEP003 (transitive): anyio is used directly but supplied transitively by
 # fastapi/anthropic; a top-level pin buys nothing.
 DEP003 = ["anyio"]

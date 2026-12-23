@@ -182,7 +182,7 @@ All values default to `null` (no cap).
 
 | Key | Type | Default | Effect |
 |-----|------|---------|--------|
-| `provider` | str\|null | `null` | Search provider (`"tavily"` to enable web search) |
+| `provider` | str\|null | `null` | Search provider (`"tavily"` for Tavily, or `"webrouter"` for keyless search with the `hachi-og[webrouter]` extra) |
 | `max_calls_per_turn` | int | `10` | Max search/extract calls per turn |
 | `cache_ttl_seconds` | float | `300.0` | In-session cache TTL in seconds |
 | `window_max_calls` | int | `60` | Sliding-window rate limit call count |
