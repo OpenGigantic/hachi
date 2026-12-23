@@ -5994,3 +5994,22 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `LLMResponse.model` names the fallback model that answered, and the loop records the cost under it.
 - Avoid: Book a cost under the model that answered, not under the one that was asked.
 - Locked by: `test_the_model_that_answered_is_the_one_that_is_paid`.
+
+### BB-558: The model that was just set wasn't used when the list already named it
+
+- Symptom: With `reasoning = ["gpt-4o", "gpt-4.1", "gpt-4o-mini"]`, `hachi config-set provider.model gpt-4o-mini` reported success, and chats went to `gpt-4.1`.
+  The model settings in the web UI and the terminal UI did the same.
+- Root cause: The command put the new name in the place of the old one, so the list named it twice, and the router used the last place of a name.
+- Fix: A change of the model and the web settings save each name once, and `RoutingPolicy.candidates` keeps the first place of a name in lists that are already saved.
+- Avoid: When you replace an entry in a list, check whether the new one is already there.
+- Locked by: `test_a_new_model_that_the_list_already_names_is_used`, `test_the_web_settings_save_no_model_twice`, `test_the_first_name_in_a_saved_list_is_used`, `test_a_list_names_each_model_once`.
+
+### BB-559: Hachi named another model than the one that chats use
+
+- Symptom: An empty name in a list of models made chats and background calls ask for a model that nobody had named, such as `gpt-6-luna` on a server of your own, and `chat_model` returned an empty name.
+  With a Claude model in `[routing]` and no key for it, `hachi config-set provider.model` said that this model goes before the new one, and chats used the new one.
+- Root cause: The router took an empty name for a model of the first provider, and the client replaced it with the default of that provider's kind.
+  `chat_model` repeated the rules of the router and left out that a client can't be built without a key.
+- Fix: `RoutingPolicy.candidates` leaves out empty names, also for background calls, and `chat_model` asks a real `ModelRouter`.
+- Avoid: Ask the code that decides instead of writing its rules down a second time.
+- Locked by: `test_the_first_name_in_a_saved_list_is_used`, `test_an_empty_name_for_background_calls_is_ignored`, `test_an_empty_name_before_the_pricier_model_does_not_hide_it`, `test_a_model_without_a_key_is_not_named_as_the_one_in_use`.

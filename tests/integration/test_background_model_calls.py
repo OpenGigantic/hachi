@@ -266,6 +266,22 @@ def test_background_calls_use_the_models_set_for_them(
     assert decoy.requests == []
 
 
+def test_an_empty_name_for_background_calls_is_ignored(
+    decoy: ModelServer, chosen: ModelServer
+) -> None:
+    """BB-559: the server was asked for a model that nobody had named."""
+    configure(
+        chosen,
+        "openai-compatible",
+        "own-model",
+        more='[routing.capabilities]\ncompaction = [""]\n',
+    )
+
+    handle_extract_fact(session_id="s1", text=EXCHANGE)
+
+    assert chosen.models == {"own-model"}
+
+
 def test_a_model_of_another_configured_provider_goes_to_that_provider(
     decoy: ModelServer,
     chosen: ModelServer,

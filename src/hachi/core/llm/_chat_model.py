@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
-from hachi.core.llm._background import find_provider
-from hachi.core.llm._routing import Capability, ModelRegistry, RoutingPolicy
+from hachi.core.llm._routing import (
+    Capability,
+    ModelRegistry,
+    ModelRouter,
+    NoRouteError,
+    RoutingPolicy,
+)
+from hachi.core.providers import ProviderRegistry
+from hachi.core.resilience import RetryPolicy
+from hachi.core.security import create_default_secret_store
 
 if TYPE_CHECKING:
     from hachi.core.config import ResolvedConfig
@@ -14,14 +23,19 @@ if TYPE_CHECKING:
 def chat_model(config: ResolvedConfig) -> str:
     """Return the model that a chat asks first.
 
-    ``ModelRouter`` decides in the same order when the chat runs: the list for chats, then the
-    default model, then the model in ``[provider]``. A model that no configured provider serves
-    is skipped. The router also skips a provider that doesn't answer, which settings can't tell.
+    A ``ModelRouter`` decides, as in a chat, and it looks up the keys of the providers. Without
+    a route, a chat uses the default model, and then the model in ``[provider]``. A chat also
+    skips a provider that doesn't answer, which settings can't tell. A message about code, a
+    summary, or a very long message can have a list and a model of its own.
     """
-    policy = RoutingPolicy.from_config(config)
-    known = ModelRegistry.build(config, None)
-    for model in (*policy.candidates(Capability.REASONING), policy.default_model):
-        listed = known.get(model)
-        if find_provider(config, model, listed.provider if listed else None) is not None:
-            return model
+    providers = ProviderRegistry.from_config(config, create_default_secret_store())
+    models = ModelRegistry.build(config, providers)
+    policy = RoutingPolicy.from_config(config).derive_auto_policy(models)
+    router = ModelRouter(models, policy, providers, RetryPolicy.from_config(config))
+    # Building the client of a provider without a key raises ValueError.
+    with suppress(NoRouteError, ValueError):
+        return router.select(Capability.REASONING).descriptor.id
+    with suppress(NoRouteError, ValueError):
+        router.default_client()
+        return policy.default_model
     return config.provider.model
