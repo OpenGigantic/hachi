@@ -52,6 +52,7 @@ def test_the_old_id_carries_on_in_the_same_conversation(world: World, which: str
     assert response.status_code == 200, response.text
     assert response.json()["session_id"] == session_id
     assert world.model.user_texts() == ["first", "second"]
+    assert world.model.reply_texts() == ["RESULT first"]
 
 
 def test_the_conversation_stays_one_saved_session_with_its_owner(world: World) -> None:

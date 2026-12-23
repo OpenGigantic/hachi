@@ -4009,8 +4009,10 @@ The agent pays far more attention to a comment beside the function than to a doc
   The session list showed the conversation as ended and a new one without an owner next to it.
   A client that followed the events by number saw no more of them.
 - Root cause: The change starts a new agent for each live session, and `_reload_agents` started it without the session's saved conversation.
-- Fix: A new agent for a live session carries on in the same row, like one after a restart (BB-353).
-  It reads the conversation again before its first turn, because the agent before it can still be in a turn.
+  `carry_session` could hand over the messages, but it kept only those stored as plain text, and Hachi's replies are stored as lists of blocks.
+- Fix: A new agent for a live session carries on in the same row, like one after a restart (BB-353), and every reload uses `carry_session`.
+  It hands over the replies too, and again before the new agent's first turn, because the old agent can still be answering during the change.
   `end_session` leaves a row alone that a later agent carries on.
 - Avoid: When you replace an object that holds state, list what it holds and test each part after the change, also with a turn running.
+  Check both sides of a conversation, because a test that counts only the user's messages passes without the replies.
 - Locked by: `tests/integration/test_provider_change.py` and `tests/unit/core/sessions/test_session_links.py`.

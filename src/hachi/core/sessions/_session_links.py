@@ -164,16 +164,30 @@ class SessionLinks:
                 " WHERE id = ? AND COALESCE(gateway_session_id, id) = ?",
                 (model, saved_id, gateway_id),
             )
-            row = self._conn.execute(
-                "SELECT runs, COALESCE(total_tokens, 0), COALESCE(total_cost_usd, 0), title,"
-                " COALESCE(surface, 'api') FROM sessions WHERE id = ?",
-                (saved_id,),
-            ).fetchone()
+            reopened = self._read_locked(saved_id) if updated.rowcount else None
             self._conn.commit()
-            if updated.rowcount == 0:
-                return None
-            run, total_tokens, total_cost_usd, title, surface = row
-            self._runs[saved_id] = run
+            if reopened is not None:
+                self._runs[saved_id] = reopened.run
+        return reopened
+
+    def read(self, saved_id: str) -> ReopenedSession | None:
+        """Return where a conversation stands now, or None if it was deleted.
+
+        Args:
+            saved_id: The conversation.
+        """
+        with self._lock:
+            return self._read_locked(saved_id)
+
+    def _read_locked(self, saved_id: str) -> ReopenedSession | None:
+        row = self._conn.execute(
+            "SELECT runs, COALESCE(total_tokens, 0), COALESCE(total_cost_usd, 0), title,"
+            " COALESCE(surface, 'api') FROM sessions WHERE id = ?",
+            (saved_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        run, total_tokens, total_cost_usd, title, surface = row
         return ReopenedSession(run, total_tokens, total_cost_usd, bool(title), surface)
 
     def is_carried_on(self, saved_id: str) -> bool:

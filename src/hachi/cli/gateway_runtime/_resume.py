@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.events import EVENTS_PER_RUN, SESSION_CHAT_STARTED, SESSION_PERSISTED
-from hachi.gateway._session_conversation import read_again_before_first_turn
 from hachi.gateway.control_plane import GatewayEvent
 
 if TYPE_CHECKING:
@@ -98,10 +97,7 @@ class _ResumeMixin(_RuntimeBase):
         saved = self.find_saved_session(session_id)
         if saved is None:
             return super()._boot_session_agent(session_id, resume_session_id)
-        agent = super()._boot_session_agent(session_id, saved.saved_id)
-        if is_replacement:
-            read_again_before_first_turn(agent, gateway_id=session_id, saved_id=saved.saved_id)
-        return agent
+        return super()._boot_session_agent(session_id, saved.saved_id)
 
     def unsaved_turn_events(self, gateway_id: str) -> list[GatewayEvent]:
         """Return the events of the turn that runs now, whose messages aren't saved yet."""

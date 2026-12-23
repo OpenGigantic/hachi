@@ -41,7 +41,14 @@ class Model:
 
     def user_texts(self) -> list[str]:
         """Return the text of each user message in the last request."""
-        return [str(m["content"]) for m in self.requests[-1] if m["role"] == "user"]
+        return self._texts("user")
+
+    def reply_texts(self) -> list[str]:
+        """Return the text of each earlier reply in the last request."""
+        return self._texts("assistant")
+
+    def _texts(self, role: str) -> list[str]:
+        return [str(m["content"]) for m in self.requests[-1] if m["role"] == role]
 
 
 def _model_server(model: Model) -> ThreadingHTTPServer:

@@ -52,25 +52,14 @@ def _carry_on(session: AgentSession, reopened: ReopenedSession) -> None:
     session._last_recorded_tokens = reopened.total_tokens
 
 
-def read_again_before_first_turn(session: AgentSession, *, gateway_id: str, saved_id: str) -> None:
-    """Make an agent that replaces a running one load the conversation when it is first used.
-
-    The agent before it can still be in a turn. That turn is saved after this agent has
-    started, and before its own first turn, so what it loaded at the start can be too old.
+def count_other_turns(session: AgentSession) -> None:
+    """Count what another agent spent on the conversation after *session* opened it.
 
     Args:
-        session: The new agent's session, which has not run a turn yet.
-        gateway_id: The gateway session.
-        saved_id: The conversation.
+        session: The agent's session, which has not run a turn yet.
     """
-
-    def _read_again() -> None:
-        store = session._session_store
-        reopened = store and store.links.reopen(saved_id, gateway_id, session.model_name)
-        if reopened:
-            _carry_on(session, reopened)
-            session.memory.reset()
-            session.resume_from_session(saved_id)
-        session.before_first_turn = None
-
-    session.before_first_turn = _read_again
+    if session._session_store is None or session._session_id is None:
+        return
+    saved = session._session_store.links.read(session._session_id)
+    if saved is not None:
+        _carry_on(session, saved)
