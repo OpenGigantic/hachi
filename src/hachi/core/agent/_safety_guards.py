@@ -124,12 +124,14 @@ class TurnToolGuard:
     def await_result(self, future: concurrent.futures.Future[ToolOutcome]) -> ToolOutcome:
         """Wait for *future* using this turn's cancel event and timeout settings.
 
-        A call that waited for the ones before it starts now, unless the turn was stopped.
+        A call that waited for the ones before it starts now, unless the turn is over.
         """
         limit = self._limits.get(future) or self._new_limit()
         start = self._waiting.pop(future, None)
-        is_stopped = self._cancel_event is not None and self._cancel_event.is_set()
-        if start is not None and not is_stopped:
+        is_over = (self._cancel_event is not None and self._cancel_event.is_set()) or (
+            self._wall_deadline is not None and time.monotonic() >= self._wall_deadline
+        )
+        if start is not None and not is_over:
             future = start()
         return await_tool_future(
             future, cancel_event=self._cancel_event, limit=limit, approvals=self._approvals

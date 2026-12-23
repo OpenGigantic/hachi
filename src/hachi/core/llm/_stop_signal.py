@@ -1,8 +1,8 @@
-"""Lets Stop end a model call that waits for its server.
+"""Lets a Stop, or the end of the turn's time, end a model call that waits for its server.
 
 A read from the network can wait for minutes, and closing its connection from another
 thread isn't safe: httpcore takes no lock when it closes one. So the thread that reads
-waits in short steps, and looks for a Stop between them (BB-375).
+waits in short steps, and looks for a Stop and at the clock between them (BB-375, BB-546).
 
 Connecting isn't covered. It has its own limit of 10 seconds.
 """
@@ -28,10 +28,11 @@ if TYPE_CHECKING:
 _STEP_SECONDS = 0.25
 
 _stops: ContextVar[tuple[threading.Event, ...]] = ContextVar("hachi.model_call_stops", default=())
+_ends_at: ContextVar[float] = ContextVar("hachi.model_calls_end_at", default=math.inf)
 
 
 class ModelCallStoppedError(ProviderReplyError, anthropic.AnthropicError):
-    """A person stopped the turn during a model call.
+    """A person stopped the turn during a model call, or its time was up.
 
     It is an ``AnthropicError`` so that the Anthropic SDK passes it on without a retry.
     """
@@ -41,15 +42,21 @@ class ModelCallStoppedError(ProviderReplyError, anthropic.AnthropicError):
 
 
 @contextmanager
-def stoppable_by(stop: threading.Event | None) -> Iterator[None]:
-    """End the model calls made inside this block once *stop* is set.
+def stoppable_by(stop: threading.Event | None, ends_at: float | None = None) -> Iterator[None]:
+    """End the model calls made inside this block once *stop* is set, or at *ends_at*.
 
-    A block inside another one, such as a sub-agent's turn, ends for either event.
+    A block inside another one, such as a sub-agent's turn, ends for either reason.
+
+    Args:
+        stop: Set when a person stops the turn.
+        ends_at: When the turn's time is up, on the monotonic clock.
     """
     token = _stops.set((*_stops.get(), stop) if stop is not None else _stops.get())
+    time_token = _ends_at.set(min(_ends_at.get(), math.inf if ends_at is None else ends_at))
     try:
         yield
     finally:
+        _ends_at.reset(time_token)
         _stops.reset(token)
 
 
@@ -83,7 +90,7 @@ def make_stoppable(client: httpx.Client) -> None:
 
 
 def _raise_if_stopped() -> None:
-    if stop_requested():
+    if stop_requested() or time.monotonic() >= _ends_at.get():
         raise ModelCallStoppedError
 
 

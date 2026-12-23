@@ -5896,3 +5896,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The command prints the file unchanged with `typer.echo`.
 - Avoid: Don't send text that another program reads through a console that formats it.
 - Locked by: `test_the_shown_service_file_can_be_saved_and_used`.
+
+### BB-546: Hachi went on working after the time of a turn or a task was up
+
+- Symptom: The main agent read that a delegated task had timed out, and seconds later the sub-agent wrote a file.
+  With a silent model, a turn waited for the next word, however long that took, and what a sub-agent had found was lost.
+- Root cause: The loop looked at the clock only when a piece of the answer arrived and between two steps.
+  A tool that the model asked for too late still ran, and so did a file tool that had waited for another one.
+  A sub-agent with no time left got a limit of 0, which the loop reads as "no limit".
+- Fix: The end of the time ends a wait for the model like a Stop does.
+  After it, no tool starts, and a task without any time left isn't started.
+- Avoid: Check a limit right before an action that can't be undone, not only after a wait.
+  Don't let one number mean both "none left" and "no limit".
+- Locked by: `tests/integration/test_turn_time_limit.py`, `test_a_sub_agent_does_nothing_after_its_time_is_up`, `test_a_task_without_any_time_left_is_not_started`, `test_a_silent_model_does_not_hold_what_a_sub_agent_found`.

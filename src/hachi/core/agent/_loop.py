@@ -693,16 +693,11 @@ class ExecutionLoop:
                     on_delta(chunk)
                     # Cooperative mid-stream cancel: check after each chunk so an
                     # in-flight generation stops as soon as the next chunk arrives.
-                    if self._cancel_event.is_set():
-                        raise _StreamCancelled("".join(streamed_parts))
-                    # Wall-clock deadline check inside the stream loop.
-                    if self._wall_deadline is not None and time.monotonic() >= self._wall_deadline:
-                        raise _StreamTimedOut("".join(streamed_parts))
+                    self._raise_if_over(streamed_parts)
             except (_StreamCancelled, _StreamTimedOut):
                 raise  # propagate to run() without retry
             except Exception as exc:
-                if self._cancel_event.is_set():
-                    raise _StreamCancelled("".join(streamed_parts)) from exc
+                self._raise_if_over(streamed_parts, exc)
                 if (
                     chunks_yielded > 0
                     or attempt >= _MAX_LLM_RETRIES
@@ -719,6 +714,49 @@ class ExecutionLoop:
                 )
                 self.on_event(LLM_RETRY, {"attempt": attempt, "error": str(exc)})
         return LLMResponse()  # unreachable; satisfies type checker
+
+    def _raise_if_over(self, arrived: list[str], cause: Exception | None = None) -> None:
+        """End a model call with the text that has *arrived* after a Stop or the time limit."""
+        if self._cancel_event.is_set():
+            raise _StreamCancelled("".join(arrived)) from cause
+        if self._time_is_up():
+            raise _StreamTimedOut("".join(arrived)) from cause
+
+    def _time_is_up(self) -> bool:
+        return self._wall_deadline is not None and time.monotonic() >= self._wall_deadline
+
+    def _stop_at_time_limit(self, task: str, unfinished: str = "") -> str:
+        """End the turn, and return what it has, with the text of an *unfinished* step."""
+        partial = "".join(self._partial_text) + unfinished
+        self.on_event(
+            SESSION_TIME_LIMIT,
+            {
+                "elapsed_s": self.max_wall_seconds,
+                "partial_text": partial,
+                "status": "time_limit",
+            },
+        )
+        self.memory.complete_task(task, f"Partial (time limit): {partial[:80]}")
+        return (
+            f"[TIME LIMIT REACHED] Turn exceeded {self.max_wall_seconds:.0f}s "
+            f"wall-clock limit.{' Partial: ' + partial if partial else ''}"
+        )
+
+    def _stop_before_tools(self, response: LLMResponse, task: str) -> str | None:
+        """End the turn if its budget or its time doesn't allow the tools that *response* asks for.
+
+        A finished answer is already paid for, so it is never held back (BB-348).
+        """
+        if not response.tool_calls:
+            return None
+        reason = self._turn_budget_exceeded()
+        if reason:
+            self.on_event(BUDGET_EXCEEDED, {"reason": reason})
+            self.memory.complete_task(task, f"Stopped: {reason}")
+            return f"[BUDGET LIMIT REACHED] {reason}"
+        if self._time_is_up():
+            return self._stop_at_time_limit(task, response.content or "")
+        return None
 
     def _budget_exceeded(self) -> str | None:
         """Return a reason string if a per-session budget cap is hit, else None."""
@@ -953,25 +991,8 @@ class ExecutionLoop:
 
                 # Wall-clock deadline check at iteration boundary (belt-and-suspenders;
                 # also checked inside the stream loop for faster response).
-                if self._wall_deadline is not None and time.monotonic() >= self._wall_deadline:
-                    partial = "".join(self._partial_text)
-                    self.on_event(
-                        SESSION_TIME_LIMIT,
-                        {
-                            "elapsed_s": self.max_wall_seconds,
-                            "partial_text": partial,
-                            "status": "time_limit",
-                        },
-                    )
-                    self.memory.complete_task(
-                        user_input_for_turn,
-                        f"Partial (time limit): {partial[:80]}",
-                    )
-                    partial_suffix = f" Partial: {partial}" if partial else ""
-                    return (
-                        f"[TIME LIMIT REACHED] Turn exceeded "
-                        f"{self.max_wall_seconds:.0f}s wall-clock limit.{partial_suffix}"
-                    )
+                if self._time_is_up():
+                    return self._stop_at_time_limit(user_input_for_turn)
 
                 # Stop before spending more if a per-session budget cap or the always-on
                 # token safety ceiling was hit. This comes before compaction, which can
@@ -1054,7 +1075,10 @@ class ExecutionLoop:
 
                 try:
                     _llm_model = getattr(self._turn_client, "model", "unknown")
-                    with span("llm.generate", model=_llm_model), stoppable_by(self._cancel_event):
+                    with (
+                        span("llm.generate", model=_llm_model),
+                        stoppable_by(self._cancel_event, self._wall_deadline),
+                    ):
                         response = keep_what_arrived(self._stream_generate, _on_delta, **gen_kwargs)
                         if response is None:
                             # Defense in depth: a resilient/streaming provider path can
@@ -1095,24 +1119,7 @@ class ExecutionLoop:
                     )
                     return f"[CANCELLED] {partial}" if partial else "[CANCELLED]"
                 except _StreamTimedOut as exc:
-                    partial = "".join(self._partial_text) + exc.partial_text
-                    self.on_event(
-                        SESSION_TIME_LIMIT,
-                        {
-                            "elapsed_s": self.max_wall_seconds,
-                            "partial_text": partial,
-                            "status": "time_limit",
-                        },
-                    )
-                    self.memory.complete_task(
-                        user_input_for_turn,
-                        f"Partial (time limit, mid-stream): {partial[:80]}",
-                    )
-                    return (
-                        f"[TIME LIMIT REACHED] Turn exceeded {self.max_wall_seconds:.0f}s "
-                        f"wall-clock limit."
-                        f"{(' Partial: ' + partial) if partial else ''}"
-                    )
+                    return self._stop_at_time_limit(user_input_for_turn, exc.partial_text)
 
                 # Account for token usage / estimated cost and surface it live.
                 if self.cost_tracker is not None:
@@ -1130,13 +1137,9 @@ class ExecutionLoop:
                     except Exception:
                         pass
 
-                # Stop before running tools if a per-turn budget cap is now exceeded. A
-                # finished answer is already paid for, so return it (BB-348).
-                turn_budget_reason = self._turn_budget_exceeded()
-                if response.tool_calls and turn_budget_reason:
-                    self.on_event(BUDGET_EXCEEDED, {"reason": turn_budget_reason})
-                    self.memory.complete_task(user_input_for_turn, f"Stopped: {turn_budget_reason}")
-                    return f"[BUDGET LIMIT REACHED] {turn_budget_reason}"
+                stopped = self._stop_before_tools(response, user_input_for_turn)
+                if stopped is not None:
+                    return stopped
 
                 # Record the assistant's generation in history
                 assistant_content: list[dict[str, Any]] = []

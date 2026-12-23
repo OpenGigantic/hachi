@@ -871,9 +871,11 @@ class SubAgentRuntime:
             The final textual response from the sub-agent.
 
         Raises:
-            TimeoutError: Nobody waits for the result.
+            TimeoutError: Nobody waits for the result, or no time is left to get one.
             AgentException: If the iteration limit is exceeded.
         """
+        if self._timeout_seconds <= 0:  # The loop would read it as "no limit".
+            raise TimeoutError("No time was left for this task")
         original_event = self._on_event
         terms = delegation_terms()
 
