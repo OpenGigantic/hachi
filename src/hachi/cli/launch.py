@@ -30,6 +30,7 @@ from hachi.cli.gateway_server import (
     _start_log_file,
 )
 from hachi.cli.run_status import TOOLS_RAN, RunStatus, explain, run_status
+from hachi.cli.stop_signals import leave_with_the_terminal, stop_as_with_ctrl_c
 from hachi.cli.waiting_notice import WaitingNotice
 from hachi.core.agent import TOOL_THREAD_PREFIX, TurnOutcome, read_ending, turn_outcome
 from hachi.core.config import permissions_in_force
@@ -176,20 +177,21 @@ def _run_repl() -> None:
     schedules = ScheduleService(boot_agent, _render_event)
     schedules.start()
     try:
+        stop_as_with_ctrl_c()
         _talk(agent)
     finally:
+        agent.shutdown()
         schedules.stop()
 
 
 def _talk(agent: AgentSession) -> None:
-    """Send what the user types to *agent* until they end the session, and shut it down."""
+    """Send what the user types to *agent* until they end the session."""
     while True:
         try:
             user_input = Prompt.ask("\n[bold cyan]You[/bold cyan]")
 
             if user_input.strip().lower() in ["exit", "quit"]:
                 console.print("[dim]Shutting down Hachi...[/dim]")
-                agent.shutdown()
                 break
 
             if not user_input.strip():
@@ -204,7 +206,9 @@ def _talk(agent: AgentSession) -> None:
 
         except KeyboardInterrupt:
             console.print("\n[dim]Session interrupted. Shutting down...[/dim]")
-            agent.shutdown()
+            break
+        except EOFError:  # Ctrl+D, or the end of a file that is piped in (BB-540).
+            console.print("\n[dim]Shutting down Hachi...[/dim]")
             break
         except Exception as e:
             console.print(f"\n[bold red]Error:[/] {escape(explain_failed_call(e))}")
@@ -325,6 +329,8 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
         raise typer.Exit(1) from exc
 
     try:
+        if runtime is not None:
+            leave_with_the_terminal(runtime.shutdown)
         CockpitApp(base_url, token, resume_session_id).run()
     finally:
         if runtime is not None:
@@ -365,6 +371,7 @@ def _run_once(prompt: str) -> None:
     with WaitingNotice(_say_notice) as waiting:
         agent = _boot_for_one_task(waiting)
         try:
+            stop_as_with_ctrl_c()
             response = agent.chat(prompt)
             tools_ran = bool(agent.loop.last_tool_calls)
         except Exception as exc:  # noqa: BLE001 - a turn failure is a clean exit 1

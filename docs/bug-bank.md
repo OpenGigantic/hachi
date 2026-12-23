@@ -5828,3 +5828,23 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The log names such a file once, and says to copy it from a backup.
 - Avoid: When the user's data is missing, say so where they can see it.
 - Locked by: `test_a_file_without_any_memory_in_it_is_named_once`, `test_a_file_that_cannot_be_read_is_named_once`.
+
+### BB-539: A stopped service or a closed terminal ended Hachi without its shutdown
+
+- Symptom: After `launchctl unload`, `systemctl stop`, `docker stop`, a reboot, or a closed terminal window, the conversation had no digest and stayed open in the list.
+- Root cause: Only Ctrl+C was handled.
+  SIGTERM and SIGHUP end a Python process at once, before any `finally` runs.
+- Fix: `cli/stop_signals.py` makes both work as Ctrl+C does.
+  The terminal UI closes through its own exit on SIGTERM.
+  When its terminal closes, it ends the sessions and leaves at once.
+- Avoid: Don't raise an exception from a signal handler into Textual's loop, and don't let Textual clean up on a closed terminal: both can wait forever.
+  Test a stop at many different moments.
+- Locked by: `test_a_service_that_is_stopped_ends_its_sessions`, `test_a_terminal_that_closes_ends_the_session`, `test_a_terminal_that_stays_open_is_usable_after_a_stop`, `test_a_single_task_that_runs_out_of_time_ends_its_session`.
+
+### BB-540: Ctrl+D in the simple chat printed an error without end
+
+- Symptom: In `hachi run --repl`, Ctrl+D or the end of a piped file printed "EOF when reading a line" again and again, thousands of times a second.
+- Root cause: The loop treated the end of the input as a failed message and asked again.
+- Fix: The end of the input ends the session, and every way out of the chat shuts the agent down.
+- Avoid: A loop that reads input must end when there is no more input.
+- Locked by: `test_the_end_of_the_input_ends_the_session`.

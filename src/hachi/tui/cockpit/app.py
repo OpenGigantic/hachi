@@ -20,8 +20,12 @@ Usage::
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
+import signal
+import sys
+import threading
 import time
 
 from textual.app import App
@@ -186,9 +190,20 @@ class CockpitApp(App[None]):
         self.register_theme(HACHI_THEME)
         self.theme = HACHI_THEME.name
         await self.push_screen(CockpitScreen())
+        self._leave_on_sigterm()
         chat = self._chat()
         if chat is not None and self._resume_session_id is not None:
             chat.resume(self.cockpit_data, self._resume_session_id)
+
+    def _leave_on_sigterm(self) -> None:
+        """Close the app as Ctrl+Q does when a program asks Hachi to stop.
+
+        An exception from a signal handler could end Textual's loop at a point where the app
+        then never closes (BB-539).
+        """
+        if sys.platform != "win32" and threading.current_thread() is threading.main_thread():
+            loop = asyncio.get_running_loop()
+            loop.add_signal_handler(signal.SIGTERM, self._start_leaving)
 
     async def action_quit(self) -> None:
         """Stop the running turn, then close the app."""

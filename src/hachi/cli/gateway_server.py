@@ -16,6 +16,7 @@ from rich.panel import Panel
 from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import _apply_quick_setup_if_needed, _pre_flight_check
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, resident_worker, set_active_runtime
+from hachi.cli.stop_signals import stop_as_with_ctrl_c
 from hachi.core.config import (
     default_api_key_env_for,
     get_hachi_paths,
@@ -138,10 +139,11 @@ def _gateway_readiness_probe() -> tuple[bool, list[str], dict[str, str]]:
 
 
 def _wait_until_interrupted() -> None:
-    """Keep the process alive until Ctrl+C.
+    """Keep the process alive until Ctrl+C, or a signal that asks it to stop.
 
     On Windows, Ctrl+C interrupts ``time.sleep`` but not a wait on a lock or an event (BB-332).
     """
+    stop_as_with_ctrl_c()
     while True:
         time.sleep(60.0)
 

@@ -1,0 +1,251 @@
+"""Hachi ends its sessions in order when a service manager or a closing terminal stops it.
+
+Each test runs the real command in a process of its own.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import select
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import httpx
+import pytest
+
+from hachi.cli.stop_signals import stop_as_with_ctrl_c
+from hachi.core.config import get_hachi_paths
+from tests.integration.gateway_restarts import sql
+from tests.integration.model_server import ModelServer, configure
+
+if sys.platform == "win32":
+    pytest.skip("Windows ends a process without a signal", allow_module_level=True)
+
+import pty
+import termios
+
+TOKEN = "token-of-the-test"
+STOPS = [signal.SIGTERM, signal.SIGHUP]
+
+
+@pytest.fixture
+def start(
+    decoy: ModelServer, chosen: ModelServer, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[..., subprocess.Popen[bytes]]]:
+    """Return a function that starts a command of Hachi, which ends with the test."""
+    configure(chosen, "openai-compatible", "own-model")
+    monkeypatch.setenv("HACHI_GATEWAY_API_TOKEN", TOKEN)
+    running: list[subprocess.Popen[bytes]] = []
+
+    def _start(*arguments: str, terminal: int | None = None) -> subprocess.Popen[bytes]:
+        command = [sys.executable, "-m", "hachi.cli.main", *arguments]
+        output = subprocess.DEVNULL if terminal is None else terminal
+        running.append(
+            subprocess.Popen(
+                command, stdin=output, stdout=output, stderr=output, start_new_session=True
+            )
+        )
+        return running[-1]
+
+    yield _start
+    for process in running:
+        process.kill()
+        process.wait()
+
+
+class _Screen:
+    """Reads what a program draws on its terminal, so the program never waits for a reader."""
+
+    def __init__(self, terminal: int) -> None:
+        self._terminal = terminal
+        self._drawn = b""
+        self._is_closing = threading.Event()
+        self._reader = threading.Thread(target=self._read)
+        self._reader.start()
+
+    def _read(self) -> None:
+        while not self._is_closing.is_set():
+            if select.select([self._terminal], [], [], 0.05)[0]:
+                self._drawn += os.read(self._terminal, 65536)
+
+    def wait_for(self, text: str) -> None:
+        _wait_for(lambda: text.encode() in self._drawn)
+
+    def is_as_before(self) -> bool:
+        """Return whether the program left the second screen it draws on, if it used one."""
+        return self._drawn.count(b"\x1b[?1049h") == self._drawn.count(b"\x1b[?1049l")
+
+    def close(self) -> None:
+        if not self._is_closing.is_set():
+            self._is_closing.set()
+            self._reader.join()
+            os.close(self._terminal)
+
+
+def _wait_for(ready: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 60
+    while not ready():
+        assert time.monotonic() < deadline, "it never happened"
+        time.sleep(0.05)
+
+
+def _ends() -> list[object]:
+    """Return when each session ended, or None for one that is still open."""
+    return [ended for (ended,) in sql("SELECT ended_at FROM sessions")]
+
+
+def _digests() -> list[Path]:
+    return list((get_hachi_paths().memory_dir / "journal").glob("*.og"))
+
+
+def _free_port() -> int:
+    server = ModelServer()  # It asks the system for a free port.
+    server.server_close()
+    return server.server_port
+
+
+@pytest.mark.parametrize("stop", STOPS)
+@pytest.mark.parametrize("command", [["serve", "--no-frontend"], ["gateway", "--runtime"]])
+def test_a_service_that_is_stopped_ends_its_sessions(
+    start: Callable[..., subprocess.Popen[bytes]], command: list[str], stop: signal.Signals
+) -> None:
+    """BB-539: the process died at once, so the conversation got no digest."""
+    port = _free_port()
+    process = start(*command, "--port", str(port))
+    gateway = httpx.Client(
+        base_url=f"http://127.0.0.1:{port}",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        timeout=60,
+        trust_env=False,
+    )
+
+    def _is_up() -> bool:
+        try:
+            return gateway.get("/health").status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    with gateway:
+        _wait_for(_is_up)
+        opened = gateway.post(
+            "/sessions", json={"client_id": "t", "surface": "web", "protocol_version": "1.0"}
+        )
+        session = opened.json()["session_id"]
+        gateway.post(f"/sessions/{session}/messages", json={"prompt": "Deploy on Thursdays."})
+
+    process.send_signal(stop)
+
+    assert process.wait(timeout=30) == 0
+    _assert_ended_with_a_digest()
+
+
+class _Chat:
+    """A program of Hachi on a terminal of its own, after one answered message."""
+
+    def __init__(
+        self, start: Callable[..., subprocess.Popen[bytes]], prompt: str, *arguments: str
+    ) -> None:
+        self.terminal, theirs = pty.openpty()
+        termios.tcsetwinsize(theirs, (40, 120))
+        self.screen = _Screen(self.terminal)
+        self.process = start("run", *arguments, terminal=theirs)
+        os.close(theirs)
+        self.screen.wait_for(prompt)
+        os.write(self.terminal, b"Deploy on Thursdays.\r")
+        _wait_for(_has_logged_a_turn)
+
+
+def _has_logged_a_turn() -> bool:
+    return bool(sql("SELECT 1 FROM interaction_log"))
+
+
+@pytest.fixture(params=[("ready when you are",), ("You", "--repl")], ids=["whole screen", "lines"])
+def chat(
+    request: pytest.FixtureRequest,
+    start: Callable[..., subprocess.Popen[bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[_Chat]:
+    monkeypatch.setenv("TERM", "xterm-256color")
+    chat = _Chat(start, *request.param)
+    yield chat
+    chat.screen.close()
+
+
+def _assert_ended_with_a_digest() -> None:
+    assert "Deploy on Thursdays." in _digests()[0].read_text(encoding="utf-8")
+    [ended] = _ends()
+    assert ended
+
+
+# After a moment, Textual has more to draw than a closed terminal takes.
+@pytest.mark.parametrize("seconds_later", [0, 2])
+def test_a_terminal_that_closes_ends_the_session(chat: _Chat, seconds_later: int) -> None:
+    """BB-539: closing the window left the conversation open, and without a digest."""
+    chat.screen.close()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        chat.process.wait(timeout=seconds_later)
+    chat.process.send_signal(signal.SIGHUP)
+
+    chat.process.wait(timeout=30)
+
+    _assert_ended_with_a_digest()
+
+
+def test_a_terminal_that_stays_open_is_usable_after_a_stop(chat: _Chat) -> None:
+    chat.process.send_signal(signal.SIGTERM)
+
+    chat.process.wait(timeout=30)
+
+    _assert_ended_with_a_digest()
+    assert chat.screen.is_as_before()
+
+
+@pytest.mark.parametrize("chat", [("You", "--repl")], indirect=True, ids=["lines"])
+def test_the_end_of_the_input_ends_the_session(chat: _Chat) -> None:
+    """BB-540: Ctrl+D printed the same error without end."""
+    os.write(chat.terminal, b"\x04")
+
+    assert chat.process.wait(timeout=30) == 0
+
+    _assert_ended_with_a_digest()
+
+
+def test_a_single_task_that_runs_out_of_time_ends_its_session(
+    start: Callable[..., subprocess.Popen[bytes]], chosen: ModelServer
+) -> None:
+    """BB-539: ``timeout 60 hachi run "..."`` sends SIGTERM."""
+    asked, release = threading.Event(), threading.Event()
+
+    def _keep_waiting() -> None:
+        asked.set()
+        release.wait(60)
+
+    chosen.during_answer = _keep_waiting
+    process = start("run", "Deploy on Thursdays.")
+    assert asked.wait(60)
+
+    process.send_signal(signal.SIGTERM)
+
+    try:
+        assert process.wait(timeout=30) != 0
+    finally:
+        release.set()
+    [ended] = _ends()
+    assert ended
+
+
+def test_a_signal_that_the_caller_ignores_stays_ignored() -> None:
+    """``nohup hachi serve`` keeps running when its terminal closes."""
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN), signal.getsignal(signal.SIGTERM)
+    try:
+        stop_as_with_ctrl_c()
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, before[0])
+        signal.signal(signal.SIGTERM, before[1])
