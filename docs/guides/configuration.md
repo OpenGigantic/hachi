@@ -189,13 +189,16 @@ A request that nobody answers within 3 minutes is denied.
 
 A command that matches `blocked_commands`, such as `rm -rf`, is never run without asking, and the request names the pattern.
 
-No approval opens a blocked folder, or lifts the size limit, `allow_write=false`, or a disabled terminal.
-Hachi recognizes a blocked folder from the text of the command, so read a script before you allow it: what an approved program does after it starts is up to that program.
+No approval opens a blocked folder that the command names, or lifts the size limit, `allow_write=false`, or a disabled terminal.
+Hachi recognizes a blocked folder from the text of the command.
+What a program does after you approve it is up to that program: a script can put the name together from parts, and `grep -r` goes through every folder below the working folder, blocked ones included.
+So read a request before you allow it, and be careful if the working folder contains a blocked one.
+The same goes for a program that you add to `allowed_commands`, because Hachi then runs it without asking.
 If you block a folder inside an allowed one, `find` and `tree` don't run on the allowed folder, and Hachi searches it with its own file search, which leaves the blocked folder out.
 
 A Git repository keeps copies of its files, so a blocked folder is harder to close there.
 If Hachi finds one in a repository, only simple forms of `git status`, `git log`, `git add`, `git commit`, `git branch`, and `git tag` run, and no approval adds others.
-`git add` and `git commit` have to name each file.
+`git add` and `git commit` don't take `-A`, `-a`, a pattern, or a folder that contains the blocked one, so they have to name the files instead.
 Use your own terminal for `git diff`, `git push`, `git pull`, `git switch`, and `git merge`, and for a commit if the repository has hooks or unusual settings.
 
 This lowers the risk that Hachi reads such a file, but it's no guarantee.

@@ -44,6 +44,7 @@ _GIT_SETTINGS = (
     ("commit.verbose", "false"),  # else a commit can show the changes in a blocked folder
     ("core.fsmonitor", "false"),
     ("core.hooksPath", os.devnull),
+    ("grep.fallbackToNoIndex", "false"),  # else a search without a repository reads all folders
     ("safe.bareRepository", "explicit"),
 )
 _GIT_VARIABLES = {
@@ -126,7 +127,7 @@ _SAFE_NPM_SETTINGS = (
 
 
 class _BlockedLocationError(PermissionDeniedError):
-    """Git could reach a folder that no approval opens."""
+    """The program could reach a folder that no approval opens."""
 
 
 class WorkspaceGate(PathGate, Protocol):
@@ -365,8 +366,6 @@ def _reachable_folders(
         if root is not None:
             yield Path(root.removesuffix("\n"))
         listing = _git(place, environment, "worktree", "list", "--porcelain") or ""
-        if root is None and not listing:
-            yield place  # Without a repository, Git can still search the folder.
         for line in listing.splitlines():
             if line.startswith("worktree "):
                 yield Path(line.removeprefix("worktree "))
@@ -404,8 +403,8 @@ def _check_git(gate: WorkspaceGate, args: list[str], folder: Path, *, as_written
     ):
         raise _BlockedLocationError(
             f"{exposure}, and this command could show or copy its files. Simple forms of git "
-            "status, log, add, commit, branch, and tag work, if add and commit name each file. "
-            "A new repository needs a folder of its own. This restriction cannot be overridden."
+            "status, log, add, commit, branch, and tag work. Name the files instead of using -A, "
+            "-a, or a pattern. This restriction cannot be overridden."
         )
     try:
         _check_repository(gate, args, folder, as_written=as_written)

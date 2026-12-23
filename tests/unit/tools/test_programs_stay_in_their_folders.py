@@ -971,6 +971,7 @@ def test_git_shows_no_branch_of_a_folder_in_a_blocked_one(
 
 @NEEDS_GIT
 def test_a_blocked_folder_in_a_submodule_stays_closed(computer: _Computer) -> None:
+    """BB-528: a submodule has a repository of its own, inside another one."""
     source = _project_with_a_blocked_folder(computer)
     outer = computer.repository("outer")
     subprocess.run(
@@ -988,6 +989,7 @@ def test_a_blocked_folder_in_a_submodule_stays_closed(computer: _Computer) -> No
 
 @NEEDS_GIT
 def test_a_harmless_form_is_refused_if_it_would_run_as_written(computer: _Computer) -> None:
+    """BB-528: a setting of the repository can add the text of files to the answer."""
     folder = _project_with_a_blocked_folder(computer)
     subprocess.run(["git", "config", "commit.verbose", "2"], cwd=folder, check=True)
 
@@ -998,31 +1000,29 @@ def test_a_harmless_form_is_refused_if_it_would_run_as_written(computer: _Comput
 
 
 @NEEDS_GIT
-def test_git_outside_a_repository_searches_no_blocked_folder(computer: _Computer) -> None:
-    """BB-528: without a repository, Git can search the working folder."""
+def test_git_without_a_repository_does_not_search_the_folder(
+    computer: _Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-528: with a setting of the person's own, Git searched the working folder unasked."""
     (computer.desk / "taxes").mkdir()
     (computer.desk / "taxes" / "plan.txt").write_text(KEY, encoding="utf-8")
     computer.blocked.append(computer.desk / "taxes")
+    settings = computer.home / ".gitconfig"
+    settings.write_text("[grep]\n  fallbackToNoIndex = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
 
-    answer = computer.run("git grep --no-index -e CANARY", asks=True)
-
-    assert KEY not in answer
-    assert "blocked directory" in answer
-    assert computer.asked == []
+    assert KEY not in computer.run("git grep -e CANARY")
 
 
 @NEEDS_GIT
-def test_a_new_repository_next_to_a_blocked_folder_gets_its_own_folder(
-    computer: _Computer,
-) -> None:
+def test_a_blocked_folder_elsewhere_does_not_stop_git(computer: _Computer) -> None:
+    """BB-528: outside a repository, every Git command was refused next to a blocked folder."""
     (computer.desk / "taxes").mkdir()
-    (computer.desk / "new").mkdir()
     computer.blocked.append(computer.desk / "taxes")
 
-    assert "folder of its own" in computer.run("git init")
-    assert not (computer.desk / ".git").exists()
-    assert "Exit Code: 0" in computer.run("git init", str(computer.desk / "new"))
+    assert "Exit Code: 0" in computer.run("git init new")
     assert "Exit Code: 0" in computer.run("git version")
+    assert (computer.desk / "new" / ".git").is_dir()
 
 
 @NEEDS_GIT
@@ -1033,12 +1033,15 @@ def test_a_new_repository_next_to_a_blocked_folder_gets_its_own_folder(
         "git commit --allow-empty -qF../../.keys/id",
         "git grep -nf../../.keys/id -e a",
         "grep -nf../../.keys/id a.txt",
+        "grep -" + "n" * 40 + "f../../.keys/id a.txt",
+        "curl -d @../../.keys/id http://127.0.0.1:9/",
+        "curl -sd@../../.keys/id http://127.0.0.1:9/",
     ],
 )
-def test_no_joined_option_opens_a_blocked_folder(
+def test_a_path_after_a_sign_or_joined_options_is_noticed(
     computer: _Computer, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
-    """BB-532: a path after several short options in one word wasn't noticed."""
+    """BB-532: a path after joined short options or an `@` wasn't noticed."""
     folder = computer.repository()
     (folder / "a.txt").write_text("a", encoding="utf-8")
     monkeypatch.chdir(folder)
@@ -1048,45 +1051,6 @@ def test_no_joined_option_opens_a_blocked_folder(
     assert "blocked directory" in answer
     assert computer.asked == []
     assert not _leaks(computer.run("git log -1", str(folder)))
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "grep -r CANARY",
-        "grep -Rn CANARY",
-        "grep --recursive -e CANARY",
-        "rg CANARY",
-        "grep -r open",
-        "grep -r -A 3 CANARY",
-        "grep -r CANARY " + "x" * 300,
-    ],
-)
-def test_a_search_for_text_does_not_go_through_a_blocked_folder(
-    computer: _Computer, command: str
-) -> None:
-    """BB-533: without a folder in the command, the search took the working folder."""
-    for name in ("closed", "open"):
-        (computer.desk / name).mkdir()
-        (computer.desk / name / "a.txt").write_text(f"open {KEY}", encoding="utf-8")
-    computer.blocked.append(computer.desk / "closed")
-
-    answer = computer.run(command, asks=True)
-
-    assert not _leaks(answer)
-    assert "contains the blocked directory" in answer
-    assert computer.asked == []
-
-
-@pytest.mark.skipif(shutil.which("grep") is None, reason="grep isn't installed.")
-def test_a_search_for_text_in_another_folder_works(computer: _Computer) -> None:
-    for name in ("closed", "open"):
-        (computer.desk / name).mkdir()
-        (computer.desk / name / "a.txt").write_text("hello", encoding="utf-8")
-    computer.blocked.append(computer.desk / "closed")
-
-    assert "a.txt" in computer.run("grep -rn hello open", asks=True)
-    assert "a.txt" in computer.run("grep -r hello", str(computer.desk / "open"), asks=True)
 
 
 @NEEDS_GIT
@@ -1111,3 +1075,13 @@ def test_a_person_sees_a_path_that_looks_like_text(computer: _Computer, command:
 
     assert len(computer.asked) == 1
     assert str(computer.home.resolve() / "private") in computer.asked[0]
+
+
+@pytest.mark.parametrize("command", ["cp -Ra open there", "grep -ca x note.txt", "ls -la"])
+def test_the_letters_of_options_are_no_names(computer: _Computer, command: str) -> None:
+    """BB-532: a blocked folder can have the same name as a letter of an option."""
+    for name in ("a", "open"):
+        (computer.desk / name).mkdir()
+    computer.blocked.append(computer.desk / "a")
+
+    assert "blocked directory" not in computer.run(command, asks=True)
