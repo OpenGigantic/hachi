@@ -10,8 +10,22 @@ from typing import Any
 import httpx
 import pytest
 
-from hachi.core.agent import ExecutionLoop, SubAgentMemory, ToolRegistry
-from hachi.core.llm import CostTracker, LLMResponse, OpenAICompatibleClient, TokenUsage, ToolCall
+from hachi.core.agent import (
+    ExecutionLoop,
+    SubAgentMemory,
+    ToolRegistry,
+    TurnOutcome,
+    read_ending,
+)
+from hachi.core.llm import (
+    CostTracker,
+    LLMResponse,
+    Message,
+    OpenAICompatibleClient,
+    TokenUsage,
+    ToolCall,
+)
+from hachi.core.memory import MemoryManager
 from hachi.gateway.orchestrator import AgentSession
 from tests.integration.model_server import ModelServer, configure
 
@@ -180,3 +194,83 @@ def test_the_model_knows_the_text_that_was_cut_off(
     said = [m for m in last["messages"] if m["role"] != "system"]
     assert [message["role"] for message in said] == ["user", "assistant", "user"]
     assert str(said[1]["content"]).count("Noted.") == 1
+
+
+class _WritesAndAsksForATool:
+    """A model that writes a text and asks for a tool, for 2,000 tokens."""
+
+    model = "gpt-4o"
+    max_tokens = 1_000
+
+    def generate_stream(self, **_: object) -> Iterator[str]:
+        yield "I look it up."
+        calls = [ToolCall(id="a", name="look_up", input={})]
+        usage = TokenUsage(input_tokens=1_000, output_tokens=1_000)
+        return LLMResponse(content="I look it up.", tool_calls=calls, usage=usage)
+
+
+@pytest.mark.parametrize(
+    ("limit", "lookups"),
+    [({"max_tokens_per_turn": 1_900}, 0), ({"max_tokens": 2_500}, 1)],
+    ids=["after the reply", "before the next call"],
+)
+def test_the_text_before_a_spending_limit_is_kept(limit: dict[str, int], lookups: int) -> None:
+    """BB-564: the text was on the screen, and then neither in the reply nor in the history."""
+    done: list[str] = []
+    registry = ToolRegistry()
+    schema = {"type": "object", "properties": {}}
+    registry.register(
+        {"name": "look_up", "description": "", "input_schema": schema}, lambda: done.append("x")
+    )
+    model = _WritesAndAsksForATool()
+    loop = ExecutionLoop(model, registry, SubAgentMemory(), cost_tracker=CostTracker(), **limit)
+    loop.add_user_message("go")
+
+    ending = read_ending(loop.run())
+    loop.shutdown()
+
+    assert len(done) == lookups
+    assert (ending.outcome, ending.text) == (TurnOutcome.SPENDING_LIMIT, "I look it up.")
+    assert "I look it up." not in ending.notice
+    assert "limits.max_" in ending.notice
+    assert str(loop.memory.history).count("I look it up.") == 1
+    assert loop.memory.history[-1].role == "assistant"
+
+
+def test_a_stop_before_any_text_leaves_no_two_questions_in_a_row(
+    chosen: ModelServer, boot: Callable[[], AgentSession]
+) -> None:
+    """BB-565: the chat templates of some local models refuse such a conversation."""
+    configure(chosen, "openai-compatible", "own-model")
+    session = boot()
+    tell = session.loop.on_event
+    session.loop.on_event = lambda name, data: (
+        tell(name, data),
+        session.loop.cancel() if name == "thinking" else None,
+    )
+    assert session.chat("Tell me a story") == "[CANCELLED]"
+
+    session.loop.on_event = tell
+    session.chat("Tell me a joke")
+
+    [*_, last] = [json.loads(r["body"]) for r in chosen.requests if r["stream"]]
+    said = [message["role"] for message in last["messages"] if message["role"] != "system"]
+    assert said == ["user", "assistant", "user"]
+
+
+def test_a_stop_does_not_pay_for_a_summary_of_a_long_history(chosen: ModelServer) -> None:
+    """BB-565: the note about the Stop made the history too long, so the model was called again."""
+    model = OpenAICompatibleClient(base_url=f"{chosen.url}/v1", model="m")
+    memory = MemoryManager(llm_client=model, max_active_messages=12)
+    roles = ["user", "assistant"] * 5 + ["user"]
+    memory.seed_history([Message(role=role, content="hello") for role in roles])
+    loop = ExecutionLoop(model, ToolRegistry(), memory)
+    loop.on_event = lambda name, _data: loop.cancel() if name == "text_delta" else None
+    chosen.during_answer = lambda: time.sleep(2)
+    loop.add_user_message("Tell me a story")
+    assert chosen.requests == []
+
+    assert loop.run() == "[CANCELLED] Noted."
+    loop.shutdown()
+
+    assert [request["stream"] for request in chosen.requests] == [True]

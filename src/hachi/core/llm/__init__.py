@@ -73,6 +73,7 @@ if TYPE_CHECKING:
     from hachi.core.llm._spend_scope import DailyBudget, SpendScope
     from hachi.core.llm._stop_signal import (
         ModelCallStoppedError,
+        current_stops,
         pause,
         stop_requested,
         stoppable_by,
@@ -93,6 +94,7 @@ _EXPORTS = {
     "keep_what_arrived": "_broken_reply",
     "ModelCallStoppedError": "_stop_signal",
     "pause": "_stop_signal",
+    "current_stops": "_stop_signal",
     "stop_requested": "_stop_signal",
     "stoppable_by": "_stop_signal",
     "AnthropicClient": "_client",
@@ -171,6 +173,7 @@ __all__ = [
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
     "create_llm_client",
+    "current_stops",
     "find_provider_access",
     "identify_provider",
     "keep_what_arrived",

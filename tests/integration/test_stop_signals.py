@@ -9,11 +9,13 @@ import contextlib
 import os
 import select
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -21,6 +23,7 @@ import pytest
 
 from hachi.cli.stop_signals import stop_as_with_ctrl_c
 from hachi.core.config import get_hachi_paths, save_permission_tier
+from hachi.jobs.scheduler import Scheduler, ScheduleStore
 from tests.integration.gateway_restarts import sql
 from tests.integration.model_server import ModelServer, configure
 
@@ -123,10 +126,11 @@ def _free_port() -> int:
     return server.server_port
 
 
-def _serve_one_message(
+@contextlib.contextmanager
+def _service(
     start: Callable[..., subprocess.Popen[bytes]], *command: str
-) -> subprocess.Popen[bytes]:
-    """Start a service of Hachi, and return it after it answered one message."""
+) -> Iterator[tuple[subprocess.Popen[bytes], Callable[[], httpx.Response]]]:
+    """Start a service of Hachi, and give a function that sends it a message."""
     port = _free_port()
     process = start(*command, "--port", str(port))
     gateway = httpx.Client(
@@ -147,8 +151,16 @@ def _serve_one_message(
         opened = gateway.post(
             "/sessions", json={"client_id": "t", "surface": "web", "protocol_version": "1.0"}
         )
-        session = opened.json()["session_id"]
-        gateway.post(f"/sessions/{session}/messages", json={"prompt": "Deploy on Thursdays."})
+        messages = f"/sessions/{opened.json()['session_id']}/messages"
+        yield process, lambda: gateway.post(messages, json={"prompt": "Deploy on Thursdays."})
+
+
+def _serve_one_message(
+    start: Callable[..., subprocess.Popen[bytes]], *command: str
+) -> subprocess.Popen[bytes]:
+    """Start a service of Hachi, and return it after it answered one message."""
+    with _service(start, *command) as (process, send):
+        send()
     return process
 
 
@@ -192,11 +204,19 @@ def test_ctrl_c_with_another_stop_does_not_cut_the_end_short(
     _assert_ended_with_a_digest()
 
 
+def _has_logged_a_turn() -> bool:
+    return bool(sql("SELECT 1 FROM interaction_log"))
+
+
 class _Chat:
-    """A program of Hachi on a terminal of its own, after one answered message."""
+    """A program of Hachi on a terminal of its own, after it got one message."""
 
     def __init__(
-        self, start: Callable[..., subprocess.Popen[bytes]], prompt: str, *arguments: str
+        self,
+        start: Callable[..., subprocess.Popen[bytes]],
+        prompt: str,
+        *arguments: str,
+        ready: Callable[[], bool] = _has_logged_a_turn,
     ) -> None:
         self.terminal, theirs = pty.openpty()
         termios.tcsetwinsize(theirs, (40, 120))
@@ -205,11 +225,7 @@ class _Chat:
         os.close(theirs)
         self.screen.wait_for(prompt)
         os.write(self.terminal, b"Deploy on Thursdays.\r")
-        _wait_for(_has_logged_a_turn)
-
-
-def _has_logged_a_turn() -> bool:
-    return bool(sql("SELECT 1 FROM interaction_log"))
+        _wait_for(ready)
 
 
 @pytest.fixture(params=[("ready when you are",), ("You", "--repl")], ids=["whole screen", "lines"])
@@ -325,6 +341,161 @@ def test_a_single_task_that_runs_out_of_time_ends_its_session(
         release.set()
     [ended] = _ends()
     assert ended
+
+
+@pytest.fixture
+def has_begun(chosen: ModelServer) -> Iterator[threading.Event]:
+    """The model sends the start of its answer, sets this event, and never sends the rest."""
+    begun, released = threading.Event(), threading.Event()
+
+    def _keep_waiting() -> None:
+        begun.set()
+        released.wait(60)
+
+    chosen.during_answer = _keep_waiting
+    yield begun
+    released.set()
+
+
+def _assert_kept_the_unfinished_turn() -> None:
+    [ended] = _ends()
+    assert ended
+    [question, answer] = sql("SELECT role, content FROM messages ORDER BY rowid")
+    assert question == ("user", "Deploy on Thursdays.")
+    assert answer == ("assistant", "[CANCELLED] Noted.")
+    [(tokens,)] = sql("SELECT total_tokens FROM sessions")
+    assert tokens > 0
+
+
+@pytest.mark.parametrize("stop", [*STOPS, signal.SIGINT])
+def test_a_single_task_that_is_stopped_keeps_what_it_has(
+    start: Callable[..., subprocess.Popen[bytes]], has_begun: threading.Event, stop: signal.Signals
+) -> None:
+    """BB-560: the question, the start of the answer, and the cost of the call were lost."""
+    process = start("run", "Deploy on Thursdays.")
+    assert has_begun.wait(60)
+    time.sleep(0.3)  # The start of the answer arrives.
+
+    process.send_signal(stop)
+
+    assert process.wait(timeout=30) == 130
+    _assert_kept_the_unfinished_turn()
+    _assert_ended_with_a_digest()
+
+
+@pytest.mark.parametrize("stop", [*STOPS, signal.SIGINT])
+@pytest.mark.parametrize("arguments", [("ready when you are",), ("You", "--repl")])
+def test_a_chat_that_is_stopped_during_an_answer_keeps_what_it_has(
+    start: Callable[..., subprocess.Popen[bytes]],
+    has_begun: threading.Event,
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: tuple[str, ...],
+    stop: signal.Signals,
+) -> None:
+    """BB-560: after a restart, "continue" knew nothing about the answer on the screen."""
+    monkeypatch.setenv("TERM", "xterm-256color")
+    chat = _Chat(start, *arguments, ready=has_begun.is_set)
+    with contextlib.closing(chat.screen) as screen:
+        screen.wait_for("Noted.")
+
+        chat.process.send_signal(stop)
+
+        chat.process.wait(timeout=30)
+    _assert_kept_the_unfinished_turn()
+    _assert_ended_with_a_digest()
+
+
+@pytest.mark.parametrize("stop", [*STOPS, signal.SIGINT])
+@pytest.mark.parametrize("command", [["serve", "--no-frontend"], ["gateway", "--runtime"]])
+def test_a_service_that_is_stopped_during_an_answer_keeps_what_it_has(
+    start: Callable[..., subprocess.Popen[bytes]],
+    has_begun: threading.Event,
+    command: list[str],
+    stop: signal.Signals,
+) -> None:
+    """BB-560: the turn was lost, and the program that waited for it got an error."""
+    replies: list[httpx.Response] = []
+    with _service(start, *command) as (process, send):
+        sender = threading.Thread(target=lambda: replies.append(send()))
+        sender.start()
+        assert has_begun.wait(60)
+        time.sleep(0.3)  # The start of the answer arrives.
+
+        process.send_signal(stop)
+
+        assert process.wait(timeout=30) == 0
+        sender.join(timeout=30)
+    [reply] = replies
+    assert (reply.status_code, reply.json()["response"]) == (200, "[CANCELLED] Noted.")
+    _assert_kept_the_unfinished_turn()
+    _assert_ended_with_a_digest()
+
+
+def test_a_stop_during_a_command_keeps_the_question_and_what_it_cost(
+    start: Callable[..., subprocess.Popen[bytes]], chosen: ModelServer
+) -> None:
+    """BB-560: the turn waits for the tool there, not for the model."""
+    save_permission_tier("unrestricted")
+    chosen.calls = [{"name": "run_terminal_command", "input": {"command": "sleep 5"}}]
+    process = start("run", "Deploy on Thursdays.")
+    chosen.wait_for("Deploy on Thursdays.")
+    time.sleep(2)  # The command starts.
+
+    process.send_signal(signal.SIGTERM)
+
+    assert process.wait(timeout=30) == 130
+    _assert_ended_with_a_digest()
+    [question, answer] = sql("SELECT role, content FROM messages ORDER BY rowid")
+    assert question == ("user", "Deploy on Thursdays.")
+    assert answer == ("assistant", "[CANCELLED]")
+    assert sql("SELECT total_tokens FROM sessions") == [(2_000,)]
+
+
+def test_a_stop_during_a_scheduled_run_keeps_the_run(
+    start: Callable[..., subprocess.Popen[bytes]], has_begun: threading.Event
+) -> None:
+    """BB-561: the run's conversation stayed open and empty, and its record named no cause."""
+    past = datetime.now(UTC) - timedelta(hours=1)
+    schedules = Scheduler(ScheduleStore(get_hachi_paths().schedules_file))
+    names = ("first", "second")
+    for name in names:
+        schedules.add(
+            name=name, task="Deploy on Thursdays.", kind="interval", interval_seconds=60, now=past
+        )
+    process = start("schedule", "run-due")
+    assert has_begun.wait(60)
+    time.sleep(0.3)  # The start of the answer arrives.
+
+    process.send_signal(signal.SIGTERM)
+
+    assert process.wait(timeout=30) == 130
+    _assert_kept_the_unfinished_turn()
+    records = Scheduler(ScheduleStore(get_hachi_paths().schedules_file))
+    runs = {item.name: records.runs(item.schedule_id) for item in records.list_schedules()}
+    [run] = runs["first"]
+    assert (run.outcome, run.cost_usd is not None) == ("interrupted", True)
+    assert runs["second"] == []
+
+
+@pytest.mark.parametrize("stop", [*STOPS, signal.SIGINT])
+@pytest.mark.parametrize("command", [["serve", "--no-frontend"], ["gateway", "--runtime"]])
+def test_a_service_that_is_stopped_while_it_starts_stops(
+    start: Callable[..., subprocess.Popen[bytes]], command: list[str], stop: signal.Signals
+) -> None:
+    """BB-563: the signal ended it at once, or left it running without anything to do."""
+    port = _free_port()
+    process = start(*command, "--port", str(port))
+
+    def _is_listening() -> bool:
+        with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 1):
+            return True
+        return False
+
+    _wait_for(_is_listening)  # It prints where it runs after this.
+
+    process.send_signal(stop)
+
+    assert process.wait(timeout=30) == 0
 
 
 def test_a_running_command_is_named_and_a_later_signal_ends_it_all(

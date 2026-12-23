@@ -10,6 +10,7 @@ thread pool for the lifetime of the process.
 
 from __future__ import annotations
 
+import threading
 from unittest.mock import MagicMock
 
 from hachi.gateway.orchestrator import AgentSession
@@ -33,6 +34,8 @@ def _minimal_agent_session() -> AgentSession:
     agent.integrations = MagicMock()
     agent.mcp_manager = MagicMock()
     agent.mcp_manager.server_count = 0
+    agent._chat_lock = threading.Lock()
+    agent._is_ending = threading.Event()
     agent._schedule_runner = None
     agent._resident_worker = None
     agent._job_worker = None

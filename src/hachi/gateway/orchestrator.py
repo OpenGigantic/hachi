@@ -87,6 +87,7 @@ from hachi.core.llm import (
     repair_text,
     session_background_client,
     small_model,
+    stoppable_by,
     today_utc_str,
 )
 from hachi.core.mcp import MCPManager, MCPServerConfig
@@ -161,6 +162,9 @@ from hachi.tools.registration import (
 from hachi.tools.search_tools import register_search_tools_for
 
 logger = logging.getLogger(__name__)
+
+# A stopped turn that is still connecting to its model ends after up to 10 seconds.
+_LAST_TURN_SECONDS = 12.0
 
 
 @dataclass(slots=True)
@@ -452,6 +456,7 @@ class AgentSession:
         # Per-session turn serialization: prevents concurrent chat() calls from
         # corrupting interleaved user/assistant/tool-pair message history.
         self._chat_lock = threading.Lock()
+        self._is_ending = threading.Event()
 
         # Session snapshot (rebuilt each turn to keep profile updates visible)
         self._memory_snapshot: str | None = None
@@ -1253,9 +1258,25 @@ class AgentSession:
         try:
             if self.before_first_turn is not None:
                 self.before_first_turn()
-            return self._chat_impl(user_input, surface=surface or self.surface)
+            with stoppable_by(self._is_ending):
+                return self._chat_impl(user_input, surface=surface or self.surface)
         finally:
             self._chat_lock.release()
+
+    def end_turns(self) -> None:
+        """Stop the running turn and any later one, because the session is about to end.
+
+        The turn is saved with what it has, most often within a second. A signal handler can
+        call this, because it takes no lock that the turn can hold.
+        """
+        self._is_ending.set()
+
+    def _wait_for_last_turn(self) -> None:
+        """Let a turn that runs in another thread save what it has, before the store closes."""
+        if self._chat_lock.acquire(timeout=_LAST_TURN_SECONDS):
+            self._chat_lock.release()
+        else:
+            logger.warning("shutdown: the last turn didn't end in time, so it isn't saved")
 
     def _chat_impl(self, user_input: str, *, surface: str = "cli") -> str:
         """Internal single-turn implementation; must only be called while _chat_lock is held."""
@@ -1574,7 +1595,12 @@ class AgentSession:
             # A turn stopped by a cap has no exchange to title, and the title costs a call.
             if not (self._title_generated or response.startswith("[BUDGET LIMIT REACHED]")):
                 self._title_generated = True
-                self._enqueue_title_job(self._session_id, user_input, response or "")
+                if self._is_ending.is_set():  # Nobody waits for another call to the model.
+                    self._session_store.set_session_title(
+                        self._session_id, generate_title(user_input)
+                    )
+                else:
+                    self._enqueue_title_job(self._session_id, user_input, response or "")
 
         return self._complete_turn(turn_id, response)
 
@@ -1612,7 +1638,10 @@ class AgentSession:
         return response
 
     def shutdown(self) -> None:
-        """Gracefully close all persistent connections, MCP servers, and session store."""
+        """Stop the running turn, save the session, and close everything that it holds."""
+        self.end_turns()
+        self._wait_for_last_turn()
+
         runner = getattr(self, "_schedule_runner", None)
         if runner is not None:
             runner.stop()
@@ -1648,7 +1677,6 @@ class AgentSession:
         # creates its own ThreadPoolExecutor per session; leaving it running
         # after session close leaks 4 worker threads per ended session).
         try:
-            self.loop.cancel()  # Ends a turn that waits for approval, which denies it.
             self.loop.shutdown(wait=False)
         except Exception:
             # Log tool-pool shutdown failures instead of swallowing them.

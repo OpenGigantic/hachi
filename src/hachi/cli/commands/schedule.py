@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import typer
@@ -12,11 +13,19 @@ from rich.markup import escape
 from rich.panel import Panel
 
 from hachi.cli.commands._schedule_lookup import describe_next_run, find_schedule_id
+from hachi.cli.stop_signals import finish_first, stop_as_with_ctrl_c
 from hachi.core.config import get_hachi_paths
 from hachi.gateway.orchestrator import boot_agent
 from hachi.gateway.schedule_runs import boot_for_run, read_result
 from hachi.jobs import Schedule
-from hachi.jobs.scheduler import RunOutcome, RunResult, Scheduler, ScheduleRun, ScheduleStore
+from hachi.jobs.scheduler import (
+    RunNotStartedError,
+    RunOutcome,
+    RunResult,
+    Scheduler,
+    ScheduleRun,
+    ScheduleStore,
+)
 
 console = Console()
 
@@ -33,6 +42,21 @@ _ENDINGS = {
     RunOutcome.WAITING: "is waiting",
     RunOutcome.INTERRUPTED: "was interrupted",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class _FinishedRun:
+    """A run that this command did.
+
+    Attributes:
+        result: How it went.
+        reply: What the turn returned.
+        ends_hachi: Whether a signal asked Hachi to stop during the run.
+    """
+
+    result: RunResult
+    reply: str
+    ends_hachi: bool
 
 
 def _get_scheduler() -> Scheduler:
@@ -204,17 +228,26 @@ def schedule_run_due() -> None:
         console.print("[dim]No schedules are due.[/dim]")
         return
 
+    is_stopping = False
+
     def fire(schedule: Schedule) -> RunResult:
+        nonlocal is_stopping
+        if is_stopping:
+            raise RunNotStartedError("Hachi is stopping")
         try:
-            result, _reply = _run(schedule)
+            run = _run(schedule)
         except Exception as exc:
             _print_problem(schedule, RunResult(RunOutcome.FAILED, str(exc)))
             raise
-        _print_problem(schedule, result)
-        return result
+        is_stopping = run.ends_hachi
+        _print_problem(schedule, run.result)
+        return run.result
 
+    stop_as_with_ctrl_c()
     fired = scheduler.tick(fire)
     console.print(f"[green]Fired {len(fired)} schedule(s).[/green]")
+    if is_stopping:
+        raise KeyboardInterrupt
 
 
 @schedule_app.command("run-now")
@@ -238,34 +271,39 @@ def schedule_run_now(
     if not scheduler.claim(schedule.schedule_id, started_at):
         console.print(f"[yellow]'{schedule.name}' is running already.[/yellow]")
         raise typer.Exit(1)
+    stop_as_with_ctrl_c()
     try:
-        result, reply = _run(schedule)
+        run = _run(schedule)
     except Exception as exc:
         scheduler.release(schedule, exc)
         console.print(f"[red]Error running schedule:[/red] {escape(str(exc))}")
         raise typer.Exit(1) from None
-    scheduler.mark_fired(schedule, started_at, result)
-    if result.outcome is not RunOutcome.COMPLETED:
-        _print_problem(schedule, result)
+    scheduler.mark_fired(schedule, started_at, run.result)
+    _print_problem(schedule, run.result)
+    if run.ends_hachi:
+        raise KeyboardInterrupt
+    if run.result.outcome is not RunOutcome.COMPLETED:
         raise typer.Exit(1)
     console.print(f"[green]Done.[/green] '{schedule.name}' completed successfully.")
-    if reply:
+    if reply := run.reply:
         console.print(f"[dim]Result:[/dim] {reply[:200]}{'…' if len(reply) > 200 else ''}")
 
 
-def _run(schedule: Schedule) -> tuple[RunResult, str]:
+def _run(schedule: Schedule) -> _FinishedRun:
     """Do a run in an agent of its own, deliver the reply, and return how it went."""
     console.print(f"[cyan]Running[/cyan] '{schedule.name}': {schedule.task}")
     agent = boot_for_run(schedule, boot_agent)
-    try:
-        reply = agent.chat(schedule.task)
-        _deliver_schedule_result(schedule, reply)
-        return read_result(agent, reply), reply
-    finally:
+    with finish_first(agent.end_turns) as stop:
         try:
-            agent.shutdown()
-        except Exception:
-            pass
+            reply = agent.chat(schedule.task)
+            _deliver_schedule_result(schedule, reply)
+            result = read_result(agent, reply)
+        finally:
+            try:
+                agent.shutdown()
+            except Exception:
+                pass
+    return _FinishedRun(result, reply, stop.is_requested)
 
 
 def _print_problem(schedule: Schedule, result: RunResult) -> None:

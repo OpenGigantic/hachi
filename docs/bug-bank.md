@@ -5994,3 +5994,65 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `LLMResponse.model` names the fallback model that answered, and the loop records the cost under it.
 - Avoid: Book a cost under the model that answered, not under the one that was asked.
 - Locked by: `test_the_model_that_answered_is_the_one_that_is_paid`.
+
+### BB-560: Ending Hachi during an answer lost the whole turn
+
+- Symptom: Ctrl+C, SIGTERM, or a closing window in the middle of an answer lost the question, the text on the screen, the digest, and what the call had cost.
+  After a restart, "continue" knew nothing about it.
+  A program that waited for `hachi serve` got a 500 error.
+  Ctrl+Q and Ctrl+C on the keyboard of the full-screen chat weren't affected.
+- Root cause: The signal raised `KeyboardInterrupt` inside the turn, which is saved only at its end.
+  In a service, `AgentSession.shutdown` closed the store before it stopped the turn in the other thread.
+- Fix: A signal during a turn calls `AgentSession.end_turns`, which stops the turn like a Stop does, and Hachi leaves once the turn is saved.
+  `shutdown` does the same and waits up to 12 seconds for the turn before it closes anything.
+  Tools and sub-agents in other threads see that flag too.
+- Avoid: Don't raise an exception into a turn to end it.
+  Stop it, let it save what it has, and then leave.
+  A SIGKILL, a second signal after 3 seconds, or a turn that takes longer than 12 seconds to end still loses it.
+- Locked by: `test_a_single_task_that_is_stopped_keeps_what_it_has`, `test_a_chat_that_is_stopped_during_an_answer_keeps_what_it_has`, `test_a_service_that_is_stopped_during_an_answer_keeps_what_it_has`, `test_a_stop_during_a_command_keeps_the_question_and_what_it_cost`.
+
+### BB-561: A scheduled run on the command line had no orderly end
+
+- Symptom: SIGTERM or a closing window during `hachi schedule run-now` or `run-due` ended the process at once.
+  The run's conversation stayed open and empty, and its cost wasn't counted.
+- Root cause: Only the chat, the single task, the services, and the channels handled these signals.
+- Fix: Both commands stop the turn, record the run as interrupted, end the session, and exit with 130.
+  `run-due` leaves the schedules after it for the next time.
+- Avoid: A new command that runs a turn needs `finish_first` around it.
+- Locked by: `test_a_stop_during_a_scheduled_run_keeps_the_run`.
+
+### BB-562: Another program's Ctrl+C signal didn't stop the full-screen chat
+
+- Symptom: A SIGINT from outside during an answer did nothing until the answer was over, and a second one 1.5 seconds later lost the turn.
+- Root cause: Only SIGTERM closed the app like Ctrl+Q does.
+  Python's own handler for SIGINT cancels the app's main task, which waits for the answer.
+- Fix: SIGINT closes the app the same way as SIGTERM.
+- Avoid: Treat every stop signal the same in every program.
+- Locked by: `test_a_chat_that_is_stopped_during_an_answer_keeps_what_it_has`.
+
+### BB-563: A signal during the start skipped the shutdown
+
+- Symptom: SIGTERM right after `hachi serve` had opened its port ended it with -15, and nothing was closed.
+- Root cause: The handler was installed only once the command waited for Ctrl+C.
+- Fix: `hachi serve`, `hachi gateway`, and the full-screen chat install it before they start the gateway, and finish the start before they stop.
+- Avoid: Install a signal handler before the first thing that needs closing exists.
+- Locked by: `test_a_service_that_is_stopped_while_it_starts_stops`.
+
+### BB-564: The text before a spending limit was lost
+
+- Symptom: When a spending limit ended a turn between two steps, the text that the model had written disappeared from the chat, and the model didn't know it afterward.
+- Root cause: The reply held only the reason, and the last step wasn't in the history.
+- Fix: The reply carries the text after the reason, as at the time limit, and `read_ending` separates the two.
+- Avoid: Every ending of a turn goes through `_keep_unfinished`.
+- Locked by: `test_the_text_before_a_spending_limit_is_kept`.
+
+### BB-565: Stopping an answer before its first word left two questions in a row
+
+- Symptom: After a Stop or a limit before the first word, the next request held two messages from the user in a row.
+  The chat templates of some local models refuse that.
+  With a long history, the note about the Stop also made the model write a summary that nobody waited for.
+- Root cause: BB-553 added its note only behind a text, and with `add_message`, which can shorten the history.
+- Fix: The note is always added, and the history is shortened at the start of the next turn.
+  A note without a text doesn't count as a step of a sub-agent.
+- Avoid: What runs after a Stop or a limit must not call the model.
+- Locked by: `test_a_stop_before_any_text_leaves_no_two_questions_in_a_row`, `test_a_stop_does_not_pay_for_a_summary_of_a_long_history`.

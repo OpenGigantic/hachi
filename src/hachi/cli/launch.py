@@ -32,6 +32,7 @@ from hachi.cli.gateway_server import (
 )
 from hachi.cli.run_status import TOOLS_RAN, RunStatus, explain, run_status
 from hachi.cli.stop_signals import (
+    finish_first,
     ignore_repeats,
     leave_with_the_terminal,
     stop_as_with_ctrl_c,
@@ -204,7 +205,10 @@ def _talk(agent: AgentSession) -> None:
                 continue
 
             # The loop will emit events via _render_event as it executes
-            response = agent.chat(user_input)
+            with finish_first(agent.end_turns) as stop:
+                response = agent.chat(user_input)
+            if stop.is_requested:
+                raise KeyboardInterrupt
 
             # Render the final response
             console.print(Rule("[bold magenta]Hachi[/bold magenta]", style="magenta"))
@@ -322,14 +326,16 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
         setup_rotating_log(_default_log_path())
 
     host = "127.0.0.1"
+    stop_as_with_ctrl_c()
     try:
         token = _resolve_gateway_auth_token(host)
-        server, base_url, runtime = _start_gateway_server(
-            host=host,
-            port=0,
-            attach_runtime=True,
-            resume_session_id=resume_session_id,
-        )
+        with finish_first() as stop:
+            server, base_url, runtime = _start_gateway_server(
+                host=host,
+                port=0,
+                attach_runtime=True,
+                resume_session_id=resume_session_id,
+            )
     except OSError as exc:
         console.print(f"[bold red]Failed to start the gateway:[/] {escape(str(exc))}")
         raise typer.Exit(1) from exc
@@ -337,7 +343,10 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
     try:
         if runtime is not None:
             leave_with_the_terminal(runtime.shutdown)
-        CockpitApp(base_url, token, resume_session_id).run()
+        cockpit = CockpitApp(base_url, token, resume_session_id)
+        with finish_first(cockpit.leave_when_ready):
+            if not stop.is_requested:
+                cockpit.run()
     finally:
         ignore_repeats()  # Textual's loop took its handler for SIGTERM away.
         if runtime is not None:
@@ -381,7 +390,10 @@ def _run_once(prompt: str) -> None:
         agent = _boot_for_one_task(waiting)
         try:
             stop_as_with_ctrl_c()
-            response = agent.chat(prompt)
+            with finish_first(agent.end_turns) as stop:
+                response = agent.chat(prompt)
+            if stop.is_requested:
+                raise KeyboardInterrupt
             tools_ran = bool(agent.loop.last_tool_calls)
         except Exception as exc:  # noqa: BLE001 - a turn failure is a clean exit 1
             _say_error("Error:", explain_failed_call(exc))

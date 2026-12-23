@@ -33,6 +33,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent import _turn_outcome
 from hachi.core.agent._delegation_terms import DEFAULT_TIMEOUT_SECONDS, delegation_terms
 from hachi.core.agent._loop import AgentException, ExecutionLoop, ToolRegistry
 from hachi.core.agent._shortened_text import REPORT_ANSWER_CHARS, shorten
@@ -198,8 +199,11 @@ class SubAgentMemory:
         """Currently active skill name (always None for sub-agents)."""
         return self._active_skill
 
-    def add_message(self, message: Message) -> None:
-        """Append a message to the history. Captures user queries for reference."""
+    def add_message(self, message: Message, *, may_shorten: bool = True) -> None:
+        """Append a message to the history, which is never shortened.
+
+        Captures user queries for reference.
+        """
         if message.role == "user" and isinstance(message.content, str):
             self._last_user_query = message.content
         self._history.append(message)
@@ -891,7 +895,8 @@ class SubAgentRuntime:
     def _count_iterations(memory: SubAgentMemory) -> int:
         """Count the number of ReAct iterations from the message history.
 
-        Each iteration corresponds to one assistant message in the history.
+        Each iteration corresponds to one assistant message in the history. A note that says
+        where the turn ended isn't one.
 
         Args:
             memory: The sub-agent's memory manager.
@@ -899,7 +904,8 @@ class SubAgentRuntime:
         Returns:
             The number of assistant turns (iterations).
         """
-        return sum(1 for msg in memory.history if msg.role == "assistant")
+        answers = [msg.content for msg in memory.history if msg.role == "assistant"]
+        return sum(_turn_outcome.is_from_model(content) for content in answers)
 
     @staticmethod
     def _estimate_tokens_from_memory(memory: SubAgentMemory) -> int:

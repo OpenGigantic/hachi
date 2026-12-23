@@ -42,22 +42,27 @@ class ModelCallStoppedError(ProviderReplyError, anthropic.AnthropicError):
 
 
 @contextmanager
-def stoppable_by(stop: threading.Event | None, ends_at: float | None = None) -> Iterator[None]:
-    """End the model calls made inside this block once *stop* is set, or at *ends_at*.
+def stoppable_by(*stops: threading.Event | None, ends_at: float | None = None) -> Iterator[None]:
+    """End the model calls made inside this block once one of *stops* is set, or at *ends_at*.
 
     A block inside another one, such as a sub-agent's turn, ends for either reason.
 
     Args:
-        stop: Set when a person stops the turn.
+        stops: Each one is set when a person stops the turn, or ends its session.
         ends_at: When the turn's time is up, on the monotonic clock.
     """
-    token = _stops.set((*_stops.get(), stop) if stop is not None else _stops.get())
+    token = _stops.set((*_stops.get(), *(stop for stop in stops if stop is not None)))
     time_token = _ends_at.set(min(_ends_at.get(), math.inf if ends_at is None else ends_at))
     try:
         yield
     finally:
         _ends_at.reset(time_token)
         _stops.reset(token)
+
+
+def current_stops() -> tuple[threading.Event, ...]:
+    """Return what can stop the turn that this thread works for, to pass it to another thread."""
+    return _stops.get()
 
 
 def stop_requested() -> bool:

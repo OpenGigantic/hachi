@@ -184,26 +184,35 @@ class CockpitApp(App[None]):
         self.cockpit_data: CockpitData = CockpitData(client)
         self._resume_session_id = resume_session_id
         self._ctrl_c_at = -math.inf
+        self._leaves_when_ready = False
 
     async def on_mount(self) -> None:
         """Register the hachi theme, push the cockpit screen, and load a saved conversation."""
         self.register_theme(HACHI_THEME)
         self.theme = HACHI_THEME.name
         await self.push_screen(CockpitScreen())
-        self._leave_on_sigterm()
+        self._leave_on_a_signal()
+        if self._leaves_when_ready:
+            self._start_leaving()
         chat = self._chat()
         if chat is not None and self._resume_session_id is not None:
             chat.resume(self.cockpit_data, self._resume_session_id)
 
-    def _leave_on_sigterm(self) -> None:
+    def leave_when_ready(self) -> None:
+        """Close the app once it is up, for a signal that comes while it starts."""
+        self._leaves_when_ready = True
+
+    def _leave_on_a_signal(self) -> None:
         """Close the app as Ctrl+Q does when a program asks Hachi to stop.
 
-        An exception from a signal handler could end Textual's loop at a point where the app
-        then never closes (BB-539).
+        Ctrl+C on the keyboard is a key in this app, and sends no signal. An exception from a
+        signal handler could end Textual's loop at a point where the app then never closes
+        (BB-539).
         """
         if sys.platform != "win32" and threading.current_thread() is threading.main_thread():
             loop = asyncio.get_running_loop()
-            loop.add_signal_handler(signal.SIGTERM, self._start_leaving)
+            for number in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(number, self._start_leaving)
 
     async def action_quit(self) -> None:
         """Stop the running turn, then close the app."""

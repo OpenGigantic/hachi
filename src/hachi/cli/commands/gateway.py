@@ -29,7 +29,7 @@ from hachi.cli.gateway_server import (
     _wait_for_gateway_readiness,
     _wait_until_interrupted,
 )
-from hachi.cli.stop_signals import ignore_repeats
+from hachi.cli.stop_signals import finish_first, ignore_repeats, stop_as_with_ctrl_c
 from hachi.core.config import read_env
 from hachi.gateway._startup import startup_timeout_seconds
 from hachi.gateway.control_plane import GatewayHTTPServer
@@ -213,8 +213,9 @@ def serve(
 
     log_path = _start_log_file()
     activity = ActivityLog(console)
+    stop_as_with_ctrl_c()
     try:
-        with activity:
+        with activity, finish_first() as stop:
             server, base_url, runtime, auth_token = _start_serve_gateway(
                 host, port, _frontend_dist, activity
             )
@@ -224,6 +225,8 @@ def serve(
 
     try:
         with activity:
+            if stop.is_requested:
+                raise KeyboardInterrupt
             _print_serve_summary(base_url, log_path, web_ui=_frontend_dist is not None)
             # The gateway answers readiness by now, so the browser lands on a working page.
             if open_browser and _frontend_dist is not None:

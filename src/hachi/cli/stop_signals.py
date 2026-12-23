@@ -4,6 +4,9 @@ systemd, launchd, Docker, and ``timeout`` send SIGTERM, and a terminal that clos
 Without a handler, both end the process before any ``finally`` runs (BB-539). A signal that the
 caller chose to ignore, as ``nohup`` does, stays ignored.
 
+A signal that comes while a turn runs stops the turn first, so that Hachi saves what the turn
+has and what it cost (BB-560).
+
 One request can arrive more than once: zsh sends SIGHUP twice when its window closes (BB-547),
 and a process manager passes Ctrl+C on and sends SIGTERM right behind it (BB-551).
 """
@@ -13,12 +16,15 @@ from __future__ import annotations
 import os
 import signal
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from types import FrameType
 
 _STOPS = ("SIGINT", "SIGTERM", "SIGHUP")
 # What a signal does unless somebody chose something else. Python has its own way for Ctrl+C.
 _DEFAULTS = (signal.SIG_DFL, signal.default_int_handler)
+_Handler = Callable[[int, FrameType | None], object] | int | None
 # A stop signal that comes later than this after the first one isn't a repeat of it.
 _REPEAT_SECONDS = 3.0
 
@@ -28,13 +34,54 @@ def stop_as_with_ctrl_c() -> None:
 
     This is for a command that Ctrl+C ends.
     """
-
-    def _interrupt(_number: int, _frame: FrameType | None) -> None:
-        ignore_repeats()
-        raise KeyboardInterrupt
-
     for name in _STOPS:
         _handle(name, _interrupt)
+
+
+def _interrupt(_number: int, _frame: FrameType | None) -> None:
+    ignore_repeats()
+    raise KeyboardInterrupt
+
+
+@dataclass(slots=True)
+class PendingStop:
+    """Whether a stop signal came while Hachi was finishing something.
+
+    Attributes:
+        is_requested: True once a signal came.
+    """
+
+    is_requested: bool = False
+
+
+@contextmanager
+def finish_first(stop_turn: Callable[[], None] = lambda: None) -> Iterator[PendingStop]:
+    """Let the block finish when a signal asks Hachi to stop, instead of breaking it off.
+
+    The caller looks at the result after the block, and leaves if a stop is requested.
+
+    Args:
+        stop_turn: Called when a signal comes, to make the block end soon. It runs between two
+            steps of the block, so it must not wait for a lock that the block can hold.
+    """
+    pending = PendingStop()
+    before: dict[int, _Handler] = {}
+
+    def _note(_number: int, _frame: FrameType | None) -> None:
+        ignore_repeats()
+        pending.is_requested = True
+        stop_turn()
+
+    for name in _STOPS:
+        number = getattr(signal, name, None)
+        if number is not None and _is_replaceable(number):
+            before[number] = signal.signal(number, _note)
+    try:
+        yield pending
+    finally:
+        for number, handler in before.items():
+            if signal.getsignal(number) is _note:
+                signal.signal(number, handler)
 
 
 def ignore_repeats() -> None:
@@ -73,5 +120,11 @@ def leave_with_the_terminal(end_sessions: Callable[[], None]) -> None:
 
 def _handle(name: str, handler: Callable[[int, FrameType | None], None]) -> None:
     number = getattr(signal, name, None)  # Windows has no SIGHUP.
-    if number is not None and signal.getsignal(number) in _DEFAULTS:
+    if number is not None and _is_replaceable(number):
         signal.signal(number, handler)
+
+
+def _is_replaceable(number: int) -> bool:
+    """Return whether nobody outside this module chose what the signal does."""
+    handler = signal.getsignal(number)
+    return handler in _DEFAULTS or handler is _interrupt

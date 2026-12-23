@@ -494,7 +494,7 @@ class MemoryManager:
         """The full session task ledger (lightweight, never flushed)."""
         return self._task_ledger
 
-    def add_message(self, message: Message) -> None:
+    def add_message(self, message: Message, *, may_shorten: bool = True) -> None:
         """Append a message to the active history.
 
         If the user sends a new message, capture it as the latest query.
@@ -506,6 +506,8 @@ class MemoryManager:
 
         Args:
             message: The :class:`~hachi.core.llm.Message` to append.
+            may_shorten: Whether a history that is too long may be shortened now, which can call
+                the model. Otherwise :meth:`prepare_for_turn` does it.
         """
         if message.role == "user" and isinstance(message.content, str):
             self._last_user_query = message.content
@@ -515,6 +517,8 @@ class MemoryManager:
         # compaction (apply_pending_compaction) can never interleave with it.
         with self._history_lock:
             self._history.append(message)
+        if not may_shorten:
+            return
 
         # Token-budget trigger (defense in depth before the message-count trigger).
         # Runs estimate_token_count() only after every message to keep the common path

@@ -20,6 +20,11 @@ if TYPE_CHECKING:
 # returned string. There is no exception to catch.
 INCOMPLETE_RESULT_PREFIX = "[INCOMPLETE]"
 
+# The history says with one of these where a turn ended early, after the text that had arrived.
+STOPPED_HERE = "[The user stopped this answer here.]"
+OUT_OF_TIME_HERE = "[The time for this answer was over here.]"
+SPENDING_LIMIT_HERE = "[A spending limit ended this answer here.]"
+
 # BB-114: ends a returned answer that the output-token limit cut off.
 _CUT_OFF_NOTE = (
     "\n\n[Response truncated: the model reached its output-token limit. "
@@ -65,17 +70,24 @@ def turn_outcome(reply: str) -> TurnOutcome:
     return TurnOutcome.FINISHED if reply.strip() else TurnOutcome.EMPTY
 
 
+def is_from_model(content: object) -> bool:
+    """Return whether a message with *content* has more in it than where the turn ended."""
+    notes = (STOPPED_HERE, OUT_OF_TIME_HERE, SPENDING_LIMIT_HERE)
+    return all(content != [{"type": "text", "text": note}] for note in notes)
+
+
 def stop_detail(reply: str, outcome: TurnOutcome) -> tuple[str, str]:
     """Return what a stopped turn's reply says about its cause, and the model's text in it.
 
-    Only a spending limit and a wait have a cause to name. Only a turn that a person or the
-    time limit stopped has text from the model.
+    Only a spending limit and a wait have a cause to name. Only a turn that a person or a
+    limit stopped has text from the model.
     """
     after_marker = reply.partition("]")[2].strip()
-    if outcome in {TurnOutcome.SPENDING_LIMIT, TurnOutcome.SUSPENDED}:
+    if outcome is TurnOutcome.SUSPENDED:
         return after_marker, ""
-    if outcome is TurnOutcome.TIME_LIMIT:
-        return "", after_marker.partition(" Partial: ")[2]
+    if outcome in {TurnOutcome.SPENDING_LIMIT, TurnOutcome.TIME_LIMIT}:
+        cause, _, text = after_marker.partition(" Partial: ")
+        return (cause if outcome is TurnOutcome.SPENDING_LIMIT else ""), text
     return "", after_marker if outcome is TurnOutcome.CANCELLED else ""
 
 

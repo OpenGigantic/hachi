@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from hachi.core.agent import _safety_guards, _spend_guard
+from hachi.core.agent import _safety_guards, _spend_guard, _turn_outcome
 from hachi.core.agent._tool_arguments import without_nulls
 from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, TOOL_THREAD_PREFIX, ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
@@ -738,26 +738,27 @@ class ExecutionLoop:
     def _time_is_up(self) -> bool:
         return self._wall_deadline is not None and time.monotonic() >= self._wall_deadline
 
-    def _keep_unfinished(self, unfinished: str, reason: str) -> str:
+    def _keep_unfinished(self, unfinished: str, note: str) -> str:
         """Add the text of an *unfinished* step to the history, and return the whole turn's text.
 
-        Without it, the model doesn't know what a later "continue" means (BB-553).
+        Without it, the model doesn't know what a later "continue" means (BB-553). The *note*
+        is added in any case, because a user's message can't follow another one (BB-565).
         """
-        if unfinished.strip():
-            block = {"type": "text", "text": f"{unfinished}\n\n[{reason}]"}
-            self.memory.add_message(Message(role="assistant", content=[block]))
+        block = {"type": "text", "text": f"{unfinished}\n\n{note}".lstrip()}
+        # The turn is over, so it must not call the model to shorten its history.
+        self.memory.add_message(Message(role="assistant", content=[block]), may_shorten=False)
         return "".join(self._partial_text) + unfinished
 
     def _stop_at_cancel(self, task: str, unfinished: str = "") -> str:
         """End the turn that a person stopped, and return what it has."""
-        partial = self._keep_unfinished(unfinished, "The user stopped this answer here.")
+        partial = self._keep_unfinished(unfinished, _turn_outcome.STOPPED_HERE)
         self.on_event("session_cancelled", {"partial_text": partial, "status": "user_cancel"})
         self.memory.complete_task(task, f"Cancelled: {partial[:80]}")
         return f"[CANCELLED] {partial}" if partial else "[CANCELLED]"
 
     def _stop_at_time_limit(self, task: str, unfinished: str = "") -> str:
         """End the turn, and return what it has, with the text of an *unfinished* step."""
-        partial = self._keep_unfinished(unfinished, "The time for this answer was over here.")
+        partial = self._keep_unfinished(unfinished, _turn_outcome.OUT_OF_TIME_HERE)
         self.on_event(
             SESSION_TIME_LIMIT,
             {
@@ -781,9 +782,7 @@ class ExecutionLoop:
             return None
         reason = self._turn_budget_exceeded()
         if reason:
-            self.on_event(BUDGET_EXCEEDED, {"reason": reason})
-            self.memory.complete_task(task, f"Stopped: {reason}")
-            return f"[BUDGET LIMIT REACHED] {reason}"
+            return self._stop_at_cap(_spend_guard.Refusal(reason), task, response.content or "")
         if self._time_is_up():
             return self._stop_at_time_limit(task, response.content or "")
         return None
@@ -825,11 +824,14 @@ class ExecutionLoop:
             self.on_event(BUDGET_UNENFORCED, {"message": review.warning})
         return review.refusal
 
-    def _stop_at_cap(self, refusal: _spend_guard.Refusal, user_input: str) -> str:
-        """Report a refused call, close the task, and return the turn's reply."""
+    def _stop_at_cap(
+        self, refusal: _spend_guard.Refusal, user_input: str, unfinished: str = ""
+    ) -> str:
+        """End the turn at a spending limit, and return what it has, with an *unfinished* step."""
+        partial = self._keep_unfinished(unfinished, _turn_outcome.SPENDING_LIMIT_HERE)
         self.on_event(BUDGET_EXCEEDED, {"reason": refusal.reason, "status": refusal.status})
         self.memory.complete_task(user_input, f"Stopped: {refusal.reason}")
-        return f"[BUDGET LIMIT REACHED] {refusal.reason}"
+        return f"[BUDGET LIMIT REACHED] {refusal.reason}{' Partial: ' + partial if partial else ''}"
 
     def _safety_ceiling_exceeded(self) -> str | None:
         """Return a reason string if the hard token safety ceiling is hit, else None.
@@ -1010,7 +1012,7 @@ class ExecutionLoop:
                 # call from another thread stops the loop at the iteration boundary
                 # without leaving orphaned tool_use blocks in history.
                 # A cancel() during the call ends it in _stream_generate.
-                if self._cancel_event.is_set():
+                if self._cancel_event.is_set() or stop_requested():
                     return self._stop_at_cancel(user_input_for_turn)
 
                 # Wall-clock deadline check at iteration boundary (belt-and-suspenders;
@@ -1101,7 +1103,7 @@ class ExecutionLoop:
                     _llm_model = getattr(self._turn_client, "model", "unknown")
                     with (
                         span("llm.generate", model=_llm_model),
-                        stoppable_by(self._cancel_event, self._wall_deadline),
+                        stoppable_by(self._cancel_event, ends_at=self._wall_deadline),
                     ):
                         response = keep_what_arrived(self._stream_generate, _on_delta, **gen_kwargs)
                         if response is None:

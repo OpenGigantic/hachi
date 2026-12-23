@@ -9,7 +9,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent._tool_time import ToolTime, tool_time
-from hachi.core.llm import stoppable_by
+from hachi.core.llm import current_stops, stop_requested, stoppable_by
 from hachi.core.security import tool_approvals
 
 if TYPE_CHECKING:
@@ -65,7 +65,7 @@ def _call_signature(tool_call: ToolCall) -> tuple[str, str]:
 def _run_in_turn(
     approvals: TurnApprovals | None,
     changes: MemoryChanges | None,
-    stop: threading.Event | None,
+    stops: Sequence[threading.Event | None],
     limit: ToolTime,
     run: Callable[..., ToolOutcome],
     *args: object,
@@ -77,7 +77,7 @@ def _run_in_turn(
     """
     from hachi.core.memory import watch_memory
 
-    with tool_approvals(approvals), stoppable_by(stop), watch_memory(changes), tool_time(limit):
+    with tool_approvals(approvals), stoppable_by(*stops), watch_memory(changes), tool_time(limit):
         return run(*args)
 
 
@@ -128,7 +128,7 @@ class TurnToolGuard:
         """
         limit = self._limits.get(future) or self._new_limit()
         start = self._waiting.pop(future, None)
-        is_over = (self._cancel_event is not None and self._cancel_event.is_set()) or (
+        is_over = _is_stopped(self._cancel_event) or (
             self._wall_deadline is not None and time.monotonic() >= self._wall_deadline
         )
         if start is not None and not is_over:
@@ -176,9 +176,8 @@ class TurnToolGuard:
         """
         from hachi.core.memory import current_changes
 
-        in_turn = functools.partial(
-            _run_in_turn, self._approvals, current_changes(), self._cancel_event
-        )
+        stops = (*current_stops(), self._cancel_event)
+        in_turn = functools.partial(_run_in_turn, self._approvals, current_changes(), stops)
         futures: dict[str, concurrent.futures.Future[ToolOutcome]] = {}
         uses_the_files = False
         for tool_call in tool_calls:
@@ -214,6 +213,10 @@ def _compute_deadline(
     return effective, max(0.0, effective - now)
 
 
+def _is_stopped(cancel_event: threading.Event | None) -> bool:
+    return stop_requested() or (cancel_event is not None and cancel_event.is_set())
+
+
 def await_tool_future(
     future: concurrent.futures.Future[ToolOutcome],
     *,
@@ -230,7 +233,7 @@ def await_tool_future(
     deadline, budget = _compute_deadline(wall_deadline, limit.limit)
     waited_before = approvals.waited_seconds() if approvals is not None else 0.0
     while True:
-        if cancel_event is not None and cancel_event.is_set():
+        if _is_stopped(cancel_event):
             future.cancel()
             return ("Error: Tool call cancelled.", True, None)
         slice_timeout = _WAIT_SLICE_SECONDS
