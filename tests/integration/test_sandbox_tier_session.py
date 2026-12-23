@@ -192,7 +192,7 @@ def test_a_sub_agent_has_the_same_limit(sandbox: _Sandbox) -> None:
 
     results = [
         _call(scoped, tool, _filled(_CHANGES[tool], sandbox.allowed))
-        for tool in ("write_file", "create_schedule")
+        for tool in ("write_file", "run_shell_script")
     ]
 
     assert ["read-only" in result for result in results] == [True, True]

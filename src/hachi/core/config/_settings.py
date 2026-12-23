@@ -66,10 +66,11 @@ class ProviderSettings(BaseModel):
 class AskBeforeSettings(BaseModel):
     """User-facing "Ask before…" confirmation preferences.
 
-    Each flag controls whether the agent must pause and ask for confirmation
-    before a class of sensitive action. These are surfaced in the web UI
-    (Settings → Permissions & safety) and persisted to ``settings.toml`` so they
-    survive a reload. ``True`` = ask first (safer); ``False`` = proceed silently.
+    A flag that is on makes Hachi ask before a class of action in every permission tier, and
+    refuse the action when nobody can answer. A flag that is off adds nothing: what the tier
+    asks about or refuses stays that way. ``AskBefore`` in ``hachi.core.security`` enforces
+    ``network_egress`` and ``delete_files``. The web UI shows the flags in Settings →
+    Permissions & safety.
 
     The keys mirror the toggle ids the frontend sends, so a single
     ``PUT /config/permissions`` round-trips the panel state.
@@ -77,11 +78,11 @@ class AskBeforeSettings(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    # Ask before a single task spends over the per-task cost cap.
+    # Nothing reads this one. A task always stops at its cost cap.
     spend_over_threshold: bool = True
-    # Ask before any tool sends data off the local machine (network egress).
+    # Ask before a tool or a command sends data off this machine. Opening a page doesn't count.
     network_egress: bool = True
-    # Ask before deleting files.
+    # Ask before a tool or a command deletes files.
     delete_files: bool = True
 
 

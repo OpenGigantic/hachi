@@ -25,8 +25,6 @@ _READ_BY_NOTHING = {
     "files.storage_backend",
     "jobs.worker_count",
     "meta.imported_from_legacy",
-    "permissions.ask_before.delete_files",
-    "permissions.ask_before.network_egress",
     "permissions.ask_before.spend_over_threshold",
 }
 

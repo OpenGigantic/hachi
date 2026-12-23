@@ -8,6 +8,7 @@ from typing import Any
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.config import (
     OnboardingService,
+    ResolvedConfig,
     SettingsFileError,
     apply_connection_answers,
     default_api_key_env_for,
@@ -25,6 +26,21 @@ from hachi.gateway.provider_routing import sync_routing_after_provider_switch
 from hachi.gateway.workspace import get_permissions_file
 
 _logger = logging.getLogger(__name__)
+
+
+def _set_switches(config: ResolvedConfig, switches: dict[str, object]) -> None:
+    """Set the "Ask before…" switches that the settings page sent.
+
+    Raises:
+        GatewayProtocolError: A key isn't one of the switches, or its value isn't a boolean.
+    """
+    known = config.permissions.ask_before.model_dump().keys()
+    for key, value in switches.items():
+        if key not in known:
+            raise GatewayProtocolError(f"permissions.ask_before.{key} is not a recognized rule")
+        if not isinstance(value, bool):
+            raise GatewayProtocolError(f"permissions.ask_before.{key} must be a boolean")
+        setattr(config.permissions.ask_before, key, value)
 
 
 def _show_tier_in_force(config: dict[str, Any]) -> None:
@@ -248,19 +264,8 @@ class _ConfigMixin(_RuntimeBase):
         if tier:
             # tier was checked against the three tiers above.
             config.permissions.tier = tier  # type: ignore[assignment]
-        if isinstance(ask_before, dict):
-            # Only the recognized "Ask before…" rule keys may be set; each value
-            # must be a boolean. This persists the Settings panel toggles so they
-            # survive a reload (the rule labels live in the frontend).
-            valid_keys = set(config.permissions.ask_before.model_dump().keys())
-            for key, value in ask_before.items():
-                if key not in valid_keys:
-                    raise GatewayProtocolError(
-                        f"permissions.ask_before.{key} is not a recognized rule"
-                    )
-                if not isinstance(value, bool):
-                    raise GatewayProtocolError(f"permissions.ask_before.{key} must be a boolean")
-                setattr(config.permissions.ask_before, key, value)
+        if ask_before:
+            _set_switches(config, ask_before)
 
         write_global_config(config)
 
@@ -271,7 +276,8 @@ class _ConfigMixin(_RuntimeBase):
             except (OSError, SettingsFileError) as exc:
                 raise GatewayProtocolError(f"the permission tier can't be saved: {exc}") from exc
             _show_tier_in_force(saved)
-            # An open session has the old tier's gate and tools.
+        if tier or ask_before:
+            # An open session has the gate and the tools of the old tier and switches.
             self._reload_agents()
         return saved
 

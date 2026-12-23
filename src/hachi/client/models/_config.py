@@ -36,6 +36,7 @@ class ConfigSnapshot:
     enable_semantic_memory: bool
     limits: SpendLimits | None  # None until the gateway has reported them
     tier_notice: str | None = None  # why the tier isn't the saved one, or can't be known
+    asks_before_sending: bool = False  # in every tier, because of a setting
 
     @classmethod
     def from_api(cls, d: dict[str, Any]) -> ConfigSnapshot:
@@ -55,6 +56,7 @@ class ConfigSnapshot:
             enable_semantic_memory=bool(mem.get("enable_semantic_memory", True)),
             limits=SpendLimits.from_api(limits) if limits else None,
             tier_notice=perms.get("tier_notice") or None,
+            asks_before_sending=(perms.get("ask_before") or {}).get("network_egress") is True,
         )
 
 

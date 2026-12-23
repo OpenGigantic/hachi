@@ -152,7 +152,7 @@ An invalid name is ignored (the host is used) rather than propagated to an API.
 |-----|------|---------|--------|
 | `tier` | str | `"guided"` | PermissionGate enforcement level |
 
-`tier` choices: `"sandbox"` (read-only), `"guided"` (works in the allowed folders, asks before risky actions), `"unrestricted"` (no confirmation prompts).
+`tier` choices: `"sandbox"` (read-only), `"guided"` (works in the allowed folders, asks before risky actions), `"unrestricted"` (asks only before what `[permissions.ask_before]` covers).
 
 In the `"sandbox"` tier, Hachi reads files in the allowed folders, searches the web, uses its skills, and reads from the accounts you connected.
 It still saves what it learns to its own memory.
@@ -196,14 +196,30 @@ Hachi recognizes a blocked folder from the text of the command, so read a script
 
 #### [permissions.ask_before]
 
-Hachi saves these settings but doesn't act on them yet.
-The tier decides what it asks about.
+These settings add to what the tier asks about, in the `"guided"` and the `"unrestricted"` tier.
+The `"sandbox"` tier refuses these actions anyway.
+Turning one off allows nothing that the tier asks about or refuses.
 
 | Key | Type | Default | Effect |
 |-----|------|---------|--------|
-| `spend_over_threshold` | bool | `true` | Pause before task exceeds per-task cost cap |
-| `network_egress` | bool | `true` | Pause before off-machine data send |
-| `delete_files` | bool | `true` | Pause before file deletion |
+| `spend_over_threshold` | bool | `true` | None yet. A task always stops at its [per-task cost cap](#limits). |
+| `network_egress` | bool | `true` | Hachi asks before it sends something off your machine |
+| `delete_files` | bool | `true` | Hachi asks before it deletes files |
+
+A change in the web UI applies to open sessions too, once the turn that is running ends.
+When nobody can answer, such as in `hachi run`, a schedule, a sub-agent, or a channel, Hachi refuses the action.
+To let a schedule send messages or delete files in the `"unrestricted"` tier, turn the setting off.
+
+`network_egress` covers messages, email, calendar entries and other changes in the accounts you connected, filling in a web page, a schedule that posts to a webhook, and commands such as `curl -d`, `scp`, and `git push`.
+It also covers every tool that Hachi doesn't know, such as one from an MCP server, unless the server marks the tool as read-only.
+It doesn't cover opening a page, a web search, a `GET` request, or what Hachi sends to the model, search, speech, and memory services you set up.
+A web address can carry data out, so this setting doesn't make Hachi offline.
+
+`delete_files` covers commands such as `rm`, `find -delete`, and `git clean`, undoing the creation of a file, moving a Google Drive file to the trash, and MCP tools with a name such as `delete_file`.
+It doesn't cover overwriting a file.
+
+Hachi recognizes a command from its text and from the script files that it runs.
+It can't tell what any other program does after it starts, such as `make clean` or a program that you built.
 
 ### [limits]
 

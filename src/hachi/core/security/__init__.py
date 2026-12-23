@@ -13,6 +13,7 @@ if TYPE_CHECKING:
         get_approval_registry,
     )
     from hachi.core.security._archive_safety import ArchiveSecurityError, safe_extract
+    from hachi.core.security._ask_before import AskBefore
     from hachi.core.security._bounded_store import (
         SECRET_STORE_TIMEOUT_S,
         SecretStoreTimeoutError,
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
     from hachi.core.security._tier_descriptions import TIER_DESCRIPTIONS, TierDescription
     from hachi.core.security._turn_approvals import (
         APPROVAL_TIMEOUT_SECONDS,
+        SwitchGate,
         TurnApprovals,
         build_session_permissions,
         person_attached,
@@ -90,6 +92,7 @@ _EXPORTS = {
     "RegistryApprover": "_approvals",
     "get_approval_registry": "_approvals",
     "ArchiveSecurityError": "_archive_safety",
+    "AskBefore": "_ask_before",
     "safe_extract": "_archive_safety",
     "SECRET_STORE_TIMEOUT_S": "_bounded_store",
     "SecretStoreTimeoutError": "_bounded_store",
@@ -140,6 +143,7 @@ _EXPORTS = {
     "create_default_secret_store": "_secret_store",
     "read_secret_store_backend": "_secret_store",
     "APPROVAL_TIMEOUT_SECONDS": "_turn_approvals",
+    "SwitchGate": "_turn_approvals",
     "TurnApprovals": "_turn_approvals",
     "build_session_permissions": "_turn_approvals",
     "person_attached": "_turn_approvals",
@@ -158,6 +162,7 @@ __all__ = [
     "UNTRUSTED_MARK",
     "ActionApprover",
     "ArchiveSecurityError",
+    "AskBefore",
     "CredentialVault",
     "HandlerApprover",
     "InteractivePermissionGate",
@@ -172,6 +177,7 @@ __all__ = [
     "SandboxBackend",
     "SecretStore",
     "SecretStoreTimeoutError",
+    "SwitchGate",
     "TierChange",
     "TierDescription",
     "ToolAccess",

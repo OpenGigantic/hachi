@@ -17,7 +17,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
 from hachi.core.display import EMPTY_VALUE
-from hachi.core.security import TIER_DESCRIPTIONS, permissions_hint
+from hachi.core.security import TIER_DESCRIPTIONS, is_read_only, permissions_hint
 from hachi.tui.cockpit.base import CockpitView
 from hachi.tui.theme import (
     AMBER,
@@ -37,6 +37,10 @@ if TYPE_CHECKING:
     from hachi.client.models import SpendLimits
     from hachi.tui.cockpit.data import CockpitData
 
+_ASK_BEFORE_NOTE = (
+    "Hachi also asks before it sends data out or deletes files, unless you turned that off "
+    "under permissions.ask_before in settings.toml or in the web UI."
+)
 _RAIL_ITEMS = ["Permissions", "Budgets", "Approval Rules", "Safety", "Integrations"]
 
 
@@ -51,6 +55,8 @@ def _tier_rules_text(tier: str) -> Text:
     ):
         t.append(f"  {label:<10}  ", style=color)
         t.append(f"{actions}\n", style=MUTED)
+    if not is_read_only(tier):
+        t.append(f"\n{_ASK_BEFORE_NOTE}\n", style=AMBER)
     return t
 
 
@@ -256,7 +262,7 @@ class GovernanceView(CockpitView):
 
         if self._selected == 0:
             # The other tiers ask before an integration changes something, or refuse it.
-            asks = cfg.tier != "unrestricted"
+            asks = cfg.tier != "unrestricted" or cfg.asks_before_sending
             risky_ungated = [] if asks else [c for c in caps if c.risky and c.enabled]
             pane.update(_permissions_text(cfg, risky_ungated))
         elif self._selected == 1:

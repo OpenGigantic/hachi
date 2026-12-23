@@ -12,6 +12,7 @@ import contextlib
 import threading
 import time
 from contextvars import ContextVar
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.security._approvals import (
@@ -26,11 +27,13 @@ from hachi.core.security._permissions import (
     InteractivePermissionGate,
     PermissionDecision,
     PermissionRequest,
+    PermissionResult,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
+    from hachi.core.security._ask_before import AskBefore
     from hachi.core.security._permissions import PermissionGate
 
 APPROVAL_TIMEOUT_SECONDS = 180.0
@@ -118,15 +121,18 @@ def tool_approvals(approvals: TurnApprovals | None) -> Iterator[None]:
 class SessionApprover:
     """Ask through the turn that is running, and refuse when it has nobody to ask."""
 
-    def __init__(self, approver: RegistryApprover, tier: str) -> None:
+    def __init__(
+        self, approver: RegistryApprover, tier: str, ask_before: AskBefore | None = None
+    ) -> None:
         """Create the approver of a gateway session.
 
         Args:
             approver: Parks the session's requests in the approval registry.
             tier: The permission tier, which decides when there is nobody to ask.
+            ask_before: The user's switches for what needs approval in every tier.
         """
         self._approver = approver
-        self._policy = PolicyApprover(tier)
+        self._policy = PolicyApprover(tier, ask_before)
 
     def can_ask(self) -> bool:
         """Return whether the tool on this thread belongs to a turn with a person."""
@@ -141,7 +147,7 @@ class SessionApprover:
 
     def require(self, action: str, summary: str, detail: str = "") -> tuple[bool, str]:
         """Ask for a destructive action, as :class:`ActionApprover` describes."""
-        if not self.can_ask():
+        if self._policy.allows(action) or not self.can_ask():
             return self._policy.require(action, summary, detail)
         decision = self.decide(action_request(action, summary, detail))
         approved = decision.action != "deny"
@@ -158,6 +164,26 @@ class SessionApprover:
             yield approvals
         finally:
             approvals.end()
+
+
+class SwitchGate(InteractivePermissionGate):
+    """Decide by the rules alone, and ask only about what a switch covers.
+
+    The unrestricted tier gets this gate, so a switch that is on can't change the verdict on
+    anything else.
+    """
+
+    def preview_path(self, path: str, operation: str) -> PermissionResult:
+        """Return the verdict on *path*, which no approval changes."""
+        return replace(self._base.check_path(path, operation), final=True)
+
+    def check_command(
+        self, command: str, cwd: str | None = None, concerns: Sequence[str] = ()
+    ) -> PermissionResult:
+        """Return the verdict of the rules, or ask about *concerns* if there are any."""
+        if concerns:
+            return super().check_command(command, cwd, concerns)
+        return self._base.check_command(command)
 
 
 def turn_approvals(
@@ -187,11 +213,12 @@ def build_session_permissions(
     """
     if handler is not None:
         return InteractivePermissionGate(gate, handler, emit), HandlerApprover(handler, emit)
-    if session_id is None or gate.tier != "guided":
-        return gate, PolicyApprover(gate.tier)
-    approver = SessionApprover(
-        RegistryApprover(get_approval_registry(), emit, timeout, session_id), gate.tier
-    )
+    switches = gate.ask_before
+    asks = gate.tier == "guided" or (gate.tier == "unrestricted" and switches.is_on)
+    if session_id is None or not asks:
+        return gate, PolicyApprover(gate.tier, switches)
+    registry_approver = RegistryApprover(get_approval_registry(), emit, timeout, session_id)
+    approver = SessionApprover(registry_approver, gate.tier, switches)
+    asking_gate = InteractivePermissionGate if gate.tier == "guided" else SwitchGate
     # The registry approver announces each request, so the gate gets no emitter of its own.
-    asking_gate = InteractivePermissionGate(gate, approver.decide, attended=approver.can_ask)
-    return asking_gate, approver
+    return asking_gate(gate, approver.decide, attended=approver.can_ask), approver

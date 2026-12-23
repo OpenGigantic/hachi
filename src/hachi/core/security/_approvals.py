@@ -48,6 +48,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import anyio
 
+from hachi.core.security._ask_before import AskBefore
 from hachi.core.security._permissions import (
     PermissionDecision,
     PermissionRequest,
@@ -311,29 +312,38 @@ def action_request(action: str, summary: str, detail: str = "") -> PermissionReq
 class PolicyApprover:
     """Tier-only approver used when no human approver is connected.
 
-    - ``unrestricted`` tier  → auto-approve.
+    - ``unrestricted`` tier  → auto-approve, unless one of the user's switches covers it.
     - ``guided`` / ``sandbox`` → deny with an actionable message.
     """
 
-    def __init__(self, tier: str) -> None:
-        """Create an approver that decides by the permission tier alone.
+    def __init__(self, tier: str, ask_before: AskBefore | None = None) -> None:
+        """Create an approver that decides without a person.
 
         Args:
             tier: The active permission tier (``"unrestricted"``, ``"guided"``,
                   ``"sandbox"``).
+            ask_before: The user's switches for what needs approval in every tier.
         """
         self._tier = tier
+        self._ask_before = ask_before or AskBefore()
+
+    def allows(self, action: str) -> bool:
+        """Return whether *action* needs no approval."""
+        return self._tier == "unrestricted" and self._ask_before.action_concern(action) is None
 
     def require(self, action: str, summary: str, detail: str = "") -> tuple[bool, str]:
-        """Return ``(True, ...)`` only for ``unrestricted`` tier.
+        """Return ``(True, ...)`` only for an action that needs no approval.
 
         Args:
             action:  Canonical action name.
             summary: Human-readable action summary.
             detail:  Optional extended context.
         """
-        if self._tier == "unrestricted":
+        if self.allows(action):
             return (True, "auto-approved (unrestricted tier)")
+        concern = self._ask_before.action_concern(action)
+        if concern is not None:
+            return (False, f"{concern} Connect the TUI or web companion to approve.")
         return (
             False,
             "This action needs human approval. Connect the TUI or web companion to approve, "

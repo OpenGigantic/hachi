@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class TierDescription:
-    """What one tier does.
+    """What one tier does, without the user's ask-before settings, which add to it.
 
     Attributes:
         summary: One short line for a menu or a table.
@@ -51,7 +51,7 @@ TIER_DESCRIPTIONS: Mapping[str, TierDescription] = MappingProxyType(
             never="use a folder or a command that is blocked",
         ),
         "unrestricted": TierDescription(
-            summary="All files and commands, without asking",
+            summary="All files and commands, without asking unless a setting says so",
             alone="read, change, and delete files, run commands, send messages, and use every "
             "MCP server",
             asks_first="nothing",

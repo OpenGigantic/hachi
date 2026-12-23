@@ -3961,10 +3961,11 @@ for (const logo of logos) {
 
 - Symptom: The web UI said that the read-only level "asks before almost everything", and `hachi permissions` showed MCP tools as enabled in `sandbox`.
   The terminal UI showed the `guided` rules in every tier, and the cookbook named two tiers that don't exist and promised "no network" in `sandbox`.
+  The Approvals page didn't say that `sandbox` searches the web and reads connected accounts without asking.
 - Root cause: Each place had its own text, written by hand, and nothing compared the texts with the tiers.
 - Fix: The CLI and the terminal UI read `TIER_DESCRIPTIONS` in `src/hachi/core/security/_tier_descriptions.py`, and the web UI reads `SAFETY_LEVELS` in `frontend/src/lib/ui/safetyLevels.ts`.
   The guides say that a web address can carry data out in `sandbox`.
-- Avoid: When a tier changes what it does, change those two files and `docs/guides/configuration.md` in the same commit.
+- Avoid: When a tier changes what it does, change those two files, `UncheckedActions.tsx`, and `docs/guides/configuration.md` in the same commit.
   Don't show a rule in a UI as a fixed text when it depends on a setting.
 - Locked by: `tests/integration/test_permission_tier_texts.py`, `tests/unit/tui/cockpit/test_permission_tier_display.py`, and the BB-372 tests in `frontend/src`.
 
@@ -4049,6 +4050,30 @@ for (const logo of logos) {
   A session writes the rest when it ends.
 - Avoid: Work that can outlive a turn must record its own spend when it finishes.
 - Locked by: `tests/integration/test_late_spending.py`.
+### BB-370: Sub-agents could create and delete schedules
+
+- Symptom: A sub-agent had `create_schedule` and `delete_schedule`, although scheduling is reserved for the main agent.
+  It could also change the user's profile with `core_save_user_profile_structured`.
+- Root cause: `BLOCKED_TOOL_NAMES` in `src/hachi/tools/delegation_tools.py` holds names as text, and nothing compared them with the registered tools.
+  It listed `schedule_task` and two agent profile tools, which don't exist, and missed the three tools above.
+- Fix: The list has the three missing names and no longer has the two agent profile tools.
+  `schedule_task` stays because an older test requires it, and it is the only name without a tool that the new test accepts.
+- Avoid: Test a list of tool names against the tools of a real session, because a wrong name in a blocklist blocks nothing and raises no error.
+- Locked by: `tests/integration/test_sub_agent_tools.py`.
+
+### BB-386: The switches for what to ask about first were saved, and nothing read them
+
+- Symptom: "Before sending anything outside your machine" and "Before deleting files" were on in the settings, and Hachi sent and deleted without asking.
+  In the unrestricted tier it never asked, and in the guided tier most integrations that send didn't ask.
+- Root cause: `PUT /config/permissions` stored `permissions.ask_before`, and the permission gate, the approvers, and the tool registry decided by the tier alone.
+- Fix: `AskBefore` in `src/hachi/core/security/_ask_before.py` holds the switches, and the permission gate carries them.
+  The terminal tools, `ToolAccess`, and the session's approver ask it in every tier, and refuse when nobody can answer.
+  A tool that isn't on a list of local tools counts as sending.
+  `SwitchGate` leaves everything that no switch covers to the rules of the unrestricted tier.
+  Changing a switch reloads open sessions, and the texts in the UIs and the guides say what a switch covers and that turning one off doesn't loosen the tier.
+  `spend_over_threshold` still does nothing, because a task always stops at its cost cap.
+- Avoid: Before you add a switch, write the test that turns it on and sees the action stop.
+- Locked by: `tests/integration/test_ask_before_switches.py` and `tests/unit/core/security/test_ask_before.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

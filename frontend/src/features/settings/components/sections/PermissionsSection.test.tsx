@@ -36,6 +36,17 @@ afterEach(() => {
   });
 });
 
+describe('PermissionsSection: Ask before…', () => {
+  it('says what the rules add to the safety level and what they miss', async () => {
+    const { default: PermissionsSection } = await import('./PermissionsSection');
+    render(<PermissionsSection />);
+
+    expect(screen.getByText(/refuses when nobody can answer/)).toBeTruthy();
+    expect(screen.getByText(/can't tell what another program does/)).toBeTruthy();
+    expect(screen.getByText(/always stops at its spending cap/)).toBeTruthy();
+  });
+});
+
 describe('PermissionsSection safety radiogroup: WAI-ARIA commit on activation', () => {
   async function setup() {
     useStore.setState({

@@ -200,7 +200,7 @@ describe('Approvals: runs without a leash check', () => {
     await screen.findByText('Nothing pending');
     expect(screen.getByText('guarded')).toBeTruthy();
     expect(screen.getByText('Reading files inside your project folder')).toBeTruthy();
-    expect(screen.queryByText('Searching the web to answer a question')).toBeNull();
+    expect(screen.getByText('Searching the web to answer a question')).toBeTruthy();
   });
 
   it('lists more actions at the open level', async () => {

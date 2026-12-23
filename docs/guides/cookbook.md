@@ -499,8 +499,8 @@ Hachi ships three tiers that gate what the agent can do:
 | Tier | What's allowed |
 |------|---------------|
 | `sandbox` | Read files in the allowed folders, search and read the web, and read connected accounts. No changes to files, no messages, no MCP tools, and no approvals that allow them. |
-| `guided` | Also change files in the allowed folders and run the allowed commands that are known to be safe. Hachi asks before other folders and commands, deleting a file, or sending an email. |
-| `unrestricted` | Everything except blocked folders and commands, without asking. Use it only on a computer you trust Hachi with. |
+| `guided` | Also change files in the allowed folders and run the allowed commands that are known to be safe. Hachi asks before other folders and commands, deleting a file, sending an email, and what `[permissions.ask_before]` covers. |
+| `unrestricted` | Everything except blocked folders and commands. Hachi asks only before what `[permissions.ask_before]` covers: sending data out and deleting files, unless you turn them off. Use it only on a computer you trust Hachi with. |
 
 The `sandbox` tier isn't offline.
 A web address can carry data out, so text that Hachi read in a file can leave your computer in a search or in the address of a page it opens.

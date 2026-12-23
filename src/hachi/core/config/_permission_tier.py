@@ -11,11 +11,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from pydantic import ValidationError
+
 from hachi.core.config._first_start import _read_table
 from hachi.core.config._loader import read_env, write_tier_setting
 from hachi.core.config._paths import get_hachi_paths
+from hachi.core.config._settings import PermissionsSettings
 from hachi.core.config._settings_problems import SettingsFileError
-from hachi.core.security import PermissionGate, read_permissions_tier, set_permissions_tier
+from hachi.core.security import (
+    AskBefore,
+    PermissionGate,
+    read_permissions_tier,
+    set_permissions_tier,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -80,7 +88,7 @@ def permissions_in_force(
     file = _read_file_source(path)
 
     limits = [source.tier for source in (settings, environment) if source.speaks]
-    gate = PermissionGate(path, at_most=limits)
+    gate = PermissionGate(path, at_most=limits, asks=_read_switches(paths))
     sources = [source for source in (settings, environment, file) if source.speaks]
     if all(source.tier == gate.tier for source in sources if source.problem != _MISSING):
         # A missing file is the sandbox tier too, so it disagrees only with a looser setting.
@@ -116,6 +124,16 @@ def save_permission_tier(
     change = set_permissions_tier(permissions_file or paths.permissions_file, tier, folders)
     write_tier_setting(tier, paths)
     return change
+
+
+def _read_switches(paths: HachiPaths) -> AskBefore:
+    """Return the saved switches, which are on unless the settings clearly turn them off."""
+    try:
+        permissions = _read_table(paths.global_config_toml).get("permissions", {})
+        saved = PermissionsSettings.model_validate(permissions).ask_before
+    except (SettingsFileError, ValidationError):
+        return AskBefore(sending=True, deleting=True)
+    return AskBefore(sending=saved.network_egress, deleting=saved.delete_files)
 
 
 def _read_settings_source(paths: HachiPaths) -> _Source:
