@@ -23,8 +23,8 @@ class TerminalGate(WorkspaceGate, Protocol):
         """The user's switches for what needs approval in every tier."""
         ...
 
-    def check_command(self, command: str) -> PermissionResult:
-        """Check whether *command* may run."""
+    def check_command(self, command: str, cwd: str | None = None) -> PermissionResult:
+        """Check whether *command* may run in *cwd*."""
         ...
 
 
@@ -61,7 +61,7 @@ def _switch_result(gate: TerminalGate, command: str, cwd: str) -> PermissionResu
 
 def _denial_by_rules(gate: TerminalGate, command: str, cwd: str) -> str | None:
     """Return why the rules refuse *command*, without asking anyone."""
-    denied = _denial(gate.check_command(command)) or check_terminal_paths(gate, command, cwd)
+    denied = _denial(gate.check_command(command, cwd)) or check_terminal_paths(gate, command, cwd)
     return denied or _denial(check_workspace(gate, command, cwd))
 
 

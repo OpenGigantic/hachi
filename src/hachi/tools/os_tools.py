@@ -13,15 +13,17 @@ import os
 import shlex
 import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.security import run_contained
+from hachi.tools._copy_or_move import copy_or_move
 from hachi.tools._file_labels import label_terminal_output
 from hachi.tools._file_reading import READ_FILE_SCHEMA, read_labeled_file, read_text, take_part
 
+_HOME_FORMS = ("~", "~/", "~\\")
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
 
 
@@ -108,6 +110,16 @@ def _raw_write_file(path: str, content: str) -> str:
         return f"Error writing file: {str(e)}"
 
 
+# Hard-block shell chaining/redirection operators since commands run without a shell.
+# Also block ^ (cmd.exe escape/continuation) and % (variable expansion
+# in cmd.exe / PowerShell environment-variable injection e.g. %COMSPEC%).
+_SHELL_OPERATORS = ("&&", "||", "|", ";", "`", "$(", ">", "<", "^", "%")
+_OPERATOR_ERROR = (
+    "Error: Shell operators are not allowed in run_terminal_command. "
+    "Provide a single executable with arguments only."
+)
+
+
 def _raw_run_terminal_command(
     command: str, cwd: str = ".", timeout: int = 120, env: Mapping[str, str] | None = None
 ) -> str:
@@ -121,16 +133,8 @@ def _raw_run_terminal_command(
         if not raw:
             return "Error: Empty command is not allowed."
 
-        # Hard-block shell chaining/redirection operators since commands run without a shell.
-        # Also block ^ (cmd.exe escape/continuation) and % (variable expansion
-        # in cmd.exe / PowerShell environment-variable injection e.g. %COMSPEC%).
-        blocked_fragments = ("&&", "||", "|", ";", "`", "$(", ">", "<", "^", "%")
-        for fragment in blocked_fragments:
-            if fragment in raw:
-                return (
-                    "Error: Shell operators are not allowed in run_terminal_command. "
-                    "Provide a single executable with arguments only."
-                )
+        if any(fragment in raw for fragment in _SHELL_OPERATORS):
+            return _OPERATOR_ERROR
 
         argv = shlex.split(raw, posix=(os.name != "nt"))
         if not argv:
@@ -144,6 +148,9 @@ def _raw_run_terminal_command(
                 )
                 for token in argv
             ]
+
+        # A shell would do this, and the permission check reads the paths this way too.
+        argv[1:] = [str(Path(w).expanduser()) if w[:2] in _HOME_FORMS else w for w in argv[1:]]
 
         executable = Path(argv[0]).name.lower()
         # Strip .exe suffix so "mkdir.exe" and "mkdir" both match.
@@ -218,38 +225,8 @@ def _raw_run_terminal_command(
                     return f"Error: '{p}' does not exist or is a directory (use -r to remove dirs)."
             return f"--- STDOUT ---\nRemoved: {', '.join(removed)}\n\nExit Code: 0"
 
-        if executable in {"cp", "copy"}:
-            if len(argv) < 3:
-                return "Error: cp requires source and destination arguments."
-            src = Path(argv[-2])
-            dst = Path(argv[-1])
-            if not src.is_absolute():
-                src = (target_cwd / src).resolve()
-            if not dst.is_absolute():
-                dst = (target_cwd / dst).resolve()
-            if not src.exists():
-                return f"Error: Source '{src}' does not exist."
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            if src.is_dir():
-                shutil.copytree(src, dst, dirs_exist_ok=True)
-            else:
-                shutil.copy2(src, dst)
-            return f"--- STDOUT ---\nCopied '{src}' → '{dst}'\n\nExit Code: 0"
-
-        if executable in {"mv", "move"}:
-            if len(argv) < 3:
-                return "Error: mv requires source and destination arguments."
-            src = Path(argv[-2])
-            dst = Path(argv[-1])
-            if not src.is_absolute():
-                src = (target_cwd / src).resolve()
-            if not dst.is_absolute():
-                dst = (target_cwd / dst).resolve()
-            if not src.exists():
-                return f"Error: Source '{src}' does not exist."
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(dst))
-            return f"--- STDOUT ---\nMoved '{src}' → '{dst}'\n\nExit Code: 0"
+        if executable in {"cp", "copy", "mv", "move"}:
+            return copy_or_move(executable, argv[1:], target_cwd)
 
         if executable == "echo":
             text = " ".join(argv[1:])
@@ -361,7 +338,7 @@ def _raw_run_shell_script(script: str, cwd: str = ".", timeout: int = 120) -> st
 # the raw function is never called.
 
 
-def _make_guarded_read_file(gate: Any):
+def _make_guarded_read_file(gate: Any) -> Callable[..., str]:
     """Create a permission-gated read_file tool."""
 
     def guarded_read_file(path: str, offset: int | None = None, limit: int | None = None) -> str:
@@ -400,7 +377,7 @@ def _make_guarded_read_file(gate: Any):
     return guarded_read_file
 
 
-def _make_guarded_write_file(gate: Any, checkpoints: Any = None):
+def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[..., str]:
     """Create a permission-gated write_file tool (snapshots before overwriting)."""
 
     def guarded_write_file(path: str, content: str) -> str:
@@ -432,7 +409,7 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None):
     return guarded_write_file
 
 
-def _make_rollback_changes(checkpoints: Any):
+def _make_rollback_changes(checkpoints: Any) -> Callable[..., str]:
     """Create the rollback tool that undoes the most recent file change."""
 
     def rollback_changes(path: str = "") -> str:
@@ -467,11 +444,19 @@ ROLLBACK_CHANGES_SCHEMA = {
 }
 
 
-def _make_guarded_run_terminal(gate: Any):
+def _command_folder(gate: Any, cwd: str) -> str:
+    """Return *cwd*, or the gate's folder for commands if the call names none."""
+    return str(gate.command_folder()) if cwd in {"", "."} else cwd
+
+
+def _make_guarded_run_terminal(gate: Any) -> Callable[..., str]:
     """Create a permission-gated run_terminal_command tool."""
     from hachi.tools._terminal_approval import review_terminal_command
 
     def guarded_run_terminal(command: str, cwd: str = ".") -> str:
+        if any(fragment in command for fragment in _SHELL_OPERATORS):
+            return _OPERATOR_ERROR  # Before a person is asked about a command that can't run.
+        cwd = _command_folder(gate, cwd)
         verdict = review_terminal_command(gate, command, cwd)
         if verdict.denial is not None:
             return verdict.denial
@@ -484,11 +469,12 @@ def _make_guarded_run_terminal(gate: Any):
     return guarded_run_terminal
 
 
-def _make_guarded_run_shell_script(gate: Any):
+def _make_guarded_run_shell_script(gate: Any) -> Callable[..., str]:
     """Create a permission-gated run_shell_script tool."""
     from hachi.tools._terminal_approval import shell_script_denial
 
     def guarded_run_shell_script(script: str, cwd: str = ".") -> str:
+        cwd = _command_folder(gate, cwd)
         # Gate on the shell interpreter name: if the user can run powershell/bash,
         # they can run a script through it.
         shell = "powershell" if os.name == "nt" else "bash"
@@ -539,7 +525,7 @@ RUN_TERMINAL_COMMAND_SCHEMA = {
             "cwd": {
                 "type": "string",
                 "description": "The working directory where the command should be run. "
-                "Defaults to the current directory ('.').",
+                "Defaults to the folder that your device permissions name.",
             },
         },
         "required": ["command"],
@@ -581,7 +567,9 @@ RUN_SHELL_SCRIPT_SCHEMA = {
 # ==========================================
 
 
-def register_os_tools(registry: ToolRegistry, gate: Any | None = None, checkpoints: Any = None):
+def register_os_tools(
+    registry: ToolRegistry, gate: Any | None = None, checkpoints: Any = None
+) -> None:
     """Mount all OS tools onto the provided ToolRegistry.
 
     If a PermissionGate is provided, all tools are wrapped with permission checks.

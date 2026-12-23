@@ -105,7 +105,7 @@ def _tokenize(command: str) -> list[str]:
         return command.strip().split()
 
 
-def _extract_path_args(stem: str, args: list[str]) -> list[str]:
+def path_operands(stem: str, args: list[str]) -> list[str]:
     """Return path operand tokens for *stem*, skipping option flags and value args."""
     skip_next_for = _VALUE_FLAGS.get(stem, frozenset())
     paths: list[str] = []
@@ -334,8 +334,13 @@ def _check_cwd(gate: PathGate, stem: str, raw_cwd: str) -> tuple[Path | None, st
     if not decision.allowed:
         is_unrestricted = getattr(gate, "tier", None) == "unrestricted"
         is_blocked = "blocked directory" in decision.reason
-        if is_blocked or not is_unrestricted or stem in _FS_CWD_STEMS:
+        if is_blocked:
             return None, f"Permission Denied: {decision.reason}"
+        if not is_unrestricted or stem in _FS_CWD_STEMS:
+            return None, (
+                f"Permission Denied: '{effective_cwd}' is not in your allowed directories, so no "
+                "command can run there. Set cwd to an allowed folder."
+            )
     return effective_cwd, None
 
 
@@ -345,7 +350,7 @@ def _check_command_paths(
     if stem == "git":
         return _check_git_paths(gate, argv, effective_cwd)
 
-    args = _extract_path_args(stem, argv[1:])
+    args = path_operands(stem, argv[1:])
     if stem in _LIST_STEMS:
         targets = (
             [_resolve_against(tok, effective_cwd) for tok in args] if args else [effective_cwd]
