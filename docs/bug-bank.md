@@ -4334,3 +4334,28 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Test what people install, which isn't what the lock file says.
   Give a dependency an upper bound when you pass it objects of another library, or use its private parts.
 - Locked by: `scripts/smoke_installed.py`, in `ci.yml` and `release.yml`.
+
+### BB-408: A schedule that you added next to a running gateway disappeared
+
+- Symptom: `hachi schedule add` said "Scheduled" while the gateway ran, but the job never fired, and minutes later it was gone from `schedules.json`.
+  `hachi schedule remove` said "Removed", but the job went on and came back.
+  This is the other half of BB-45, which covered only sessions in one process.
+- Root cause: `Scheduler` read the file once and wrote its whole copy back after each run.
+  The file lock covered each read and each write, but not the time between them.
+- Fix: Every method of `Scheduler` reads the file again, and a change holds the lock from the read to the write.
+  A damaged file is moved aside first, so the next write doesn't replace it.
+- Avoid: A lock around a read and another around a write protect nothing.
+  Hold one lock from the read to the write, and test with two objects that don't share memory.
+- Locked by: `tests/unit/jobs/test_schedules_in_two_processes.py`.
+
+### BB-409: A schedule ran twice
+
+- Symptom: After a crash or a restart during a run, the whole run was repeated, with the messages that it had sent already.
+  `hachi schedule run-due` next to a running gateway ran a job that the gateway was running.
+- Root cause: A run was written down only after it had ended.
+  Until then, the schedule looked due to every process and to the next start.
+- Fix: A run is claimed in `schedules-runs.json` before it starts, and its process holds an operating system lock for as long as the run goes on.
+  When the lock is free but the run never ended, its process died: the run is recorded as interrupted, and the schedule goes on with its next time.
+- Avoid: Write down that something with side effects starts, before it starts.
+  A run that may have sent something is reported, not repeated.
+- Locked by: `tests/unit/jobs/test_schedules_in_two_processes.py` and `tests/unit/jobs/test_schedule_runs.py`.

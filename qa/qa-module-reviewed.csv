@@ -442,7 +442,9 @@ tests/unit/integrations/test_rest_secret_transport.py,Security & Trust
 tests/unit/integrations/test_runtime_failures.py,Tools & Integrations
 tests/unit/jobs/test_retention_sweep_steps.py,Jobs & Scheduling
 tests/unit/jobs/test_schedule_dedup.py,Jobs & Scheduling
+tests/unit/jobs/test_schedule_runs.py,Jobs & Scheduling
 tests/unit/jobs/test_schedule_store_load.py,Jobs & Scheduling
+tests/unit/jobs/test_schedules_in_two_processes.py,Jobs & Scheduling
 tests/unit/og_engine/test_engine_passes.py,Agent Orchestration
 tests/unit/og_engine/test_parse_node_blocks.py,Agent Orchestration
 tests/unit/og_engine/test_search_order.py,Search & Retrieval

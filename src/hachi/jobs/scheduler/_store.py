@@ -2,71 +2,90 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
-import os
-import tempfile
 import threading
-from pathlib import Path
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
-from hachi.core.storage import file_lock
+from hachi.core.storage import atomic_write_json, file_lock, quarantine_corrupt_file
+from hachi.jobs.scheduler._runs import RunLog
 from hachi.jobs.scheduler._schedule import Schedule
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
 logger = logging.getLogger(__name__)
+
+# What bad or too deeply nested JSON, or a record that isn't a schedule, raises.
+_UNREADABLE = (ValueError, TypeError, KeyError, RecursionError)
 
 
 class ScheduleStore:
     """JSON-backed persistence for schedules (survives restart).
 
-    **Cross-process safety**: reads and writes are serialized with a cross-process
-    advisory file lock (:func:`hachi.core.storage.file_lock`) in addition to
-    the in-process :class:`threading.RLock`.  This prevents the TUI process and a
-    background daemon that share the same ``schedules.json`` from racing each other
-    (last-write-wins corruption, double-fires on stale ``next_run``).
+    **Cross-process safety**: a cross-process advisory file lock
+    (:func:`hachi.core.storage.file_lock`) and an in-process lock guard every access. To
+    change the schedules, hold :meth:`locked` around :meth:`read` and :meth:`write`, so a
+    change that another process made in between isn't lost (BB-408).
 
-    **Atomic saves**: :meth:`save` writes to a sibling temp file and uses
-    :meth:`pathlib.Path.replace` (atomic on Windows and POSIX when source/dest are on the
-    same filesystem) so a crash mid-write never leaves a partial/corrupt JSON file.
+    **Atomic writes**: the file is replaced as a whole, so a crash never leaves half of one.
+
+    Attributes:
+        runs: The runs of the schedules, which the same lock covers.
     """
 
     def __init__(self, path: Path) -> None:
         self._path = path
         self._lock = threading.RLock()
+        self.runs = RunLog(path.with_name(f"{path.stem}-runs.json"))
+
+    @contextmanager
+    def locked(self) -> Iterator[None]:
+        """Keep every other thread and process out of the schedules and their runs.
+
+        The lock can't be taken twice, so :meth:`load` and :meth:`save` would wait forever
+        in this block.
+        """
+        with self._lock, file_lock(self._path):
+            yield
+
+    def read(self) -> list[Schedule] | None:
+        """Return the saved schedules, or None if the file is damaged. Needs :meth:`locked`.
+
+        A damaged file is renamed, so that the next write doesn't replace what is in it.
+
+        Raises:
+            OSError: If the file is there but can't be opened.
+        """
+        try:
+            return self._parse()
+        except _UNREADABLE as e:
+            logger.warning("Failed to load schedules from %s: %s", self._path, e)
+            quarantine_corrupt_file(self._path)
+            return None
+
+    def write(self, schedules: list[Schedule]) -> None:
+        """Replace the saved schedules. Needs :meth:`locked`."""
+        atomic_write_json(self._path, [s.to_dict() for s in schedules])
 
     def load(self) -> list[Schedule]:
-        """Load schedules from disk, acquiring both the in-process and file locks."""
-        with self._lock, file_lock(self._path):
-            if not self._path.exists():
-                return []
-            # An unreadable file, bad or too deeply nested JSON, or a record that
-            # isn't a schedule.
+        """Return the saved schedules, or none if the file can't be read."""
+        with self.locked():
             try:
-                raw = json.loads(self._path.read_text(encoding="utf-8"))
-                return [Schedule.from_dict(d) for d in raw]
-            except (OSError, ValueError, TypeError, KeyError, RecursionError) as e:
+                return self._parse()
+            except (OSError, *_UNREADABLE) as e:
                 logger.warning("Failed to load schedules from %s: %s", self._path, e)
                 return []
 
     def save(self, schedules: list[Schedule]) -> None:
-        """Persist schedules atomically via a temp file and ``Path.replace``."""
-        with self._lock, file_lock(self._path):
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            payload = json.dumps([s.to_dict() for s in schedules], indent=2)
-            # Write to a sibling temp file first; the replace is atomic when
-            # source and destination are on the same filesystem volume.
-            fd, tmp_name = tempfile.mkstemp(
-                dir=self._path.parent,
-                prefix=".schedules-",
-                suffix=".tmp",
-            )
-            tmp_path = Path(tmp_name)
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    fh.write(payload)
-                tmp_path.replace(self._path)
-            except Exception:
-                # Best-effort cleanup of the temp file on failure.
-                with contextlib.suppress(OSError):
-                    tmp_path.unlink()
-                raise
+        """Replace the saved schedules, whatever another process wrote in the meantime."""
+        with self.locked():
+            self.write(schedules)
+
+    def _parse(self) -> list[Schedule]:
+        if not self._path.exists():
+            return []
+        raw = json.loads(self._path.read_text(encoding="utf-8"))
+        return [Schedule.from_dict(d) for d in raw]
