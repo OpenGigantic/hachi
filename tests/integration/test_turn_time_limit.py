@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import threading
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -81,29 +80,20 @@ def test_a_silent_model_ends_with_the_turn(chosen: ModelServer) -> None:
     assert reply.endswith("Partial: Noted.")
 
 
-class _AfterTheText:
-    """Stops a turn once its text has arrived, and keeps the model's server silent then."""
-
-    def __init__(self, server: ModelServer, loop: ExecutionLoop) -> None:
-        self._loop = loop
-        self._tell = loop.on_event
-        self._is_over = threading.Event()
-        server.during_answer = lambda: self._is_over.wait(5) and None
-        loop.on_event = self._on_event
-
-    def _on_event(self, name: str, data: dict[str, Any]) -> None:
-        self._tell(name, data)
-        if name == "text_delta":
-            self._loop.cancel()
-
-
 def _cut_off(server: ModelServer, loop: ExecutionLoop, ended_by: str) -> None:
     """Let the next answer of *loop* end after its first words."""
-    if ended_by == "Stop":
-        _AfterTheText(server, loop)
-    else:
-        server.during_answer = lambda: time.sleep(3)
-        loop.max_wall_seconds = 1
+    server.during_answer = lambda: time.sleep(10)
+    if ended_by == "time limit":
+        loop.max_wall_seconds = 3  # A busy computer needs time for the first words.
+        return
+    tell = loop.on_event
+
+    def _stop_after_the_text(name: str, data: dict[str, Any]) -> None:
+        tell(name, data)
+        if name == "text_delta":
+            loop.cancel()
+
+    loop.on_event = _stop_after_the_text
 
 
 @pytest.mark.parametrize("ended_by", ["time limit", "Stop"])
@@ -155,20 +145,20 @@ def test_the_call_of_a_sub_agent_that_a_stop_ends_is_counted(
     configure(chosen, "openai-compatible", "own-model")
     chosen.calls = [{"name": "delegate_task", "input": {"role": "researcher", "task": "look"}}]
     session = boot()
-    steps = iter([lambda: None, lambda: (session.loop.cancel(), time.sleep(3))])
+    steps = iter([lambda: None, lambda: (session.loop.cancel(), time.sleep(10))])
     chosen.during_answer = lambda: next(steps, lambda: None)() and None
 
     session.chat("go")
 
-    def _counted() -> int:
-        return session.loop.cost_tracker.snapshot().call_count
+    def _spent() -> dict[str, float | int]:
+        """What the chat calls used, without the one that writes a title."""
+        return session.loop.cost_tracker.per_feature_snapshot()["chat"]
 
-    ends_at = time.monotonic() + 10
-    while _counted() < 2 and time.monotonic() < ends_at:
+    ends_at = time.monotonic() + 20
+    while _spent()["call_count"] < 2 and time.monotonic() < ends_at:
         time.sleep(0.05)
-    spent = session.loop.cost_tracker.snapshot()
-    assert (len(chosen.chats), spent.call_count) == (2, 2)
-    assert spent.input_tokens > 2_000  # The first call used 1,000.
+    assert (len(chosen.chats), _spent()["call_count"]) == (2, 2)
+    assert _spent()["input_tokens"] > 2_000  # The first call used 1,000.
 
 
 @pytest.mark.parametrize("ended_by", ["time limit", "Stop"])
