@@ -5,9 +5,15 @@ import { SkipLink } from '../components/shell/SkipLink';
 import { GovernanceBar } from '../components/shell/GovernanceBar';
 import { GlobalOverlays, ReconnectingBanner } from '../components/overlays';
 import { useStore } from '../lib/store/store';
+import { SignInGate } from '../features/sign-in/SignInGate';
 import { bootstrapLiveData } from '../lib/data/bootstrap';
+import { useGatewayHeartbeat } from '../lib/hooks/useGatewayHeartbeat';
 import { useIsMobile } from '../lib/hooks/useMediaQuery';
 import { useBodyScrollLock } from '../lib/hooks/useBodyScrollLock';
+
+const loadAgain = () => void bootstrapLiveData();
+// Start over with the token, so nothing on the page is left from before.
+const reloadPage = () => window.location.reload();
 
 function RootLayout() {
   const theme = useStore((s) => s.theme);
@@ -42,6 +48,7 @@ function RootLayout() {
   useEffect(() => {
     if (dataMode === 'live') void bootstrapLiveData();
   }, [dataMode]);
+  useGatewayHeartbeat(dataMode === 'live', loadAgain);
 
   return (
     <div
@@ -59,46 +66,48 @@ function RootLayout() {
         fontSize: '14px',
       }}
     >
-      {/* Everything except the overlay layer, made inert while a page-level
+      <SignInGate onSignedIn={reloadPage}>
+        {/* Everything except the overlay layer, made inert while a page-level
           overlay is open so background pointer/keyboard/AT interaction is blocked. */}
-      <div
-        ref={appRef}
-        aria-hidden={anyOverlayOpen || undefined}
-        style={{
-          display: 'flex',
-          flexDirection: isMobile ? 'column' : 'row',
-          flex: 1,
-          minWidth: 0,
-          minHeight: 0,
-          overflow: 'hidden',
-        }}
-      >
-        {/* On mobile: Sidebar renders only the top-bar + drawer overlay.
-            On desktop: Sidebar renders the fixed left panel. */}
-        <SkipLink targetId="hachi-main" />
-        <Sidebar />
-        <main
-          id="hachi-main"
-          tabIndex={-1}
+        <div
+          ref={appRef}
+          aria-hidden={anyOverlayOpen || undefined}
           style={{
+            display: 'flex',
+            flexDirection: isMobile ? 'column' : 'row',
             flex: 1,
             minWidth: 0,
-            // On mobile full height minus the 52px top-bar rendered inside Sidebar
             minHeight: 0,
-            position: 'relative',
-            display: 'flex',
-            flexDirection: 'column',
             overflow: 'hidden',
           }}
         >
-          <ReconnectingBanner />
-          <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-            <Outlet />
-          </div>
-          <GovernanceBar />
-        </main>
-      </div>
-      <GlobalOverlays />
+          {/* On mobile: Sidebar renders only the top-bar + drawer overlay.
+            On desktop: Sidebar renders the fixed left panel. */}
+          <SkipLink targetId="hachi-main" />
+          <Sidebar />
+          <main
+            id="hachi-main"
+            tabIndex={-1}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              // On mobile full height minus the 52px top-bar rendered inside Sidebar
+              minHeight: 0,
+              position: 'relative',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <ReconnectingBanner />
+            <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+              <Outlet />
+            </div>
+            <GovernanceBar />
+          </main>
+        </div>
+        <GlobalOverlays />
+      </SignInGate>
     </div>
   );
 }

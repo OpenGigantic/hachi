@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/data/client';
 import { useStore } from '../../lib/store/store';
+import { useSignIn } from '../sign-in/store';
 import { routeTree } from '../../routeTree.gen';
 
 const get = vi.hoisted(() => vi.fn());
@@ -33,6 +34,7 @@ let sources: () => Promise<{ items: object[] }>;
 beforeEach(() => {
   facts = [PUNE, DOG];
   sources = async () => ({ items: [SAID] });
+  useSignIn.setState({ status: 'open' }); // The fake gateway has accepted the page.
   vi.stubGlobal('scrollTo', vi.fn());
   vi.stubGlobal('matchMedia', () => ({
     matches: false,

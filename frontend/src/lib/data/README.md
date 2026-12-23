@@ -95,7 +95,7 @@ Shapes are derived from `src/hachi/`; verify against the source if unsure.
   - `PendingApproval = { request_id: string; operation: string; tool: string; target: string; reason: string; policy_summary: string }`
 - `POST /approvals/{request_id}` body `{ action: "approve"|"deny"|"allow_once"; rationale?: string }` → `{ resolved: true }`
 - `GET /permissions/audit?limit=50` → `PermissionAudit[]`
-  - `PermissionAudit = { operation: string; tool: string; target: string; decision: string; reason: string }`
+  - `PermissionAudit = { operation: string; tool: string; target: string; decision: string; reason: string; timestamp: string; request_id: string }`, oldest first, from every open session that the caller may see
 - Map to UI `Approval` (types.ts).
   The UI `Approval` has rich fields (icon/risk/expiresAt/totalMs) the gateway lacks, so synthesize sensible defaults (risk from operation heuristics, no countdown / expiresAt:0).
   Map decisions allow→"allow_once", always→"approve", decline→"deny".
@@ -125,6 +125,7 @@ Shapes are derived from `src/hachi/`; verify against the source if unsure.
   Event types include `text.stream.delta` (payload `{ text }`), `tool.call.started`/`tool.call.completed` (payload `{ name, ... }`), `permission.requested`, `session.chat.completed`, `usage.updated` (payload `{ total_tokens, estimated_cost_usd }`).
 - Replace the simulated `stream()` timers in `store.ts` (`startTask`/`sendMessage`, `stopStreaming`, `icAllow`/`icDeny`) with: create-session-once → POST message in background → open SSE → append `text.stream.delta` to the hachi message text; turn tool events into action cards; `usage.updated` → taskSpent/spent; `permission.requested` → inContext leash.
   Keep the mock path when `USE_MOCKS`.
+- `GET /sessions/search?query=<text>&limit=5` → `ConversationSearchResponse` in `schema.d.ts`: the caller's conversations with a message that matches, for the command palette.
 - `GET /sessions?limit=10` → recent sessions (verify the shape through `core/sessions/_store.py` `get_recent_sessions`) → UI `Session[]`.
 - Live run (`run.tsx`): if time permits, drive `runLines`/`runPack`/`runSteps` from the same SSE stream; otherwise leave the existing simulation and add a `// TODO(live-run)`.
 

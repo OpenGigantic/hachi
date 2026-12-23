@@ -244,6 +244,43 @@ describe('Approvals: past decisions and audit', () => {
     expect(screen.queryByText(/No decisions yet/)).toBeNull();
   });
 
+  it('lists the decisions that the gateway remembers, newest first (BB-450)', async () => {
+    const decided = (request_id: string, tool: string, decision: string, minutesAgo: number) => ({
+      request_id,
+      tool,
+      decision,
+      timestamp: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+    });
+    serve(
+      [],
+      [
+        decided('req-1', 'read_file', 'requested', 9),
+        decided('req-1', 'read_file', 'deny', 8),
+        decided('req-2', 'run_command', 'approve', 3),
+      ],
+    );
+    render(<Approvals />);
+
+    await screen.findByText('run_command');
+    const rows = screen.getAllByText(/ago$/).map((row) => row.textContent);
+    expect(rows).toEqual(['always allowed · 3m ago', 'declined · 8m ago']);
+  });
+
+  it('lists a decision made on this page once after the gateway reports it (BB-450)', async () => {
+    serve([SHELL]);
+    render(<Approvals />);
+    const card = await screen.findByRole('group', { name: 'run_command' });
+    fireEvent.click(within(card).getByRole('button', { name: 'Allow once' }));
+    cleanup();
+
+    const timestamp = new Date().toISOString();
+    serve([], [{ ...SHELL, tool: 'run_command', decision: 'allow_once', timestamp }]);
+    render(<Approvals />);
+
+    await screen.findByText('Nothing pending');
+    expect(screen.getAllByText(/allowed once/)).toHaveLength(1);
+  });
+
   it('hides the permission audit unless operator mode is on', async () => {
     serve([], [{ operation: 'shell', target: 'npm install', decision: 'approve' }]);
     render(<Approvals />);

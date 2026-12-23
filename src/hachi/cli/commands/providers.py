@@ -8,12 +8,14 @@ from typing import TYPE_CHECKING
 import typer
 from rich.console import Console
 from rich.panel import Panel
+from rich.text import Text
 
 from hachi.core.config import load_effective_config, read_env
 from hachi.core.security import create_default_secret_store
 
 if TYPE_CHECKING:
     from hachi.core.config import ProviderSettings
+    from hachi.core.security import SecretStore
 
 console = Console()
 
@@ -203,6 +205,16 @@ def models(
         )
 
 
+def _delete_secret(store: SecretStore, name: str) -> None:
+    """Delete a secret, or say that there is none with this name and exit."""
+    is_recorded = any(row.get("name") == name for row in store.list_metadata())
+    if not is_recorded and store.get(name) is None:
+        console.print(f"[yellow]Not found:[/yellow] {name!r}")
+        raise typer.Exit(1)
+    store.delete(name)
+    console.print(f"Deleted secret metadata and value for: [cyan]{name}[/cyan]")
+
+
 def secrets(
     list_only: bool = typer.Option(False, "--list", help="List stored secret metadata."),
     delete: str | None = typer.Option(None, "--delete", help="Delete a secret by logical name."),
@@ -219,13 +231,12 @@ def secrets(
 
     if check:
         console.print(
-            Panel(json.dumps(store.healthcheck(), indent=2), title="Secret backend health")
+            Panel(Text(json.dumps(store.healthcheck(), indent=2)), title="Secret backend health")
         )
         return
 
     if delete:
-        store.delete(delete)
-        console.print(f"Deleted secret metadata and value for: [cyan]{delete}[/cyan]")
+        _delete_secret(store, delete)
         return
 
     if set_key:
@@ -247,14 +258,10 @@ def secrets(
                 raise typer.Exit(1)
         else:
             if not sys.stdin.isatty():
-                console.print(
-                    "[red]--set needs NAME=VALUE when stdin is not a terminal.[/red]"
-                )
+                console.print("[red]--set needs NAME=VALUE when stdin is not a terminal.[/red]")
                 console.print(f"Run: hachi secrets --set {name}=<your-key>")
                 raise typer.Exit(1)
-            value = typer.prompt(
-                f"Value for '{name}'", hide_input=True, confirmation_prompt=True
-            )
+            value = typer.prompt(f"Value for '{name}'", hide_input=True, confirmation_prompt=True)
             if not value:
                 console.print("[red]No value provided. The secret was not saved.[/red]")
                 raise typer.Exit(1)
@@ -264,7 +271,7 @@ def secrets(
 
     if list_only:
         rows = store.list_metadata()
-        console.print(Panel(json.dumps(rows, indent=2), title="Secret Metadata"))
+        console.print(Panel(Text(json.dumps(rows, indent=2)), title="Secret Metadata"))
         return
 
     console.print("Use --list, --delete <name>, --set <key>, or --check")

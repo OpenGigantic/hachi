@@ -36,7 +36,6 @@ import threading
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -302,22 +301,12 @@ class ProcessSharedServices:
         from hachi.core.config import MemorySettings, get_hachi_paths
         from hachi.core.mcp import MCPManager
         from hachi.core.memory import resolve_provider
-        from hachi.og_engine.engine import SkillEngine
+        from hachi.gateway.skill_library import load_skill_library
 
         paths = get_hachi_paths()
 
         # --- SkillEngine (shared read-mostly index) ---
-        skill_engine = SkillEngine(agent_role="orchestrator")
-        default_skills_dir = Path(__file__).parent.parent / "default_skills"
-        try:
-            skill_engine.load_directory(paths.skills_dir)
-        except OSError:
-            logger.warning("ProcessSharedServices: workspace skill indexing failed", exc_info=True)
-        try:
-            if default_skills_dir.exists():
-                skill_engine.load_defaults(default_skills_dir, overrides_dir=paths.skills_dir)
-        except OSError:
-            logger.warning("ProcessSharedServices: default-skills indexing failed", exc_info=True)
+        skill_engine = load_skill_library(paths.skills_dir)
 
         # --- MCPManager (shared MCP subprocess pool) ---
         mcp_manager = MCPManager()

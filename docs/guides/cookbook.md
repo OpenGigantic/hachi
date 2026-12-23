@@ -86,7 +86,8 @@ hachi run --once "What files changed in the last git commit?"
 It's useful in shell scripts and CI.
 
 Only the reply goes to stdout.
-Errors, warnings, and the next step to take go to stderr.
+Errors and the next step to take go to stderr.
+Hachi's log records go to `gateway.log` in the state folder, which `hachi config --paths` shows.
 When a reply is cut off or breaks off, stdout has the part that arrived, with a note at the end that says so.
 The exit status says whether the task was finished:
 
@@ -390,10 +391,15 @@ Schedules are saved in `schedules.json` in Hachi's state folder and survive rest
 CLI management:
 
 ```bash
+hachi schedule add briefing "Send me a morning briefing" --cron "0 8 * * 1-5"
 hachi schedule list
-hachi schedule show <schedule-id>     # its last runs, and why one didn't complete
-hachi schedule remove <schedule-id>
+hachi schedule show briefing          # its last runs, and why one didn't complete
+hachi schedule pause briefing
+hachi schedule remove briefing
 ```
+
+A schedule goes by its name, its id, or the start of its id.
+`--cron` times are in UTC, and `add` also shows the next run in your time zone.
 
 ## Run the agent as an always-on background daemon
 
@@ -423,7 +429,7 @@ hachi daemon install --host 0.0.0.0 --port 8888
 ```
 
 Logs go to `{state_dir}/gateway.log`.
-Find the path with `hachi doctor --json | jq -r '.state_dir'`.
+Find the path with `hachi config --paths`.
 
 Platforms: macOS (launchd) · Linux (systemd --user) · Windows (Task Scheduler).
 

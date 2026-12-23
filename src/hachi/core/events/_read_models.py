@@ -68,6 +68,8 @@ class PermissionAuditSnapshot:
     target: str
     decision: str
     reason: str
+    timestamp: str
+    request_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -407,6 +409,8 @@ class RuntimeReadModelStore:
                         target=str(event.payload.get("target", "")),
                         decision="requested",
                         reason="Pending decision",
+                        timestamp=event.timestamp,
+                        request_id=str(event.payload.get("request_id", "")),
                     )
                 )
 
@@ -418,6 +422,8 @@ class RuntimeReadModelStore:
                         target=str(event.payload.get("target", "")),
                         decision=str(event.payload.get("decision", "unknown")),
                         reason=str(event.payload.get("reason", "")),
+                        timestamp=event.timestamp,
+                        request_id=str(event.payload.get("request_id", "")),
                     )
                 )
 

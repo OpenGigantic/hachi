@@ -1,0 +1,21 @@
+.page {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+}
+
+/* The answer usually comes at once, so the text appears only when it takes longer. */
+.waiting {
+  color: var(--hachi-muted);
+  font: var(--text-body);
+  animation: appear var(--dur-fast) var(--ease) 0.4s both;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}

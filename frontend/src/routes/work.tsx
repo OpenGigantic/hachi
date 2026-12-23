@@ -29,6 +29,7 @@ import { loadOperator } from '../lib/data/domains/operator';
 import { useFocusTrap } from '../lib/hooks/useFocusTrap';
 import { Button } from '../components/ui/Button';
 import { PendingCard } from '../components/ui/PendingCard';
+import { NothingHere } from '../features/work/components/NothingHere';
 import { WorkTaskActions } from '../features/work/components/WorkTaskActions';
 import styles from '../features/work/Work.module.css';
 import { statusMeta } from '../lib/ui/status';
@@ -1636,6 +1637,13 @@ export function Work() {
     navigate({ to: '/conversation' });
   };
 
+  // Hachi sets up a routine when you ask for one, so begin the message and keep a draft.
+  const goRoutine = () => {
+    const { composer, setComposer } = useStore.getState();
+    if (!composer.trim()) setComposer('Every weekday at 8:00, ');
+    goChat();
+  };
+
   // build tab definitions
   const tabsDef: { k: string; label: string }[] = [
     { k: 'active', label: 'Active' },
@@ -1988,31 +1996,7 @@ export function Work() {
             {!loadedWork ? (
               <PendingCard label="Loading work…" />
             ) : workEmpty ? (
-              <div
-                style={{
-                  textAlign: 'center',
-                  padding: '48px 0',
-                  color: 'var(--hachi-muted)',
-                  fontSize: '14px',
-                  lineHeight: '22px',
-                }}
-              >
-                Nothing here yet.{' '}
-                <button
-                  onClick={goChat}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: 'var(--hachi-trust)',
-                    font: '500 14px var(--font-body)',
-                    cursor: 'pointer',
-                    padding: 0,
-                  }}
-                >
-                  Start a task
-                </button>{' '}
-                or set up a routine.
-              </div>
+              <NothingHere onStartTask={goChat} onSetUpRoutine={goRoutine} />
             ) : null}
           </div>
         )}

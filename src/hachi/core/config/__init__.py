@@ -8,9 +8,9 @@ misspelled keys and bad values in the file, ``_cost_caps`` checks a spending cap
 user sets, ``_enforced_caps`` adds the caps that the environment sets, ``_paths``
 resolves Hachi's folders, ``_timezones`` resolves the user's timezone, ``_permission_tier``
 saves the permission tier and tells which one is in force, ``_onboarding`` runs
-first-run setup, ``_first_start`` keeps that setup off a provider the user chose,
-``_installation`` tells how Hachi was installed, and ``_suggestion_chips`` picks the
-starter prompts.
+first-run setup, ``_automatic_provider`` finds a provider that it may choose by itself,
+``_first_start`` keeps it off a provider the user chose, ``_installation`` tells how Hachi
+was installed, and ``_suggestion_chips`` picks the starter prompts.
 """
 
 from typing import TYPE_CHECKING
@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from hachi.core.config._automatic_provider import find_ready_provider
     from hachi.core.config._cost_caps import InvalidCostCapError, parse_cost_cap
     from hachi.core.config._enforced_caps import resolve_enforced_caps
     from hachi.core.config._first_start import load_saved_settings, write_first_permissions
@@ -85,6 +86,7 @@ if TYPE_CHECKING:
     from hachi.core.config._validate import validate_config
 
 _EXPORTS = {
+    "find_ready_provider": "_automatic_provider",
     "SettingsProblem": "_settings_problems",
     "find_bad_values": "_settings_problems",
     "find_unknown_keys": "_settings_problems",
@@ -179,6 +181,7 @@ __all__ = [
     "default_model_for",
     "ensure_directories",
     "find_bad_values",
+    "find_ready_provider",
     "find_unknown_keys",
     "forget_provider_api_key",
     "get_hachi_paths",

@@ -32,7 +32,7 @@ Use `settings.example.toml` (repo root) as a template: copy and rename it, and n
 ## Automatic setup
 
 `hachi serve`, `hachi gateway`, and the terminal UI set up a provider by themselves only while no settings file names one.
-They use the first provider whose API key is in the environment, or Ollama when its command is installed, and keep everything else in the file.
+They use the first provider whose API key is in the environment, or Ollama when its server runs and has a model, and keep everything else in the file.
 With neither, `hachi` in a terminal runs the guided setup.
 
 Once `settings.toml` has a `[provider]` section, a start never changes it.
@@ -206,6 +206,7 @@ Turning one off allows nothing that the tier asks about or refuses.
 | `network_egress` | bool | `true` | Hachi asks before it sends something off your machine |
 | `delete_files` | bool | `true` | Hachi asks before it deletes files |
 
+Change one in the web UI, or with `hachi config-set permissions.ask_before.delete_files false`.
 A change in the web UI applies to open sessions too, once the turn that is running ends.
 When nobody can answer, such as in `hachi run`, a schedule, a sub-agent, or a channel, Hachi refuses the action.
 The refusal names the setting and this file, and `hachi schedule show <id>` shows it for a schedule's last runs.
@@ -520,7 +521,8 @@ This is the closest Windows equivalent of the `export VAR=...` pattern used in U
 | `ANTHROPIC_API_KEY` | unset | API key for the `anthropic` provider. |
 | `OPENAI_API_KEY` | unset | API key for the `openai-compatible` provider. |
 | `OPENROUTER_API_KEY` | unset | API key for the `openrouter` provider (200+ models). |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Base URL for `openai-compatible`. |
+| `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Server for the `anthropic` provider, for chats and for connection checks. |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Base URL for `openai-compatible`, for chats and for connection checks. |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434/v1` | Endpoint for the local `ollama` provider. |
 | `GEMINI_API_KEY` | unset | Free API key for the `gemini` provider (get one at https://aistudio.google.com/). |
 | `GOOGLE_AI_API_KEY` | unset | Alias for `GEMINI_API_KEY` (checked if the primary is unset). |
@@ -651,6 +653,11 @@ The page moves the token into `sessionStorage` for that tab and removes the frag
 The server panel and the logs print the base URL only.
 `HACHI_NO_BROWSER=1`, or a browser that refuses to open, leaves you with the base URL to open yourself, without the token.
 
+A page without a valid token shows a sign-in form instead of the app.
+Paste the token there, or a link that ends in `#token=<token>`.
+The token is the value of `HACHI_GATEWAY_API_TOKEN` when you set it, the content of `HACHI_GATEWAY_API_TOKEN_FILE` when you set that, and otherwise the content of `~/.hachi/gateway-token`.
+Each tab signs in on its own, and closing the tab forgets the token.
+
 ## Channels & outbound calls
 
 | Variable | Default | Purpose |
@@ -744,7 +751,7 @@ hachi daemon uninstall
 | Linux | systemd user service (`systemctl --user enable --now`) | `~/.config/systemd/user/hachi.service` |
 | Windows | Task Scheduler (`schtasks /sc ONLOGON`) | Task name: `Hachi Gateway` |
 
-The daemon writes stdout/stderr to `{state_dir}/gateway.log` (run `hachi doctor --json | jq .state_dir` to find the path).
+The daemon writes stdout/stderr to `{state_dir}/gateway.log` (run `hachi config --paths` to find the path).
 
 ### Schedule runner
 

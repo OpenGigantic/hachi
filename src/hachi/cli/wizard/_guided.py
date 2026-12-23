@@ -31,6 +31,7 @@ from hachi.core.config import (
     OnboardingService,
     ProviderProbeResult,
     default_api_key_env_for,
+    find_ready_provider,
     get_hachi_paths,
     load_effective_config,
     parse_cost_cap,
@@ -291,10 +292,11 @@ def _choose_provider(
         else None
     )
 
+    model: str | None = None
     if not chosen_kind:
         if inputs.yes:
-            best = inputs.service.best_provider_from_env()
-            chosen_kind = str(best["kind"]) if best else "anthropic"
+            best = find_ready_provider(inputs.service) or {"kind": "anthropic"}
+            chosen_kind, model = best["kind"], best.get("model")
             console.print(f"  [green]✓[/green] Auto-selected [bold]{chosen_kind}[/bold]")
         else:
             provider_options, default_idx = _build_provider_options(
@@ -320,16 +322,15 @@ def _choose_provider(
     # "Custom / self-hosted" is collected here, then folded into the ordinary
     # openai-compatible flow so the rest of setup is identical.
     custom_base_url: str | None = None
-    custom_model: str | None = None
     if chosen_kind == CUSTOM_ENDPOINT_KIND:
-        custom_base_url, custom_model = _resolve_custom_endpoint(inputs, base_url)
+        custom_base_url, model = _resolve_custom_endpoint(inputs, base_url)
         chosen_kind = "openai-compatible"
 
     return _ProviderChoice(
         kind=chosen_kind,
         kept=kept_provider,
         custom_base_url=custom_base_url,
-        custom_model=custom_model,
+        model=model,
     )
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 from click.testing import Result
 from typer.testing import CliRunner
@@ -537,3 +538,85 @@ def test_the_gateway_setup_state_follows_the_configured_provider(
     assert state["needs_setup"] is not has_key
     assert machine.settings_bytes() == before
     assert load_effective_config().provider.model == "sarvam-105b"
+
+
+# ── an installed Ollama ─────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def ollama(machine: _Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Install the ``ollama`` command. Its server isn't running until a test starts it."""
+    machine.install_ollama()
+    _serve_models(monkeypatch, None)
+
+
+def _serve_models(monkeypatch: pytest.MonkeyPatch, models: list[str] | None) -> None:
+    """Answer as an Ollama server that has *models*, or refuse the connection for None."""
+
+    def answer(_self: object, request: httpx.Request) -> httpx.Response:
+        if models is None:
+            raise httpx.ConnectError("Connection refused", request=request)
+        return httpx.Response(200, json={"models": [{"name": name} for name in models]})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
+
+
+@pytest.mark.usefixtures("ollama")
+@pytest.mark.parametrize("models", [None, [], ["nomic-embed-text:latest"]])
+def test_an_ollama_that_cannot_answer_does_not_skip_the_setup(
+    machine: _Machine, monkeypatch: pytest.MonkeyPatch, models: list[str] | None
+) -> None:
+    """BB-443: the first start chose an Ollama that wasn't running, and every message failed."""
+    _serve_models(monkeypatch, models)
+    machine.sit_at_terminal()
+
+    machine.run([])
+
+    assert machine.wizard_runs == 1
+
+
+@pytest.mark.usefixtures("ollama")
+@START_COMMANDS
+def test_a_start_without_a_terminal_does_not_choose_a_stopped_ollama(
+    machine: _Machine, command: list[str]
+) -> None:
+    """BB-443: ``hachi serve`` started with a provider that refused every message."""
+    result = machine.run(command)
+
+    assert "ollama" not in machine.settings()["provider"]["kind"]
+    assert machine.starts == 0
+    assert "hachi quickstart" in result.output
+
+
+@pytest.mark.usefixtures("ollama")
+@pytest.mark.parametrize(
+    ("models", "chosen"),
+    [
+        (["qwen3:8b", "llama3.1:latest"], "llama3.1:latest"),
+        (["nomic-embed-text:latest", "qwen3:8b"], "qwen3:8b"),
+    ],
+)
+def test_a_running_ollama_is_chosen_with_a_model_it_has(
+    machine: _Machine, monkeypatch: pytest.MonkeyPatch, models: list[str], chosen: str
+) -> None:
+    """BB-443: the start chose ``llama3.1`` whether or not Ollama had it."""
+    _serve_models(monkeypatch, models)
+    machine.sit_at_terminal()
+
+    result = machine.run([])
+
+    provider = machine.settings()["provider"]
+    assert (provider["kind"], provider["model"]) == ("ollama", chosen)
+    assert (machine.wizard_runs, machine.starts) == (0, 1), result.output
+
+
+@pytest.mark.usefixtures("ollama")
+def test_setup_command_does_not_choose_a_stopped_ollama(
+    machine: _Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-443: ``hachi setup`` preferred an installed Ollama to the key the user had set."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "placeholder")
+
+    machine.run(["setup"])
+
+    assert machine.settings()["provider"]["kind"] == "anthropic"

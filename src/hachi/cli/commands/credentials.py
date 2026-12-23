@@ -56,6 +56,16 @@ def _get_vault() -> CredentialVault:
     return CredentialVault()
 
 
+def _is_stored(vault: CredentialVault, key: str) -> bool:
+    """Return whether the vault has a value for *key*, or a record of one that is gone."""
+    if any(entry["name"] == key for entry in vault.list_token_metadata()):
+        return True
+    try:
+        return vault.get_token(key) is not None
+    except ValueError:  # The vault raises it for a key that it doesn't have.
+        return False
+
+
 # -- hachi set KEY=value [KEY2=value2 ...] ------------------------------------
 
 
@@ -192,9 +202,16 @@ def cred_unset(
     shadow any future vault writes until the shell is restarted.
     """
     vault = _get_vault()
+    is_stored = True
     try:
-        vault.delete_token(key)
-        console.print(f"[green]Removed:[/green] [cyan]{key}[/cyan]")
+        is_stored = _is_stored(vault, key)
+        if is_stored:
+            vault.delete_token(key)
+            console.print(f"[green]Removed:[/green] [cyan]{key}[/cyan]")
+        else:
+            console.print(
+                f"[yellow]Not found:[/yellow] {key!r}. `hachi list-keys` shows what is stored."
+            )
     except Exception as exc:
         console.print(f"[yellow]Warning:[/yellow] could not remove {key!r} from vault: {exc}")
 
@@ -204,6 +221,8 @@ def cred_unset(
             "in the current shell session and will continue to shadow the vault entry "
             "until you restart your shell or unset it manually."
         )
+    if not is_stored:
+        raise typer.Exit(1)
 
 
 # -- keys sub-app aliases (hachi keys set/get/list/unset) ---------------------

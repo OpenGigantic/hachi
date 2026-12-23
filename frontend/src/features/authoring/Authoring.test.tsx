@@ -144,6 +144,13 @@ describe('Authoring loading', () => {
     expect(useStore.getState().authSel).toBe('gone.og');
   });
 
+  it('asks for no source before it knows a target (BB-451)', async () => {
+    data.loadAuthoring.mockReturnValue(new Promise(() => undefined));
+    render(<Authoring />);
+    await act(async () => undefined);
+    expect(data.loadAuthoringSource).not.toHaveBeenCalled();
+  });
+
   it("fetches the selected target's source", async () => {
     show();
     await waitFor(() => expect(data.loadAuthoringSource).toHaveBeenCalledWith('deep_research.og'));

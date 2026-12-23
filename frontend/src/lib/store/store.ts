@@ -423,7 +423,7 @@ const domainDefaults = (): Omit<State, 'operator' | 'theme'> => ({
   ogNodes: USE_MOCKS ? ogNodes : [],
   authTargets: USE_MOCKS ? authTargets : [],
   authSource: USE_MOCKS ? authSource : [],
-  authSel: 'deep_research.og',
+  authSel: USE_MOCKS ? 'deep_research.og' : '',
   authMode: 'diff',
   authAppliedTarget: null,
   ogSel: 'brain',

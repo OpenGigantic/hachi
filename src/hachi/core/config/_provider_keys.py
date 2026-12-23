@@ -31,11 +31,18 @@ def takes_anthropic_key(address: str | None) -> bool:
 
 
 def locate_server(kind: str, base_url: str | None, own_address: str) -> tuple[str, bool]:
-    """Return a provider's address, and whether the vendor's own key belongs to it."""
+    """Return the address that chats use, and whether the vendor's own key belongs to it.
+
+    An address in the environment counts when the settings name none, as it does for chats.
+    """
     if kind == "anthropic":
-        other = other_anthropic_address(base_url)
+        # The Anthropic SDK reads the variable whenever it isn't given another server.
+        other = other_anthropic_address(base_url) or other_anthropic_address(
+            read_env("ANTHROPIC_BASE_URL")
+        )
         return other or own_address, takes_anthropic_key(other)
-    address = (base_url or own_address).rstrip("/")
+    from_env = read_env("OPENAI_BASE_URL") if kind == "openai-compatible" else None
+    address = (base_url or from_env or own_address).rstrip("/")
     return address, address == own_address.rstrip("/")
 
 

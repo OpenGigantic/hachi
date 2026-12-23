@@ -18,6 +18,8 @@ from hachi.gateway.control_plane import GatewayProtocolError, GatewayUnavailable
 if TYPE_CHECKING:
     from hachi.core.sessions import SavedSession
     from hachi.gateway.control_plane import GatewayControlPlane, GatewayEvent
+    from hachi.gateway.schemas.sessions import ConversationMatch
+    from hachi.gateway.session_view import SessionFilter
 
 
 class SavedSessionRuntime(Protocol):
@@ -37,6 +39,11 @@ class SavedSessionRuntime(Protocol):
 
     def unsaved_turn_events(self, gateway_id: str) -> list[GatewayEvent]:
         """Return the events of the turn that runs now, whose messages aren't saved yet."""
+
+    def search_saved_sessions(
+        self, query: str, limit: int, may_see: SessionFilter
+    ) -> list[ConversationMatch]:
+        """Return the conversations that mention a text."""
 
 
 def unknown_session(session_id: str) -> GatewayProtocolError:
@@ -80,6 +87,10 @@ class SavedSessions:
     def unsaved_turn_events(self, gateway_id: str) -> list[GatewayEvent]:
         """Return the events of the turn that runs now, whose messages aren't saved yet."""
         return self._runtime.unsaved_turn_events(gateway_id)
+
+    def search(self, query: str, limit: int, may_see: SessionFilter) -> list[ConversationMatch]:
+        """Return the conversations that mention a text, if the caller may see them."""
+        return self._runtime.search_saved_sessions(query, limit, may_see)
 
     def message_target(self, session_id: str, caller_hash: str | None) -> str:
         """Return the id of the session that a message for *session_id* goes to.

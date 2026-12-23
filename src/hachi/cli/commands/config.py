@@ -9,6 +9,7 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
+from rich.text import Text
 
 from hachi.core.config import (
     InvalidCostCapError,
@@ -48,8 +49,11 @@ def _load_or_exit(key: str = "", value: str = "") -> ResolvedConfig:
         except SettingsFileError:
             if not key:
                 raise
-            section, _, field = key.partition(".")
-            return load_effective_config(cli_overrides={section: {field: value}})
+            section, *fields = key.split(".")
+            override: Any = value
+            for field in reversed(fields):
+                override = {field: override}
+            return load_effective_config(cli_overrides={section: override})
     except SettingsFileError as exc:
         console.print(
             f"[bold red]Hachi can't use your settings.[/bold red]\n{escape(exc.detail)}",
@@ -65,7 +69,9 @@ def config(
 ) -> None:
     """Show the effective resolved configuration."""
     cfg = _load_or_exit().model_dump(mode="python", exclude_none=True)
-    console.print(Panel(json.dumps(cfg, indent=2), title="Effective Config", border_style="cyan"))
+    console.print(
+        Panel(Text(json.dumps(cfg, indent=2)), title="Effective Config", border_style="cyan")
+    )
 
     if show_paths:
         p = get_hachi_paths()
@@ -78,7 +84,9 @@ def config(
         }
         console.print(
             Panel(
-                json.dumps(path_payload, indent=2), title="Canonical Paths", border_style="magenta"
+                Text(json.dumps(path_payload, indent=2)),
+                title="Canonical Paths",
+                border_style="magenta",
             )
         )
 
@@ -199,6 +207,8 @@ _CONFIG_KEY_ALIASES = {
     "max_tokens": "agent.max_tokens",
     "session_cost_cap_usd": "limits.max_session_cost_usd",
 }
+# What the keys of the "Ask before…" switches start with.
+_SWITCHES = "permissions.ask_before."
 
 
 def config_get(
@@ -219,6 +229,7 @@ def config_get(
         "agent.max_tokens": cfg.agent.max_tokens,
         "limits.max_session_cost_usd": cfg.limits.max_session_cost_usd,
         "workspace_dir": str(get_workspace_dir()),
+        **{_SWITCHES + name: on for name, on in cfg.permissions.ask_before},
     }
 
     if key is not None:
@@ -249,6 +260,25 @@ def _save_tier(tier: str) -> str | None:
     return permissions_in_force(paths=paths).notice
 
 
+def _switch_keys(cfg: ResolvedConfig) -> list[str]:
+    return [_SWITCHES + name for name, _on in cfg.permissions.ask_before]
+
+
+def _parse_tier(value: str) -> PermissionTier:
+    if value not in {"sandbox", "guided", "unrestricted"}:
+        console.print("[red]permission tier must be one of:[/red] sandbox, guided, unrestricted")
+        raise typer.Exit(1)
+    # The check above limits value to the three tiers.
+    return cast("PermissionTier", value)
+
+
+def _set_switch(cfg: ResolvedConfig, key: str, value: str) -> None:
+    """Turn the "Ask before…" switch that *key* names on or off."""
+    if value not in ("true", "false"):
+        raise ValueError("use true or false")
+    setattr(cfg.permissions.ask_before, key.removeprefix(_SWITCHES), value == "true")
+
+
 def config_set(
     key: str = typer.Argument(..., help="Dot-separated key, e.g. provider.model."),
     value: str = typer.Argument(..., help="New value (always stored as a string or parsed)."),
@@ -259,6 +289,7 @@ def config_set(
     Writable keys (canonical, with documented aliases):
       provider.model, provider.base_url,
       permissions.tier             (alias: safety_tier),
+      permissions.ask_before.network_egress, permissions.ask_before.delete_files,
       agent.max_tokens             (alias: max_tokens),
       limits.max_session_cost_usd  (alias: session_cost_cap_usd).
     Changes take effect on the next ``hachi run``.
@@ -271,27 +302,23 @@ def config_set(
         elif canonical == "provider.base_url":
             cfg.provider.base_url = value
         elif canonical == "permissions.tier":
-            if value not in {"sandbox", "guided", "unrestricted"}:
-                console.print(
-                    "[red]permission tier must be one of:[/red] sandbox, guided, unrestricted"
-                )
-                raise typer.Exit(1)
-            # The check above limits value to the three tiers.
-            cfg.permissions.tier = cast("PermissionTier", value)
+            cfg.permissions.tier = _parse_tier(value)
         elif canonical == "agent.max_tokens":
             cfg.agent.max_tokens = int(value)
         elif canonical == "limits.max_session_cost_usd":
             cfg.limits.max_session_cost_usd = parse_cost_cap(value, key)
+        elif canonical in _switch_keys(cfg):
+            _set_switch(cfg, canonical, value)
         else:
             console.print(f"[red]Cannot set:[/red] {key!r}  (not a writable key)")
             console.print(
                 "  Writable keys: provider.model, provider.base_url, permissions.tier "
                 "(safety_tier), agent.max_tokens (max_tokens), limits.max_session_cost_usd "
-                "(session_cost_cap_usd)"
+                f"(session_cost_cap_usd), {', '.join(_switch_keys(cfg))}"
             )
             raise typer.Exit(1)
     except (ValueError, TypeError) as exc:
-        console.print(f"[red]Invalid value for {key}:[/red] {exc}")
+        console.print(f"[red]Invalid value for {key}:[/red] {escape(str(exc))}")
         raise typer.Exit(1) from exc
 
     write_global_config(cfg)

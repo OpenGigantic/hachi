@@ -479,7 +479,7 @@ def probe_provider_connection(
         except Exception:
             pass
 
-    if not resolved_key and not explicit_endpoint:
+    if not resolved_key and is_own and not explicit_endpoint:
         portal = PROVIDER_KEY_URLS.get(kind_n, "")
         hint = f" Get one at {portal}" if portal else ""
         return ProviderProbeResult(

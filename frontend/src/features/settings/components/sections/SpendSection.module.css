@@ -228,7 +228,10 @@
 .modalityName {
   font-size: 11px;
   color: var(--hachi-muted);
-  text-transform: capitalize;
+}
+
+.modalityName::first-letter {
+  text-transform: uppercase;
 }
 
 .modalityAmount {

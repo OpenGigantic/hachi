@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/data/client';
 import { newSessionLive } from '../../lib/data/domains/chat';
 import { useStore } from '../../lib/store/store';
+import { useSignIn } from '../sign-in/store';
 import { routeTree } from '../../routeTree.gen';
 
 const get = vi.hoisted(() => vi.fn());
@@ -66,6 +67,7 @@ beforeEach(() => {
   saved = [DOG];
   nextGatewayId = 'gateway-pune';
   taught = async () => ({ items: [] });
+  useSignIn.setState({ status: 'open' }); // The fake gateway has accepted the page.
   vi.stubGlobal('scrollTo', vi.fn());
   vi.stubGlobal('matchMedia', () => ({
     matches: false,

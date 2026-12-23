@@ -175,6 +175,11 @@ class TestAuditEntryFromApi:
         ae = AuditEntry.from_api({"decision": "deny"})
         assert ae.decision == "declined"
 
+    def test_time_of_the_decision(self) -> None:
+        """BB-450: the gateway says when it was."""
+        ae = AuditEntry.from_api({"timestamp": "2026-12-23T09:05:07+00:00"})
+        assert ae.ts == "09:05:07"
+
     def test_passthrough(self) -> None:
         ae = AuditEntry.from_api({"decision": "custom_value"})
         assert ae.decision == "custom_value"

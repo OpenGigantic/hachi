@@ -273,14 +273,8 @@ class UnconfiguredLLMClient(BaseLLMClient):
         raise LLMNotConfiguredError(self._message())
 
     def _message(self) -> str:
-        return (
-            "No LLM provider is configured, so Hachi cannot generate a reply.\n"
-            "Fix it with one of:\n"
-            "  hachi quickstart                 # guided setup (writes the config)\n"
-            "  export ANTHROPIC_API_KEY=sk-ant-...   # or the key for your provider\n"
-            "Then restart the session.\n"
-            + (f"Underlying error: {self.reason}" if self.reason else "")
-        )
+        reason = f": {self.reason.rstrip('.')}." if self.reason else "."
+        return f"Hachi can't use a model yet{reason} Run hachi quickstart to set one up."
 
     def list_models(self) -> list[str]:
         """Discovery is impossible without a credential; never raise (base contract)."""

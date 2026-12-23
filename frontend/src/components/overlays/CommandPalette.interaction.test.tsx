@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { useStore } from '../../lib/store/store';
 import { Sidebar } from '../shell/Sidebar';
 import { CommandPalette } from './CommandPalette';
@@ -29,11 +29,14 @@ afterEach(() => {
   localStorage.removeItem('hachi.palette.recents');
 });
 
+let navigated: MockInstance;
+
 function renderPalette(trigger: React.ReactNode) {
   const router = createRouter({
     routeTree: createRootRoute(),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   });
+  navigated = vi.spyOn(router, 'navigate').mockResolvedValue(undefined);
   useStore.setState({ sessions: [] });
   render(
     <StrictMode>
@@ -171,5 +174,59 @@ describe('Command palette', () => {
     fireEvent.keyDown(trigger, { key: 'k', metaKey: true });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
     expect(trigger).toHaveFocus();
+  });
+
+  describe('search in past conversations (BB-451)', () => {
+    const match = {
+      session_id: 'saved-7',
+      title: 'Summer plans',
+      excerpt: 'Plan my holiday in Zanzibar with the children',
+      said_at: '2026-12-20T10:00:00+00:00',
+    };
+    const fetchMock = vi.fn<typeof fetch>();
+
+    function searchFor(value: string, results: object[]) {
+      fetchMock.mockReset();
+      fetchMock.mockImplementation(async () => new Response(JSON.stringify({ results })));
+      vi.stubGlobal('fetch', fetchMock);
+      const search = openPalette();
+      fireEvent.change(search, { target: { value } });
+      return search;
+    }
+
+    it('lists what was said, and opens that conversation', async () => {
+      const search = searchFor('zanzibar', [match]);
+
+      const option = await screen.findByRole('option', { name: /holiday in Zanzibar/ });
+      expect(option).toHaveTextContent('Summer plans');
+      expect(option).toHaveAttribute('aria-selected', 'true');
+      fireEvent.keyDown(search, { key: 'Enter' });
+
+      expect(navigated).toHaveBeenCalledWith({
+        to: '/conversation',
+        search: { session: 'saved-7' },
+      });
+      expect(localStorage.getItem('hachi.palette.recents')).toBeNull();
+    });
+
+    it('sends one request for a word that is typed at once, and none for a letter', async () => {
+      const search = searchFor('z', []);
+      fireEvent.change(search, { target: { value: 'zan' } });
+      fireEvent.change(search, { target: { value: 'zanzibar' } });
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(String(fetchMock.mock.calls[0][0])).toContain('query=zanzibar');
+    });
+
+    it('still finds commands when the gateway does not answer', async () => {
+      const search = searchFor('setup', []);
+      fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+      expect(screen.getByRole('option', { name: 'Re-run setup' })).toBeInTheDocument();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      expect(search).toHaveFocus();
+      expect(screen.getByRole('status')).toHaveTextContent('1 result');
+    });
   });
 });

@@ -341,7 +341,10 @@ def test_every_job_is_served_after_a_run_without_a_chat(world: World) -> None:
     try:
         assert runtime.run_schedule_now(schedule.schedule_id)["ok"]
         _wait_until(lambda: _scheduler().runs(schedule.schedule_id), "the run was claimed")
-        _wait_until(lambda: not runtime.active_jobs() and world.model.requests, "the run ended")
+        _wait_until(
+            lambda: not runtime.active_jobs(lambda _: True) and world.model.requests,
+            "the run ended",
+        )
         queue = plane.resolve_wake_queue()
         assert queue is not None
         # The queue is shared, so the worker also gets what closed chats left there, and one

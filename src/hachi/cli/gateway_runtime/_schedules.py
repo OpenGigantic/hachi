@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 
-from hachi.cli.gateway_runtime._base import _RuntimeBase
+from hachi.cli.gateway_runtime._reports import _ReportsMixin
 
 if TYPE_CHECKING:
-    from hachi.gateway.orchestrator import AgentSession
+    from hachi.gateway.session_view import SessionFilter
 
 
-class _SchedulesMixin(_RuntimeBase):
+class _SchedulesMixin(_ReportsMixin):
     """Serves the schedules from the gateway's own service, with or without an open chat."""
 
     def start_schedules(self) -> None:
@@ -38,19 +39,13 @@ class _SchedulesMixin(_RuntimeBase):
             return {"ok": True, "schedule_id": schedule_id}
         return {"ok": False, "schedule_id": schedule_id, "detail": problem}
 
-    def active_jobs(self) -> list[dict[str, Any]]:
-        """Return the jobs in progress, scheduled runs first."""
-        agent = self._first_agent()
-        in_chat = agent.snapshot_active_jobs() if agent is not None else ()
-        return [asdict(job) for job in (*self._schedules.active_jobs(), *in_chat)]
+    def active_jobs(self, may_see: SessionFilter) -> list[dict[str, Any]]:
+        """Return the jobs in progress, scheduled runs first. Every caller sees those."""
+        scheduled = [asdict(job) for job in self._schedules.active_jobs()]
+        return [*scheduled, *super().active_jobs(may_see)]
 
-    def failed_jobs(self, limit: int) -> list[dict[str, Any]]:
-        """Return the last failed jobs, oldest first."""
-        agent = self._first_agent()
-        in_chat = agent.snapshot_failed_jobs(limit=limit) if agent is not None else ()
-        jobs = [*self._schedules.failed_jobs(limit), *in_chat]
-        return [asdict(job) for job in sorted(jobs, key=lambda job: job.timestamp)[-limit:]]
-
-    def _first_agent(self) -> AgentSession | None:
-        with self._agents_lock:
-            return next(iter(self._agents.values()), None)
+    def failed_jobs(self, limit: int, may_see: SessionFilter) -> list[dict[str, Any]]:
+        """Return the last failures, scheduled runs included, oldest first."""
+        scheduled = [asdict(job) for job in self._schedules.failed_jobs(limit)]
+        jobs = [*scheduled, *super().failed_jobs(limit, may_see)]
+        return sorted(jobs, key=itemgetter("timestamp"))[-limit:]

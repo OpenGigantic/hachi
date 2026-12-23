@@ -57,7 +57,7 @@ interface CSpendResponse {
   modalities?: CSpendModalities;
   // per-session
   session?: CSpendSession;
-  // cumulative all-time
+  // everything spent today
   cumulative_usd?: number;
   // legacy fields still present (don't break existing loading)
   turns?: unknown[];
@@ -230,7 +230,8 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
     return <div className={styles.breakdownLoading}>Loading breakdown…</div>;
   }
 
-  const models = Array.isArray(data?.models) ? data.models : [];
+  // Without an open conversation, the gateway puts today's total in a row of this name.
+  const models = (data?.models ?? []).filter((row) => row.model !== 'durable-ledger');
   const hasModels = models.length > 0;
   const modalities = data?.modalities ?? null;
   const hasModalities = modalities != null && Object.keys(modalities).length > 0;
@@ -252,7 +253,7 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
       {/* Per-model */}
       {hasModels && (
         <div>
-          <div className={styles.modelsHeading}>Per model (today)</div>
+          <div className={styles.modelsHeading}>Per model (latest conversation)</div>
           <table className={styles.modelsTable}>
             <thead>
               <tr>
@@ -279,7 +280,7 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
       {/* Per-feature (R10) */}
       {data?.by_feature && Object.keys(data.by_feature).length > 0 && (
         <div>
-          <div className={styles.featuresHeading}>By feature (this session)</div>
+          <div className={styles.featuresHeading}>By feature (latest conversation)</div>
           <table className={styles.featuresTable}>
             <thead>
               <tr>
@@ -310,13 +311,15 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
       {/* Per-modality */}
       {hasModalities && (
         <div>
-          <div className={styles.modalitiesHeading}>By modality (today)</div>
+          <div className={styles.modalitiesHeading}>By modality</div>
           <div className={styles.modalityList}>
             {Object.entries(modalities ?? {}).map(
               ([key, val]) =>
                 val != null && (
                   <div key={key} className={styles.modalityTile}>
-                    <span className={styles.modalityName}>{key}</span>
+                    <span className={styles.modalityName}>
+                      {key === 'text' ? 'Text (latest conversation)' : `${key} (today)`}
+                    </span>
                     <span className={styles.modalityAmount}>{usd(val)}</span>
                   </div>
                 ),
@@ -330,7 +333,7 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
         <div className={styles.totalsRow}>
           {hasSession && typeof session.cost_usd === 'number' && (
             <div className={styles.sessionTile}>
-              <span className={styles.sessionLabel}>This session</span>
+              <span className={styles.sessionLabel}>Latest conversation</span>
               <span className={styles.sessionAmount}>{usd(session.cost_usd)}</span>
               {typeof session.turns === 'number' && (
                 <span className={styles.sessionTurns}>
@@ -341,7 +344,7 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
           )}
           {hasCumulative && (
             <div className={styles.allTimeTile}>
-              <span className={styles.allTimeLabel}>All time</span>
+              <span className={styles.allTimeLabel}>Today</span>
               <span className={styles.allTimeAmount}>{usd(cumulative)}</span>
             </div>
           )}

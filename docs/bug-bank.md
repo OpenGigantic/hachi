@@ -4771,3 +4771,127 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't sleep to give something time to get ready.
   Wait for its answer, with a limit.
 - Locked by: `tests/integration/test_mcp_server_start.py`.
+
+### BB-443: The first start chose an Ollama that wasn't running, and every message failed
+
+- Symptom: On a computer with the `ollama` program, the first `hachi` skipped the setup and saved `ollama` with `llama3.1`.
+  When its server didn't run, or didn't have that model, every message failed with status 503.
+  `hachi setup` even preferred Ollama to a key that the user had set.
+- Root cause: `OnboardingService.best_provider_from_env` counts an installed program like a key in the environment.
+- Fix: `find_ready_provider` in `src/hachi/core/config/_automatic_provider.py` asks the Ollama server for its models, and takes one that can chat.
+  Every place that chooses a provider without asking calls it.
+  Without an answer the user gets the setup, or the message about the missing key where nobody can answer.
+- Avoid: A program on the disk isn't a choice, and isn't proof that it works.
+  Choose something for the user only after it has answered.
+- Locked by: `tests/unit/cli/test_first_run_setup.py`.
+
+### BB-444: Setup dropped a key that it couldn't check
+
+- Symptom: Without a network, the user typed a key and chose "Continue without checking".
+  The last screen said "Not set", and the start asked for the key again.
+- Root cause: Since BB-171, the setup saves a key only after the provider accepted it, and it handled "no answer" like "wrong key".
+- Fix: Only a key that the provider rejected (status 401 or 403) is dropped.
+  Every other one is saved, and the last screen says "Not checked".
+- Avoid: "Couldn't check" and "is wrong" are different answers, so handle them separately.
+- Locked by: `tests/unit/cli/test_unchecked_key.py`.
+
+### BB-445: A wrong key, a missing key, or no network was explained in Hachi's own terms
+
+- Symptom: `hachi run "<task>"` printed `Error code: 401 - {'type': 'error', ...}` for a wrong key and `Connection error.` without a network.
+  Without a key, six lines from Hachi's log came first.
+  With an Anthropic model and no network, the web chat got "Internal server error".
+  `hachi doctor` told the user to run `pip install 'hachi-og'`, without the `[memory]` that makes the command useful.
+- Root cause: `hachi run` printed the exception as it was, and only the gateway translated some of them.
+  Nothing configured logging for `hachi run`, so Python printed every warning to the terminal.
+  Rich reads `[memory]` in a string as a style and removes it.
+- Fix: `explain_failed_call` in `gateway/errors.py` says in one sentence what failed and which command to run, for the CLI and the gateway.
+  `hachi run` sends its log records to the log file, and prints the permission tier notice itself.
+  The reports print JSON as `Text`, and escape text that comes from settings or errors.
+- Avoid: Text that Hachi didn't write goes through `rich.markup.escape` or `Text` before Rich prints it.
+- Locked by: `tests/integration/test_failed_model_calls.py` and `tests/unit/cli/test_bracketed_text.py`.
+
+### BB-446: The setup and `hachi doctor --live` said that a good key was rejected
+
+- Symptom: With `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` set to a company's own server, chats worked.
+  The setup and `hachi doctor --live` asked the vendor about that server's key, and the vendor rejected it.
+- Root cause: Chats read the address from the environment when the settings name none, and `locate_server` in `core/config/_provider_keys.py` didn't.
+- Fix: `locate_server` uses the same address as chats, so the key goes where a chat sends it.
+  `OPENAI_API_KEY` still goes only to OpenAI, or to a server that the settings name it for.
+- Avoid: A connection check that works out its own address tests another connection than the one that people use.
+- Locked by: `tests/integration/test_provider_key_address.py`.
+
+### BB-447: Commands didn't accept or show what the other commands of their group did
+
+- Symptom: `hachi schedule add` asks for a name, but `pause`, `resume`, `remove`, and `run-now` took only the whole id.
+  `hachi memory add` printed half of the fact's id and `memory search` printed none, so `memory forget` had nothing to work with.
+  `hachi unset` and `hachi secrets --delete` said that they removed a key that never existed.
+  `hachi config-set` refused the "Ask before…" switches.
+  `--cron` ran at another hour than the user expected, because nothing said that it means UTC.
+- Root cause: Each command looked up its argument in its own way, and none was tried with what the one before it prints.
+- Fix: `find_schedule_id` in `cli/commands/_schedule_lookup.py` takes a name, an id, or the start of an id, and refuses one that several schedules match.
+  The memory commands print whole ids, a removal of something unknown exits with 1, and `config-set` and `config-get` know the switches.
+- Avoid: Test a command with the output of the command that comes before it, not with a value that the test made up.
+- Locked by: `tests/unit/cli/test_schedule_names.py`, `tests/unit/cli/test_ask_before_settings.py`, `tests/test_memory_cli_crud.py`, and `tests/test_cli_creds_and_og.py`.
+
+### BB-448: `hachi skill list` found no skills while the web library showed 65
+
+- Symptom: On a new computer, `hachi skill list`, `show`, `search`, and the other lookups found nothing, or left out the skills of optional packs.
+- Root cause: They read only the user's skills folder, which is empty until a session or the setup fills it.
+  Sessions and the web library also load the skills that Hachi brings along, each with its own copy of that code.
+- Fix: `load_skill_library` in `gateway/skill_library.py` loads both, and sessions, the web library, and the commands that look up a skill call it.
+  `hachi skill graph`, `viz`, and `report` still cover only the user's folder.
+- Avoid: Two views of the same thing load it with the same function.
+- Locked by: `tests/unit/cli/test_skill_library_commands.py`.
+
+### BB-449: A web page without a token said "Hachi is ready" and "connected"
+
+- Symptom: The address that `hachi serve` prints opened a page that looked signed in, while the gateway refused every request with 401.
+  A second tab next to a signed-in one did the same.
+- Root cause: The page treated "no error yet" and "not allowed" like "all is well", and nothing looked at the 401.
+- Fix: `SignInGate` in `frontend/src/features/sign-in` shows the app only after the gateway has answered.
+  A 401 with the code `unauthorized` shows a form that says where the token is, and keeps an accepted token for the tab as before.
+  A second tab still asks for the token, because whether tabs may share it is an open security decision.
+- Avoid: Show a good state only after something confirmed it.
+- Locked by: `frontend/src/features/sign-in/SignInGate.test.tsx`.
+
+### BB-452: An idle web page kept saying "connected" after the gateway stopped
+
+- Symptom: 40 seconds after the gateway stopped, an idle page still said "connected".
+  After a failed request, "Reconnecting" stayed until the next request, although the gateway was back.
+- Root cause: Only requests change the state (BB-263), and an idle page sends none.
+- Fix: `useGatewayHeartbeat` asks `/health` every 10 seconds while the page is visible, and every 3 seconds while the gateway is away.
+  When the gateway is back, the page loads its session list, spend, and settings again.
+- Avoid: A state that is shown all the time needs a check that runs all the time.
+- Locked by: `frontend/src/lib/hooks/useGatewayHeartbeat.test.ts`.
+
+### BB-450: The reports about sessions covered only the oldest one
+
+- Symptom: The permission audit, the active and failed jobs, the sub-agent reports, and the MCP servers came from the oldest open session.
+  A decision in a second session never showed up, and when the oldest session belonged to another token, the caller saw its reports.
+  "Past decisions" on the leash page forgot everything on a reload.
+- Root cause: The runtime took `next(iter(self._agents.values()))` as if there were one session, and nothing passed the caller on.
+  The page filled "Past decisions" only from its own clicks, because the audit said neither when a decision was made nor about which request.
+- Fix: `_ReportsMixin` in `src/hachi/cli/gateway_runtime/_reports.py` puts the reports of all sessions together.
+  The routes pass it `filter_for` from `src/hachi/gateway/session_view.py`, which leaves out the sessions of other callers.
+  Audit entries carry a time and the id of the request, and the page fills "Past decisions" from them.
+- Avoid: Don't pick one session to answer a question about all of them, and check the owner wherever a route reads a session.
+- Locked by: `tests/integration/test_reports_of_every_session.py`, `frontend/src/features/approvals/Approvals.test.tsx`, and `tests/test_client_models.py::TestAuditEntryFromApi`.
+
+### BB-451: Web pages said things that nothing had confirmed
+
+- Symptom: After an installation, the library flagged every skill as "not used in 90 days" and offered to remove it.
+  The authoring page asked the gateway for `deep_research.og`, which only exists in the sample data.
+  The spend settings showed the oldest open conversation as "Per model (today)", and today's total as "All time".
+  Its "By modality (today)" showed the text cost of one conversation next to the voice cost of the day.
+  The integrations page spoke of a "Playwright fallback" when web search wasn't set up at all.
+  An empty Routines tab said "set up a routine" without a way to do it.
+  Before the first conversation, the library said "No skills installed yet", although Hachi brings 65.
+  The search in the command palette said "No matches" for a word from a conversation, because it knew only titles.
+- Root cause: Each page filled a gap in what it knew with a guess: no last use meant long ago, no selection meant the sample's, and a flag for "no search provider" meant that a fallback works.
+- Fix: A skill is stale only 90 days after its last use, and the authoring page selects nothing until it knows the targets.
+  `get_spend` answers for the conversation opened last, and the labels say what each amount covers.
+  `get_skills` reads the skills itself when no session is open.
+  `GET /sessions/search` finds the caller's conversations by their messages, and the palette lists them.
+  The notice says that web search isn't set up, and the Routines tab begins the message that sets up a routine.
+- Avoid: Show an unknown value as unknown, and write a label from what the data covers.
+- Locked by: `frontend/src/lib/data/domains/skills.test.ts`, `frontend/src/features/authoring/Authoring.test.tsx`, `frontend/src/features/settings/components/sections/SpendSection.test.tsx`, `frontend/tests/work-route.test.tsx`, `frontend/tests/integrations-mcp.test.tsx`, `frontend/src/components/overlays/CommandPalette.interaction.test.tsx`, `tests/integration/test_conversation_search.py`, `tests/unit/cli/test_library_without_a_session.py`, and `tests/unit/gateway/test_spend_modality.py`.

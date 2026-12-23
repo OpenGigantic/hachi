@@ -408,7 +408,7 @@ def create_gateway_app(
     system = build_system_router(
         control_plane, frontend_dist, _require_auth, protected_dependencies
     )
-    runtime_ops = build_runtime_router(control_plane, protected_dependencies)
+    runtime_ops = build_runtime_router(control_plane, _require_auth, protected_dependencies)
     config = build_config_router(control_plane, protected_dependencies)
     setup = build_setup_router(control_plane, protected_dependencies)
 

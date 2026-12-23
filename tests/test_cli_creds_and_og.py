@@ -221,6 +221,28 @@ class TestCredUnset:
         output_lower = result.output.lower()
         assert "shadow" in output_lower or "environment variable" in output_lower
 
+    def test_unset_of_an_unknown_key_says_so(self) -> None:
+        """BB-447: a misspelled key was reported as removed, so the real one stayed."""
+        with _patch_vault(_make_vault(tokens={"ANTHROPIC_API_KEY": "sk-old"})):
+            result = runner.invoke(app, ["unset", "ANTHROPIC_KEY"])
+        assert result.exit_code == 1
+        assert "Removed" not in result.output
+        assert "ANTHROPIC_KEY" in result.output
+
+
+def test_deleting_an_unknown_secret_says_so(
+    isolated_hachi_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-447: a misspelled name was reported as deleted, so the real key stayed."""
+    monkeypatch.setenv("HACHI_SECRET_STORE", "dotenv")
+    runner.invoke(app, ["secrets", "--set", "SOME_KEY=v"])
+
+    unknown = runner.invoke(app, ["secrets", "--delete", "SOME_KYE"])
+    known = runner.invoke(app, ["secrets", "--delete", "SOME_KEY"])
+
+    assert (unknown.exit_code, "Not found" in unknown.output) == (1, True)
+    assert (known.exit_code, "Deleted" in known.output) == (0, True)
+
 
 # ---------------------------------------------------------------------------
 # keys sub-app aliases
@@ -271,9 +293,13 @@ def test_old_tokoboros_env_vars_are_ignored() -> None:
     env["TOKOBOROS_SMTP_USER"] = "user@example.com"
     env["HACHI_DISABLE_DOTENV_AUTOLOAD"] = "1"
     code = "import os, hachi.cli.main; print(os.environ.get('HACHI_SMTP_USER', 'unset'))"
-    out = subprocess.run(
-        [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
-    ).stdout.strip().splitlines()[-1]
+    out = (
+        subprocess.run(
+            [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
+        )
+        .stdout.strip()
+        .splitlines()[-1]
+    )
     assert out == "unset"
 
 

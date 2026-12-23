@@ -6,7 +6,7 @@
 import { invalidate } from '../../lib/data/cache';
 import { apiGet, apiSend, USE_MOCKS } from '../../lib/data/client';
 import { registerLoader } from '../../lib/data/live';
-import type { Approval, AuditEntry, InContextLeash } from '../../lib/data/types';
+import type { Approval, AuditEntry, HistoryItem, InContextLeash } from '../../lib/data/types';
 import { useStore } from '../../lib/store/store';
 import { EMPTY_VALUE } from '../../lib/ui/format';
 
@@ -32,6 +32,8 @@ interface GatewayApprovalActionResponse {
 }
 
 interface GatewayPermissionAudit {
+  request_id?: string;
+  timestamp?: string;
   operation?: string;
   tool?: string;
   target?: string;
@@ -127,32 +129,47 @@ function adaptApproval(raw: GatewayPendingApproval): Approval {
   };
 }
 
+const DECISION_LABELS: Record<string, AuditEntry['decision']> = {
+  approve: 'allowed',
+  allow_once: 'allowed once',
+  deny: 'declined',
+};
+
 function adaptAuditEntry(raw: GatewayPermissionAudit): AuditEntry {
-  const rawDecision = raw.decision ?? 'automatic';
-
-  // Normalize decision to one of the UI union members where possible
-  let decision: AuditEntry['decision'];
-  if (rawDecision === 'approve' || rawDecision === 'allowed') {
-    decision = 'allowed';
-  } else if (rawDecision === 'allow_once' || rawDecision === 'allowed once') {
-    decision = 'allowed once';
-  } else if (rawDecision === 'deny' || rawDecision === 'declined') {
-    decision = 'declined';
-  } else if (rawDecision === 'automatic') {
-    decision = 'automatic';
-  } else {
-    decision = rawDecision; // passthrough for any future gateway values
-  }
-
+  const decision = raw.decision ?? 'automatic';
   return {
-    // Gateway's PermissionAuditSnapshot carries no timestamp field, so render a
-    // dash placeholder rather than pass off the fetch time as the decision time.
-    ts: EMPTY_VALUE,
+    ts: raw.timestamp ? new Date(raw.timestamp).toLocaleTimeString('en-GB') : EMPTY_VALUE,
     op: raw.operation ?? raw.tool ?? 'unknown',
     target: raw.target ?? '',
     policy: raw.reason ?? raw.operation ?? '',
-    decision,
+    decision: DECISION_LABELS[decision] ?? decision,
   };
+}
+
+/** Read the decision about a request, or nothing from an entry that only asks. */
+function adaptDecision(raw: GatewayPermissionAudit): HistoryItem[] {
+  if (!raw.request_id || !raw.timestamp || raw.decision === 'requested') return [];
+  const { decision } = adaptAuditEntry(raw);
+  const isDeclined = decision === 'declined';
+  return [
+    {
+      id: stableNumericId(raw.request_id),
+      icon: isDeclined ? 'x' : 'circle-check',
+      request: raw.tool || raw.operation || 'unknown',
+      decision: decision === 'allowed' ? 'always allowed' : decision,
+      when: '',
+      ts: Date.parse(raw.timestamp),
+      color: isDeclined ? 'var(--hachi-danger)' : 'var(--hachi-success)',
+    },
+  ];
+}
+
+/** Put the gateway's decisions together with those of this page that it doesn't have. */
+function mergeHistory(audit: GatewayPermissionAudit[], shown: HistoryItem[]): HistoryItem[] {
+  const recorded = audit.flatMap(adaptDecision);
+  const ids = new Set(recorded.map((item) => item.id));
+  const own = shown.filter((item) => !ids.has(item.id));
+  return [...own, ...recorded].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
 }
 
 // ============================================================
@@ -178,9 +195,11 @@ export async function loadApprovals(): Promise<void> {
     ]);
 
     const approvals: Approval[] = (approvalsRes.pending ?? []).map(adaptApproval);
-    const auditLog: AuditEntry[] = (Array.isArray(auditRes) ? auditRes : []).map(adaptAuditEntry);
+    const audit = Array.isArray(auditRes) ? auditRes : [];
+    const auditLog: AuditEntry[] = audit.map(adaptAuditEntry).reverse();
+    const history = mergeHistory(audit, useStore.getState().history);
 
-    useStore.getState().hydrate({ approvals, auditLog });
+    useStore.getState().hydrate({ approvals, auditLog, history });
     _hasEverSucceeded = true;
   } catch {
     if (!_hasEverSucceeded) {

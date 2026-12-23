@@ -7,6 +7,7 @@ reach the live session when there is one, and the saved history when there is no
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +22,26 @@ if TYPE_CHECKING:
 # A cursor below the first run's numbers counts the events of the saved history. The
 # history holds at most 500 messages with at most two events each.
 _WHOLE_HISTORY = 1_000
+
+
+#: Whether a caller may see the session with this gateway id.
+SessionFilter = Callable[[str], bool]
+
+
+def _may_see(owner: str | None, caller_hash: str | None) -> bool:
+    return None in (owner, caller_hash) or owner == caller_hash
+
+
+def filter_for(plane: GatewayControlPlane, caller_hash: str | None) -> SessionFilter:
+    """Return the check for which sessions a caller may see.
+
+    Args:
+        plane: The control plane.
+        caller_hash: The digest of the caller's token, or None without authentication.
+    """
+    if caller_hash is not None:
+        plane.refresh_session_owners()
+    return lambda session_id: _may_see(plane.get_session_owner(session_id), caller_hash)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,8 +87,7 @@ class SessionView:
         return self._owns(self.target())
 
     def _owns(self, target: str) -> bool:
-        owner = self.plane.get_session_owner(target)
-        return None in (owner, self.caller_hash) or owner == self.caller_hash
+        return _may_see(self.plane.get_session_owner(target), self.caller_hash)
 
     def close(self) -> dict[str, Any]:
         """Close the session for good. Its saved id also deletes the history."""

@@ -143,3 +143,18 @@ def test_memory_forget_unknown_collection_exits(memory: FTS5MemoryProvider) -> N
     result = runner.invoke(app, ["memory", "forget", "core_memory:x", "--from", "badcol"])
     assert result.exit_code == 1
     assert "Unknown collection" in result.output
+
+
+@pytest.mark.parametrize(("to", "search"), [("core", []), ("user", ["--profile"])])
+def test_the_id_that_add_and_search_print_works_in_forget(
+    memory: FTS5MemoryProvider, to: str, search: list[str]
+) -> None:
+    """BB-447: `add` printed half of the id, and `search` printed none."""
+    fact = "The project uses PostgreSQL 15."
+    added = runner.invoke(app, ["memory", "add", fact, "--to", to])
+    found = runner.invoke(app, ["memory", "search", "PostgreSQL", *search])
+    [fact_id] = [f.id for g in memory.read_listing().groups for f in g.facts]
+
+    assert fact_id in added.output.split()
+    assert fact_id in found.output.split()
+    assert runner.invoke(app, ["memory", "forget", fact_id, "--from", to]).exit_code == 0
