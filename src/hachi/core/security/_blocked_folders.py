@@ -10,10 +10,11 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
-import shlex
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from hachi.core.security._command_policy import command_words
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -52,14 +53,6 @@ def _has_identity(path: Path, identity: os.stat_result) -> bool:
         return os.path.samestat(path.stat(), identity)
     except OSError:
         return False
-
-
-def _split(command: str) -> list[str]:
-    """Split *command* into arguments the way the terminal tool does."""
-    try:
-        return shlex.split(command, posix=(os.name != "nt"))
-    except ValueError:
-        return command.split()
 
 
 def unwrapped(command: str) -> str:
@@ -129,7 +122,7 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
         folders: The folders the user blocked.
     """
     expanded = _HOME_VARIABLES.sub("~", command)
-    arguments = _split(expanded)
+    arguments = command_words(expanded) or expanded.split()
     words = [word for word in _WORD_BREAKS.split(expanded) if word.strip("/.")]
     named = _resolved([*arguments, *words], cwd)
     containers = [] if _lists_one_folder(arguments) else named

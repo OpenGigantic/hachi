@@ -57,7 +57,13 @@ Keyword search dropped every letter outside ASCII, so a fact in Hindi or Tamil w
 Positive: what the user said can be recalled even when no fact was saved, with any model provider and without a download.
 Deleting a conversation removes its text from the index and from the interaction log.
 
+On 56 LongMemEval questions that were kept apart from development, asked three times each with Claude Haiku 5.5, Hachi answered 0.833 right, and 0.583 before this change (95% interval of the difference: 0.137 to 0.357).
+A plain keyword search over the same conversations, with the same model, reached 0.726.
+Facts, changed facts, dates, and questions across several sessions gained most of it.
+For questions whose answer was never said, the score went from 1.00 to 0.88, which is within the noise of so few questions.
+
 Negative / cost: each turn's prompt grows by up to about 3,000 tokens when past messages match.
+In that test, a prompt had 6,117 tokens on average, and 3,353 before.
 Answers from sessions that used the web, files, or connected services aren't recalled, and facts that only an answer stated aren't saved.
 The agent has to search for them.
 Digests and facts that an older version saved can still hold planted text.

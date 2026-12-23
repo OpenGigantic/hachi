@@ -283,6 +283,7 @@ _CODE_WORKSPACE = ".code-workspace"
 _LINE_NUMBER = re.compile(r"(:\d+){1,2}$")
 
 _GIT_DIRECTORY_NAMES = _words(".git git~1")
+_HOME_FORMS = ("~", "~/", "~\\")
 
 
 def _short_option_needs_next(token: str, form: _Form) -> bool | None:
@@ -425,22 +426,48 @@ def _subcommand_refusal(stem: str, args: Sequence[str]) -> str | None:
     return _refusal(label) if form is None else _form_refusal(label, rest[1:], form)
 
 
-def _tokens(command: str) -> list[str]:
-    """Split a command the way the executor splits it.
+def command_words(command: str) -> list[str]:
+    """Split a command into the words that its program gets.
+
+    Every check and the code that runs the command use this function. A check that split the
+    command in its own way could miss a path that the program then opens (BB-488).
 
     A command that can't be split gives an empty list, because the executor won't run it.
     """
     is_windows = os.name == "nt"
     try:
-        tokens = shlex.split(command.strip(), posix=not is_windows)
+        words = shlex.split(command.strip(), posix=not is_windows)
     except ValueError:
         return []
-    return [token.strip("\"'") for token in tokens] if is_windows else tokens
+    if is_windows:
+        words = [word.strip("\"'") for word in words]
+    return [*words[:1], *(_expand_home(word) for word in words[1:])]
+
+
+def _expand_home(word: str) -> str:
+    """Return *word* with ``~`` replaced by the home folder, which a shell would do."""
+    return f"{Path.home()}{word[1:]}" if word[:2] in _HOME_FORMS else word
+
+
+def path_candidates(word: str) -> list[str]:
+    """Return every path that a program could read out of *word*.
+
+    A folder can have a name like ``-x``, so an option that holds a separator can be a path
+    itself. It can also carry one, as in ``--file=a/b`` and ``-fa/b``.
+    """
+    if not word.startswith("-"):
+        return [word] if word else []
+    values = [word.split("=", 1)[1]] if "=" in word else []
+    if "/" in word or "\\" in word:
+        values += [word] if word.startswith("--") else [word, word[2:]]
+    if os.name == "nt":  # Quotes inside a word stay there.
+        values = [value.strip("\"'") for value in values]
+    return [_expand_home(value) for value in values if value]
 
 
 def split_command(command: str) -> tuple[str, list[str]]:
     """Return the name the allowlist matches, such as ``npm`` for ``NPM.cmd``, and the arguments."""
-    tokens = _tokens(command)
+    tokens = command_words(command)
     return (Path(tokens[0]).stem.lower(), tokens[1:]) if tokens else ("", [])
 
 
@@ -463,7 +490,7 @@ def refuse_command(command: str) -> str | None:
         A reason to show the user, or None if the command is safe to run.
     """
     stem, args = split_command(command)
-    program = next(iter(_tokens(command)), "")
+    program = next(iter(command_words(command)), "")
     refusal: str | None = None
     if _is_lookalike(program):
         refusal = (

@@ -5307,7 +5307,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   `cp` and `mv` were refused although `copy` and `move`, which do the same, were allowed.
   `cat ~/file` and `find ~/folder` found nothing.
 - Root cause: Hachi carries out these commands itself, and used only the last two words.
-- Fix: `_copy_or_move.py` handles every file or none, refuses to replace a file unless the command has `-f`, and keeps links as links.
+- Fix: `_copy_or_move.py` handles every file that the command names, refuses to replace a file unless the command has `-f`, and keeps links as links.
   Allowing `copy` also allows `cp`, and `move` also allows `mv`.
   `~` is expanded for every command.
 - Avoid: When Hachi replaces a program, test it with everything that the program accepts, or refuse the rest.
@@ -5328,3 +5328,66 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: It also runs for `cp`, `copy`, `mv`, and `move`, with the folder that the command runs in.
 - Avoid: A command on the list still needs every check that no approval can lift.
 - Locked by: `test_a_blocked_folder_that_does_not_exist_yet_cannot_be_created`.
+
+### BB-488: A path could pass the permission check unseen
+
+- Symptom: Some spellings of a path reached files outside the allowed folders, and in blocked ones, without a question.
+  `ls -la` failed, because Hachi looked for a folder named `-la`.
+- Root cause: The permission check, the check for blocked folders, and the code that runs a command each split it in their own way.
+  They disagreed about quotes, spaces at the end of a name, `~`, and which words are options.
+- Fix: `command_words` splits a command for every check and for the code that runs it.
+  `read_native_call` sorts the words of the commands that Hachi carries out itself, and refuses an option that Hachi can't follow.
+- Avoid: Don't split or clean up a command a second time.
+  A check must see the same words as the program.
+- Locked by: `tests/unit/tools/test_one_reading_of_commands.py`.
+
+### BB-489: `mv` and `cp` could lose files or write to the wrong place
+
+- Symptom: On a Mac, `mv photos Photos` deleted the folder with everything in it.
+  `mv a/x.txt b/x.txt t` kept one of the two files, and `mv link file` destroyed the file that the link pointed to.
+  A folder copied onto an existing one wrote through the links in it, and replaced files that nobody named.
+  A folder copied into itself was nested until its path was too long.
+- Root cause: Hachi merged folders, and compared names instead of the files on the disk.
+- Fix: `plan_transfers` works out every new entry first, and refuses a command that would lose a file.
+  The permission check looks at the same plan.
+  A folder goes into an existing folder, as with the real `cp`, and nothing is merged.
+- Avoid: Plan a change to several files completely, check the plan, and then carry out that plan.
+  Compare files by their identity on the disk, because a Mac treats `photos` and `Photos` as one name.
+- Locked by: `tests/unit/tools/test_one_reading_of_commands.py`.
+
+### BB-490: `rm link` deleted the file that the link pointed to
+
+- Symptom: `rm link.txt` deleted the file behind the link and left the link.
+  `rm -r link` did the same with a whole folder.
+- Root cause: Hachi followed the link before it deleted.
+- Fix: `remove_entries` removes the link itself.
+- Avoid: Follow links to check a path, and never to choose what to delete or replace.
+- Locked by: `test_removing_a_link_leaves_what_it_points_to`.
+
+### BB-491: A path could change while a person decided about it
+
+- Symptom: A person approved a copy of `note.txt`.
+  When a link to another file took its place before they answered, that file was copied.
+- Root cause: The second check, after the approval, ignored new concerns unless they were final.
+- Fix: A concern that the first check didn't have refuses the command.
+- Avoid: An approval covers what the person saw, and nothing that came later.
+- Locked by: `test_a_path_that_changes_while_a_person_decides_is_refused`.
+
+### BB-492: Blocking `copy` left `cp` open
+
+- Symptom: With `blocked_commands=copy`, `cp` still worked, although both do the same.
+- Root cause: Only the list of allowed commands knew that they are one command with two names.
+- Fix: A rule for one name holds for the other, in both lists and in both directions.
+- Avoid: Resolve the names of a command before any list is read.
+- Locked by: `test_blocking_a_command_blocks_its_other_name`.
+
+### BB-493: `rm` ignored `allow_delete=false`, and links hid the folder that changed
+
+- Symptom: With `rm` on the list of allowed commands, `allow_delete=false` had no effect on it.
+  A request to approve `rm link` or `touch link` didn't mention that a folder outside the allowed ones would change.
+  With `allow_delete=true`, `mv` took a link out of such a folder without a question.
+- Root cause: `rm` and `touch` were checked as commands that read, and only the place that a link points to was checked.
+- Fix: Each command that Hachi carries out itself is checked for what it does.
+  For a link that is removed or moved, the folder that holds the link is checked as well.
+- Avoid: When Hachi carries out a new command itself, add it to the path check with the operation that it performs.
+- Locked by: `test_a_link_does_not_hide_the_folder_that_changes` and `test_removing_follows_the_setting_for_deleting`.
