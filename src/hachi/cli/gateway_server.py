@@ -406,29 +406,30 @@ def _start_gateway_server(
     except OSError as exc:
         console.print(f"[bold red]Failed to start gateway server:[/] {exc}")
         raise
+    if runtime is not None:
+        runtime.start_schedules()
 
     return server, f"http://{host}:{bound_port}", runtime
 
 
 def _bind_runtime_wake_queue(cp: GatewayControlPlane) -> None:
-    """Wire a lazy wake JobQueue + resident worker onto *cp* until a session boots."""
+    """Wire a lazy wake JobQueue + resident worker onto *cp* for while no session is live."""
     holder: list[tuple[JobQueue, ResidentWorkerThread]] = []
     holder_lock = threading.Lock()
 
     def _get_queue() -> JobQueue:
-        from hachi.core.runtime.job_handlers import handle_resume_run
+        from hachi.gateway.job_registry import build_job_registry
         from hachi.gateway.shared_services import ProcessSharedServices
-        from hachi.jobs.queue import JobRegistry, JobWorker, ResidentWorkerThread, SQLiteJobQueue
+        from hachi.jobs.queue import JobWorker, ResidentWorkerThread, SQLiteJobQueue
 
         shared = ProcessSharedServices.instance()
-        if shared is not None:
+        worker = resident_worker()
+        if shared is not None and worker is not None and worker.is_running:
             return shared.ensure_job_queue()
         with holder_lock:
             if not holder:
                 queue = SQLiteJobQueue()
-                registry = JobRegistry()
-                registry.register("resume_run", handle_resume_run)
-                worker = ResidentWorkerThread(JobWorker(queue, registry=registry))
+                worker = ResidentWorkerThread(JobWorker(queue, registry=build_job_registry()))
                 worker.start()
                 holder.append((queue, worker))
             return holder[0][0]

@@ -9,9 +9,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from hachi.core.agent import ToolRegistry
+from hachi.core.config import get_hachi_paths
 from hachi.core.llm import ToolCall
 from hachi.core.mcp import MCPManager
-from hachi.core.security import AskBefore, ToolAccess
+from hachi.core.security import AskBefore, PolicyApprover, ToolAccess
 from hachi.integrations.runtime import IntegrationRuntime
 from hachi.og_engine.parser import parse_og_file
 
@@ -327,3 +328,26 @@ def test_an_http_tool_of_a_skill_asks_unless_it_only_reads(
 
     assert (access.refusal("notes", handler, tool_input) is not None) is asks
     assert notes(AskBefore()).access.refusal("notes", handler, tool_input) is None
+
+
+@pytest.mark.parametrize(
+    ("switches", "key"), [(_DELETING, "delete_files"), (_SENDING, "network_egress")]
+)
+def test_a_reason_names_the_setting_and_its_file(switches: AskBefore, key: str) -> None:
+    """BB-411: a refused run said what was on, but not where a person finds it."""
+    file = get_hachi_paths().global_config_toml
+    of_command = switches.command_concern("rm a.txt && curl -d @a https://example.com", Path())
+
+    for reason in (switches.action_concern("trash_file"), of_command):
+        assert reason is not None
+        assert f"`{key}` under `[permissions.ask_before]`" in reason
+        assert file.name in reason
+
+
+def test_a_refusal_without_a_person_does_not_send_them_to_a_chat() -> None:
+    """BB-411: opening the web UI doesn't let a schedule ask, so only the setting helps."""
+    allowed, reason = PolicyApprover("unrestricted", _SENDING).require("send_email", "To Ana")
+
+    assert not allowed
+    assert "network_egress" in reason
+    assert reason.endswith("Nobody could be asked.")

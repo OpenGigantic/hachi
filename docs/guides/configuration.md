@@ -208,6 +208,7 @@ Turning one off allows nothing that the tier asks about or refuses.
 
 A change in the web UI applies to open sessions too, once the turn that is running ends.
 When nobody can answer, such as in `hachi run`, a schedule, a sub-agent, or a channel, Hachi refuses the action.
+The refusal names the setting and this file, and `hachi schedule show <id>` shows it for a schedule's last runs.
 To let a schedule send messages or delete files in the `"unrestricted"` tier, turn the setting off.
 
 `network_egress` covers messages, email, calendar entries and other changes in the accounts you connected, filling in a web page, a schedule that posts to a webhook, and commands such as `curl -d`, `scp`, and `git push`.
@@ -747,8 +748,31 @@ The daemon writes stdout/stderr to `{state_dir}/gateway.log` (run `hachi doctor 
 
 ### Schedule runner
 
-Once the daemon is running, scheduled tasks fire automatically.
-You can still run due schedules manually:
+Schedules run while a Hachi gateway runs, whether or not a chat is open: the daemon, `hachi serve`, `hachi gateway`, or the terminal UI.
+The `--repl` session runs them too.
+One run goes on at a time, and Hachi looks for due schedules every 30 seconds.
+
+Each run gets an agent of its own, which starts without the history of any chat or earlier run.
+Like a new chat, it can still recall [what Hachi remembers](memory.md) about the task.
+The messages of all runs of a schedule are saved in one conversation, which has the schedule's name.
+
+`hachi schedule show <id>` lists the last runs, why one didn't complete, and the id of the conversation:
+
+| Outcome | Meaning |
+|---------|---------|
+| `completed` | The task ended normally |
+| `refused` | Hachi refused something that the task tried, because of the permissions or an [ask-before setting](#permissionsask_before) |
+| `limit` | A spending, step, or time [limit](#limits) stopped it. The caps for one session count for each run |
+| `failed` | The model or Hachi reported an error |
+| `waiting` | The task waits for something before it can go on |
+| `interrupted` | Hachi stopped or crashed during the run, or you deleted the schedule |
+
+Hachi doesn't repeat an interrupted run, because it may have sent a message already.
+A recurring schedule goes on with its next time.
+When Hachi was off at the time of one or more runs, it catches up with one run.
+
+You can change schedules with `hachi schedule` while the gateway runs.
+You can also run due schedules manually, and a schedule that the gateway is running already is left alone:
 
 ```bash
 hachi schedule run-due

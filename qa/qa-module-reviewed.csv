@@ -449,7 +449,9 @@ tests/unit/integrations/test_rest_secret_transport.py,Security & Trust
 tests/unit/integrations/test_runtime_failures.py,Tools & Integrations
 tests/unit/jobs/test_retention_sweep_steps.py,Jobs & Scheduling
 tests/unit/jobs/test_schedule_dedup.py,Jobs & Scheduling
+tests/unit/jobs/test_schedule_runs.py,Jobs & Scheduling
 tests/unit/jobs/test_schedule_store_load.py,Jobs & Scheduling
+tests/unit/jobs/test_schedules_in_two_processes.py,Jobs & Scheduling
 tests/unit/og_engine/test_engine_passes.py,Agent Orchestration
 tests/unit/og_engine/test_parse_node_blocks.py,Agent Orchestration
 tests/unit/og_engine/test_search_order.py,Search & Retrieval
@@ -480,4 +482,7 @@ tests/integration/test_integration_result_labels.py,Security & Trust
 tests/unit/tools/test_code_and_image_labels.py,Security & Trust
 tests/integration/test_sub_agent_tools.py,Security & Trust
 tests/integration/test_ask_before_switches.py,Security & Trust
+tests/integration/test_schedule_commands.py,Jobs & Scheduling
+tests/integration/test_schedules_in_the_gateway.py,Jobs & Scheduling
+tests/unit/gateway/test_schedule_runs.py,Jobs & Scheduling
 tests/unit/core/security/test_ask_before.py,Security & Trust

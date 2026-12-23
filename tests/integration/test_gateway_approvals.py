@@ -488,8 +488,19 @@ def test_a_schedule_in_a_gateway_session_is_refused_at_once(
 
         with gateway.client() as client:
             assert client.post(f"/schedules/{schedule.schedule_id}/run-now").status_code == 200
-        _wait_for(lambda: gateway.events(session_id, "session.chat.completed") or None)
+            [run] = _wait_for(
+                lambda: (
+                    [
+                        run
+                        for job in client.get("/schedules").json()["schedules"]
+                        for run in job["runs"]
+                        if run["outcome"] != "running"
+                    ]
+                    or None
+                )
+            )
 
+        assert run["outcome"] == "refused"
         assert gateway.events(session_id, "permission.requested") == []
         assert not made.exists()
 

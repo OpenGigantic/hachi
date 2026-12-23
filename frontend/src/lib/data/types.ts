@@ -83,8 +83,9 @@ export interface Run {
 
 export interface RoutineRun {
   when: string;
-  cost: number;
+  cost: number | null; // null when the gateway doesn't know it
   ok: boolean;
+  problem?: string; // why the run didn't complete
 }
 
 export interface Routine {

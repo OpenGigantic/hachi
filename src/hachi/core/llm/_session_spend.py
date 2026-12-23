@@ -29,12 +29,17 @@ def record_session_spend(
         session_id: The session to update.
 
     Returns:
-        The totals that were saved.
+        What the session's agent has spent.
     """
-    tracker.spend_scope.session_id = session_id
+    scope = tracker.spend_scope
+    scope.session_id = session_id
     spent = tracker.snapshot()
-    store.record_session_cost(session_id, spent.total_tokens, spent.estimated_cost_usd)
-    tracker.spend_scope.record_new_spend(
+    store.record_session_cost(
+        session_id,
+        scope.earlier_tokens + spent.total_tokens,
+        scope.earlier_usd + spent.estimated_cost_usd,
+    )
+    scope.record_new_spend(
         lambda: tracker.snapshot().estimated_cost_usd,
         # BB-56: key on UTC, as the daily cap's read side does, not the host's local date.
         lambda usd: store.record_daily_cost(today_utc_str(), usd),

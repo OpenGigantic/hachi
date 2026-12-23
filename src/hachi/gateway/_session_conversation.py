@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from hachi.gateway.schedule_runs import SCHEDULE_SURFACE
+
 if TYPE_CHECKING:
     from hachi.core.sessions import ReopenedSession, SessionStore
     from hachi.gateway.orchestrator import AgentSession
@@ -40,9 +42,18 @@ def open_conversation(
 
 
 def _carry_on(session: AgentSession, reopened: ReopenedSession) -> None:
-    """Start where the conversation stands, so its spending caps still count what it cost."""
+    """Start where the conversation stands, so its spending caps still count what it cost.
+
+    Each run of a schedule has the caps to itself. The runs share a conversation, so its
+    total would otherwise use them up for good.
+    """
     session.surface = reopened.surface
     session._title_generated = reopened.has_title
+    if reopened.surface == SCHEDULE_SURFACE:
+        scope = session.loop.cost_tracker.spend_scope
+        scope.earlier_tokens = reopened.total_tokens
+        scope.earlier_usd = reopened.total_cost_usd
+        return
     session.loop.cost_tracker.carry_over(
         reopened.total_tokens - session._last_recorded_tokens,
         reopened.total_cost_usd - session._last_recorded_cost_usd,

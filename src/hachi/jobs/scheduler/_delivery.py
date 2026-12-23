@@ -42,24 +42,12 @@ def _post_pinned_webhook(
 def deliver_result(schedule: Schedule, result: str) -> None:
     """Deliver the result of a fired schedule per its ``deliver_to`` / ``webhook_url``.
 
-    This function encapsulates the complete delivery logic so both the CLI path
-    (``hachi schedule run-due``) and the resident runner in
-    ``gateway/orchestrator.py`` produce identical delivery behavior.
-
-    **Signature for the orchestrator owner to wire up:**
-
-    .. code-block:: python
-
-        from hachi.jobs.scheduler import deliver_result, Schedule
-
-        def _fire_schedule(s: Schedule) -> None:
-            result_text = session.chat(s.task)
-            deliver_result(s, result_text)   # <-- add this line
+    ``gateway/schedule_runs.py`` calls it with the reply of each run.
 
     Delivery modes
     ~~~~~~~~~~~~~~
-    - ``deliver_to == "chat"``: no-op here; the result is already in the chat
-      history via ``session.chat()``.
+    - ``deliver_to == "chat"``: no-op here; the result is already in the
+      conversation of the run.
     - ``deliver_to == "webhook"``: POST a JSON body to ``schedule.webhook_url``
       with ``{"schedule_id": ..., "name": ..., "result": <redacted>}``.  Secrets
       in the result are redacted via :func:`hachi.core.security.redact_outbound`
@@ -79,7 +67,7 @@ def deliver_result(schedule: Schedule, result: str) -> None:
     mode = (schedule.deliver_to or "chat").lower()
 
     if mode == "chat":
-        # Result already delivered through session.chat(); nothing to do.
+        # The run's agent saved the reply in its conversation; nothing to do.
         return
 
     if mode == "webhook":

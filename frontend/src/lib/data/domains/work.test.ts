@@ -193,3 +193,28 @@ describe('loadWork: run budgets (BB-349)', () => {
     ]);
   });
 });
+
+describe('loadWork: the last runs of a routine (BB-410)', () => {
+  it('says why a run did not complete, and leaves out the one that goes on', async () => {
+    const run = { started_at: '2026-07-04T09:00:00Z', detail: '', cost_usd: 0.02 };
+    const runs = [
+      { ...run, outcome: 'running', cost_usd: null },
+      { ...run, outcome: 'refused', detail: 'send_email: It sends data out.' },
+      { ...run, outcome: 'interrupted', cost_usd: null },
+      { ...run, outcome: 'completed' },
+    ];
+    apiGetMock.mockImplementation((path: string) => {
+      if (path === '/schedules') return Promise.resolve({ schedules: [{ ...SCHEDULE_A, runs }] });
+      return Promise.resolve(path === '/runs' ? { runs: [] } : []);
+    });
+
+    await loadWork();
+
+    const history = useStore.getState().routines[0].runHistory;
+    expect(history?.map(({ ok, problem, cost }) => ({ ok, problem, cost }))).toEqual([
+      { ok: false, problem: 'send_email: It sends data out.', cost: 0.02 },
+      { ok: false, problem: 'interrupted', cost: null },
+      { ok: true, problem: undefined, cost: 0.02 },
+    ]);
+  });
+});

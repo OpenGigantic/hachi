@@ -17,7 +17,7 @@
 import { apiGet, apiSend, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { useStore } from '../../store/store';
-import type { Run, FailedTask, FinishedTask, Routine } from '../types';
+import type { Run, FailedTask, FinishedTask, Routine, RoutineRun } from '../types';
 import { EMPTY_VALUE } from '../../ui/format';
 
 // ---- Gateway shapes (mirror Python dataclasses / dict exactly) ----
@@ -39,6 +39,13 @@ interface GatewayJobFailure {
   timestamp: string;
 }
 
+interface GatewayScheduleRun {
+  started_at: string;
+  outcome: string;
+  detail: string;
+  cost_usd: number | null;
+}
+
 interface GatewaySchedule {
   schedule_id: string;
   name: string;
@@ -52,6 +59,7 @@ interface GatewaySchedule {
   created_at: string;
   last_run?: string | null;
   next_run?: string | null;
+  runs?: GatewayScheduleRun[]; // Newest first.
 }
 
 interface GatewaySchedulesResponse {
@@ -211,6 +219,16 @@ function humanizeLastRun(lastRun: string | null | undefined): string | undefined
   }
 }
 
+function adaptScheduleRun(raw: GatewayScheduleRun): RoutineRun {
+  const ok = raw.outcome === 'completed';
+  return {
+    when: humanizeLastRun(raw.started_at) ?? EMPTY_VALUE,
+    cost: raw.cost_usd,
+    ok,
+    problem: ok ? undefined : raw.detail || raw.outcome,
+  };
+}
+
 function adaptSchedule(raw: GatewaySchedule): Routine {
   const numId = _idCounter(raw.schedule_id);
   _scheduleIdMap.set(numId, raw.schedule_id);
@@ -223,6 +241,7 @@ function adaptSchedule(raw: GatewaySchedule): Routine {
     last: humanizeLastRun(raw.last_run),
     cost: 0,
     paused: !raw.enabled,
+    runHistory: raw.runs?.filter((run) => run.outcome !== 'running').map(adaptScheduleRun),
   };
 }
 
