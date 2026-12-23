@@ -150,12 +150,14 @@ class CockpitApp(App[None]):
         self,
         base_url: str | None = None,
         token: str | None = None,
+        resume_session_id: str | None = None,
     ) -> None:
         """Create the CockpitApp.
 
         Args:
             base_url: Gateway base URL. If None, runs in offline/placeholder mode.
             token: Optional bearer token for the gateway.
+            resume_session_id: The saved conversation to show and carry on, if any.
         """
         super().__init__()
 
@@ -173,13 +175,17 @@ class CockpitApp(App[None]):
                 client = None
 
         self.cockpit_data: CockpitData = CockpitData(client)
+        self._resume_session_id = resume_session_id
         self._ctrl_c_at = -math.inf
 
-    def on_mount(self) -> None:
-        """Register the hachi theme and push the cockpit screen."""
+    async def on_mount(self) -> None:
+        """Register the hachi theme, push the cockpit screen, and load a saved conversation."""
         self.register_theme(HACHI_THEME)
         self.theme = HACHI_THEME.name
-        self.push_screen(CockpitScreen())
+        await self.push_screen(CockpitScreen())
+        chat = self._chat()
+        if chat is not None and self._resume_session_id is not None:
+            chat.resume(self.cockpit_data, self._resume_session_id)
 
     async def action_quit(self) -> None:
         """Stop the running turn, then close the app."""

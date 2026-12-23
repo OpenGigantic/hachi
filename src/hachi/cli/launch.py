@@ -281,8 +281,8 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
     runtime) is torn down cleanly when the cockpit exits.
 
     Args:
-        resume_session_id: When set, the first session booted by the runtime will
-            replay this prior session's transcript so context carries over.
+        resume_session_id: The saved conversation to show and carry on, if any. When the
+            gateway can't add to it, the first new session starts with its messages.
     """
     from hachi.daemon import _default_log_path, setup_rotating_log
     from hachi.tui.cockpit.app import CockpitApp
@@ -307,7 +307,7 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
         raise typer.Exit(1) from exc
 
     try:
-        CockpitApp(base_url=base_url, token=token).run()
+        CockpitApp(base_url, token, resume_session_id).run()
     finally:
         if runtime is not None:
             runtime.shutdown()

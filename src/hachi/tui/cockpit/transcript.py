@@ -21,7 +21,7 @@ _GLYPH_COLORS = {"✓": GREEN, "◐": AMBER, "⚠": DANGER, "✗": DANGER}
 
 
 class TranscriptMessage:
-    """One entry of the transcript, by ``you``, ``hachi``, or a ``tool``."""
+    """One entry of the transcript, by ``you``, ``hachi``, or a ``tool``, or a ``note``."""
 
     __slots__ = ("is_streaming", "speaker", "text")
 
@@ -205,6 +205,8 @@ def render_messages(messages: list[TranscriptMessage]) -> Text:
             if message.is_streaming:
                 text.append("█", style=BRAND)
             text.append("\n")
+        elif message.speaker == "note":
+            text.append(f"{message.text}\n", style=MUTED)
         else:
             color = _GLYPH_COLORS.get(message.text[:1], MUTED)
             text.append(_RULE, style=BORDER_MUTED)

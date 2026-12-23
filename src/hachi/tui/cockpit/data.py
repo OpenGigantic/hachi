@@ -65,7 +65,13 @@ from hachi.client.models import (
     ToolCallRow,
     TrustBarSnapshot,
 )
-from hachi.client.sse import RuntimeEvent, StreamQuery, follow_events, stream_events
+from hachi.client.sse import (
+    RuntimeEvent,
+    StreamQuery,
+    follow_events,
+    saved_events,
+    stream_events,
+)
 
 if TYPE_CHECKING:
     import threading
@@ -450,6 +456,12 @@ class CockpitData:
             raise GatewayError("No gateway connection is available.")
         if not self._client.interrupt_session(session_id):
             raise GatewayError("The gateway doesn't run this conversation anymore.")
+
+    def history(self, session_id: str) -> list[RuntimeEvent]:
+        """Return the events of a saved conversation, and raise if they can't be read."""
+        if self._client is None:
+            raise GatewayError("No gateway connection is available.")
+        return saved_events(self._client, session_id)
 
     def stream(
         self,

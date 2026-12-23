@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
@@ -38,13 +39,14 @@ from hachi.client.gateway import GatewayError
 from hachi.core.display import EMPTY_VALUE
 from hachi.tui.cockpit import chat_turn
 from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.chat_history import read_history, resume_thread_worker
 from hachi.tui.cockpit.composer import Composer
 from hachi.tui.cockpit.transcript import Transcript, render_messages
 from hachi.tui.cockpit.transcript import TranscriptMessage as _TranscriptMessage
 from hachi.tui.theme import BORDER_MUTED, BRAND, FOREGROUND, MUTED, NAVY, SURFACE
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from textual import events
     from textual.app import ComposeResult
@@ -117,6 +119,7 @@ class ChatView(CockpitView):
     }}
     ChatView #chat-transcript {{
         height: auto;
+        min-height: 100%;
         width: 1fr;
         padding: 1 2;
     }}
@@ -287,6 +290,26 @@ class ChatView(CockpitView):
         self._data = data
         self._render_transcript()
         self._render_rail()
+
+    def resume(self, data: CockpitData, saved_id: str) -> None:
+        """Show the messages of a saved conversation, and carry it on.
+
+        Args:
+            data: Reads the messages.
+            saved_id: The id of the conversation in the session store.
+        """
+        # Taken here, so a message typed before the history arrives waits for it.
+        self._sending.acquire()
+        self.run_worker(
+            partial(resume_thread_worker, self, data, saved_id), thread=True, group="resume"
+        )
+
+    def carry_on(self, session_id: str, events: Sequence[RuntimeEvent]) -> None:
+        """Put the saved messages above the transcript, and send new ones to their session."""
+        self._session_id = session_id
+        self._last_seq = events[-1].sequence if events else 0
+        self._messages[:0] = read_history(events)
+        self._render_transcript()
 
     # ------------------------------------------------------------------
     # Hook

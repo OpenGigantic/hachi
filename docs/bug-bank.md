@@ -4433,3 +4433,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Before you wait for a thread, tell what it waits for to end.
   Check quitting in a pseudo terminal, while a turn runs, because a pilot doesn't show what the terminal shows afterwards.
 - Locked by: `tests/integration/test_tui_stop_and_quit.py`, `tests/test_gateway_startup.py`, and `tests/unit/cli/test_exit_with_running_command.py`.
+
+### BB-437: A continued conversation opened on an empty screen
+
+- Symptom: `hachi -c` and `hachi -r` gave the model the earlier messages, but the chat showed the start page, as if nothing had been said.
+  The new messages were saved as another conversation, so the next `hachi -c` had lost the part before them.
+- Root cause: The launcher passed the saved id to the gateway's runtime only.
+  The terminal UI didn't know that it continued anything, and started a session with a new id, which got a copy of the messages in its memory.
+  `hachi -c` also chose the session that was started last, even when another one had the newest message.
+- Fix: The launcher passes the saved id to the chat, which loads the messages through `GET /sessions/{id}/events` and sends new ones to the same id, so the gateway resumes that conversation (BB-353).
+  When the gateway answers 410, because the conversation has no owner or was closed, the chat says so and goes on in a new session that knows the messages.
+  `hachi -c` takes the conversation with the newest message.
+- Avoid: When the model gets context, show the person the same context.
+  Resume a conversation under its own id instead of copying it.
+- Locked by: `tests/integration/test_tui_resume.py` and `tests/unit/tui/cockpit/test_chat_history.py`.

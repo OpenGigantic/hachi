@@ -870,12 +870,13 @@ class SessionStore:
         return dict(row) if row else None
 
     def get_latest_session_id(self) -> str | None:
-        """Return the id of the most recently started session, or None if empty."""
+        """Return the id of the session with the newest message, or None if there is none."""
+        self.flush_sync()
         with self._lock:
             row = self._conn.execute(
-                "SELECT id FROM sessions ORDER BY started_at DESC LIMIT 1"
+                "SELECT session_id FROM messages ORDER BY id DESC LIMIT 1"
             ).fetchone()
-        return str(row["id"]) if row else None
+        return str(row["session_id"]) if row else None
 
     def get_session_messages(self, session_id: str, limit: int = 200) -> list[dict[str, Any]]:
         """Return the chronological message transcript for a single session.

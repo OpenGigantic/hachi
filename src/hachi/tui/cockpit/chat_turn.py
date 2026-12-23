@@ -13,6 +13,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Protocol
 
 from hachi.client.gateway import GatewayError
@@ -49,6 +50,7 @@ _LAST_EVENTS_SECONDS = 2.0
 _STOP_SECONDS = 1.0
 
 _NO_REPLY = "(stream ended, no reply)"
+_GOES_ON = "The saved conversation can't be added to, so this goes on in a new one."
 _WITHDRAWN = "The message was not sent, because you stopped it."
 
 
@@ -137,8 +139,9 @@ def run_chat_turn(
     callbacks: TurnCallbacks,
 ) -> None:
     """Boot a session if needed, send *prompt*, and report back on the UI thread."""
-    try:
-        resolved_session = session_id or data.start_session()
+
+    def _send_to(existing: str | None) -> None:
+        resolved_session = existing or data.start_session()
         if resolved_session is None:
             raise GatewayError("Could not start a session with the gateway.")
         if not callbacks.dispatch(callbacks.on_session, resolved_session):
@@ -148,6 +151,14 @@ def run_chat_turn(
             resolved_session, prompt.text, timeout=timeout, request_id=prompt.request_id
         )
         callbacks.dispatch(callbacks.on_result, result)
+
+    try:
+        try:
+            _send_to(session_id)
+        except GatewayError as exc:
+            if session_id is None or exc.status_code != HTTPStatus.GONE:
+                raise
+            _send_to(None)  # The gateway keeps the conversation, but can't add to it.
     except GatewayError as exc:
         callbacks.dispatch(callbacks.on_error, exc)
     except Exception:
@@ -199,6 +210,10 @@ def _begin_live_turn(host: ChatView, turn: ChatTurn, session_id: str) -> bool:
     Returns:
         False when the person stopped the turn while the session started.
     """
+    if host._session_id not in (None, session_id):
+        host._stop.set()
+        host._last_seq = 0
+        host._transcript.add_card(turn, _GOES_ON)
     host._session_id = session_id
     if turn.is_withdrawn:
         return False
@@ -368,9 +383,10 @@ def _send_stop(host: ChatView, data: CockpitData, turn: ChatTurn) -> None:
                 data.interrupt(host._session_id)
             turn.answered.wait(_STOP_SECONDS)
     except GatewayError as exc:
-        host.app.call_from_thread(_show_warning, host, f"Could not stop the task: {exc}")
+        host.app.call_from_thread(show_warning, host, f"Could not stop the task: {exc}")
 
 
-def _show_warning(host: ChatView, message: str) -> None:
+def show_warning(host: ChatView, message: str) -> None:
+    """Add a warning at the end of the transcript."""
     host._transcript.add("tool", f"⚠ {message}")
     host._render_transcript()

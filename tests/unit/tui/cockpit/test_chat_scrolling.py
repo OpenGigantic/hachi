@@ -101,3 +101,14 @@ def test_a_new_message_shows_the_end_again() -> None:
         assert pane.scroll_y == pane.max_scroll_y
 
     _run_with_a_long_answer(_body)
+
+
+def test_a_short_chat_starts_at_the_top() -> None:
+    async def _run() -> None:
+        async with CockpitApp().run_test(size=(80, 24)) as pilot:
+            chat = pilot.app.screen.query_one(ChatView)
+            await _write(pilot, chat, 1)
+            pane = chat.query_one("#chat-scroll", VerticalScroll)
+            assert chat.query_one("#chat-transcript").region.y == pane.region.y
+
+    asyncio.run(_run())
