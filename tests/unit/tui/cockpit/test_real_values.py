@@ -143,7 +143,7 @@ def test_the_resources_come_from_the_gateway(connect: Connect) -> None:
     assert "1k" in _row(text, "output")
     assert "$0.07 today" in text
     assert "$0.04" in _row(text, "model-x")
-    assert "model calls 2 · $0.0200 each" in text
+    assert "model calls" not in text  # The gateway doesn't count background calls.
     assert _row(text, "running tasks").split() == ["running", "tasks", "1"]
     assert _row(text, "approvals waiting").split()[-1] == "0"
     assert _row(text, "About you").split()[-2:] == ["1", "fact"]

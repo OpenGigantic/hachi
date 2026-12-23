@@ -290,3 +290,32 @@ def test_the_table_uses_the_room_beside_the_details(width: int, columns: int) ->
         assert visible == ["state", "kind", "label", "owner", "age", "retry"][:columns]
 
     _run(_body, size=(width, 40))
+
+
+@pytest.mark.parametrize("view", ["audit", "connections", "agents", "approvals", "tasks"])
+def test_a_table_shows_whole_columns_at_80_columns(view: str) -> None:
+    """A column without room left one letter and an ellipsis at the end of each row."""
+
+    async def _body(pilot: Pilot[None], screen: CockpitScreen) -> None:
+        screen.go(view)
+        await pilot.pause()
+        await pilot.pause()  # The table fits its columns after the first layout.
+        table = screen.query_one(f"#{view}-table")
+        lines = [
+            *table.query("#ct-header").results(Static),
+            *table.query(".ct-row").results(Static),
+        ]
+        assert len(lines) > 1
+        assert [_plain(line) for line in lines if len(_plain(line)) > line.content_size.width] == []
+
+    _run(_body, size=(80, 24))
+
+
+def test_the_details_name_the_decision_in_full() -> None:
+    async def _body(pilot: Pilot[None], screen: CockpitScreen) -> None:
+        screen.go("audit")
+        await pilot.pause()
+        details = _plain(screen.query_one("#audit-table #ct-insp-content", Static))
+        assert "decision automatic" in details
+
+    _run(_body, size=(120, 40))

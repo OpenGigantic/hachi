@@ -20,7 +20,7 @@ TableContent: everything one ``load`` shows (columns, rows, inspector, tabs, sta
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from itertools import takewhile
+from itertools import accumulate, takewhile
 from typing import TYPE_CHECKING, Literal
 
 from rich.text import Text
@@ -48,6 +48,7 @@ Align = Literal["left", "right", "center"]
 
 # A grow column narrower than this pushes the columns after it out of view.
 _READABLE_WIDTH = 16
+_LABEL_WIDTH = 9  # of a field in the details
 
 
 @dataclass
@@ -195,9 +196,7 @@ def _pad_right(text: str, width: int) -> str:
 def _render_header(columns: list[TableColumn], total_width: int) -> Text:
     """Render the header row as a Rich Text object."""
     t = Text(no_wrap=True, overflow="ellipsis")
-    grow_col_width = _grow_width(columns, total_width)
-    for col in columns:
-        w = grow_col_width if col.grow else col.width
+    for col, w in zip(columns, _fitting_widths(columns, total_width), strict=False):
         label = _pad_right(col.label, w)
         t.append(label, style=f"{_DIM}")
     return t
@@ -212,13 +211,8 @@ def _render_row(
 ) -> Text:
     """Render a data row as a Rich Text object."""
     t = Text(no_wrap=True, overflow="ellipsis")
-    grow_col_width = _grow_width(columns, total_width)
     # Selection border is handled via CSS on the Static widget, not in text.
-    for i, col in enumerate(columns):
-        if i >= len(row.cells):
-            break
-        cell = row.cells[i]
-        w = grow_col_width if col.grow else col.width
+    for cell, w in zip(row.cells, _fitting_widths(columns, total_width), strict=False):
         raw = cell.text
         padded = _pad_right(raw, w)
         color = cell.color if not selected else FOREGROUND
@@ -239,6 +233,14 @@ def _grow_width(columns: list[TableColumn], total_width: int) -> int:
     if width < _READABLE_WIDTH:
         width = total_width - sum(col.width for col in takewhile(lambda c: not c.grow, columns))
     return max(8, width)
+
+
+def _fitting_widths(columns: list[TableColumn], total_width: int) -> list[int]:
+    """Return the widths of the leading columns that fit, and at least the first."""
+    grow_width = _grow_width(columns, total_width)
+    widths = [grow_width if col.grow else col.width for col in columns]
+    fits = sum(end <= total_width for end in accumulate(widths))
+    return widths[: max(1, fits)]
 
 
 # ---------------------------------------------------------------------------
@@ -554,7 +556,7 @@ class CockpitTable(Widget):
             if f.divider:
                 t.append("─" * 30 + "\n", style=BORDER_MUTED)
             elif f.row:
-                label_padded = _pad_right(f.label, 8)
+                label_padded = _pad_right(f.label, _LABEL_WIDTH)
                 t.append(label_padded, style=_DIM)
                 t.append(f.value + "\n", style=f.color)
             elif f.line:

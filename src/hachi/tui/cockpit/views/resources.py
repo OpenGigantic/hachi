@@ -158,9 +158,6 @@ def _cost_text(spend: SpendSnapshot) -> Text:
         t.append(f"${model.cost:.2f} ", style=MUTED)
         t.append("█" * round(share * _COST_BAR_WIDTH), style=model.color or AMBER)
         t.append(f" {share:.0%}\n", style=MUTED)
-    calls = len(spend.turns)
-    if calls:
-        t.append(f"model calls {calls} · ${total / calls:.4f} each", style=_DIM)
     return t
 
 

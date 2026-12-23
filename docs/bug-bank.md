@@ -4490,9 +4490,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   The panel was built once, before the first turn, and summed a field that the gateway always sends as 0.
 - Fix: The views show what the gateway reports, and a dash or "not loaded" for the rest.
   A failed call returns an empty or unknown value, and the top line says that Hachi reconnects.
-  Sample data appears only with `hachi cockpit --demo`, and the top line then says "sample data".
+  Apart from the two cases below, sample data appears only with `hachi cockpit --demo`, and the top line then says "sample data".
   A change that the gateway refused is no longer reported as done.
 - Still open: `skills()` and `og()` return sample skills when their call fails, because `test_cockpit_data_fallback.py` asserts it.
+  A cockpit whose gateway client can't be built also opens on sample data, because `test_tui_error_boundaries.py` asserts it.
+  Its top line says "sample data".
 - Avoid: Keep sample data out of every path that a real session can take.
   Test a view against a gateway with an empty home and against one that fails.
 - Locked by: `tests/unit/tui/cockpit/test_real_values.py`, `tests/unit/cli/test_cockpit_demo.py`, and `tests/integration/test_tui_turns.py`.
