@@ -5580,3 +5580,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `blocked_folder_exposure` resolves `..` wherever it stands.
 - Avoid: Run the whole attack list again after every change that lets more commands through.
 - Locked by: `test_a_script_in_quotes_can_not_go_up_to_a_blocked_folder`.
+
+### BB-514: A test could fail because of the name of its temporary folder
+
+- Symptom: `test_run_due_gives_each_schedule_an_agent_and_a_conversation` failed in one full run, and then passed in 99 repeated runs.
+- Root cause: The test looked for the word "sky" in the whole prompt.
+  The prompt also names the home folder, which has eight random characters in its name during tests.
+  A home with "sky" in its name gives the same failure.
+  The folder of the failed run was gone, so its name couldn't be checked.
+- Fix: The test looks for words that are longer than the random part.
+- Avoid: Don't look for short lowercase words in text that contains a random name.
+- Locked by: `test_run_due_gives_each_schedule_an_agent_and_a_conversation`.

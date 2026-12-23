@@ -35,7 +35,9 @@ def _hachi(*arguments: str) -> Result:
 
 def test_run_due_gives_each_schedule_an_agent_and_a_conversation(world: World) -> None:
     """BB-407: the schedules that were due shared one agent, and so one history."""
-    first, second = _add("weather", "Look at the sky."), _add("news", "Read the paper.")
+    # The prompt names the home folder, whose random name could contain a short word (BB-514).
+    first = _add("weather", "Look for a thunderstorm.")
+    second = _add("news", "Read the newspaper.")
 
     ran = _hachi("run-due")
 
@@ -43,7 +45,8 @@ def test_run_due_gives_each_schedule_an_agent_and_a_conversation(world: World) -
     assert "Fired 2 schedule(s)" in ran.output
     jobs = [str(messages) for messages in world.model.requests]
     assert len(jobs) == 2
-    assert not any("sky" in job and "paper" in job for job in jobs)
+    assert ["thunderstorm" in job for job in jobs] == [True, False]
+    assert ["newspaper" in job for job in jobs] == [False, True]
     [run], [other] = (_scheduler().runs(item.schedule_id) for item in (first, second))
     assert run.outcome == other.outcome == "completed"
     titles = dict(sql("SELECT id, title FROM sessions"))
