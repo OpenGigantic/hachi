@@ -461,6 +461,7 @@ class _RuntimeBase:
                 event_type=snap.name,
                 payload=snap.payload,
                 time=snap.timestamp,
+                turn_id=snap.turn_id,
             )
             for snap in snapshots
         ]

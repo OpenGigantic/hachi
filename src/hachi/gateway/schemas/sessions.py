@@ -54,6 +54,8 @@ class SessionMessageResponse(BaseModel):
     # why there is none, and what to do next. A slash command has neither.
     outcome: TurnOutcome | None = None
     notice: str | None = None
+    # The turn that answered, as its events name it. A slash command has none.
+    turn_id: str | None = None
 
 
 class GatewayEventPayload(BaseModel):
@@ -63,6 +65,8 @@ class GatewayEventPayload(BaseModel):
     event_type: str
     payload: dict[str, Any]
     time: str
+    # The turn that ran when it happened. None between turns, and in what older versions saved.
+    turn_id: str | None = None
 
 
 class SessionEventsResponse(BaseModel):

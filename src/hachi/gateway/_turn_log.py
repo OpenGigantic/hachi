@@ -19,6 +19,7 @@ class FinishedTurn:
     """A turn that has its answer.
 
     Attributes:
+        turn_id: The turn's id, which its events have too.
         message: What was sent to Hachi.
         answer: The answer.
         surface: Where the message was sent, such as ``cli`` or ``web``.
@@ -27,6 +28,7 @@ class FinishedTurn:
         changes: What the tools changed in the memory.
     """
 
+    turn_id: str
     message: str
     answer: str
     surface: str
@@ -56,6 +58,7 @@ def log_turn(
     """
     store.log_message(session_id, "user", turn.message)
     store.log_message(session_id, "assistant", turn.answer, model=turn.model or None)
+    store.message_turns.name_newest(session_id, turn.turn_id)
     typed_id = store.turns.record_origin(session_id, surface=turn.surface, tools=turn.tools)
     if typed_id is None:
         return

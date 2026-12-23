@@ -7,7 +7,7 @@ reach the live session when there is one, and the saved history when there is no
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.events import EVENTS_PER_RUN
@@ -15,7 +15,7 @@ from hachi.gateway.saved_sessions import unknown_session
 
 if TYPE_CHECKING:
     from hachi.core.sessions import SavedSession
-    from hachi.gateway.control_plane import GatewayControlPlane, GatewayEvent
+    from hachi.gateway.control_plane import GatewayControlPlane
     from hachi.gateway.saved_sessions import SavedSessions
 
 # A cursor below the first run's numbers counts the events of the saved history. The
@@ -135,18 +135,9 @@ class SessionView:
         events = history[after : after + limit]
         if len(events) < limit:
             running = sessions.unsaved_turn_events(saved.gateway_id)
-            events += [_as_dict(event) for event in running[: limit - len(events)]]
+            events += [asdict(event) for event in running[: limit - len(events)]]
         return {
             "session_id": self.session_id,
             "events": events,
             "next_sequence": events[-1]["sequence"] if events else after,
         }
-
-
-def _as_dict(event: GatewayEvent) -> dict[str, Any]:
-    return {
-        "sequence": event.sequence,
-        "event_type": event.event_type,
-        "payload": event.payload,
-        "time": event.time,
-    }

@@ -213,7 +213,18 @@ def _add_message_routes(
         # double-click) carrying the same key replays the prior turn's
         # response instead of re-running the whole turn (no double spend, no duplicate
         # side effects). The header wins over the body field; an absent key disables it.
+        # One that arrives while the first still runs waits for its response (BB-432).
         idem_key = (request.headers.get("Idempotency-Key") or payload.idempotency_key or "").strip()
+        with control_plane.running_turns.hold(target, idem_key):
+            return _answer_once(session_id, target, payload, idem_key, caller_hash)
+
+    def _answer_once(
+        session_id: str,
+        target: str,
+        payload: SessionMessageRequest,
+        idem_key: str,
+        caller_hash: str | None,
+    ) -> dict[str, Any]:
         store = resolve_session_store() if idem_key else None
         if store is not None:
             prior: dict[str, Any] | None = store.get_idempotent_response(target, idem_key)
@@ -223,12 +234,13 @@ def _add_message_routes(
         slash_result: dict[str, Any] | None = handle_slash_command(control_plane, payload.prompt)
         if slash_result is not None:
             return slash_result
-        if sessions is not None:
-            sessions.resume(target, caller_hash)
+        if control_plane.saved_sessions is not None:
+            control_plane.saved_sessions.resume(target, caller_hash)
         augmented = _build_augmented_prompt(payload.prompt, payload.attachment_ids)
-        with person_attached():
+        answering = control_plane.running_turns.answer({target, session_id}, idem_key or None)
+        with person_attached(), answering as turn:
             result = control_plane.send_message(session_id=target, prompt=augmented)
-        result["session_id"] = session_id
+        result.update(session_id=session_id, turn_id=turn.turn_id)
         # Persist only on success (send_message raises on failure → left retryable).
         if store is not None:
             store.save_idempotent_response(target, idem_key, result)
@@ -480,6 +492,11 @@ def _add_history_routes(
         max_idle_cycles: int = Query(default=30, ge=1, le=600),
     ) -> StreamingResponse:
         """Server-Sent Events stream of runtime events, used instead of client polling.
+
+        Each event names its turn. The first event of a turn, ``session.chat.started``, has
+        the whole message in ``user_input`` and the sender's ``Idempotency-Key`` in
+        ``request_id``. Every turn ends with one ``session.chat.completed`` or
+        ``session.chat.failed``. A turn goes on when its readers leave.
 
         Pushes events as they arrive, then closes after ``max_idle_cycles`` idle
         polls. An EventSource reconnects on its own, so closing idle streams is cheap.

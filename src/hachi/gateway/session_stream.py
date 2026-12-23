@@ -7,6 +7,7 @@ that the session's events can be read.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -25,6 +26,9 @@ from hachi.gateway.control_plane import (
 if TYPE_CHECKING:
     from hachi.gateway.session_view import SessionView
 
+# How often a stream looks for events while its session works. Text arrives in small pieces.
+_BUSY_PAUSE_SECONDS = 0.05
+
 
 @dataclass(frozen=True, slots=True)
 class StreamWindow:
@@ -37,6 +41,9 @@ class StreamWindow:
 
 def _handle_disconnect(control_plane: GatewayControlPlane, session_id: str | None) -> None:
     """Interrupt the session's turn, unless it waits for an approval.
+
+    With uvicorn a turn goes on when its reader leaves, because Starlette cancels the stream
+    before it gets here. A person can reload the page or open it twice.
 
     The person may have left the chat to answer the request on the approvals screen.
     The request still times out if nobody does.
@@ -82,73 +89,51 @@ async def session_event_stream(
     """Yield the session's events as they arrive, with keepalives while it is idle.
 
     The stream ends after ``window.max_idle_cycles`` idle polls, when the client
-    disconnects (which also interrupts a turn that isn't waiting for an approval), or
-    when the session closes.
-    Polls while an approval request waits for a person don't count as idle.
+    disconnects, or when the session closes. A session that answers a message isn't idle,
+    and neither is one whose approval request waits for a person.
 
     With a *view*, each poll finds the session anew, because a client opens the stream of a
     saved conversation before the message that resumes it, under another id.
     """
     source = _Source(control_plane, session_id, view)
-    cursor = window.after
-    idle = 0
-    # Use asyncio.Event to avoid busy-polling.  The event is set
-    # by a short-interval background task that acts as an adaptive timer
-    # rather than a fixed sleep.  When the session just produced events we
-    # wait only 50 ms (tight loop for incremental text); when idle we wait
-    # up to poll_interval seconds, waking early if new events arrive.
-    _wake = asyncio.Event()
-    _wake.set()  # fire immediately on first iteration
-
-    async def _poll_trigger() -> None:
-        """Signal _wake whenever the session has events or at poll_interval."""
-        while True:
-            await asyncio.sleep(0.05)
-            _wake.set()
-
-    _trigger_task: asyncio.Task[None] = asyncio.create_task(_poll_trigger())
-
+    turns = control_plane.running_turns
+    cursor, idle = window.after, 0
+    live_id: str | None = session_id
     yield ": connected\n\n"
-    try:
+    with turns.bell() as bell:
         while True:
-            # Wait for wake signal (set either on first tick or by trigger task).
-            await _wake.wait()
-            _wake.clear()
-
             if await request.is_disconnected():
-                # On browser disconnect also cancel the server-side turn so the
-                # worker thread stops as well as the coroutine awaiting it.
                 live_id = await anyio.to_thread.run_sync(source.live_session)
                 _handle_disconnect(control_plane, live_id)
                 break
+            # Asked before the poll: a turn records its last event before it stops running.
+            is_running = turns.is_running(session_id) or turns.is_running(live_id)
+            bell.clear()
             try:
                 live_id, batch = await anyio.to_thread.run_sync(source.poll, cursor)
             except (GatewayProtocolError, GatewayUnavailableError):
-                # Session was closed (or the runtime detached) mid-stream. The
-                # response has already started, so end gracefully instead of
-                # letting the exception abort the connection.
+                # The session was closed, or the runtime detached. The response has started,
+                # so it ends with an event instead of an error.
                 yield "event: closed\ndata: {}\n\n"
                 break
-            events = batch.get("events", [])
-            if events:
-                idle = 0
-                for event in events:
-                    cursor = event["sequence"]
-                    yield (
-                        f"id: {event['sequence']}\n"
-                        f"event: {event['event_type']}\n"
-                        f"data: {json.dumps(event)}\n\n"
-                    )
-            else:
-                idle += 0 if _waits_for_approval(live_id) else 1
-                if idle >= window.max_idle_cycles:
-                    break
-                yield ": keepalive\n\n"
-                # Slow down the trigger task when idle to save CPU.
-                await asyncio.sleep(max(0.0, window.poll_interval - 0.05))
-    finally:
-        _trigger_task.cancel()
-        try:
-            await _trigger_task
-        except asyncio.CancelledError:
-            pass
+            for event in batch.get("events", []):
+                cursor, idle = event["sequence"], 0
+                yield _format(event)
+            if batch.get("events") or is_running:
+                await asyncio.sleep(_BUSY_PAUSE_SECONDS)
+                continue
+            idle += 0 if _waits_for_approval(live_id) else 1
+            if idle >= window.max_idle_cycles:
+                break
+            yield ": keepalive\n\n"
+            await _wait(bell, window.poll_interval)
+
+
+def _format(event: dict[str, Any]) -> str:
+    return f"id: {event['sequence']}\nevent: {event['event_type']}\ndata: {json.dumps(event)}\n\n"
+
+
+async def _wait(bell: asyncio.Event, seconds: float) -> None:
+    """Wait until a session starts to answer a message, or for some time at most."""
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(bell.wait(), timeout=seconds)

@@ -4,12 +4,13 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent import read_ending
+from hachi.gateway._running_turns import RunningTurns
 from hachi.gateway._session_ownership import OwnerAccess
 from hachi.gateway._startup import GatewayStartup, startup_timeout_seconds
 from hachi.gateway.turn_endings import ending_fields
@@ -65,6 +66,7 @@ class GatewayEvent:
     event_type: str
     payload: dict[str, Any]
     time: str
+    turn_id: str | None = None
 
 
 class GatewayProtocolError(ValueError):
@@ -259,6 +261,7 @@ class GatewayControlPlane:
         self._owners: OwnerAccess = OwnerAccess()
         # Carries on the conversations of an earlier gateway process, once it is attached.
         self.saved_sessions: SavedSessions | None = None
+        self.running_turns = RunningTurns()
         self._connections: dict[str, dict[str, Any]] = {}
         self._api_sessions: dict[str, str] = {}  # session_key -> session_id (facade sessions)
         self._connections_lock = threading.Lock()
@@ -608,15 +611,7 @@ class GatewayControlPlane:
                 next_sequence = batch[-1].sequence
             return {
                 "session_id": session_id,
-                "events": [
-                    {
-                        "sequence": event.sequence,
-                        "event_type": event.event_type,
-                        "payload": event.payload,
-                        "time": event.time,
-                    }
-                    for event in batch
-                ],
+                "events": [asdict(event) for event in batch],
                 "next_sequence": next_sequence,
             }
 
@@ -651,6 +646,7 @@ class GatewayControlPlane:
             role = msg.get("role")
             content = msg.get("content") or ""
             ts = msg.get("time") or msg.get("timestamp") or ""
+            turn_id = msg.get("turn_id")
             if role == "user":
                 seq += 1
                 events.append(
@@ -659,6 +655,7 @@ class GatewayControlPlane:
                         "event_type": "session.turn.started",
                         "payload": {"user_text": content},
                         "time": ts,
+                        "turn_id": turn_id,
                     }
                 )
             elif role == "assistant":
@@ -670,6 +667,7 @@ class GatewayControlPlane:
                         "event_type": "text.stream.delta",
                         "payload": {"text": ending.text},
                         "time": ts,
+                        "turn_id": turn_id,
                     }
                 )
                 seq += 1
@@ -679,6 +677,7 @@ class GatewayControlPlane:
                         "event_type": "session.chat.completed",
                         "payload": {"model": msg.get("model"), **ending_fields(ending)},
                         "time": ts,
+                        "turn_id": turn_id,
                     }
                 )
             elif role == "tool":
@@ -692,6 +691,7 @@ class GatewayControlPlane:
                             "result_preview": content,
                         },
                         "time": ts,
+                        "turn_id": turn_id,
                     }
                 )
         # Honor pagination: drop events at/below `after`, cap to `limit`.
