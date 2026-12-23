@@ -385,6 +385,8 @@ def _run_whatsapp(
     monkeypatch: pytest.MonkeyPatch,
     deliveries: Iterable[tuple[str, bytes]],
     until: Callable[[], object],
+    *,
+    allow: str = "15550001,+15550001",
 ) -> list[int]:
     """Run the command, deliver each body, and stop the server when ``until`` returns."""
     statuses: list[int] = []
@@ -413,7 +415,7 @@ def _run_whatsapp(
     monkeypatch.setenv("META_WHATSAPP_PHONE_ID", "555")
     monkeypatch.setenv("HACHI_REST_ALLOW_PRIVATE", "true")  # No name lookup for the fake API.
     arguments = ["channel", "whatsapp", "--host", "127.0.0.1", "--port", "0", "--allow-unsigned"]
-    result = CliRunner().invoke(app, [*arguments, "--allow", "+15550001"])
+    result = CliRunner().invoke(app, [*arguments, "--allow", allow])
     assert result.exit_code == 0, result.output
     return statuses
 
@@ -501,6 +503,7 @@ def test_a_number_allowed_with_a_plus_sign_may_write(
     _use(monkeypatch, lambda text: f"done: {text}")
     monkeypatch.setattr(f"{__name__}._WAIT_SECONDS", 1.0)
 
-    _run_whatsapp(monkeypatch, [_meta_text("m1", "hello")], lambda: service.wait_for(1))
+    delivery = _meta_text("m1", "hello")
+    _run_whatsapp(monkeypatch, [delivery], lambda: service.wait_for(1), allow="+15550001")
 
     assert service.sent == [("15550001", "done: hello")]
