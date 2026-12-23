@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.llm import repair_text
@@ -71,7 +72,7 @@ def read_labeled_file(path: Path, offset: int | None = None, limit: int | None =
     """
     try:
         content = read_text(path)
-    except (OSError, UnicodeError, UnreadableFileError) as exc:
+    except (OSError, UnreadableFileError) as exc:
         return f"Error reading file: {exc}"
     return take_part(label_file_text(content, path.name), offset, limit)
 
@@ -81,11 +82,11 @@ def read_text(path: Path) -> str:
 
     Raises:
         OSError: If the file can't be opened.
-        UnicodeError: If a file that isn't a document holds something else than UTF-8 text.
-        UnreadableFileError: If a document has no text that Hachi can read.
+        UnreadableFileError: If the file has no text that Hachi can read.
     """
     media_type = resolve_media_type(path.name)
     if not is_document(media_type):
-        return path.read_text(encoding="utf-8")
+        with contextlib.suppress(UnicodeDecodeError):
+            return path.read_text(encoding="utf-8")
     with path.open("rb") as data:
         return repair_text(extract_text(data, media_type))

@@ -5391,3 +5391,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   For a link that is removed or moved, the folder that holds the link is checked as well.
 - Avoid: When Hachi carries out a new command itself, add it to the path check with the operation that it performs.
 - Locked by: `test_a_link_does_not_hide_the_folder_that_changes` and `test_removing_follows_the_setting_for_deleting`.
+
+### BB-494: Hachi couldn't read text that an older program had saved
+
+- Symptom: `read_file` answered "'utf-8' codec can't decode byte 0xfc" for a note from an older Windows program, and for a UTF-16 export.
+  An attachment with the same text showed a replacement mark for every accented letter.
+- Root cause: `read_file` accepted only UTF-8, and attachments replaced every other byte.
+- Fix: Bytes that aren't UTF-8 are read as Windows-1252, for `read_file`, `find_files`, and attachments.
+  A file that is mostly something else is still refused, with a reason that people understand.
+- Avoid: Don't show a codec error to a person or a model.
+- Locked by: `tests/unit/tools/test_older_text_files.py`.

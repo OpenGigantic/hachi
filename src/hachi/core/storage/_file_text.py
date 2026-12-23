@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from hachi.core.config import install_command
 from hachi.core.errors import HachiError
-from hachi.core.storage._files import TextExtractor, _build_extractor_chain, find_extractor
+from hachi.core.storage._files import _build_extractor_chain, find_extractor
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -87,6 +87,17 @@ _MAX_UNDECODABLE_SHARE = 0.3
 _UTF_16_MARKS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 
 
+def _read_as_windows_text(error: UnicodeError) -> tuple[str, int]:
+    """Decode bytes that aren't UTF-8 the way older Windows programs in Europe wrote them."""
+    if not isinstance(error, UnicodeDecodeError):
+        raise error
+    return error.object[error.start : error.end].decode("cp1252", errors="replace"), error.end
+
+
+_OLDER_TEXT = "hachi-older-text"
+codecs.register_error(_OLDER_TEXT, _read_as_windows_text)
+
+
 class UnreadableFileError(HachiError):
     """A file has no text that Hachi can read. The message says why and what to do."""
 
@@ -155,7 +166,7 @@ def extract_text(data: IO[bytes], media_type: str) -> str:
     elif head.startswith(_UTF_16_MARKS):
         text = data.read().decode("utf-16", errors="replace")
     elif _is_text(head):
-        text = TextExtractor().extract(data, media_type)
+        text = data.read().decode("utf-8", errors=_OLDER_TEXT)
     else:
         raise UnreadableFileError(
             "Hachi can't read this kind of file. It reads text, PDF, Word, and Excel files, "
@@ -186,8 +197,8 @@ def read_lines(data: IO[bytes], media_type: str) -> Iterator[str]:
     if is_document(media_type) or not (is_utf_16 or _is_text(head)):
         yield from extract_text(data, media_type).splitlines() if head else ()
         return
-    encoding = "utf-16" if is_utf_16 else "utf-8"
-    with io.TextIOWrapper(data, encoding=encoding, errors="replace") as text:
+    encoding, errors = ("utf-16", "replace") if is_utf_16 else ("utf-8", _OLDER_TEXT)
+    with io.TextIOWrapper(data, encoding=encoding, errors=errors) as text:
         yield from iter(lambda: text.readline(_LINE_CHARS), "")
 
 

@@ -46,7 +46,7 @@ def test_the_name_decides_the_type(name: str, claimed: str, expected: str) -> No
         (b"select 1;", "select 1;"),
         ("Grüße, 日本語".encode(), "Grüße, 日本語"),
         ("PowerShell writes this".encode("utf-16"), "PowerShell writes this"),
-        (b"caf\xe9", "caf\ufffd"),
+        (b"caf\xe9", "café"),
     ],
     ids=["ASCII", "UTF-8", "UTF-16", "Latin-1"],
 )

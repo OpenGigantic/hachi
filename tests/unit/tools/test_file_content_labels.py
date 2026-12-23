@@ -120,7 +120,7 @@ def test_a_likely_injection_in_a_file_is_called_out(guided: _Guided) -> None:
 
 
 def test_hachis_own_messages_are_not_labeled(guided: _Guided, tmp_path: Path) -> None:
-    (guided.folder / "data.bin").write_bytes(b"\xff\xfe\x00")
+    (guided.folder / "data.bin").write_bytes(b"\x89PNG\0\xff\xd8")
     guided.save("empty.txt", "")
 
     assert guided.call("read_file", path=str(guided.folder / "none")).startswith("Error: File")
