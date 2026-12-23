@@ -469,6 +469,7 @@ class AnthropicClient(BaseLLMClient):
         with self.client.messages.stream(**kwargs) as stream:
             yield from stream.text_stream
             final_msg = stream.get_final_message()
+        _provider_reply.require_stop_reason(final_msg, self.client.base_url)
         return self._parse_message(final_msg)
 
     def list_models(self) -> list[str]:

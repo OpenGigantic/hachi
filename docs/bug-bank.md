@@ -6200,3 +6200,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   `forget_models_of` takes the models of the removed provider out of the lists.
 - Avoid: When you fix one table of a writer, check the others.
 - Locked by: `test_a_removed_provider_gets_no_more_chats`, `test_the_lists_keep_the_models_that_another_provider_has`, `test_the_last_allowed_sender_can_be_removed`.
+
+### BB-576: Half an answer from Claude passed for a whole one
+
+- Symptom: When a server or proxy with Anthropic's protocol closed the connection in the middle of an answer, without an error, the half answer looked complete.
+  If that happened during a tool call, the tool ran with the arguments that had arrived, so `write_file` could write an empty or a cut file.
+- Root cause: `get_final_message` of the Anthropic SDK returns what it has when the stream just stops, and `AnthropicClient` didn't check for a stop reason.
+- Fix: A streamed reply without a stop reason counts as broken off, as with the OpenAI-compatible client.
+  The text stays with a note, and a tool call is asked for again.
+- Avoid: Take a streamed reply for whole only after the mark that ends it.
+- Locked by: `test_an_answer_without_its_end_says_that_it_broke_off`, `test_a_tool_call_without_its_end_is_not_run`.

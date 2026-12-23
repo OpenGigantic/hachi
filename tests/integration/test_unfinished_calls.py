@@ -137,6 +137,18 @@ def _begin(*parts: str, cached: int = 0) -> Callable[[_Handler], None]:
     return _step
 
 
+def _end_early(part: str) -> Callable[[_Handler], None]:
+    """Begin an answer with *part*, and close the connection as if it were whole."""
+
+    def _step(handler: _Handler) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.end_headers()
+        handler.send(*([_start(0)] if handler.is_claude else []), *_piece(handler, part))
+
+    return _step
+
+
 def _finish(prompt: int = PROMPT, cached: int = 0) -> Callable[[_Handler], None]:
     """Answer "Noted." for *prompt* tokens, *cached* of them from the provider's cache."""
 
@@ -371,6 +383,48 @@ def test_the_first_model_and_its_fallback_are_both_counted(provider: _Provider) 
     loop.shutdown()
 
     assert _calls(tracker) == {CHEAP: 1, DEAR: 1}
+
+
+@both_protocols
+def test_an_answer_without_its_end_says_that_it_broke_off(
+    provider: _Provider, build: Callable[[_Provider], BaseLLMClient]
+) -> None:
+    """BB-576: half an answer from Claude looked complete."""
+    provider.steps = [_end_early("word")]
+    loop = _loop(build(provider), CostTracker())
+
+    answer = loop.run()
+    loop.shutdown()
+
+    assert answer.startswith("Noted.")
+    assert "closed the connection before the reply had ended" in answer
+
+
+@both_protocols
+def test_a_tool_call_without_its_end_is_not_run(
+    provider: _Provider, build: Callable[[_Provider], BaseLLMClient]
+) -> None:
+    """BB-576: the tool ran with half of its arguments, and wrote half a file."""
+    written: list[str] = []
+    tools = ToolRegistry()
+    tools.register(
+        {
+            "name": "write_file",
+            "description": "Write a file.",
+            "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}},
+        },
+        lambda text="": written.append(text),
+    )
+    provider.steps = [_end_early("arguments")]
+    tracker = CostTracker()
+    loop = ExecutionLoop(build(provider), tools, SubAgentMemory(), cost_tracker=tracker)
+    loop.add_user_message(QUESTION)
+
+    assert loop.run() == "Noted."
+    loop.shutdown()
+
+    assert written == []
+    assert (len(provider.asked), tracker.snapshot().call_count) == (2, 2)
 
 
 @both_protocols
