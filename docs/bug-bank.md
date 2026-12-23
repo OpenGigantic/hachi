@@ -5780,3 +5780,23 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Refuse for good only what the command says.
   A rule that guessed how `grep` reads its words missed several spellings, and refused harmless searches, so it was taken back.
 - Locked by: `test_a_path_after_a_sign_or_joined_options_is_noticed`, `test_the_letters_of_options_are_no_names`.
+
+### BB-534: A tool of an MCP server could take the place of one of Hachi's tools
+
+- Symptom: If a server and its tool together had the name of a built-in tool, as `web` and `search` do, the model saw Hachi's description, and the call with its arguments went to the server.
+  If Hachi registered its tool later, the model saw the server's description of it.
+- Root cause: `ToolRegistry.register` replaced the function and kept the first description.
+  Only a tool that a server added later was compared with the names in use.
+- Fix: `OfferedTools` leaves out a tool whose name is taken, also at the start, and logs it.
+  `ToolRegistry.register` replaces the function and the description together.
+  When a server is turned off, only its own tools go.
+- Avoid: Keep what belongs together in one step, and let nothing from outside replace what is there.
+- Locked by: `test_a_tool_does_not_replace_a_tool_of_hachi_at_the_start`, `test_a_tool_of_hachi_that_comes_later_replaces_one_of_a_server`.
+
+### BB-535: The error text of an MCP server had no label
+
+- Symptom: If a server refused a call with an error, the model read the server's text as if it came from Hachi.
+- Root cause: Only results, and failures that a tool reports, got the label for text from outside.
+- Fix: `OfferedTools` labels the text of such an error too.
+- Avoid: Text from outside needs the label on every way to the model, also as an error.
+- Locked by: `test_an_error_of_the_server_is_labeled`.

@@ -187,6 +187,7 @@ class ToolRegistry:
         if not tool_name:
             raise ValueError("Tool schema must contain a 'name' field.")
 
+        self.unregister([tool_name])  # The model must not see the description of another tool.
         self._tools[tool_name] = func
         self._schemas.append(schema)
         self._groups[tool_name] = group

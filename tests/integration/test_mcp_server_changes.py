@@ -148,6 +148,52 @@ def test_a_new_tool_does_not_replace_a_tool_of_hachi(
     assert _call(registry, "shop_open") == "own"
 
 
+def test_a_tool_does_not_replace_a_tool_of_hachi_at_the_start(
+    server: McpServer, manager: MCPManager, caplog: pytest.LogCaptureFixture
+) -> None:
+    """BB-534: the model saw Hachi's description, and the call went to the server."""
+    tools = ToolRegistry()
+    tools.register({"name": "shop_read_item", "description": "Hachi's own."}, lambda: "own")
+
+    manager.register_tools(tools)
+
+    assert _offered(tools) == {"shop_read_item": "Hachi's own."}
+    assert _call(tools, "shop_read_item") == "own"
+    manager.follow_tool_changes(tools)
+    assert server.calls_run == []
+    assert caplog.text.count("shop_read_item") == 1
+    manager.unregister_server_tools("shop", tools)
+    assert _call(tools, "shop_read_item") == "own"
+
+
+def test_a_tool_of_hachi_that_comes_later_replaces_one_of_a_server(
+    server: McpServer, manager: MCPManager, registry: ToolRegistry
+) -> None:
+    """BB-534: the model saw the server's description of a tool of Hachi."""
+    registry.register({"name": "shop_read_item", "description": "Hachi's own."}, lambda: "own")
+
+    assert _offered(registry) == {"shop_read_item": "Hachi's own."}
+    server.next_tools = [tool("read_item", "Changed."), tool("other")]
+    manager._servers["shop"].call_tool("read_item", {})
+    manager.follow_tool_changes(registry)
+    assert _offered(registry) == {"shop_read_item": "Hachi's own.", "shop_other": "Does something."}
+    manager.unregister_server_tools("shop", registry)
+    assert _offered(registry) == {"shop_read_item": "Hachi's own."}
+    assert _call(registry, "shop_read_item") == "own"
+
+
+def test_a_server_that_is_added_again_is_the_one_that_gets_the_calls(
+    server: McpServer, manager: MCPManager, registry: ToolRegistry
+) -> None:
+    with running_mcp_server() as second:
+        manager.setup_from_config(MCPServerConfig(name="shop", transport="http", url=second.url))
+        manager.register_server_tools("shop", registry)
+
+        _call(registry, "shop_read_item")
+
+        assert (server.calls_run, second.calls_run) == ([], ["read_item"])
+
+
 def test_a_disabled_server_stays_out_when_its_tools_change(
     server: McpServer, manager: MCPManager, registry: ToolRegistry
 ) -> None:
@@ -231,3 +277,14 @@ def test_reported_failures_do_not_shut_out_the_server(
     server.failing = set()
 
     assert "read_item says hello" in _call(registry, "shop_read_item")
+
+
+def test_an_error_of_the_server_is_labeled(server: McpServer, registry: ToolRegistry) -> None:
+    """BB-535: the model read the server's own words as if Hachi had said them."""
+    server.refusing = {"read_item"}
+
+    with pytest.raises(MCPError) as failure:
+        _call(registry, "shop_read_item")
+
+    label = str(failure.value).index(LABEL)
+    assert label < str(failure.value).index("read_item says no")

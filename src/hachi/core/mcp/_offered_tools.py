@@ -12,7 +12,7 @@ from hachi.core.mcp._tool_call import ToolFailedError
 from hachi.core.security import guard_untrusted
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Collection, Mapping
 
     from hachi.core.agent import ToolRegistry
     from hachi.core.mcp._client import MCPServerConnection
@@ -49,20 +49,30 @@ class OfferedTools:
         """Keep the tools of *servers*, which may gain and lose servers later."""
         self._servers = servers
         self._offered: dict[str, Definitions] = {}
+        # What was registered under each name. Hachi can register a tool of its own after it.
+        self._schemas: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
 
     def offer(self, server_name: str, server: MCPServerConnection, registry: ToolRegistry) -> None:
-        """Register every tool of *server* as ``{server_name}_{tool}``."""
+        """Register the tools of *server* as ``{server_name}_{tool}``.
+
+        A tool with the name of one that is there already is left out (BB-534).
+        """
         with self._lock:
-            tools = _definitions(server_name, server)
+            registry.unregister(self._registered(server_name, registry))
+            listed = _definitions(server_name, server)
+            tools = _without_taken(listed, registry)
             self._offered[server_name] = tools
+            _note_left_out(server_name, listed, tools)
             for name, tool in tools.items():
                 self._register(name, tool, server, registry)
 
     def withdraw(self, server_name: str, registry: ToolRegistry) -> int:
         """Remove the server's tools from *registry*, and return how many there were."""
         with self._lock:
-            return registry.unregister(self._offered.pop(server_name, {}))
+            tools = self._registered(server_name, registry)
+            self._offered.pop(server_name, None)
+            return registry.unregister(tools)
 
     def follow(self, registry: ToolRegistry) -> None:
         """Bring *registry* up to date with the servers whose tools changed.
@@ -81,14 +91,22 @@ class OfferedTools:
                 if server_name in self._offered:
                     self._replace(server_name, server, registry)
 
+    def _registered(self, server_name: str, registry: ToolRegistry) -> Definitions:
+        """Return the server's tools that are still in *registry*."""
+        schemas = {schema["name"]: schema for schema in registry.get_schemas()}
+        return {
+            name: tool
+            for name, tool in self._offered.get(server_name, {}).items()
+            if name in schemas and schemas[name] is self._schemas.get(name)
+        }
+
     def _replace(
         self, server_name: str, server: MCPServerConnection, registry: ToolRegistry
     ) -> None:
         """Register what is new or different, and remove what is gone or different."""
-        before = self._offered[server_name]
-        others = {schema["name"] for schema in registry.get_schemas()} - before.keys()
+        before = self._registered(server_name, registry)
         listed = _definitions(server_name, server)
-        now = {name: tool for name, tool in listed.items() if name not in others}
+        now = _without_taken(listed, registry, own=before)
         if now == before:
             return
         registry.unregister([name for name in before if now.get(name) != before[name]])
@@ -97,8 +115,7 @@ class OfferedTools:
                 self._register(name, tool, server, registry, group="mcp")
         self._offered[server_name] = now
         logger.info("[mcp] %s: now offers %d tools", server_name, len(now))
-        if skipped := sorted(listed.keys() - now.keys()):
-            logger.warning("[mcp] %s: names of other tools, skipped: %s", server_name, skipped)
+        _note_left_out(server_name, listed, now)
 
     def _register(
         self,
@@ -120,6 +137,7 @@ class OfferedTools:
         run_tool = self._handler(tool["name"], server, registry)
         registry.access.declare(run_tool, reads_only=False, sends=lambda _input: sends)
         registry.register(schema, run_tool, group)
+        self._schemas[name] = schema
 
     def _handler(
         self, tool_name: str, server: MCPServerConnection, registry: ToolRegistry
@@ -133,6 +151,12 @@ class OfferedTools:
             except ToolFailedError as failure:
                 text, _flagged = guard_untrusted(failure.detail, source=source)
                 raise ToolFailedError(f"{source} reported a failure:\n{text}") from failure
+            except MCPError as error:
+                if "rpc_error" not in error.context:  # Hachi's own words
+                    raise
+                text, _flagged = guard_untrusted(error.detail, source=source)
+                refusal = f"{source} refused the call:\n{text}"
+                raise MCPError(refusal, context=error.context) from error
             finally:
                 self.follow(registry)
             text, _flagged = guard_untrusted(answer, source=source)
@@ -143,3 +167,16 @@ class OfferedTools:
 
 def _definitions(server_name: str, server: MCPServerConnection) -> Definitions:
     return {f"{server_name}_{tool['name']}": tool for tool in server.tools if tool.get("name")}
+
+
+def _without_taken(
+    tools: Definitions, registry: ToolRegistry, own: Collection[str] = ()
+) -> Definitions:
+    """Return *tools* without those whose name another tool in *registry* has."""
+    taken = {schema["name"] for schema in registry.get_schemas()}.difference(own)
+    return {name: tool for name, tool in tools.items() if name not in taken}
+
+
+def _note_left_out(server_name: str, listed: Definitions, offered: Definitions) -> None:
+    if skipped := sorted(listed.keys() - offered.keys()):
+        logger.warning("[mcp] %s: names of other tools, skipped: %s", server_name, skipped)

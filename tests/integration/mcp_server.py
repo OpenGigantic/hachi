@@ -59,6 +59,8 @@ class McpServer(ThreadingHTTPServer):
         self.next_tools: list[dict[str, Any]] | None = None
         # The names of the tools that report a failure.
         self.failing: set[str] = set()
+        # The names of the tools whose calls the server refuses with an error of its own.
+        self.refusing: set[str] = set()
         # Whether every session is unknown, even one that this server has just started.
         self.forgets_every_session = False
         # Whether a new session is refused.
@@ -112,6 +114,9 @@ class McpServer(ThreadingHTTPServer):
             return 200, self._run_tool(request, params["name"])
 
     def _run_tool(self, request: dict[str, Any], name: str) -> list[dict[str, Any]]:
+        if name in self.refusing:
+            error = {"code": -32000, "message": f"{name} says no"}
+            return [{"jsonrpc": "2.0", "id": request.get("id"), "error": error}]
         self.received.append(("ran", name))
         content = [{"type": "text", "text": f"{name} says hello"}]
         answer = _result(request, {"content": content, "isError": name in self.failing})
