@@ -40,8 +40,8 @@ class FactSource:
 
 
 @dataclass(frozen=True, slots=True)
-class ForgottenFact:
-    """What was removed from the memory files for one fact.
+class FactHistory:
+    """What the memory files say about one fact.
 
     Attributes:
         texts: The fact's text, and that of each older version of it.
@@ -77,7 +77,7 @@ def with_source(text: str, name: str, source: FactSource) -> str:
     return text
 
 
-def without_fact(text: str, name: str) -> tuple[str, ForgottenFact | None]:
+def without_fact(text: str, name: str) -> tuple[str, FactHistory | None]:
     """Take a fact and its older versions out of a file's text.
 
     Args:
@@ -100,7 +100,7 @@ def without_fact(text: str, name: str) -> tuple[str, ForgottenFact | None]:
     for block in removed:
         text = text.replace(block, "", 1)
     sources = dict.fromkeys(source for block in removed for source in read_sources(block))
-    return text, ForgottenFact(tuple(map(_read_dense, removed)), tuple(sources))
+    return text, FactHistory(tuple(map(_read_dense, removed)), tuple(sources))
 
 
 def without_sessions(

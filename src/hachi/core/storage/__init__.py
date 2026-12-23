@@ -41,7 +41,13 @@ if TYPE_CHECKING:
         _build_extractor_chain,
         find_extractor,
     )
-    from hachi.core.storage._full_text import FTS_TOKENIZER, find_excerpt, match_any_word
+    from hachi.core.storage._full_text import (
+        FTS_TOKENIZER,
+        find_excerpt,
+        find_words,
+        match_any_word,
+        read_words,
+    )
     from hachi.core.storage._migrations import apply_migrations
 
 _EXPORTS = {
@@ -69,7 +75,9 @@ _EXPORTS = {
     "find_extractor": "_files",
     "FTS_TOKENIZER": "_full_text",
     "find_excerpt": "_full_text",
+    "find_words": "_full_text",
     "match_any_word": "_full_text",
+    "read_words": "_full_text",
     "apply_migrations": "_migrations",
 }
 
@@ -95,10 +103,12 @@ __all__ = [
     "file_lock",
     "find_excerpt",
     "find_extractor",
+    "find_words",
     "is_damage",
     "is_damaged_database",
     "match_any_word",
     "quarantine_corrupt_file",
+    "read_words",
     "set_aside_database",
 ]
 

@@ -119,10 +119,12 @@ What you make Hachi forget is overwritten in Hachi's own files on this computer,
 - Forget a fact: ask Hachi to, use the Memory screen, or run `hachi memory forget <id>`.
   Ids look like `profile:pref-1a2b3c` or `core_memory:fact-1a2b3c`.
   The fact goes with its older versions, and so do the jobs that hold it.
-  Hachi also stops using the messages that taught it: no recall or search finds them, and the digest of their conversation is written again without them.
+  Hachi also stops using the messages that taught it, and other messages and answers that say the same: no recall or search finds them, and the digests of their conversations are written again without them.
   You can still read them in the conversation.
-- Erase those messages: run `hachi memory erase-forgotten`, or add `--erase` to `hachi memory forget`.
+  `core/sessions/_repeats.py` finds the ones that say the same by the fact's rare words, so it can miss one or take one too many.
+- Erase those messages: run `hachi memory erase-forgotten`, which lists them and asks first, or use `GET` and `DELETE /memory/forgotten`.
   This replaces their text, and that of the answers to them, with a note that it was erased.
+  `hachi memory forget <id> --erase` erases only the messages that taught the fact.
   Only a person can do this, not the agent.
 - Delete a conversation: use the web UI, `hachi session delete <id>`, or `hachi session clean`.
   Its messages go, with its digest, its jobs, its paused runs, and the tasks it gave to sub-agents.

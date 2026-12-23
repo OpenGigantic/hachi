@@ -194,12 +194,13 @@ def delete_fact(provider: MemoryProvider, fact_id: str) -> str:
         return f"Could not find memory fact {fact_id} in the memory files; nothing was removed."
     note_forgotten_fact()
     result = f"Memory fact {fact_id} has been removed. It will not appear in future searches."
-    if forgotten.messages:
-        days = {f"{message.said_at.astimezone():%Y-%m-%d}" for message in forgotten.messages}
+    if forgotten.kept:
+        said = [*forgotten.messages, *forgotten.repeats]
+        days = {f"{message.said_at.astimezone():%Y-%m-%d}" for message in said}
         result += (
-            " The messages it came from aren't used any more either, but the user can still read"
-            f" them in the conversation from {', '.join(sorted(days))}. Tell the user that, and"
-            " that `hachi memory erase-forgotten` erases their text."
+            f" The {forgotten.kept} message(s) that say it aren't used any more either, but the"
+            f" user can still read them in the conversations from {', '.join(sorted(days))}."
+            " Tell the user that, and that `hachi memory erase-forgotten` erases their text."
         )
     return result
 

@@ -14,18 +14,24 @@ class MemoryFactAddRequest(BaseModel):
     text: str
 
 
-class FactSourceItem(BaseModel):
-    """A message that taught Hachi a fact."""
+class SourceMessageItem(BaseModel):
+    """A message that taught Hachi a fact, or that Hachi no longer uses."""
 
     session_id: str
     said_at: datetime
     text: str | None  # None when the message is in another caller's conversation.
 
 
-class FactSourceList(BaseModel):
-    """Body of GET /memory/facts/{fact_id}/sources."""
+class SourceMessageList(BaseModel):
+    """Body of GET /memory/facts/{fact_id}/sources and of GET /memory/forgotten."""
 
-    items: list[FactSourceItem]
+    items: list[SourceMessageItem]
+
+
+class ErasedMessages(BaseModel):
+    """Body of DELETE /memory/forgotten."""
+
+    erased: int
 
 
 class TaughtFactItem(BaseModel):

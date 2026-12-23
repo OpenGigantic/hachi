@@ -3685,57 +3685,6 @@
         ]
       }
     },
-    "/memory/facts/{fact_id}/sources": {
-      "get": {
-        "tags": [
-          "memory"
-        ],
-        "summary": "Get Fact Sources",
-        "description": "Return the messages that taught Hachi a fact, oldest first.\n\nThe list is empty when that isn't known, as for a fact that a person added here.",
-        "operationId": "get_fact_sources_memory_facts__fact_id__sources_get",
-        "parameters": [
-          {
-            "name": "fact_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Fact Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FactSourceList"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid bearer token"
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ]
-      }
-    },
     "/memory/facts/{fact_id}": {
       "delete": {
         "tags": [
@@ -3782,6 +3731,115 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memory/facts/{fact_id}/sources": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Get Fact Sources",
+        "description": "Return the messages that taught Hachi a fact, oldest first.\n\nThe list is empty when that isn't known, as for a fact that a person added here. The\ntext of a message in another caller's conversation is null.",
+        "operationId": "get_fact_sources_memory_facts__fact_id__sources_get",
+        "parameters": [
+          {
+            "name": "fact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Fact Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMessageList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memory/forgotten": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Get Forgotten Messages",
+        "description": "Return the messages that Hachi no longer uses but whose text is still there.",
+        "operationId": "get_forgotten_messages_memory_forgotten_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMessageList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Erase Forgotten Messages",
+        "description": "Erase the text of those messages and of the answers to them, for good.\n\nMessages in another caller's conversations stay.",
+        "operationId": "erase_forgotten_messages_memory_forgotten_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasedMessages"
                 }
               }
             }
@@ -5115,54 +5173,19 @@
         "title": "ChannelInboundRequest",
         "description": "A message that a channel webhook delivers from an external service."
       },
-      "FactSourceItem": {
+      "ErasedMessages": {
         "properties": {
-          "session_id": {
-            "type": "string",
-            "title": "Session Id"
-          },
-          "said_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Said At"
-          },
-          "text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text"
+          "erased": {
+            "type": "integer",
+            "title": "Erased"
           }
         },
         "type": "object",
         "required": [
-          "session_id",
-          "said_at",
-          "text"
+          "erased"
         ],
-        "title": "FactSourceItem",
-        "description": "A message that taught Hachi a fact."
-      },
-      "FactSourceList": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/FactSourceItem"
-            },
-            "type": "array",
-            "title": "Items"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "title": "FactSourceList",
-        "description": "Body of GET /memory/facts/{fact_id}/sources."
+        "title": "ErasedMessages",
+        "description": "Body of DELETE /memory/forgotten."
       },
       "GatewayEventPayload": {
         "properties": {
@@ -6012,6 +6035,55 @@
         ],
         "title": "SkillAddRequest",
         "description": "Body for POST /skills/add (G1-T6)."
+      },
+      "SourceMessageItem": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "said_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Said At"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "said_at",
+          "text"
+        ],
+        "title": "SourceMessageItem",
+        "description": "A message that taught Hachi a fact, or that Hachi no longer uses."
+      },
+      "SourceMessageList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SourceMessageItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SourceMessageList",
+        "description": "Body of GET /memory/facts/{fact_id}/sources and of GET /memory/forgotten."
       },
       "TaughtFactItem": {
         "properties": {

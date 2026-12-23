@@ -43,7 +43,7 @@ from hachi.core.storage import atomic_write_text, file_lock
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator
 
-    from hachi.core.memory._fact_sources import FactSource, ForgottenFact
+    from hachi.core.memory._fact_sources import FactHistory, FactSource
     from hachi.core.memory._records import MemoryRecords
 
 logger = logging.getLogger(__name__)
@@ -230,7 +230,7 @@ class MemoryWriter:
         self.write_nodes([node])
         return node_name
 
-    def forget_fact(self, node_id: str) -> ForgottenFact | None:
+    def forget_fact(self, node_id: str) -> FactHistory | None:
         """Remove a fact with its older versions, and return what they said and came from.
 
         Args:
@@ -250,7 +250,7 @@ class MemoryWriter:
                     self._graph_index.refresh()
         return forgotten
 
-    def read_fact(self, node_id: str) -> ForgottenFact | None:
+    def read_fact(self, node_id: str) -> FactHistory | None:
         """Return what :meth:`forget_fact` would remove, or None if there is no such fact."""
         path, name = self._find_node(node_id)
         return None if path is None else without_fact(_read_file(path), name)[1]

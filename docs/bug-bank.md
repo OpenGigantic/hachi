@@ -4303,8 +4303,10 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: You asked Hachi to forget something, and it still knew it in the next conversation.
 - Root cause: Recall also searches past messages, and the message that taught the fact was still there.
+  So were later answers that repeated it.
   The request itself ("forget that my locker word is...") was read for facts, so it taught the fact again.
 - Fix: Each fact names the messages that taught it, and forgetting it takes them out of every search.
+  Messages and answers that hold most of the fact's rare words in one passage are taken out too.
   A turn in which a tool forgot something isn't recalled or read for facts.
 - Avoid: Before you delete something derived, find what it was derived from, and whether anything derives it again.
 - Locked by: `tests/integration/test_forgetting.py`.

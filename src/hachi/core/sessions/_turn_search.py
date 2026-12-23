@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.security import UNTRUSTED_MARK
-from hachi.core.sessions import _forgotten
+from hachi.core.sessions import _forgotten, _repeats
 from hachi.core.storage import FTS_TOKENIZER, match_any_word
 
 if TYPE_CHECKING:
@@ -269,6 +269,13 @@ class TurnStore:
         """
         with self._lock, self._conn:
             return _forgotten.forget_turn(self._conn, session_id, message_id, erase=erase)
+
+    def find_repeats(self, fact: str) -> list[Turn]:
+        """Find the user's messages that say what a fact says, or whose answers do."""
+        with self._lock:
+            repeats = _repeats.find_repeats(self._conn, fact)
+        found = (self.find(session_id, message_id) for session_id, message_id in sorted(repeats))
+        return [turn for turn in found if turn is not None and not turn.is_forgotten]
 
     def read_forgotten(self) -> list[Turn]:
         """Return the messages the user took back that still have their text, oldest first."""

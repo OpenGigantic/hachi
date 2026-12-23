@@ -124,6 +124,31 @@ def test_a_forgotten_fact_takes_its_message_out_of_recall(
     assert MESSAGE in [message["content"] for message in messages]
 
 
+def test_an_answer_that_repeated_a_forgotten_fact_does_not_bring_it_back(
+    model: ModelServer, stores: Stores
+) -> None:
+    with run_gateway() as gateway:
+        _tell(gateway)
+        model.answer, model.title = f"Your locker word is {SECRET}.", "A question"
+        model.facts = {"nodes": []}
+        later = _tell(gateway, "What do I need to open my locker?")
+        fact = f"/memory/facts/{_fact_id(stores)}"
+        deleted = gateway.http.delete(fact, params={"erase_messages": True}).json()
+        assert deleted == {"ok": True, "kept_messages": 1}
+        assert stores.sessions.turns.search(SECRET, limit=5) == []
+        model.requests.clear()
+        _tell(gateway, "Say my locker word.")
+        assert SECRET not in model.requests[0]["body"]
+        listed = gateway.http.get("/memory/forgotten").json()["items"]
+        assert [(message["session_id"], message["text"]) for message in listed] == [
+            (later, "What do I need to open my locker?")
+        ]
+        assert gateway.http.delete("/memory/forgotten").json() == {"erased": 1}
+        assert gateway.http.get("/memory/forgotten").json() == {"items": []}
+        contents = [m["content"] for m in stores.sessions.get_session_messages(later)]
+        assert contents == [ERASED, ERASED]
+
+
 def test_a_fact_forgotten_with_its_messages_leaves_nothing(
     isolated_hachi_home: Path, model: ModelServer, stores: Stores
 ) -> None:
@@ -132,7 +157,7 @@ def test_a_fact_forgotten_with_its_messages_leaves_nothing(
         # The next conversation recalls the secret, so the log holds it once more.
         model.answer, model.title = "Yes.", "A question"
         model.facts = _facts("dog", OTHER_FACT)
-        _tell(gateway, "Do you know the word for my locker?")
+        _tell(gateway, "Is my locker still free?")
         answer = gateway.http.delete(
             f"/memory/facts/{_fact_id(stores)}", params={"erase_messages": True}
         )

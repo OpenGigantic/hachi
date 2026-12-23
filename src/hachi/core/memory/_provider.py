@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from hachi.core.errors import HachiError
-from hachi.core.memory._fact_sources import FactSource, ForgottenFact
+from hachi.core.memory._fact_sources import FactHistory, FactSource
 from hachi.core.memory._listing import MemoryListing
 
 if TYPE_CHECKING:
@@ -129,12 +129,12 @@ class MemoryProvider(ABC):
             True if deletion succeeded.
         """
 
-    def read_fact_sources(self, fact_id: str) -> tuple[FactSource, ...] | None:  # noqa: ARG002 (a default; a backend that keeps sources overrides it)
-        """Return the messages that taught a fact, or None if there is no such fact.
+    def read_fact(self, fact_id: str) -> FactHistory | None:  # noqa: ARG002 (a default; a backend that keeps sources overrides it)
+        """Return what a fact says and which messages taught it, or None without such a fact.
 
-        A backend that keeps no sources names none for any fact.
+        A backend that keeps no sources returns an empty history for any fact.
         """
-        return ()
+        return FactHistory((), ())
 
     def add_fact_source(self, fact_id: str, source: FactSource) -> None:  # noqa: B027 (a backend that keeps sources overrides it)
         """Name a message that taught a fact."""
@@ -143,7 +143,7 @@ class MemoryProvider(ABC):
         """Return whether there is a digest of a conversation."""
         return False
 
-    def forget_fact(self, fact_id: str) -> ForgottenFact | None:
+    def forget_fact(self, fact_id: str) -> FactHistory | None:
         """Remove a fact and its older versions, and say which messages taught it.
 
         Args:
@@ -153,7 +153,7 @@ class MemoryProvider(ABC):
             What was removed, or None if there is no such fact. A backend that keeps no
             sources names none.
         """
-        return ForgottenFact((), ()) if self.delete(fact_id) else None
+        return FactHistory((), ()) if self.delete(fact_id) else None
 
     def read_facts_of(self, session_id: str) -> dict[str, str]:  # noqa: ARG002 (a default; a backend that keeps sources overrides it)
         """Return the current facts that only one conversation taught, by id."""

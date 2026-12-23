@@ -201,5 +201,4 @@ class _SkillsMixin(_RuntimeBase):
             forgotten = forget_fact(stores, fact_id.strip(), erase=erase_messages)
         if forgotten is None:
             return {"ok": False, "error": "no such fact"}
-        kept = [] if forgotten.is_erased else forgotten.messages
-        return {"ok": True, "kept_messages": len(kept)}
+        return {"ok": True, "kept_messages": forgotten.kept}

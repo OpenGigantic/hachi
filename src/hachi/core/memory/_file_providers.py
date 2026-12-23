@@ -30,7 +30,7 @@ from hachi.core.security import scan as guard_scan
 if TYPE_CHECKING:
     from collections.abc import Collection
 
-    from hachi.core.memory._fact_sources import FactSource, ForgottenFact
+    from hachi.core.memory._fact_sources import FactHistory, FactSource
     from hachi.core.memory._index import MemoryIndex
     from hachi.core.memory._records import Delegation, LoggedDelegation, MemoryRecords
     from hachi.core.memory._writer import MemoryWriter
@@ -182,12 +182,12 @@ class FTS5MemoryProvider(MemoryProvider):
         """Remove a fact, given its id in the index, from its memory file."""
         return self.forget_fact(fact_id) is not None
 
-    def read_fact_sources(self, fact_id: str) -> tuple[FactSource, ...] | None:
-        """Return the messages that taught a fact and its older versions, or None without one."""
+    def read_fact(self, fact_id: str) -> FactHistory | None:
+        """Return what a fact and its older versions say, and which messages taught them."""
         if self._memory_writer is None:
             return None
-        found: ForgottenFact | None = self._memory_writer.read_fact(fact_id)
-        return None if found is None else found.sources
+        found: FactHistory | None = self._memory_writer.read_fact(fact_id)
+        return found
 
     def add_fact_source(self, fact_id: str, source: FactSource) -> None:
         """Name a message that taught a fact."""
@@ -199,11 +199,11 @@ class FTS5MemoryProvider(MemoryProvider):
         digest = f"journal/{session_id}:episode-{session_id}"
         return self._memory_writer is not None and self._memory_writer.read_fact(digest) is not None
 
-    def forget_fact(self, fact_id: str) -> ForgottenFact | None:
+    def forget_fact(self, fact_id: str) -> FactHistory | None:
         """Remove a fact and its older versions, and say which messages taught it."""
         if self._memory_writer is None:
             return None
-        forgotten: ForgottenFact | None = self._memory_writer.forget_fact(fact_id)
+        forgotten: FactHistory | None = self._memory_writer.forget_fact(fact_id)
         self._overwrite_forgotten()
         return forgotten
 

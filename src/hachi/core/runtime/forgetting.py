@@ -19,7 +19,7 @@ from hachi.core.memory import save_session_episode
 from hachi.core.runtime.store import RunStateStore
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Iterator
+    from collections.abc import Callable, Collection, Iterable, Iterator
     from datetime import datetime
 
     from hachi.core.memory import FactSource, MemoryProvider
@@ -83,13 +83,15 @@ class Forgotten:
     """What forgetting a fact changed.
 
     Attributes:
-        messages: The messages it came from. Unless they were erased, they are still in
-            their conversations, where nothing recalls them.
-        is_erased: Whether their text was erased.
+        messages: The messages it came from.
+        repeats: Other messages that say the same, or whose answers do.
+        kept: How many of all those still have their text. Nothing recalls them, but the
+            user can read them in their conversations.
     """
 
     messages: tuple[SourceMessage, ...]
-    is_erased: bool
+    repeats: tuple[SourceMessage, ...]
+    kept: int
 
 
 def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgotten | None:
@@ -98,42 +100,55 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
     Args:
         stores: Where to look.
         fact_id: The fact's id in the memory index.
-        erase: Also erase the text of those messages and of the answers to them.
+        erase: Also erase the text of those messages and of the answers to them. Messages
+            that only repeat the fact keep their text, because a rule finds them, which
+            can be wrong.
 
     Returns:
         What changed, or None if there is no such fact.
     """
-    sources = stores.memory.read_fact_sources(fact_id)
-    if sources is None:
+    fact = stores.memory.read_fact(fact_id)
+    if fact is None:
         return None
-    messages = _find_messages(stores.sessions, sources)
-    for source in sources:
-        stores.sessions.turns.forget(source.session_id, source.message_id, erase=erase)
-        stores.jobs.forget_session(source.session_id, source.message_id)
-    for session_id in dict.fromkeys(source.session_id for source in sources):
+    turns = stores.sessions.turns
+    messages = _find_messages(stores.sessions, fact.sources)
+    taught = {turn.id for turn in messages}
+    found = {turn.id: turn for text in fact.texts for turn in turns.find_repeats(text)}
+    repeats = [found[message_id] for message_id in sorted(found.keys() - taught)]
+    for turn in [*messages, *repeats]:
+        turns.forget(turn.session_id, turn.id, erase=erase and turn.id in taught)
+        stores.jobs.forget_session(turn.session_id, turn.id)
+    for session_id in dict.fromkeys(turn.session_id for turn in [*messages, *repeats]):
         _renew_digest(stores, session_id)
-    forgotten = stores.memory.forget_fact(fact_id)
-    if forgotten is None:
+    if stores.memory.forget_fact(fact_id) is None:
         return None
-    stores.sessions.turns.drop_recalled([*forgotten.texts, *(turn.text for turn in messages)])
-    stores.sessions.turns.overwrite_deleted()
-    return Forgotten(
-        tuple(SourceMessage(turn.session_id, turn.said_at, turn.text) for turn in messages),
-        is_erased=erase,
-    )
+    turns.drop_recalled([*fact.texts, *(turn.text for turn in messages)])
+    turns.overwrite_deleted()
+    kept = len(repeats) + (0 if erase else len(messages))
+    return Forgotten(_as_sources(messages), _as_sources(repeats), kept)
 
 
-def erase_forgotten(stores: Stores) -> int:
-    """Erase the text of every message that Hachi forgot and that is still in a conversation.
+def read_forgotten(stores: Stores) -> list[SourceMessage]:
+    """Return the messages that nothing recalls but that still have their text, oldest first."""
+    return list(_as_sources(stores.sessions.turns.read_forgotten()))
+
+
+def erase_forgotten(stores: Stores, may_erase_in: Callable[[str], bool] | None = None) -> int:
+    """Erase the text of the messages that nothing recalls any more, and of their answers.
 
     Args:
         stores: Where to look.
+        may_erase_in: Says whether to erase in a conversation, by its id. Defaults to all.
 
     Returns:
-        How many messages of the user were erased. Their answers are erased with them.
+        How many messages of the user were erased.
     """
     turns = stores.sessions.turns
-    kept = turns.read_forgotten()
+    kept = [
+        turn
+        for turn in turns.read_forgotten()
+        if may_erase_in is None or may_erase_in(turn.session_id)
+    ]
     for turn in kept:
         turns.forget(turn.session_id, turn.id, erase=True)
     turns.drop_recalled([turn.text for turn in kept])
@@ -143,8 +158,8 @@ def erase_forgotten(stores: Stores) -> int:
 
 def find_sources(stores: Stores, fact_id: str) -> list[SourceMessage]:
     """Return the messages that a fact comes from, oldest first, or none if unknown."""
-    turns = _find_messages(stores.sessions, stores.memory.read_fact_sources(fact_id) or ())
-    return [SourceMessage(turn.session_id, turn.said_at, turn.text) for turn in turns]
+    fact = stores.memory.read_fact(fact_id)
+    return list(_as_sources(_find_messages(stores.sessions, fact.sources if fact else ())))
 
 
 def forget_conversations(
@@ -199,6 +214,10 @@ def _forget_leftovers(stores: Stores, session_ids: Collection[str], *, with_fact
         runs.close()
     stores.memory.forget_sessions(session_ids, with_facts=with_facts)
     stores.sessions.turns.overwrite_deleted()
+
+
+def _as_sources(turns: Iterable[Turn]) -> tuple[SourceMessage, ...]:
+    return tuple(SourceMessage(turn.session_id, turn.said_at, turn.text) for turn in turns)
 
 
 def _find_messages(sessions: SessionStore, sources: Iterable[FactSource]) -> list[Turn]:

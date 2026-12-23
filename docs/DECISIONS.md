@@ -2712,8 +2712,9 @@ A forgotten fact came back, because recall also searches the message that taught
 Deleted text stayed in digests, jobs, indexes, and write-ahead logs (BB-402).
 
 Decided.
-Forgetting a fact also takes the messages that taught it out of every search, and leaves them readable in their conversation.
+Forgetting a fact also takes the messages that taught it, and those that repeat it, out of every search, and leaves them readable in their conversation.
 Erasing their text is a step of its own, which only a person can take.
+A rule finds the messages that repeat a fact, and a rule can be wrong, so Hachi lists those before it erases them.
 Deleting a conversation removes what was made from it, but keeps the facts it taught unless the person asks for those too.
 A maintainer can still change that last default.
 Hachi keeps no list of what was forgotten, so telling it again teaches it again.

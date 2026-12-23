@@ -207,11 +207,11 @@ def memory_forget(
         console.print(f"[yellow]Not found:[/yellow] {fact_id!r} in {from_} collection.")
         raise typer.Exit(1)
     console.print(f"[green]Deleted[/green] {fact_id[:16]}… from [dim]{from_}[/dim]")
-    if forgotten.messages and not erase:
+    if forgotten.kept:
         console.print(
-            f"The {len(forgotten.messages)} message(s) it came from aren't used any more, but"
-            " you can still read them in their conversations."
-            " Run `hachi memory erase-forgotten` to erase their text."
+            f"Hachi no longer uses the {forgotten.kept} message(s) that say it, but you can"
+            " still read them in their conversations."
+            " Run `hachi memory erase-forgotten` to see them and erase their text."
         )
 
 

@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import unicodedata
 from collections import Counter
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 # Words in any script, with English word endings removed. The `unicode61` default leaves
 # out combining marks, which breaks a word at each vowel sign in Hindi, Tamil, and others.
@@ -90,6 +94,27 @@ def _words(text: str) -> list[str]:
     return "".join(kept).lower().split()
 
 
+def read_words(text: str) -> list[str]:
+    """Return the words of *text* that tell it from others, in order, each once."""
+    return [word for word in dict.fromkeys(_words(text)) if word not in _STOPWORDS]
+
+
+def find_words(text: str, words: Iterable[str]) -> list[str]:
+    """Return those of *words* that *text* holds, also in another form.
+
+    Args:
+        text: The text to look in.
+        words: Lowercase words, as :func:`read_words` returns them.
+    """
+    lowered = text.lower()
+    return [word for word in words if _stem(word) in lowered]
+
+
+def _stem(word: str) -> str:
+    """Shorten a word, which then also finds its other forms, such as "moved" for "moving"."""
+    return word[: max(4, len(word) - 3)]
+
+
 def match_any_word(query: str) -> str:
     """Build an FTS5 MATCH expression that finds texts sharing any meaningful word.
 
@@ -103,7 +128,7 @@ def match_any_word(query: str) -> str:
     Returns:
         The MATCH expression, or an empty string when no meaningful word is left.
     """
-    terms = [word for word in dict.fromkeys(_words(query)) if word not in _STOPWORDS]
+    terms = read_words(query)
     if len(terms) > _MAX_TERMS:
         half = _MAX_TERMS // 2
         terms = [*terms[:half], *terms[-half:]]
@@ -124,8 +149,7 @@ def find_excerpt(text: str, query: str, size: int) -> str:
     if len(text) <= size:
         return text
     lowered = text.lower()
-    # A shortened word also finds its other forms, such as "moved" for "moving".
-    stems = {word[: max(4, len(word) - 3)] for word in _words(query) if word not in _STOPWORDS}
+    stems = {_stem(word) for word in read_words(query)}
     found = sorted((at, stem) for stem in stems for at in _positions(lowered, stem))
     best_start, best_count, last = 0, 0, 0
     nearby: Counter[str] = Counter()

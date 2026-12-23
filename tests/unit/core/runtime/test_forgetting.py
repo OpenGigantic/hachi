@@ -35,11 +35,11 @@ def stores(isolated_hachi_home: Path) -> Iterator[Stores]:
         yield opened
 
 
-def _say(stores: Stores, text: str) -> FactSource:
+def _say(stores: Stores, text: str, answer: str = "Noted.") -> FactSource:
     """Save a message that the user typed in a conversation of its own."""
     session_id = stores.sessions.start_session(model="m")
     stores.sessions.log_message(session_id, "user", text)
-    stores.sessions.log_message(session_id, "assistant", "Noted.")
+    stores.sessions.log_message(session_id, "assistant", answer)
     message_id = stores.sessions.turns.record_origin(session_id, surface="web", tools=[])
     assert message_id is not None
     return FactSource(session_id, message_id)
@@ -69,6 +69,24 @@ def test_the_older_versions_of_a_fact_are_forgotten_with_it(stores: Stores) -> N
     ]
     assert "home" not in _profile()
     assert stores.sessions.turns.search(SECRET, limit=5) == []
+
+
+def test_messages_that_share_only_a_few_words_with_a_fact_stay_in_recall(stores: Stores) -> None:
+    said = _say(stores, "My dog Bruno sleeps in the kitchen.")
+    for text in ("The kitchen needs paint.", "Is a dog a good idea for a small flat?"):
+        _say(stores, text)
+    filler = "Here is a long list of paint. " * 40
+    answer = f"Bruno, your dog, can sleep in the kitchen. {filler}"
+    repeated = _say(stores, "Any advice?", answer)
+    _say(stores, "Which one?", f"A dog. {filler} The kitchen.")
+    _learn(said, "dog", "The user's dog Bruno sleeps in the kitchen.")
+
+    forgotten = forget_fact(stores, "profile:dog")
+
+    assert forgotten is not None
+    assert [message.session_id for message in forgotten.repeats] == [repeated.session_id]
+    assert forgotten.kept == 2
+    assert len(stores.sessions.turns.search("kitchen dog", limit=9)) == 3
 
 
 def test_a_fact_keeps_each_message_that_taught_it(stores: Stores) -> None:
