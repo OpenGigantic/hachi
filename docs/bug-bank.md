@@ -5909,3 +5909,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Check a limit right before an action that can't be undone, not only after a wait.
   Don't let one number mean both "none left" and "no limit".
 - Locked by: `tests/integration/test_turn_time_limit.py`, `test_a_sub_agent_does_nothing_after_its_time_is_up`, `test_a_task_without_any_time_left_is_not_started`, `test_a_silent_model_does_not_hold_what_a_sub_agent_found`.
+
+### BB-547: Closing a zsh window still lost the end of the conversation
+
+- Symptom: After a zsh window was closed, the conversation stayed open and had no digest, as before BB-539.
+  Two signals within a tenth of a millisecond could make the terminal UI hang forever.
+  `hachi run` waited for a running command after SIGTERM without a word, and only SIGKILL ended it.
+- Root cause: zsh sends SIGHUP twice when its window closes.
+  The second one interrupted the work that the first one had started, or started it again inside itself, where it waited for its own lock.
+  The tests sent only one signal.
+- Fix: After the first stop signal, others do nothing for 3 seconds.
+  One that comes later ends Hachi at once.
+  `hachi run` says that a command is still running.
+- Avoid: Expect the same signal more than once, and try a real shell in a real window.
+- Locked by: `test_a_second_signal_does_not_cut_the_end_short`, `test_a_running_command_is_named_and_a_later_signal_ends_it_all`.

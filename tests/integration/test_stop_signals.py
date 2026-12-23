@@ -20,7 +20,7 @@ import httpx
 import pytest
 
 from hachi.cli.stop_signals import stop_as_with_ctrl_c
-from hachi.core.config import get_hachi_paths
+from hachi.core.config import get_hachi_paths, save_permission_tier
 from tests.integration.gateway_restarts import sql
 from tests.integration.model_server import ModelServer, configure
 
@@ -205,6 +205,21 @@ def test_a_terminal_that_closes_ends_the_session(chat: _Chat, seconds_later: int
     _assert_ended_with_a_digest()
 
 
+@pytest.mark.parametrize("stop", STOPS)
+@pytest.mark.parametrize("seconds_between", [0.0005, 0.02, 0.1])
+def test_a_second_signal_does_not_cut_the_end_short(
+    chat: _Chat, stop: signal.Signals, seconds_between: float
+) -> None:
+    """BB-547: zsh sends SIGHUP twice, and the second one ended Hachi before the digest."""
+    chat.process.send_signal(stop)
+    time.sleep(seconds_between)
+    chat.process.send_signal(stop)
+
+    chat.process.wait(timeout=30)
+
+    _assert_ended_with_a_digest()
+
+
 def test_a_terminal_that_stays_open_is_usable_after_a_stop(chat: _Chat) -> None:
     chat.process.send_signal(signal.SIGTERM)
 
@@ -245,6 +260,31 @@ def test_a_single_task_that_runs_out_of_time_ends_its_session(
     finally:
         release.set()
     [ended] = _ends()
+    assert ended
+
+
+def test_a_running_command_is_named_and_a_later_signal_ends_it_all(
+    start: Callable[..., subprocess.Popen[bytes]], chosen: ModelServer
+) -> None:
+    """BB-547: Hachi waited for the command without a word, and nothing but SIGKILL helped."""
+    save_permission_tier("unrestricted")
+    chosen.calls = [{"name": "run_terminal_command", "input": {"command": "sleep 20"}}]
+    terminal, theirs = pty.openpty()
+    screen = _Screen(terminal)
+    process = start("run", "Wait.", terminal=theirs)
+    os.close(theirs)
+    chosen.wait_for("Wait.")
+    time.sleep(2)  # The command starts.
+
+    process.send_signal(signal.SIGTERM)
+    screen.wait_for("still running")
+    [ended] = _ends()
+    with pytest.raises(subprocess.TimeoutExpired):
+        process.wait(timeout=5)
+    process.send_signal(signal.SIGTERM)
+
+    process.wait(timeout=5)
+    screen.close()
     assert ended
 
 

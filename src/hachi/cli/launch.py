@@ -6,6 +6,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 import typer
@@ -30,7 +31,11 @@ from hachi.cli.gateway_server import (
     _start_log_file,
 )
 from hachi.cli.run_status import TOOLS_RAN, RunStatus, explain, run_status
-from hachi.cli.stop_signals import leave_with_the_terminal, stop_as_with_ctrl_c
+from hachi.cli.stop_signals import (
+    ignore_repeats,
+    leave_with_the_terminal,
+    stop_as_with_ctrl_c,
+)
 from hachi.cli.waiting_notice import WaitingNotice
 from hachi.core.agent import TOOL_THREAD_PREFIX, TurnOutcome, read_ending, turn_outcome
 from hachi.core.config import permissions_in_force
@@ -333,13 +338,16 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
             leave_with_the_terminal(runtime.shutdown)
         CockpitApp(base_url, token, resume_session_id).run()
     finally:
+        ignore_repeats()  # Textual's loop took its handler for SIGTERM away.
         if runtime is not None:
             runtime.shutdown()
         server.stop()
-        _say_what_still_runs(threading.enumerate())
+        _say_what_still_runs(threading.enumerate(), console.print)
 
 
-def _say_what_still_runs(threads: list[threading.Thread]) -> None:
+def _say_what_still_runs(
+    threads: list[threading.Thread], say: Callable[[str], None] = console.print
+) -> None:
     """Explain the wait when a command outlives the turn that was stopped.
 
     Python exits when these threads have ended, so a running tool isn't cut off halfway.
@@ -350,7 +358,7 @@ def _say_what_still_runs(threads: list[threading.Thread]) -> None:
             continue
         thread.join(max(deadline - time.monotonic(), 0))
         if thread.is_alive():
-            console.print("A command is still running. Hachi closes when it has finished.")
+            say("A command is still running. Hachi closes when it has finished.")
             return
 
 
@@ -384,6 +392,7 @@ def _run_once(prompt: str) -> None:
                 agent.shutdown()
             except Exception:  # noqa: BLE001 - shutdown is best-effort
                 pass
+            _say_what_still_runs(threading.enumerate(), _say_notice)
 
     outcome = turn_outcome(response)
     if outcome is not TurnOutcome.EMPTY:
