@@ -2,40 +2,50 @@
 
 from __future__ import annotations
 
+import contextlib
 import plistlib
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import keyring
 import pytest
+from keyring.errors import PasswordDeleteError
 from typer.testing import CliRunner
 
 from hachi.cli.main import app
 from hachi.core.config import get_hachi_paths
 from hachi.core.security import create_default_secret_store
 from hachi.daemon import build_launchd_plist
+from tests.integration.model_server import ModelServer
 
 KEY = "ANTHROPIC_API_KEY"
 
 
 @pytest.fixture
-def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """An empty home on macOS, where a call of `launchctl` does nothing."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(subprocess, "run", _does_nothing)
-    return tmp_path
+    with contextlib.suppress(PasswordDeleteError):  # The keychain of the tests outlives a test.
+        keyring.delete_password("hachi", KEY)
+    yield tmp_path
+    for saved in (get_hachi_paths().global_config_toml, get_hachi_paths().config_dir / ".env"):
+        saved.unlink(missing_ok=True)
 
 
 def _does_nothing(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
 
-def _choose(kind: str, model: str) -> None:
+def _choose(kind: str, model: str, more: str = "") -> None:
     settings = get_hachi_paths().global_config_toml
     settings.parent.mkdir(parents=True, exist_ok=True)
-    settings.write_text(f'[provider]\nkind = "{kind}"\nmodel = "{model}"\n', encoding="utf-8")
+    text = f'[provider]\nkind = "{kind}"\nmodel = "{model}"\n{more}'
+    settings.write_text(text, encoding="utf-8")
 
 
 def _install() -> str:
@@ -119,7 +129,48 @@ def test_the_shown_service_file_can_be_saved_and_used(
     program.touch(mode=0o755)
     monkeypatch.setenv("PATH", str(program.parent))
 
-    shown = CliRunner().invoke(app, ["daemon", "install", "--dry-run"]).output
+    shown = CliRunner().invoke(app, ["daemon", "install", "--dry-run"]).stdout
 
-    service = plistlib.loads(shown[shown.index("<?xml") :].encode())
+    service = plistlib.loads(shown.encode())
     assert service["ProgramArguments"][0] == str(program.resolve())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the service file is for macOS")
+@pytest.mark.usefixtures("home")
+def test_a_key_from_the_web_settings_needs_no_warning() -> None:
+    """BB-549: the web app saves a key under a name of its own, and the service finds it there."""
+    _choose("anthropic", "claude-haiku-5-5", 'api_key_ref = "provider:main"\n')
+    create_default_secret_store().set("provider:main", "saved")
+
+    assert KEY not in _install()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the service file is for macOS")
+@pytest.mark.usefixtures("home")
+def test_the_advice_for_a_server_of_ones_own_works(
+    chosen: ModelServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-549: the client never takes the key of another server from the keychain by its name."""
+    own = f'base_url = "{chosen.url}/v1"\napi_key_env = "MY_KEY"\n'
+    _choose("openai-compatible", "own-model", own)
+    monkeypatch.setenv("MY_KEY", "only-in-this-terminal")
+    env_file = get_hachi_paths().config_dir / ".env"
+
+    said = _install()
+    env_file.write_text("MY_KEY=saved\n", encoding="utf-8")
+
+    assert "hachi secrets" not in said
+    assert f"MY_KEY=<your-key> to {env_file}".replace(" ", "") in said.replace(" ", "")
+    assert "MY_KEY" not in _install()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the service file is for macOS")
+def test_no_service_is_installed_with_settings_that_stop_it(home: Path) -> None:
+    """BB-549: the service was installed, and then the command ended with a traceback."""
+    _choose("nonsense", "own-model")
+
+    result = CliRunner().invoke(app, ["daemon", "install"])
+
+    assert result.exit_code == 1
+    assert "can't use your settings file" in " ".join(result.output.split())
+    assert not (home / "Library/LaunchAgents").exists()

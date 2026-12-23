@@ -5934,3 +5934,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   The command names a `default_model` that still wins.
 - Avoid: Don't fill in a derived value where settings are loaded, because a save makes it permanent.
 - Locked by: `test_another_model_is_used_with_routing_too`, `test_the_default_that_the_web_form_sends_back_follows_the_provider`, `test_a_default_that_another_setting_names_is_pointed_out`.
+
+### BB-549: Installing the service gave wrong advice about the key
+
+- Symptom: `hachi daemon install` warned about a key that the web app had saved, although the service found it.
+  For a server of your own, the command that it suggested ended the warning, and the server still got no key.
+  With a mistake in `settings.toml`, the service was installed, and the command then ended with a traceback.
+  The output of `--dry-run` began with a comment that isn't valid in the file.
+- Root cause: The check for BB-544 looked only for the name of the variable, not where the client looks for a key.
+  It ran after the installation.
+- Fix: The check knows a key saved by the web app, and names the `.env` file for a server of your own.
+  It reads the settings before anything is installed, and notes go to stderr.
+- Avoid: When you give advice, follow it in a test, and check that the problem is gone.
+- Locked by: `test_a_key_from_the_web_settings_needs_no_warning`, `test_the_advice_for_a_server_of_ones_own_works`, `test_no_service_is_installed_with_settings_that_stop_it`, `test_the_shown_service_file_can_be_saved_and_used`.
