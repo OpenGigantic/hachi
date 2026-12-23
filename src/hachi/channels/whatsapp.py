@@ -324,10 +324,17 @@ class _WhatsAppRequestHandler(http.server.BaseHTTPRequestHandler):
                     # One message that fails must not fail the delivery of the rest.
                     logger.exception("WhatsApp dispatcher failed on an inbound message")
 
-        self._respond(200, b"OK")
+        if is_twilio:
+            # Twilio sends any other text to the sender as a message (BB-542).
+            self._respond(200, b"<Response/>", "text/xml")
+        else:
+            self._respond(200, b"OK")
 
-    def _respond(self, status: int, body: bytes) -> None:
+    def _respond(
+        self, status: int, body: bytes, content_type: str = "text/plain; charset=utf-8"
+    ) -> None:
         self.send_response(status)
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

@@ -5860,3 +5860,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Keep one clock for each limit.
   When the time is up, return what there is.
 - Locked by: `test_a_single_task_may_take_longer_than_other_tools`, `test_what_a_sub_agent_found_before_its_time_was_up_arrives`.
+
+### BB-542: Twilio counted every WhatsApp message as an error
+
+- Symptom: Twilio's log showed error 12300 for each message, although Hachi answered it.
+- Root cause: The webhook answered `OK` without a `Content-Type`.
+  Twilio expects XML there, and sends plain text to the person as a message.
+- Fix: Twilio gets an empty `<Response/>` as `text/xml`, and every other answer says that it is plain text.
+- Avoid: Give every HTTP answer a `Content-Type`, and read what the caller expects.
+- Locked by: `test_twilio_gets_an_answer_that_it_accepts`, `test_the_challenge_of_meta_comes_back_as_plain_text`.
