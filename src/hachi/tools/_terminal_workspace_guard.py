@@ -22,11 +22,11 @@ from hachi.core.errors import PermissionDeniedError
 from hachi.core.security import (
     PermissionResult,
     blocked_folder_in,
+    is_harmless_git_command,
     path_candidates,
     refuse_command,
     refuse_launch,
     run_contained,
-    shows_names_at_most,
     split_command,
 )
 from hachi.tools._npm_project_check import places_npm_reads
@@ -126,7 +126,7 @@ _SAFE_NPM_SETTINGS = (
 
 
 class _BlockedLocationError(PermissionDeniedError):
-    """A repository keeps its files or its history in a folder the gate refuses."""
+    """Git could reach a folder that no approval opens."""
 
 
 class WorkspaceGate(PathGate, Protocol):
@@ -350,11 +350,12 @@ def _find_repositories(
 def _reachable_folders(
     folder: Path, args: list[str], environment: Mapping[str, str]
 ) -> Iterator[Path]:
-    """Yield each folder that Git can read files from, or whose files it has a copy of.
+    """Yield the folders that Git can read files from, or whose files it has a copy of.
 
-    These are the folders that the command names, and all working folders of each repository.
-    Git says which these are, because a subfolder, a linked working folder, and a folder that
-    only looks like a repository can't be told apart by their names (BB-528).
+    These are the folders that the command names, and the working folders that Git reports for
+    each repository. Git is asked because a subfolder, a linked working folder, and a folder that
+    only looks like a repository can't be told apart by their names (BB-528). It doesn't report
+    everything: a working folder that was moved is missing, and so is where a copy came from.
     """
     words = (folder / name for word in args for name in path_candidates(word))
     named = [place.resolve() for place in words if _is_folder(place)]
@@ -364,6 +365,8 @@ def _reachable_folders(
         if root is not None:
             yield Path(root.removesuffix("\n"))
         listing = _git(place, environment, "worktree", "list", "--porcelain") or ""
+        if root is None and not listing:
+            yield place  # Without a repository, Git can still search the folder.
         for line in listing.splitlines():
             if line.startswith("worktree "):
                 yield Path(line.removeprefix("worktree "))
@@ -396,10 +399,13 @@ def _check_git(gate: WorkspaceGate, args: list[str], folder: Path, *, as_written
         return
     places = _reachable_folders(folder, args, _git_environment())
     exposure = blocked_folder_in(places, gate.blocked_folders)
-    if exposure is not None and (as_written or not shows_names_at_most(args)):
+    if exposure is not None and (
+        as_written or not is_harmless_git_command(args, folder, gate.blocked_folders)
+    ):
         raise _BlockedLocationError(
             f"{exposure}, and this command could show or copy its files. Simple forms of git "
-            "status, log, add, commit, branch, and tag work. This restriction cannot be overridden."
+            "status, log, add, commit, branch, and tag work, if add and commit name each file. "
+            "A new repository needs a folder of its own. This restriction cannot be overridden."
         )
     try:
         _check_repository(gate, args, folder, as_written=as_written)

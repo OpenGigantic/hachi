@@ -26,6 +26,11 @@ NO_OVERRIDE = "This restriction cannot be overridden."
 _LISTING_STEMS = frozenset({"ls", "dir"})
 # These go through all subfolders.
 SEARCH_PROGRAMS = frozenset({"find", "tree"})
+# These search the text of files, `grep` only with an option for subfolders.
+_TEXT_SEARCHES = frozenset({"ack", "ag", "rg"})
+_GREP = frozenset({"egrep", "fgrep", "grep", "zgrep"})
+_GREP_SUBFOLDERS = re.compile(r"-\w*[rR]\w*|--(dereference-)?recursive|--directories=recurse")
+_JOINED_OPTIONS = re.compile(r"-\w+")
 
 
 def _fold(text: str) -> str:
@@ -71,7 +76,7 @@ def find_folder_of(path: Path, folders: Iterable[Path]) -> Path | None:
 def _stat(path: Path) -> os.stat_result | None:
     try:
         return path.stat()
-    except OSError:
+    except (OSError, ValueError):  # It doesn't exist, or it can't be a name.
         return None
 
 
@@ -122,6 +127,34 @@ def _lists_one_folder(arguments: Sequence[str]) -> bool:
 def _starts_with_a_path(arguments: Sequence[str]) -> bool:
     """Return whether a search names where to start, and doesn't use the working folder."""
     return bool(arguments) and arguments[0][:1] not in {"", "-", "(", ")", "!", ","}
+
+
+def _searches_working_folder(arguments: Sequence[str], cwd: Path) -> bool:
+    """Return whether the command goes through *cwd* because it names no other folder."""
+    if not arguments:
+        return False
+    program = Path(arguments[0]).stem.lower()
+    if program in SEARCH_PROGRAMS:
+        return not _starts_with_a_path(arguments[1:])
+    options = [word for word in arguments[1:] if word.startswith("-")]
+    if program not in _TEXT_SEARCHES and not (
+        program in _GREP and any(_GREP_SUBFOLDERS.fullmatch(option) for option in options)
+    ):
+        return False
+    words = [word for word in arguments[1:] if not word.startswith("-")]
+    # The first word is the text to search for, even if a file has that name.
+    return len(words) < 2 or not _stat(cwd / words[-1])
+
+
+def _joined_values(words: Iterable[str]) -> list[str]:
+    """Return what can be the value of the last of several short options, as in ``-aFx``."""
+    return [
+        word[start:]
+        for word in words
+        if (options := _JOINED_OPTIONS.match(word)) is not None
+        for start in range(2, options.end() + 1)
+        if word[start:]
+    ]
 
 
 def _names_folder(text: str, folder: Path) -> bool:
@@ -177,9 +210,10 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
     scripts = [argument for argument in arguments if re.search(r"\s", argument)]
     upward = [word for text in scripts for word in _WORD_BREAKS.split(text) if ".." in word]
     named = _resolved([*arguments, *words, *upward], cwd)
+    opened = [cwd, *named, *_resolved(_joined_values([*arguments, *words]), cwd)]
     is_search = bool(arguments) and Path(arguments[0]).stem.lower() in SEARCH_PROGRAMS
     containers = [] if _lists_one_folder(arguments) else named
-    if is_search and not _starts_with_a_path(arguments[1:]):
+    if _searches_working_folder(arguments, cwd):
         containers = [cwd, *named]
     advice = "Name a more specific path."
     if is_search:
@@ -193,7 +227,7 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
         is_used = (
             _names_folder(text, folder)
             or _wildcard_matches(words, cwd, folder)
-            or any(is_inside(path, folder) for path in (cwd, *named))
+            or any(is_inside(path, folder) for path in opened)
         )
         if is_used and not (is_search and is_contained):
             return f"The command uses the blocked directory '{folder}'. {NO_OVERRIDE}"

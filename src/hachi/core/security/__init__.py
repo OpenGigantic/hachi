@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     from hachi.core.security._read_only_tier import ToolAccess, is_read_only
     from hachi.core.security._repository_exposure import (
         blocked_folder_in,
-        shows_names_at_most,
+        is_harmless_git_command,
     )
     from hachi.core.security._sandbox import (
         SandboxBackend,
@@ -130,7 +130,7 @@ _EXPORTS = {
     "generate_permissions_og": "_permissions",
     "permissions_hint": "_permissions",
     "blocked_folder_in": "_repository_exposure",
-    "shows_names_at_most": "_repository_exposure",
+    "is_harmless_git_command": "_repository_exposure",
     "TIER_DESCRIPTIONS": "_tier_descriptions",
     "TierDescription": "_tier_descriptions",
     "TierChange": "_permissions_file",
@@ -210,6 +210,7 @@ __all__ = [
     "get_approval_registry",
     "guard_untrusted",
     "ip_is_public",
+    "is_harmless_git_command",
     "is_read_only",
     "load_allowlist",
     "outbound_redaction_disabled",
@@ -234,7 +235,6 @@ __all__ = [
     "secret_fingerprint",
     "set_permissions_tier",
     "set_secret_with_timeout",
-    "shows_names_at_most",
     "split_command",
     "take_guarded_part",
     "tool_approvals",

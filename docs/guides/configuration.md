@@ -192,11 +192,16 @@ A command that matches `blocked_commands`, such as `rm -rf`, is never run withou
 No approval opens a blocked folder, or lifts the size limit, `allow_write=false`, or a disabled terminal.
 Hachi recognizes a blocked folder from the text of the command, so read a script before you allow it: what an approved program does after it starts is up to that program.
 If you block a folder inside an allowed one, `find` and `tree` don't run on the allowed folder, and Hachi searches it with its own file search, which leaves the blocked folder out.
-In a Git repository, the names of files in a blocked folder stay visible, because Git keeps them for the whole repository.
-To keep their text closed, only simple forms of `git status`, `git log`, `git add`, `git commit`, `git branch`, and `git tag` run in such a repository.
-No approval adds others there, so use your own terminal for `git diff`, `git push`, `git pull`, `git switch`, and `git merge`.
-A repository with commit hooks doesn't take a commit from Hachi then, either.
-In the `"unrestricted"` tier, Git can show the files of a blocked folder that are in a repository.
+
+A Git repository keeps copies of its files, so a blocked folder is harder to close there.
+If Hachi finds one in a repository, only simple forms of `git status`, `git log`, `git add`, `git commit`, `git branch`, and `git tag` run, and no approval adds others.
+`git add` and `git commit` have to name each file.
+Use your own terminal for `git diff`, `git push`, `git pull`, `git switch`, and `git merge`, and for a commit if the repository has hooks or unusual settings.
+
+This lowers the risk that Hachi reads such a file, but it's no guarantee.
+The names of the files stay visible, and a clone, a remote, a linked working folder, or a copy of the `.git` folder can hold their text in a place that isn't blocked.
+To keep a file from Hachi, keep it out of the repository, or block the whole repository and its copies.
+In the `"unrestricted"` tier, these rules for Git don't apply.
 
 `hachi run "..."`, schedules, sub-agents, channels, and the OpenAI-compatible API have nobody to ask, so Hachi refuses there right away.
 

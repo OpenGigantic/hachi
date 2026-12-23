@@ -311,6 +311,16 @@ def test_a_blocked_folder_in_a_repository_stays_closed(
         "git -c core.quotepath=off diff --cached",
         "git worktree add ../copy -b other",
         "git checkout -b other",
+        "git add .",
+        "git add -A",
+        "git add -u",
+        "git add '*.txt'",
+        "git add :/",
+        "git commit -am later",
+        "git commit -a -m later",
+        "git commit -m later .",
+        "git commit -m later -- '*.txt'",
+        "git init",
     ],
 )
 def test_only_harmless_git_commands_run_next_to_a_blocked_folder(
@@ -348,7 +358,7 @@ def test_everyday_git_commands_run_next_to_a_blocked_folder(computer: _Computer)
         "git status --short --branch",
         "git add a.txt",
         "git commit -m '- first'",
-        "git commit --allow-empty -am second",
+        "git commit --allow-empty -qm second",
         "git log -5 --oneline --author me",
         "git log --max-count=1 --format=%s",
         "git --no-pager log --follow a.txt",
@@ -356,7 +366,9 @@ def test_everyday_git_commands_run_next_to_a_blocked_folder(computer: _Computer)
         "git rev-parse --abbrev-ref HEAD",
         "git status -z",
         "git ls-files --others --exclude-standard",
-        "git add -n .",
+        "git add -n a.txt",
+        "git commit --allow-empty -m third a.txt",
+        "git commit --allow-empty -m 'Why? See secret*'",
         "git branch",
         "git ls-files",
         "git --version",
@@ -772,7 +784,7 @@ def test_a_shortened_option_shows_no_blocked_file(computer: _Computer, command: 
 
 
 @pytest.mark.skipif(shutil.which("npm") is None, reason="npm isn't installed.")
-@pytest.mark.parametrize("workspaces", [["."], ["./"], ["packages/*", "./"]])
+@pytest.mark.parametrize("workspaces", [["."], ["./"], ["a\0b"], ["a***b"], ["packages/*", "./"]])
 def test_npm_workspaces_of_any_form_are_no_crash(
     computer: _Computer, workspaces: list[str]
 ) -> None:
@@ -780,7 +792,11 @@ def test_npm_workspaces_of_any_form_are_no_crash(
     manifest = json.dumps({"name": "x", "version": "1.0.0", "workspaces": workspaces})
     (computer.desk / "package.json").write_text(manifest, encoding="utf-8")
 
-    assert "x@1.0.0" in computer.run("npm ls")
+    answer = computer.run("npm ls")
+
+    # Which other patterns Python can read depends on its version.
+    is_plain = "./" in workspaces or "." in workspaces
+    assert "x@1.0.0" in answer or (not is_plain and "can't read the workspaces" in answer)
 
 
 def test_a_network_folder_is_never_contacted(
@@ -929,14 +945,148 @@ def test_nothing_runs_as_written_next_to_a_blocked_folder(computer: _Computer, r
 
 
 @NEEDS_GIT
-def test_a_blocked_folder_elsewhere_does_not_stop_git(computer: _Computer) -> None:
-    """BB-528: outside a repository, every Git command was refused next to a blocked folder."""
+@pytest.mark.parametrize("command", ["git show w:plan.txt", "git log -p w", "git diff main w"])
+def test_git_shows_no_branch_of_a_folder_in_a_blocked_one(
+    computer: _Computer, command: str
+) -> None:
+    """BB-528: a linked working folder can be in a blocked folder, and not only around it."""
+    folder = computer.repository("project")
+    closed = computer.home / "vault"
+    for arguments in (
+        ("commit", "--allow-empty", "-qm", "first"),
+        ("branch", "-M", "main"),
+        ("worktree", "add", "-q", "-b", "w", str(closed / "wt")),
+    ):
+        subprocess.run(["git", *arguments], cwd=folder, check=True)
+    (closed / "wt" / "plan.txt").write_text(KEY, encoding="utf-8")
+    for arguments in (("add", "."), ("commit", "-qm", "plan")):
+        subprocess.run(["git", *arguments], cwd=closed / "wt", check=True)
+    computer.blocked.append(closed)
+
+    answer = computer.run(command, str(folder))
+
+    assert KEY not in answer
+    assert "blocked directory" in answer
+
+
+@NEEDS_GIT
+def test_a_blocked_folder_in_a_submodule_stays_closed(computer: _Computer) -> None:
+    source = _project_with_a_blocked_folder(computer)
+    outer = computer.repository("outer")
+    subprocess.run(
+        ["git", "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "lib"],
+        cwd=outer,
+        check=True,
+    )
+    computer.blocked[-1] = outer / "lib" / "secret"
+
+    answer = computer.run("git show main:secret/plan.txt", str(outer / "lib"))
+
+    assert KEY not in answer
+    assert "blocked directory" in answer
+
+
+@NEEDS_GIT
+def test_a_harmless_form_is_refused_if_it_would_run_as_written(computer: _Computer) -> None:
+    folder = _project_with_a_blocked_folder(computer)
+    subprocess.run(["git", "config", "commit.verbose", "2"], cwd=folder, check=True)
+
+    answer = computer.run("git -P commit --allow-empty -m nothing", str(folder), asks=True)
+
+    assert KEY not in answer
+    assert "blocked directory" in answer
+
+
+@NEEDS_GIT
+def test_git_outside_a_repository_searches_no_blocked_folder(computer: _Computer) -> None:
+    """BB-528: without a repository, Git can search the working folder."""
     (computer.desk / "taxes").mkdir()
+    (computer.desk / "taxes" / "plan.txt").write_text(KEY, encoding="utf-8")
     computer.blocked.append(computer.desk / "taxes")
 
-    assert "Exit Code: 0" in computer.run("git init new")
+    answer = computer.run("git grep --no-index -e CANARY", asks=True)
+
+    assert KEY not in answer
+    assert "blocked directory" in answer
+    assert computer.asked == []
+
+
+@NEEDS_GIT
+def test_a_new_repository_next_to_a_blocked_folder_gets_its_own_folder(
+    computer: _Computer,
+) -> None:
+    (computer.desk / "taxes").mkdir()
+    (computer.desk / "new").mkdir()
+    computer.blocked.append(computer.desk / "taxes")
+
+    assert "folder of its own" in computer.run("git init")
+    assert not (computer.desk / ".git").exists()
+    assert "Exit Code: 0" in computer.run("git init", str(computer.desk / "new"))
     assert "Exit Code: 0" in computer.run("git version")
-    assert (computer.desk / "new" / ".git").is_dir()
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git commit --allow-empty -aF../../.keys/id",
+        "git commit --allow-empty -qF../../.keys/id",
+        "git grep -nf../../.keys/id -e a",
+        "grep -nf../../.keys/id a.txt",
+    ],
+)
+def test_no_joined_option_opens_a_blocked_folder(
+    computer: _Computer, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """BB-532: a path after several short options in one word wasn't noticed."""
+    folder = computer.repository()
+    (folder / "a.txt").write_text("a", encoding="utf-8")
+    monkeypatch.chdir(folder)
+
+    answer = computer.run(command, str(folder), asks=True)
+
+    assert "blocked directory" in answer
+    assert computer.asked == []
+    assert not _leaks(computer.run("git log -1", str(folder)))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -r CANARY",
+        "grep -Rn CANARY",
+        "grep --recursive -e CANARY",
+        "rg CANARY",
+        "grep -r open",
+        "grep -r -A 3 CANARY",
+        "grep -r CANARY " + "x" * 300,
+    ],
+)
+def test_a_search_for_text_does_not_go_through_a_blocked_folder(
+    computer: _Computer, command: str
+) -> None:
+    """BB-533: without a folder in the command, the search took the working folder."""
+    for name in ("closed", "open"):
+        (computer.desk / name).mkdir()
+        (computer.desk / name / "a.txt").write_text(f"open {KEY}", encoding="utf-8")
+    computer.blocked.append(computer.desk / "closed")
+
+    answer = computer.run(command, asks=True)
+
+    assert not _leaks(answer)
+    assert "contains the blocked directory" in answer
+    assert computer.asked == []
+
+
+@pytest.mark.skipif(shutil.which("grep") is None, reason="grep isn't installed.")
+def test_a_search_for_text_in_another_folder_works(computer: _Computer) -> None:
+    for name in ("closed", "open"):
+        (computer.desk / name).mkdir()
+        (computer.desk / name / "a.txt").write_text("hello", encoding="utf-8")
+    computer.blocked.append(computer.desk / "closed")
+
+    assert "a.txt" in computer.run("grep -rn hello open", asks=True)
+    assert "a.txt" in computer.run("grep -r hello", str(computer.desk / "open"), asks=True)
 
 
 @NEEDS_GIT

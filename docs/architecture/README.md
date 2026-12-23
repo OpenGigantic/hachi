@@ -125,6 +125,7 @@ Two more checks apply to commands on the allowlist:
   To allow a new form, add it there, not to `device-permissions.og`.
 - `src/hachi/tools/_terminal_workspace_guard.py` reads the repository's Git config and the project's `.npmrc` before the command runs, refuses settings that aren't known to be safe, and turns off Git hooks for the command.
   It also asks Git which folders the repository has, and next to a blocked folder it lets only the forms in `_repository_exposure.py` run.
+  That is a best effort (BB-528), because Git doesn't report every working folder, and a copy of a repository can be anywhere.
 
 The gate also refuses to write inside a `.git` folder, because hooks and settings there run the next time Git does.
 

@@ -5640,9 +5640,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   `git commit -m` and `git status -uno` were refused there, although they show no file.
 - Root cause: `_repository_exposure.py` listed what shows text.
   Git has more ways than any list, and a setting of the repository can add one.
-- Fix: `shows_names_at_most` lists the few forms that show names at most, and all others are refused.
+- Fix: `is_harmless_git_command` lists the few forms that show names at most, and all others are refused.
   Every word that starts like an option must be on the list, also after an option that takes text.
+  `git add` and `git commit` have to name each file, because Git keeps a copy of what they add (BB-528).
   A checked command ignores `commit.verbose`.
+  It's still a best effort, as BB-528 says.
 - Avoid: To keep something closed, list what is safe, not what is dangerous.
 - Locked by: `test_only_harmless_git_commands_run_next_to_a_blocked_folder`, `test_everyday_git_commands_run_next_to_a_blocked_folder`, `test_a_setting_does_not_make_a_commit_show_a_blocked_file`.
 
@@ -5659,6 +5661,8 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: With `"workspaces": ["."]` in `package.json`, every `npm` command failed with "Unacceptable pattern".
 - Root cause: `Path.glob` doesn't take a pattern for the folder itself.
 - Fix: `_npm_project_check` leaves out such a pattern, because the project's folder is checked anyway.
+  If a pattern can't be read, the command is refused with a reason.
+  Which patterns these are depends on the version of Python.
 - Avoid: Treat what a project's files say as input that can have any form.
 - Locked by: `test_npm_workspaces_of_any_form_are_no_crash`.
 
@@ -5678,7 +5682,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_GIT_TEXT_OPTIONS` names the options of `commit`, `diff`, `grep`, `log`, `show`, and `tag` that take text.
   Only the one word after such an option is text, and a word that looks like an option is checked in any case.
   An option before it can take the option's name, and then the text is a path after all, so an existing path and `..` still count.
-  A text without an option, as in `git grep "/api"`, still counts as a path.
+  A text without an option, as in `git grep "/api"`, still counts as a path, and so does the name of a folder that exists, as in `git log -S "/etc/hosts"`.
 - Avoid: When a check gets stricter, try it with texts that contain a slash.
 - Locked by: `test_everyday_git_commands_need_no_question`, `test_a_text_option_does_not_hide_a_path`, `test_a_person_sees_a_path_that_looks_like_text`.
 
@@ -5720,16 +5724,21 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 ### BB-528: The rule for blocked folders took the wrong folder for the repository
 
-- Symptom: From a linked working folder, or from a subfolder with an empty `.git` in it, Git showed the files of a blocked folder without a question.
-  After an approval, `git commit` could do the same, and `git clone` could copy the history of a repository that was named by its `.git` folder.
-  Outside any repository, `git init` and `git version` were refused next to a blocked folder.
+- Symptom: From a linked working folder, from a subfolder with an empty `.git` in it, or if a linked working folder was in the blocked folder, Git showed blocked files without a question.
+  `git add` stored a copy of them outside the blocked folder.
+  After an approval, `git commit` could show them, and `git clone` could copy the history of a repository that was named by its `.git` folder.
 - Root cause: The rule of BB-502 took the first parent folder with a `.git` for the repository.
   An approved command ran with the settings and hooks of the repository, which the rule didn't look at.
-- Fix: `_reachable_folders` asks Git for the working folders of every repository that the command can use.
-  If one of them contains a blocked folder, nothing runs as written, so a hook or an unsafe setting can't be approved there.
+- Fix: `_reachable_folders` asks Git for the working folders of the repositories that the command can use.
+  If one of them contains a blocked folder or is in one, only harmless forms run, and nothing runs as written, so a hook or an unsafe setting can't be approved there.
+  Without a repository, the rule looks at the working folder.
+  This is a best effort, and three reviews in a row found gaps in it.
+  Git doesn't report every working folder: those of a submodule, of a repository with a separate Git folder, and those that were moved can be missing.
+  A history, a clone, a remote, or a copied Git folder in a place that isn't blocked can hold the text of blocked files, and Hachi can't tell.
+  To keep a file from an agent, block the whole repository, or keep the file out of it.
 - Avoid: Ask the program how it reads something instead of repeating its rules.
-  Test a rule about repositories from a subfolder, from a linked working folder, and from outside.
-- Locked by: `test_git_finds_the_blocked_folder_from_every_place`, `test_no_history_with_a_blocked_folder_is_copied`, `test_nothing_runs_as_written_next_to_a_blocked_folder`, `test_a_blocked_folder_elsewhere_does_not_stop_git`.
+  Don't promise more than a check of the command can hold.
+- Locked by: `test_git_finds_the_blocked_folder_from_every_place`, `test_git_shows_no_branch_of_a_folder_in_a_blocked_one`, `test_a_blocked_folder_in_a_submodule_stays_closed`, `test_git_outside_a_repository_searches_no_blocked_folder`, `test_no_history_with_a_blocked_folder_is_copied`, `test_nothing_runs_as_written_next_to_a_blocked_folder`, `test_a_harmless_form_is_refused_if_it_would_run_as_written`.
 
 ### BB-529: Two tool calls with the same id held up a turn
 
@@ -5746,6 +5755,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: Word writes a character as a number, and right after it a similar sign for older programs, and the search read both.
 - Fix: `_RTF_CHARACTER` leaves out a sign that follows the number directly.
   A Mac writes a space there, and then the next sign is a character of its own.
+  Some texts in other languages, such as Japanese, still aren't found.
 - Avoid: Try a file format with files from each program that writes it.
 - Locked by: `test_a_word_is_found_in_the_way_a_program_saved_it`.
 
@@ -5756,3 +5766,20 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `is_utf_8` takes a file that can't be read for UTF-8.
 - Avoid: A step that only improves a message must not stop the work.
 - Locked by: `test_a_file_that_can_only_be_written_is_written`.
+
+### BB-532: After an approval, joined short options opened a blocked file
+
+- Symptom: If several short options and a path were one word, an approved command could read a file in a blocked folder.
+  The request didn't say so.
+- Root cause: The check took a path only after one short option.
+- Fix: `blocked_folder_exposure` looks at what follows each of the joined options.
+- Avoid: Check every way in which a program reads a word, not only the common one.
+- Locked by: `test_no_joined_option_opens_a_blocked_folder`.
+
+### BB-533: After an approval, a search for text went through a blocked folder
+
+- Symptom: An approved `grep -r` or `rg` without a folder printed files of a blocked folder in the working folder.
+- Root cause: The rule of BB-515 for a search without a folder covered only `find` and `tree`.
+- Fix: `blocked_folder_exposure` covers `grep`, `rg`, `ag`, and `ack` too.
+- Avoid: When a rule covers one program, look for the others that do the same.
+- Locked by: `test_a_search_for_text_does_not_go_through_a_blocked_folder`, `test_a_search_for_text_in_another_folder_works`.

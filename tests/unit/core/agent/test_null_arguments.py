@@ -67,6 +67,21 @@ def test_a_null_that_the_tool_asks_for_reaches_it(kind: dict[str, Any]) -> None:
     assert _call(registry, "note", {"tag": None}) == {"tag": None}
 
 
+@pytest.mark.parametrize(
+    "kind",
+    [
+        {"type": ["string", "integer"]},
+        {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+        {"oneOf": [{"type": "string"}, {"type": "integer"}]},
+        {"enum": ["a", "b"]},
+    ],
+)
+def test_a_null_that_the_tool_does_not_allow_is_left_out(kind: dict[str, Any]) -> None:
+    registry = _registry({"tag": kind}, [])
+
+    assert _call(registry, "note", {"tag": None}) == {}
+
+
 def test_other_empty_values_reach_the_tool() -> None:
     kinds = {name: {"type": "string"} for name in ("text", "tag")}
     registry = _registry(kinds, ["text"])
