@@ -68,6 +68,9 @@ class SpendScope:
         self.daily_budget: DailyBudget | None = None
         self.recorded_usd = 0.0  # how much of the session's cost the daily ledger holds
         self.session_id: str | None = None  # known once the session has saved its spend
+        # What the session's conversation had used before, when the caps don't count it.
+        self.earlier_tokens = 0
+        self.earlier_usd = 0.0
         self._turn_start: CostSnapshot | None = None
         self._shown_warnings: set[str] = set()
         self._lock = threading.Lock()

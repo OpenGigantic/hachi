@@ -29,6 +29,7 @@ from hachi.core.config import permissions_in_force
 from hachi.core.sessions import SessionStore
 from hachi.core.storage import is_damage
 from hachi.gateway.orchestrator import AgentSession, boot_agent
+from hachi.gateway.schedule_service import ScheduleService
 from hachi.gateway.workspace import ensure_device_permissions, ensure_workspace
 
 console = Console()
@@ -160,6 +161,16 @@ def _run_repl() -> None:
     if notice := permissions_in_force().notice:
         console.print(notice, style="yellow", markup=False)
 
+    schedules = ScheduleService(boot_agent, _render_event)
+    schedules.start()
+    try:
+        _talk(agent)
+    finally:
+        schedules.stop()
+
+
+def _talk(agent: AgentSession) -> None:
+    """Send what the user types to *agent* until they end the session, and shut it down."""
     while True:
         try:
             user_input = Prompt.ask("\n[bold cyan]You[/bold cyan]")

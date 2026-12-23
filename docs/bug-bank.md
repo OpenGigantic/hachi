@@ -4335,6 +4335,29 @@ The agent pays far more attention to a comment beside the function than to a doc
   Give a dependency an upper bound when you pass it objects of another library, or use its private parts.
 - Locked by: `scripts/smoke_installed.py`, in `ci.yml` and `release.yml`.
 
+### BB-406: Schedules ran only while the first chat was open
+
+- Symptom: After the daemon started, no schedule ran until somebody opened a chat.
+  Deleting the chat that was opened first, or saving the provider or an ask-before switch, stopped every schedule until a restart, while they still showed as enabled.
+  Without an open chat, the web UI couldn't pause, delete, or run one.
+- Root cause: BB-45 gave the process one runner, but the first session started it and stopped it when it closed.
+  The flag that said "started" stayed set, so no later session started another.
+- Fix: `ScheduleService` belongs to the gateway, which starts it once it serves requests and stops it when it stops.
+- Avoid: What the whole process needs belongs to the process, not to the first session that comes along.
+  When you share something between sessions, test what happens after the session that made it closes.
+- Locked by: `tests/integration/test_schedules_in_the_gateway.py`.
+
+### BB-407: A scheduled task read somebody's chat
+
+- Symptom: A schedule ran in the chat that was opened first.
+  The model got that chat's history with the task, the messages appeared in the chat, and the task waited until the chat's turn had ended.
+  Two schedules that `hachi schedule run-due` found due shared one history too.
+- Root cause: The runner called `session.chat` of the session that had started it.
+- Fix: `boot_for_run` starts an agent for each run, and saves its messages in a conversation that belongs to the schedule.
+- Avoid: Work that nobody typed into a chat doesn't run in one.
+  An agent that carries on a conversation reads its history, so clear it when the task doesn't need it.
+- Locked by: `tests/integration/test_schedules_in_the_gateway.py` and `tests/integration/test_schedule_commands.py`.
+
 ### BB-408: A schedule that you added next to a running gateway disappeared
 
 - Symptom: `hachi schedule add` said "Scheduled" while the gateway ran, but the job never fired, and minutes later it was gone from `schedules.json`.
@@ -4359,3 +4382,24 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Write down that something with side effects starts, before it starts.
   A run that may have sent something is reported, not repeated.
 - Locked by: `tests/unit/jobs/test_schedules_in_two_processes.py` and `tests/unit/jobs/test_schedule_runs.py`.
+
+### BB-410: A schedule that did nothing counted as completed
+
+- Symptom: A run that Hachi refused, that reached a spending cap before the first model call, or that failed looked the same as one that worked.
+  The list of failed jobs had an empty error.
+- Root cause: The runner looked only at whether `session.chat` raised.
+  A stopped turn returns a text that says so, and a refused tool returns its refusal to the model, so neither raises.
+- Fix: `read_result` reads the turn's ending with `read_ending`, and the results of its tools for refusals.
+  The scheduler keeps the outcome and the reason of the last 20 runs, and `/schedules`, `/jobs/failed`, and `hachi schedule show` show them.
+- Avoid: A turn that returned isn't a turn that worked.
+  Read its `TurnOutcome` before you report success.
+- Locked by: `tests/integration/test_schedules_in_the_gateway.py`, `tests/integration/test_schedule_commands.py`, and `tests/unit/jobs/test_schedule_runs.py`.
+
+### BB-411: A refusal didn't say which setting to change
+
+- Symptom: A schedule that wasn't allowed to delete a file or send a message said that "Before deleting files" was on.
+  That is a label in the web UI, and nothing named the key or the file for a person who has only the command line.
+- Root cause: `AskBefore` knew the labels of its switches, but not where they are saved.
+- Fix: The reason names the key, its section, and the path of `settings.toml`.
+- Avoid: A refusal that nobody can answer names the setting and its file.
+- Locked by: `tests/unit/core/security/test_ask_before.py` and `tests/integration/test_schedules_in_the_gateway.py`.

@@ -377,18 +377,20 @@ Available built-in roles (add more by creating `brain-<role>.og` skills):
 > Run the test suite every hour and notify me if it fails
 ```
 
-Schedules are persisted in `~/.local/share/hachi/schedules.db` and survive restarts.
+Schedules are saved in `schedules.json` in Hachi's state folder and survive restarts.
+`hachi doctor` prints where that folder is.
 
 CLI management:
 
 ```bash
 hachi schedule list
+hachi schedule show <schedule-id>     # its last runs, and why one didn't complete
 hachi schedule remove <schedule-id>
 ```
 
 ## Run the agent as an always-on background daemon
 
-By default, scheduled tasks only fire when you manually run `hachi schedule run-due`.
+Scheduled tasks fire while Hachi runs, and stop when you close it.
 Install the daemon so they fire automatically 24/7, even when no terminal is open.
 
 ```bash

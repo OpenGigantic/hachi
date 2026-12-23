@@ -35,9 +35,11 @@ COST_OF_A_TURN = 0.0125  # 1,000 tokens in and 1,000 out on gpt-4o
 
 @dataclass
 class Model:
-    """What the fake model received."""
+    """What the fake model received, and what it does with it."""
 
     requests: list[list[dict[str, Any]]] = field(default_factory=list)
+    refuses: bool = False  # It answers every request with an error.
+    answers: threading.Event | None = None  # It waits for this before each answer.
 
     def user_texts(self) -> list[str]:
         """Return the text of each user message in the last request."""
@@ -64,8 +66,13 @@ def _model_server(model: Model) -> ThreadingHTTPServer:
                 call = json.JSONDecoder().raw_decode(text.split("CALL ", 1)[1])[0]
                 function = {"name": call["name"], "arguments": json.dumps(call["input"])}
                 delta = {"tool_calls": [{"index": 0, "id": "call-1", "function": function}]}
+            if model.refuses:
+                self.send_error(400, "The credit balance is too low")
+                return
             if body.get("stream"):
                 model.requests.append(body["messages"])
+                if model.answers is not None:
+                    model.answers.wait(timeout=20)
                 chunks = [{"choices": [{"delta": delta}]}, {"choices": [], "usage": usage}]
                 lines = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
                 payload = lines + "data: [DONE]\n\n"

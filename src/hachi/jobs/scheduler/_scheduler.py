@@ -7,7 +7,7 @@ import operator
 import queue
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import fields
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
@@ -545,6 +545,11 @@ class ScheduleRunner:
         self._requested: queue.SimpleQueue[str] = queue.SimpleQueue()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="schedule-runner")
 
+    @property
+    def is_running(self) -> bool:
+        """Whether the runner's thread has started and not ended yet."""
+        return self._thread.is_alive()
+
     def start(self) -> None:
         self._thread.start()
 
@@ -576,4 +581,5 @@ class ScheduleRunner:
 
     def _run_requested(self) -> None:
         while not self._requested.empty():
-            self._scheduler.run_now(self._requested.get(), self._fire)
+            with suppress(RunNotStartedError):
+                self._scheduler.run_now(self._requested.get(), self._fire)

@@ -21,6 +21,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from hachi.core.agent import (
@@ -118,6 +119,7 @@ from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
 from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway._turn_log import FinishedTurn, log_turn
+from hachi.gateway.schedule_runs import run_in_chat
 from hachi.gateway.shared_services import ProcessSharedServices
 from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.workspace import (
@@ -141,13 +143,7 @@ from hachi.jobs import (
     ResidentWorkerThread,
     SQLiteJobQueue,
 )
-from hachi.jobs.scheduler import (
-    Schedule,
-    Scheduler,
-    ScheduleRunner,
-    ScheduleStore,
-    deliver_result,
-)
+from hachi.jobs.scheduler import Scheduler, ScheduleRunner, ScheduleStore
 from hachi.og_engine.engine import SkillEngine
 from hachi.tools.catalog import TOOL_SPECS
 from hachi.tools.google_tools import GOOGLE_TOOL_NAMES
@@ -478,7 +474,7 @@ class AgentSession:
         # (role, content) pairs, oldest first; empty unless booted with resume.
         self._resumed_transcript: list[tuple[str, str]] = []
 
-        # Scheduler reference, set by boot_agent after ScheduleRunner starts.
+        # Scheduler reference, set by boot_agent.
         self._scheduler: Any = None
 
         # When True, _enqueue_title_job uses handler_name= instead of
@@ -768,29 +764,10 @@ class AgentSession:
         """Recent permission request/decision audit entries."""
         return self._read_models.permission_audit(limit=limit)
 
-    def snapshot_schedules(self) -> list[dict[str, Any]]:
-        """Current schedules serialized for the companion web UI."""
-        if self._scheduler is None:
-            return []
-        return [s.to_dict() for s in self._scheduler.list_schedules()]
-
-    def cancel_schedule(self, schedule_id: str) -> bool:
-        """Cancel a schedule by id. Returns True if cancelled."""
-        if self._scheduler is None:
-            return False
-        return self._scheduler.cancel(schedule_id)
-
-    def toggle_schedule_enabled(self, schedule_id: str, *, enabled: bool) -> bool:
-        """Enable or disable a schedule. Returns True if updated."""
-        if self._scheduler is None:
-            return False
-        return self._scheduler.set_enabled(schedule_id, enabled=enabled)
-
     def run_schedule_now(self, schedule_id: str) -> bool:
         """Force-trigger a schedule immediately (Work screen "Run now").
 
-        Dispatches the same ``fire`` callback the resident :class:`ScheduleRunner`
-        uses (``session.chat(task, surface="schedule")`` + :func:`deliver_result`),
+        Runs the task in this chat (:func:`~hachi.gateway.schedule_runs.run_in_chat`),
         via the existing background job queue so the HTTP request returns without
         waiting for the agent turn to finish. This mirrors ``_enqueue_title_job``'s
         ``func=`` closure path (BB-36).
@@ -2026,6 +2003,15 @@ def _start_timeout_sweep(
 # ==========================================
 
 
+def _read_interactions(*, limit: int) -> list[dict[str, Any]]:
+    """Return the newest rows of the interaction log, from a store opened for this call."""
+    store = SessionStore()
+    try:
+        return store.get_interactions(limit=limit)
+    finally:
+        store.shutdown()
+
+
 def _start_eval_report_scheduler(
     store: Any,
     paths: Any,
@@ -2041,8 +2027,8 @@ def _start_eval_report_scheduler(
     not leave the process unkillable for an hour if the thread gets stuck.
 
     Args:
-        store:    :class:`~hachi.core.sessions.SessionStore` already open
-                  in the calling ``boot_agent`` scope.
+        store:    Object with a ``get_interactions(limit=int)`` method that works
+                  for as long as the process runs.
         paths:    :class:`~hachi.core.config.HachiPaths` from ``get_hachi_paths()``.
         settings: :class:`~hachi.core.config.EvalReportSettings` validated from
                   config.
@@ -3074,8 +3060,10 @@ def boot_agent(
         _wait_registry = get_wait_registry()
         _shared.wait_registry = _wait_registry
 
-        # Restart recovery: re-arm WAITING runs; transition crash-RUNNING runs.
-        _boot_recover_runs(job_queue, _job_registry, _wait_registry, emit_runtime_event)
+        # Restart recovery: re-arm WAITING runs; transition crash-RUNNING runs. Only the
+        # first agent does it, because later ones would take a run in progress for a crash.
+        if _shared.claim_background_task("boot_recover_runs"):
+            _boot_recover_runs(job_queue, _job_registry, _wait_registry, emit_runtime_event)
 
         logger.info("boot_agent: durable-run machinery active (durable_handlers=true)")
     else:
@@ -3152,48 +3140,11 @@ def boot_agent(
     _resident_worker.start()
     session.set_resident_worker(_resident_worker)
 
-    # Start the background schedule runner now that session.chat() is available.
-    # The fire callback calls session.chat() so the agent executes the task and
-    # delivers the result via the session's normal event pipeline.
-    def _fire_schedule(s: Schedule) -> None:
-        job_id = f"schedule:{s.schedule_id}:{uuid.uuid4().hex[:8]}"
-        emit_runtime_event(
-            "job.started",
-            {"job_id": job_id, "job_name": s.name, "kind": "schedule", "label": s.name},
-        )
-        try:
-            result_text = session.chat(s.task, surface="schedule")
-            # The resident runner must honor deliver_to/webhook_url too, the same as
-            # `hachi schedule run-due`. deliver_result redacts outbound secrets before
-            # any webhook POST.
-            deliver_result(s, result_text)
-            emit_runtime_event(
-                "job.completed",
-                {"job_id": job_id, "job_name": s.name, "kind": "schedule", "label": s.name},
-            )
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger(__name__).exception("Schedule fire error for '%s'", s.name)
-            emit_runtime_event(
-                "job.failed",
-                {
-                    "job_id": job_id,
-                    "job_name": s.name,
-                    "kind": "schedule",
-                    "label": s.name,
-                    "status": "failed",
-                },
-            )
-
-    _schedule_runner = ScheduleRunner(scheduler, fire=_fire_schedule)
-    # The shared Scheduler object still races if two independent runner
-    # threads tick it concurrently, so only the first session in this process
-    # starts the runner; later sessions reuse it without a second thread.
-    if not getattr(_shared, "scheduler_runner_started", False):
-        _schedule_runner.start()
-        _shared.scheduler_runner_started = True
-    session._schedule_runner = _schedule_runner  # stopped in shutdown()
+    # "Run now" in this chat uses this runner's callback. Its thread never starts, because
+    # the schedules that are due run in agents of their own (ScheduleService).
+    session._schedule_runner = ScheduleRunner(
+        scheduler, partial(run_in_chat, session, emit_runtime_event)
+    )
     session._scheduler = scheduler  # exposed for the companion web UI
 
     # ------------------------------------------------------------------
@@ -3213,8 +3164,10 @@ def boot_agent(
     # ------------------------------------------------------------------
     _eval_cfg = EvalReportSettings.model_validate(config.get("eval_reports", {}))
     if _eval_cfg.enabled:
+        # The thread outlives this session, whose store closes with it.
+        _interactions = SimpleNamespace(get_interactions=_read_interactions)
         _start_eval_report_scheduler(
-            session_store, get_hachi_paths(), _eval_cfg, emit_runtime_event, shared=_shared
+            _interactions, get_hachi_paths(), _eval_cfg, emit_runtime_event, shared=_shared
         )
 
     emit_runtime_event(

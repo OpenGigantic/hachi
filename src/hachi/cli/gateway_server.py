@@ -406,12 +406,14 @@ def _start_gateway_server(
     except OSError as exc:
         console.print(f"[bold red]Failed to start gateway server:[/] {exc}")
         raise
+    if runtime is not None:
+        runtime.start_schedules()
 
     return server, f"http://{host}:{bound_port}", runtime
 
 
 def _bind_runtime_wake_queue(cp: GatewayControlPlane) -> None:
-    """Wire a lazy wake JobQueue + resident worker onto *cp* until a session boots."""
+    """Wire a lazy wake JobQueue + resident worker onto *cp* for while no session is live."""
     holder: list[tuple[JobQueue, ResidentWorkerThread]] = []
     holder_lock = threading.Lock()
 
@@ -421,7 +423,8 @@ def _bind_runtime_wake_queue(cp: GatewayControlPlane) -> None:
         from hachi.jobs.queue import JobRegistry, JobWorker, ResidentWorkerThread, SQLiteJobQueue
 
         shared = ProcessSharedServices.instance()
-        if shared is not None:
+        worker = resident_worker()
+        if shared is not None and worker is not None and worker.is_running:
             return shared.ensure_job_queue()
         with holder_lock:
             if not holder:

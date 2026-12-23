@@ -107,6 +107,7 @@ def _start_serve_gateway(
         runtime.shutdown()
         set_active_runtime(None)
         raise
+    runtime.start_schedules()
     return server, base_url, runtime, auth_token
 
 

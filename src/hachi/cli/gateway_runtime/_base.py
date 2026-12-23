@@ -1,4 +1,4 @@
-"""The core of the in-process gateway runtime: sessions, events, jobs, and schedules."""
+"""The core of the in-process gateway runtime: its sessions and their events."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from hachi.core.security import get_approval_registry
 from hachi.core.sessions import SessionStore
 from hachi.gateway.control_plane import ConnectRequest, GatewayEvent, GatewayProtocolError
 from hachi.gateway.orchestrator import AgentSession, boot_agent
-from hachi.jobs import ScheduleStore
+from hachi.gateway.schedule_service import ScheduleService
 
 _logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -76,7 +76,7 @@ def set_active_runtime(runtime: _RuntimeBase | None) -> None:
 
 
 class _RuntimeBase:
-    """The runtime's sessions, events, jobs, and schedules, shared by every mixin."""
+    """The runtime's sessions and their events, shared by every mixin."""
 
     _MEMORY_GROUPS: frozenset[str] = frozenset({"core_memory", "user_profile", "agent_profile"})
     _CRED_PREFIX = "cred:"
@@ -100,6 +100,7 @@ class _RuntimeBase:
         self._pending_proposals: dict[str, str] = {}
         self._revert_snapshots: dict[str, str] = {}
         self._authoring_lock = threading.Lock()
+        self._schedules = ScheduleService(boot_agent, on_event)
 
     def _retire_agent_after_turn(
         self,
@@ -528,20 +529,6 @@ class _RuntimeBase:
             return {"server_count": 0, "total_tool_count": 0, "servers": []}
         return asdict(agent.snapshot_mcp_inventory())
 
-    def active_jobs(self) -> list[dict[str, Any]]:
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return []
-        return [asdict(job) for job in agent.snapshot_active_jobs()]
-
-    def failed_jobs(self, limit: int) -> list[dict[str, Any]]:
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return []
-        return [asdict(job) for job in agent.snapshot_failed_jobs(limit=limit)]
-
     def permission_audit(self, limit: int) -> list[dict[str, Any]]:
         with self._agents_lock:
             agent = next(iter(self._agents.values()), None)
@@ -557,40 +544,8 @@ class _RuntimeBase:
         reports = agent.query_subagent_reports(query=query, top_k=top_k)
         return [asdict(item) for item in reports]
 
-    def list_schedules(self) -> list[dict[str, Any]]:
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is not None:
-            return agent.snapshot_schedules()
-        # No active session: read from disk so GET /schedules works before
-        # the user opens the chat (or after a gateway restart with no live session).
-        return [s.to_dict() for s in ScheduleStore(get_hachi_paths().schedules_file).load()]
-
-    def cancel_schedule(self, schedule_id: str) -> dict[str, Any]:
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return {"ok": False, "detail": "no active session"}
-        ok = agent.cancel_schedule(schedule_id)
-        return {"ok": ok, "schedule_id": schedule_id}
-
-    def toggle_schedule(self, schedule_id: str, enabled: bool) -> dict[str, Any]:
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return {"ok": False, "detail": "no active session"}
-        ok = agent.toggle_schedule_enabled(schedule_id, enabled=enabled)
-        return {"ok": ok, "schedule_id": schedule_id, "enabled": enabled}
-
-    def run_schedule_now(self, schedule_id: str) -> dict[str, Any]:
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return {"ok": False, "detail": "no active session"}
-        ok = agent.run_schedule_now(schedule_id)
-        return {"ok": ok, "schedule_id": schedule_id}
-
     def shutdown(self) -> None:
+        self._schedules.stop()
         with self._agents_lock:
             agents = list(self._agents.values())
             self._agents.clear()

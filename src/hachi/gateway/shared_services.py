@@ -137,11 +137,9 @@ class ProcessSharedServices:
     # ProviderRegistry published at boot and on live search reload, so the
     # search-fallback status reflects the active registry (BB-233).
     provider_registry: Any = field(default=None)  # ProviderRegistry | None
-    # One Scheduler per process. A per-session Scheduler+ScheduleRunner pair over
-    # the same schedules_file double-fires schedules and clobbers writes when two
-    # sessions share a process.
+    # The sessions' tools share one Scheduler. ScheduleService has its own over the same
+    # file, and is the only one that runs what is due.
     scheduler: Any = field(default=None)  # Scheduler | None
-    scheduler_runner_started: bool = field(default=False)
     # Process-level durable JobQueue shared with GatewayControlPlane for /runs/{id}/wake (ADR-0004).
     job_queue: JobQueue | None = field(default=None)
 

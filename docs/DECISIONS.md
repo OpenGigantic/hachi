@@ -2724,3 +2724,25 @@ A person who asks Hachi to forget something expects it not to know it, but may s
 The agent can misread a request, so it can hide a message, which loses nothing, but can't erase one.
 People delete conversations to tidy up, and would lose what Hachi knows about them without a warning.
 A list of forgotten things, even as hashes, would keep a trace of what they wanted gone.
+
+## Let the gateway run the schedules, and never repeat a run that has started (2026-12-23)
+
+Found.
+The first chat's session ran the schedules, in that chat, so they needed an open chat and stopped with it (BB-406, BB-407).
+A crash repeated a run with everything it had sent (BB-409).
+
+Decided.
+`ScheduleService` (`src/hachi/gateway/schedule_service.py`) belongs to the gateway, and the `--repl` session has one too.
+Each run gets a new agent, and the runs of a schedule share one saved conversation that the agent doesn't read.
+The caps for one session count for each run, and the daily cap counts all of them.
+A run is claimed in the file before it starts, and its process holds an operating system lock until it ends.
+A run that a crash or a stop ended is recorded as interrupted and isn't repeated, even if it had done nothing yet.
+Deleting a schedule stops its run.
+"Run now" with an open chat still runs in the first chat, because an existing test holds that in place.
+
+Why.
+A person who schedules a task expects it to run without them.
+With a conversation per run, a job that runs every five minutes would bury the chats.
+An earlier run in the context costs tokens and can mislead the next one.
+Hachi can't know what a run did before a crash, and a message sent twice is worse than one that a person has to send again.
+A lock in the operating system needs no timeout, so a long run isn't taken for a dead one.
