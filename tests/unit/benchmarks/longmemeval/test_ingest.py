@@ -179,6 +179,16 @@ def test_a_failed_extraction_stops_the_run(cache: ReplyCache, tmp_path: Path) ->
         ingest(_pet_question(), Home(tmp_path / "home"), client)
 
 
+def test_extraction_that_hachi_skips_stops_the_run(
+    cache: ReplyCache, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    client = CachedClient(cache, lambda: _ScriptedExtractor({}))
+
+    with pytest.raises(ModelCallError, match="skipped extraction: skipped:no_api_key"):
+        ingest(_pet_question(), Home(tmp_path / "home"), client)
+
+
 def test_a_home_that_hachi_would_not_use_is_refused(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="Hachi would use"):
         require_home(Home(tmp_path / "elsewhere"))

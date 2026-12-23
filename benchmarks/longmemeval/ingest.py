@@ -13,6 +13,7 @@ log of past sessions, which measures a version's recall of past messages.
 from __future__ import annotations
 
 import hashlib
+import re
 import sqlite3
 import time
 from collections import Counter
@@ -96,11 +97,10 @@ class StoredItem(BaseModel):
         return Source(self.session, self.exchange)
 
 
-# Extraction jobs that end like this never asked the model. A reply without a tool call
-# ("skipped:no_tool_call") is different: the model answered, and Hachi stores no fact.
-_NOT_EXTRACTED = frozenset(
-    {"skipped:no_api_key", "skipped:no_llm_client", "skipped:no_writer", "skipped:spend_cap"}
-)
+# How an extraction job may end when Hachi did what it does for a real turn. In an "error"
+# job the model answered and Hachi couldn't use the reply. Any other status, such as a
+# missing key, means that the exchange never got its chance.
+_FINISHED = re.compile(r"extracted_typed:\d+|error:.*|skipped:(too_short|empty_text|no_tool_call)")
 
 
 class IngestReport(BaseModel):
@@ -266,7 +266,7 @@ def ingest(question: Question, home: Home, client: CachedClient) -> IngestReport
             ledger.record(session.id, None)
     finally:
         path.close()
-    if skipped := sorted(statuses.keys() & _NOT_EXTRACTED):
+    if skipped := [status for status in statuses if not _FINISHED.fullmatch(status)]:
         raise ModelCallError(f"Hachi skipped extraction: {', '.join(skipped)}")
     return IngestReport(
         items=ledger.items,
