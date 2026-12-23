@@ -12,7 +12,7 @@ from hachi.core.agent import ToolRegistry
 from hachi.core.config import get_hachi_paths
 from hachi.core.llm import ToolCall
 from hachi.core.mcp import MCPManager
-from hachi.core.security import AskBefore, ToolAccess
+from hachi.core.security import AskBefore, PolicyApprover, ToolAccess
 from hachi.integrations.runtime import IntegrationRuntime
 from hachi.og_engine.parser import parse_og_file
 
@@ -342,3 +342,12 @@ def test_a_reason_names_the_setting_and_its_file(switches: AskBefore, key: str) 
         assert reason is not None
         assert f"`{key}` under `[permissions.ask_before]`" in reason
         assert file.name in reason
+
+
+def test_a_refusal_without_a_person_does_not_send_them_to_a_chat() -> None:
+    """BB-411: opening the web UI doesn't let a schedule ask, so only the setting helps."""
+    allowed, reason = PolicyApprover("unrestricted", _SENDING).require("send_email", "To Ana")
+
+    assert not allowed
+    assert "network_egress" in reason
+    assert reason.endswith("Nobody could be asked.")

@@ -343,7 +343,7 @@ class PolicyApprover:
             return (True, "auto-approved (unrestricted tier)")
         concern = self._ask_before.action_concern(action)
         if concern is not None:
-            return (False, f"{concern} Connect the TUI or web companion to approve.")
+            return (False, f"{concern} Nobody could be asked.")
         return (
             False,
             "This action needs human approval. Connect the TUI or web companion to approve, "
