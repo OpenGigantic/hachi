@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.security import UNTRUSTED_MARK
+from hachi.core.sessions._turn_pieces import add_pieces, create_pieces
 from hachi.core.storage import FTS_TOKENIZER, match_any_word
 
 if TYPE_CHECKING:
@@ -76,20 +77,34 @@ SELECT m.id, m.session_id, m.role, m.content, m.timestamp, o.from_user,
     (SELECT json_group_array(json(e.tools)) FROM turn_origin AS e
         WHERE e.session_id = o.session_id AND e.message_id <= o.message_id)
 """
+# A message can match in both tables, and then both scores count.
 _SEARCH = f"""
-WITH hits AS (
-    SELECT rowid AS id, rank FROM turn_text WHERE turn_text MATCH ? ORDER BY rank LIMIT ?
+WITH matches AS (
+    SELECT * FROM (SELECT rowid AS id, rank FROM turn_text
+        WHERE turn_text MATCH ?1 ORDER BY rank LIMIT ?2)
+    UNION ALL
+    SELECT * FROM (SELECT rowid AS id, rank FROM turn_pieces
+        WHERE turn_pieces MATCH ?1 ORDER BY rank LIMIT ?2)
+), hits AS (
+    SELECT id, sum(rank) AS rank FROM matches GROUP BY id ORDER BY sum(rank) LIMIT ?2
 )
 {_TURN}
 FROM hits JOIN messages AS m ON m.id = hits.id JOIN turn_origin AS o ON o.message_id = hits.id
 ORDER BY hits.rank
 """  # noqa: S608 (constants of this program)
 _MATCH_IN_PERIOD = f"""
-WITH hits AS (
-    SELECT turn_text.rowid AS id, turn_text.rank AS rank
-    FROM turn_text JOIN messages AS said ON said.id = turn_text.rowid
-    WHERE turn_text MATCH ? AND said.timestamp >= ? AND said.timestamp < ?
-    ORDER BY turn_text.rank LIMIT ?
+WITH matches AS (
+    SELECT * FROM (SELECT said.id, turn_text.rank AS rank
+        FROM turn_text JOIN messages AS said ON said.id = turn_text.rowid
+        WHERE turn_text MATCH ?1 AND said.timestamp >= ?2 AND said.timestamp < ?3
+        ORDER BY turn_text.rank LIMIT ?4)
+    UNION ALL
+    SELECT * FROM (SELECT said.id, turn_pieces.rank AS rank
+        FROM turn_pieces JOIN messages AS said ON said.id = turn_pieces.rowid
+        WHERE turn_pieces MATCH ?1 AND said.timestamp >= ?2 AND said.timestamp < ?3
+        ORDER BY turn_pieces.rank LIMIT ?4)
+), hits AS (
+    SELECT id, sum(rank) AS rank FROM matches GROUP BY id ORDER BY sum(rank) LIMIT ?4
 )
 {_TURN}
 FROM hits JOIN messages AS m ON m.id = hits.id JOIN turn_origin AS o ON o.message_id = hits.id
@@ -98,7 +113,7 @@ ORDER BY hits.rank
 _HOLDING_TEXT = f"""
 {_TURN}
 FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
-WHERE instr(lower(m.content), lower(?)) > 0 AND m.timestamp >= ? AND m.timestamp < ?
+WHERE instr(any_case(m.content), any_case(?)) > 0 AND m.timestamp >= ? AND m.timestamp < ?
 ORDER BY m.id DESC LIMIT ?
 """  # noqa: S608 (constants of this program)
 # Every n-th message, so a long period is covered from its start to its end.
@@ -179,24 +194,45 @@ class TurnStore:
         self._conn = conn
         self._lock = lock
         conn.execute("PRAGMA secure_delete = ON")  # Overwrite deleted text on disk.
+        # SQLite's own lower() changes only the letters A to Z.
+        conn.create_function("any_case", 1, _fold_case, deterministic=True)
         if not self._is_indexed():
             self._create_index()
 
     def _is_indexed(self) -> bool:
-        found = self._conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'turn_text'")
+        return self._has_table("turn_text") and self._has_table("turn_pieces")
+
+    def _has_table(self, name: str) -> bool:
+        found = self._conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (name,))
         return found.fetchone() is not None
 
     def _create_index(self) -> None:
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
-            if not self._is_indexed():  # Another process may have created it during the wait.
+            # Another process may have created them during the wait.
+            if not self._has_table("turn_text"):
                 for statement in _SCHEMA:
                     conn.execute(statement)
+            if not self._has_table("turn_pieces"):
+                create_pieces(conn)
             conn.commit()
         except sqlite3.Error:
             conn.rollback()
             raise
+
+    def add_message(self, message_id: int | None, role: str, text: str) -> None:
+        """Index what a trigger can't, for a message that was just logged.
+
+        The session store calls this in the message's transaction, while it holds the lock.
+
+        Args:
+            message_id: The message's id.
+            role: Who said it. Only what the user and the assistant say is searchable.
+            text: The message.
+        """
+        if message_id is not None and role in {"user", "assistant"}:
+            add_pieces(self._conn, message_id, text)
 
     def record_origin(self, session_id: str, *, surface: str, tools: Sequence[str] | None) -> bool:
         """Keep where a session's newest message and answer came from.
@@ -287,6 +323,10 @@ class TurnStore:
         with self._lock:
             rows = self._conn.execute(query, values).fetchall()
         return [_read_turn(row) for row in rows]
+
+
+def _fold_case(text: str | None) -> str:
+    return (text or "").casefold()
 
 
 def _read_turn(row: tuple[Any, ...]) -> Turn:

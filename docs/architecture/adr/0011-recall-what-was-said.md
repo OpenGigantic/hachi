@@ -62,7 +62,7 @@ Answers from sessions that used the web, files, or connected services aren't rec
 The agent has to search for them.
 Digests and facts that an older version saved can still hold planted text.
 What the user writes to Hachi through a channel such as Telegram isn't recalled or read for facts on its own either, because Hachi doesn't know which sender is the user.
-Languages written without spaces, such as Chinese, Japanese, and Thai, still need vector search.
+Languages written without spaces, such as Chinese, Japanese, and Thai, are searched by pieces of 2 or 3 characters (BB-401).
 The first start after the update builds the index, which took 3 seconds for 100,000 messages.
 
 Reversibility: high.

@@ -2704,3 +2704,30 @@ Why.
 A person who turns a switch on expects Hachi to ask, whatever the tier is called.
 With a list of sending tools, a new integration would send without asking until somebody noticed.
 With a list of local tools, it asks once too often until somebody adds it.
+
+## Keep vectors first for facts, and keywords alone for past messages (2026-12-23)
+
+Found.
+Two changes to memory search were measured with a prototype, which isn't in the code, on the `dev` half of the [long-term memory benchmark](reference/long-term-memory-benchmark.md) and on the [memory recall benchmark](reference/memory-benchmark.md).
+Both add two scores with a weight: the cosine similarity, and BM25 divided by the score of a perfect match.
+The rules for adopting them were fixed before the results, and the weight for each half of the questions was chosen on the other half.
+
+| Search | Measure | Before | After | Difference | 95% interval |
+|:--|:--|--:|--:|--:|:--|
+| Facts | Memory recall benchmark, MRR, 45 queries | 0.932 | 0.905 | -0.027 | -0.068 to -0.001 |
+| Facts | Whole exchanges stored as facts, found in the first 5, 236 questions | 0.864 | 0.919 | +0.055 | +0.021 to +0.093 |
+| Facts | Extracted facts, found in the first 5, 48 questions | 0.812 | 0.833 | +0.021 | 0.000 to +0.062 |
+| Past messages | All evidence in the prompt, 236 questions | 0.890 | 0.911 | +0.021 | -0.004 to +0.051 |
+
+Decided.
+The `sqlite` backend keeps listing vector results before keyword results, as decided on 2026-12-05.
+Past messages are still searched by keywords alone.
+
+Why.
+For facts, the rule allowed no loss on the memory recall benchmark, and the chosen weights (0.4 and 0.6 for the vectors) ranked the right fact lower for 4 of its reworded questions.
+For past messages, the interval includes 0, and the benchmark finds a gain of this size less than four times out of five.
+Vectors for them would also need another table, background work, and code that deletes them with the message.
+
+Revisit both if a fixed weight wins on the `heldout` half, which wasn't scored.
+On `dev`, a vector weight of 0.6 for facts lost nothing in the first place of the memory recall benchmark and gained 0.047 on whole exchanges, and 0.3 for past messages gained 0.042.
+Those two weights were picked after seeing these same results, so the gains may be too high.

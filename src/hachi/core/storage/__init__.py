@@ -41,7 +41,13 @@ if TYPE_CHECKING:
         _build_extractor_chain,
         find_extractor,
     )
-    from hachi.core.storage._full_text import FTS_TOKENIZER, find_excerpt, match_any_word
+    from hachi.core.storage._full_text import (
+        FTS_TOKENIZER,
+        find_excerpt,
+        match_any_word,
+        split_unspaced,
+        split_unspaced_words,
+    )
     from hachi.core.storage._migrations import apply_migrations
 
 _EXPORTS = {
@@ -70,6 +76,8 @@ _EXPORTS = {
     "FTS_TOKENIZER": "_full_text",
     "find_excerpt": "_full_text",
     "match_any_word": "_full_text",
+    "split_unspaced": "_full_text",
+    "split_unspaced_words": "_full_text",
     "apply_migrations": "_migrations",
 }
 
@@ -100,6 +108,8 @@ __all__ = [
     "match_any_word",
     "quarantine_corrupt_file",
     "set_aside_database",
+    "split_unspaced",
+    "split_unspaced_words",
 ]
 
 if not TYPE_CHECKING:
