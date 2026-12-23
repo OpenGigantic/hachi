@@ -21,9 +21,12 @@ from typing import TYPE_CHECKING, Protocol
 from hachi.core.errors import PermissionDeniedError
 from hachi.core.security import (
     PermissionResult,
+    blocked_folder_in,
+    path_candidates,
     refuse_command,
     refuse_launch,
     run_contained,
+    shows_names_at_most,
     split_command,
 )
 from hachi.tools._npm_project_check import places_npm_reads
@@ -132,6 +135,11 @@ class WorkspaceGate(PathGate, Protocol):
     @property
     def tier(self) -> str:
         """The active permission tier."""
+        ...
+
+    @property
+    def blocked_folders(self) -> tuple[Path, ...]:
+        """The folders that no approval opens."""
         ...
 
 
@@ -339,7 +347,69 @@ def _find_repositories(
     return list(checked.values()), problems
 
 
-def _check_git(gate: PathGate, args: list[str], folder: Path, *, as_written: bool) -> None:
+def _reachable_folders(
+    folder: Path, args: list[str], environment: Mapping[str, str]
+) -> Iterator[Path]:
+    """Yield each folder that Git can read files from, or whose files it has a copy of.
+
+    These are the folders that the command names, and all working folders of each repository.
+    Git says which these are, because a subfolder, a linked working folder, and a folder that
+    only looks like a repository can't be told apart by their names (BB-528).
+    """
+    words = (folder / name for word in args for name in path_candidates(word))
+    named = [place.resolve() for place in words if _is_folder(place)]
+    yield from named  # Outside a repository, Git can still compare two folders.
+    for place in dict.fromkeys((folder, *named)):
+        root = _git(place, environment, "rev-parse", "--show-toplevel")
+        if root is not None:
+            yield Path(root.removesuffix("\n"))
+        listing = _git(place, environment, "worktree", "list", "--porcelain") or ""
+        for line in listing.splitlines():
+            if line.startswith("worktree "):
+                yield Path(line.removeprefix("worktree "))
+
+
+def _is_folder(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except (OSError, ValueError):  # A revision or a text that can't be a name.
+        return False
+
+
+def _check_git(gate: WorkspaceGate, args: list[str], folder: Path, *, as_written: bool) -> None:
+    """Refuse what could show a blocked folder, and a repository that could run a program.
+
+    Next to a blocked folder, nothing runs as written. An approval would bring back the
+    settings and hooks of the repository, and these can show or copy any file.
+
+    Args:
+        gate: The permission gate, or the review that collects what to ask about.
+        args: The words after ``git``.
+        folder: The folder it would run in.
+        as_written: Whether the command would run without the overrides of
+            :func:`_git_environment`, so that everything they turn off has to be named.
+
+    Raises:
+        PermissionDeniedError: If the repository is unsafe for the command.
+    """
+    if args == ["--version"] or shutil.which("git") is None:
+        return
+    places = _reachable_folders(folder, args, _git_environment())
+    exposure = blocked_folder_in(places, gate.blocked_folders)
+    if exposure is not None and (as_written or not shows_names_at_most(args)):
+        raise _BlockedLocationError(
+            f"{exposure}, and this command could show or copy its files. Simple forms of git "
+            "status, log, add, commit, branch, and tag work. This restriction cannot be overridden."
+        )
+    try:
+        _check_repository(gate, args, folder, as_written=as_written)
+    except PermissionDeniedError as exc:
+        if exposure is None or isinstance(exc, _BlockedLocationError):
+            raise
+        raise _BlockedLocationError(f"{exc} Nobody can approve that, because {exposure}.") from exc
+
+
+def _check_repository(gate: PathGate, args: list[str], folder: Path, *, as_written: bool) -> None:
     """Refuse a repository in which the command could do more than its form says.
 
     Args:
@@ -349,8 +419,6 @@ def _check_git(gate: PathGate, args: list[str], folder: Path, *, as_written: boo
         as_written: Whether the command would run without the overrides of
             :func:`_git_environment`, so that everything they turn off has to be named.
     """
-    if args == ["--version"] or shutil.which("git") is None:
-        return
     environment = _git_environment()
     folders, problems = _find_repositories(gate, folder, environment)
     if as_written and not folders and _git(folder, None, "rev-parse", "--absolute-git-dir"):

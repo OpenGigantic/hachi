@@ -130,7 +130,7 @@ def _find_file(word: str, folder: Path) -> Path:
 
 
 def _show(word: str, folder: Path) -> str:
-    return decode_text(_find_file(word, folder).read_bytes())
+    return "".join(_lines(_find_file(word, folder).read_bytes()))
 
 
 def _show_parts(program: str, call: NativeCall, folder: Path) -> str:

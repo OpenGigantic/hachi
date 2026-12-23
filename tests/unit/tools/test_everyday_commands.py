@@ -443,7 +443,10 @@ def test_an_older_text_file_is_shown_as_it_was_written(
     """BB-525: only ``read_file`` could read what an older Windows program saved."""
     (desk / "a.txt").write_bytes("Crème brûlée, 5 €\r\n".encode(encoding))
 
-    assert "Crème brûlée, 5 €" in _run(desk, f"{command} a.txt")
+    answer = _run(desk, f"{command} a.txt")
+
+    assert "Crème brûlée, 5 €\n" in answer
+    assert "\r" not in answer
 
 
 @pytest.mark.parametrize(

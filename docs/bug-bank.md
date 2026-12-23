@@ -5475,7 +5475,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: With a blocked folder inside a repository, `git diff`, `git show`, and `git grep` printed its files without a question.
 - Root cause: Git works on the whole repository, and the check looked only at the words of the command.
-- Fix: `repository_exposure` refuses the commands that show the text of files if the repository contains a blocked folder.
+- Fix: `_repository_exposure.py` refuses the commands that show the text of files if the repository contains a blocked folder.
   `git status` and `git log` still work.
   Since BB-519, it lists what may run instead.
 - Avoid: Ask what a command reads, not only what it names.
@@ -5607,7 +5607,8 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: In a repository with a blocked folder, an approved `git status` with a shortened option showed staged text from that folder.
 - Root cause: The rule compared whole option names, and Git also takes the first letters of some.
-- Fix: `repository_exposure` treats the beginning of an option name like the option.
+- Fix: `_repository_exposure.py` treated the beginning of an option name like the option.
+  Since BB-519, it takes only the names on its list.
 - Avoid: Compare the options of another program by their beginning if that program does.
 - Locked by: `test_a_shortened_option_shows_no_blocked_file`.
 
@@ -5637,9 +5638,9 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: In a repository with a blocked folder, several Git commands and options still printed its files, some of them without a question.
   `git commit -m` and `git status -uno` were refused there, although they show no file.
-- Root cause: `repository_exposure` listed what shows text.
+- Root cause: `_repository_exposure.py` listed what shows text.
   Git has more ways than any list, and a setting of the repository can add one.
-- Fix: `repository_exposure` lists the few forms that show names at most, and refuses all others.
+- Fix: `shows_names_at_most` lists the few forms that show names at most, and all others are refused.
   Every word that starts like an option must be on the list, also after an option that takes text.
   A checked command ignores `commit.verbose`.
 - Avoid: To keep something closed, list what is safe, not what is dangerous.
@@ -5657,7 +5658,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: With `"workspaces": ["."]` in `package.json`, every `npm` command failed with "Unacceptable pattern".
 - Root cause: `Path.glob` doesn't take a pattern for the folder itself.
-- Fix: `_npm_project_check` leaves out such a pattern, and refuses the command with a reason if a pattern can't be read.
+- Fix: `_npm_project_check` leaves out such a pattern, because the project's folder is checked anyway.
 - Avoid: Treat what a project's files say as input that can have any form.
 - Locked by: `test_npm_workspaces_of_any_form_are_no_crash`.
 
@@ -5674,10 +5675,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: `git log -S "/api/v1"`, `git log --grep=/health`, and `git commit -am "/health answers"` were refused as a path outside the allowed folders.
 - Root cause: Since BB-499, a word counts as a path unless it can't be one, and only the texts of `git commit -m` and `git tag -m` were left out.
-- Fix: `_GIT_TEXT_OPTIONS` names the options of each subcommand that take text.
+- Fix: `_GIT_TEXT_OPTIONS` names the options of `commit`, `diff`, `grep`, `log`, `show`, and `tag` that take text.
   Only the one word after such an option is text, and a word that looks like an option is checked in any case.
+  An option before it can take the option's name, and then the text is a path after all, so an existing path and `..` still count.
+  A text without an option, as in `git grep "/api"`, still counts as a path.
 - Avoid: When a check gets stricter, try it with texts that contain a slash.
-- Locked by: `test_everyday_git_commands_need_no_question`, `test_a_text_option_does_not_hide_a_path`.
+- Locked by: `test_everyday_git_commands_need_no_question`, `test_a_text_option_does_not_hide_a_path`, `test_a_person_sees_a_path_that_looks_like_text`.
 
 ### BB-524: A folder that could only be removed in part didn't say so
 
@@ -5693,6 +5696,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   `tail -c +0` and very large numbers ended with an error.
 - Root cause: BB-494 taught only `read_file` to read such files, and the numbers went to the operating system unchecked.
 - Fix: Both use `decode_text` from `hachi.core.storage`, and a number is limited before it's used.
+  `head -c` and `tail -c` can cut a character in two, so they still show `�` for each byte that isn't UTF-8.
 - Avoid: Read a kind of file in one place.
 - Locked by: `test_an_older_text_file_is_shown_as_it_was_written`, `test_every_number_of_lines_has_an_answer`.
 
@@ -5701,6 +5705,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: With a very long name, both tools ended with an exception instead of a reason.
 - Root cause: `_normalize_user_path` raises `UnusableNameError`, and these callers expected other errors or none.
 - Fix: Both catch it and answer with the reason.
+  The voice tools still raise it, and the model then reads the same reason as a tool error.
 - Avoid: When a function gets a new error, look at every caller.
 - Locked by: `test_a_picture_with_an_unusable_name_is_an_answer`.
 
@@ -5712,3 +5717,42 @@ The agent pays far more attention to a comment beside the function than to a doc
   If the argument is required, the error names it as missing.
 - Avoid: Handle a habit that models share in the registry, not in each tool.
 - Locked by: `tests/unit/core/agent/test_null_arguments.py`.
+
+### BB-528: The rule for blocked folders took the wrong folder for the repository
+
+- Symptom: From a linked working folder, or from a subfolder with an empty `.git` in it, Git showed the files of a blocked folder without a question.
+  After an approval, `git commit` could do the same, and `git clone` could copy the history of a repository that was named by its `.git` folder.
+  Outside any repository, `git init` and `git version` were refused next to a blocked folder.
+- Root cause: The rule of BB-502 took the first parent folder with a `.git` for the repository.
+  An approved command ran with the settings and hooks of the repository, which the rule didn't look at.
+- Fix: `_reachable_folders` asks Git for the working folders of every repository that the command can use.
+  If one of them contains a blocked folder, nothing runs as written, so a hook or an unsafe setting can't be approved there.
+- Avoid: Ask the program how it reads something instead of repeating its rules.
+  Test a rule about repositories from a subfolder, from a linked working folder, and from outside.
+- Locked by: `test_git_finds_the_blocked_folder_from_every_place`, `test_no_history_with_a_blocked_folder_is_copied`, `test_nothing_runs_as_written_next_to_a_blocked_folder`, `test_a_blocked_folder_elsewhere_does_not_stop_git`.
+
+### BB-529: Two tool calls with the same id held up a turn
+
+- Symptom: If a server gave two calls of one step the same id, the first result was lost.
+  Since BB-518, the turn also waited out the time limit, and one of the calls never ran.
+- Root cause: The loop and the model match a result to its call by the id, and nothing made sure that the ids differ.
+- Fix: `LLMResponse` gives a call a new id if an earlier one has the same.
+- Avoid: Check what must be unique where it enters.
+- Locked by: `test_calls_with_the_same_id_all_run_and_answer`.
+
+### BB-530: The search missed words in some RTF files
+
+- Symptom: `find_files` didn't find "it's" or a Russian word in an RTF file from Word.
+- Root cause: Word writes a character as a number, and right after it a similar sign for older programs, and the search read both.
+- Fix: `_RTF_CHARACTER` leaves out a sign that follows the number directly.
+  A Mac writes a space there, and then the next sign is a character of its own.
+- Avoid: Try a file format with files from each program that writes it.
+- Locked by: `test_a_word_is_found_in_the_way_a_program_saved_it`.
+
+### BB-531: A file that can be written but not read couldn't be replaced
+
+- Symptom: `write_file` answered "Permission denied" for a file that its owner may write but not read.
+- Root cause: Since BB-494, it reads the start of the file first, to say whether the encoding changes.
+- Fix: `is_utf_8` takes a file that can't be read for UTF-8.
+- Avoid: A step that only improves a message must not stop the work.
+- Locked by: `test_a_file_that_can_only_be_written_is_written`.

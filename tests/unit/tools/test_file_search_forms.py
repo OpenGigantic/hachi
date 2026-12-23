@@ -47,7 +47,9 @@ def test_a_word_is_found_wherever_it_is_in_a_long_line(notes: Path, before: int)
         ("a.rtf", rb"{\rtf1\ansi \uc0\u8364 40 for caf\u233 }", "café"),
         ("a.rtf", rb"{\rtf1\ansi the \b dent\b0 ist}", "dentist"),
         ("a.rtf", rb"{\rtf1\ansi\uc1 it\u8217\'92s caf\u233\'e9}", "it's café"),
-        ("a.rtf", rb"{\rtf1\ansi \uc0\u8364 \'e9t\'e9}", "€été"),
+        # As a Mac writes it: `\uc0` once, and a space after each number.
+        ("a.rtf", rb"{\rtf1\ansi \uc0\u8364 5 \u8594 \'e9t\'e9}", "→été"),
+        ("a.rtf", rb"{\rtf1\ansi\ansicpg1251 \u1087\'ef\u1083\'eb\u1072\'e0\u1085\'ed}", "план"),
         ("a.html", b"<p>M&uuml;ller &amp; S&#246;hne</p>", "müller söhne"),
         ("a.txt", "den\u00adtist".encode(), "dentist"),
         ("a.txt", "I don\u2019t know".encode(), "don't"),

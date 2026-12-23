@@ -47,6 +47,11 @@ class _PathReview:
         """The active permission tier."""
         return self._gate.tier
 
+    @property
+    def blocked_folders(self) -> tuple[Path, ...]:
+        """The folders that no approval opens."""
+        return self._gate.blocked_folders
+
     def check_path(self, path: str, operation: str) -> PermissionResult:
         """Return a denial only if no approval can lift it."""
         self.checked.append((path, operation))

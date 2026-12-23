@@ -193,7 +193,10 @@ No approval opens a blocked folder, or lifts the size limit, `allow_write=false`
 Hachi recognizes a blocked folder from the text of the command, so read a script before you allow it: what an approved program does after it starts is up to that program.
 If you block a folder inside an allowed one, `find` and `tree` don't run on the allowed folder, and Hachi searches it with its own file search, which leaves the blocked folder out.
 In a Git repository, the names of files in a blocked folder stay visible, because Git keeps them for the whole repository.
-Their text doesn't: in such a repository, only simple forms of `git status`, `git log`, `git add`, `git commit`, `git branch`, and `git tag` run, and no approval adds others.
+To keep their text closed, only simple forms of `git status`, `git log`, `git add`, `git commit`, `git branch`, and `git tag` run in such a repository.
+No approval adds others there, so use your own terminal for `git diff`, `git push`, `git pull`, `git switch`, and `git merge`.
+A repository with commit hooks doesn't take a commit from Hachi then, either.
+In the `"unrestricted"` tier, Git can show the files of a blocked folder that are in a repository.
 
 `hachi run "..."`, schedules, sub-agents, channels, and the OpenAI-compatible API have nobody to ask, so Hachi refuses there right away.
 

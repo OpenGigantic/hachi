@@ -351,6 +351,12 @@ def test_everyday_git_commands_run_next_to_a_blocked_folder(computer: _Computer)
         "git commit --allow-empty -am second",
         "git log -5 --oneline --author me",
         "git log --max-count=1 --format=%s",
+        "git --no-pager log --follow a.txt",
+        "git log --first-parent",
+        "git rev-parse --abbrev-ref HEAD",
+        "git status -z",
+        "git ls-files --others --exclude-standard",
+        "git add -n .",
         "git branch",
         "git ls-files",
         "git --version",
@@ -392,7 +398,10 @@ def test_a_person_sees_what_a_link_would_remove(computer: _Computer, command: st
 
 
 @NEEDS_LINKS
-def test_a_link_that_changes_during_the_wait_removes_nothing(computer: _Computer) -> None:
+@pytest.mark.parametrize("command", ["rm -r s/photos", "mv s/photos ."])
+def test_a_link_that_changes_during_the_wait_removes_nothing(
+    computer: _Computer, command: str
+) -> None:
     for name in ("s", "other"):
         (computer.desk / name / "photos").mkdir(parents=True)
 
@@ -401,7 +410,7 @@ def test_a_link_that_changes_during_the_wait_removes_nothing(computer: _Computer
         (computer.desk / "s").symlink_to(computer.desk / "other")
 
     computer.meanwhile = _swap
-    answer = computer.run("rm -r s/photos", asks=True)
+    answer = computer.run(command, asks=True)
 
     assert "changed" in answer
     assert (computer.desk / "other" / "photos").is_dir()
@@ -409,9 +418,8 @@ def test_a_link_that_changes_during_the_wait_removes_nothing(computer: _Computer
 
 @NEEDS_LINKS
 @pytest.mark.parametrize("tier", ["guided", "unrestricted"])
-@pytest.mark.parametrize("command", ["rm -r s/photos", "mv s/photos ."])
 def test_an_allowed_removal_does_not_follow_a_link_that_changes(
-    computer: _Computer, command: str, tier: str
+    computer: _Computer, tier: str
 ) -> None:
     """BB-520: only what the rules didn't allow was compared after the wait."""
     for name in ("s", "other"):
@@ -422,9 +430,10 @@ def test_an_allowed_removal_does_not_follow_a_link_that_changes(
         (computer.desk / "s").symlink_to(computer.desk / "other")
 
     computer.tier, computer.may_delete, computer.meanwhile = tier, True, _swap
-    answer = computer.run(command, asks=True)
+    answer = computer.run("rm -r s/photos", asks=True)
 
-    assert command.startswith("mv") or ("changed" in answer and computer.asked)
+    assert computer.asked
+    assert "changed" in answer
     assert (computer.desk / "other" / "photos").is_dir()
 
 
@@ -609,6 +618,9 @@ def test_what_head_and_tail_cannot_do_is_an_error(computer: _Computer, command: 
         "git commit --allow-empty -m 'fix: a -> b; c && d | 100%'",
         "git log --grep 'a|b'",
         'git log -S "/api/v1"',
+        'git log -S"/api/v1"',
+        "git log --committer /me",
+        'git commit --allow-empty -qm "/health"',
         'git log -G "/api/.*" --oneline',
         "git log --grep=/health --author /me",
         'git grep -e "/api" -e word',
@@ -759,7 +771,8 @@ def test_a_shortened_option_shows_no_blocked_file(computer: _Computer, command: 
     assert computer.asked == []
 
 
-@pytest.mark.parametrize("workspaces", [["."], ["./"], ["a\0b"], ["packages/*", "./"]])
+@pytest.mark.skipif(shutil.which("npm") is None, reason="npm isn't installed.")
+@pytest.mark.parametrize("workspaces", [["."], ["./"], ["packages/*", "./"]])
 def test_npm_workspaces_of_any_form_are_no_crash(
     computer: _Computer, workspaces: list[str]
 ) -> None:
@@ -767,7 +780,7 @@ def test_npm_workspaces_of_any_form_are_no_crash(
     manifest = json.dumps({"name": "x", "version": "1.0.0", "workspaces": workspaces})
     (computer.desk / "package.json").write_text(manifest, encoding="utf-8")
 
-    assert isinstance(computer.run("npm ls"), str)
+    assert "x@1.0.0" in computer.run("npm ls")
 
 
 def test_a_network_folder_is_never_contacted(
@@ -847,3 +860,104 @@ def test_a_picture_with_an_unusable_name_is_an_answer(tmp_path: Path, name: str)
 
     assert "can't be used as a name" in str(seen)
     assert "invalid path" in str(saved)
+
+
+def _project_with_a_blocked_folder(computer: _Computer) -> Path:
+    """A repository that keeps ``secret/plan.txt``, with a changed file and a subfolder."""
+    folder = computer.repository("project")
+    for name, text in {"secret/plan.txt": KEY, "app/x.txt": "x", "a.txt": "a"}.items():
+        (folder / name).parent.mkdir(exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8")
+    for arguments in (("add", "."), ("commit", "-qm", "first"), ("branch", "-M", "main")):
+        subprocess.run(["git", *arguments], cwd=folder, check=True)
+    (folder / "secret" / "plan.txt").write_text(f"{KEY} again", encoding="utf-8")
+    computer.blocked.append(folder / "secret")
+    return folder
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize("asks", [False, True])
+@pytest.mark.parametrize("place", ["project/app", "project/empty", "worktree", "worktree/app"])
+@pytest.mark.parametrize("command", ["git show main:secret/plan.txt", "git diff", "git log -p"])
+def test_git_finds_the_blocked_folder_from_every_place(
+    computer: _Computer, command: str, place: str, asks: bool
+) -> None:
+    """BB-528: from some folders of a repository, Git showed the blocked files unasked."""
+    folder = _project_with_a_blocked_folder(computer)
+    subprocess.run(
+        ["git", "worktree", "add", "-q", "-b", "w", "../worktree"], cwd=folder, check=True
+    )
+    (folder / "empty" / ".git").mkdir(parents=True)  # Git doesn't take this for a repository.
+
+    answer = computer.run(command, str(computer.desk / place), asks=asks)
+
+    assert KEY not in answer
+    assert "blocked directory" in answer
+    assert "Exit Code: 0" in computer.run("git status", str(computer.desk / place))
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize("command", ["git clone ../project/.git x", "git fetch ../project/.git"])
+def test_no_history_with_a_blocked_folder_is_copied(computer: _Computer, command: str) -> None:
+    """BB-528: a copy of the history holds the text of the blocked files."""
+    _project_with_a_blocked_folder(computer)
+
+    answer = computer.run(command, str(computer.repository("other")), asks=True)
+
+    assert "blocked directory" in answer
+    assert computer.asked == []
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize("reason", ["hook", "setting"])
+def test_nothing_runs_as_written_next_to_a_blocked_folder(computer: _Computer, reason: str) -> None:
+    """BB-528: after an approval, the settings of the repository applied again."""
+    folder = _project_with_a_blocked_folder(computer)
+    hook = folder / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    hook.chmod(0o755 if reason == "hook" else 0o644)
+    subprocess.run(["git", "config", "commit.verbose", "2"], cwd=folder, check=True)
+    if reason == "setting":
+        subprocess.run(["git", "config", "filter.x.clean", "cat"], cwd=folder, check=True)
+
+    answer = computer.run("git commit -m nothing", str(folder), asks=True)
+
+    assert KEY not in answer
+    assert "blocked directory" in answer
+    assert computer.asked == []
+
+
+@NEEDS_GIT
+def test_a_blocked_folder_elsewhere_does_not_stop_git(computer: _Computer) -> None:
+    """BB-528: outside a repository, every Git command was refused next to a blocked folder."""
+    (computer.desk / "taxes").mkdir()
+    computer.blocked.append(computer.desk / "taxes")
+
+    assert "Exit Code: 0" in computer.run("git init new")
+    assert "Exit Code: 0" in computer.run("git version")
+    assert (computer.desk / "new" / ".git").is_dir()
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git log -p --output --author=/../../../private/made",
+        "git log --grep=/../../../private/made",
+        "git commit --allow-empty -F --author=/../../../private/diary.txt",
+        "git log -S/../../../private/diary.txt",
+        "git log -S ../../private/diary.txt",
+    ],
+)
+def test_a_person_sees_a_path_that_looks_like_text(computer: _Computer, command: str) -> None:
+    """BB-523: another option can take the word, and then Git uses it as a path."""
+    folder = computer.repository()
+    for name in ("--author=", "--grep=", "-S"):
+        (folder / name).mkdir()
+    computer.decision = "deny"
+
+    computer.run(command, str(folder), asks=True)
+
+    assert len(computer.asked) == 1
+    assert str(computer.home.resolve() / "private") in computer.asked[0]

@@ -67,11 +67,14 @@ _GIT_GLOBAL_VALUE_FLAGS: frozenset[str] = frozenset(
 # The word after each of these is text, and never a path. With the subcommand, because another
 # one could read the same word as a path.
 _GIT_TEXT_OPTIONS = {
-    "commit": frozenset({"-m", "-am", "--message", "--author", "--date"}),
+    "commit": frozenset({"-m", "-am", "-qm", "--message", "--author", "--date"}),
+    "diff": frozenset({"-S", "-G"}),
     "grep": frozenset({"-e"}),
     "log": frozenset(
-        {"-S", "-G", "--grep", "--author", "--since", "--until", "--after", "--before"}
+        {"-S", "-G", "--grep", "--author", "--committer", "--since", "--until", "--after"}
+        | {"--before"}
     ),
+    "show": frozenset({"-S", "-G"}),
     "tag": frozenset({"-m", "--message"}),
 }
 _LIKE_AN_OPTION = re.compile(r"-[^\s\d]")
@@ -249,28 +252,47 @@ def _parse_git_invocation(
     return git_cwd, dir_overrides, "", []
 
 
-def _without_texts(subcommand: str, words: list[str]) -> list[str]:
-    """Return the words of a Git command that can hold a path."""
+def _split_texts(subcommand: str, words: list[str]) -> tuple[list[str], list[str]]:
+    """Return the words of a Git command that can hold a path, and those that are text."""
     options = _GIT_TEXT_OPTIONS.get(subcommand, frozenset())
     kept: list[str] = []
+    texts: list[str] = []
     rest = iter(words)
     for word in rest:
         if word == "--":
-            return [*kept, word, *rest]
-        if word.partition("=")[0] not in options:
-            kept.append(word)
-        elif word in options:
+            return [*kept, word, *rest], texts
+        is_joined = word[:2] in options and not word.startswith("--")  # as in `-S/api`
+        if word in options:
             text = next(rest, "")
-            # Git may have read `word` as the value of an option before it.
+            texts.append(text)
             if _LIKE_AN_OPTION.match(text):
                 kept.append(text)
-    return kept
+        elif is_joined or word.partition("=")[0] in options:
+            texts.append(word)
+        else:
+            kept.append(word)
+    return kept, texts
+
+
+def _paths_in_texts(texts: list[str], folder: Path) -> list[Path]:
+    """Return what Git would use as a path if an option before a text had taken its option.
+
+    Then the whole word is a path. Git can create it only if it's joined to the option.
+    """
+    return [
+        _resolve_against(text, folder)
+        for text in texts
+        if _exists(text, folder) or (text.startswith("-") and ".." in text)
+    ]
 
 
 def _check_git_operands(
     gate: PathGate, subcommand: str, sub_args: list[str], git_cwd: Path, op: str
 ) -> str | None:
-    words = _without_texts(subcommand, sub_args)
+    words, texts = _split_texts(subcommand, sub_args)
+    denied = _check_all(gate, _paths_in_texts(texts, git_cwd), op)
+    if denied is not None:
+        return denied
     # The path in `HEAD:../a` starts after the colon.
     named = [word.partition(":")[2] for word in words if ".." in word.partition(":")[2]]
     words = [*words, *named]

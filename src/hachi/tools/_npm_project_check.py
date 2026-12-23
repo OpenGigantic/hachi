@@ -11,8 +11,6 @@ import posixpath
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hachi.core.errors import PermissionDeniedError
-
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -41,11 +39,7 @@ def places_npm_reads(folder: Path) -> Iterator[Path]:
 
 
 def _workspaces(folder: Path) -> list[Path]:
-    """Return the folders that the project in *folder* names as its workspaces.
-
-    Raises:
-        PermissionDeniedError: If Hachi can't tell which folders these are.
-    """
+    """Return the folders that the project in *folder* names as its workspaces."""
     try:
         manifest = json.loads((folder / _MANIFEST).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -58,12 +52,8 @@ def _workspaces(folder: Path) -> list[Path]:
     relative = [
         posixpath.normpath(str(pattern).lstrip("/").replace("**", "*")) for pattern in patterns
     ]
-    try:
-        # A pattern can name the project itself, which `glob` doesn't take (BB-521).
-        found = [match for name in relative if name != "." for match in folder.glob(name)]
-    except (NotImplementedError, ValueError) as exc:
-        raise PermissionDeniedError(f"Hachi can't read the workspaces of '{folder}'.") from exc
-    return [match.resolve() for match in found]
+    # A pattern can name the project itself, which `glob` doesn't take (BB-521).
+    return [match.resolve() for name in relative if name != "." for match in folder.glob(name)]
 
 
 def _linked_packages(project: Path) -> Iterator[Path]:

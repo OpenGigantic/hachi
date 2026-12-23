@@ -1,4 +1,4 @@
-"""Tell whether a Git command could show or copy the files of a blocked folder in its repository.
+"""Tell which Git commands can run in a repository that contains a blocked folder.
 
 Git works on the whole repository, whatever folder it runs in, so the words of a command
 don't have to name the blocked folder.
@@ -9,8 +9,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from hachi.core.security._blocked_folders import NO_OVERRIDE, is_inside
-from hachi.core.security._command_policy import split_command
+from hachi.core.security._blocked_folders import is_inside
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -19,63 +18,52 @@ if TYPE_CHECKING:
 # The commands and options that show the names of files at most. All others are refused,
 # because Git has too many ways to print or copy what it keeps to list those (BB-519).
 _WITHOUT_TEXT: Mapping[str, str] = {
-    "add": "-A -u --all --update",
+    "add": "-A -n -u -v --all --dry-run --update --verbose",
     "branch": "-a -r -v -vv --all --list --show-current",
-    "commit": "-a -am -m -q --all --allow-empty --message --quiet",
-    "log": "-n --abbrev-commit --after --all --author --before --date --decorate --format --graph "
-    "--grep --max-count --merges --name-only --name-status --no-merges --numstat --oneline "
-    "--pretty --reverse --shortstat --since --stat --until",
-    "ls-files": "",
+    "commit": "-a -am -m -q -qm --all --allow-empty --message --quiet",
+    "init": "-b -q --initial-branch --quiet",
+    "log": "-n -z --abbrev-commit --after --all --author --before --committer --date --decorate "
+    "--first-parent --follow --format --graph --grep --max-count --merges --name-only "
+    "--name-status --no-merges --numstat --oneline --pretty --reverse --shortstat --since --stat "
+    "--until",
+    "ls-files": "-c -d -m -o --cached --deleted --exclude-standard --modified --others",
     "remote": "-v",
-    "status": "-b -s -sb -uall -uno -unormal --branch --ignored --porcelain --short "
+    "rev-parse": "--abbrev-ref --git-dir --is-inside-work-tree --short --show-toplevel --verify",
+    "status": "-b -s -sb -uall -uno -unormal -z --branch --ignored --porcelain --short "
     "--untracked-files",
     "tag": "-l --list",
+    "version": "",
 }
 _NUMBER = re.compile(r"-n?\d+")
 
 
-def repository_exposure(command: str, cwd: Path, folders: Iterable[Path]) -> str | None:
-    """Return why a Git command must not run in *cwd*, or None if it may.
-
-    Args:
-        command: The command line.
-        cwd: The folder the command runs in.
-        folders: The folders the user blocked.
-    """
-    program, arguments = split_command(command)
-    if program != "git" or _shows_names_at_most(arguments):
-        return None
-    root = next((path for path in (cwd, *cwd.parents) if (path / ".git").exists()), cwd)
-    named = [
-        cwd / word for word in arguments if not word.startswith("-") and _is_folder(cwd / word)
-    ]
-    for folder in folders:
-        if any(is_inside(folder, place) for place in (root, *named)):
-            return (
-                f"'{root}' contains the blocked directory '{folder}', and this command could show "
-                "its files. Simple forms of git status, log, add, commit, branch, and tag work. "
-                f"{NO_OVERRIDE}"
-            )
-    return None
-
-
-def _shows_names_at_most(arguments: Sequence[str]) -> bool:
-    if not arguments or arguments[0] == "--version":
+def shows_names_at_most(arguments: Sequence[str]) -> bool:
+    """Return whether Git can't show or copy the text of a file with these words after it."""
+    words = arguments[1:] if arguments[:1] in (["--no-pager"], ["-P"]) else arguments
+    if not words or words[0] == "--version":
         return True
-    known = _WITHOUT_TEXT.get(arguments[0])
+    known = _WITHOUT_TEXT.get(words[0])
     if known is None:
         return False
     # Which options take the next word doesn't matter here, so no option can hide in a text.
-    options = [word for word in arguments[1:] if word.startswith("-") and word[1:2] != " "]
+    options = [word for word in words[1:] if word.startswith("-") and word[1:2] != " "]
     return all(
         option.partition("=")[0] in {"--", *known.split()}
-        or (arguments[0] == "log" and _NUMBER.fullmatch(option) is not None)
+        or (words[0] == "log" and _NUMBER.fullmatch(option) is not None)
         for option in options
     )
 
 
-def _is_folder(path: Path) -> bool:
-    try:
-        return path.is_dir()
-    except (OSError, ValueError):  # A revision or a text that can't be a name.
-        return False
+def blocked_folder_in(places: Iterable[Path], folders: Iterable[Path]) -> str | None:
+    """Say which of *places* contains a blocked folder, or return None if none does.
+
+    Args:
+        places: The working folders of each repository that the command can use.
+        folders: The folders the user blocked.
+    """
+    blocked = tuple(folders)
+    for place in places:
+        for folder in blocked:
+            if is_inside(folder, place):
+                return f"'{place}' contains the blocked directory '{folder}'"
+    return None
