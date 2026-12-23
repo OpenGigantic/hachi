@@ -221,7 +221,13 @@ def extract_facts(
         return "skipped:no_writer"
 
     # ---- M1 typed path ----
-    from hachi.core.memory._fact_prompt import FACT_INSTRUCTIONS, FACT_TOOL, describe_message
+    from hachi.core.memory._fact_prompt import (
+        FACT_INSTRUCTIONS,
+        FACT_TOOL,
+        describe_message,
+        read_list,
+        read_nodes,
+    )
     from hachi.core.memory._tool_support import refuses_tools, report_no_tool_call
     from hachi.core.memory._writer import MemoryNode, _slugify
 
@@ -242,7 +248,7 @@ def extract_facts(
     if call is None:
         return report_no_tool_call(model)
 
-    raw_nodes: list[dict[str, Any]] = (call.input or {}).get("nodes", [])
+    raw_nodes = read_nodes(call.input)
     if not raw_nodes:
         logger.debug("extract_facts (typed): no nodes extracted")
         return "extracted_typed:0"
@@ -255,20 +261,20 @@ def extract_facts(
         role = raw.get("role", "fact")
         if role not in ("fact", "preference", "event", "rule", "task", "person"):
             role = "fact"
-        name = _slugify(raw.get("name", "") or raw.get("dense", "node")[:40])
+        name = _slugify(str(raw.get("name") or dense[:40]))
         project, person = str(raw.get("project_slug") or ""), str(raw.get("person") or "")
         nodes.append(
             MemoryNode(
                 name=name,
                 role=role,
                 dense=dense,
-                keywords=list(raw.get("keywords", [])),
+                keywords=read_list(raw.get("keywords")),
                 session_id=session_id,
                 project_slug=_slugify(project) if project else "",
                 person_slug=_slugify(person) if person else "",
                 always=raw.get("always") is True,
-                status=str(raw.get("status", "")),
-                edges=[str(e) for e in raw.get("edges", []) if e],
+                status=str(raw.get("status") or ""),
+                edges=read_list(raw.get("edges")),
             )
         )
 

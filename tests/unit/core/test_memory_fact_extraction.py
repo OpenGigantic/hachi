@@ -24,7 +24,8 @@ class _FactModel(BaseLLMClient):
     model = "facts"
 
     def __init__(self, *facts: dict[str, Any]) -> None:
-        self._facts = facts
+        nodes = [{"role": "preference", **f} if isinstance(f, dict) else f for f in facts]
+        self.reply: dict[str, object] = {"nodes": nodes}
         self.asked = ""
 
     def generate(
@@ -35,8 +36,7 @@ class _FactModel(BaseLLMClient):
         dynamic_system: str | None = None,  # noqa: ARG002
     ) -> LLMResponse:
         self.asked = str(messages[0].content)
-        nodes = [{"role": "preference", **fact} for fact in self._facts]
-        call = ToolCall(id="c1", name="extract_memory_nodes", input={"nodes": nodes})
+        call = ToolCall(id="c1", name="extract_memory_nodes", input=self.reply)
         return LLMResponse(content="", stop_reason="tool_use", tool_calls=[call])
 
 
@@ -102,6 +102,41 @@ def test_a_fact_without_a_project_is_not_filed_under_one(
     _learn(writer, {"name": "backup", "role": "fact", "dense": "The backup runs on Sundays."})
 
     assert [path.name for path in (tmp_path / "memory").rglob("*.og")] == ["core_memory.og"]
+
+
+def test_a_fact_in_an_odd_reply_is_saved(writer: MemoryWriter, index: MemoryIndex) -> None:
+    """BB-399: a node of another shape ended the job, and every other fact was lost."""
+    odd: Any = "The user likes tea."
+    fact = {"name": 7, "dense": "The user lives in Osaka.", "keywords": "home, city", "edges": None}
+
+    _learn(writer, odd, fact)
+
+    [saved] = index.search("Osaka")
+    assert saved["raw_content"] == "The user lives in Osaka."
+    assert index.search("city")
+
+
+@pytest.mark.parametrize("nodes", [None, "nothing", {"name": "x"}, 3])
+def test_a_reply_without_a_list_of_facts_saves_nothing(
+    writer: MemoryWriter, index: MemoryIndex, nodes: object
+) -> None:
+    model = _FactModel()
+    model.reply = {"nodes": nodes}
+
+    status = extract_facts("I live in Osaka now.", llm_client=model, memory_writer=writer)
+
+    assert status == "extracted_typed:0"
+
+
+def test_a_list_of_facts_that_arrives_as_text_is_read(
+    writer: MemoryWriter, index: MemoryIndex
+) -> None:
+    model = _FactModel()
+    model.reply = {"nodes": '[{"name": "home", "role": "preference", "dense": "Lives in Osaka."}]'}
+
+    extract_facts("I live in Osaka now.", llm_client=model, memory_writer=writer)
+
+    assert [row["content"] for row in index.read_file_nodes("profile", 5)] == ["Lives in Osaka."]
 
 
 def test_a_persons_facts_are_in_a_file_with_their_name(

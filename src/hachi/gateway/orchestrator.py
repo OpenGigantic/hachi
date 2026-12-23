@@ -3050,13 +3050,13 @@ def boot_agent(
 
     from hachi.core.runtime.job_handlers import (
         handle_auto_extract,
-        handle_extract_fact,
         handle_generate_title,
         handle_resume_run,
+        retry_extract_fact,
     )
 
     _job_registry: JobRegistry = JobRegistry()
-    _job_registry.register("extract_fact", handle_extract_fact)
+    _job_registry.register("extract_fact", retry_extract_fact)
     _job_registry.register("generate_title", handle_generate_title)
     _job_registry.register("resume_run", handle_resume_run)
     # The handler announces each extraction on this session's bus (BB-158).

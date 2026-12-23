@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import Any
 
@@ -127,3 +128,23 @@ def describe_message(text: str, said_on: str) -> str:
         return f"The user typed:\n\n{text}"
     day = date.fromisoformat(said_on)
     return f"The user typed this on {day:%A}, {day.day} {day:%B %Y}:\n\n{text}"
+
+
+def read_nodes(tool_input: object) -> list[dict[str, Any]]:
+    """Return the facts in a model's call of :data:`FACT_TOOL`, without what isn't one.
+
+    Small models don't always follow the schema: some write the list as text.
+    """
+    nodes = tool_input.get("nodes") if isinstance(tool_input, dict) else None
+    if isinstance(nodes, str):
+        try:
+            nodes = json.loads(nodes)
+        except ValueError:
+            return []
+    return [node for node in nodes if isinstance(node, dict)] if isinstance(nodes, list) else []
+
+
+def read_list(value: object) -> list[str]:
+    """Return the items of a list that a model may have written as text with commas."""
+    items = value.split(",") if isinstance(value, str) else value
+    return [str(item).strip() for item in items if item] if isinstance(items, list) else []

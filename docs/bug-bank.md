@@ -4169,3 +4169,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When a limit decides what the model sees, order by what the reader needs, not only by age.
   Test memory with months of facts, and with questions that don't name the fact.
 - Locked by: `tests/unit/core/test_memory_fact_extraction.py`.
+
+### BB-399: One failed model call lost the facts of a message
+
+- Symptom: After you told Hachi something while the model provider had an outage, Hachi never learned it, and no list of failed jobs showed it.
+  A reply in which one fact had another shape lost every fact in it.
+- Root cause: `handle_extract_fact` returned `error:...` as its result, and the job worker takes every returned value for success.
+  `extract_facts` used each item of the reply as a dictionary without a check.
+- Fix: The registered handler is `retry_extract_fact`, which raises on an error, so the worker runs the job again for about three hours and then lists it as failed.
+  `read_nodes` keeps the facts that are readable, also when the list arrives as text.
+- Avoid: A job handler reports failure by raising.
+  Check the shape of everything that a model returns, item by item.
+- Locked by: `tests/integration/test_failed_fact_jobs.py` and `tests/unit/core/test_memory_fact_extraction.py`.

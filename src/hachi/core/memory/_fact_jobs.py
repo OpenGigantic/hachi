@@ -1,7 +1,7 @@
 """Queue the search for lasting facts in what the user typed.
 
 The job goes on the durable queue, so it survives a restart, and a failure shows up in the
-list of failed jobs. ``handle_extract_fact`` runs it.
+list of failed jobs. ``retry_extract_fact`` runs it.
 """
 
 from __future__ import annotations
@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 # Shorter messages, such as "ok thanks", hold no fact. Counted in bytes, because a few
 # characters of Chinese or Hindi can say as much as a sentence.
 _MIN_BYTES = 10
+# After 1, 10, 100, 1,000, and 10,000 seconds, so a provider can be down for three hours.
+_TRIES = 6
+_BACKOFF_SECONDS = 10.0
 
 
 def queue_fact_job(queue: JobQueue, typed: str, *, session_id: str, provider_id: str) -> None:
@@ -48,6 +51,8 @@ def queue_fact_job(queue: JobQueue, typed: str, *, session_id: str, provider_id:
         },
         status=JobStatus.PENDING,
         job_type="sync",
+        max_retries=_TRIES,
+        backoff_base_seconds=_BACKOFF_SECONDS,
     )
     try:
         logger.debug("Queued fact extraction job %s", queue.enqueue(job))

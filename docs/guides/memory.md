@@ -57,6 +57,7 @@ Every write goes through the memory guard first; a blocked one is kept in `memor
    The model is the one in `[provider]`, or the one you name for `compaction` in [`[routing.capabilities]`](configuration.md#routing).
    Very short messages are skipped, and `_is_substantive_fact` drops extracted facts that are trivial, such as "ok" or "thanks".
    Each fact names its conversation in an `evidence` edge.
+   A job that fails is tried again for about three hours, and then `hachi jobs dead-letter` lists it.
    The model is told the day of the message, so "last month" is saved as a date.
    It marks the few facts that matter in most conversations, such as your home, job, close family, health, and diet, and `MemoryWriter` keeps the mark in an `always` edge.
 2. Tools: `core_save_memory` saves workspace facts, and `core_save_user_profile` saves profile facts, through the session's memory provider.
