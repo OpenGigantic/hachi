@@ -6189,3 +6189,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The command uses that function, and says when the provider no longer uses its key.
 - Avoid: Never write `provider.base_url` alone.
 - Locked by: `test_config_set_keeps_the_key_and_headers_only_for_the_same_server`.
+
+### BB-575: The last provider and the last allowed sender couldn't be removed
+
+- Symptom: After you removed the only extra provider in the web UI, it was back after a reload, and chats still went to it with its key.
+  Code that saved an empty list of allowed Telegram senders left the old list in force.
+- Root cause: `write_global_config` left empty tables out and kept the saved ones, which BB-329 had fixed only for the limits.
+  `remove_provider` didn't touch the lists in `[routing]`, so they went on naming models that no provider has.
+- Fix: The writer removes the saved `providers` table and saves an empty list of senders.
+  `forget_models_of` takes the models of the removed provider out of the lists.
+- Avoid: When you fix one table of a writer, check the others.
+- Locked by: `test_a_removed_provider_gets_no_more_chats`, `test_the_lists_keep_the_models_that_another_provider_has`, `test_the_last_allowed_sender_can_be_removed`.

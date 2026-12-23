@@ -40,6 +40,7 @@ from hachi.gateway.provider_routing import (
     HIDDEN_VALUE,
     carry_provider_key_fields,
     fill_hidden_headers,
+    forget_models_of,
     resolve_updated_model,
     same_server,
     sync_routing_for_provider_update,
@@ -235,6 +236,7 @@ def remove_provider(name: str) -> dict[str, Any]:
             raise ValueError(f"provider {name!r} not found")
 
         ps = config.providers.pop(name)
+        forget_models_of(ps, config)
 
         # Best-effort vault cleanup
         vault_key = f"provider.{name}.api_key"

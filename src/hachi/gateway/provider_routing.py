@@ -85,6 +85,21 @@ def carry_provider_key_fields(
             ps.api_key_env = default_env
 
 
+def forget_models_of(removed: ProviderSettings, config: ResolvedConfig) -> None:
+    """Take the models of a *removed* provider out of saved routing, unless another has them."""
+    if config.routing is None:
+        return
+    others = [config.provider, *(config.providers or {}).values()]
+    left = {model for provider in others for model in (provider.model, *provider.allowed_models)}
+    gone = {removed.model, *removed.allowed_models} - left
+    if config.routing.default_model in gone:
+        config.routing.default_model = None
+    config.routing.capabilities = {
+        cap: [model for model in models if model not in gone]
+        for cap, models in config.routing.capabilities.items()
+    }
+
+
 def _sync_routing(
     config: ResolvedConfig,
     previous_kind: str | None,

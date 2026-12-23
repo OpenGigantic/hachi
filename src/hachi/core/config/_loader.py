@@ -397,12 +397,14 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
     if not is_provider_set and not paths.global_config_toml.exists():
         payload.pop("provider")
     # Don't write an empty providers table: it's the default and would clutter the file.
+    # Drop the saved table too, or the last provider could never be removed (BB-575).
     if not payload.get("providers"):
         payload.pop("providers", None)
+        doc.pop("providers", None)
     # Same for channels: only persist once a channel actually has configuration
     # (e.g. a Telegram allowlist), otherwise it just adds an empty table.
     channels = payload.get("channels") or {}
-    if not channels.get("telegram", {}).get("allowlist"):
+    if not channels.get("telegram", {}).get("allowlist") and "channels" not in doc:
         payload.pop("channels", None)
     # Same for limits: only persist once a cap is actually set, else it's an empty table.
     # Drop the saved table too, or the last cap could never be cleared (BB-329).
