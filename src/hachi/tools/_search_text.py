@@ -17,7 +17,10 @@ _ONE_FORM = str.maketrans(
         **dict.fromkeys("\u00ad\u200b\u2060\ufeff"),
     }
 )
-_RTF_CHARACTER = re.compile(r"\\'([0-9a-fA-F]{2})|\\u(-?\d{1,5}) ?\??")
+# After a character's number comes a sign for older programs, unless `\uc0` says that none does.
+_RTF_CHARACTER = re.compile(
+    r"\\'([0-9a-fA-F]{2})|\\uc0 ?\\u(-?\d{1,5}) ?|\\u(-?\d{1,5}) ?(?:\\'[0-9a-fA-F]{2}|\?)?"
+)
 _RTF_CONTROL = re.compile(r"\\[a-zA-Z]+-?\d* ?|[{}]|\\$")
 _ALTERNATIVES = re.compile(r"([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)")
 
@@ -49,7 +52,7 @@ def plain_line(line: str, suffix: str) -> str:
 def _read_rtf_character(code: re.Match[str]) -> str:
     if code[1]:
         return bytes.fromhex(code[1]).decode("cp1252", errors="replace")
-    return chr(int(code[2]) % 0x10000)  # RTF writes the upper half as negative numbers.
+    return chr(int(code[2] or code[3]) % 0x10000)  # RTF writes the upper half as negative numbers.
 
 
 def read_patterns(name: str) -> tuple[str, ...]:

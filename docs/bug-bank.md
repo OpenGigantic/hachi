@@ -5459,6 +5459,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: With certain spellings of `cwd`, a command ran in a closed folder without a question.
 - Root cause: The check cleaned up the text of `cwd`, and the executor used it as it was.
 - Fix: `_command_folder` resolves the folder once, and the checks, the request, and the command all use the result.
+  A relative `cwd` starts from the gate's folder for commands, and from Hachi's own folder if there is none there.
 - Avoid: Resolve a path once, where it enters, and pass the result on.
 - Locked by: `test_the_working_folder_is_the_one_that_was_checked`.
 
@@ -5476,6 +5477,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: Git works on the whole repository, and the check looked only at the words of the command.
 - Fix: `repository_exposure` refuses the commands that show the text of files if the repository contains a blocked folder.
   `git status` and `git log` still work.
+  Since BB-519, it lists what may run instead.
 - Avoid: Ask what a command reads, not only what it names.
 - Locked by: `test_a_blocked_folder_in_a_repository_stays_closed`.
 
@@ -5615,7 +5617,8 @@ The agent pays far more attention to a comment beside the function than to a doc
   In 0.4.0, an approval made both work.
 - Root cause: Since BB-346, no approval lifts the size limit, and these commands counted as reading the whole file.
 - Fix: The limit no longer applies to a copy, or to the part that `head` and `tail` show.
-  They look at 5 million characters at most, because a line can be as long as the file.
+  They look at 5 million bytes at most, because a line can be as long as the file.
+  A copy still can't replace a file that is over the limit.
 - Avoid: Before a refusal becomes final, list what it refused until then, and check that each case should stay closed.
 - Locked by: `test_a_large_file_can_be_copied`, `test_the_ends_of_a_large_file_can_be_read`, `test_the_size_limit_holds_for_a_whole_file`.
 
@@ -5629,3 +5632,74 @@ The agent pays far more attention to a comment beside the function than to a doc
   A call that waits doesn't run after a stop or a suspension.
 - Avoid: Before calls run at the same time, ask whether one could need what another does.
 - Locked by: `tests/unit/core/agent/test_calls_of_one_step.py`.
+
+### BB-519: Git still had ways to show a blocked file, and everyday commands were refused
+
+- Symptom: In a repository with a blocked folder, several Git commands and options still printed its files, some of them without a question.
+  `git commit -m` and `git status -uno` were refused there, although they show no file.
+- Root cause: `repository_exposure` listed what shows text.
+  Git has more ways than any list, and a setting of the repository can add one.
+- Fix: `repository_exposure` lists the few forms that show names at most, and refuses all others.
+  Every word that starts like an option must be on the list, also after an option that takes text.
+  A checked command ignores `commit.verbose`.
+- Avoid: To keep something closed, list what is safe, not what is dangerous.
+- Locked by: `test_only_harmless_git_commands_run_next_to_a_blocked_folder`, `test_everyday_git_commands_run_next_to_a_blocked_folder`, `test_a_setting_does_not_make_a_commit_show_a_blocked_file`.
+
+### BB-520: With deleting allowed, a changed link could still lead a removal elsewhere
+
+- Symptom: After `allow_delete=true`, or in the unrestricted tier with the switch for deleting on, a link that changed while the request waited made `rm -r` delete another folder.
+- Root cause: The fix of BB-505 compared only the paths that needed approval.
+- Fix: `review_terminal_command` compares every path of the command before and after the wait.
+- Avoid: After a wait, compare everything that the decision was about.
+- Locked by: `test_an_allowed_removal_does_not_follow_a_link_that_changes`.
+
+### BB-521: `npm ls` ended with an exception in a project that names itself as a workspace
+
+- Symptom: With `"workspaces": ["."]` in `package.json`, every `npm` command failed with "Unacceptable pattern".
+- Root cause: `Path.glob` doesn't take a pattern for the folder itself.
+- Fix: `_npm_project_check` leaves out such a pattern, and refuses the command with a reason if a pattern can't be read.
+- Avoid: Treat what a project's files say as input that can have any form.
+- Locked by: `test_npm_workspaces_of_any_form_are_no_crash`.
+
+### BB-522: A space before a network folder made Hachi contact it before the check
+
+- Symptom: `run_terminal_command` with a `cwd` such as ` //server/share` looked at the folder before the rules refused it.
+  On Windows, that sends the person's sign-in to the server.
+- Root cause: The test for a network folder used the text as written, and the next step removed the space.
+- Fix: `_command_folder` tests the text without the spaces around it.
+- Avoid: Check the same form of a value that you use.
+- Locked by: `test_a_network_folder_is_never_contacted`.
+
+### BB-523: Git refused a search for text that looks like a path
+
+- Symptom: `git log -S "/api/v1"`, `git log --grep=/health`, and `git commit -am "/health answers"` were refused as a path outside the allowed folders.
+- Root cause: Since BB-499, a word counts as a path unless it can't be one, and only the texts of `git commit -m` and `git tag -m` were left out.
+- Fix: `_GIT_TEXT_OPTIONS` names the options of each subcommand that take text.
+  Only the one word after such an option is text, and a word that looks like an option is checked in any case.
+- Avoid: When a check gets stricter, try it with texts that contain a slash.
+- Locked by: `test_everyday_git_commands_need_no_question`, `test_a_text_option_does_not_hide_a_path`.
+
+### BB-524: A folder that could only be removed in part didn't say so
+
+- Symptom: `rm -rf` on a folder with a closed folder in it answered only "Permission denied", and most of the files were gone.
+- Root cause: The error of the operating system names the entry that failed, not what happened before it.
+- Fix: The answer says that the folder could only be removed in part or not at all.
+- Avoid: When something fails halfway, say what is already done.
+- Locked by: `test_a_folder_that_is_removed_in_part_is_named`.
+
+### BB-525: `cat`, `head`, and `tail` garbled older text files
+
+- Symptom: In a file that isn't UTF-8, `cat` showed `�` for each accent, while `read_file` showed the text.
+  `tail -c +0` and very large numbers ended with an error.
+- Root cause: BB-494 taught only `read_file` to read such files, and the numbers went to the operating system unchecked.
+- Fix: Both use `decode_text` from `hachi.core.storage`, and a number is limited before it's used.
+- Avoid: Read a kind of file in one place.
+- Locked by: `test_an_older_text_file_is_shown_as_it_was_written`, `test_every_number_of_lines_has_an_answer`.
+
+### BB-526: A name that can't exist ended `view_image` and `browser_screenshot` with an exception
+
+- Symptom: With a very long name, both tools ended with an exception instead of a reason.
+- Root cause: `_normalize_user_path` raises `UnusableNameError`, and these callers expected other errors or none.
+- Fix: Both catch it and answer with the reason.
+- Avoid: When a function gets a new error, look at every caller.
+- Locked by: `test_a_picture_with_an_unusable_name_is_an_answer`.

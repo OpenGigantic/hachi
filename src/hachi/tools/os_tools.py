@@ -374,8 +374,8 @@ def _command_folder(gate: Any, cwd: str) -> str:
     Raises:
         UnusableNameError: If the operating system can't use the name.
     """
-    if cwd.startswith(("\\\\", "//")):
-        return cwd  # The gate refuses a network folder before anything contacts it.
+    if cwd.strip().startswith(("\\\\", "//")):
+        return cwd.strip()  # The gate refuses a network folder before anything contacts it.
     default = gate.command_folder()
     try:
         # A name can end in a space. A space that belongs to no name is a slip.

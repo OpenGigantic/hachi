@@ -47,6 +47,7 @@ _LONG_OPTIONS = {
 }
 # The options of these programs that take a number.
 _COUNTED = {"head": "nc", "tail": "nc"}
+_NUMBER_FOLLOWS = frozenset({"-n", "-c", "--lines", "--bytes"})
 _COUNT = re.compile(r"\+?\d+")
 # What only a shell understands. Commands run without one.
 _SHELL_OPERATORS: tuple[str, ...] = ("&&", "||", "|", ";", "`", "$(", ">", "<")
@@ -152,10 +153,12 @@ def read_native_call(program: str, words: Sequence[str]) -> NativeCall:
         if word == "--":
             operands.extend(rest)
             break
-        counted = _read_count(program, word, rest)
+        counted = _read_count(program, word, rest[0] if rest else "")
         letters = None if counted else _read_option(program, word)
         if counted:
             count = counted
+            if word in _NUMBER_FOLLOWS:
+                rest.pop(0)
         elif letters is None:
             operands.append(word)
         options.update(letters or ())
@@ -164,7 +167,7 @@ def read_native_call(program: str, words: Sequence[str]) -> NativeCall:
     return NativeCall(tuple(operands), frozenset(options), count)
 
 
-def _read_count(program: str, word: str, rest: list[str]) -> tuple[str, str] | None:
+def _read_count(program: str, word: str, following: str) -> tuple[str, str] | None:
     """Return an option of ``head`` or ``tail`` with its number, which can be the next word."""
     if program not in _COUNTED or not word.startswith("-") or word == "-":
         return None
@@ -174,7 +177,8 @@ def _read_count(program: str, word: str, rest: list[str]) -> tuple[str, str] | N
     letter = _LONG_OPTIONS.get(name, "?") if name.startswith("--") else name[1:]
     if letter not in _COUNTED[program]:
         return None
-    number = number or (rest.pop(0) if rest else "")
+    if word in _NUMBER_FOLLOWS:
+        number = following
     if not _COUNT.fullmatch(number):
         raise NativeCommandError(f"The option {name} of {program} needs a number.")
     return letter, number

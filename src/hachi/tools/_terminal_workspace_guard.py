@@ -38,6 +38,7 @@ _TRUNCATED = re.compile(r"\n\[\.\.\. \d+ bytes truncated \.\.\.\]\n")
 
 # Settings and variables that override whatever a repository's config says.
 _GIT_SETTINGS = (
+    ("commit.verbose", "false"),  # else a commit can show the changes in a blocked folder
     ("core.fsmonitor", "false"),
     ("core.hooksPath", os.devnull),
     ("safe.bareRepository", "explicit"),

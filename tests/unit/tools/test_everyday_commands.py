@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import threading
+import uuid
 from pathlib import Path
 
 import pytest
@@ -20,9 +21,11 @@ from hachi.core.security import (
     PermissionGate,
     generate_permissions_og,
 )
-from hachi.tools import _copy_or_move
 from hachi.tools.os_tools import register_os_tools
 
+NEEDS_MODES = pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="Modes don't close a folder here."
+)
 ON_A_MAC = pytest.mark.skipif(sys.platform != "darwin", reason="Finder keeps these on a Mac.")
 
 
@@ -98,13 +101,16 @@ def test_a_file_that_appears_during_a_copy_is_kept(
     desk: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Another program saved a file under the same name while Hachi was still copying."""
-    copy = _copy_or_move.copy_data
+    choose = uuid.uuid4
+    chosen: list[uuid.UUID] = []
 
-    def _slow_copy(source: Path, target: Path, *, follow: bool) -> None:
-        copy(source, target, follow=follow)
-        (desk / "old" / "b.txt").write_text("just saved", encoding="utf-8")
+    def _choose() -> uuid.UUID:  # Each copy starts under a random name.
+        chosen.append(choose())
+        if len(chosen) == 2:
+            (desk / "old" / "b.txt").write_text("just saved", encoding="utf-8")
+        return chosen[-1]
 
-    monkeypatch.setattr(_copy_or_move, "copy_data", _slow_copy)
+    monkeypatch.setattr(uuid, "uuid4", _choose)
 
     answer = _run(desk, "cp a.txt b.txt old")
 
@@ -223,9 +229,26 @@ def test_a_replaced_script_can_still_be_run(desk: Path) -> None:
     assert os.name == "nt" or (desk / "b.txt").stat().st_mode & 0o100
 
 
-def test_a_removed_folder_with_a_closed_folder_in_it_is_removed(desk: Path) -> None:
+def test_a_removed_folder_goes_with_everything_in_it(desk: Path) -> None:
     assert "Exit Code: 0" in _run(desk, "rm -rf old")
     assert _tree(desk) == {"a.txt", "b.txt"}
+
+
+@NEEDS_MODES
+def test_a_folder_that_is_removed_in_part_is_named(desk: Path) -> None:
+    """BB-524: the answer was only "Permission denied", and most of the folder was gone."""
+    closed = desk / "old" / "closed"
+    closed.mkdir()
+    (closed / "d.txt").write_text("d", encoding="utf-8")
+    closed.chmod(0)
+    try:
+        answer = _run(desk, "rm -rf old")
+    finally:
+        closed.chmod(0o700)
+
+    assert answer.startswith("Error")
+    assert "only be removed in part" in answer
+    assert (closed / "d.txt").exists()
 
 
 @pytest.mark.parametrize(
@@ -410,3 +433,49 @@ def test_the_size_limit_holds_for_a_whole_file(desk: Path, command: str) -> None
     _large(desk / "server.log", end="last\n")
 
     assert "exceeds max_file_size_mb" in _run(desk, command)
+
+
+@pytest.mark.parametrize("command", ["cat", "head -n 5", "tail -n 5", "tail -n +1"])
+@pytest.mark.parametrize("encoding", ["utf-8", "cp1252"])
+def test_an_older_text_file_is_shown_as_it_was_written(
+    desk: Path, command: str, encoding: str
+) -> None:
+    """BB-525: only ``read_file`` could read what an older Windows program saved."""
+    (desk / "a.txt").write_bytes("Crème brûlée, 5 €\r\n".encode(encoding))
+
+    assert "Crème brûlée, 5 €" in _run(desk, f"{command} a.txt")
+
+
+@pytest.mark.parametrize(
+    ("command", "shown"),
+    [
+        ("tail -c +0 a.txt", "a.txt"),
+        ("head -n 0 a.txt", ""),
+        ("head -n 99999999999999999999 a.txt", "a.txt"),
+        ("tail -n 99999999999999999999 a.txt", "a.txt"),
+        ("tail -n +99999999999999999999 a.txt", ""),
+        ("tail -c +99999999999999999999 a.txt", ""),
+        ("tail -c 99999999999999999999 a.txt", "a.txt"),
+    ],
+)
+def test_every_number_of_lines_has_an_answer(desk: Path, command: str, shown: str) -> None:
+    answer = _run(desk, command)
+
+    assert "Error" not in answer
+    assert ("a.txt" in answer) == bool(shown)
+
+
+@NEEDS_MODES
+def test_a_file_that_can_only_be_written_is_written(desk: Path) -> None:
+    (desk / "a.txt").chmod(0o200)
+    rules = desk.parent / "device-permissions.og"
+    rules.write_text(generate_permissions_og("guided", custom_paths=[str(desk)]), encoding="utf-8")
+    registry = ToolRegistry()
+    register_os_tools(registry, PermissionGate(rules))
+    arguments = {"path": str(desk / "a.txt"), "content": "new"}
+
+    answer = registry.execute(ToolCall(id="1", name="write_file", input=arguments))
+
+    (desk / "a.txt").chmod(0o600)
+    assert "Successfully" in str(answer)
+    assert (desk / "a.txt").read_text(encoding="utf-8") == "new"

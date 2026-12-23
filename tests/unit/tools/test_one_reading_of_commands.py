@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 from pathlib import Path
 
 import pytest
@@ -18,7 +17,7 @@ from hachi.core.security import (
     PermissionRequest,
     generate_permissions_og,
 )
-from hachi.tools import _copy_or_move, os_tools
+from hachi.tools import os_tools
 from hachi.tools.os_tools import register_os_tools
 
 KEY = "CANARY-KEY"
@@ -467,19 +466,15 @@ def test_a_move_to_another_disk_keeps_every_file(
     assert set(os.listdir(desk)) == {"b", "t"}
 
 
-def test_a_copy_that_fails_leaves_nothing_behind(
-    home: Path, desk: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def _full_disk(_source: Path, target: Path, **_options: object) -> None:
-        Path(target).mkdir()
-        raise shutil.Error("No space left on device")
-
-    monkeypatch.setattr(_copy_or_move, "copy_data", _full_disk)
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="Modes don't close a file here.")
+def test_a_copy_that_fails_leaves_nothing_behind(home: Path, desk: Path) -> None:
     before = _tree(desk)
+    (desk / "a" / "x.txt").chmod(0)
 
     answer = _run(home, "cp -R a b t")
 
-    assert "No space left on device" in answer
+    (desk / "a" / "x.txt").chmod(0o600)
+    assert "Permission denied" in answer
     assert _tree(desk) == before
 
 

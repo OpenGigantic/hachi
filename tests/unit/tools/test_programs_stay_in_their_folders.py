@@ -16,14 +16,18 @@ import pytest
 from hachi.core.agent import ToolRegistry
 from hachi.core.llm import ToolCall
 from hachi.core.security import (
+    AskBefore,
     InteractivePermissionGate,
     PermissionDecision,
     PermissionGate,
     PermissionRequest,
+    SwitchGate,
     generate_permissions_og,
 )
+from hachi.tools.browser_tools import register_browser_tools
 from hachi.tools.file_search import register_file_search
 from hachi.tools.os_tools import register_os_tools
+from hachi.tools.vision_tools import register_vision_tools
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -45,6 +49,8 @@ class _Computer:
         self.blocked = [home / ".keys"]
         self.decision: Literal["approve", "deny"] = "approve"
         self.meanwhile: Callable[[], None] | None = None
+        self.may_delete = False
+        self.tier = "guided"
         for name, text in {
             ".keys/id": KEY,
             "private/diary.txt": PRIVATE,
@@ -60,9 +66,11 @@ class _Computer:
     def call(self, tool: str, *, asks: bool = False, **arguments: str) -> str:
         if tool == "run_terminal_command" and not arguments.get("cwd"):
             arguments["cwd"] = str(self.desk)
-        text = generate_permissions_og("guided", custom_paths=[str(self.desk)])
+        text = generate_permissions_og(self.tier, custom_paths=[str(self.desk)])
         blocked = ", ".join(map(str, self.blocked))
         text = re.sub(r"(?m)^blocked_paths=.*$", f"blocked_paths={blocked}", text)
+        if self.may_delete:
+            text = text.replace("allow_delete=false", "allow_delete=true")
         rules = self.home / "device-permissions.og"
         rules.write_text(text, encoding="utf-8")
 
@@ -72,8 +80,10 @@ class _Computer:
                 self.meanwhile()
             return PermissionDecision(action=self.decision)
 
-        gate = PermissionGate(rules)
-        asking = InteractivePermissionGate(gate, approval_handler=_approve) if asks else gate
+        # In the unrestricted tier, a switch asks before a file is deleted.
+        gate = PermissionGate(rules, asks=AskBefore(deleting=self.tier == "unrestricted"))
+        kind = SwitchGate if self.tier == "unrestricted" else InteractivePermissionGate
+        asking = kind(gate, approval_handler=_approve) if asks else gate
         registry = ToolRegistry()
         register_os_tools(registry, asking)
         register_file_search(registry, asking)
@@ -283,6 +293,72 @@ def test_a_blocked_folder_in_a_repository_stays_closed(
 
 
 @NEEDS_GIT
+@pytest.mark.parametrize("asks", [False, True])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git tag -l --format='%(raw)' peek",
+        "git for-each-ref --format='%(raw)' refs/tags/peek",
+        "git log --check",
+        "git reflog --check",
+        "git log --dd",
+        "git log --until -- -p",
+        "git log --until --grep -p",
+        "git log --until --grep -5u",
+        "git log -S CANARY --oneline",
+        "git add -p",
+        "git -c color.ui=never show",
+        "git -c core.quotepath=off diff --cached",
+        "git worktree add ../copy -b other",
+        "git checkout -b other",
+    ],
+)
+def test_only_harmless_git_commands_run_next_to_a_blocked_folder(
+    computer: _Computer, command: str, asks: bool
+) -> None:
+    """BB-519: a list of dangerous options always missed one."""
+    folder = computer.repository()
+    (folder / "secret").mkdir()
+    plan = folder / "secret" / "plan.txt"
+    for text in ("first ", f"{KEY} "):  # Git marks the space at the end of a line.
+        plan.write_text(f"{text}\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=folder, check=True)
+        subprocess.run(["git", "commit", "-qm", "plan"], cwd=folder, check=True)
+    subprocess.run(["git", "tag", "peek", "HEAD:secret/plan.txt"], cwd=folder, check=True)
+    plan.write_text(f"{KEY} again \n", encoding="utf-8")
+    computer.blocked.append(folder / "secret")
+
+    answer = computer.run(command, str(folder), asks=asks)
+
+    assert answer.startswith("Permission Denied")
+    assert KEY not in answer
+    assert not (computer.desk / "copy").exists()
+    assert computer.asked == []
+
+
+@NEEDS_GIT
+def test_everyday_git_commands_run_next_to_a_blocked_folder(computer: _Computer) -> None:
+    folder = computer.repository()
+    (folder / "secret").mkdir()
+    computer.blocked.append(folder / "secret")
+    (folder / "a.txt").write_text("a", encoding="utf-8")
+
+    for command in (
+        "git status -uno",
+        "git status --short --branch",
+        "git add a.txt",
+        "git commit -m '- first'",
+        "git commit --allow-empty -am second",
+        "git log -5 --oneline --author me",
+        "git log --max-count=1 --format=%s",
+        "git branch",
+        "git ls-files",
+        "git --version",
+    ):
+        assert "Exit Code: 0" in computer.run(command, str(folder)), command
+
+
+@NEEDS_GIT
 def test_a_folder_with_a_blocked_one_in_it_is_not_compared(computer: _Computer) -> None:
     (computer.desk / "secret").mkdir()
     (computer.desk / "secret" / "plan.txt").write_text(KEY, encoding="utf-8")
@@ -328,6 +404,27 @@ def test_a_link_that_changes_during_the_wait_removes_nothing(computer: _Computer
     answer = computer.run("rm -r s/photos", asks=True)
 
     assert "changed" in answer
+    assert (computer.desk / "other" / "photos").is_dir()
+
+
+@NEEDS_LINKS
+@pytest.mark.parametrize("tier", ["guided", "unrestricted"])
+@pytest.mark.parametrize("command", ["rm -r s/photos", "mv s/photos ."])
+def test_an_allowed_removal_does_not_follow_a_link_that_changes(
+    computer: _Computer, command: str, tier: str
+) -> None:
+    """BB-520: only what the rules didn't allow was compared after the wait."""
+    for name in ("s", "other"):
+        (computer.desk / name / "photos").mkdir(parents=True)
+
+    def _swap() -> None:
+        shutil.rmtree(computer.desk / "s")
+        (computer.desk / "s").symlink_to(computer.desk / "other")
+
+    computer.tier, computer.may_delete, computer.meanwhile = tier, True, _swap
+    answer = computer.run(command, asks=True)
+
+    assert command.startswith("mv") or ("changed" in answer and computer.asked)
     assert (computer.desk / "other" / "photos").is_dir()
 
 
@@ -511,6 +608,12 @@ def test_what_head_and_tail_cannot_do_is_an_error(computer: _Computer, command: 
         "git branch",
         "git commit --allow-empty -m 'fix: a -> b; c && d | 100%'",
         "git log --grep 'a|b'",
+        'git log -S "/api/v1"',
+        'git log -G "/api/.*" --oneline',
+        "git log --grep=/health --author /me",
+        'git grep -e "/api" -e word',
+        'git commit --allow-empty -am "/health answers"',
+        "git commit --allow-empty -m '-5 /b'",
     ],
 )
 def test_everyday_git_commands_need_no_question(computer: _Computer, command: str) -> None:
@@ -654,3 +757,93 @@ def test_a_shortened_option_shows_no_blocked_file(computer: _Computer, command: 
     assert not _leaks(answer)
     assert "blocked directory" in answer
     assert computer.asked == []
+
+
+@pytest.mark.parametrize("workspaces", [["."], ["./"], ["a\0b"], ["packages/*", "./"]])
+def test_npm_workspaces_of_any_form_are_no_crash(
+    computer: _Computer, workspaces: list[str]
+) -> None:
+    """BB-521: a workspace that names the project itself ended the tool with an exception."""
+    manifest = json.dumps({"name": "x", "version": "1.0.0", "workspaces": workspaces})
+    (computer.desk / "package.json").write_text(manifest, encoding="utf-8")
+
+    assert isinstance(computer.run("npm ls"), str)
+
+
+def test_a_network_folder_is_never_contacted(
+    computer: _Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-522: with a space before it, Hachi looked at the folder before the rules refused it."""
+    looked: list[str] = []
+    is_dir = Path.is_dir
+    monkeypatch.setattr(Path, "is_dir", lambda path: looked.append(str(path)) or is_dir(path))
+
+    for cwd in ("//server/share", " //server/share", "\\\\server\\share ", "\t\\\\server"):
+        assert "Permission Denied" in computer.run("ls", cwd)
+
+    assert [place for place in looked if "server" in place] == []
+
+
+def test_a_search_with_an_option_first_says_what_to_do(computer: _Computer) -> None:
+    for name in ("closed", "open"):
+        (computer.desk / name).mkdir()
+    computer.blocked.append(computer.desk / "closed")
+
+    assert "Name the folder right after tree" in computer.run("tree -L 2 open")
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git log -S --output=../made",
+        "git log -S -S ../private",
+        "git log -- -S ../private",
+        "git commit --allow-empty -m -m ../private",
+        "git log --output ../made",
+    ],
+)
+def test_a_text_option_does_not_hide_a_path(computer: _Computer, command: str) -> None:
+    """BB-523: the word after a text option is text, and the word after that is not."""
+    folder = computer.repository()
+
+    computer.run(command, str(folder))
+    answer = computer.run(command.replace("../", "../../private/"), str(folder))
+
+    assert "Permission Denied" in answer
+    assert not (computer.home / "private" / "made").exists()
+
+
+@NEEDS_GIT
+def test_a_setting_does_not_make_a_commit_show_a_blocked_file(computer: _Computer) -> None:
+    folder = computer.repository()
+    (folder / "secret").mkdir()
+    for text in ("old", KEY):
+        (folder / "secret" / "plan.txt").write_text(text, encoding="utf-8")
+        if text == "old":
+            subprocess.run(["git", "add", "."], cwd=folder, check=True)
+            subprocess.run(["git", "commit", "-qm", "plan"], cwd=folder, check=True)
+    subprocess.run(["git", "config", "commit.verbose", "2"], cwd=folder, check=True)
+    computer.blocked.append(folder / "secret")
+
+    answer = computer.run("git commit -m nothing", str(folder))
+
+    assert "secret/plan.txt" in answer
+    assert KEY not in answer
+
+
+@pytest.mark.parametrize("name", ["x" * 300, "a\0b"])
+def test_a_picture_with_an_unusable_name_is_an_answer(tmp_path: Path, name: str) -> None:
+    """BB-526: these two tools ended with an exception instead of a reason."""
+    vision, browser = ToolRegistry(), ToolRegistry()
+    rules = tmp_path / "device-permissions.og"
+    text = generate_permissions_og("guided", custom_paths=[str(tmp_path)])
+    rules.write_text(text, encoding="utf-8")
+    register_vision_tools(vision, PermissionGate(rules))
+    register_browser_tools(browser, PermissionGate(rules))
+
+    seen = vision.execute(ToolCall(id="1", name="view_image", input={"path": name}))
+    saved = browser.execute(ToolCall(id="1", name="browser_screenshot", input={"path": name}))
+
+    assert "can't be used as a name" in str(seen)
+    assert "invalid path" in str(saved)

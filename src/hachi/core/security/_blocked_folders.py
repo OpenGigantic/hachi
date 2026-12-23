@@ -19,7 +19,6 @@ from hachi.core.security._command_policy import command_words
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-_LEAVES_OUT = ", or search with find_files, which leaves that directory out"
 _CASE_INSENSITIVE = sys.platform in {"darwin", "win32"}
 _HOME_VARIABLES = re.compile(r"\$\{?HOME\}?(?!\w)|\$env:USERPROFILE|%USERPROFILE%", re.IGNORECASE)
 _WORD_BREAKS = re.compile(r"[\s\"'`;&|()<>{},=:]+")
@@ -182,6 +181,12 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
     containers = [] if _lists_one_folder(arguments) else named
     if is_search and not _starts_with_a_path(arguments[1:]):
         containers = [cwd, *named]
+    advice = "Name a more specific path."
+    if is_search:
+        advice = (
+            f"Name the folder right after {Path(arguments[0]).stem}, or use find_files, which "
+            "leaves blocked directories out."
+        )
     text = _fold(expanded)
     for folder in folders:
         is_contained = any(is_inside(folder, path) for path in containers)
@@ -195,6 +200,6 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
         if is_contained:
             return (
                 f"The command uses a directory that contains the blocked directory '{folder}'. "
-                f"Name a more specific path{_LEAVES_OUT if is_search else ''}. {NO_OVERRIDE}"
+                f"{advice} {NO_OVERRIDE}"
             )
     return None

@@ -80,13 +80,14 @@ def read_labeled_file(path: Path, offset: int | None = None, limit: int | None =
 
 
 def is_utf_8(path: Path) -> bool:
-    """Return whether the start of the file at *path* is UTF-8 text."""
-    with path.open("rb") as data:
-        head = data.read(_HEAD_BYTES)
+    """Return whether the start of the file at *path* is UTF-8 text, or can't be read."""
     try:
-        codecs.getincrementaldecoder("utf-8")().decode(head)
+        with path.open("rb") as data:
+            codecs.getincrementaldecoder("utf-8")().decode(data.read(_HEAD_BYTES))
     except UnicodeDecodeError:
         return False
+    except PermissionError:  # Hachi can still replace such a file.
+        return True
     return True
 
 

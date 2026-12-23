@@ -36,7 +36,7 @@ from hachi.core.config import read_env
 from hachi.core.llm import Capability, Message, RouteConstraints
 from hachi.core.security import validate_outbound_url
 from hachi.tools._file_labels import label_file_text
-from hachi.tools.os_tools import _normalize_user_path
+from hachi.tools.os_tools import UnusableNameError, _normalize_user_path
 
 if TYPE_CHECKING:
     from hachi.core.llm import ModelRouter
@@ -191,7 +191,10 @@ def _is_managed_blob(target: Path) -> bool:
 
 def _read_local_image(path: str, gate: Any | None) -> tuple[bytes, str, str] | str:
     """Return ``(raw_bytes, media_type, label)`` for a local image, or an error string."""
-    target = _normalize_user_path(path)
+    try:
+        target = _normalize_user_path(path)
+    except UnusableNameError as exc:
+        return f"Error: {exc}"
     # Managed attachment blobs bypass the device-permission filesystem roots:
     # they are first-party content the user uploaded through the app, and the
     # blob dir is never one of the user's configured allowed_paths.
@@ -205,6 +208,11 @@ def _read_local_image(path: str, gate: Any | None) -> tuple[bytes, str, str] | s
         raw = target.read_bytes()
     except OSError as exc:
         return f"Error reading image: {exc}"
+    return _check_image(raw, target, gate)
+
+
+def _check_image(raw: bytes, target: Path, gate: Any | None) -> tuple[bytes, str, str] | str:
+    """Return an image with its type and its path, or why the model can't look at it."""
     # Prefer the file extension; fall back to magic-byte sniffing for
     # extension-less files (e.g. content-addressed attachment blobs).
     media_type = _MEDIA_TYPES.get(target.suffix.lower()) or _sniff_image_media_type(raw)

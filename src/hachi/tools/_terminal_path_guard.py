@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path, PurePath
 from typing import Protocol
 
@@ -63,12 +64,17 @@ _GIT_DELETE_SUBCOMMANDS: frozenset[str] = frozenset({"clean", "rm"})
 _GIT_GLOBAL_VALUE_FLAGS: frozenset[str] = frozenset(
     {"-c", "--config-env", "--exec-path", "--git-dir", "--namespace", "--work-tree"}
 )
-# The words after these are text in a commit, and never a path. With the subcommand, because
-# another one could read the same word as a path.
+# The word after each of these is text, and never a path. With the subcommand, because another
+# one could read the same word as a path.
 _GIT_TEXT_OPTIONS = {
-    "commit": frozenset({"-m", "--message", "--author", "--date"}),
+    "commit": frozenset({"-m", "-am", "--message", "--author", "--date"}),
+    "grep": frozenset({"-e"}),
+    "log": frozenset(
+        {"-S", "-G", "--grep", "--author", "--since", "--until", "--after", "--before"}
+    ),
     "tag": frozenset({"-m", "--message"}),
 }
+_LIKE_AN_OPTION = re.compile(r"-[^\s\d]")
 
 
 class _PathDecision(Protocol):
@@ -243,15 +249,28 @@ def _parse_git_invocation(
     return git_cwd, dir_overrides, "", []
 
 
+def _without_texts(subcommand: str, words: list[str]) -> list[str]:
+    """Return the words of a Git command that can hold a path."""
+    options = _GIT_TEXT_OPTIONS.get(subcommand, frozenset())
+    kept: list[str] = []
+    rest = iter(words)
+    for word in rest:
+        if word == "--":
+            return [*kept, word, *rest]
+        if word.partition("=")[0] not in options:
+            kept.append(word)
+        elif word in options:
+            text = next(rest, "")
+            # Git may have read `word` as the value of an option before it.
+            if _LIKE_AN_OPTION.match(text):
+                kept.append(text)
+    return kept
+
+
 def _check_git_operands(
     gate: PathGate, subcommand: str, sub_args: list[str], git_cwd: Path, op: str
 ) -> str | None:
-    texts = _GIT_TEXT_OPTIONS.get(subcommand, frozenset())
-    words = [
-        word
-        for before, word in zip(["", *sub_args], sub_args, strict=False)
-        if before not in texts and word.partition("=")[0] not in texts
-    ]
+    words = _without_texts(subcommand, sub_args)
     # The path in `HEAD:../a` starts after the colon.
     named = [word.partition(":")[2] for word in words if ".." in word.partition(":")[2]]
     words = [*words, *named]

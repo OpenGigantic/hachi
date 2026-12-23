@@ -7,11 +7,10 @@ names is checked completely before it changes anything.
 from __future__ import annotations
 
 import io
-from collections import deque
 from datetime import datetime
-from itertools import islice
 from typing import TYPE_CHECKING
 
+from hachi.core.storage import decode_text
 from hachi.tools._copy_or_move import copy_or_move, remove_entry
 from hachi.tools._native_commands import (
     NativeCall,
@@ -24,6 +23,7 @@ from hachi.tools._native_commands import (
 )
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
@@ -96,14 +96,18 @@ def format_listing(folder: Path, options: frozenset[str] = frozenset()) -> str:
     return "\n".join(lines)
 
 
+def changed_at(info: os.stat_result) -> str:
+    """Return when a file changed, in the time zone of this computer."""
+    return datetime.fromtimestamp(info.st_mtime).astimezone().strftime("%Y-%m-%d %H:%M")
+
+
 def _describe(item: Path, *, is_long: bool) -> str:
     name = f"{item.name}/" if item.is_dir() else item.name
     if not is_long:
         return name
     info = item.lstat()
-    changed = datetime.fromtimestamp(info.st_mtime).astimezone().strftime("%Y-%m-%d %H:%M")
     size = "" if item.is_dir() else f"{info.st_size:,} bytes, "
-    return f"{name} ({size}changed {changed})"
+    return f"{name} ({size}changed {changed_at(info)})"
 
 
 def _list(call: NativeCall, folder: Path) -> str:
@@ -126,7 +130,7 @@ def _find_file(word: str, folder: Path) -> Path:
 
 
 def _show(word: str, folder: Path) -> str:
-    return _find_file(word, folder).read_text(encoding="utf-8", errors="replace")
+    return decode_text(_find_file(word, folder).read_bytes())
 
 
 def _show_parts(program: str, call: NativeCall, folder: Path) -> str:
@@ -142,29 +146,32 @@ def _show_parts(program: str, call: NativeCall, folder: Path) -> str:
 
 def _first_part(path: Path, call: NativeCall) -> str:
     unit, number = call.count or _USUAL_PART
-    if unit == "c":
-        with path.open("rb") as data:
-            return data.read(min(int(number), _MOST_READ)).decode("utf-8", errors="replace")
-    with path.open(encoding="utf-8", errors="replace") as text:
-        return "".join(islice(io.StringIO(text.read(_MOST_READ)), int(number)))
+    size = min(int(number), _MOST_READ)
+    with path.open("rb") as data:
+        part = data.read(size if unit == "c" else _MOST_READ)
+    return _decode(part) if unit == "c" else "".join(_lines(part)[:size])
 
 
 def _last_part(path: Path, call: NativeCall) -> str:
     unit, number = call.count or _USUAL_PART
     size = int(number)
-    is_from_start = not call.shows_an_end  # `tail -n +3` starts at the third line.
-    most = min(size, _MOST_READ) if unit == "c" else _MOST_READ
+    if not call.shows_an_end:  # `tail -n +3` starts at the third line.
+        part, start = path.read_bytes(), max(0, size - 1)
+        return _decode(part[start:]) if unit == "c" else "".join(_lines(part)[start:])
+    size = min(size, _MOST_READ)
     with path.open("rb") as data:
-        if not is_from_start:
-            data.seek(max(0, path.stat().st_size - most))
-        elif unit == "c":
-            data.seek(size - 1)
-        if unit == "c":
-            return data.read().decode("utf-8", errors="replace")
-        text = io.TextIOWrapper(data, encoding="utf-8", errors="replace")
-        if is_from_start:
-            return "".join(islice(text, max(0, size - 1), None))
-        return "".join(deque(text, maxlen=size))
+        data.seek(max(0, path.stat().st_size - (size if unit == "c" else _MOST_READ)))
+        part = data.read()
+    return _decode(part) if unit == "c" else "".join(_lines(part)[-size:] if size else [])
+
+
+def _decode(part: bytes) -> str:
+    """Return a part that can start or end within a character."""
+    return part.decode("utf-8", errors="replace")
+
+
+def _lines(part: bytes) -> list[str]:
+    return io.StringIO(decode_text(part), newline=None).readlines()
 
 
 def _apply(paths: Sequence[Path], change: Callable[[Path], None], verb: str) -> str:
@@ -173,9 +180,10 @@ def _apply(paths: Sequence[Path], change: Callable[[Path], None], verb: str) -> 
     for path in paths:
         try:
             change(path)
-        except OSError as exc:
+        except (OSError, NativeCommandError) as exc:
             before = f" {verb} before that: {', '.join(done)}." if done else ""
-            raise NativeCommandError(f"'{path}': {exc}.{before}") from exc
+            problem = f"'{path}': {exc}." if isinstance(exc, OSError) else str(exc)
+            raise NativeCommandError(f"{problem}{before}") from exc
         done.append(str(path))
     return f"{verb}: {', '.join(done)}" if done else ""
 
@@ -219,7 +227,18 @@ def _remove(program: str, call: NativeCall, folder: Path) -> str:
                 raise
     for path in paths:
         _check_removal(path, only_folders=program in _REMOVES_FOLDERS, call=call)
-    return _apply(paths, remove_entry, "Removed") or "Nothing to remove."
+    return _apply(paths, _remove_whole, "Removed") or "Nothing to remove."
+
+
+def _remove_whole(path: Path) -> None:
+    try:
+        remove_entry(path)
+    except OSError as exc:
+        if not path.is_dir():
+            raise
+        raise NativeCommandError(
+            f"'{path}' could only be removed in part or not at all: {exc}."
+        ) from exc
 
 
 def _check_removal(path: Path, *, only_folders: bool, call: NativeCall) -> None:

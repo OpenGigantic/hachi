@@ -7,7 +7,6 @@ import os
 import stat
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING, Any
@@ -19,6 +18,7 @@ from hachi.core.storage import (
     read_lines,
     resolve_media_type,
 )
+from hachi.tools._folder_commands import changed_at
 from hachi.tools._search_text import fold, plain_line, read_patterns, split_words
 from hachi.tools.os_tools import UnusableNameError, _normalize_user_path
 
@@ -234,9 +234,8 @@ def _is_slow_to_read(file: _File) -> bool:
 
 def _describe(match: _Match) -> str:
     info = match.file.info
-    changed = datetime.fromtimestamp(info.st_mtime).astimezone().strftime("%Y-%m-%d %H:%M")
     size = "folder" if match.file.is_folder else f"{info.st_size:,} bytes"
-    lines = [f"{match.file.path} ({size}, changed {changed})"]
+    lines = [f"{match.file.path} ({size}, changed {changed_at(info)})"]
     return "\n".join([*lines, *(f"  | {line}" for line in match.lines)])
 
 

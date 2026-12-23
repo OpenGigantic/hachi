@@ -14,6 +14,7 @@ from hachi.tools._terminal_workspace_guard import (
     command_environment,
 )
 
+_CHANGED = "Permission Denied: a path changed while the request was waiting."
 _STILL_WORKS = (
     "Nobody can approve it now. The file tools, and commands such as ls, cat, head, and find, "
     "work without approval."
@@ -34,11 +35,12 @@ class TerminalGate(WorkspaceGate, Protocol):
 
 
 class _PathReview:
-    """Checks a command's paths without asking, and keeps the reasons to ask."""
+    """Checks a command's paths without asking, and keeps them with the reasons to ask."""
 
     def __init__(self, gate: InteractivePermissionGate) -> None:
         self._gate = gate
         self.concerns: list[str] = []
+        self.checked: list[tuple[str, str]] = []
 
     @property
     def tier(self) -> str:
@@ -47,6 +49,7 @@ class _PathReview:
 
     def check_path(self, path: str, operation: str) -> PermissionResult:
         """Return a denial only if no approval can lift it."""
+        self.checked.append((path, operation))
         result = self._gate.preview_path(path, operation)
         if result.allowed or result.final:
             return result
@@ -90,7 +93,16 @@ def _ask_about(switch: PermissionResult, gate: TerminalGate, text: str, cwd: str
     """Ask about what a switch covers in *text*, and return a denial unless it is approved."""
     if switch.allowed or not isinstance(gate, SwitchGate):
         return _denial(switch)
-    return _denial(gate.check_command(text, cwd, [switch.reason]))
+    places = _places(gate, text, cwd)
+    denied = _denial(gate.check_command(text, cwd, [switch.reason]))
+    return denied or (_CHANGED if _places(gate, text, cwd) != places else None)
+
+
+def _places(gate: InteractivePermissionGate, command: str, cwd: str) -> list[tuple[str, str]]:
+    """Return the real paths that *command* uses now, and what it does with each."""
+    review = _PathReview(gate)
+    check_terminal_paths(review, command, cwd)
+    return review.checked
 
 
 def _changed_since(
@@ -144,6 +156,7 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
     denied = check_terminal_paths(review, command, cwd)
     if denied is not None:
         return TerminalVerdict(denied)
+    places = list(review.checked)
     workspace = check_workspace(review, command, cwd, for_approval=True)
     if workspace.final:
         return TerminalVerdict(_denial(workspace))
@@ -156,8 +169,8 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
     # repository or a script may have gained a problem that the person didn't see.
     second = _PathReview(gate)
     denied = check_terminal_paths(second, command, cwd)
-    if denied is None and not set(second.concerns) <= set(review.concerns):
-        denied = "Permission Denied: a path changed while the request was waiting."
+    if denied is None and second.checked != places:
+        denied = _CHANGED
     current = check_workspace(_PathReview(gate), command, cwd, for_approval=True)
     if denied is None and (current.final or current.reason != workspace.reason):
         denied = _denial(current)
