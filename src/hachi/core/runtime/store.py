@@ -60,7 +60,8 @@ class RunStateStore:
     """
 
     def __init__(self, db_path: Path | None = None) -> None:
-        """
+        """Open the store, creating the database and its tables if needed.
+
         Args:
             db_path: Path to the SQLite database file.
                      Defaults to ``<hachi-data-dir>/runs.db``.
