@@ -71,6 +71,13 @@ git commit -m "$(rm a)"
 echo a | xargs rm
 echo done; rm a
 rg --pre rm a
+echo 'rm a' | sh
+echo rm a | sudo bash -s
+printf 'rm a' | /bin/zsh
+echo 'rm a' > x.sh; sh x.sh
+echo 'rm a' > x.sh && ./x.sh
+echo 'all: ; rm a' > Makefile; make
+git -c alias.x='!rm a' x
 """.strip().splitlines()
 
 _SEND_COMMANDS = r"""
@@ -124,6 +131,12 @@ git tag -a v1 -m 'rm'
 grep -r ssh .
 rg "rm" src
 echo 'done; rm a'
+echo 'fix mail' > notes.txt
+git log --grep 'rm' | head
+grep -r ssh . | wc -l
+grep -rE 'push|rm' src 2>/dev/null
+grep -r ssh . 2>&1 | head
+git add a && git commit -m 'fix mail'
 ls trash
 mkdir -p mail
 pytest tests/ssh
@@ -170,6 +183,20 @@ def test_a_command_that_sends_is_recognized(folder: Path, command: str) -> None:
 @pytest.mark.parametrize("command", _OTHER_COMMANDS)
 def test_other_commands_need_no_approval(folder: Path, command: str) -> None:
     assert AskBefore(sending=True, deleting=True).command_concern(command, folder) is None
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "echo hi # don't\nrm a\necho 'x'",
+        "echo $'\\''; rm a; echo ''",
+        "echo 'rm a' |\nsh",
+        "echo 'rm a' | cat | sh",
+        "{ true; echo 'rm a'; } | sh",
+    ],
+)
+def test_quotes_and_pipes_do_not_hide_a_deletion(folder: Path, script: str) -> None:
+    assert _DELETING.command_concern(script, folder) is not None
 
 
 @pytest.mark.parametrize(

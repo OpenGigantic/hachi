@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import re
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
@@ -119,14 +120,16 @@ _SENDS = _Effect(
 _GIT_TEXT = _words("commit grep log merge notes show stash tag")
 # A command with one of these programs has only text and paths in it, and no other program.
 _TAKES_ONLY_TEXT = re.compile(
-    r"(?!.*(\$\(|`|[<>]\())"
-    r"(echo|printf|cat|ls|head|tail|less|wc|grep|egrep|rg(?!.*\s--pre)|which|cd|mkdir|touch|cp|mv|diff"
+    r"(?!.*(\$[('\"]|`|[<>]\(|\n))"
+    r"(echo|printf|cat|ls|head|tail|less|wc|cut|tr|uniq|grep|egrep|rg(?!.*\s--pre)|which|cd|mkdir|touch|cp|mv|diff"
     r"|git(\s+-C\s+\S+|\s+--[\w-]+)*\s+(commit|log|grep|show|tag|merge|notes|stash))(\s|$)",
     re.DOTALL,
 )
 # The parts of a script between the operators that start another command, outside quotes.
 _COMMAND = re.compile(r"(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\n;&|'\"\\])+", re.DOTALL)
-_WORD_BREAKS = re.compile(r"[\s\"'`;&|()<>{},=:]+")
+_WORD_BREAKS = re.compile(r"[\s\"'`;&|()<>{},=:!]+")
+# Redirections that put no text in a file.
+_NO_FILE = re.compile(r"\d?>(&\d|\s*/dev/null\b)")
 # The path of an installed program, which counts anywhere in a command.
 _PROGRAM_PATH = re.compile(r"(^|[/\\])s?bin[/\\][^/\\]+$|\.exe$", re.IGNORECASE)
 _CURL_DATA = re.compile(r"-[A-Za-z#]*[dFTK].*|--(data|form|json|config|url-query)[\w-]*(=.*)?")
@@ -195,7 +198,7 @@ def _pattern_sign(effect: _Effect, text: _Text) -> str | None:
 
 def _word_sign(effect: _Effect, text: _Text) -> str | None:
     for command in _commands(text):
-        names = [] if _TAKES_ONLY_TEXT.match(command) else _names(command)
+        names = _names(command)
         for index, name in enumerate(names):
             if name in effect.programs or name in effect.options:
                 return name
@@ -206,13 +209,29 @@ def _word_sign(effect: _Effect, text: _Text) -> str | None:
 
 
 def _commands(text: _Text) -> list[str]:
-    """Return the commands in a shell's text, or those that a program starts."""
+    """Return the commands to check in a shell's text, or those that a program starts."""
     if text.is_shell:
-        return [match[0].strip() for match in _COMMAND.finditer(text.content)]
+        matches = list(_COMMAND.finditer(text.content))
+        commands = [match[0].strip() for match in matches]
+        if _can_run_its_text(text.content, matches):
+            return commands
+        return [command for command in commands if not _TAKES_ONLY_TEXT.match(command)]
     if _STARTS_COMMANDS.search(text.content) is None:
         return []
     # A program names a command in quoted text, such as `["rm", path]`.
     return [" ".join(match[2] for match in _QUOTED.finditer(text.content))]
+
+
+def _can_run_its_text(content: str, commands: Sequence[re.Match[str]]) -> bool:
+    """Return whether text that one command writes can reach another one that runs it."""
+    if len(commands) > 1 and ">" in _NO_FILE.sub("", content):
+        return True
+    for before, after in pairwise(commands):
+        operator = content[before.end() : after.start()]
+        is_pipe = "|" in operator and "||" not in operator
+        if is_pipe and not _TAKES_ONLY_TEXT.match(after[0].strip()):
+            return True
+    return False
 
 
 def _verb_after(pattern: re.Pattern[str] | None, program: str, names: Sequence[str]) -> str | None:
