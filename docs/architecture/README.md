@@ -195,7 +195,7 @@ All user data goes through `get_hachi_paths()` (`src/hachi/core/config/_paths.py
 |-----------|---------|
 | `config_dir` | `settings.toml`, `device-permissions.og`, `brain.og` |
 | `data_dir`   | `skills/` (user skill library) |
-| `state_dir`  | `sessions.db`, `skill_usage.json`, `schedules.json`, `checkpoints/` |
+| `state_dir`  | `sessions.db`, `channels.db`, `skill_usage.json`, `schedules.json`, `checkpoints/` |
 | `cache_dir`  | Transient caches |
 
 ## Architecture decisions (ADRs)

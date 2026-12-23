@@ -1,9 +1,9 @@
 """A SessionRunner backed by real in-process agent sessions.
 
 Maps each channel session key to its own persistent :class:`AgentSession` so a
-user's conversation keeps context across messages, and serializes turns per
-session. Kept out of :mod:`hachi.channels.base` so the routing core stays
-free of the heavy, credentialed agent runtime.
+user's conversation keeps context across messages. Kept out of
+:mod:`hachi.channels.base` so the routing core stays free of the heavy,
+credentialed agent runtime.
 """
 
 from __future__ import annotations
@@ -21,7 +21,11 @@ logger = logging.getLogger(__name__)
 
 
 class GatewaySessionRunner:
-    """Lazily boot one AgentSession per session key and run turns on it."""
+    """Lazily boot one AgentSession per session key and run turns on it.
+
+    Turns of different sessions may run at the same time, each on its own thread. The
+    caller runs the turns of one session one after another.
+    """
 
     def __init__(self, boot: Callable[[], AgentSession] = boot_agent) -> None:
         self._boot = boot
@@ -31,14 +35,23 @@ class GatewaySessionRunner:
     def _agent_for(self, session_key: str) -> AgentSession:
         with self._lock:
             agent = self._agents.get(session_key)
-            if agent is None:
-                agent = self._boot()
-                agent.surface = "channel"  # Anyone may be writing, not only the user (BB-392).
+        if agent is None:
+            # Outside the lock: a boot can wait for a slow MCP server.
+            agent = self._boot()
+            agent.surface = "channel"  # Anyone may be writing, not only the user (BB-392).
+            with self._lock:
                 self._agents[session_key] = agent
-            return agent
+        return agent
 
     def __call__(self, session_key: str, text: str) -> str:
         return self._agent_for(session_key).chat(text)
+
+    def interrupt(self) -> None:
+        """Stop the running turns, most of them within about a second."""
+        with self._lock:
+            agents = list(self._agents.values())
+        for agent in agents:
+            agent.loop.cancel()
 
     def shutdown(self) -> None:
         with self._lock:

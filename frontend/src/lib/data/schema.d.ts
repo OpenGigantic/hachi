@@ -2099,6 +2099,33 @@ export interface components {
              * @default
              */
             sender_name: string;
+            /**
+             * Message Id
+             * @description The service's own id for the message, such as Slack's event_id. Hachi runs a message with the same id only once.
+             * @default
+             */
+            message_id: string;
+        };
+        /**
+         * ChannelInboundResponse
+         * @description The answer to an inbound message.
+         */
+        ChannelInboundResponse: {
+            /** Channel */
+            channel: string;
+            /** Recipient Id */
+            recipient_id: string;
+            /**
+             * Reply
+             * @description What to send to the sender. Send nothing if it is empty.
+             */
+            reply: string;
+            /**
+             * Duplicate
+             * @description Whether Hachi had already accepted a message with this id.
+             * @default false
+             */
+            duplicate: boolean;
         };
         /**
          * ErasedMessages
@@ -5115,7 +5142,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ChannelInboundResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */

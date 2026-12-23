@@ -2750,3 +2750,19 @@ Vectors for them would also need another table, background work, and code that d
 Revisit both if a fixed weight wins on the `heldout` half, which wasn't scored.
 On `dev`, a vector weight of 0.6 for facts lost nothing in the first place of the memory recall benchmark and gained 0.047 on whole exchanges, and 0.3 for past messages gained 0.042.
 Those two weights were picked after seeing these same results, so the gains may be too high.
+
+## Run a chat message at most once, in threads that the channel owns (2026-12-23)
+
+Found.
+A message that a chat service delivered twice ran twice, and so did one that a restart interrupted (BB-426, BB-428).
+
+Decided.
+Hachi records a message before its turn starts, and never runs it again.
+A sender whose request was interrupted hears about it at the next start, and decides whether to send it again.
+`channels.db` keeps the id of a message, its state, and the sender while it is unfinished, but not the text.
+The turns run in `ChannelTurns`, which owns four threads and waits for them when the channel stops, and not on the job queue.
+
+Why.
+A turn can send, pay, or delete, and Hachi can't know how far it got.
+A stored text would be one more copy that deleting a conversation has to find (BB-402).
+The job queue runs one job at a time, runs a job again after a restart or an error, and keeps its payload, which is the opposite of what a chat message needs.

@@ -17,21 +17,62 @@ annotated for the agent.
 from __future__ import annotations
 
 import logging
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from hachi.channels.base import ChannelAdapter, InboundMessage, OutboundMessage
+from hachi.channels.base import (
+    EDITED_NOTICE,
+    ChannelAdapter,
+    InboundMessage,
+    OutboundMessage,
+    unreadable_notice,
+)
 from hachi.core.errors import HachiError
+from hachi.integrations.messaging.chat_text import parse_markdown, split_text, utf16_length
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from hachi.channels.telegram_commands import TelegramCommandRegistry
+    from hachi.integrations.messaging.chat_text import Style, StyledText
 
 logger = logging.getLogger(__name__)
 
 _API = "https://api.telegram.org/bot{token}/{method}"
 # Safe URL template for logging; the token placeholder is never filled with the real value.
 _API_LOG = "https://api.telegram.org/bot<redacted>/{method}"
+
+
+_MAX_TEXT = 4096
+_ENTITY_TYPES: Mapping[Style, str] = {
+    "bold": "bold",
+    "italic": "italic",
+    "strike": "strikethrough",
+    "code": "code",
+    "block": "pre",
+    "link": "text_link",
+}
+
+# What a message can hold instead of text, and how to name it to its sender.
+_UNREADABLE = {
+    "photo": "the photo",
+    "voice": "the voice message",
+    "audio": "the audio file",
+    "video": "the video",
+    "video_note": "the video message",
+    "animation": "the animation",
+    "sticker": "the sticker",
+    "document": "the file",
+    "location": "the location",
+    "contact": "the contact",
+    "poll": "the poll",
+    "checklist": "the checklist",
+    "dice": "the animated emoji",
+    "paid_media": "the paid photo or video",
+    "story": "the story",
+}
 
 
 class TelegramError(HachiError):
@@ -57,34 +98,57 @@ def raise_for_telegram_status(response: httpx.Response, method: str) -> None:
         rejected = exc.response
         raise TelegramError(
             f"Telegram API {method} failed: "
-            f"HTTP Error {rejected.status_code}: {rejected.reason_phrase}"
+            f"HTTP Error {rejected.status_code}: {rejected.reason_phrase}",
+            http_status=rejected.status_code,
         ) from None
 
 
 def parse_updates(updates: list[dict[str, Any]]) -> list[InboundMessage]:
-    """Convert raw Telegram ``getUpdates`` results into InboundMessages.
+    """Convert the new text messages in ``getUpdates`` results into InboundMessages.
 
-    Ignores non-text updates (stickers, edits without text, etc.). Pure: no I/O.
+    Ignores every other update; :func:`unreadable_updates` returns those that need a word.
+    Pure: no I/O.
+    """
+    return [
+        _inbound(update, message, text=str(message["text"]))
+        for update in updates
+        if isinstance(message := update.get("message"), dict) and message.get("text")
+    ]
+
+
+def unreadable_updates(updates: list[dict[str, Any]]) -> list[InboundMessage]:
+    """Return what senders sent that Hachi can't work on, each with a notice to answer.
+
+    An edited message isn't run again, because Telegram also reports changes that the sender
+    didn't make. The photos of one album share an id, so they get one answer.
     """
     messages: list[InboundMessage] = []
     for update in updates:
-        payload = update.get("message") or update.get("edited_message")
-        if not isinstance(payload, dict):
-            continue
-        text = payload.get("text")
-        if not text:
-            continue
-        chat = payload.get("chat", {}) or {}
-        sender = payload.get("from", {}) or {}
-        messages.append(
-            InboundMessage(
-                channel="telegram",
-                sender_id=str(chat.get("id", "")),
-                text=str(text),
-                sender_name=str(sender.get("username") or sender.get("first_name") or ""),
-            )
-        )
+        message, edited = update.get("message"), update.get("edited_message")
+        if isinstance(edited, dict) and (edited.get("text") or edited.get("caption")):
+            messages.append(_inbound(update, edited, notice=EDITED_NOTICE))
+        elif isinstance(message, dict):
+            content = next((name for kind, name in _UNREADABLE.items() if kind in message), "")
+            if content:
+                notice = unreadable_notice(content, has_caption="caption" in message)
+                messages.append(_inbound(update, message, notice=notice))
     return messages
+
+
+def _inbound(
+    update: dict[str, Any], message: dict[str, Any], *, text: str = "", notice: str = ""
+) -> InboundMessage:
+    chat = message.get("chat", {}) or {}
+    sender = message.get("from", {}) or {}
+    album = message.get("media_group_id")
+    return InboundMessage(
+        channel="telegram",
+        sender_id=str(chat.get("id", "")),
+        text=text,
+        sender_name=str(sender.get("username") or sender.get("first_name") or ""),
+        message_id=f"album:{album}" if album else str(update.get("update_id", "")),
+        notice=notice,
+    )
 
 
 def latest_offset(updates: list[dict[str, Any]], current: int) -> int:
@@ -126,6 +190,7 @@ class TelegramAdapter(ChannelAdapter):
         return result if isinstance(result, dict) else {}
 
     def poll_once(self) -> list[InboundMessage]:
+        """Fetch the new messages, also those that Hachi can only answer with a notice."""
         result = self._call("getUpdates", {"offset": self._offset, "timeout": self._timeout})
         if not result.get("ok", True):
             logger.warning(
@@ -134,15 +199,39 @@ class TelegramAdapter(ChannelAdapter):
             return []
         updates = result.get("result", []) or []
         self._offset = latest_offset(updates, self._offset)
-        messages = parse_updates(updates)
+        messages = [
+            message
+            for update in updates
+            for message in (*parse_updates([update]), *unreadable_updates([update]))
+        ]
         if self._command_registry is not None and messages:
             messages = self._command_registry.intercept_messages(messages)
         return messages
 
     def send(self, message: OutboundMessage) -> None:
-        max_len = 4096
-        text = message.text
-        for i in range(0, max(1, len(text)), max_len):
-            self._call(
-                "sendMessage", {"chat_id": message.recipient_id, "text": text[i : i + max_len]}
-            )
+        """Send an answer to ``message.recipient_id``, as several messages if it is long."""
+        answer = parse_markdown(message.text)
+        for text, entities in split_text(answer, _MAX_TEXT, _with_entities):
+            params: dict[str, Any] = {"chat_id": message.recipient_id, "text": text}
+            if entities:
+                try:
+                    self._call("sendMessage", {**params, "entities": entities})
+                    continue
+                except TelegramError as exc:
+                    if exc.http_status != HTTPStatus.BAD_REQUEST:
+                        raise
+                    logger.warning("Telegram rejected a formatted message; sending it plain")
+            self._call("sendMessage", params)
+
+
+def _with_entities(part: StyledText) -> tuple[tuple[str, list[dict[str, Any]]], int]:
+    """Return a text with Telegram's description of its styles, and its length."""
+    entities: list[dict[str, Any]] = []
+    for span in part.spans:
+        entity: dict[str, Any] = {
+            "type": _ENTITY_TYPES[span.style],
+            "offset": utf16_length(part.text[: span.start]),
+            "length": utf16_length(part.text[span.start : span.end]),
+        }
+        entities.append({**entity, "url": span.url} if span.url else entity)
+    return (part.text, entities), utf16_length(part.text)

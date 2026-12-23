@@ -16,11 +16,18 @@ import http.server
 import json
 import logging
 import urllib.parse
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from typing import Any
 
-from hachi.channels.base import ChannelAdapter, InboundMessage, OutboundMessage
+from hachi.channels.base import (
+    EDITED_NOTICE,
+    ChannelAdapter,
+    InboundMessage,
+    OutboundMessage,
+    unreadable_notice,
+)
+from hachi.integrations.messaging.chat_text import WHATSAPP, split_with_symbols
 from hachi.integrations.messaging.whatsapp import WhatsAppError, WhatsAppSender
 
 logger = logging.getLogger(__name__)
@@ -48,13 +55,14 @@ class WhatsAppAdapter(ChannelAdapter):
         return []
 
     def send(self, message: OutboundMessage) -> None:
-        """Send a WhatsApp message to ``message.recipient_id``."""
+        """Send an answer to ``message.recipient_id``, as several messages if it is long."""
         if not self._sender.is_configured():
             raise WhatsAppError(
                 "WhatsApp is not configured. Set META_WHATSAPP_TOKEN + "
                 "META_WHATSAPP_PHONE_ID or Twilio credentials."
             )
-        self._sender.send(to=message.recipient_id, text=message.text)
+        for part in split_with_symbols(message.text, self._sender.max_text(), WHATSAPP):
+            self._sender.send(to=message.recipient_id, text=part)
 
 
 # ---------------------------------------------------------------------------
@@ -62,11 +70,29 @@ class WhatsAppAdapter(ChannelAdapter):
 # ---------------------------------------------------------------------------
 
 
+# What a message can hold instead of text, and how to name it to its sender. A reaction, a
+# deleted message, and a notice from WhatsApp itself need no answer.
+_UNREADABLE = {
+    "image": "the photo",
+    "audio": "the voice message or audio file",
+    "video": "the video",
+    "sticker": "the sticker",
+    "document": "the file",
+    "location": "the location",
+    "contacts": "the contact",
+    "order": "the order",
+    "interactive": "the reply",
+    "button": "the reply",
+    "unsupported": "the message",
+}
+
+
 def parse_meta_webhook(body: bytes) -> list[InboundMessage]:
-    """Parse a Meta WhatsApp Cloud API webhook POST body into inbound messages.
+    """Parse the text messages in a Meta WhatsApp Cloud API webhook POST body.
 
     Handles the nested ``entry → changes → value → messages`` structure.
-    Non-text message types (image, sticker, …) are skipped.
+    Other message types (image, sticker, …) are skipped; :func:`unreadable_meta_messages`
+    returns those that need a word.
 
     Args:
         body: Raw UTF-8 JSON bytes from the POST request.
@@ -74,15 +100,36 @@ def parse_meta_webhook(body: bytes) -> list[InboundMessage]:
     Returns:
         List of :class:`~hachi.channels.base.InboundMessage` objects (may be empty).
     """
+    return [
+        replace(message, text=text)
+        for raw, message in _meta_messages(body)
+        if raw.get("type") == "text" and (text := raw.get("text", {}).get("body", ""))
+    ]
+
+
+def unreadable_meta_messages(body: bytes) -> list[InboundMessage]:
+    """Return what senders sent that Hachi can't work on, each with a notice to answer."""
+    messages: list[InboundMessage] = []
+    for raw, message in _meta_messages(body):
+        kind = str(raw.get("type", ""))
+        details = raw.get(kind)
+        details = details if isinstance(details, dict) else {}
+        if kind == "edit" or (kind == "unsupported" and details.get("type") == "edit"):
+            messages.append(replace(message, notice=EDITED_NOTICE))
+        elif kind in _UNREADABLE:
+            notice = unreadable_notice(_UNREADABLE[kind], has_caption="caption" in details)
+            messages.append(replace(message, notice=notice))
+    return messages
+
+
+def _meta_messages(body: bytes) -> Iterator[tuple[dict[str, Any], InboundMessage]]:
+    """Yield each message of a delivery as Meta sent it, and as an empty InboundMessage."""
     try:
         data: dict[str, Any] = json.loads(body)
     except json.JSONDecodeError:
-        return []
-
+        return
     if data.get("object") != "whatsapp_business_account":
-        return []
-
-    results: list[InboundMessage] = []
+        return
     for entry in data.get("entry", []):
         for change in entry.get("changes", []):
             value = change.get("value", {})
@@ -91,35 +138,31 @@ def parse_meta_webhook(body: bytes) -> list[InboundMessage]:
                 c.get("wa_id", ""): c.get("profile", {}).get("name", "")
                 for c in value.get("contacts", [])
             }
-            for msg in value.get("messages", []):
-                if msg.get("type") != "text":
-                    continue
-                sender_id = msg.get("from", "")
-                text = msg.get("text", {}).get("body", "")
-                if not sender_id or not text:
-                    continue
-                sender_name = contacts.get(sender_id, sender_id)
-                results.append(
-                    InboundMessage(
-                        channel="whatsapp",
-                        sender_id=sender_id,
-                        sender_name=sender_name,
-                        text=text,
+            for raw in value.get("messages", []):
+                if sender_id := raw.get("from", ""):
+                    yield (
+                        raw,
+                        InboundMessage(
+                            channel="whatsapp",
+                            sender_id=sender_id,
+                            sender_name=contacts.get(sender_id, sender_id),
+                            text="",
+                            message_id=str(raw.get("id", "")),
+                        ),
                     )
-                )
-    return results
 
 
 def parse_twilio_webhook(body: bytes) -> list[InboundMessage]:
     """Parse a Twilio WhatsApp webhook POST body (form-encoded) into inbound messages.
 
-    Twilio delivers: ``From=whatsapp%3A%2B14155…&Body=Hello&AccountSid=…``
+    Twilio delivers: ``From=whatsapp%3A%2B14155…&Body=Hello&MessageSid=SM…&NumMedia=0``
 
     Args:
         body: Raw URL-encoded form bytes from the POST request.
 
     Returns:
-        List with at most one :class:`~hachi.channels.base.InboundMessage`.
+        List with at most one :class:`~hachi.channels.base.InboundMessage`. One with
+        attached media has a notice to answer instead of a text.
     """
     try:
         params = urllib.parse.parse_qs(body.decode("utf-8", errors="replace"))
@@ -128,10 +171,11 @@ def parse_twilio_webhook(body: bytes) -> list[InboundMessage]:
 
     raw_from = params.get("From", [""])[0]
     text = params.get("Body", [""])[0].strip()
+    has_media = params.get("NumMedia", ["0"])[0] != "0"
 
     # Twilio prefixes sender with "whatsapp:"; strip it for a clean sender_id.
     sender_id = raw_from.removeprefix("whatsapp:").strip()
-    if not sender_id or not text:
+    if not sender_id or not (text or has_media):
         return []
 
     return [
@@ -139,7 +183,9 @@ def parse_twilio_webhook(body: bytes) -> list[InboundMessage]:
             channel="whatsapp",
             sender_id=sender_id,
             sender_name=params.get("ProfileName", [sender_id])[0],
-            text=text,
+            text="" if has_media else text,
+            message_id=params.get("MessageSid", [""])[0],
+            notice=unreadable_notice("the attachment", has_caption=bool(text)) if has_media else "",
         )
     ]
 
@@ -177,7 +223,8 @@ def verify_twilio_signature(
     return hmac.compare_digest(signature_header.encode("utf-8"), expected.encode("utf-8"))
 
 
-# Dispatcher: receives each allowed InboundMessage; its return value is ignored.
+# Dispatcher: receives each allowed InboundMessage; its return value is ignored. The platform
+# waits for the HTTP answer while it runs, so it hands the message on and returns.
 WebhookDispatcher = Callable[[InboundMessage], object]
 
 
@@ -256,7 +303,11 @@ class _WhatsAppRequestHandler(http.server.BaseHTTPRequestHandler):
             self._respond(403, b"Forbidden")
             return
 
-        messages = parse_twilio_webhook(body) if is_twilio else parse_meta_webhook(body)
+        messages = (
+            parse_twilio_webhook(body)
+            if is_twilio
+            else [*parse_meta_webhook(body), *unreadable_meta_messages(body)]
+        )
         allowed = self.server.allowed_senders
         dispatcher = self.server.dispatcher
 

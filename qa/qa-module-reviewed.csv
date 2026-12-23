@@ -377,6 +377,12 @@ tests/unit/cli/test_first_run_setup.py,Configuration & Onboarding
 tests/unit/channels/test_channel_registry.py,Messaging & Channels
 tests/unit/channels/test_failure_reporting.py,Messaging & Channels
 tests/unit/channels/test_polling.py,Messaging & Channels
+tests/unit/channels/test_answers_in_each_channel.py,Messaging & Channels
+tests/unit/channels/test_turns.py,Messaging & Channels
+tests/unit/gateway/test_inbound_messages.py,Messaging & Channels
+tests/unit/integrations/messaging/test_chat_text.py,Messaging & Channels
+tests/unit/integrations/messaging/test_inbox.py,Messaging & Channels
+tests/integration/test_chat_channels.py,Messaging & Channels
 tests/unit/cli/test_first_run_provider_menu.py,Configuration & Onboarding
 tests/unit/cli/test_waiting_notice.py,CLI & Terminal UI
 tests/unit/client/test_gateway_error_parsing.py,API & Gateway
