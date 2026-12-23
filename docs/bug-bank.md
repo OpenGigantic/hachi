@@ -6219,3 +6219,22 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The index has both columns, and each version fills and searches its own.
 - Avoid: Keep a column that a released version writes, or give the new table another name, so that people can go back.
 - Locked by: `test_version_0_4_0_can_still_fill_and_search_the_index`.
+
+### BB-578: `hachi config-validate` failed a server that needs no key
+
+- Symptom: With a server of your own and no key, `hachi config-validate` said `No API key found` and ended with status 1, although `hachi run` worked.
+  With OpenAI's own address written out in `base_url` and no key, `hachi doctor` said `ok`, and each chat failed.
+- Root cause: `config-validate` used only `validate_provider`, which knows neither a server without a key nor a key named by `api_key_ref`.
+  `provider_requires_api_key` took every address in `base_url` for a server of the user.
+- Fix: `config-validate` also asks `needs_provider_key`, and the vendor's own address needs a key.
+- Avoid: Decide whether a key is missing with `OnboardingService.needs_provider_key`.
+- Locked by: `test_an_own_server_without_a_key_is_valid`, `test_the_vendors_own_address_needs_a_key`.
+
+### BB-579: `hachi doctor` showed a spending cap from the settings as unset
+
+- Symptom: After `hachi config-set session_cost_cap_usd 3`, `hachi doctor` still said `"session_cost_cap_usd": "unset"`.
+  The caps for a day and for a turn weren't shown at all.
+- Root cause: The command read only the environment variables, and the settings win over them.
+- Fix: `hachi doctor` shows all five caps from `resolve_enforced_caps`, which the agent uses too.
+- Avoid: Show a setting through the function that the runtime uses to read it.
+- Locked by: `test_doctor_shows_the_caps_in_force`.

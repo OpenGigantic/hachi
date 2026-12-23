@@ -133,6 +133,8 @@ def _check_effective_config(paths: HachiPaths) -> list[dict[str, Any]]:
     key_ok, key_msg = service.validate_provider(
         kind=cfg.provider.kind, api_key_env=getattr(cfg.provider, "api_key_env", None)
     )
+    if not key_ok and not service.needs_provider_key():
+        key_ok, key_msg = True, "A key was found, or this server needs none."
     report = validate_config(cfg, provider_key_ok=key_ok, provider_key_detail=key_msg)
     checks: list[dict[str, Any]] = report["checks"]
     return checks

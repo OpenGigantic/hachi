@@ -17,10 +17,12 @@ from hachi.cli.damaged_databases import HachiDatabase, describe, find_damaged, s
 from hachi.cli.first_run import _load_usable_settings
 from hachi.core.config import (
     OnboardingService,
+    ResolvedConfig,
     get_hachi_paths,
     load_effective_config,
     permissions_in_force,
     read_env,
+    resolve_enforced_caps,
 )
 from hachi.core.mcp import configured_servers
 from hachi.core.memory import describe_backend
@@ -29,6 +31,18 @@ from hachi.core.storage import describe_readable_files
 from hachi.gateway.workspace import get_permissions_file
 
 console = Console()
+
+
+def _describe_caps(settings: ResolvedConfig) -> dict[str, float | str]:
+    """Return each spending cap in force, from *settings* or the environment, or ``unset``."""
+    caps = resolve_enforced_caps(settings.limits.model_dump())
+    return {
+        "session_cost_cap_usd": caps.max_session_cost_usd or "unset",
+        "session_token_cap": caps.max_session_tokens or "unset",
+        "turn_cost_cap_usd": caps.max_turn_cost_usd or "unset",
+        "turn_token_cap": caps.max_turn_tokens or "unset",
+        "daily_cost_cap_usd": caps.max_daily_cost_usd or "unset",
+    }
 
 
 def doctor(
@@ -102,8 +116,7 @@ def doctor(
     # an autonomous run. Surfaced so "why did it halt / get rate-limited / refuse
     # to send" is diagnosable at a glance.
     safety_and_limits = {
-        "session_cost_cap_usd": read_env("HACHI_MAX_SESSION_COST_USD", "unset"),
-        "session_token_cap": read_env("HACHI_MAX_SESSION_TOKENS", "unset"),
+        **_describe_caps(cfg),
         "channel_rate_limit": read_env("HACHI_CHANNEL_RATE_LIMIT", "default"),
         "openai_rate_limit": read_env("HACHI_OPENAI_RATE_LIMIT", "default"),
         "channel_allowlist": read_env("HACHI_CHANNEL_ALLOWLIST", "unset"),

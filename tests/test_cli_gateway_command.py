@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 from hachi.cli.first_run import _apply_quick_setup_if_needed
 from hachi.cli.frontend_build import _checkout_root
 from hachi.cli.main import app
-from hachi.core.config import MemorySettings
+from hachi.core.config import MemorySettings, ResolvedConfig
 from hachi.core.memory import describe_backend
 
 runner = CliRunner()
@@ -684,6 +684,7 @@ def test_doctor_command_reports_environment(monkeypatch, tmp_path: Path) -> None
         provider=SimpleNamespace(kind="anthropic", model="claude-haiku-4-5", api_key_env=None),
         permissions=SimpleNamespace(tier="guided"),
         memory=MemorySettings(),
+        limits=ResolvedConfig().limits,
         mcp_servers={},
     )
 
@@ -754,6 +755,7 @@ def test_doctor_json_is_parseable(monkeypatch, tmp_path: Path) -> None:
         provider=SimpleNamespace(kind="anthropic", model="claude-haiku-4-5", api_key_env=None),
         permissions=SimpleNamespace(tier="guided"),
         memory=MemorySettings(),
+        limits=ResolvedConfig().limits,
     )
 
     class FakeOnboardingService:

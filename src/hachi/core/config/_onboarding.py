@@ -95,13 +95,13 @@ def provider_requires_api_key(
     A self-hosted OpenAI-compatible endpoint is normally unauthenticated: the user
     points Hachi at a server on their own machine and configures no key reference.
     Demanding a key for that shape would bounce them back into setup on every boot
-    even though the endpoint answers fine.
+    even though the endpoint answers fine. The vendor's own server always needs one.
     """
     kind_n = (kind or "").strip().lower()
     if kind_n in _KEYLESS_PROVIDERS:
         return False
     if (base_url or "").strip() and not (api_key_env or "").strip():
-        return False
+        return is_own_server(kind_n, base_url)
     return True
 
 

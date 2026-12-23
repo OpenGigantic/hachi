@@ -30,6 +30,7 @@ from hachi.core.config import (
     MemorySettings,
     OnboardingService,
     ProviderProbeResult,
+    ResolvedConfig,
     default_model_for,
     load_effective_config,
 )
@@ -733,6 +734,7 @@ def test_cli_doctor_fix_triggers_wizard_when_setup_needed(
         provider=SimpleNamespace(kind="anthropic", model="claude-haiku-4-5", api_key_env=None),
         permissions=SimpleNamespace(tier="guided"),
         memory=MemorySettings(),
+        limits=ResolvedConfig().limits,
     )
 
     class FakeService:
