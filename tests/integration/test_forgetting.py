@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -9,6 +11,7 @@ import pytest
 from typer.testing import CliRunner
 
 from hachi.cli.main import app
+from hachi.core.config import get_hachi_paths
 from hachi.core.runtime.forgetting import Stores, open_stores
 from hachi.core.sessions import ERASED
 from tests.integration.gateway_restarts import OTHER_TOKEN, Gateway, run_gateway
@@ -219,6 +222,52 @@ def test_the_answer_kept_for_a_repeated_request_goes_with_the_conversation(
         saved = str(gateway.runtime._agents[session_id]._session_id)
         gateway.http.delete(f"/sessions/{saved}", params={"with_facts": True})
         assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+def test_a_conversation_deleted_while_hachi_answers_leaves_nothing(
+    isolated_hachi_home: Path, model: ModelServer
+) -> None:
+    """BB-471: The end of the turn wrote the message and the answer down again."""
+    with run_gateway() as gateway:
+        session_id = gateway.open_session()
+        saved = str(gateway.runtime._agents[session_id]._session_id)
+
+        def _delete_the_conversation() -> None:
+            while SECRET not in str(gateway.events(session_id)[-1]["payload"]):
+                time.sleep(0.01)
+            gateway.http.delete(f"/sessions/{saved}").raise_for_status()
+
+        model.during_answer = _delete_the_conversation
+        gateway.http.post(
+            f"/sessions/{session_id}/messages",
+            json={"prompt": MESSAGE, "idempotency_key": "once"},
+        ).raise_for_status()
+        _finish_jobs()
+        assert _files_with_the_secret(isolated_hachi_home) == []
+    assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+@pytest.mark.parametrize("refused", ["DELETE ON sessions", "UPDATE OF closed_at ON sessions"])
+def test_a_conversation_that_could_not_be_deleted_can_be_carried_on(
+    model: ModelServer, stores: Stores, refused: str
+) -> None:
+    """BB-473: It stayed in the list, and every message to it was refused."""
+    with run_gateway() as gateway:
+        saved = _tell(gateway)
+        with sqlite3.connect(get_hachi_paths().sessions_db) as database:
+            database.execute(
+                f"CREATE TRIGGER full BEFORE {refused}"
+                " BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+            )
+        failed = gateway.http.delete(f"/sessions/{saved}")
+        with sqlite3.connect(get_hachi_paths().sessions_db) as database:
+            database.execute("DROP TRIGGER full")
+
+        assert failed.status_code == 503
+        assert "disk is full" in failed.text
+        gateway.say(saved, "Which word was it?")
+        (request,) = [r for r in model.requests if r["stream"] and "Which word" in r["body"]]
+        assert MESSAGE in request["body"]
 
 
 def test_the_command_line_forgets_and_erases(

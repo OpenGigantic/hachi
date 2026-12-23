@@ -288,7 +288,6 @@ interface Actions {
   startEditFact: (id: string) => void;
   cancelEdit: () => void;
   saveFact: (groupId: string, factId: string) => void;
-  delFact: (groupId: string, factId: string) => void;
   setEditText: (v: string) => void;
   approveProposed: () => void;
   rejectProposed: () => void;
@@ -964,14 +963,6 @@ export const useStore = create<State & Actions>()(
             ),
           }));
           toast('Saved. Hachi remembers it', 'success');
-        },
-        delFact: (groupId, factId) => {
-          set((s) => ({
-            memGroups: s.memGroups.map((g) =>
-              g.id === groupId ? { ...g, facts: g.facts.filter((f) => f.id !== factId) } : g,
-            ),
-          }));
-          toast('Forgotten. Hachi removed that fact', 'success');
         },
         approveProposed: () => {
           set({ proposed: null });

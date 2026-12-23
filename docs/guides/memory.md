@@ -122,16 +122,17 @@ What you make Hachi forget is overwritten in Hachi's own files on this computer,
   Hachi also stops using the messages that taught it, and other messages and answers that say the same: no recall or search finds them, and the digests of their conversations are written again without them.
   You can still read them in the conversation.
   `core/sessions/_repeats.py` finds the ones that say the same by the fact's rare words, so it can miss one or take one too many.
-- Erase those messages: run `hachi memory erase-forgotten`, which lists them and asks first, or use `GET` and `DELETE /memory/forgotten`.
+- Erase those messages: turn on the option when you delete the fact on the Memory screen, run `hachi memory erase-forgotten`, which lists them and asks first, or use `GET` and `DELETE /memory/forgotten`.
   This replaces their text, and that of the answers to them, with a note that it was erased.
   `hachi memory forget <id> --erase` erases only the messages that taught the fact.
   Only a person can do this, not the agent.
 - Delete a conversation: use the web UI, `hachi session delete <id>`, or `hachi session clean`.
   Its messages go, with its digest, its jobs, its paused runs, and the tasks it gave to sub-agents.
-  The facts that Hachi learned from it stay, unless you add `--with-facts`.
+  The facts that Hachi learned from it stay, unless you turn on the option in the web UI or add `--with-facts`.
   A fact that another conversation taught too always stays.
 
-`GET /memory/facts/{id}/sources` returns the messages that taught a fact, and `GET /sessions/{id}/facts` the facts that only one conversation taught.
+To see which messages taught a fact, choose "Why Hachi knows this" on the Memory screen.
+`GET /memory/facts/{id}/sources` returns them, and `GET /sessions/{id}/facts` the facts that only one conversation taught.
 Facts saved by an older version name only their conversation, so their messages aren't known.
 
 Forgetting can't reach copies outside those files: backups, the `.damaged-*` copies of a broken database, logs, files and schedules that Hachi wrote for you, and what the model provider or a chat app received.

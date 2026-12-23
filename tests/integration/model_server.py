@@ -44,6 +44,8 @@ class ModelServer(ThreadingHTTPServer):
         self.calls: list[dict[str, Any]] = []
         # What happens while it reads a message for facts.
         self.before_facts: Callable[[], None] = lambda: None
+        # What happens between the first part of an answer and the rest.
+        self.during_answer: Callable[[], None] = lambda: None
         self._arrived = threading.Condition()
 
     @property
@@ -140,7 +142,12 @@ class ModelHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
         self.end_headers()
-        self.wfile.write(text.encode())
+        first, separator, rest = text.partition("\n\n") if stream else (text, "", "")
+        self.wfile.write((first + separator).encode())
+        if rest:
+            self.wfile.flush()
+            self.server.during_answer()
+            self.wfile.write(rest.encode())
 
     def log_message(self, format: str, *args: Any) -> None:
         """Keep the server quiet."""

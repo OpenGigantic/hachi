@@ -218,3 +218,13 @@ class SessionLinks:
             )
             self._conn.commit()
         return updated.rowcount > 0
+
+    def undo_close(self, saved_id: str) -> None:
+        """Let a conversation be carried on again that :meth:`close` marked as closed.
+
+        Args:
+            saved_id: The conversation.
+        """
+        with self._lock:
+            self._conn.execute("UPDATE sessions SET closed_at = NULL WHERE id = ?", (saved_id,))
+            self._conn.commit()

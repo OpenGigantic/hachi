@@ -42,6 +42,12 @@ class _ResumeMixin(_RuntimeBase):
         )
         return bool(closed)
 
+    def undo_session_close(self, saved_id: str) -> None:
+        """Let a conversation be carried on again, because it couldn't be deleted."""
+        self._with_session_store(
+            lambda store: store.links.undo_close(saved_id), create_if_missing=False
+        )
+
     def resume_saved_session(self, saved: SavedSession) -> AgentSession | None:
         """Return the agent of *saved*, started if there is none.
 

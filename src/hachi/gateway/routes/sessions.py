@@ -241,8 +241,10 @@ def _add_message_routes(
         with person_attached(), answering as turn:
             result = control_plane.send_message(session_id=target, prompt=augmented)
         result.update(session_id=session_id, turn_id=turn.turn_id)
-        # Persist only on success (send_message raises on failure → left retryable).
-        if store is not None:
+        # Persist only on success (send_message raises on failure → left retryable), and
+        # not when the conversation was deleted while the turn ran (BB-471).
+        sessions = control_plane.saved_sessions
+        if store is not None and (sessions is None or sessions.find(target, caller_hash)):
             store.save_idempotent_response(target, idem_key, result)
         return result
 

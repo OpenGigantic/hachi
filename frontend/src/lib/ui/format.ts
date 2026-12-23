@@ -60,6 +60,17 @@ export function fmtDate(ts: number): string {
   return DATE_FMT.format(new Date(ts));
 }
 
+const LONG_DATE_FMT = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+/** Format a unix-ms timestamp as "12 July 2026", for use in a sentence. */
+export function fmtLongDate(ts: number): string {
+  return LONG_DATE_FMT.format(new Date(ts));
+}
+
 /**
  * Format a unix-ms timestamp as a relative human label.
  * < 60s → "just now"; < 1h → "Nm ago"; < 24h → "Nh ago"; older → fmtDate.

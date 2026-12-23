@@ -4372,3 +4372,35 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A request waits for the one with the same key that runs now, and then gets its response.
 - Avoid: A check for something that is saved at the end misses everything that is still under way.
 - Locked by: `tests/integration/test_turn_events.py`.
+### BB-471: Deleting a conversation during a turn left that turn behind
+
+- Symptom: You deleted a conversation while Hachi was still answering in it.
+  The conversation left the list, but the last message stayed in `sessions.db`, in pending jobs, and in a new digest that recall reads, and the answer stayed among the saved replies.
+- Root cause: The deletion ran at once, and the turn it interrupted wrote its records afterwards, when it ended.
+  The log of past messages has no link to the conversation, so nothing refused the late write.
+- Fix: After the agent of a deleted conversation has stopped, `forget_late_writes` deletes what its last turn wrote.
+  The message route doesn't save a reply for a conversation that is gone.
+- Avoid: A delete isn't finished while something that writes the same data still runs.
+  Delete again after the writer has stopped.
+- Locked by: `tests/integration/test_forgetting.py`.
+
+### BB-472: The web UI kept writing to a deleted conversation
+
+- Symptom: You deleted the open conversation while the list had another one.
+  The next message failed with "Connection reset", and a deletion during a turn left the deleted transcript on screen under the other conversation's title.
+- Root cause: The list has saved ids, but a conversation that started in the tab goes by its gateway id.
+  `deleteSessionLive` compared the two, which never match, so it didn't notice that the open conversation was gone.
+- Fix: `deleteConversation` asks the gateway which saved id belongs to the open conversation, and starts a new one if that is the one deleted.
+- Avoid: Before you compare two ids, check that both are saved ids or both are gateway ids.
+- Locked by: `frontend/src/features/conversation/deletion.test.tsx`.
+
+### BB-473: A failed deletion made the open conversation unusable
+
+- Symptom: The disk was full or the database was locked when you deleted the open conversation.
+  It stayed in the list, but every message to it was refused, and a locked database gave a 500 without a reason.
+- Root cause: `SavedSessions.close` marks the conversation as closed before it deletes the history, and nothing undid that.
+  The mark itself was made outside the code that reports a storage error.
+- Fix: If the history can't be deleted, the mark is removed again, so the next message resumes the conversation.
+  Both steps now answer 503 with the reason.
+- Avoid: When the second step of a change can fail, decide what happens to the first one.
+- Locked by: `tests/integration/test_forgetting.py`.

@@ -8,6 +8,7 @@ its owner. To every other caller the gateway answers as if the id didn't exist.
 from __future__ import annotations
 
 import secrets
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Protocol
@@ -30,6 +31,9 @@ class SavedSessionRuntime(Protocol):
 
     def mark_session_closed(self, saved_id: str) -> bool:
         """Mark a conversation as closed, and return whether it was open."""
+
+    def undo_session_close(self, saved_id: str) -> None:
+        """Let a conversation be carried on again, because it couldn't be deleted."""
 
     def unsaved_turn_events(self, gateway_id: str) -> list[GatewayEvent]:
         """Return the events of the turn that runs now, whose messages aren't saved yet."""
@@ -137,20 +141,35 @@ class SavedSessions:
 
         Raises:
             GatewayProtocolError: If there is no such session, or it was closed before.
+            GatewayUnavailableError: If the history couldn't be deleted. An open conversation
+                can still be carried on then.
         """
         saved = self._runtime.find_saved_session(session_id)
         if saved is None:
             return self._plane.close_session(session_id)
-        was_open = self._runtime.mark_session_closed(saved.saved_id)
+        try:
+            was_open = self._runtime.mark_session_closed(saved.saved_id)
+        except (sqlite3.Error, OSError) as exc:
+            raise GatewayUnavailableError(f"The conversation wasn't closed: {exc}") from exc
         was_live = self.is_live(saved.gateway_id)
         if was_live:
             self._plane.close_session(saved.gateway_id)
         if session_id == saved.saved_id:
-            if self._runtime.find_saved_session(session_id) is not None:
-                self._plane.close_session(session_id)
+            self._delete(saved, was_open=was_open)
         elif not (was_live or was_open):
             raise GatewayProtocolError("Unknown session_id")
         return {"session_id": session_id, "closed": True}
+
+    def _delete(self, saved: SavedSession, *, was_open: bool) -> None:
+        """Delete the history, unless the end of the agent did, and undo the closing if it fails."""
+        if self._runtime.find_saved_session(saved.saved_id) is None:
+            return
+        try:
+            self._plane.close_session(saved.saved_id)
+        except GatewayUnavailableError:
+            if was_open:
+                self._runtime.undo_session_close(saved.saved_id)
+            raise
 
     @contextmanager
     def _opened(self, gateway_id: str) -> Iterator[None]:

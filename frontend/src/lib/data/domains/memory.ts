@@ -5,8 +5,9 @@
 //   GET  /memory              → GatewayMemory → memGroups, blocked, proposed
 //   GET  /memory/recall       → GatewayRecallHit[] → recall
 //   POST /memory/facts        → add a fact; body: { group, text }; returns { id }
-//   DELETE /memory/facts/{id} → delete a fact by content-hash id; returns { ok }
+//   DELETE /memory/facts/{id} → delete the fact that an edit replaced; returns { ok }
 //
+// features/memory/data.ts deletes a fact for good and reads where it came from.
 // Edits use two requests. Confirm the replacement before removing the original.
 // ============================================================
 
@@ -169,7 +170,7 @@ export async function recallMemory(query: string): Promise<boolean> {
 registerLoader('memory', loadMemory);
 
 // ============================================================
-// Mutation wrappers: POST /memory/facts and DELETE /memory/facts/{id}
+// Mutation wrappers: POST /memory/facts, and DELETE for the fact that an edit replaced
 // ============================================================
 
 interface GatewayFactAddResponse {
@@ -216,25 +217,5 @@ export async function saveFact(groupId: string, factId: string, newText: string)
   } finally {
     invalidate('memory');
     await loadMemory();
-  }
-}
-
-/**
- * Delete a fact permanently. Optimistic removal fires via the store's
- * delFact action before this call.
- *
- * In MOCK mode: delegates entirely to the store action (optimistic-only).
- */
-export async function delFact(groupId: string, factId: string): Promise<void> {
-  if (USE_MOCKS) return; // store action already ran optimistically
-  try {
-    await apiSend<GatewayFactDeleteResponse>('DELETE', `/memory/facts/${factId}`);
-    // Bust the cache so the next route visit refetches, then reload immediately.
-    invalidate('memory');
-    await loadMemory();
-  } catch {
-    // Network errors surface the reconnecting banner via client.ts callback.
-    invalidate('memory');
-    void loadMemory(); // best-effort revert: puts the fact back if it still exists
   }
 }

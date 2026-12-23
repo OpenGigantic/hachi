@@ -1,0 +1,8 @@
+.fact {
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-medium);
+}
+
+.note {
+  color: var(--hachi-muted);
+}

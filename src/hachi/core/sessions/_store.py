@@ -918,13 +918,12 @@ class SessionStore:
             True if a session with that ID existed and was deleted; False otherwise.
         """
         with self._lock:
-            cur = self._conn.execute("SELECT id FROM sessions WHERE id = ?", (session_id,))
-            if cur.fetchone() is None:
-                return False
+            # A turn that ends after its session was deleted is logged all the same (BB-471).
+            self._conn.execute("DELETE FROM interaction_log WHERE session_id = ?", (session_id,))
             self._conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
-            self._conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            deleted = self._conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             self._conn.commit()
-        return True
+        return deleted.rowcount > 0
 
     def count_sessions_before(self, cutoff_iso: str) -> int:
         """Count all sessions eligible for cleanup, including empty sessions."""
