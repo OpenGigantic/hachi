@@ -4443,3 +4443,24 @@ The agent pays far more attention to a comment beside the function than to a doc
   `hachi skill graph`, `viz`, and `report` still cover only the user's folder.
 - Avoid: Two views of the same thing load it with the same function.
 - Locked by: `tests/unit/cli/test_skill_library_commands.py`.
+
+### BB-449: A web page without a token said "Hachi is ready" and "connected"
+
+- Symptom: The address that `hachi serve` prints opened a page that looked signed in, while the gateway refused every request with 401.
+  A second tab next to a signed-in one did the same.
+- Root cause: The page treated "no error yet" and "not allowed" like "all is well", and nothing looked at the 401.
+- Fix: `SignInGate` in `frontend/src/features/sign-in` shows the app only after the gateway has answered.
+  A 401 with the code `unauthorized` shows a form that says where the token is, and keeps an accepted token for the tab as before.
+  A second tab still asks for the token, because whether tabs may share it is an open security decision.
+- Avoid: Show a good state only after something confirmed it.
+- Locked by: `frontend/src/features/sign-in/SignInGate.test.tsx`.
+
+### BB-452: An idle web page kept saying "connected" after the gateway stopped
+
+- Symptom: 40 seconds after the gateway stopped, an idle page still said "connected".
+  After a failed request, "Reconnecting" stayed until the next request, although the gateway was back.
+- Root cause: Only requests change the state (BB-263), and an idle page sends none.
+- Fix: `useGatewayHeartbeat` asks `/health` every 10 seconds while the page is visible, and every 3 seconds while the gateway is away.
+  When the gateway is back, the page loads its session list, spend, and settings again.
+- Avoid: A state that is shown all the time needs a check that runs all the time.
+- Locked by: `frontend/src/lib/hooks/useGatewayHeartbeat.test.ts`.

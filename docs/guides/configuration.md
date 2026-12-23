@@ -627,6 +627,11 @@ The page moves the token into `sessionStorage` for that tab and removes the frag
 The server panel and the logs print the base URL only.
 `HACHI_NO_BROWSER=1`, or a browser that refuses to open, leaves you with the base URL to open yourself, without the token.
 
+A page without a valid token shows a sign-in form instead of the app.
+Paste the token there, or a link that ends in `#token=<token>`.
+The token is the value of `HACHI_GATEWAY_API_TOKEN` when you set it, the content of `HACHI_GATEWAY_API_TOKEN_FILE` when you set that, and otherwise the content of `~/.hachi/gateway-token`.
+Each tab signs in on its own, and closing the tab forgets the token.
+
 ## Channels & outbound calls
 
 | Variable | Default | Purpose |
