@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import httpx
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -40,3 +41,23 @@ def test_an_error_whose_body_nobody_read_still_has_a_reason() -> None:
     error = httpx.HTTPStatusError("Bad Request", request=request, response=response)
 
     assert failed_turn_message(error) == "AI provider returned HTTP 400."
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (404, "The model `gpt-4o-mini` does not exist."),
+        (400, "Function tools with reasoning_effort are not supported for this model."),
+    ],
+)
+def test_a_model_that_cannot_answer_tells_how_to_choose_another(status: int, reason: str) -> None:
+    """BB-478: providers remove models, and some refuse tools in the interface that Hachi uses."""
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    response = httpx.Response(status, json={"error": {"message": reason}}, request=request)
+    error = httpx.HTTPStatusError("refused", request=request, response=response)
+
+    message = failed_turn_message(error)
+
+    assert reason in message
+    assert "hachi models" in message
+    assert "hachi config-set provider.model" in message

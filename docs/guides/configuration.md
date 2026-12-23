@@ -108,7 +108,7 @@ Below is a compact summary by section.
 | Key | Type | Default | Effect |
 |-----|------|---------|--------|
 | `kind` | str | `"anthropic"` | LLM backend selector |
-| `model` | str | `"claude-haiku-4-5"` | Model id sent to the provider |
+| `model` | str | `"claude-haiku-5-5"` | Model id sent to the provider |
 | `base_url` | str\|null | `null` | Base URL of the provider's server, such as a proxy. It needs its own key |
 | `api_key_env` | str\|null | `null` | [SENSITIVE] Env var holding the API key. It wins over the provider's usual variable |
 | `api_key_ref` | str\|null | `null` | [SENSITIVE] Secret-store reference |
@@ -244,7 +244,7 @@ The most a call could use is the prompt plus `agent.max_tokens` of output.
 Sub-agents count toward the session, turn, and daily caps of the session that started them.
 
 - A cap smaller than one call refuses every call.
-  With the default `agent.max_tokens` of 8192, the first call of a session can use about 18,000 tokens, which is about $0.05 on `claude-haiku-4-5` and $0.27 on `claude-opus-4-8`.
+  With the default `agent.max_tokens` of 8192, the first call of a session can use about 18,000 tokens, which is about $0.01 on `claude-haiku-5-5` and $0.27 on `claude-opus-4-8`.
   The refusal names the cap, what is spent, and the estimate.
   Raise the cap or lower `agent.max_tokens`, then start a new session.
 - A cost cap needs a model with a known price.
@@ -322,7 +322,7 @@ If there is more, Hachi is told how much is missing, and reads on in the file wi
 
 | Key | Type | Default | Effect |
 |-----|------|---------|--------|
-| `default_model` | str | `"claude-haiku-4-5"` | Fallback model id |
+| `default_model` | str | `"claude-haiku-5-5"` | Fallback model id |
 | `auto` | bool | `false` | Derive smart-default routing from the model registry |
 | `capabilities` | dict[str, list[str]] | `{}` | Ordered candidate model-id lists per capability |
 | `model_overrides` | list | `[]` | Extra ModelDescriptor dicts (highest registry precedence) |
@@ -435,7 +435,7 @@ When a server announces that its tools changed, Hachi asks for the new list afte
 ```toml
 [provider]
 kind = "anthropic"
-model = "claude-haiku-4-5"
+model = "claude-haiku-5-5"
 api_key_env = "ANTHROPIC_API_KEY"
 
 [permissions]
@@ -528,7 +528,7 @@ This is the closest Windows equivalent of the `export VAR=...` pattern used in U
 | `GOOGLE_AI_API_KEY` | unset | Alias for `GEMINI_API_KEY` (checked if the primary is unset). |
 | `CHATGPT_SESSION_TOKEN` | unset | Browser session cookie for the `chatgpt-web` unofficial provider. |
 | `CHATGPT_ACCESS_TOKEN` | unset | Pre-resolved JWT access token for `chatgpt-web` (alternative to session cookie). |
-| `HACHI_MODEL` | `claude-haiku-4-5` | Override the configured model id. |
+| `HACHI_MODEL` | `claude-haiku-5-5` | Override the configured model id. |
 | `HACHI_MAX_TOKENS` | `8192` | Max output tokens per LLM call. |
 
 Supported provider kinds: `anthropic`, `openai-compatible`, `openrouter`, `groq`, `together`, `deepseek`, `ollama`, `gemini`, `chatgpt-web`.
@@ -538,11 +538,18 @@ Supported provider kinds: `anthropic`, `openai-compatible`, `openrouter`, `groq`
 ```toml
 [provider]
 kind = "anthropic"
-model = "claude-haiku-4-5"
+model = "claude-haiku-5-5"
 # Hard guardrail: when set, ONLY these models may be selected via /model.
 # Leave empty (or omit) to allow any model the provider exposes.
-allowed_models = ["claude-haiku-4-5", "claude-sonnet-5-6"]
+allowed_models = ["claude-haiku-5-5", "claude-sonnet-5-6"]
 ```
+
+Providers remove old models.
+A chat then ends with the provider's error 404, and Hachi tells you to list the models with `hachi models` and to choose one with `hachi config-set provider.model <name>`.
+
+On api.openai.com, Hachi turns off the reasoning of GPT-5.4 and newer models, because OpenAI doesn't combine it with tools in the chat interface that Hachi uses.
+A model whose reasoning can't be turned off, such as GPT-6 Astra, doesn't work with Hachi.
+On api.deepseek.com, Hachi turns off thinking.
 
 In the TUI, `/model` lists the models the provider currently exposes (discovered live via the provider's models API, falling back to a curated list when offline).
 If `allowed_models` is set, the list (and what `/model <name>` will switch to) is restricted to exactly those entries.
@@ -572,11 +579,22 @@ Until a server is set, the tool answers with the setting that is missing.
 | `HACHI_STT_BASE_URL` | `OPENAI_BASE_URL` or `https://api.openai.com/v1` | Whisper-compatible endpoint (e.g. Groq). It needs its own key. |
 | `HACHI_STT_MODEL` | `whisper-1` | Transcription model id. |
 
+OpenAI shuts down `whisper-1` on 26 February 2027.
+Before that day, set its replacement if you use OpenAI:
+
+```toml
+[voice]
+stt_model = "gpt-transcribe"
+```
+
 ### Voice output (text-to-speech)
 
 The `speak_text` tool synthesizes speech to a local audio file via an OpenAI-compatible `/audio/speech` endpoint.
 Text goes only to a server that you chose, by the same rule with `tts_api_key_env` and `HACHI_TTS_API_KEY`.
 The tool can't use ElevenLabs, so with `tts_provider = "elevenlabs"` only the web chat speaks.
+
+OpenAI shuts down `tts-1` and its other models for this endpoint on 6 January 2027.
+From then on, Hachi can speak through ElevenLabs or another server with the same endpoint, but not through OpenAI.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|

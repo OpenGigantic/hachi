@@ -8,8 +8,9 @@ builds the client for a call outside a turn, ``_routing`` picks a model for each
 by capability and budget, ``_cost`` tracks spend, ``_spend_scope`` holds what a session
 and its sub-agents share to enforce spending caps, ``_cache_observability`` breaks one
 call's usage into cache and cost figures, ``_answer_wait`` limits how long a client waits
-for its server, ``_provider_reply`` tells a model's reply from a web page, an error, or
-other text, ``_broken_reply`` keeps the part of a reply that arrived before the connection
+for its server, ``_provider_rules`` changes a request to what single providers want,
+``_provider_reply`` tells a model's reply from a web page, an error, or other text,
+``_broken_reply`` keeps the part of a reply that arrived before the connection
 broke, ``_stop_signal`` lets Stop end a wait for a model, and ``_well_formed_text`` keeps
 text that can't be encoded out of requests and replies.
 """
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
         today_utc_str,
     )
     from hachi.core.llm._provider_reply import ProviderReplyError, server_of
+    from hachi.core.llm._provider_rules import advise_on_refusal
     from hachi.core.llm._routing.capability import Capability
     from hachi.core.llm._routing.classifier import classify_turn_capability
     from hachi.core.llm._routing.descriptor import BUNDLED_MODEL_DEFAULTS, ModelDescriptor
@@ -116,6 +118,7 @@ _EXPORTS = {
     "tool_use_history_block": "_tool_call_metadata",
     "ProviderReplyError": "_provider_reply",
     "server_of": "_provider_reply",
+    "advise_on_refusal": "_provider_rules",
     "Capability": "_routing.capability",
     "classify_turn_capability": "_routing.classifier",
     "BUNDLED_MODEL_DEFAULTS": "_routing.descriptor",
@@ -159,6 +162,7 @@ __all__ = [
     "TokenUsage",
     "ToolCall",
     "UnconfiguredLLMClient",
+    "advise_on_refusal",
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
     "create_llm_client",

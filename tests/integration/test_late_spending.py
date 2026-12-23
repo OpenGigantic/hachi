@@ -82,7 +82,7 @@ def test_a_sub_agent_that_outlives_its_session_counts(
     session = boot()
     session.chat("hello")  # too short to be read for facts
     _finish_jobs()
-    total = _spent_today() + 0.006  # 1,000 tokens each way
+    total = _spent_today() + 0.0006  # 1,000 tokens each way on claude-haiku-5-5
 
     assert _delegate_without_waiting(session) == "timeout"
     session.shutdown()

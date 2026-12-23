@@ -37,7 +37,7 @@ from hachi.core.agent._delegation_terms import DEFAULT_TIMEOUT_SECONDS, delegati
 from hachi.core.agent._loop import AgentException, ExecutionLoop, ToolRegistry
 from hachi.core.agent._shortened_text import REPORT_ANSWER_CHARS, shorten
 from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, TurnOutcome, turn_outcome
-from hachi.core.config import get_hachi_paths
+from hachi.core.config import DEFAULT_MODEL, get_hachi_paths
 from hachi.core.llm import AnthropicClient, BaseLLMClient, Message
 from hachi.og_engine.parser import OGFile, parse_og_file
 
@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 # Constants
 # ==========================================
 
-DEFAULT_SUB_AGENT_MODEL = "claude-haiku-4-5"
+DEFAULT_SUB_AGENT_MODEL = DEFAULT_MODEL
 DEFAULT_MAX_ITERATIONS = 10
 _NO_ANSWER = "The sub-agent ended without an answer."
 ROLES_DIRECTORY_NAME = "roles"

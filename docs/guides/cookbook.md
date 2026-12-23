@@ -123,7 +123,7 @@ Edit `~/.config/hachi/settings.toml`:
 ```toml
 [provider]
 kind  = "anthropic"
-model = "claude-opus-4-8"
+model = "claude-opus-5-6"
 ```
 
 OpenAI:
@@ -131,7 +131,7 @@ OpenAI:
 ```toml
 [provider]
 kind  = "openai-compatible"
-model = "gpt-4o"
+model = "gpt-6-luna"
 # set OPENAI_API_KEY in your environment
 ```
 
@@ -159,7 +159,7 @@ OpenRouter (200+ models, one key):
 ```toml
 [provider]
 kind  = "openrouter"
-model = "anthropic/claude-opus-4"
+model = "openai/gpt-6-luna"
 # set OPENROUTER_API_KEY in your environment
 ```
 

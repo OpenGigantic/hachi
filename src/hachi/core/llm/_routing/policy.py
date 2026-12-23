@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
+from hachi.core.config import DEFAULT_MODEL
 from hachi.core.llm._routing.capability import Capability
 
 if TYPE_CHECKING:
@@ -42,7 +43,7 @@ class RoutingPolicy(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    default_model: str = "claude-haiku-4-5"
+    default_model: str = DEFAULT_MODEL
     capabilities: dict[Capability, list[str]] = {}
     auto: bool = False
 
@@ -210,14 +211,14 @@ class RoutingPolicy(BaseModel):
 
 
 def _get_provider_model(config: object) -> str:
-    """Extract ``provider.model`` from config, defaulting to ``claude-haiku-4-5``."""
+    """Extract ``provider.model`` from config, or the general default."""
     provider = getattr(config, "provider", None)
     if provider is not None:
-        return str(getattr(provider, "model", "claude-haiku-4-5"))
+        return str(getattr(provider, "model", DEFAULT_MODEL))
     # config might be a dict (legacy path)
     if isinstance(config, dict):
         cfg_dict: dict[str, object] = config
         provider_section = cfg_dict.get("provider", {})
         if isinstance(provider_section, dict):
-            return str(provider_section.get("model", "claude-haiku-4-5"))
-    return "claude-haiku-4-5"
+            return str(provider_section.get("model", DEFAULT_MODEL))
+    return DEFAULT_MODEL

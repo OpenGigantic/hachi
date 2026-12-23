@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from difflib import get_close_matches
 
+from rich.markup import escape
 from rich.padding import Padding
 from rich.prompt import Confirm, Prompt
 
@@ -27,6 +29,8 @@ from hachi.core.config import (
 )
 
 _KEY_REJECTED = (401, 403)
+# How many names to show when a provider doesn't have the model.
+_SHOWN_MODELS = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +156,8 @@ class _ConnectionAttempt:
                 inputs.console.print(f"  [green]✓[/green] {probe.message}")
                 self._persist_key(env_name)
                 self._choose_server_model(probe.models)
+                if not probe.lists_model(self._model):
+                    self._replace_missing_model(probe.models)
                 return
 
             reason = probe.message.replace(f" {self._kind} ", f" {label} ")
@@ -321,6 +327,15 @@ class _ConnectionAttempt:
                 description="installed locally",
                 confirmation="Using local model",
             )
+
+    def _replace_missing_model(self, models: Sequence[str]) -> None:
+        """Ask for another model, because the provider no longer has this one (BB-478)."""
+        similar = get_close_matches(self._model, models, n=_SHOWN_MODELS, cutoff=0.0)
+        self._inputs.console.print(
+            f"  [yellow]⚠[/yellow] The provider doesn't offer [bold]{escape(self._model)}[/bold]. "
+            f"Some that it has: {escape(', '.join(similar))}"
+        )
+        self._model = Prompt.ask("  Model id", default=similar[0], console=self._inputs.console)
 
     def _pick_model(
         self, models: Sequence[str], *, title: str, description: str, confirmation: str

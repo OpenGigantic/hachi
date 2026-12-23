@@ -31,9 +31,9 @@ imported_from_legacy = false
 #          | "together" | "deepseek" | "ollama"
 kind = "anthropic"
 
-# type: str, default: "claude-haiku-4-5"
+# type: str, default: "claude-haiku-5-5"
 # effect: model id sent to the provider.
-model = "claude-haiku-4-5"
+model = "claude-haiku-5-5"
 
 # type: str | null, default: null
 # effect: base URL for OpenAI-compatible / self-hosted endpoints.
@@ -66,7 +66,7 @@ model = "claude-haiku-4-5"
 # Register extra providers here; reference them in [routing.capabilities].
 # [providers.openai]
 # kind = "openai-compatible"
-# model = "gpt-4.1-mini"
+# model = "gpt-6-luna"
 # api_key_env = "OPENAI_API_KEY"   # [SENSITIVE]
 
 # [providers.ollama]
@@ -143,8 +143,8 @@ delete_files = true
 # agent.max_tokens of output) to what is already spent, and refuses the call if the
 # total would cross a cap. A cap smaller than one call refuses every call: with the
 # default agent.max_tokens, a first call can use about 18,000 tokens, which is about
-# $0.05 on claude-haiku-4-5 and $0.27 on claude-opus-4-8. The examples below suit
-# claude-haiku-4-5, so use higher cost caps for a model that costs more.
+# $0.01 on claude-haiku-5-5 and $0.27 on claude-opus-4-8. The examples below suit
+# claude-haiku-5-5, so use higher cost caps for a model that costs more.
 # Cost caps need a model with a known price. Use a token cap for any other model.
 # ---------------------------------------------------------------------------
 [limits]
@@ -305,9 +305,9 @@ scan_hook = "noop"
 # [routing]: multi-model capability routing
 # ---------------------------------------------------------------------------
 [routing]
-# type: str, default: "claude-haiku-4-5"
+# type: str, default: "claude-haiku-5-5"
 # effect: fallback model id when no capability-specific override matches.
-default_model = "claude-haiku-4-5"
+default_model = "claude-haiku-5-5"
 
 # type: bool, default: false
 # effect: when true, derive smart-default capability routing from the model registry.

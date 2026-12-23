@@ -130,7 +130,7 @@ function adaptAskRules(raw?: GatewayAskBeforeSettings): AskRule[] {
 function adaptProvider(raw?: GatewayProviderSettings): Provider {
   return {
     name: raw?.kind ?? 'anthropic',
-    model: raw?.model ?? 'claude-haiku-4-5',
+    model: raw?.model ?? 'claude-haiku-5-5',
     key: '', // intentionally blank: never expose secrets to the browser
   };
 }
@@ -202,7 +202,7 @@ async function _loadConfigImpl(): Promise<void> {
       useStore.getState().hydrate({
         safety: 'standard',
         safetyNotice: "Hachi's settings didn't load, so the safety level in force is unknown.",
-        provider: { name: 'anthropic', model: 'claude-haiku-4-5', key: '' },
+        provider: { name: 'anthropic', model: 'claude-haiku-5-5', key: '' },
         configLoaded: true,
       });
     }

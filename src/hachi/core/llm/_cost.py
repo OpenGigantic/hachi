@@ -69,6 +69,7 @@ _DEFAULT_PRICING = (0.0, 0.0)
 #
 # Sources (best-effort estimates, not billing-grade):
 #   whisper-1:          $0.006 / min   (OpenAI Whisper)
+#   gpt-transcribe:     $0.0045 / min  (OpenAI)
 #   tts-1:              $0.015 / 1k chars
 #   tts-1-hd:           $0.030 / 1k chars
 #   eleven_turbo_v2_5:  $0.30  / 1k chars  (ElevenLabs Turbo, ~0.3 USD/1k)
@@ -77,6 +78,7 @@ VOICE_PRICING: dict[str, dict[str, float]] = {
     # STT models, keyed by model id prefix, value = { "per_minute": <float> }
     "whisper-1": {"per_minute": 0.006},
     "whisper": {"per_minute": 0.006},
+    "gpt-transcribe": {"per_minute": 0.0045},
     # TTS models, keyed by model id prefix, value = { "per_1k_chars": <float> }
     "tts-1-hd": {"per_1k_chars": 0.030},
     "tts-1": {"per_1k_chars": 0.015},
@@ -358,7 +360,7 @@ def known_pricing(
             price = registry.pricing_for_model(model)
     if price is None:
         model = (model or "").lower()
-        prefixes = [prefix for prefix in _BUNDLED_PRICES if model.startswith(prefix)]
+        prefixes = [prefix for prefix in _BUNDLED_PRICES if model.startswith(prefix.lower())]
         if not prefixes:
             return None
         price = _BUNDLED_PRICES[max(prefixes, key=len)]

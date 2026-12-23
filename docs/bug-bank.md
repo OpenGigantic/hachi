@@ -5220,3 +5220,23 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The test sets Python's own Ctrl+C handler first, and puts the old one back.
 - Avoid: A test that sends a signal sets the handler that it needs.
 - Locked by: `test_ctrl_c_stops_the_wait_at_once`, run with Ctrl+C ignored.
+
+### BB-478: Hachi's default models no longer existed
+
+- Symptom: Setup chose models for Gemini, Groq, DeepSeek, and Together that these providers list as shut down.
+  Those for OpenAI and OpenRouter end on 14 January 2027.
+  Newer OpenAI models refused Hachi's requests, and DeepSeek's refused the second request of a task with tools.
+  A cost cap couldn't work with five of the defaults, because Hachi didn't know their prices.
+- Root cause: The names were written in many places and never compared with the providers' lists.
+  Setup checked the key, but not the model.
+  OpenAI's newer models want `max_completion_tokens`, and take tools only with `reasoning_effort` set to `none`.
+  DeepSeek thinks by default, and then wants its thoughts back with each request.
+- Fix: New defaults with known prices, and one `DEFAULT_MODEL` for Anthropic.
+  `_provider_rules.py` holds what a single provider wants.
+  Setup asks for another model when the provider doesn't list the chosen one.
+  A chat that fails because of its model says how to choose another.
+  A home that an earlier version set up without a choice still counts as not set up.
+- Still open: Tested against the documented rules, not against the real services of OpenAI, Gemini, Groq, DeepSeek, Together, and OpenRouter.
+- Avoid: Read the providers' deprecation pages before each release.
+  Name a default model in one place.
+- Locked by: `tests/unit/core/llm/test_current_models.py`, `test_setup_asks_for_a_model_that_the_provider_has`, and `test_a_model_that_cannot_answer_tells_how_to_choose_another`.

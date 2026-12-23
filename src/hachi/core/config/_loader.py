@@ -15,7 +15,7 @@ from hachi.core.config._paths import (
     ensure_directories,
     get_hachi_paths,
 )
-from hachi.core.config._settings import ResolvedConfig, default_config
+from hachi.core.config._settings import DEFAULT_MODEL, ResolvedConfig, default_config
 from hachi.core.config._settings_problems import find_unknown_keys, load_settings
 
 logger = logging.getLogger(__name__)
@@ -263,7 +263,7 @@ def _env_overrides(
             if explicit_model:
                 provider_payload["model"] = explicit_model
             elif not (has_openai or has_ollama) and base_kind != "anthropic":
-                provider_payload["model"] = "claude-haiku-4-5"
+                provider_payload["model"] = DEFAULT_MODEL
             result = _deep_merge(result, {"provider": provider_payload})
 
         if has_openai:
@@ -277,7 +277,7 @@ def _env_overrides(
             if explicit_model:
                 provider_payload["model"] = explicit_model
             elif not has_ollama and base_kind != "openai-compatible":
-                provider_payload["model"] = "gpt-4o-mini"
+                provider_payload["model"] = "gpt-6-luna"
             result = _deep_merge(result, {"provider": provider_payload})
 
         if has_ollama:

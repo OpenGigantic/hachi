@@ -94,7 +94,7 @@ function buildApplyPlan(answers: WizardAnswers): Record<string, unknown> {
   // from; the raw key itself is sent separately as `api_key` (below).
   const provider: Record<string, string> = {
     kind: 'anthropic',
-    model: 'claude-haiku-4-5',
+    model: 'claude-haiku-5-5',
     api_key_env: 'ANTHROPIC_API_KEY',
   };
   // If the user typed a non-empty key, send the RAW secret as `api_key`. The

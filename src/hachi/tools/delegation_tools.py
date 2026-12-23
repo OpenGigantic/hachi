@@ -111,8 +111,8 @@ DELEGATE_TASK_SCHEMA = {
                 "description": (
                     "Optional model override for this specific sub-agent. "
                     "When set, the sub-agent will be run with this model instead of the "
-                    "session default (e.g. 'claude-opus-4-5' for complex reasoning tasks "
-                    "or 'claude-haiku-4-5' for fast, cheap sub-tasks). "
+                    "session default (e.g. 'claude-opus-5-6' for complex reasoning tasks "
+                    "or 'claude-haiku-5-5' for fast, cheap sub-tasks). "
                     "Omit to use the session's configured sub-agent model."
                 ),
             },

@@ -2837,3 +2837,21 @@ With 60,000 tokens the history holds about 30 full tool results, and the whole p
 A larger history costs more for each step, but the provider reads most of it from its cache at a tenth of the price or half of it.
 A chat without tools seldom gets that long.
 The other limits still end a turn that goes wrong: the caps for cost and tokens, 10 minutes, 100 tool calls, and 3 identical calls in a row.
+
+## Default models, without reasoning on OpenAI and DeepSeek (2026-12-23)
+
+Found.
+Most of Hachi's default models were shut down or had a date for it (BB-478).
+OpenAI's newer models take tools in chat completions only when their reasoning is off.
+DeepSeek's models think by default, and a task with tools then has to send the thoughts back.
+
+Decided.
+Each provider's default is its low-cost model that supports tools, has a published price, and has no date for its end: Claude Haiku 5.5, GPT-6 Luna, Gemini 3.5 Flash-Lite, `openai/gpt-oss-120b` on Groq, Muse Glimmer 30B on Together, and DeepSeek Flash.
+Settings that name a model keep it.
+On api.openai.com and api.deepseek.com, Hachi turns reasoning off.
+Other addresses of OpenAI-compatible servers get only the fields that all of them know.
+
+Why.
+ADR-0006 keeps other providers on the chat completions interface.
+OpenAI's other interface, Responses, would allow tools together with reasoning, and needs its own client.
+DeepSeek without thinking works as `deepseek-chat` did.

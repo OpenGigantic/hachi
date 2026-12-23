@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent import read_ending
+from hachi.core.config import DEFAULT_MODEL
 from hachi.gateway._running_turns import RunningTurns
 from hachi.gateway._session_ownership import OwnerAccess
 from hachi.gateway._startup import GatewayStartup, startup_timeout_seconds
@@ -1286,7 +1287,7 @@ class GatewayControlPlane:
     def get_routing(self) -> Any:
         """Return the capability routing matrix. Serves GET /config/routing."""
         if self._get_routing is None:
-            return {"default_model": "claude-haiku-4-5", "capabilities": []}
+            return {"default_model": DEFAULT_MODEL, "capabilities": []}
         return self._get_routing()
 
     def set_routing(self, default_model: str, capabilities: dict[str, list[str]]) -> Any:

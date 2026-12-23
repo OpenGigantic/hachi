@@ -10,7 +10,12 @@ import httpx
 from fastapi.responses import JSONResponse
 
 from hachi.core.config import SettingsFileError
-from hachi.core.llm import LLMNotConfiguredError, ProviderReplyError, server_of
+from hachi.core.llm import (
+    LLMNotConfiguredError,
+    ProviderReplyError,
+    advise_on_refusal,
+    server_of,
+)
 from hachi.core.security import redact_secrets
 from hachi.gateway.schemas.errors import ErrorResponse
 
@@ -189,7 +194,8 @@ def explain_failed_call(exc: BaseException) -> str:
             )
         if reason == _status_alone(response):
             return reason
-        return f"The model provider answered with status {status}: {reason}"
+        advice = advise_on_refusal(status, reason)
+        return f"The model provider answered with status {status}: {reason} {advice}".rstrip()
     if request is None:
         return str(exc).strip() or type(exc).__name__
     # The SDK says only "Connection error.", and its cause says what happened.

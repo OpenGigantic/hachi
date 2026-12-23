@@ -221,7 +221,7 @@ class TestAddOrUpdateProvider:
                 {"kind": "anthropic", "model": "gemini-2.0-flash"},
             )
         assert result["kind"] == "anthropic"
-        assert result["model"] == "claude-haiku-4-5"
+        assert result["model"] == "claude-haiku-5-5"
 
     def test_kind_change_preserves_explicit_new_model(self) -> None:
         cfg = _make_config()
@@ -239,7 +239,7 @@ class TestAddOrUpdateProvider:
         ctx_load, ctx_write, _ = _patch_config(cfg)
         with ctx_load, ctx_write:
             result = add_or_update_provider("__primary__", {"kind": "gemini", "model": ""})
-        assert result["model"] == "gemini-2.0-flash"
+        assert result["model"] == "gemini-3.5-flash-lite"
 
     def test_primary_kind_change_clears_saved_routing(self) -> None:
         from hachi.core.config import RoutingSettings
@@ -256,9 +256,9 @@ class TestAddOrUpdateProvider:
         from hachi.core.llm import Capability
 
         assert cfg.routing is not None
-        assert cfg.routing.default_model == "claude-haiku-4-5"
+        assert cfg.routing.default_model == "claude-haiku-5-5"
         assert set(cfg.routing.capabilities) == {cap.value for cap in Capability}
-        assert all(models == ["claude-haiku-4-5"] for models in cfg.routing.capabilities.values())
+        assert all(models == ["claude-haiku-5-5"] for models in cfg.routing.capabilities.values())
 
     def test_primary_model_change_retargets_saved_routing(self) -> None:
         from hachi.core.config import RoutingSettings

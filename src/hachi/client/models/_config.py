@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from hachi.core.config import DEFAULT_MODEL
+
 
 @dataclass(frozen=True, slots=True)
 class SpendLimits:
@@ -49,7 +51,7 @@ class ConfigSnapshot:
         safety = tier_to_safety.get(tier, "standard")
         return cls(
             provider_kind=prov.get("kind") or "anthropic",
-            model=prov.get("model") or "claude-haiku-4-5",
+            model=prov.get("model") or DEFAULT_MODEL,
             tier=tier,
             safety=safety,
             enable_session_history=bool(mem.get("enable_session_history", True)),

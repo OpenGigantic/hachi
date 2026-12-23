@@ -17,6 +17,7 @@ from hachi.cli.commands.gateway import (
 )
 from hachi.cli.launch import _launch_assistant
 from hachi.core.config import (
+    DEFAULT_MODEL,
     OnboardingService,
     SettingsFileError,
     find_ready_provider,
@@ -351,7 +352,7 @@ def setup(
     provider = find_ready_provider(service) or {
         "kind": "anthropic",
         "api_key_env": "ANTHROPIC_API_KEY",
-        "model": "claude-haiku-4-5",
+        "model": DEFAULT_MODEL,
     }
 
     answers: dict[str, object] = {"provider": provider}

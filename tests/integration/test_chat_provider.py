@@ -217,4 +217,4 @@ def test_with_no_provider_set_the_first_key_found_picks_it(
     boot().chat(f"Please remember this. {SECRET}")
 
     assert decoy.requests == []
-    assert chosen.chats == [("claude-haiku-4-5", OWN_KEY)]
+    assert chosen.chats == [("claude-haiku-5-5", OWN_KEY)]

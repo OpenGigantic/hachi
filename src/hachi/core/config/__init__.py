@@ -60,6 +60,7 @@ if TYPE_CHECKING:
         takes_anthropic_key,
     )
     from hachi.core.config._settings import (
+        DEFAULT_MODEL,
         EvalReportSettings,
         EventsSettings,
         JobsSettings,
@@ -128,6 +129,7 @@ _EXPORTS = {
     "HachiPaths": "_paths",
     "ensure_directories": "_paths",
     "get_hachi_paths": "_paths",
+    "DEFAULT_MODEL": "_settings",
     "EvalReportSettings": "_settings",
     "EventsSettings": "_settings",
     "JobsSettings": "_settings",
@@ -152,6 +154,7 @@ _EXPORTS = {
 
 __all__ = [
     "ANTHROPIC_ADDRESS",
+    "DEFAULT_MODEL",
     "DEFAULT_TIMEZONE",
     "PROVIDER_KEY_URLS",
     "EvalReportSettings",

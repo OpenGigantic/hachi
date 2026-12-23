@@ -62,11 +62,11 @@ def test_quick_setup_persists_and_reloads_gemini(tmp_path: Path) -> None:
 
     plan = service.quick_setup(kind="gemini", permission_tier="guided")
     assert plan.answers["provider"]["kind"] == "gemini"
-    assert plan.answers["provider"]["model"] == "gemini-2.0-flash"
+    assert plan.answers["provider"]["model"] == "gemini-3.5-flash-lite"
 
     loaded = load_effective_config(paths=paths)
     assert loaded.provider.kind == "gemini"
-    assert loaded.provider.model == "gemini-2.0-flash"
+    assert loaded.provider.model == "gemini-3.5-flash-lite"
 
 
 # ── Regression 2: apply_setup writes device-permissions.og ───────────────────

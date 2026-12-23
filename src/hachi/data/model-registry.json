@@ -524,7 +524,7 @@
     "supports_streaming": true,
     "supports_prompt_caching": false,
     "tier_rank": 15,
-    "status": "active"
+    "status": "deprecated"
   },
   {
     "id": "gpt-4o-mini",
@@ -547,7 +547,7 @@
     "supports_streaming": true,
     "supports_prompt_caching": false,
     "tier_rank": 35,
-    "status": "active"
+    "status": "deprecated"
   },
   {
     "id": "gpt-4.1",
@@ -569,7 +569,7 @@
     "supports_streaming": true,
     "supports_prompt_caching": false,
     "tier_rank": 14,
-    "status": "active"
+    "status": "deprecated"
   },
   {
     "id": "gpt-4.1-mini",
@@ -592,7 +592,7 @@
     "supports_streaming": true,
     "supports_prompt_caching": false,
     "tier_rank": 34,
-    "status": "active"
+    "status": "deprecated"
   },
   {
     "id": "o3",
@@ -613,7 +613,7 @@
     "supports_streaming": true,
     "supports_prompt_caching": false,
     "tier_rank": 10,
-    "status": "active"
+    "status": "deprecated"
   },
   {
     "id": "o3-mini",
@@ -634,7 +634,7 @@
     "supports_streaming": true,
     "supports_prompt_caching": false,
     "tier_rank": 20,
-    "status": "active"
+    "status": "deprecated"
   },
   {
     "id": "o4-mini",
@@ -655,7 +655,7 @@
     "supports_streaming": true,
     "supports_prompt_caching": false,
     "tier_rank": 19,
-    "status": "active"
+    "status": "deprecated"
   },
   {
     "id": "gemini-2.5-pro",
@@ -678,7 +678,7 @@
     "supports_streaming": true,
     "supports_prompt_caching": true,
     "tier_rank": 12,
-    "status": "active"
+    "status": "deprecated"
   },
   {
     "id": "gemini-2.5-flash",
@@ -748,6 +748,156 @@
     "supports_streaming": true,
     "supports_prompt_caching": false,
     "tier_rank": 11,
+    "status": "active"
+  },
+  {
+    "id": "gpt-6-luna",
+    "provider": "openai",
+    "display_name": "GPT-6 Luna",
+    "capabilities": [
+      "REASONING",
+      "CODING",
+      "VISION",
+      "LONG_CONTEXT",
+      "TITLE_GENERATION",
+      "COMPACTION",
+      "SUMMARIZATION"
+    ],
+    "context_window": 1050000,
+    "max_output": 128000,
+    "input_per_mtok": 0.1,
+    "output_per_mtok": 0.5,
+    "cache_read_mult": 0.1,
+    "cache_write_mult": 1.25,
+    "long_prompt_tokens": 272000,
+    "long_prompt_mult": 2.0,
+    "supports_tools": true,
+    "supports_streaming": true,
+    "supports_prompt_caching": true,
+    "tier_rank": 33,
+    "status": "active"
+  },
+  {
+    "id": "openai/gpt-6-luna",
+    "provider": "openrouter",
+    "display_name": "GPT-6 Luna (OpenRouter)",
+    "capabilities": [
+      "REASONING",
+      "CODING",
+      "VISION",
+      "LONG_CONTEXT",
+      "TITLE_GENERATION",
+      "COMPACTION",
+      "SUMMARIZATION"
+    ],
+    "context_window": 1050000,
+    "max_output": 128000,
+    "input_per_mtok": 0.1,
+    "output_per_mtok": 0.5,
+    "cache_read_mult": 0.1,
+    "cache_write_mult": 1.25,
+    "long_prompt_tokens": 272000,
+    "long_prompt_mult": 2.0,
+    "supports_tools": true,
+    "supports_streaming": true,
+    "supports_prompt_caching": true,
+    "tier_rank": 33,
+    "status": "active"
+  },
+  {
+    "id": "gemini-3.5-flash-lite",
+    "provider": "google",
+    "display_name": "Gemini 3.5 Flash-Lite",
+    "capabilities": [
+      "REASONING",
+      "CODING",
+      "VISION",
+      "LONG_CONTEXT",
+      "TITLE_GENERATION",
+      "COMPACTION",
+      "SUMMARIZATION"
+    ],
+    "context_window": 1048576,
+    "max_output": 65536,
+    "input_per_mtok": 0.3,
+    "output_per_mtok": 2.5,
+    "cache_read_mult": 0.1,
+    "cache_write_mult": 1.0,
+    "supports_tools": true,
+    "supports_streaming": true,
+    "supports_prompt_caching": true,
+    "tier_rank": 33,
+    "status": "active"
+  },
+  {
+    "id": "deepseek-flash",
+    "provider": "deepseek",
+    "display_name": "DeepSeek Flash",
+    "capabilities": [
+      "REASONING",
+      "CODING",
+      "VISION",
+      "LONG_CONTEXT",
+      "TITLE_GENERATION",
+      "COMPACTION",
+      "SUMMARIZATION"
+    ],
+    "context_window": 1000000,
+    "max_output": 384000,
+    "input_per_mtok": 0.3,
+    "output_per_mtok": 1.2,
+    "cache_read_mult": 0.02,
+    "cache_write_mult": 1.0,
+    "supports_tools": true,
+    "supports_streaming": true,
+    "supports_prompt_caching": true,
+    "tier_rank": 33,
+    "status": "active"
+  },
+  {
+    "id": "openai/gpt-oss-120b",
+    "provider": "groq",
+    "display_name": "GPT-OSS 120B (Groq)",
+    "capabilities": [
+      "REASONING",
+      "CODING",
+      "TITLE_GENERATION",
+      "COMPACTION",
+      "SUMMARIZATION"
+    ],
+    "context_window": 131072,
+    "max_output": 65536,
+    "input_per_mtok": 0.33,
+    "output_per_mtok": 0.71,
+    "cache_read_mult": 0.52,
+    "cache_write_mult": 1.0,
+    "supports_tools": true,
+    "supports_streaming": true,
+    "supports_prompt_caching": true,
+    "tier_rank": 33,
+    "status": "active"
+  },
+  {
+    "id": "meta-models/Muse-Glimmer-30B",
+    "provider": "together",
+    "display_name": "Muse Glimmer 30B (Together)",
+    "capabilities": [
+      "REASONING",
+      "CODING",
+      "TITLE_GENERATION",
+      "COMPACTION",
+      "SUMMARIZATION"
+    ],
+    "context_window": 131072,
+    "max_output": 131072,
+    "input_per_mtok": 0.35,
+    "output_per_mtok": 1.5,
+    "cache_read_mult": 0.12,
+    "cache_write_mult": 1.0,
+    "supports_tools": true,
+    "supports_streaming": true,
+    "supports_prompt_caching": true,
+    "tier_rank": 33,
     "status": "active"
   }
 ]

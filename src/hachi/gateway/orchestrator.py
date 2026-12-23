@@ -35,6 +35,7 @@ from hachi.core.agent import (
     read_ending,
 )
 from hachi.core.config import (
+    DEFAULT_MODEL,
     ResolvedConfig,
     get_hachi_paths,
     permissions_in_force,
@@ -2444,9 +2445,7 @@ def boot_agent(
     brain_prompt = load_brain()
 
     provider_config = config.get("provider", {})
-    model_name = provider_config.get("model") or config.get("agent", {}).get(
-        "model", "claude-haiku-4-5"
-    )
+    model_name = provider_config.get("model") or config.get("agent", {}).get("model", DEFAULT_MODEL)
     max_tokens = config.get("agent", {}).get("max_tokens", 8192)
 
     # ------------------------------------------------------------------

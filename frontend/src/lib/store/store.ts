@@ -445,7 +445,7 @@ const domainDefaults = (): Omit<State, 'operator' | 'theme'> => ({
   allowedFolders: USE_MOCKS ? allowedFolders : [],
   allowedCommands: USE_MOCKS ? allowedCommands : [],
   opTools: USE_MOCKS ? opTools : [],
-  provider: { name: 'anthropic', model: 'claude-sonnet-4-5', key: '' },
+  provider: { name: 'anthropic', model: 'claude-haiku-5-5', key: '' },
   configLoaded: false,
   loaded: {
     approvals: false,

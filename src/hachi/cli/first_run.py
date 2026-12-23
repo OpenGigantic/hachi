@@ -13,6 +13,7 @@ from rich.prompt import Prompt
 
 from hachi.cli.wizard import CUSTOM_ENDPOINT_KIND, PROVIDER_CATALOG, ProviderSpec
 from hachi.core.config import (
+    DEFAULT_MODEL,
     PROVIDER_KEY_URLS,
     InvalidCostCapError,
     OnboardingService,
@@ -116,7 +117,7 @@ def _apply_quick_setup_if_needed() -> None:
 
     provider = find_ready_provider(service) or {
         "kind": "anthropic",
-        "model": "claude-haiku-4-5",
+        "model": DEFAULT_MODEL,
         "api_key_env": "ANTHROPIC_API_KEY",
     }
 

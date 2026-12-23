@@ -88,7 +88,7 @@ def test_update_provider_accepts_supported_kinds(monkeypatch) -> None:
         {"provider": {"kind": "anthropic", "model": "gpt-4.1-mini"}}
     )
     assert anthropic["provider"]["kind"] == "anthropic"
-    assert anthropic["provider"]["model"] == "claude-haiku-4-5"
+    assert anthropic["provider"]["model"] == "claude-haiku-5-5"
 
     openai = runtime.update_provider(
         {"provider": {"kind": "openai-compatible", "model": "gpt-4.1-mini"}}
@@ -310,8 +310,8 @@ def test_update_provider_kind_change_clears_saved_routing(monkeypatch) -> None:
 
     runtime.update_provider({"provider": {"kind": "openai-compatible"}})
 
-    assert cfg.routing.default_model == "gpt-4o-mini"
-    assert cfg.routing.capabilities["reasoning"] == ["gpt-4o-mini"]
+    assert cfg.routing.default_model == "gpt-6-luna"
+    assert cfg.routing.capabilities["reasoning"] == ["gpt-6-luna"]
 
 
 def test_validate_provider_reports_expected_warnings_and_errors() -> None:

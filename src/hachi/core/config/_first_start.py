@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 # another tier, so the same provider table is a choice when it comes from there.
 _AUTOMATIC_SETUP_TIERS = (None, "lightning")
 
+# Models that earlier versions wrote when nobody had chosen one (BB-478).
+_EARLIER_DEFAULT_MODELS = ("claude-haiku-4-5",)
+
 
 def load_saved_settings(paths: HachiPaths) -> ResolvedConfig:
     """Read the user's settings file by itself, without environment variables.
@@ -89,6 +92,8 @@ def _is_written_by_default(provider: object) -> bool:
         return False
     default = ProviderSettings().model_dump(exclude_none=True)
     complete = {**default, **provider}
+    if complete["model"] in _EARLIER_DEFAULT_MODELS:
+        complete["model"] = default["model"]
     return complete in (default, {**default, "api_key_env": "ANTHROPIC_API_KEY"})
 
 

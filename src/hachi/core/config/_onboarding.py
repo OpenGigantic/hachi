@@ -30,7 +30,7 @@ from hachi.core.config._paths import (
 from hachi.core.config._permission_tier import save_permission_tier
 from hachi.core.config._provider_answers import apply_connection_answers
 from hachi.core.config._provider_keys import locate_server, sendable_key_variable
-from hachi.core.config._settings import PermissionTier, ProviderKind
+from hachi.core.config._settings import DEFAULT_MODEL, PermissionTier, ProviderKind
 from hachi.core.storage import atomic_write_json, quarantine_corrupt_file
 from hachi.gateway.workspace import install_optional_skill_pack
 
@@ -108,17 +108,17 @@ def provider_requires_api_key(
 # Used by the conversational quickstart so non-technical users don't have to know
 # model identifiers.
 _PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
-    "anthropic": {"model": "claude-haiku-4-5", "api_key_env": "ANTHROPIC_API_KEY"},
-    "openai-compatible": {"model": "gpt-4o-mini", "api_key_env": "OPENAI_API_KEY"},
-    "openrouter": {"model": "openai/gpt-4o-mini", "api_key_env": "OPENROUTER_API_KEY"},
-    "groq": {"model": "llama-3.3-70b-versatile", "api_key_env": "GROQ_API_KEY"},
+    "anthropic": {"model": DEFAULT_MODEL, "api_key_env": "ANTHROPIC_API_KEY"},
+    "openai-compatible": {"model": "gpt-6-luna", "api_key_env": "OPENAI_API_KEY"},
+    "openrouter": {"model": "openai/gpt-6-luna", "api_key_env": "OPENROUTER_API_KEY"},
+    "groq": {"model": "openai/gpt-oss-120b", "api_key_env": "GROQ_API_KEY"},
     "together": {
-        "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        "model": "meta-models/Muse-Glimmer-30B",
         "api_key_env": "TOGETHER_API_KEY",
     },
-    "deepseek": {"model": "deepseek-chat", "api_key_env": "DEEPSEEK_API_KEY"},
+    "deepseek": {"model": "deepseek-flash", "api_key_env": "DEEPSEEK_API_KEY"},
     "ollama": {"model": "llama3.1", "api_key_env": ""},
-    "gemini": {"model": "gemini-2.0-flash", "api_key_env": "GEMINI_API_KEY"},
+    "gemini": {"model": "gemini-3.5-flash-lite", "api_key_env": "GEMINI_API_KEY"},
     "chatgpt-web": {"model": "gpt-4o", "api_key_env": "CHATGPT_SESSION_TOKEN"},
 }
 
@@ -161,6 +161,15 @@ class ProviderProbeResult:
     status_code: int | None = None
     latency_ms: int | None = None
     models: list[str] = field(default_factory=list)
+
+    def lists_model(self, model: str) -> bool:
+        """Return whether the provider has *model*, or names no models at all.
+
+        A list can hold only the dated name of a model, such as ``claude-haiku-4-5-20251001``.
+        """
+        return not self.models or any(
+            name == model or name.startswith(f"{model}-20") for name in self.models
+        )
 
 
 # Key portal URLs displayed inline during guided setup when a user needs a key.

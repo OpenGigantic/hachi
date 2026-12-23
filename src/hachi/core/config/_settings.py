@@ -19,6 +19,9 @@ ProviderKind = Literal[
 ]
 PermissionTier = Literal["sandbox", "guided", "unrestricted"]
 
+# The model when nobody chose one. _PROVIDER_DEFAULTS has those of the other providers.
+DEFAULT_MODEL = "claude-haiku-5-5"
+
 
 class ConfigMeta(BaseModel):
     """The config file's version, and whether it was imported from a legacy file."""
@@ -46,7 +49,7 @@ class ProviderSettings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     kind: ProviderKind = "anthropic"
-    model: str = "claude-haiku-4-5"
+    model: str = DEFAULT_MODEL
     base_url: str | None = None
     api_key_ref: str | None = None
     api_key_env: str | None = None
@@ -359,7 +362,7 @@ class RoutingSettings(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    default_model: str = "claude-haiku-4-5"
+    default_model: str = DEFAULT_MODEL
     auto: bool = False
     capabilities: dict[str, list[str]] = Field(default_factory=dict)
     model_overrides: list[Any] = Field(default_factory=list)

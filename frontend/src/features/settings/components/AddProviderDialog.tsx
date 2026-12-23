@@ -38,7 +38,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: false,
-    modelPlaceholder: 'claude-haiku-4-5',
+    modelPlaceholder: 'claude-haiku-5-5',
     defaultBaseUrl: '',
   },
   {
@@ -47,7 +47,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: true,
     needsKey: true,
     headers: true,
-    modelPlaceholder: 'gpt-4o-mini',
+    modelPlaceholder: 'gpt-6-luna',
     defaultBaseUrl: 'https://api.openai.com/v1',
   },
   {
@@ -56,7 +56,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: true,
-    modelPlaceholder: 'anthropic/claude-3.5-sonnet',
+    modelPlaceholder: 'openai/gpt-6-luna',
     defaultBaseUrl: '',
   },
   {
@@ -65,7 +65,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: true,
-    modelPlaceholder: 'llama-3.1-70b-versatile',
+    modelPlaceholder: 'openai/gpt-oss-120b',
     defaultBaseUrl: '',
   },
   {
@@ -74,7 +74,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: true,
-    modelPlaceholder: 'meta-llama/Llama-3-70b',
+    modelPlaceholder: 'meta-models/Muse-Glimmer-30B',
     defaultBaseUrl: '',
   },
   {
@@ -83,7 +83,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: true,
-    modelPlaceholder: 'deepseek-chat',
+    modelPlaceholder: 'deepseek-flash',
     defaultBaseUrl: '',
   },
   {
@@ -92,7 +92,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: false,
-    modelPlaceholder: 'gemini-2.0-flash',
+    modelPlaceholder: 'gemini-3.5-flash-lite',
     defaultBaseUrl: '',
   },
   {
@@ -464,7 +464,7 @@ export function AddProviderDialog({
                   className={panelStyles.input}
                   value={allowedRaw}
                   onChange={(e) => setAllowedRaw(e.target.value)}
-                  placeholder="e.g. claude-haiku-4-5, claude-sonnet-4-6"
+                  placeholder="e.g. claude-haiku-5-5, claude-sonnet-5-6"
                 />
               </div>
 

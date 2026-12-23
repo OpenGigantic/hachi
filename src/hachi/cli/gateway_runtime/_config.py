@@ -308,17 +308,17 @@ class _ConfigMixin(_RuntimeBase):
         Falls back to a current static list when the provider API is unreachable or
         no API key is configured.  The configured default model is always present.
 
-        Keep the static fallback list current. It includes claude-opus-4-8,
-        claude-sonnet-4-6, and claude-haiku-4-5.
+        The static list goes out of date, so replace a model that its provider removes.
         """
         # Current static fallback lists per provider kind.
         _STATIC_FALLBACK: dict[str, list[str]] = {
             "anthropic": [
-                "claude-haiku-4-5",
-                "claude-sonnet-4-6",
+                "claude-haiku-5-5",
+                "claude-sonnet-5-6",
+                "claude-opus-5-6",
                 "claude-opus-4-8",
             ],
-            "openai-compatible": ["gpt-4.1-mini", "gpt-4.1"],
+            "openai-compatible": ["gpt-6-luna", "gpt-5.4-mini"],
             "ollama": ["llama3.1:8b", "qwen2.5-coder:7b"],
         }
         config = load_effective_config()

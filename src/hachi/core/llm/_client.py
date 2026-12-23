@@ -18,11 +18,17 @@ import anthropic
 import httpx
 from pydantic import BaseModel, Field
 
-from hachi.core.config import default_api_key_env_for, read_env, sendable_key_variable
+from hachi.core.config import (
+    DEFAULT_MODEL,
+    default_api_key_env_for,
+    read_env,
+    sendable_key_variable,
+)
 from hachi.core.llm import _provider_reply
 from hachi.core.llm import _tool_call_metadata as _tc_meta
 from hachi.core.llm._answer_wait import CONNECT_SECONDS, AnthropicHttpClient, ModelHttpClient
 from hachi.core.llm._anthropic_access import KeyNames, require_own_key, resolve_anthropic_access
+from hachi.core.llm._provider_rules import choose_model, follow_provider_rules
 from hachi.core.llm._saved_key import read_saved_key
 from hachi.core.security import SecretStore
 
@@ -307,7 +313,7 @@ class AnthropicClient(BaseLLMClient):
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "claude-haiku-4-5",
+        model: str = DEFAULT_MODEL,
         max_tokens: int = 4096,
         timeout: float | None = None,
         base_url: str | None = None,
@@ -640,7 +646,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         if adapted_tools:
             payload["tools"] = adapted_tools
             payload["tool_choice"] = "auto"
-        return headers, payload
+        return headers, follow_provider_rules(payload, self.base_url)
 
     @staticmethod
     def _parse_tool_calls(raw_calls: list[Any]) -> list[ToolCall]:
@@ -938,7 +944,7 @@ def create_llm_client(
 ) -> BaseLLMClient:
     """Build an LLM client from provider config plus secret references."""
     kind = str(provider_config.get("kind", "anthropic")).lower()
-    model = str(provider_config.get("model", "claude-haiku-4-5"))
+    model = choose_model(kind, provider_config.get("model"))
     api_key_ref = provider_config.get("api_key_ref")
     api_key_env = provider_config.get("api_key_env")
     base_url = provider_config.get("base_url")
@@ -988,13 +994,9 @@ def create_llm_client(
         # Falls back to GEMINI_API_KEY then GOOGLE_AI_API_KEY env vars.
         if not api_key:
             api_key = _resolve_api_key("GEMINI_API_KEY") or _resolve_api_key("GOOGLE_AI_API_KEY")
-        resolved_base = str(base_url or _OPENAI_COMPAT_PRESETS["gemini"])
-        # Default model if caller left the generic "claude-haiku-4-5" unchanged.
-        if model == "claude-haiku-4-5":
-            model = "gemini-2.0-flash"
         return _openai_client(
             extra_headers,
-            base_url=resolved_base,
+            base_url=str(base_url or _OPENAI_COMPAT_PRESETS["gemini"]),
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
@@ -1024,7 +1026,7 @@ def create_llm_client(
         )
         return ChatGPTWebClient(  # type: ignore[no-any-return]
             session_token=session_token,
-            model=model if model != "claude-haiku-4-5" else "gpt-4o",
+            model=model,
             max_tokens=max_tokens,
         )
 
