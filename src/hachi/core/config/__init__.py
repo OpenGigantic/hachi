@@ -8,8 +8,9 @@ misspelled keys and bad values in the file, ``_cost_caps`` checks a spending cap
 user sets, ``_enforced_caps`` adds the caps that the environment sets, ``_paths``
 resolves Hachi's folders, ``_timezones`` resolves the user's timezone, ``_permission_tier``
 saves the permission tier and tells which one is in force, ``_onboarding`` runs
-first-run setup, ``_first_start`` keeps that setup off a provider the user chose, and
-``_suggestion_chips`` picks the starter prompts.
+first-run setup, ``_first_start`` keeps that setup off a provider the user chose,
+``_installation`` tells how Hachi was installed, and ``_suggestion_chips`` picks the
+starter prompts.
 """
 
 from typing import TYPE_CHECKING
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from hachi.core.config._cost_caps import InvalidCostCapError, parse_cost_cap
     from hachi.core.config._enforced_caps import resolve_enforced_caps
     from hachi.core.config._first_start import load_saved_settings, write_first_permissions
+    from hachi.core.config._installation import install_command
     from hachi.core.config._loader import (
         load_effective_config,
         read_env,
@@ -91,6 +93,7 @@ _EXPORTS = {
     "resolve_enforced_caps": "_enforced_caps",
     "load_saved_settings": "_first_start",
     "write_first_permissions": "_first_start",
+    "install_command": "_installation",
     "load_effective_config": "_loader",
     "read_env": "_loader",
     "set_env": "_loader",
@@ -177,6 +180,7 @@ __all__ = [
     "find_unknown_keys",
     "forget_provider_api_key",
     "get_hachi_paths",
+    "install_command",
     "is_same_address",
     "load_effective_config",
     "load_saved_settings",

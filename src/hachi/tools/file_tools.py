@@ -16,6 +16,10 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.runtime.job_handlers import extract_now
+from hachi.core.storage import resolve_media_type
+from hachi.tools._file_reading import PART_PROPERTIES, take_part
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -76,6 +80,7 @@ READ_ATTACHMENT_SCHEMA: dict[str, Any] = {
                 "type": "string",
                 "description": "The file_id returned by attach_file or list_attachments.",
             },
+            **PART_PROPERTIES,
         },
         "required": ["file_id"],
     },
@@ -85,35 +90,6 @@ READ_ATTACHMENT_SCHEMA: dict[str, Any] = {
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-_MIME_BY_SUFFIX: dict[str, str] = {
-    ".txt": "text/plain",
-    ".md": "text/markdown",
-    ".csv": "text/csv",
-    ".json": "application/json",
-    ".yaml": "application/x-yaml",
-    ".yml": "application/x-yaml",
-    ".toml": "application/toml",
-    ".py": "text/x-python",
-    ".js": "text/x-javascript",
-    ".ts": "text/x-typescript",
-    ".java": "text/x-java-source",
-    ".c": "text/x-c",
-    ".cpp": "text/x-c++",
-    ".rs": "text/x-rust",
-    ".go": "text/x-go",
-    ".rb": "text/x-ruby",
-    ".sh": "text/x-shellscript",
-    ".pdf": "application/pdf",
-    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ".html": "text/html",
-    ".htm": "text/html",
-}
-
-
-def _infer_media_type(path: Path) -> str:
-    return _MIME_BY_SUFFIX.get(path.suffix.lower(), "application/octet-stream")
 
 
 def _get_pipeline() -> FilePipeline:
@@ -158,7 +134,7 @@ def _get_storage() -> Any:
 
 
 def _attach_file(path: str, media_type: str | None = None, **_: Any) -> str:
-    """Ingest *path* into the file store.
+    """Ingest *path* into the file store, and read its text.
 
     Returns a JSON string with the FileMeta fields.
     """
@@ -168,12 +144,12 @@ def _attach_file(path: str, media_type: str | None = None, **_: Any) -> str:
     if not p.is_file():
         return json.dumps({"error": f"Path is not a file: {path}"})
 
-    mime = media_type or _infer_media_type(p)
+    mime = resolve_media_type(p.name, media_type or "")
     try:
         pipeline = _get_pipeline()
         with p.open("rb") as fh:
             meta: FileMeta = pipeline.ingest(name=p.name, media_type=mime, data=fh)
-        return meta.model_dump_json()
+        return extract_now(meta).model_dump_json()
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
     except Exception as exc:
@@ -192,8 +168,12 @@ def _list_attachments(**_: Any) -> str:
         return json.dumps({"error": f"Failed to list attachments: {exc}"})
 
 
-def _read_attachment(file_id: str, **_: Any) -> str:
-    """Return extracted (guard_untrusted-wrapped) text for *file_id*."""
+def _read_attachment(file_id: str, offset: int = 0, limit: int | None = None, **_: Any) -> str:
+    """Return extracted (guard_untrusted-wrapped) text for *file_id*, or a part of it.
+
+    The text isn't put into JSON, which would count its line breaks twice and move the
+    offset at which the next part starts.
+    """
     # Reject path traversal.
     if "/" in file_id or "\\" in file_id or ".." in file_id:
         return json.dumps({"error": "Invalid file_id"})
@@ -206,21 +186,13 @@ def _read_attachment(file_id: str, **_: Any) -> str:
         if meta.status == "quarantined":
             return json.dumps({"error": "File is quarantined and cannot be read."})
         if meta.extracted_text_ref is None:
-            return json.dumps(
-                {
-                    "status": meta.status,
-                    "message": (
-                        "Extracted text not yet available. "
-                        f"Current status: {meta.status!r}. "
-                        "Try again after extraction completes."
-                    ),
-                }
-            )
+            reason = meta.problem or f"This file has no text. Its status is {meta.status!r}."
+            return json.dumps({"error": reason})
 
         storage = _get_storage()
         with storage.open(meta.extracted_text_ref) as fh:
             text = fh.read().decode("utf-8", errors="replace")
-        return json.dumps({"file_id": file_id, "name": meta.name, "text": text})
+        return take_part(text, offset, limit)
     except FileNotFoundError:
         return json.dumps({"error": f"Extracted text blob not found for {file_id!r}"})
     except Exception as exc:

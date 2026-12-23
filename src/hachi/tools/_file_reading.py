@@ -1,0 +1,89 @@
+"""Read a local file for the model, whole or in parts, as text that is labeled as data."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from hachi.core.llm import repair_text
+from hachi.core.security import take_guarded_part
+from hachi.core.storage import UnreadableFileError, extract_text, is_document, resolve_media_type
+from hachi.tools._file_labels import label_file_text
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+# The execution loop cuts a tool result here, so a longer part would lose its end.
+MAX_PART_CHARS = 8_000
+
+# prose: off
+PART_PROPERTIES: dict[str, Any] = {
+    "offset": {
+        "type": "integer",
+        "description": "Character to start at. Default 0.",
+    },
+    "limit": {
+        "type": "integer",
+        "description": f"Most characters to return, up to {MAX_PART_CHARS}.",
+    },
+}
+
+READ_FILE_SCHEMA: dict[str, Any] = {
+    "name": "read_file",
+    "description": (
+        "Read a local file as text, including PDF, Word, and Excel files. A result holds up to "
+        f"{MAX_PART_CHARS} characters; read on in a longer file with offset."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "string",
+                "description": "The absolute or relative path to the file to read.",
+            },
+            **PART_PROPERTIES,
+        },
+        "required": ["path"],
+    },
+}
+# prose: on
+
+
+def take_part(labeled: str, offset: int = 0, limit: int | None = None) -> str:
+    """Return the part of a labeled text that a tool call asks for.
+
+    Without an offset and a limit, that is the whole text, which the execution loop cuts
+    with a note about its length.
+    """
+    if not labeled or (offset <= 0 and limit is None):
+        return labeled
+    return take_guarded_part(labeled, offset, min(limit or MAX_PART_CHARS, MAX_PART_CHARS))
+
+
+def read_labeled_file(path: Path, offset: int = 0, limit: int | None = None) -> str:
+    """Return the labeled text of the file at *path*, or the error that reading it gave.
+
+    Args:
+        path: The file. The text of a PDF, Word, or Excel file is extracted.
+        offset: The first character to return, counted from 0.
+        limit: The most characters to return.
+    """
+    try:
+        content = read_text(path)
+    except (OSError, UnicodeError, UnreadableFileError) as exc:
+        return f"Error reading file: {exc}"
+    return take_part(label_file_text(content, path.name), offset, limit)
+
+
+def read_text(path: Path) -> str:
+    """Return the text of the file at *path*, extracted if it's a document.
+
+    Raises:
+        OSError: If the file can't be opened.
+        UnicodeError: If a file that isn't a document holds something else than UTF-8 text.
+        UnreadableFileError: If a document has no text that Hachi can read.
+    """
+    media_type = resolve_media_type(path.name)
+    if not is_document(media_type):
+        return path.read_text(encoding="utf-8")
+    with path.open("rb") as data:
+        return repair_text(extract_text(data, media_type))

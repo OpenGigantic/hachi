@@ -5,7 +5,8 @@ private: ``_atomic_io`` writes files so a crash never leaves half of one,
 ``_file_lock`` serializes writers across processes, ``_checkpoints`` keeps the
 copies that undo restores, ``_migrations`` upgrades SQLite schemas,
 ``_damaged_databases`` finds a damaged one and moves it aside, ``_full_text`` sets how
-SQLite searches text, and ``_files`` stores, scans, and extracts uploaded files.
+SQLite searches text, ``_files`` stores and scans uploaded files, and ``_file_text`` reads
+their text.
 """
 
 from typing import TYPE_CHECKING
@@ -28,6 +29,15 @@ if TYPE_CHECKING:
     )
     from hachi.core.storage._file_lock import file_lock
     from hachi.core.storage._file_spool import FileTooLargeError
+    from hachi.core.storage._file_text import (
+        DamagedFileError,
+        UnreadableFileError,
+        describe_readable_files,
+        extract_text,
+        is_document,
+        is_picture,
+        resolve_media_type,
+    )
     from hachi.core.storage._files import (
         ContentExtractor,
         FileMeta,
@@ -64,6 +74,13 @@ _EXPORTS = {
     "set_aside_database": "_damaged_databases",
     "file_lock": "_file_lock",
     "FileTooLargeError": "_file_spool",
+    "DamagedFileError": "_file_text",
+    "UnreadableFileError": "_file_text",
+    "describe_readable_files": "_file_text",
+    "extract_text": "_file_text",
+    "is_document": "_file_text",
+    "is_picture": "_file_text",
+    "resolve_media_type": "_file_text",
     "ContentExtractor": "_files",
     "FileMeta": "_files",
     "FileMetaStore": "_files",
@@ -90,6 +107,7 @@ __all__ = [
     "CheckpointManager",
     "ChecksumError",
     "ContentExtractor",
+    "DamagedFileError",
     "FileMeta",
     "FileMetaStore",
     "FilePipeline",
@@ -98,21 +116,27 @@ __all__ = [
     "NoOpScanner",
     "ScanResult",
     "StorageProvider",
+    "UnreadableFileError",
     "VirusScanHook",
     "_build_extractor_chain",
     "apply_migrations",
     "atomic_write_chunks",
     "atomic_write_json",
     "atomic_write_text",
+    "describe_readable_files",
+    "extract_text",
     "file_lock",
     "find_excerpt",
     "find_extractor",
     "find_words",
     "is_damage",
     "is_damaged_database",
+    "is_document",
+    "is_picture",
     "match_any_word",
     "quarantine_corrupt_file",
     "read_words",
+    "resolve_media_type",
     "set_aside_database",
     "split_unspaced",
     "split_unspaced_words",

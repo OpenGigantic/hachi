@@ -4372,3 +4372,62 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A request waits for the one with the same key that runs now, and then gets its response.
 - Avoid: A check for something that is saved at the end misses everything that is still under way.
 - Locked by: `tests/integration/test_turn_events.py`.
+
+### BB-453: An attached file that Hachi couldn't read was sent without a word
+
+- Symptom: You attached a PDF, a Word file, or a `.log` file in the web UI, and Hachi asked for the file or tried to read a made-up path.
+  Neither you nor the model was told that the file's text was missing, or that PDF and Word files need the `files` extra.
+- Root cause: The type of a file came from the browser, which calls a `.ts` file a video and doesn't know `.log`.
+  A type without a reader and a failed extraction only left a line in the log.
+- Fix: `src/hachi/core/storage/_file_text.py` takes the type from the file's name, reads a file of an unknown type if it holds text, and gives a reason for every file it can't read.
+  The reason is saved in the `problem` column of `files.db`, and it names the command that fits the installation (`install_command`).
+  The web UI shows it below the attachment before you send the message, the model gets it in one line, and `hachi doctor` lists the kinds of files that Hachi can read.
+- Avoid: When a step can't do its work, give the reason to the person and to the model, not only to the log.
+- Locked by: `tests/integration/test_attached_files.py`, `tests/unit/core/storage/test_file_text.py`, `tests/unit/core/config/test_install_command.py`, `tests/unit/cli/test_doctor_readable_files.py`, and `ConversationComposer.attachments.test.tsx`.
+
+### BB-454: The end of a long attachment was missing
+
+- Symptom: Hachi answered from the first page of an attached text file as if it was the whole file.
+- Root cause: The text was cut after 4,096 characters, and nothing told the model how to get the rest.
+  `read_attachment` had no way to start later in the file.
+- Fix: `src/hachi/gateway/attached_files.py` brings in up to 32,000 characters for all files of a message together.
+  Short files come in whole, and long ones share what is left.
+  A note below a cut text says how long the file is, and which call of `read_attachment` reads on.
+  A file over the limit of 5 per message is named too.
+- Avoid: Where you cut text for the model, say how much is missing and how to read it.
+- Locked by: `tests/integration/test_attached_files.py` and `tests/unit/tools/test_reading_long_files.py`.
+
+### BB-455: Your own message showed the text around an attached file
+
+- Symptom: After a turn or a reload, your message in the web UI held the whole text of the attached file, with the warning for the model that surrounds it.
+- Root cause: The web UI only recognized the block of a picture.
+- Fix: `frontend/src/lib/data/domains/messageAttachments.ts` reads every block that the gateway writes, and the message shows your words and the names of the files.
+  It takes blocks only off the end of a message, so your own words stay even if they look like one.
+- Avoid: When the gateway changes what it adds to a message, change `splitSentMessage` with it.
+- Locked by: `messageAttachments.test.ts`.
+
+### BB-456: The agent couldn't read past the start of a file, or read a PDF
+
+- Symptom: `read_file` returned the first 8,000 characters of a file, and the agent fell back to terminal commands for the rest.
+  For a PDF or Word file it returned an error about the encoding.
+- Root cause: The tool had no parameter for a position, and it didn't use the readers that attachments have.
+- Fix: `read_file` and `read_attachment` take `offset` and `limit`, and each part ends with its position and how much is left.
+  `read_file` reads PDF, Word, and Excel files with `extract_text`.
+- Avoid: Give a tool that can cut its result a way to read on, and count the positions in the text that the model sees.
+- Locked by: `tests/unit/tools/test_reading_long_files.py`.
+
+### BB-457: A file that the agent attached never had text
+
+- Symptom: After `attach_file`, `read_attachment` always said to try again after the extraction.
+- Root cause: Only the upload route of the gateway extracted the text.
+- Fix: `attach_file` and the upload route both call `extract_now`.
+- Avoid: When two ways lead to the same store, let both call the same function.
+- Locked by: `tests/unit/tools/test_reading_long_files.py`.
+
+### BB-458: Tables in .docx files were left out
+
+- Symptom: Hachi didn't see the content of a table in a Word file, and didn't say so.
+- Root cause: The reader went through the paragraphs of the document, and a table isn't one.
+- Fix: `read_word_text` goes through paragraphs and tables in their order, with one line for each row.
+- Avoid: Test a document reader with a table, not only with paragraphs.
+- Locked by: `tests/unit/core/storage/test_document_extraction.py`, which the `optional-extras` job in CI runs.

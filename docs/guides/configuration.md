@@ -308,6 +308,14 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 | `storage_backend` | str | `"local"` | Storage backend (`"local"` is the only active impl) |
 | `scan_hook` | str | `"noop"` | Virus-scan hook (`"clamav"` / `"cloudmersive"` are future seams) |
 
+You can attach up to 5 files to a message, or name a file by its path.
+Hachi reads any text file, whatever its name, and looks at PNG, JPEG, GIF, and WebP pictures.
+PDF, Word (`.docx`), and Excel (`.xlsx`) files need the [`files` extra](#optional-features-extras).
+If Hachi can't read an attached file, the reason is shown below it before you send the message.
+
+The text of all files of one message can be up to 32,000 characters long.
+If there is more, Hachi is told how much is missing, and reads on in the file with its tools when it needs to.
+
 ### [routing]
 
 | Key | Type | Default | Effect |
@@ -660,7 +668,12 @@ Some capabilities ship as optional dependency groups so the base install stays l
 | Extra | Install | Enables |
 |-------|---------|---------|
 | `browser` | `pip install 'hachi-og[browser]'` then `playwright install chromium` | Headless browser tools (`browse_web`, `browser_act`, `browser_screenshot`). Disabled in the `sandbox` permission tier; URLs are validated like other outbound calls. |
+| `files` | `pip install 'hachi-og[files]'` | The text of PDF, Word (`.docx`), and Excel (`.xlsx`) files, both attached and named by path. |
 | `tracing` | `pip install 'hachi-og[tracing]'` | OpenTelemetry tracing. Enable at runtime with `HACHI_TRACING=true` (console exporter); emits spans for LLM and tool calls. No-op when the extra is absent or the flag is unset. |
+
+`pip install` fits an installation in your own Python environment.
+If you used the installer script or `uv tool`, run `uv tool install 'hachi-og[files]'` instead, and with `pipx`, run `pipx install --force 'hachi-og[files]'`.
+Then restart Hachi.
 
 Google/Notion/Slack integrations need no extra install.
 They authenticate over `httpx` (a base dependency) via OAuth (Google) or pasted API tokens (Notion, Slack).

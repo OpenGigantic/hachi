@@ -115,3 +115,23 @@ def truncate_guarded(text: str, max_chars: int) -> str:
         return text
     note = f"[truncated: {len(content)} chars total, showing first {max_chars}]"
     return f"{before}{content[:max_chars]}{after}\n{note}"
+
+
+def take_guarded_part(text: str, offset: int, max_chars: int) -> str:
+    """Return the part of *text* that starts at *offset*, with its label and its position.
+
+    Positions count the characters of the content inside the label, as in
+    :func:`truncate_guarded`, so a reader can go on where that one cut.
+
+    Args:
+        text: A file's text, labeled or not.
+        offset: The first character of the part, counted from 0.
+        max_chars: Largest number of characters of content to return.
+    """
+    before, content, after = _split_label(text)
+    start = min(max(offset, 0), len(content))
+    end = min(start + max(max_chars, 1), len(content))
+    left = len(content) - end
+    note = f"[characters {start} to {end} of {len(content)}, {left} left"
+    note += f": read on with offset {end}]" if left else "]"
+    return f"{before}{content[start:end]}{after}\n{note}"

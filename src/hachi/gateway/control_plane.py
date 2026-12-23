@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from hachi.jobs.queue import JobQueue
 
 PROTOCOL_VERSION = "1.0"
+DEFAULT_MAX_PROMPT_CHARS = 100_000
 
 
 @dataclass(frozen=True)
@@ -184,7 +185,7 @@ class GatewayControlPlane:
         # Tavily live reload
         reload_search_tools: Callable[[], dict[str, Any]] | None = None,
         max_active_sessions: int = 100,
-        max_prompt_chars: int = 100_000,
+        max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS,
     ) -> None:
         self._readiness_probe = readiness_probe or (lambda: (True, []))
         self._on_connect = on_connect
@@ -266,7 +267,7 @@ class GatewayControlPlane:
         self._api_sessions: dict[str, str] = {}  # session_key -> session_id (facade sessions)
         self._connections_lock = threading.Lock()
         self._max_active_sessions = max(1, max_active_sessions)
-        self._max_prompt_chars = max(1, max_prompt_chars)
+        self.max_prompt_chars = max(1, max_prompt_chars)
         self.job_queue: JobQueue | None = None
         self._wake_queue_provider: Callable[[], JobQueue | None] | None = None
         self._wake_cleanup: Callable[[], None] | None = None
@@ -475,9 +476,9 @@ class GatewayControlPlane:
                 )
         if not normalized_prompt:
             raise GatewayProtocolError("prompt is required")
-        if len(prompt) > self._max_prompt_chars:
+        if len(prompt) > self.max_prompt_chars:
             raise GatewayProtocolError(
-                f"prompt exceeds max length of {self._max_prompt_chars} characters"
+                f"prompt exceeds max length of {self.max_prompt_chars} characters"
             )
 
         req = ChatRequest(session_id=normalized_session_id, prompt=normalized_prompt)

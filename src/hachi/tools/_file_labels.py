@@ -27,15 +27,6 @@ def label_file_text(text: str, name: str) -> str:
     return guard_untrusted(text, source=source)[0]
 
 
-def read_labeled_file(path: Path) -> str:
-    """Return the labeled text of the file at *path*, or the error that reading it gave."""
-    try:
-        content = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
-        return f"Error reading file: {exc}"
-    return label_file_text(content, path.name)
-
-
 def label_terminal_output(output: str, command: str = "") -> str:
     """Label what a command or a script printed, because it can print a file.
 

@@ -52,6 +52,18 @@ irm https://raw.githubusercontent.com/OpenGigantic/hachi/main/install.ps1 | iex
 
 You can also install with `uv tool install hachi-og` or `pipx install hachi-og`.
 
+### Read PDFs and other documents
+
+Hachi reads text files and looks at pictures without anything else.
+For PDF, Word, and Excel files, add the `files` extra (about 25 MB), then restart Hachi:
+
+```bash
+uv tool install 'hachi-og[files]'
+```
+
+If you installed with `pipx`, run `pipx install --force 'hachi-og[files]'` instead.
+`hachi doctor` shows which files Hachi can read, and the command for your installation.
+
 ### From source
 
 You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
