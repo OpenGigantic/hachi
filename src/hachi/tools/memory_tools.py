@@ -291,7 +291,10 @@ def register_session_tools(registry: ToolRegistry, session_store: SessionStore) 
                     },
                     "limit": {
                         "type": "integer",
-                        "description": "Maximum number of results (default 10).",
+                        "description": (
+                            "Most results to return. Leave it out for the usual number: 10 "
+                            "matches, or 40 messages when you only give days."
+                        ),
                     },
                 },
             },

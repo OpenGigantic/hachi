@@ -109,7 +109,7 @@ WITH said AS (
 )
 {_TURN}, said.total
 FROM said JOIN messages AS m ON m.id = said.id JOIN turn_origin AS o ON o.message_id = said.id
-WHERE said.place % ((said.total + ?1 - 1) / ?1) = 0 ORDER BY m.id
+WHERE said.place * ?1 % said.total < ?1 ORDER BY m.id
 """  # noqa: S608 (constants of this program)
 _NEWEST_OF_SESSION = f"""
 {_TURN}

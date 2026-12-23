@@ -85,6 +85,21 @@ def test_a_period_lists_what_was_said_in_it(say: Say, search: Callable[..., str]
     assert "thank-you" not in found
 
 
+@pytest.mark.parametrize(("limit", "shown"), [(4, 4), (5, 5), (6, 6), (50, 7)])
+def test_a_long_period_shows_as_many_messages_as_were_asked_for(
+    say: Say, search: Callable[..., str], limit: int, shown: int
+) -> None:
+    """BB-400: 5 of 7 messages were asked for, and 4 were shown."""
+    for day in range(1, 8):
+        say(f"2026-10-0{day}", f"Message number {day}.")
+
+    found = search(since="2026-10-01", until="2026-10-07", limit=limit)
+
+    assert found.count("Message number") == shown
+    assert f"{shown} of the 7 messages" in found
+    assert ("higher limit" in found) == (shown < 7)
+
+
 def test_words_and_a_period_narrow_each_other(say: Say, search: Callable[..., str]) -> None:
     say("2026-10-05", "What goes well with rice?")
     say("2026-11-20", "Is brown rice healthier?")

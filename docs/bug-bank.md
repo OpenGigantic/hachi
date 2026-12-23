@@ -4242,6 +4242,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: For each question that people ask about their history (what, when, who), check that the tool has a parameter for it.
 - Locked by: `tests/unit/tools/test_session_search_tool.py`.
 
+### BB-400: A list of a past period left out messages that were asked for
+
+- Symptom: Asked what was discussed at the end of October, Hachi listed 9 or 13 of 26 messages, and left out the one that mattered.
+- Root cause: `core_search_sessions` showed every second or third message to stay under the limit, so a limit of 20 gave 13.
+  The tool's description named a default of 10, so the model asked for 10 when a period lists 40.
+- Fix: The list has as many messages as the limit allows, spread over the period.
+  It says when there are more, and the description gives both usual numbers.
+- Avoid: Test a limit with totals that aren't a multiple of it, and read which arguments a real model sends.
+- Locked by: `tests/unit/tools/test_session_search_tool.py`.
+
 ### BB-396: Facts in other scripts overwrote each other
 
 - Symptom: After Hachi learned three things about you in Hindi, it knew only the last one.

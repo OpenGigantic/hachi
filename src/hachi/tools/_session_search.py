@@ -56,6 +56,8 @@ def search_past_sessions(
     if not listed:
         return "No past conversation is from that time."
     heading = f"{len(listed)} of the {total} messages that were sent to you in that time."
+    if len(listed) < total:
+        heading += f" For the rest, give fewer days or a higher limit (at most {_MAX_RESULTS})."
     if query.strip():
         heading = f"Nothing from that time mentions {query!r}. {heading}"
     return _write(heading, listed, query, _LISTED_CHARS)
