@@ -1,0 +1,139 @@
+"""Check and count the paid calls that tools and routes make outside the model loop (BB-384)."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Literal
+
+from hachi.core.agent._background_calls import (
+    CappedClient,
+    cap_job_client,
+    read_saved_caps,
+    refuse_call,
+)
+from hachi.core.agent._spend_guard import (
+    CallEstimate,
+    Cap,
+    crossed_cap_reason,
+    daily_caps,
+    reached_cap_reason,
+    scope_of,
+    session_caps,
+    turn_caps,
+    unenforced_cap_warning,
+)
+from hachi.core.llm import CostTracker, known_voice_cost, record_voice_usage
+
+if TYPE_CHECKING:
+    from hachi.core.llm import BaseLLMClient, LLMResponse, Message
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class SpendLimits:
+    """A session's spending caps, where 0 means there is none."""
+
+    session_tokens: int = 0
+    session_cost_usd: float = 0.0
+    turn_tokens: int = 0
+    turn_cost_usd: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechCall:
+    """One request to a speech server.
+
+    Attributes:
+        direction: Speech to text, or text to speech.
+        model: The model that the server uses.
+        units: Minutes of audio for speech to text, and characters for text to speech.
+        base_url: The server's address.
+    """
+
+    direction: Literal["stt", "tts"]
+    model: str
+    units: float
+    base_url: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DirectSpending:
+    """Keeps direct calls under the caps, and adds their cost to what was spent.
+
+    Attributes:
+        tracker: The tracker of the session that pays. Without one, only the saved daily
+            cap applies, and the cost goes to the daily ledger.
+        limits: The session's caps.
+    """
+
+    tracker: CostTracker | None = None
+    limits: SpendLimits = field(default_factory=SpendLimits)
+
+    def generate(
+        self,
+        client: BaseLLMClient,
+        messages: list[Message],
+        system_prompt: str,
+        *,
+        purpose: str,
+        feature: str,
+    ) -> LLMResponse:
+        """Send a model call and count it.
+
+        Args:
+            client: The client that sends the call.
+            messages: The conversation to send.
+            system_prompt: The instructions for the model.
+            purpose: What the call is for, as the log names it.
+            feature: What to record the call as.
+
+        Raises:
+            SpendCapReachedError: If a cap is reached or the call could cross one.
+        """
+        if self.tracker is None:
+            saved = cap_job_client(client, None, purpose, ledger_feature=feature)
+            return saved.generate(messages, system_prompt)
+        capped = CappedClient(client, self._read_caps, purpose, scope=scope_of(self.tracker))
+        response = capped.generate(messages, system_prompt)
+        self.tracker.record(capped.model, response.usage, feature=feature)
+        return response
+
+    def check_speech(self, call: SpeechCall) -> None:
+        """Refuse a speech call that could cross a cap, before it is sent.
+
+        Speech without a known price counts as $0, as a model call does, so a cost cap can't
+        stop it. The log says so once per session.
+
+        Raises:
+            SpendCapReachedError: If a cap is reached or the call would cross one.
+        """
+        caps = self._read_caps()
+        cost_usd = known_voice_cost(call.direction, call.model, call.units)
+        estimate = CallEstimate(input_tokens=0, output_tokens=0, cost_usd=cost_usd)
+        reason = reached_cap_reason(caps) or crossed_cap_reason(caps, estimate)
+        if reason is not None:
+            raise refuse_call("speech", reason)
+        warning = unenforced_cap_warning(caps, estimate, call.model, call.base_url)
+        if warning and scope_of(self.tracker).claim_warning(warning):
+            logger.warning("%s", warning, extra={"activity": warning})
+
+    def record_speech(self, call: SpeechCall) -> None:
+        """Count a speech call that the server answered."""
+        record_voice_usage(call.direction, call.model, call.units, tracker=self.tracker)
+
+    def _read_caps(self) -> tuple[Cap, ...]:
+        if self.tracker is None:
+            return read_saved_caps(None)
+        limits, scope = self.limits, scope_of(self.tracker)
+        start = scope.join_turn(self.tracker.snapshot())
+        return (
+            *session_caps(self.tracker, limits.session_tokens, limits.session_cost_usd),
+            *turn_caps(
+                self.tracker,
+                (limits.turn_tokens, limits.turn_cost_usd),
+                (start.total_tokens, start.estimated_cost_usd),
+            ),
+            *daily_caps(self.tracker, scope.daily_budget),
+        )

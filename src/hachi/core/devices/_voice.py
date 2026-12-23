@@ -343,6 +343,16 @@ class SpeechToText:
             in {"1", "true", "yes"},
         )
 
+    @property
+    def model(self) -> str:
+        """The model that the server uses."""
+        return self._model
+
+    @property
+    def base_url(self) -> str:
+        """The server's address."""
+        return self._base_url
+
     def is_configured(self) -> bool:
         return bool(self._api_key)
 
@@ -434,6 +444,16 @@ class TextToSpeech:
             allow_private=read_env("HACHI_REST_ALLOW_PRIVATE", "").strip().lower()
             in {"1", "true", "yes"},
         )
+
+    @property
+    def model(self) -> str:
+        """The model that the server uses."""
+        return self._model
+
+    @property
+    def base_url(self) -> str:
+        """The server's address."""
+        return self._base_url
 
     def is_configured(self) -> bool:
         return bool(self._api_key)

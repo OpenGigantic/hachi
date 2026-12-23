@@ -24,8 +24,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent import DirectSpending, SpeechCall
 from hachi.core.config import load_effective_config
 from hachi.core.devices import (
     AudioPlayer,
@@ -33,6 +35,7 @@ from hachi.core.devices import (
     TextToSpeech,
     VoiceError,
     probe_audio_info,
+    read_audio_minutes,
     summarize_transcript,
 )
 from hachi.core.providers import (
@@ -44,7 +47,16 @@ from hachi.core.providers import (
 from hachi.tools._file_labels import label_file_text
 from hachi.tools.os_tools import _normalize_user_path
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from hachi.core.agent import ToolRegistry
+    from hachi.tools.registration import BootDeps
+
 _BLOCKED_TIERS = {"sandbox"}
+
+# For a tool that no session pays for: it checks the saved daily cap.
+_DAILY_CAP_ONLY = DirectSpending()
 
 TRANSCRIBE_AUDIO_SCHEMA: dict[str, Any] = {
     "name": "transcribe_audio",
@@ -73,7 +85,18 @@ def _tier_blocked(gate: Any | None) -> str | None:
     return tier if tier in _BLOCKED_TIERS else None
 
 
-def _make_transcribe_audio(gate: Any | None, stt: SpeechToText | None) -> Callable[[str], str]:
+def _transcribe(stt: SpeechToText, recording: Path, spending: DirectSpending) -> str:
+    """Transcribe *recording*, unless its cost could cross a spending cap."""
+    call = SpeechCall("stt", stt.model, read_audio_minutes(recording), stt.base_url)
+    spending.check_speech(call)
+    text = stt.transcribe(recording)
+    spending.record_speech(call)
+    return text
+
+
+def _make_transcribe_audio(
+    gate: Any | None, stt: SpeechToText | None, spending: DirectSpending = _DAILY_CAP_ONLY
+) -> Callable[[str], str]:
     def transcribe_audio(path: str) -> str:
         tier = _tier_blocked(gate)
         if tier is not None:
@@ -89,7 +112,7 @@ def _make_transcribe_audio(gate: Any | None, stt: SpeechToText | None) -> Callab
         if not active.is_configured():
             return STT_SETUP
         try:
-            text = active.transcribe(target)
+            text = _transcribe(active, target, spending)
         except VoiceError as exc:
             return f"Transcription failed: {exc}"
         except Exception as exc:  # never propagate; the agent should recover/report
@@ -124,7 +147,9 @@ SPEAK_TEXT_SCHEMA: dict[str, Any] = {
 }
 
 
-def _make_speak_text(gate: Any | None, tts: TextToSpeech | None) -> Callable[..., str]:
+def _make_speak_text(
+    gate: Any | None, tts: TextToSpeech | None, spending: DirectSpending = _DAILY_CAP_ONLY
+) -> Callable[..., str]:
     def speak_text(text: str, path: str, voice: str = "") -> str:
         tier = _tier_blocked(gate)
         if tier is not None:
@@ -140,7 +165,10 @@ def _make_speak_text(gate: Any | None, tts: TextToSpeech | None) -> Callable[...
         if not active.is_configured():
             return f'{TTS_SETUP} This tool works only with tts_provider = "openai".'
         try:
+            call = SpeechCall("tts", active.model, len(text), active.base_url)
+            spending.check_speech(call)
             out = active.synthesize(text, target, voice=voice or None)
+            spending.record_speech(call)
         except VoiceError as exc:
             return f"Speech synthesis failed: {exc}"
         except Exception as exc:  # never propagate; the agent should recover/report
@@ -302,7 +330,7 @@ TRANSCRIBE_AND_SUMMARIZE_SCHEMA: dict[str, Any] = {
 
 
 def _make_transcribe_and_summarize(
-    gate: Any | None, stt: SpeechToText | None
+    gate: Any | None, stt: SpeechToText | None, spending: DirectSpending = _DAILY_CAP_ONLY
 ) -> Callable[..., str]:
     def transcribe_and_summarize(path: str, top_sentences: int = 3) -> str:
         tier = _tier_blocked(gate)
@@ -319,7 +347,7 @@ def _make_transcribe_and_summarize(
         if not active.is_configured():
             return STT_SETUP
         try:
-            transcript = active.transcribe(target)
+            transcript = _transcribe(active, target, spending)
         except VoiceError as exc:
             return f"Transcription failed: {exc}"
         except Exception as exc:  # never propagate
@@ -400,7 +428,7 @@ def register_voice_tools(
     resilience and capability-routing for free.  Explicit *stt* / *tts* arguments
     take precedence (back-compat: existing callers that pre-build the backends are
     unchanged).  When neither is provided, the tools read the saved settings at call
-    time.
+    time.  Their paid calls stay under the saved daily cap.
 
     Registers:
     - ``transcribe_audio``: STT, requires an API key
@@ -410,27 +438,53 @@ def register_voice_tools(
     - ``get_audio_info``: keyless metadata probe (stdlib ``wave`` for WAV)
     """
     # Prefer explicit args; fall back to registry resolution.
-    resolved_stt = stt or _resolve_stt_from_registry(provider_registry)
-    resolved_tts = tts or _resolve_tts_from_registry(provider_registry)
+    backends = _Backends(
+        stt=stt or _resolve_stt_from_registry(provider_registry),
+        tts=tts or _resolve_tts_from_registry(provider_registry),
+        player=player,
+    )
+    _register(registry, gate, backends, _DAILY_CAP_ONLY)
 
+
+def register_session_voice_tools(deps: BootDeps) -> None:
+    """Register the voice tools for a session, which caps and counts what they cost."""
+    backends = _Backends(
+        stt=_resolve_stt_from_registry(deps.provider_registry),
+        tts=_resolve_tts_from_registry(deps.provider_registry),
+    )
+    _register(deps.tool_registry, deps.gate, backends, deps.direct_spending())
+
+
+@dataclass(frozen=True, slots=True)
+class _Backends:
+    """What the tools use. A tool without its backend reads the settings when it runs."""
+
+    stt: SpeechToText | None = None
+    tts: TextToSpeech | None = None
+    player: AudioPlayer | None = None
+
+
+def _register(
+    registry: ToolRegistry, gate: object, backends: _Backends, spending: DirectSpending
+) -> None:
     registry.register(
         TRANSCRIBE_AUDIO_SCHEMA,
-        _make_transcribe_audio(gate, resolved_stt),
+        _make_transcribe_audio(gate, backends.stt, spending),
         group="voice",
     )
     registry.register(
         TRANSCRIBE_AND_SUMMARIZE_SCHEMA,
-        _make_transcribe_and_summarize(gate, resolved_stt),
+        _make_transcribe_and_summarize(gate, backends.stt, spending),
         group="voice",
     )
     registry.register(
         SPEAK_TEXT_SCHEMA,
-        _make_speak_text(gate, resolved_tts),
+        _make_speak_text(gate, backends.tts, spending),
         group="voice",
     )
     registry.register(
         PLAY_AUDIO_SCHEMA,
-        _make_play_audio(gate, player),
+        _make_play_audio(gate, backends.player),
         group="voice",
     )
     registry.register(

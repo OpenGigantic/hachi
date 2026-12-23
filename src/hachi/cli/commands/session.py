@@ -486,12 +486,13 @@ def session_retitle(
     With no SESSION_ID, titles every session that lacks one (oldest first). Pass a
     session ID or prefix to (re)title a single session; add --force to overwrite an
     existing title. Falls back to a truncation of the first message when no model
-    provider is configured.
+    provider is configured. A session keeps its title when a spending cap is reached.
     """
+    from hachi.cli.commands._session_titles import retitle_sessions
     from hachi.core.config import load_effective_config
     from hachi.core.llm import create_llm_client
     from hachi.core.security import create_default_secret_store
-    from hachi.core.sessions import SessionStore, generate_title
+    from hachi.core.sessions import SessionStore
 
     store = SessionStore()
 
@@ -537,47 +538,15 @@ def session_retitle(
     except Exception as exc:
         console.print(f"[yellow]No model client available ({exc}); using fallback titles.[/yellow]")
 
-    results: list[dict[str, str]] = []
     try:
-        for t in targets:
-            sid = str(t["id"])
-            meta = store.get_session(sid)
-            if meta and (meta.get("title") or "").strip() and not force:
-                continue
-            messages = store.get_session_messages(sid, limit=10)
-            first_user = next(
-                (m["content"] for m in messages if m.get("role") == "user" and m.get("content")),
-                "",
-            )
-            first_asst = next(
-                (
-                    m["content"]
-                    for m in messages
-                    if m.get("role") == "assistant" and m.get("content")
-                ),
-                "",
-            )
-            if not str(first_user).strip():
-                continue
-            title = generate_title(first_user, first_asst, llm_client=client)
-            store.set_session_title(sid, title)
-            results.append({"id": sid, "title": title})
+        session_ids = [str(t["id"]) for t in targets]
+        report = retitle_sessions(store, session_ids, client, force=force)
     finally:
         close = getattr(client, "close", None)
         if callable(close):
             close()
         store.shutdown()
 
-    if as_json:
-        print(json.dumps({"retitled": len(results), "sessions": results}, indent=2))
-        return
-
-    if not results:
-        console.print(
-            "[dim]Nothing to retitle: targeted sessions are already titled "
-            "(use --force to overwrite).[/dim]"
-        )
-        return
-    console.print(f"[green]Titled[/green] {len(results)} session(s):")
-    for r in results:
-        console.print(f"  [cyan]{r['id'][:12]}[/cyan]  {r['title']}")
+    report.show(console, as_json=as_json)
+    if report.refused and not report.titled:
+        raise typer.Exit(1)

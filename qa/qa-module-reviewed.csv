@@ -4,6 +4,7 @@ tests/integration/test_background_spending.py,LLM & Providers
 tests/integration/test_chat_provider.py,LLM & Providers
 tests/integration/test_speech_provider.py,LLM & Providers
 tests/integration/test_provider_key_address.py,LLM & Providers
+tests/integration/test_paid_tool_spending.py,LLM & Providers
 tests/integration/test_command_containment.py,Security & Trust
 tests/integration/test_damaged_database_start.py,Persistence & Data Integrity
 tests/integration/test_episodes_from_files.py,Memory & Context

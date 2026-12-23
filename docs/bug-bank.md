@@ -3873,6 +3873,20 @@ for (const logo of logos) {
   A setting that a provider can't use must stop with a message, because ignoring an address sends the text somewhere else.
 - Locked by: `tests/integration/test_provider_key_address.py`.
 
+### BB-384: Speech, images for another model, skill changes, and `retitle` ignored the spending caps
+
+- Symptom: `speak_text`, `transcribe_audio`, `transcribe_and_summarize`, `view_image` through another model, skill changes in the web chat, and `hachi session retitle` were sent after a cap was reached.
+  None of them appeared in `/spend`.
+  The voice routes were counted but not capped, and speech from ElevenLabs was counted at a twentieth of its price.
+- Root cause: The execution loop checks and counts only its own calls, and each of these places calls a provider directly.
+  The voice routes took the model from the settings, which don't name the model that ElevenLabs uses by default.
+- Fix: `DirectSpending` in `src/hachi/core/agent/_direct_calls.py` checks the session, turn, and daily caps before a direct call, and counts it once.
+  Skill changes and `retitle` use `cap_job_client`.
+  Speech without a known price counts as $0, and the log says that a cost cap can't stop it.
+  `retitle` leaves the title as it is when a cap refuses the call.
+- Avoid: Never call a paid service without a cap check before it and a record after it.
+- Locked by: `tests/integration/test_paid_tool_spending.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

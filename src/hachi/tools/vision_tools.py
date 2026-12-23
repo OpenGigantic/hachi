@@ -26,15 +26,20 @@ import base64
 import io
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 import httpx
 
-from hachi.core.agent import ToolResultBlocks
+from hachi.core.agent import DirectSpending, SpendCapReachedError, ToolResultBlocks
 from hachi.core.config import read_env
+from hachi.core.llm import Capability, Message, RouteConstraints
 from hachi.core.security import validate_outbound_url
 from hachi.tools.os_tools import _normalize_user_path
+
+if TYPE_CHECKING:
+    from hachi.core.llm import ModelRouter
+    from hachi.tools.registration import BootDeps
 
 # Anthropic-decodable image media types, keyed by lowercased file extension.
 _MEDIA_TYPES: dict[str, str] = {
@@ -316,12 +321,59 @@ def _build_image_blocks(
         ]
 
 
+def _ask_vision_model(
+    router: ModelRouter, spending: DirectSpending, loaded: tuple[bytes, str, str], focus: str
+) -> str | None:
+    """Return what a vision-capable model says about an image.
+
+    Args:
+        router: Selects the model.
+        spending: Keeps the call under the session's caps, and counts it.
+        loaded: The image, its media type, and its label.
+        focus: What the model should look for.
+
+    Returns:
+        The analysis, or why a spending cap refused it. None when no model could answer.
+    """
+    raw, media_type, label = loaded
+    try:
+        resolved = router.select(Capability.VISION, RouteConstraints(needs_vision=True))
+        vision_provider = getattr(resolved, "provider_kind", "") or resolved.descriptor.provider
+
+        # Resize before encoding.
+        raw, media_type = _resize_if_needed(raw, media_type)
+        is_anth = _provider_is_anthropic(vision_provider)
+        image_blocks = _build_image_blocks(raw, media_type, label, focus, is_anthropic=is_anth)
+
+        # Build a minimal one-turn conversation for the vision model.
+        vision_messages = [Message(role="user", content=image_blocks)]
+        _vision_sys = (
+            "You are a vision analysis assistant. "
+            "Describe the image and answer the user's question concisely."
+        )
+        vision_resp = spending.generate(
+            resolved.client,
+            vision_messages,
+            _vision_sys,
+            purpose="an image analysis",
+            feature="vision",
+        )
+        analysis = (vision_resp.content or "").strip() or "(no analysis returned)"
+        return f"[Vision analysis of '{label}' via {vision_provider}] {analysis}"
+    except SpendCapReachedError as exc:
+        return f"Image '{label}' was not analyzed: {exc}"
+    except Exception:
+        # No route, or a routing error: fall through to the graceful fallback (Step 3).
+        return None
+
+
 def _make_view_image(
     gate: Any | None,
     provider_kind: str,
     *,
     session_client: Any | None = None,
     router: Any | None = None,
+    spending: DirectSpending | None = None,
 ) -> Callable[..., ToolResultBlocks | str]:
     """Build the ``view_image`` callable.
 
@@ -344,7 +396,10 @@ def _make_view_image(
             exposes ``supports_vision=True`` the inline path is taken.
         router: Optional ModelRouter (from Slice 2.1).  Used to resolve a vision
             client when the session model lacks vision.
+        spending: Caps and counts the call to the vision model. Without it, the saved
+            daily cap applies.
     """
+    spending = spending or DirectSpending()
 
     def view_image(path: str, prompt: str = "") -> ToolResultBlocks | str:
         tier = _tier_blocked(gate)
@@ -384,41 +439,9 @@ def _make_view_image(
 
         # Step 2: try to route to a vision-capable model.
         if router is not None:
-            try:
-                from hachi.core.llm import Capability, Message, NoRouteError, RouteConstraints
-
-                resolved = router.select(Capability.VISION, RouteConstraints(needs_vision=True))
-                vision_client = resolved.client
-                vision_provider = (
-                    getattr(resolved, "provider_kind", "") or resolved.descriptor.provider
-                )
-
-                # Resize before encoding.
-                raw, media_type = _resize_if_needed(raw, media_type)
-                size_kb = max(1, len(raw) // 1024)
-                is_anth = _provider_is_anthropic(vision_provider)
-                image_blocks = _build_image_blocks(
-                    raw, media_type, label, focus, is_anthropic=is_anth
-                )
-
-                # Build a minimal one-turn conversation for the vision model.
-                vision_messages = [Message(role="user", content=image_blocks)]
-                _vision_sys = (
-                    "You are a vision analysis assistant. "
-                    "Describe the image and answer the user's question concisely."
-                )
-                vision_resp = vision_client.generate(
-                    vision_messages,
-                    system_prompt=_vision_sys,
-                )
-                analysis = (vision_resp.content or "").strip() or "(no analysis returned)"
-                return f"[Vision analysis of '{label}' via {vision_provider}] {analysis}"
-            except NoRouteError:
-                # Fall through to graceful fallback (Step 3).
-                pass
-            except Exception:
-                # Routing error: fall through gracefully.
-                pass
+            analysis = _ask_vision_model(router, spending, loaded, focus)
+            if analysis is not None:
+                return analysis
 
         # Step 3: no vision capability anywhere.
         size_kb = max(1, len(raw) // 1024)
@@ -469,3 +492,15 @@ def register_vision_tools(
         _make_view_image(gate, provider_kind, session_client=session_client, router=router),
         group="vision",
     )
+
+
+def register_session_vision_tools(deps: BootDeps) -> None:
+    """Register ``view_image`` for a session, which caps and counts what it costs."""
+    view_image = _make_view_image(
+        deps.gate,
+        deps.provider_kind,
+        session_client=deps.session_llm,
+        router=deps.router,
+        spending=deps.direct_spending(),
+    )
+    deps.tool_registry.register(VIEW_IMAGE_SCHEMA, view_image, group="vision")

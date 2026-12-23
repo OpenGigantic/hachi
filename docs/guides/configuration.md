@@ -225,6 +225,10 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 - Background calls count toward the daily cap, and Hachi checks the session and daily caps before each one.
   When a cap leaves no room, Hachi skips the call and logs which cap it was.
   The session then keeps a title made from your first message, the conversation is shortened without a summary, or the facts from that turn aren't saved to memory.
+- Speech and images that a tool sends to another model count toward the session, turn, and daily caps.
+  The microphone and read-aloud buttons in the web chat, skill changes, and `hachi session retitle` count toward the daily cap.
+  Hachi estimates the length of a recording from its file size, except for WAV files.
+  Speech from a model without a known price counts as $0, and no cap can stop it.
 
 ### [memory]
 

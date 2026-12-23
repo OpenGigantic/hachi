@@ -2,6 +2,7 @@
 
 The execution loop checks the caps before each call of a turn. Titles, summaries, and fact
 extraction don't go through the loop, so a client from this module checks for them (BB-368).
+The calls that tools and routes make are in ``_direct_calls``.
 """
 
 from __future__ import annotations
@@ -39,11 +40,22 @@ class SpendCapReachedError(HachiError):
     """Raised instead of sending a background call that could cross a spending cap."""
 
     def __init__(self, detail: str) -> None:
-        super().__init__(detail, code="llm.spend_cap")
+        super().__init__(detail, code="llm.spend_cap", http_status=402)
+
+
+def refuse_call(purpose: str, reason: str) -> SpendCapReachedError:
+    """Log that a call was skipped, and return the error to raise for it."""
+    line = f"Skipped {purpose}: {reason}"
+    logger.warning("%s", line, extra={"activity": line})
+    return SpendCapReachedError(reason)
 
 
 class CappedClient(BaseLLMClient):
-    """A model client that refuses a call when it could cross a spending cap."""
+    """A model client that refuses a call when it could cross a spending cap.
+
+    Attributes:
+        refusal: Why the last call was refused, for code whose caller hides the error.
+    """
 
     def __init__(
         self,
@@ -69,6 +81,7 @@ class CappedClient(BaseLLMClient):
         self._purpose = purpose
         self._scope = scope or SpendScope()
         self._ledger_feature = ledger_feature
+        self.refusal: str | None = None
 
     @property
     def model(self) -> str:
@@ -98,10 +111,9 @@ class CappedClient(BaseLLMClient):
         refusal = review_call(self._client, request, caps, self._scope).refusal
         if reason is None and refusal is not None:
             reason = refusal.reason
+        self.refusal = reason
         if reason is not None:
-            line = f"Skipped {self._purpose}: {reason}"
-            logger.warning("%s", line, extra={"activity": line})
-            raise SpendCapReachedError(reason)
+            raise refuse_call(self._purpose, reason)
         given = {name: value for name, value in request.items() if value}
         response = self._client.generate(**given)
         if self._ledger_feature:
@@ -141,15 +153,31 @@ def cap_session_client(
     return CappedClient(client, _read_caps, purpose, scope=scope, ledger_feature=ledger_feature)
 
 
-def cap_job_client(client: BaseLLMClient, session_id: str, purpose: str) -> CappedClient:
+def cap_job_client(
+    client: BaseLLMClient, session_id: str | None, purpose: str, *, ledger_feature: str = ""
+) -> CappedClient:
     """Keep a job's calls under the caps, which it reads from the settings and the database.
 
     A job can run in another process or after a restart, without the session's tracker.
+
+    Args:
+        client: The client for the calls.
+        session_id: The session that the calls are for, or None for only the daily cap.
+        purpose: What the calls are for, as the log names it.
+        ledger_feature: What to record the calls as in the daily ledger. Leave it empty
+            when the caller records them.
     """
-    return CappedClient(client, lambda: _read_saved_caps(session_id), purpose)
+    return CappedClient(
+        client, lambda: read_saved_caps(session_id), purpose, ledger_feature=ledger_feature
+    )
 
 
-def _read_saved_caps(session_id: str) -> tuple[Cap, ...]:
+def read_saved_caps(session_id: str | None) -> tuple[Cap, ...]:
+    """Return the saved caps with what the ledger and the session's row say was spent.
+
+    Args:
+        session_id: The session that pays, or None for only the daily cap.
+    """
     from hachi.core.sessions import SessionStore
 
     limits = load_effective_config().limits
@@ -161,17 +189,20 @@ def _read_saved_caps(session_id: str) -> tuple[Cap, ...]:
     try:
         store = SessionStore()
         try:
-            session = store.get_session(session_id) or {}
+            session = store.get_session(session_id or "") or {}
             spent_today = store.get_daily_spend(today_utc_str())
         finally:
             store.shutdown()  # BB-42
     except sqlite3.Error:
         logger.warning("Could not read what was spent, so no cap limits this call", exc_info=True)
         return ()
+    daily = Cap("daily", "cost", daily_usd, spent_today)
+    if session_id is None:
+        return (daily,)
     return (
         Cap("session", "token", session_tokens, session.get("total_tokens") or 0),
         Cap("session", "cost", session_usd, session.get("total_cost_usd") or 0.0),
-        Cap("daily", "cost", daily_usd, spent_today),
+        daily,
     )
 
 

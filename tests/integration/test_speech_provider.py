@@ -8,6 +8,7 @@ from __future__ import annotations
 import socket
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -68,7 +69,12 @@ def network(isolated_hachi_home: Path, monkeypatch: pytest.MonkeyPatch) -> Netwo
     monkeypatch.setattr("hachi.core.devices._voice._shared_http_client", client)
     monkeypatch.setattr("hachi.core.providers.speech._el_shared_client", client)
     public = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: public)
+    resolve = socket.getaddrinfo
+
+    def _resolve(host: str, *args: Any, **kwargs: Any) -> list[Any]:
+        return resolve(host, *args, **kwargs) if host == "127.0.0.1" else public
+
+    monkeypatch.setattr(socket, "getaddrinfo", _resolve)
     for name in SPEECH_VARIABLES:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "openai-key")

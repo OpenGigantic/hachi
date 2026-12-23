@@ -77,6 +77,11 @@ class OpenAICompatibleSpeechProvider:
         self._policy = retry_policy or RetryPolicy()
         self._recorder = HealthRecorder(provider_name, self._policy)
         self.name = provider_name
+        # Which model and server each direction uses, for the cost of a call.
+        self.stt_model = str(stt.model) if stt else ""
+        self.stt_url = str(stt.base_url) if stt else ""
+        self.tts_model = str(tts.model) if tts else ""
+        self.tts_url = str(tts.base_url) if tts else ""
 
     # ------------------------------------------------------------------
     # SpeechProvider protocol
@@ -278,6 +283,7 @@ class ElevenLabsSpeechProvider:
         self._policy = retry_policy or RetryPolicy()
         self._recorder = HealthRecorder(provider_name, self._policy)
         self.name = provider_name
+        self.tts_model, self.tts_url = self._model_id, _ELEVENLABS_API_BASE
 
     # ------------------------------------------------------------------
     # SpeechProvider protocol
