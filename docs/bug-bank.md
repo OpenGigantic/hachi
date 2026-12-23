@@ -4320,3 +4320,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: It raises `GatewayUnavailableError`, which says that the conversation wasn't deleted.
 - Avoid: Never turn an error into "not found", above all for a delete that a person relies on.
 - Locked by: `tests/test_gateway_control_plane.py`.
+
+### BB-405: A fresh installation couldn't talk to Anthropic's models
+
+- Symptom: After `uv tool install`, every session with an Anthropic model failed with ``Invalid `http_client` argument``.
+  In a development checkout everything worked, and so did all tests.
+  No release has this bug.
+- Root cause: The fix for BB-356 gives the Anthropic SDK an HTTP client of Hachi's own, made from `httpx`.
+  From version 1.0 on, the SDK takes only clients of `httpx2`.
+  `pyproject.toml` allowed any newer version, and the tests use the older one in `uv.lock`.
+- Fix: `anthropic<1`.
+  `scripts/smoke_installed.py` holds a conversation with the installed wheel through both model protocols, before each release and in CI.
+- Avoid: Test what people install, which isn't what the lock file says.
+  Give a dependency an upper bound when you pass it objects of another library, or use its private parts.
+- Locked by: `scripts/smoke_installed.py`, in `ci.yml` and `release.yml`.

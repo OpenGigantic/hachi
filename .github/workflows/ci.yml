@@ -430,6 +430,25 @@ jobs:
         if: github.event_name == 'pull_request'
         run: uv run python scripts/check_standard.py --base HEAD^1 --part frontend
 
+  # Installs Hachi as a person does, with the newest dependencies that it allows. The
+  # required gate leaves it out, because another project's release can break it. Then every
+  # new installation is broken too, so fix it at once (BB-405).
+  installed-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Build the wheel
+        run: uv build --wheel
+
+      - name: Hold a conversation with the installed wheel
+        run: uv run --no-project --isolated --with dist/*.whl python scripts/smoke_installed.py
+
   docker-smoke:
     # Checks the Docker self-host recipe: the compose file must be valid and both images
     # must build. The earlier test only checked strings, and stayed green over a missing

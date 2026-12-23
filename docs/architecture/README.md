@@ -212,6 +212,7 @@ These jobs run in `ci.yml` on every pull request and every push to `main`:
 | `skill-lint` | `python scripts/lint_skills.py`: 0 errors across shipped `.og` files |
 | `eval` | `hachi eval run`: replays the eval corpus through the real loop; blocks loop regressions |
 | `frontend-contract` | `npm audit` on the packages the web UI ships (blocking on PRs, a warning on `main`); re-export OpenAPI, `check:api` diff on `schema.d.ts`, frontend `typecheck`, Vitest, Biome formatting; on PRs, the frontend part of `scripts/check_standard.py` |
+| `installed-package` | Install the wheel with the newest dependencies it allows and hold a conversation (not in the gate) |
 | `docker-smoke` | `docker compose config` + build the backend & frontend images |
 | `quality-gate` | Stable aggregate check that fails unless every CI quality job succeeds |
 

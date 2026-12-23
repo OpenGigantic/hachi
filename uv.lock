@@ -956,7 +956,7 @@ tracing = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", specifier = ">=0.105.2" },
+    { name = "anthropic", specifier = ">=0.105.2,<1" },
     { name = "bandit", extras = ["toml"], marker = "extra == 'security'", specifier = ">=1.7.0" },
     { name = "cryptography", specifier = ">=50.0.0" },
     { name = "deptry", marker = "extra == 'dev'", specifier = ">=0.20.0" },
