@@ -40,6 +40,7 @@ class Model:
     requests: list[list[dict[str, Any]]] = field(default_factory=list)
     fails: bool = False
     hold: threading.Event | None = None  # It answers a chat when this is set.
+    preamble: tuple[str, ...] = ()  # It sends these pieces before it waits and answers.
 
     def user_texts(self) -> list[str]:
         """Return the text of each user message in the last request."""
@@ -71,6 +72,12 @@ def _model_server(model: Model) -> ThreadingHTTPServer:
                 return
             if body.get("stream"):
                 model.requests.append(body["messages"])
+                if model.preamble:
+                    pieces = [{"choices": [{"delta": {"content": t}}]} for t in model.preamble]
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write("".join(f"data: {json.dumps(p)}\n\n" for p in pieces).encode())
+                    self.wfile.flush()
                 if model.hold is not None:
                     assert model.hold.wait(timeout=20)
                 chunks = [{"choices": [{"delta": delta}]}, {"choices": [], "usage": usage}]
@@ -78,8 +85,9 @@ def _model_server(model: Model) -> ThreadingHTTPServer:
                 payload = lines + "data: [DONE]\n\n"
             else:
                 payload = json.dumps({"choices": [{"message": {"content": "First title"}}]})
-            self.send_response(200)
-            self.end_headers()
+            if not (body.get("stream") and model.preamble):
+                self.send_response(200)
+                self.end_headers()
             self.wfile.write(payload.encode())
 
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002

@@ -7,7 +7,7 @@
 // rows, ConversationComposer, and ContinuousVoice) live in ./components. This file
 // keeps only the screen's own state and layout.
 
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearch, useNavigate } from '@tanstack/react-router';
 import { useStore } from '../../lib/store/store';
 import { useHachiStatus } from '../../lib/hooks/useHachiStatus';
@@ -21,7 +21,7 @@ import type { Integration, Session } from '../../lib/data/types';
 import {
   loadSessions,
   loadConversationHistory,
-  abortSseLive,
+  leaveConversationPageLive,
   cleanupEmptySessionsLive,
 } from '../../lib/data/domains/chat';
 import ContinuousVoice from './components/ContinuousVoice';
@@ -33,8 +33,10 @@ import { StarterButton } from './components/StarterButton';
 import { ConversationComposer } from './components/composer/ConversationComposer';
 import { JumpToLatest } from '../../components/ui/JumpToLatest';
 import { PendingCard } from '../../components/ui/PendingCard';
+import { canResend, isWorking } from '../../lib/data/domains/chatTurns';
 import { openPastConversation } from './data';
 import { CHAT_STARTERS } from './starters';
+import { useFollowOutput } from './useFollowOutput';
 import styles from './Conversation.module.css';
 
 // ---- Conversation component ----------------------------------------
@@ -53,19 +55,13 @@ export function Conversation() {
   );
   const loadingHistory = isPastSession && !pastMessages;
 
-  // Narrow the messages subscription to avoid re-running all derived state on
-  // every store flush (which happens ~20×/s during streaming).
-  // We subscribe to the array reference directly but use a stable memoized
-  // list keyed on a cheap signature so React skips reconciling completed bubbles
-  // when only the streaming tail changes.
-  const messagesRaw = useStore((s) => s.messages);
-  const messagesLen = messagesRaw.length;
-  const lastMsgId = messagesLen > 0 ? messagesRaw[messagesLen - 1].id : -1;
+  const liveMessages = useStore((s) => s.messages);
   const streaming = useStore((s) => !isPastSession && s.streaming);
   const inContext = useStore((s) => (isPastSession ? null : s.inContext));
   const operator = useStore((s) => s.operator);
   const integrations = useStore((s) => s.integrations);
   const startTask = useStore((s) => s.startTask);
+  const retryMessage = useStore((s) => s.retryMessage);
   const icAllow = useStore((s) => s.icAllow);
   const icAlwaysAllow = useStore((s) => s.icAlwaysAllow);
   const icDeny = useStore((s) => s.icDeny);
@@ -77,20 +73,10 @@ export function Conversation() {
   // FIX 4: last used model id (from usage SSE event via store)
   const lastUsedModel = useStore((s) => (isPastSession ? null : s.lastUsedModel));
 
-  // Memoize the messages array passed to the list: re-create only when length,
-  // last id, or streaming flag changes (not on every token flush of the tail).
-  // This means the .map() over the list re-runs only on structural changes, not
-  // on every ~48ms delta flush. MessageItem is already React.memo'd so even
-  // when messages is a new array, unchanged items bail out in reconciliation.
-  const tailText = messagesLen > 0 ? messagesRaw[messagesLen - 1].text : '';
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the list re-creates only when its shape or the streaming tail changes, not on every store flush
-  const liveMessages = useMemo(() => messagesRaw, [messagesLen, lastMsgId, streaming, tailText]);
   const messages = isPastSession ? (pastMessages ?? []) : liveMessages;
+  const chatEmpty = messages.length === 0;
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  // followOutputRef drives the rAF pin (non-stale); followingState drives the pill render.
-  const followOutputRef = useRef(true);
-  const [following, setFollowing] = useState(true);
+  const { scrollRef, contentRef, isAway, onScroll, jumpToEnd } = useFollowOutput(chatEmpty);
   // M8: session picker open state
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerButton = useRef<HTMLButtonElement>(null);
@@ -173,54 +159,7 @@ export function Conversation() {
     });
   }, [pastId, navigate]);
 
-  // Abort the SSE stream when the conversation screen unmounts so the reader
-  // is released and the idle timeout doesn't keep it alive in the background.
-  useEffect(() => {
-    return () => {
-      abortSseLive();
-    };
-  }, []);
-
-  // Follow output while the user is near the bottom.
-  // Use requestAnimationFrame to batch many rapid flush events into at most one
-  // scrollTop write per frame (~60/s cap), avoiding a forced layout reflow on
-  // every ~48ms token flush (~20/s). The rAF is cancelled and re-scheduled on
-  // each effect run so multiple flushes in the same frame coalesce into one write.
-  const streamingLen = isStreamingLast ? (lastMsg?.text.length ?? 0) : 0;
-  const chatEmpty = messages.length === 0;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new messages and streamed text trigger the pin
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    if (messages.length === 0) {
-      el.scrollTop = 0;
-      followOutputRef.current = true;
-      setFollowing(true);
-      return;
-    }
-    if (!followOutputRef.current) return;
-    const frame = requestAnimationFrame(() => {
-      if (followOutputRef.current) el.scrollTop = el.scrollHeight;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [messages.length, streamingLen]);
-
-  const handleTranscriptScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
-    followOutputRef.current = atBottom;
-    setFollowing(atBottom);
-  }, []);
-
-  const jumpToLatest = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    followOutputRef.current = true;
-    setFollowing(true);
-    el.focus();
-  }, []);
+  useEffect(() => leaveConversationPageLive, []);
 
   // An empty assistant bubble after a failed send does not mean Hachi is working.
   const { state, label } = useHachiStatus();
@@ -268,15 +207,8 @@ export function Conversation() {
     })();
   };
 
-  // Retry in place: reuses the failed assistant bubble and
-  // re-sends the last prompt without appending a duplicate "you" message. Also relies
-  // on the SSE session guard (chat.ts) so a stale stream can't render a foreign reply.
-  const handleRetry = useCallback(() => {
-    useStore.getState().retryLastMessage();
-  }, []);
-
   return (
-    <div className={styles.root}>
+    <div className={styles.root} data-chat>
       {/* ---- header ---- */}
       <div className={styles.header}>
         {/* Session title: click to open the session picker */}
@@ -347,15 +279,22 @@ export function Conversation() {
 
       {/* ---- transcript scroll area ---- */}
       <div className={styles.transcript}>
-        {!following && (streaming || messages.length > 0) && (
-          <JumpToLatest onClick={jumpToLatest} label="↓ New reply" />
+        {isAway && inContext && (
+          <JumpToLatest
+            onClick={jumpToEnd}
+            label="↓ Hachi needs your answer"
+            ariaLabel="Hachi needs your answer. Go to the request"
+          />
+        )}
+        {isAway && !inContext && !chatEmpty && (
+          <JumpToLatest onClick={jumpToEnd} label="↓ New reply" />
         )}
         <div
           ref={scrollRef}
-          onScroll={chatEmpty ? undefined : handleTranscriptScroll}
+          onScroll={chatEmpty ? undefined : onScroll}
           className={['hachi-scroll', styles.scrollArea].filter(Boolean).join(' ')}
         >
-          <div className={styles.transcriptColumn}>
+          <div ref={contentRef} className={styles.transcriptColumn}>
             {/* ---- empty / welcome state ---- */}
             {loadingHistory && <PendingCard label="Loading conversation..." />}
             {chatEmpty && !loadingHistory && (
@@ -394,7 +333,7 @@ export function Conversation() {
               <div className={styles.messageList}>
                 {messages.map((msg, idx) => {
                   const isLast = idx === messages.length - 1;
-                  const streamingThis = isLast && isStreamingLast;
+                  const streamingThis = msg.turn ? isWorking(msg) : isLast && isStreamingLast;
                   return (
                     // `contain: content` on the streaming row bounds its reflow/paint
                     // so the growing text never re-lays-out the messages above it.
@@ -404,7 +343,13 @@ export function Conversation() {
                         isLast={isLast}
                         isStreaming={streamingThis}
                         operator={operator}
-                        onRetry={isPastSession ? undefined : handleRetry}
+                        onRetry={
+                          isPastSession ||
+                          (streaming && msg.error) ||
+                          !canResend(messages[idx - 1], msg)
+                            ? undefined
+                            : retryMessage
+                        }
                         lastUsedModel={isLast ? lastUsedModel : null}
                       />
                     </div>
@@ -415,7 +360,7 @@ export function Conversation() {
 
             {/* ---- in-context leash prompt ---- */}
             {inContext && (
-              <div className={styles.leashRow}>
+              <div key={inContext.approvalId} className={styles.leashRow}>
                 {/* spacer aligns with Hachi avatar column */}
                 <div className={styles.avatarSpacer} />
                 <LeashPrompt

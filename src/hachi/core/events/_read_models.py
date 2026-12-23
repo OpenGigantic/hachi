@@ -18,6 +18,11 @@ from hachi.core.security import redact_secrets
 #: How many event numbers each run of a session has to itself. No run gets near it.
 EVENTS_PER_RUN = 10_000_000
 
+# How many events a session keeps. A client can come back for the whole turn that runs, and
+# a long answer has thousands of small pieces, so that turn may take more.
+_EVENTS_KEPT = 2_000
+_EVENTS_KEPT_WITH_TURN = 20_000
+
 
 def _looks_like_error(text: str) -> bool:
     """Heuristic: does a tool-result preview describe a failure?"""
@@ -262,6 +267,7 @@ class RuntimeReadModelStore:
         # numbers that paging clients poll against.
         self._sequence = 0
         self._turn_id: str | None = None
+        self._turn_started = 0  # The sequence of the event that started the turn.
         self._activity = _IDLE_ACTIVITY
 
     def start_run(self, run: int) -> None:
@@ -290,8 +296,7 @@ class RuntimeReadModelStore:
             )
             # This log is the single source for sequence-based polling (the gateway
             # events endpoint), so keep a generous tail for slow-polling clients.
-            if len(self._events) > 2000:
-                self._events = self._events[-2000:]
+            del self._events[: self._count_expired()]
 
             self._activity = advance_activity(self._activity, event.name, event.payload)
 
@@ -446,10 +451,19 @@ class RuntimeReadModelStore:
             if len(self._subagent_reports) > 300:
                 self._subagent_reports = self._subagent_reports[-300:]
 
+    def _count_expired(self) -> int:
+        """Return how many of the oldest events to drop, but none of the turn that runs."""
+        expired = len(self._events) - _EVENTS_KEPT
+        if expired <= 0 or self._turn_id is None:
+            return max(expired, 0)
+        before_turn = max(self._turn_started - self._events[0].sequence, 0)
+        return max(min(expired, before_turn), len(self._events) - _EVENTS_KEPT_WITH_TURN)
+
     def _follow_turn(self, event: RuntimeEvent) -> str | None:
         """Return the turn that an event belongs to, which may start or end with it."""
         if event.name == SESSION_CHAT_STARTED:
             self._turn_id = event.payload.get("turn_id")
+            self._turn_started = self._sequence
         turn_id = self._turn_id
         if event.name in {SESSION_CHAT_COMPLETED, SESSION_CHAT_FAILED}:
             self._turn_id = None

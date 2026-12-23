@@ -145,6 +145,7 @@
   display: flex;
   gap: 12px;
   align-items: flex-start;
+  margin-top: var(--space-4);
 }
 
 .avatarSpacer {

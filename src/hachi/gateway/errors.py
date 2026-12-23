@@ -119,7 +119,7 @@ def _extract_httpx_error_message(response: httpx.Response) -> str:
     """Pull a human-readable error message from an upstream provider HTTP response."""
     try:
         body: Any = response.json()
-    except ValueError:
+    except (ValueError, httpx.StreamError):  # Not JSON, or a stream that nobody has read.
         body = None
     if isinstance(body, dict):
         err = body.get("error")
@@ -136,42 +136,43 @@ def _extract_httpx_error_message(response: httpx.Response) -> str:
         raw = ""
     if raw:
         return raw[:300]
+    return _status_alone(response)
+
+
+def _status_alone(response: httpx.Response) -> str:
     return f"AI provider returned HTTP {response.status_code}."
 
 
-def _sdk_error_message(exc: BaseException) -> str:
-    """Return the provider's own words from an Anthropic SDK status error, or nothing."""
+def _find_reason(exc: BaseException, response: httpx.Response) -> str:
+    """Return the provider's own words, which the Anthropic SDK keeps in the error's body."""
     body = getattr(exc, "body", None)
     err = body.get("error") if isinstance(body, dict) else None
     message = err.get("message") if isinstance(err, dict) else None
-    return message if isinstance(message, str) else ""
+    if isinstance(message, str) and message:
+        return message
+    return _extract_httpx_error_message(response)
 
 
-def failed_turn_message(exc: Exception) -> str:
-    """Say why a turn failed, with secrets removed, for a chat that shows only text."""
-    if isinstance(exc, httpx.HTTPStatusError):
-        message = _extract_httpx_error_message(exc.response)
+def failed_turn_message(exc: BaseException) -> str:
+    """Return why a turn failed, in the words that its sender gets, with secrets removed."""
+    response = getattr(exc, "response", None)
+    if (
+        isinstance(response, httpx.Response)
+        and response.status_code in _UPSTREAM_TRANSIENT_STATUSES
+    ):
+        message = f"AI provider temporarily unavailable: {_find_reason(exc, response)}"
     else:
-        message = _sdk_error_message(exc) or str(exc) or type(exc).__name__
+        message = explain_failed_call(exc)
     return redact_secrets(message)[0]
 
 
-def _anthropic_error_response(exc: BaseException) -> JSONResponse:
-    """Map an Anthropic SDK status error to an actionable gateway error response."""
-    status_code = getattr(exc, "status_code", None) or 400
-    message = _sdk_error_message(exc)
-    if not message:
-        message = getattr(exc, "message", None) or "AI provider request failed."
+def _provider_status_response(status_code: int, exc: BaseException) -> JSONResponse:
+    """Map an HTTP error of the model provider to an actionable gateway error response."""
+    message = failed_turn_message(exc)
     if status_code in _UPSTREAM_TRANSIENT_STATUSES:
-        return _failed_turn_response(
-            status_code=503,
-            code="provider_unavailable",
-            message=f"AI provider temporarily unavailable: {message}",
-        )
+        return _failed_turn_response(status_code=503, code="provider_unavailable", message=message)
     client_status = status_code if status_code in _CLIENT_FORWARDED_STATUSES else 400
-    return _failed_turn_response(
-        status_code=client_status, code="provider_error", message=explain_failed_call(exc)
-    )
+    return _failed_turn_response(status_code=client_status, code="provider_error", message=message)
 
 
 def explain_failed_call(exc: BaseException) -> str:
@@ -179,13 +180,15 @@ def explain_failed_call(exc: BaseException) -> str:
     # Both HTTP errors and the Anthropic SDK's own carry the request and the response.
     response, request = getattr(exc, "response", None), _find_request(exc)
     if isinstance(response, httpx.Response):
-        reason = _extract_httpx_error_message(response)
+        reason = _find_reason(exc, response)
         status = response.status_code
         if status in _KEY_REFUSED_STATUSES:
             return (
                 f"The model provider refused the API key (status {status}: {reason}). "
                 "Run hachi quickstart to enter another one."
             )
+        if reason == _status_alone(response):
+            return reason
         return f"The model provider answered with status {status}: {reason}"
     if request is None:
         return str(exc).strip() or type(exc).__name__
@@ -215,7 +218,7 @@ def _find_request(exc: BaseException) -> httpx.Request | None:
 def _unreachable_response(exc: Exception) -> JSONResponse:
     """Answer a request whose model call never got an answer."""
     return _failed_turn_response(
-        status_code=503, code="provider_unavailable", message=explain_failed_call(exc)
+        status_code=503, code="provider_unavailable", message=failed_turn_message(exc)
     )
 
 
@@ -232,7 +235,7 @@ def register_provider_error_handlers(app: FastAPI) -> None:
         async def _anthropic_status_error_handler(
             _request: Request, exc: anthropic.APIStatusError
         ) -> JSONResponse:
-            return _anthropic_error_response(exc)
+            return _provider_status_response(exc.status_code, exc)
 
         @app.exception_handler(anthropic.APIConnectionError)
         async def _anthropic_connection_error_handler(
@@ -262,20 +265,7 @@ def register_provider_error_handlers(app: FastAPI) -> None:
     async def _httpx_status_error_handler(
         _request: Request, exc: httpx.HTTPStatusError
     ) -> JSONResponse:
-        status_code = exc.response.status_code
-        message = _extract_httpx_error_message(exc.response)
-        if status_code in _UPSTREAM_TRANSIENT_STATUSES:
-            return _failed_turn_response(
-                status_code=503,
-                code="provider_unavailable",
-                message=f"AI provider temporarily unavailable: {message}",
-            )
-        client_status = status_code if status_code in _CLIENT_FORWARDED_STATUSES else 400
-        return _failed_turn_response(
-            status_code=client_status,
-            code="provider_error",
-            message=explain_failed_call(exc),
-        )
+        return _provider_status_response(exc.response.status_code, exc)
 
     @app.exception_handler(httpx.RequestError)
     async def _httpx_request_error_handler(

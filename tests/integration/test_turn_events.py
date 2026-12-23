@@ -182,6 +182,41 @@ def test_a_turn_that_fails_says_so(world: World) -> None:
     assert ends[0]["payload"]["error"]
 
 
+def test_every_reader_of_a_failed_turn_gets_the_reason_that_its_sender_gets(world: World) -> None:
+    """BB-463: another tab showed the address of the provider and a link for developers."""
+    with run_gateway() as gateway:
+        session_id = gateway.open_session()
+        world.model.fails = True
+        answer = gateway.post(session_id, "one").json()
+        last = gateway.events(session_id)[-1]
+
+    assert last["event_type"] == FAILED
+    assert last["payload"]["error"] == answer["message"]
+
+
+@pytest.mark.parametrize("which", ["gateway", "saved"])
+def test_a_turn_that_failed_is_still_there_until_another_one_is_saved(
+    world: World, which: str
+) -> None:
+    """BB-463: a reload hid the question and the reason, so there was nothing to try again."""
+    ids = first_run("one")
+    with run_gateway() as gateway:
+        world.model.fails = True
+        message = {"prompt": "two", "idempotency_key": "k2"}
+        gateway.http.post(f"/sessions/{ids.gateway}/messages", json=message)
+        failed = gateway.events(getattr(ids, which))
+        world.model.fails = False
+        gateway.say(ids.gateway, "three")
+        saved = gateway.events(getattr(ids, which))
+
+    started, ended = [e for e in failed if e["event_type"] in (STARTED, FAILED)]
+    assert (started["event_type"], ended["event_type"]) == (STARTED, FAILED)
+    assert started["payload"]["user_input"] == "two"
+    assert started["payload"]["request_id"] == "k2"
+    assert failed[0]["turn_id"] != started["turn_id"] == ended["turn_id"]
+    assert FAILED not in [event["event_type"] for event in saved]
+
+
 def test_a_turn_that_a_cap_refuses_ends_like_any_other(world: World) -> None:
     world.set_limits("max_daily_cost_usd = 1.0")
     with run_gateway() as gateway:
@@ -193,3 +228,31 @@ def test_a_turn_that_a_cap_refuses_ends_like_any_other(world: World) -> None:
     assert "aily cost cap" in refused["notice"]
     assert (last["event_type"], last["turn_id"]) == (COMPLETED, refused["turn_id"])
     assert last["payload"]["notice"] == refused["notice"]
+
+
+@pytest.mark.parametrize("which", ["gateway", "saved"])
+def test_a_long_answer_can_be_read_from_its_start_while_it_runs(world: World, which: str) -> None:
+    """BB-465: a page that is reloaded needs the question and all the text so far."""
+    words = tuple(f"w{number} " for number in range(2_500))
+    ids = first_run("one")
+    with run_gateway() as gateway:
+        gateway.say(ids.gateway, "two")
+        world.model.preamble, world.model.hold = words, threading.Event()
+        sender = threading.Thread(target=gateway.say, args=(ids.gateway, "write a lot"))
+        with _read_stream(gateway, ids.gateway) as live:
+            sender.start()
+            next(event for _at, event in live if event["payload"].get("text") == words[-1])
+        events: list[dict[str, Any]] = []
+        while page := gateway.events(
+            getattr(ids, which), after=events[-1]["sequence"] if events else 0
+        ):
+            events += page
+        world.model.hold.set()
+        sender.join()
+
+    turns = list(dict.fromkeys(event["turn_id"] for event in events if event["turn_id"]))
+    running = [event for event in events if event["turn_id"] == turns[-1]]
+    assert len(turns) == 3
+    assert running[0]["payload"]["user_input"] == "write a lot"
+    said = [e["payload"]["text"] for e in running if e["event_type"] == "text.stream.delta"]
+    assert "".join(said) == "".join(words)

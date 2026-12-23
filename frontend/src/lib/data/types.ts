@@ -316,7 +316,7 @@ export interface ActionCard {
   key: string;
   icon: string;
   title: string;
-  status: 'done' | 'working' | 'pending' | 'blocked' | 'notice';
+  status: 'done' | 'working' | 'pending' | 'blocked' | 'notice' | 'stopped';
   cost: number;
   tool?: string;
   detail?: string;
@@ -344,6 +344,37 @@ export interface ChatMessage {
   ts?: number;
   /** Structural error flag: true when the hachi bubble represents a failed turn. */
   error?: boolean;
+  /** The turn that fills this reply. Mock data and past transcripts have none. */
+  turn?: MessageTurn;
+}
+
+/** Which turn of the gateway a reply belongs to, and how far it is. */
+export interface MessageTurn {
+  /** The gateway's id, or null before the turn starts and in history that names no turns. */
+  id: string | null;
+  /** The `Idempotency-Key` that the message was sent with, or null if this tab doesn't know it. */
+  requestId: string | null;
+  /**
+   * - `waiting`: sent, and the gateway hasn't started on it.
+   * - `running`: Hachi works on it.
+   * - `stopping`: the person stopped it, and its last events are still to come.
+   * - `saved`: read from the history, up to its question.
+   * - `lost`: the connection broke. The turn may still run.
+   * - `ended`: answered or failed.
+   */
+  state: 'waiting' | 'running' | 'stopping' | 'saved' | 'lost' | 'ended';
+  /** What Hachi wrote before its last tool call. */
+  earlierText: string;
+  /** What Hachi wrote since then. */
+  text: string;
+  /** The same as `text` in full, once the answer to the request has brought it. */
+  finalText: string | null;
+  /** Why the turn failed or stopped early, or an empty string. */
+  notice: string;
+  /** True once the reply's place among the turns is known. Turns from elsewhere go before it. */
+  isPlaced: boolean;
+  /** The files sent with the message, so that a retry sends them again. */
+  attachmentIds: string[];
 }
 
 // ----- run pack (live run) -----

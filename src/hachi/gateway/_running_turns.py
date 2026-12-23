@@ -63,7 +63,10 @@ def report_failure(emit: Callable[[str, dict[str, Any]], None], turn_id: str) ->
     try:
         yield
     except BaseException as exc:
-        reason, _ = redact_secrets(str(exc) or type(exc).__name__)
+        # `hachi.core.llm` loads this package, and `errors` needs `hachi.core.llm`.
+        from hachi.gateway.errors import failed_turn_message
+
+        reason, _ = redact_secrets(failed_turn_message(exc))
         emit(SESSION_CHAT_FAILED, {"turn_id": turn_id, "error": reason[:_LONGEST_REASON]})
         raise
 

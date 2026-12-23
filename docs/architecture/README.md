@@ -186,9 +186,11 @@ FastAPI control plane exposing:
 - `GET  /sessions/{id}/stream`: SSE event stream (the real live-update channel; auto-reconnects).
   Each event has the `turn_id` of the turn that ran when it happened, and so do saved messages and the answer to `POST /messages`.
   A turn starts with `session.chat.started`, whose `request_id` is the sender's `Idempotency-Key` and whose `user_input` is the message.
-  It ends with one `session.chat.completed` or `session.chat.failed`.
+  It ends with one `session.chat.completed` or `session.chat.failed`, whose `error` is the message that the sender gets.
   Give each event to the message of its turn, not to the message on the screen.
   A turn goes on when its readers leave, so a client can come back to it.
+  The events of the running turn are kept until it ends, up to 20,000, so a client that comes back gets the answer from its start.
+  A failed turn isn't saved: the history has it only until another turn is saved or the gateway stops.
 - `GET  /health`: liveness probe
 - `POST /v1/chat/completions`: chat completions for OpenAI clients.
   Each request gets a session and an agent of its own for one turn, which starts from the messages that the client sent.
@@ -198,6 +200,10 @@ FastAPI control plane exposing:
 Start standalone: `uv run hachi gateway --host 127.0.0.1 --port 8787 --runtime`
 
 ## Frontend contract
+
+The chat follows one stream for the open conversation.
+In `frontend/src/lib/data/domains/`, `chatConversation.ts` reads the history and then follows the stream (`chatStream.ts`), and `chatTurns.ts` turns the events into messages without side effects.
+`chat.ts` sends messages and passes the results to the store.
 
 The `frontend/` app generates TypeScript API types into `frontend/src/lib/data/schema.d.ts` from `openapi/hachi-openapi.json` via `openapi-typescript`.
 After any gateway route change, regenerate both:

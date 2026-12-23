@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
+import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from hachi.core.llm import ProviderReplyError
-from hachi.gateway.errors import register_provider_error_handlers
+from hachi.gateway.errors import failed_turn_message, register_provider_error_handlers
 
 
 def test_unusable_reply_answers_503_with_the_reason() -> None:
@@ -23,3 +26,17 @@ def test_unusable_reply_answers_503_with_the_reason() -> None:
     assert response.status_code == 503
     assert response.json()["code"] == "provider_unavailable"
     assert "sent a web page" in response.json()["message"]
+
+
+class _UnreadBody(httpx.SyncByteStream):
+    def __iter__(self) -> Iterator[bytes]:
+        yield b"never read"
+
+
+def test_an_error_whose_body_nobody_read_still_has_a_reason() -> None:
+    """BB-463: the event that ends the turn needs a reason, also for a streamed reply."""
+    request = httpx.Request("POST", "http://127.0.0.1:1/v1/chat/completions")
+    response = httpx.Response(400, stream=_UnreadBody(), request=request)
+    error = httpx.HTTPStatusError("Bad Request", request=request, response=response)
+
+    assert failed_turn_message(error) == "AI provider returned HTTP 400."

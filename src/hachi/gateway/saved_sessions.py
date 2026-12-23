@@ -38,7 +38,7 @@ class SavedSessionRuntime(Protocol):
         """Let a conversation be carried on again, because it couldn't be deleted."""
 
     def unsaved_turn_events(self, gateway_id: str) -> list[GatewayEvent]:
-        """Return the events of the turn that runs now, whose messages aren't saved yet."""
+        """Return the events of the last turn if it runs now or failed, so it isn't saved."""
 
     def search_saved_sessions(
         self, query: str, limit: int, may_see: SessionFilter
@@ -85,7 +85,7 @@ class SavedSessions:
         return saved if owner and secrets.compare_digest(owner, caller_hash) else None
 
     def unsaved_turn_events(self, gateway_id: str) -> list[GatewayEvent]:
-        """Return the events of the turn that runs now, whose messages aren't saved yet."""
+        """Return the events of the last turn if it runs now or failed, so it isn't saved."""
         return self._runtime.unsaved_turn_events(gateway_id)
 
     def search(self, query: str, limit: int, may_see: SessionFilter) -> list[ConversationMatch]:

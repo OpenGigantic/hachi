@@ -259,7 +259,10 @@ def test_a_failed_model_call_is_explained_in_the_words_of_the_provider(
     _run_telegram()
 
     [(_, text)] = service.sent
-    assert text.endswith("something went wrong handling your message: credit is too low")
+    assert text.endswith(
+        "something went wrong handling your message: "
+        "The model provider answered with status 400: credit is too low"
+    )
 
 
 # ── what isn't a new text message ───────────────────────────────────────────
