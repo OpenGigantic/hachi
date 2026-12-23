@@ -145,6 +145,7 @@ class _PermissionsMixin(_RuntimeBase):
 
         if modified:
             permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            self._reload_agents()  # An open chat has the rules from when it started.
 
         return {"ok": True, "path": resolved, "modified": modified}
 
@@ -182,6 +183,7 @@ class _PermissionsMixin(_RuntimeBase):
 
         if modified:
             permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            self._reload_agents()  # An open chat has the rules from when it started.
 
         return {"ok": True, "command": cmd, "modified": modified}
 
@@ -214,6 +216,7 @@ class _PermissionsMixin(_RuntimeBase):
 
         if modified:
             permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            self._reload_agents()  # An open chat has the rules from when it started.
 
         return {"ok": True, "path": path, "modified": modified}
 
@@ -242,6 +245,7 @@ class _PermissionsMixin(_RuntimeBase):
 
         if modified:
             permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            self._reload_agents()  # An open chat has the rules from when it started.
 
         return {"ok": True, "command": cmd, "modified": modified}
 

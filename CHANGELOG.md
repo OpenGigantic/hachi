@@ -36,6 +36,7 @@ Until 1.0, a minor version can include breaking changes.
 - When you switch a provider to another service in the web UI, the new key no longer goes to the old service's server.
   The address, key, headers, and allowed models start fresh.
 - Running the setup wizard in the web UI again keeps your provider, its address, and its model, unless you enter a Claude key.
+- A folder or command that you add or remove under Permissions in the web UI also counts in open chats, after the reply that is running.
 
 ## 0.4.0 - 2026-12-23
 

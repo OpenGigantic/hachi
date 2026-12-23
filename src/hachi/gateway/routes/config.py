@@ -76,13 +76,17 @@ def _add_permission_list_routes(config: APIRouter, control_plane: GatewayControl
     @config.post("/permissions/folders")
     async def post_allowed_folder(payload: AllowedFolderRequest) -> Any:
         """Append a folder path to the allowed_paths list and persist to device-permissions.og."""
-        return control_plane.add_allowed_folder(payload.path)
+        return await anyio.to_thread.run_sync(
+            lambda: control_plane.add_allowed_folder(payload.path)
+        )
 
     # POST /config/permissions/commands (add allowed command)
     @config.post("/permissions/commands")
     async def post_allowed_command(payload: AllowedCommandRequest) -> Any:
         """Append a command to the allowed_commands list and persist to device-permissions.og."""
-        return control_plane.add_allowed_command(payload.command)
+        return await anyio.to_thread.run_sync(
+            lambda: control_plane.add_allowed_command(payload.command)
+        )
 
     # DELETE /config/permissions/folders (remove allowed folder)
     @config.delete("/permissions/folders")

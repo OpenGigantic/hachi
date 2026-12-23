@@ -6260,3 +6260,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   A Claude key goes to Anthropic's own address and leaves a saved Claude model as it is.
 - Avoid: Send only what the person answered, and leave the rest out of the plan (compare BB-347 and BB-369).
 - Locked by: `setup.test.ts`, `SetupWizard.test.tsx`, `test_setup_without_a_provider_answer_keeps_the_saved_one`.
+
+### BB-622: A folder that was removed in the settings stayed readable in open chats
+
+- Symptom: You removed a folder under Permissions in the web UI, and a chat that was already open still read its files and sent them to the model without asking.
+  A folder or command that you added didn't count in open chats either.
+- Root cause: An agent reads the permissions file when it starts.
+  A tier change starts the agents of open chats again, and the four routes for folders and commands only wrote the file.
+- Fix: These routes call `_reload_agents` too, so the change counts after the reply that is running, and the chat keeps its history.
+- Avoid: Whoever writes the permissions file in a running gateway also calls `_reload_agents`.
+- Locked by: `test_a_change_counts_in_a_chat_that_is_already_open`.
