@@ -145,7 +145,8 @@ The solution is that focus determines the keymap:
 
 - When a text input is focused (chat composer, a filter box, an edit field), printable keys type.
   Navigation happens via chords (`⌃`/`Alt`), slash commands (`/…`), and the palette (`⌃K`).
-  `Esc` interrupts the turn or blurs the input.
+  `Esc` interrupts the turn, keeps a draft, and blurs an empty input.
+  A key that isn't a shortcut then starts a message.
 - When no text input is focused (any cockpit data view), single-key hotkeys are live (k9s/LazyGit style): `j/k` move, `↵` inspect, `/` filter, `:` command, letters do context actions.
   `Esc` goes up the breadcrumb.
 
@@ -227,7 +228,7 @@ This is the evolution of today's `SessionScreen`.
 
 Interactions:
 
-- Composer: `↵` send, `⇧↵` newline, `↑/↓` history recall (when the slash menu is hidden), `/` opens the slash palette (the existing 20 commands), `⎋` graceful interrupt of the running turn.
+- Composer: `↵` send, `⌃J` or `⇧↵` newline (many terminals send `⇧↵` as `↵`), `↑/↓` history recall (when the slash menu is hidden), `/` opens the slash palette (the existing 20 commands), `⎋` graceful interrupt of the running turn.
 - Cards: tool calls and delegations render as collapsible inline cards (reuse `ToolCard`).
   `↵` on a card opens the Inspector with the full request and result, or the full agent trace for a delegation card.
   Cards stream status live.

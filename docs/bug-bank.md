@@ -4388,3 +4388,29 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't apply an event to the message on the screen.
   Test a conversation of at least two quick messages against a real gateway, because a fake stream doesn't repeat old events.
 - Locked by: `tests/integration/test_tui_turns.py` and `tests/unit/tui/cockpit/test_transcript.py`.
+
+### BB-434: A chat longer than the screen couldn't be read
+
+- Symptom: Only the first screen of a long answer was visible in the terminal UI.
+  Later questions and answers were below the screen, and no key and no mouse wheel moved the text.
+- Root cause: The transcript was as high as the screen, so its text was cut off there and nothing was left to scroll.
+- Fix: The transcript is as high as its text, inside a pane that scrolls.
+  The pane follows new text until the reader scrolls up, and again when the reader is back at the end.
+  Page Up and Page Down scroll while the composer has the focus, and so do Home and End while it is empty.
+- Avoid: Test a view with more text than fits on the screen, and read its last line.
+  Textual's `anchor` lets go at the end when somebody scrolls down there, so `ChatView` holds on again before it adds text.
+- Locked by: `tests/unit/tui/cockpit/test_chat_scrolling.py`.
+
+### BB-435: The chat input lost what people typed and pasted
+
+- Symptom: A paste of several lines arrived as its first line.
+  No key added a line, and Ctrl+J announced a session switcher that doesn't exist.
+  After Escape in an idle chat, everything typed next disappeared or ran as shortcuts.
+- Root cause: The composer was a single-line `Input`, which drops the other lines of a paste.
+  Escape took its focus without a sign, and the chat ignored each key that wasn't a shortcut.
+- Fix: `tui/cockpit/composer.py` is a `TextArea` that sends on Enter, adds a line on Ctrl+J or Shift+Enter, and grows to eight lines.
+  Escape keeps a draft.
+  In an empty chat it turns the shortcuts on, the composer says so, and any key or paste that isn't a shortcut goes into the composer.
+- Avoid: A key press must do something that the person can see.
+  Send real key codes through a pseudo terminal, because many terminals send Shift+Enter as Enter.
+- Locked by: `tests/unit/tui/cockpit/test_composer.py`.

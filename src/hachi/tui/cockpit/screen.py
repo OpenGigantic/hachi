@@ -4,7 +4,6 @@ Implements the full keyboard model from the design's ``onKey`` handler:
 - g-prefix navigation (0.9 s window)
 - ctrl+k / : → command palette
 - ctrl+o → altitude toggle (chat ↔ last cockpit view)
-- ctrl+j → session switcher toast
 - ctrl+r → snapshot refresh
 - ? → help modal
 - j/k / arrows → move_selection on active view
@@ -44,6 +43,7 @@ from hachi.tui.cockpit.nav import VIEWS, view_by_mnemonic
 from hachi.tui.cockpit.palette import CommandPalette
 from hachi.tui.cockpit.trust_bar import TrustBar
 from hachi.tui.cockpit.views import VIEW_REGISTRY
+from hachi.tui.cockpit.views.chat import ChatView
 from hachi.tui.theme import BRAND, NAVY
 
 if TYPE_CHECKING:
@@ -64,6 +64,9 @@ _DEFAULT_VIEW = "chat"
 _COCKPIT_HOME = "dashboard"
 # How long the g-prefix window stays open (seconds)
 _G_PREFIX_TIMEOUT = 0.9
+
+# Chat keys that scroll the transcript.
+_SCROLL_KEYS = frozenset({"pageup", "pagedown", "home", "end"})
 
 # Data-view keys that move the selection, and by how many rows.
 _SELECTION_STEPS = {"j": 1, "down": 1, "k": -1, "up": -1}
@@ -303,7 +306,7 @@ class CockpitScreen(Screen[None]):
 
         # g-prefix armed: next letter routes to a view
         if self._g_prefix:
-            self._end_g_prefix(key)
+            self._end_g_prefix(event)
             return True
 
         # ctrl chords (⌃K is a priority binding, so it never reaches here)
@@ -322,27 +325,40 @@ class CockpitScreen(Screen[None]):
         elif key == "question_mark":
             self.open_help()
         elif self._current_view == "chat":
-            return self._handle_chat_key(key)
+            return self._handle_chat_key(event)
         else:
             return self._handle_data_view_key(key)
         return True
 
-    def _end_g_prefix(self, key: str) -> None:
-        """Close the g-prefix window and go to the view whose mnemonic is *key*, if any."""
+    def _end_g_prefix(self, event: events.Key) -> None:
+        """Close the g-prefix window and go to the view whose mnemonic was pressed.
+
+        In chat, any other key means that the person writes a word with a g.
+        """
         if self._g_timer is not None:
             self._g_timer.stop()
             self._g_timer = None
         self._g_prefix = False
-        meta = view_by_mnemonic(key)
+        meta = view_by_mnemonic(event.key)
         if meta is not None:
             self.go(meta.view_id)
+        elif event.key != "escape":
+            self._write_in_chat("g" + (event.character or "" if event.is_printable else ""))
+
+    def _write_in_chat(self, text: str) -> None:
+        """Continue in the composer with *text*, when the chat is in front."""
+        if self._current_view == "chat":
+            self.query_one(ChatView).write(text)
+
+    def on_paste(self, event: events.Paste) -> None:
+        """Put pasted text into the composer when nothing has the focus."""
+        if self.focused is None:
+            self._write_in_chat(event.text)
 
     def _handle_ctrl_key(self, ctrl_char: str) -> bool:
-        """Run the ⌃O, ⌃J, or ⌃R action and return whether *ctrl_char* was one of them."""
+        """Run the ⌃O or ⌃R action and return whether *ctrl_char* was one of them."""
         if ctrl_char == "o":
             self.toggle_altitude()
-        elif ctrl_char == "j":
-            self.notify_toast("session switcher", glyph="⌃J", color=NAVY)
         elif ctrl_char == "r":
             self.notify_toast("snapshot refreshed", glyph="⟳", color=NAVY)
             self._populate_current_view()
@@ -350,22 +366,29 @@ class CockpitScreen(Screen[None]):
             return False
         return True
 
-    def _handle_chat_key(self, key: str) -> bool:
-        """Handle a chat focus key and return whether it consumed the key."""
+    def _handle_chat_key(self, event: events.Key) -> bool:
+        """Handle a key in the chat and return whether it consumed the key.
+
+        A focused composer takes every key that types, so what arrives here then is only
+        what it leaves. Without the focus, a key that is no shortcut starts a message.
+        """
+        chat, key = self.query_one(ChatView), event.key
         if key == "enter":
-            active = self._active_view()
-            if active is not None and hasattr(active, "activate_selected"):
-                active.activate_selected()
-            return True
-        if key == "escape":
+            chat.activate_selected()
+        elif key == "escape":
             # Blurring the composer hands the keyboard back to the operator
             # keymap, where the g prefix and the hotkeys are live.
-            self.set_focus(None)
-            return False
-        if key == "a":
+            if not chat.handle_escape():
+                self.set_focus(None)
+        elif key in _SCROLL_KEYS:
+            chat.scroll_transcript(key)
+        elif key == "a" and self.cockpit_data.approvals():
             self.open_approval_modal()
-            return True
-        return False  # other keys pass through in chat
+        elif event.is_printable and event.character:
+            chat.write(event.character)
+        else:
+            return False
+        return True
 
     def _handle_data_view_key(self, key: str) -> bool:
         """Handle a key on a cockpit data view and return whether it consumed the key."""
@@ -399,6 +422,7 @@ class CockpitScreen(Screen[None]):
         """Clear the g-prefix window after the timer fires."""
         self._g_prefix = False
         self._g_timer = None
+        self._write_in_chat("g")
 
     # ------------------------------------------------------------------
     # Internal helpers

@@ -454,12 +454,14 @@ tests/unit/tools/test_guided_command_execution.py,Security & Trust
 tests/unit/tools/test_keyword_memory_tools.py,Memory & Context
 tests/unit/tui/cockpit/test_chat_approval_modal.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_default_view.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_chat_scrolling.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_stop.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_unanswered_turn.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_data_dashboard.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_data_fallback.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_screen_boundaries.py,CLI & Terminal UI
 tests/unit/cli/test_activity_log.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_composer.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_memory_view_actions.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_spend_cap_display.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_transcript.py,CLI & Terminal UI

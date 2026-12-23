@@ -6,9 +6,9 @@ REST + SSE.
 
 Layout:
   Horizontal
-  ├── Vertical (flex:1): transcript pane + composer Input
-  │     ├── transcript (scrollable Static)
-  │     └── composer row: glyph Static + Input
+  ├── Vertical (flex:1): transcript pane + composer
+  │     ├── transcript (a Static that scrolls)
+  │     └── composer row: glyph Static + Composer
   └── right-rail Static (300-cell wide): plan + context + approval card
 
 Live behavior:
@@ -19,7 +19,7 @@ Live behavior:
   4. Offline / error path falls back to the local-echo stub (no crash).
 
 Hooks:
-  activate_selected(): focuses the composer Input widget.
+  activate_selected(): focuses the composer widget.
 """
 
 from __future__ import annotations
@@ -29,14 +29,15 @@ import threading
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
-from textual.containers import Horizontal, Vertical
-from textual.widgets import Input, Static
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.widgets import Static
 from textual.worker import Worker, get_current_worker
 
 from hachi.client.gateway import GatewayError
 from hachi.core.display import EMPTY_VALUE
 from hachi.tui.cockpit import chat_turn
 from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.composer import Composer
 from hachi.tui.cockpit.transcript import Transcript, render_messages
 from hachi.tui.cockpit.transcript import TranscriptMessage as _TranscriptMessage
 from hachi.tui.theme import BORDER_MUTED, BRAND, FOREGROUND, MUTED, NAVY, SURFACE
@@ -74,7 +75,7 @@ class ChatView(CockpitView):
 
     Scrollable transcript on the left (you ▸ in navy, hachi ▸ in brand red),
     a right rail with plan checklist + context block + approval card, and a
-    focusable composer Input pinned at the bottom of the transcript column.
+    focusable composer pinned at the bottom of the transcript column.
 
     Data sources: ``CockpitData.config()``, ``CockpitData.sessions()``.
 
@@ -84,7 +85,7 @@ class ChatView(CockpitView):
         ``self.app.call_from_thread(_apply_event)``.
 
     Hooks:
-        activate_selected(): focuses the composer Input.
+        activate_selected(): focuses the composer.
     """
 
     view_id: ClassVar[str] = "chat"
@@ -103,15 +104,18 @@ class ChatView(CockpitView):
         height: 1fr;
         width: 1fr;
     }}
-    ChatView #chat-transcript {{
+    ChatView #chat-scroll {{
         height: 1fr;
         width: 1fr;
         background: $background;
+    }}
+    ChatView #chat-transcript {{
+        height: auto;
+        width: 1fr;
         padding: 1 2;
-        overflow: auto;
     }}
     ChatView #chat-composer-row {{
-        height: 3;
+        height: auto;
         width: 1fr;
         background: {SURFACE};
         border-top: solid {BORDER_MUTED};
@@ -122,16 +126,8 @@ class ChatView(CockpitView):
     }}
     ChatView #chat-prompt-glyph {{
         width: 2;
-        height: 1fr;
+        height: 1;
         padding: 0;
-    }}
-    ChatView #chat-composer {{
-        width: 1fr;
-        height: 1fr;
-        padding: 0 1;
-        border: none;
-        background: transparent;
-        color: {FOREGROUND};
     }}
     ChatView #chat-rail {{
         width: 34;
@@ -177,22 +173,21 @@ class ChatView(CockpitView):
         """Build the split layout: transcript+composer | right rail."""
         with Horizontal():
             with Vertical():
-                yield Static("", id="chat-transcript")
+                with VerticalScroll(id="chat-scroll", can_focus=False):
+                    yield Static("", id="chat-transcript")
                 with Horizontal(id="chat-composer-row"):
                     yield Static(
                         f"[{BRAND}]▸[/{BRAND}]",
                         id="chat-prompt-glyph",
                         markup=True,
                     )
-                    yield Input(
-                        placeholder="ask hachi…  (↵ send · ⎋ interrupt)",
-                        id="chat-composer",
-                    )
+                    yield Composer(id="chat-composer")
             yield Static("", id="chat-rail")
 
     def on_mount(self) -> None:
-        """Reset stop event on (re)mount."""
+        """Reset stop event on (re)mount, and follow the end of the transcript."""
         self._stop = threading.Event()
+        self.query_one("#chat-scroll", VerticalScroll).anchor()
 
     def on_resize(self, event: events.Resize) -> None:
         """Drop the right rail on terminals narrower than the inspector breakpoint."""
@@ -202,18 +197,49 @@ class ChatView(CockpitView):
         """Cancel any active stream worker on unmount."""
         self._stop.set()
 
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        """Handle Enter in the composer Input."""
-        if event.input.id == "chat-composer":
-            self._on_composer_submit(event.value)
-            event.input.value = ""
+    def on_composer_submitted(self, event: Composer.Submitted) -> None:
+        """Send what was written, and show the end of the transcript."""
+        self._on_composer_submit(event.text)
+        self.scroll_transcript("end")
 
-    def on_key(self, event: object) -> None:
-        """Handle Escape to interrupt the active stream."""
-        from textual.events import Key  # local import to avoid circular at module load
+    def on_composer_scrolled(self, event: Composer.Scrolled) -> None:
+        """Scroll the transcript while the composer keeps the focus."""
+        self.scroll_transcript(event.key)
 
-        if isinstance(event, Key) and event.key == "escape":
+    def scroll_transcript(self, key: str) -> None:
+        """Scroll the transcript the way *key* says: a page, or to its start or end.
+
+        The transcript follows new text while its end is in view.
+        """
+        pane = self.query_one("#chat-scroll", VerticalScroll)
+        if key == "pageup":
+            pane.scroll_page_up(animate=False)
+        elif key == "pagedown":
+            pane.scroll_page_down(animate=False)
+        elif key == "home":
+            pane.scroll_home(animate=False)
+        else:
+            pane.anchor()
+
+    def on_key(self, event: events.Key) -> None:
+        """Handle Escape, unless the screen should."""
+        if event.key == "escape" and self.handle_escape():
+            event.stop()
+
+    def handle_escape(self) -> bool:
+        """Stop the running turn, or keep a draft from being lost.
+
+        Returns:
+            False when there is neither, so Escape can turn the shortcuts on.
+        """
+        if self._turns.open_turns():
             self._interrupt_stream()
+            return True
+        return bool(self.query_one(Composer).text)
+
+    def write(self, text: str) -> None:
+        """Put *text* into the composer and focus it."""
+        self.query_one(Composer).write(text)
 
     def populate(self, data: CockpitData) -> None:
         """Render the transcript and right rail with live config/session data."""
@@ -226,8 +252,8 @@ class ChatView(CockpitView):
     # ------------------------------------------------------------------
 
     def activate_selected(self) -> None:
-        """Focus the composer Input (called by the screen on Enter)."""
-        self.query_one("#chat-composer", Input).focus()
+        """Focus the composer (called by the screen on Enter)."""
+        self.query_one(Composer).focus()
 
     # ------------------------------------------------------------------
     # Submit
@@ -357,8 +383,10 @@ class ChatView(CockpitView):
         if not self._messages:
             self._render_empty_state(text)
         # An answer can arrive while the app closes, when the transcript is gone already.
-        for transcript in self.query("#chat-transcript").results(Static):
-            transcript.update(text)
+        for pane in self.query("#chat-scroll").results(VerticalScroll):
+            if pane.is_vertical_scroll_end:  # Scrolling down at the end lets go of it.
+                pane.anchor()
+            pane.query_one("#chat-transcript", Static).update(text)
 
     def _render_empty_state(self, t: Text) -> None:
         """Render the first-run greeting and starter prompts into *t*."""

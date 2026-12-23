@@ -10,9 +10,9 @@ from typing import Any
 import httpx
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import Input
 
 from hachi.client.gateway import GatewayClient
+from hachi.tui.cockpit.composer import Composer
 from hachi.tui.cockpit.data import CockpitData
 from hachi.tui.cockpit.views.chat import ChatView
 
@@ -71,7 +71,7 @@ def _transcript_after_escape(
         async with _ChatHost().run_test(headless=True) as pilot:
             chat = pilot.app.query_one(ChatView)
             chat.populate(CockpitData(GatewayClient("http://gateway.test")))
-            composer = chat.query_one(Input)
+            composer = chat.query_one(Composer)
             composer.focus()
             if during_a_turn:
                 composer.value = "do it"
