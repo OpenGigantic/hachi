@@ -25,6 +25,7 @@ from hachi.core.llm._client import (
 from hachi.core.llm._routing import (
     Capability,
     ConfiguredProvider,
+    ModelRegistry,
     RoutingPolicy,
     find_serving_provider,
 )
@@ -200,14 +201,23 @@ def find_provider_access(config: ResolvedConfig, model: str, vendor: str) -> Pro
 def find_provider(
     config: ResolvedConfig, model: str, vendor: str | None = None
 ) -> ProviderSettings | None:
-    """Return the configured provider that serves *model*, or None."""
-    settings = {"provider": config.provider}
-    settings.update({f"providers.{name}": entry for name, entry in config.providers.items()})
+    """Return the configured provider that serves *model*, or None.
+
+    Args:
+        config: The user's settings.
+        model: The model id.
+        vendor: Whose model it is, for a model that Hachi doesn't know.
+    """
+    # As ``ProviderRegistry`` names them. The user's ``model-registry.json`` can hold a name.
+    settings: dict[str, ProviderSettings] = {config.provider.kind: config.provider}
+    for name, entry in config.providers.items():
+        settings[f"providers.{name}" if entry.kind in settings else entry.kind] = entry
     configured = [
         ConfiguredProvider(name, entry.kind, (entry.model, *entry.allowed_models))
         for name, entry in settings.items()
     ]
-    serving = find_serving_provider(model, configured, vendor)
+    models = ModelRegistry.build(config, None)
+    serving = find_serving_provider(model, configured, models, vendor)
     return settings[serving.name] if serving else None
 
 

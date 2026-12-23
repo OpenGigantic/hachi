@@ -375,7 +375,7 @@ class ModelRouter:
             desc = _synthetic_descriptor(model_id, default_provider=primary)
         if not configured:
             return desc
-        provider = find_serving_provider(model_id, configured, desc.provider)
+        provider = find_serving_provider(model_id, configured, self._registry)
         return desc.model_copy(update={"provider": provider.name}) if provider else None
 
     def _report_unserved(self, models: list[str], setting: str) -> None:

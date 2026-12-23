@@ -75,3 +75,46 @@ def test_hachi_starts_with_a_broken_address_of_its_own_provider(boot: Boot) -> N
 
     with pytest.raises(LLMNotConfiguredError, match="PORT"):
         boot().chat("Hello")
+
+
+@pytest.mark.parametrize("kind", ["openai-compatible", "ollama", "anthropic"])
+@pytest.mark.parametrize(
+    ("second_kind", "model"),
+    [
+        ("deepseek", "deepseek-flash"),
+        ("groq", "openai/gpt-oss-120b"),
+        ("together", "meta-models/Muse-Glimmer-30B"),
+        ("gemini", "gemini-2.5-flash"),
+        ("groq", "a-model-from-the-users-registry"),
+    ],
+)
+def test_a_background_call_goes_where_a_chat_with_the_same_model_goes(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    start_server: Callable[[], ModelServer],
+    boot: Boot,
+    kind: str,
+    second_kind: str,
+    model: str,
+) -> None:
+    """BB-592: text for facts and summaries went to the first provider, not to the model's own."""
+    second = start_server()
+    lists = _lists([model]) + f"reasoning = {json.dumps([model])}\n"
+    provider = (
+        f'[providers.second]\nkind = "{second_kind}"\nmodel = "another"\n'
+        f'base_url = "{second.url}/v1"\napi_key_env = "CHOSEN_KEY"\n'
+    )
+    configure(chosen, kind, "claude-opus-5-6", more=lists + provider)
+    if model == "a-model-from-the-users-registry":
+        entry = {"id": model, "provider": second_kind, "capabilities": ["REASONING"]}
+        limits = {"context_window": 200_000, "max_output": 8_000}
+        registry = get_hachi_paths().config_dir / "model-registry.json"
+        registry.write_text(json.dumps([{**entry, **limits}]), encoding="utf-8")
+
+    boot().chat("Hello")
+    handle_extract_fact(session_id="s1", text=EXCHANGE)
+
+    facts = [request for request in second.requests if "extract_memory_nodes" in request["body"]]
+    assert [name for name, _key in second.chats] == [model]
+    assert facts and {request["model"] for request in facts} == {model}
+    assert (chosen.requests, decoy.requests) == ([], [])

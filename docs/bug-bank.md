@@ -6259,3 +6259,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   With a broken address in `[provider]`, Hachi starts, and the first question says what is wrong.
 - Avoid: Catch `CLIENT_ERRORS` wherever a client is built from settings.
 - Locked by: `test_a_broken_address_leaves_the_rest_of_the_list`, `test_a_job_uses_the_users_own_model_when_no_address_in_the_list_works`, `test_hachi_starts_with_a_broken_address_of_its_own_provider`.
+
+### BB-592: Background calls asked another provider than chats for the same model
+
+- Symptom: With a list such as `compaction = ["deepseek-flash"]` and DeepSeek under `[providers]`, chats sent that model's calls to DeepSeek, and the calls for facts, titles, and summaries went to the provider in `[provider]`.
+  So text from the chat reached a company that the user hadn't chosen for it, and that server had no such model.
+  A model of Groq or Together did the same.
+- Root cause: Both sides call `find_serving_provider`, but only the router passed it the vendor from the model registry.
+  `find_provider` left the vendor out, so the model's name decided, and a name like `deepseek-flash` says nothing about a provider.
+- Fix: `find_serving_provider` takes the registry itself, so no caller can leave the vendor out.
+- Avoid: Let the function that decides where text goes look up what it needs, instead of an optional argument.
+- Locked by: `test_a_background_call_goes_where_a_chat_with_the_same_model_goes`.
