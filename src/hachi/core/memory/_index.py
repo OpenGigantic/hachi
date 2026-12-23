@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -58,6 +59,7 @@ _CREATE_TEXT_INDEX = (
 )
 # So many facts that matter in most conversations come before what the user asked to save.
 _ALWAYS_SHOWN_FIRST = 10
+_A_MARK = re.compile(r"^::", re.MULTILINE)  # The first line of each part of a memory file.
 _USER_FACTS = """
 SELECT node_id, node_type, dense, name, updated_at FROM (
     SELECT *, always AND from_chat AND :reserved >= row_number() OVER (
@@ -89,7 +91,7 @@ class MemoryIndex:
         self._memory_dir = memory_dir
         self._db_path = db_path
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._files_with_bad_bytes: set[Path] = set()
+        self._files_with_a_warning: set[Path] = set()
         self._init_db()
 
     # ------------------------------------------------------------------
@@ -150,19 +152,30 @@ class MemoryIndex:
     # Indexing
     # ------------------------------------------------------------------
 
+    def _warn_once(self, og_file: Path, problem: str) -> None:
+        if og_file not in self._files_with_a_warning:
+            self._files_with_a_warning.add(og_file)
+            logger.warning("%s %s", og_file, problem)
+
     def _read_text(self, og_file: Path) -> str:
         """Return a file's text, with a mark in place of each byte that isn't UTF-8."""
         try:
-            return og_file.read_text(encoding="utf-8")
+            text = og_file.read_text(encoding="utf-8")
         except UnicodeDecodeError:
-            if og_file not in self._files_with_bad_bytes:
-                self._files_with_bad_bytes.add(og_file)
-                logger.warning(
-                    "%s holds bytes that aren't UTF-8. Hachi shows \ufffd in their place. "
-                    "Save the file as UTF-8 to fix it.",
-                    og_file,
-                )
-            return og_file.read_text(encoding="utf-8", errors="replace")
+            self._warn_once(
+                og_file,
+                "holds bytes that aren't UTF-8. Hachi shows \ufffd in their place. "
+                "Save the file as UTF-8 to fix it.",
+            )
+            text = og_file.read_text(encoding="utf-8", errors="replace")
+        # Hachi leaves the header even in a file whose facts are all deleted (BB-538).
+        if not _A_MARK.search(text):
+            self._warn_once(
+                og_file,
+                "holds nothing that Hachi can read as memory. If facts are missing, copy the "
+                "file from a backup.",
+            )
+        return text
 
     def refresh(self) -> int:
         """Re-scan the memory dir and rebuild the FTS5 index. Returns node count."""
@@ -186,7 +199,7 @@ class MemoryIndex:
                 # A node added by hand has no time of its own.
                 edited_at = datetime.fromtimestamp(og_file.stat().st_mtime, UTC).isoformat()
             except Exception as exc:
-                logger.debug("MemoryIndex: skipping %s: %s", og_file, exc)
+                self._warn_once(og_file, f"can't be read, so its facts are missing: {exc}")
                 continue
 
             for node in parsed.nodes:

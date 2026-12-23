@@ -5819,3 +5819,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Pass a settings object on whole.
   A copy by hand misses the next setting.
 - Locked by: `test_the_headers_of_the_provider_are_sent`.
+
+### BB-538: A damaged memory file lost its facts without a word
+
+- Symptom: After a power cut or a wrong save, a memory file could be empty, full of zeros, or impossible to read.
+  Its facts were gone from every answer, and only a debug line said so.
+- Root cause: `MemoryIndex.refresh` treated a file without any facts, and one it couldn't read, as normal.
+- Fix: The log names such a file once, and says to copy it from a backup.
+- Avoid: When the user's data is missing, say so where they can see it.
+- Locked by: `test_a_file_without_any_memory_in_it_is_named_once`, `test_a_file_that_cannot_be_read_is_named_once`.
