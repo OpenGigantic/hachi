@@ -31,6 +31,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from hachi.core.agent import _safety_guards, _spend_guard
+from hachi.core.agent._tool_arguments import without_nulls
 from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, TOOL_THREAD_PREFIX, ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, unfinished_note
@@ -362,15 +363,11 @@ class ToolRegistry:
             return f"Error: Tool '{tool_call.name}' is not registered."
 
         func = self._tools[tool_call.name]
-        if (refusal := self.access.refusal(tool_call.name, func, tool_call.input)) is not None:
+        schema = next((item for item in self._schemas if item["name"] == tool_call.name), {})
+        arguments = without_nulls(tool_call.input, schema)
+        if (refusal := self.access.refusal(tool_call.name, func, arguments)) is not None:
             return refusal
-        try:
-            result = func(**tool_call.input)
-            return result
-        except SuspendWorkflow as e:
-            raise e  # Let the execution loop handle suspension
-        except Exception:
-            raise  # Re-raise so run() can set is_error on the tool_result block
+        return func(**arguments)  # The loop handles a suspension, and tells the model of an error.
 
 
 class ExecutionLoop:

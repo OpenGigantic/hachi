@@ -5703,3 +5703,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Both catch it and answer with the reason.
 - Avoid: When a function gets a new error, look at every caller.
 - Locked by: `test_a_picture_with_an_unusable_name_is_an_answer`.
+
+### BB-527: A null for an argument that isn't needed ended a tool with an unhelpful error
+
+- Symptom: When a model sent `"cwd": null` or `"folder": null`, it read "'NoneType' object has no attribute 'strip'" and couldn't tell what to change.
+- Root cause: `ToolRegistry.execute` passed the null on, and the tools expect text or their default.
+- Fix: `without_nulls` leaves out each null that the tool's schema doesn't allow, for the tools of Hachi and of MCP servers.
+  If the argument is required, the error names it as missing.
+- Avoid: Handle a habit that models share in the registry, not in each tool.
+- Locked by: `tests/unit/core/agent/test_null_arguments.py`.
