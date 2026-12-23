@@ -4,7 +4,8 @@ systemd, launchd, Docker, and ``timeout`` send SIGTERM, and a terminal that clos
 Without a handler, both end the process before any ``finally`` runs (BB-539). A signal that the
 caller chose to ignore, as ``nohup`` does, stays ignored.
 
-One request can arrive more than once: zsh sends SIGHUP twice when its window closes (BB-547).
+One request can arrive more than once: zsh sends SIGHUP twice when its window closes (BB-547),
+and a process manager passes Ctrl+C on and sends SIGTERM right behind it (BB-551).
 """
 
 from __future__ import annotations
@@ -16,18 +17,23 @@ from collections.abc import Callable
 from types import FrameType
 
 _STOPS = ("SIGTERM", "SIGHUP")
+# What a signal does unless somebody chose something else. Python has its own way for Ctrl+C.
+_DEFAULTS = (signal.SIG_DFL, signal.default_int_handler)
 # A stop signal that comes later than this after the first one isn't a repeat of it.
 _REPEAT_SECONDS = 3.0
 
 
 def stop_as_with_ctrl_c() -> None:
-    """Raise ``KeyboardInterrupt`` in the main thread when a signal asks Hachi to stop."""
+    """Raise ``KeyboardInterrupt`` in the main thread when a signal asks Hachi to stop.
+
+    This is for a command that Ctrl+C ends.
+    """
 
     def _interrupt(_number: int, _frame: FrameType | None) -> None:
         ignore_repeats()
         raise KeyboardInterrupt
 
-    for name in _STOPS:
+    for name in ("SIGINT", *_STOPS):
         _handle(name, _interrupt)
 
 
@@ -67,5 +73,5 @@ def leave_with_the_terminal(end_sessions: Callable[[], None]) -> None:
 
 def _handle(name: str, handler: Callable[[int, FrameType | None], None]) -> None:
     number = getattr(signal, name, None)  # Windows has no SIGHUP.
-    if number is not None and signal.getsignal(number) is signal.SIG_DFL:
+    if number is not None and signal.getsignal(number) in _DEFAULTS:
         signal.signal(number, handler)

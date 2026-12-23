@@ -38,8 +38,8 @@ class DelegationTerms:
     def raise_if_given_up(self, event: str) -> None:
         """End the sub-agent's work at *event* of its loop if nobody waits for the result.
 
-        A model call that is under way goes on to its end, because it has to be paid for,
-        and its cost is known only then (BB-385).
+        A model call that is under way goes on, because it has to be paid for, and its exact
+        cost is known only at its end (BB-385). The time limit still ends it.
 
         Raises:
             TimeoutError: Nobody waits for the result.

@@ -35,11 +35,16 @@ STOPS = [signal.SIGTERM, signal.SIGHUP]
 
 
 @pytest.fixture(autouse=True)
-def _a_closing_terminal_counts() -> Iterator[None]:
-    """Programs that a test starts get SIGHUP, even if the tests themselves run under `nohup`."""
-    before = signal.signal(signal.SIGHUP, signal.SIG_DFL)
+def _the_usual_signals() -> Iterator[None]:
+    """Programs that a test starts get every signal, even if the tests run in the background.
+
+    `nohup` ignores SIGHUP, and a shell script ignores Ctrl+C for what it starts with `&`.
+    """
+    closed = signal.signal(signal.SIGHUP, signal.SIG_DFL)
+    interrupted = signal.signal(signal.SIGINT, signal.default_int_handler)
     yield
-    signal.signal(signal.SIGHUP, before)
+    signal.signal(signal.SIGHUP, closed)
+    signal.signal(signal.SIGINT, interrupted)
 
 
 @pytest.fixture
@@ -118,12 +123,10 @@ def _free_port() -> int:
     return server.server_port
 
 
-@pytest.mark.parametrize("stop", STOPS)
-@pytest.mark.parametrize("command", [["serve", "--no-frontend"], ["gateway", "--runtime"]])
-def test_a_service_that_is_stopped_ends_its_sessions(
-    start: Callable[..., subprocess.Popen[bytes]], command: list[str], stop: signal.Signals
-) -> None:
-    """BB-539: the process died at once, so the conversation got no digest."""
+def _serve_one_message(
+    start: Callable[..., subprocess.Popen[bytes]], *command: str
+) -> subprocess.Popen[bytes]:
+    """Start a service of Hachi, and return it after it answered one message."""
     port = _free_port()
     process = start(*command, "--port", str(port))
     gateway = httpx.Client(
@@ -146,8 +149,33 @@ def test_a_service_that_is_stopped_ends_its_sessions(
         )
         session = opened.json()["session_id"]
         gateway.post(f"/sessions/{session}/messages", json={"prompt": "Deploy on Thursdays."})
+    return process
+
+
+@pytest.mark.parametrize("stop", STOPS)
+@pytest.mark.parametrize("command", [["serve", "--no-frontend"], ["gateway", "--runtime"]])
+def test_a_service_that_is_stopped_ends_its_sessions(
+    start: Callable[..., subprocess.Popen[bytes]], command: list[str], stop: signal.Signals
+) -> None:
+    """BB-539: the process died at once, so the conversation got no digest."""
+    process = _serve_one_message(start, *command)
 
     process.send_signal(stop)
+
+    assert process.wait(timeout=30) == 0
+    _assert_ended_with_a_digest()
+
+
+@pytest.mark.parametrize("seconds_between", [0.0005, 0.002, 0.02])
+def test_a_stop_right_behind_ctrl_c_does_not_cut_the_end_short(
+    start: Callable[..., subprocess.Popen[bytes]], seconds_between: float
+) -> None:
+    """BB-551: a process manager passes Ctrl+C on, and sends SIGTERM right behind it."""
+    process = _serve_one_message(start, "serve", "--no-frontend")
+
+    process.send_signal(signal.SIGINT)
+    time.sleep(seconds_between)
+    process.send_signal(signal.SIGTERM)
 
     assert process.wait(timeout=30) == 0
     _assert_ended_with_a_digest()

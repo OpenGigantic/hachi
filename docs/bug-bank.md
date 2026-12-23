@@ -5931,7 +5931,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: BB-536 copied the provider's model into the routing settings when they were loaded.
   Every save then wrote the copy to `settings.toml`, where it looked like the user's choice.
 - Fix: The routing settings keep "not set" as None, also in a save, and the model is looked up when it's used.
-  The command names a `default_model` that still wins.
+  The command names another model that chats still use, and `chat_model` finds it in the order of the router.
 - Avoid: Don't fill in a derived value where settings are loaded, because a save makes it permanent.
 - Locked by: `test_another_model_is_used_with_routing_too`, `test_the_default_that_the_web_form_sends_back_follows_the_provider`, `test_a_model_that_goes_before_the_new_one_is_pointed_out`.
 
@@ -5946,7 +5946,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The check knows a key saved by the web app, and names the `.env` file for a server of your own.
   It reads the settings before anything is installed, and notes go to stderr.
 - Avoid: When you give advice, follow it in a test, and check that the problem is gone.
-- Locked by: `test_a_key_from_the_web_settings_needs_no_warning`, `test_the_advice_for_a_server_of_ones_own_works`, `test_no_service_is_installed_with_settings_that_stop_it`, `test_the_shown_service_file_can_be_saved_and_used`.
+- Locked by: `test_a_key_from_the_web_settings_needs_no_warning`, `test_the_advice_for_a_server_of_ones_own_works`, `test_no_service_is_installed_with_settings_that_stop_it`, `test_a_saved_key_needs_no_warning`, `test_an_address_that_only_the_terminal_has_does_not_matter`, `test_the_shown_service_file_can_be_saved_and_used`.
 
 ### BB-550: The warning about a damaged memory file missed damage and came for good files
 
@@ -5961,11 +5961,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 ### BB-551: A window that closed while Hachi was ending cut the end short
 
 - Symptom: After `exit` or Ctrl+D in the simple chat, closing the window during "Shutting down Hachi..." left the conversation open and without a digest.
-  A service that was stopped twice in different ways lost it too.
-- Root cause: BB-547 ignored more signals only after a first signal, not after another way to end.
+  A service lost it too when a process manager passed Ctrl+C on and sent SIGTERM right behind it.
+- Root cause: BB-547 ignored more signals only after a first SIGTERM or SIGHUP, not after Ctrl+C or another way to end.
 - Fix: Every command ignores stop signals for the first 3 seconds of its end, however that began.
+  Ctrl+C goes through the same handler, so there's no gap before the end begins.
 - Avoid: Protect the shutdown itself, not one of the ways that lead to it.
-- Locked by: `test_a_window_that_closes_after_the_exit_does_not_cut_it_short`.
+- Locked by: `test_a_window_that_closes_after_the_exit_does_not_cut_it_short`, `test_a_stop_right_behind_ctrl_c_does_not_cut_the_end_short`.
 
 ### BB-552: A model call that was cut off was never counted
 

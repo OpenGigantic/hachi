@@ -147,26 +147,32 @@ def test_the_default_that_the_web_form_sends_back_follows_the_provider(
     assert get_routing()["default_model"] == "model-b"
 
 
-@pytest.mark.parametrize("names_it", ['default_model = "big"', 'capabilities.reasoning = ["big"]'])
 @pytest.mark.parametrize("option", [[], ["--json"]])
+@pytest.mark.parametrize(
+    ("routing", "used"),
+    [
+        ('default_model = "big"', "big"),
+        ('capabilities.reasoning = ["big"]', "big"),
+        ('default_model = "big"\ncapabilities.reasoning = ["own"]', "new"),
+        ('default_model = "claude-haiku-5-5"', "new"),  # Older versions saved this for everyone.
+        ('capabilities.reasoning = ["claude-haiku-5-5", "big"]', "big"),
+        ('default_model = "big"\ncapabilities.reasoning = ["claude-haiku-5-5"]', "big"),
+    ],
+)
 def test_a_model_that_goes_before_the_new_one_is_pointed_out(
-    decoy: ModelServer, chosen: ModelServer, names_it: str, option: list[str]
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Callable[[], AgentSession],
+    routing: str,
+    used: str,
+    option: list[str],
 ) -> None:
     """BB-548: without a word, the new model wasn't used."""
-    configure(chosen, "openai-compatible", "own", more=f"[routing]\n{names_it}\n")
+    configure(chosen, "openai-compatible", "own", more=f"[routing]\n{routing}\n")
 
     said = CliRunner().invoke(app, ["config-set", "provider.model", "new", *option]).output
 
-    assert "[routing]" in said
-    assert "big" in said
-
-
-def test_a_new_model_for_every_chat_needs_no_notice(
-    decoy: ModelServer, chosen: ModelServer
-) -> None:
-    routing = '[routing]\ndefault_model = "big"\ncapabilities.reasoning = ["own"]\n'
-    configure(chosen, "openai-compatible", "own", more=routing)
-
-    said = CliRunner().invoke(app, ["config-set", "provider.model", "new"]).output
-
-    assert "big" not in said
+    boot().chat("Hello")
+    assert [model for model, _ in chosen.chats] == [used]
+    assert ("big" in said) == (used == "big")
+    assert ("[routing]" in said) == (used == "big")

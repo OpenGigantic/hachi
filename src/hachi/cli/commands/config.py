@@ -281,19 +281,18 @@ def _set_switch(cfg: ResolvedConfig, key: str, value: str) -> None:
 
 def _set_model(config: ResolvedConfig, model: str) -> str | None:
     """Use *model* for chats, and return a notice if the routing settings name another one."""
-    from hachi.core.llm import Capability, RoutingPolicy
+    from hachi.core.llm import chat_model
     from hachi.gateway.provider_routing import retarget_routing_candidates
 
     routing = config.routing
     if routing is not None:
         retarget_routing_candidates(routing, config.provider.model, model)
     config.provider.model = model
-    policy = RoutingPolicy.from_config(config)
-    first = next(iter(policy.candidates(Capability.REASONING)), policy.default_model)
-    if first == model:
+    used = chat_model(config)
+    if used == model:
         return None
     return (
-        f"The [routing] section in settings.toml names {first} for chats, and that goes before "
+        f"The [routing] section in settings.toml names {used} for chats, and that goes before "
         "the model you set. Remove it there to use the new model."
     )
 

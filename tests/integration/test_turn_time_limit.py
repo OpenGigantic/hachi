@@ -102,5 +102,6 @@ def test_a_call_that_is_cut_off_is_counted(chosen: ModelServer, ended_by: str) -
     loop.run()
     loop.shutdown()
 
-    assert 1_000 < tracker.snapshot().input_tokens < 5_000
-    assert tracker.snapshot().output_tokens > 0
+    spent = tracker.snapshot()
+    assert spent.input_tokens == 1_600  # 4,000 bytes, counted once
+    assert spent.output_tokens == 3  # "Noted."

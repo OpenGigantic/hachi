@@ -30,9 +30,10 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(subprocess, "run", _does_nothing)
-    with contextlib.suppress(PasswordDeleteError):  # The keychain of the tests outlives a test.
-        keyring.delete_password("hachi", KEY)
     yield tmp_path
+    for name in (KEY, "OPENAI_API_KEY", "GROQ_API_KEY"):
+        with contextlib.suppress(PasswordDeleteError):  # The keychain outlives a test.
+            keyring.delete_password("hachi", name)
     for saved in (get_hachi_paths().global_config_toml, get_hachi_paths().config_dir / ".env"):
         saved.unlink(missing_ok=True)
 
@@ -102,18 +103,39 @@ def test_a_key_that_is_only_in_the_terminal_is_named(monkeypatch: pytest.MonkeyP
 @pytest.mark.skipif(sys.platform == "win32", reason="the service file is for macOS")
 @pytest.mark.usefixtures("home")
 @pytest.mark.parametrize("where", ["keyring", "dotenv"])
-def test_a_saved_key_needs_no_warning(monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+@pytest.mark.parametrize(
+    ("kind", "name", "address"),
+    [
+        ("anthropic", KEY, ""),
+        ("anthropic", KEY, "https://api.anthropic.com"),
+        ("openai-compatible", "OPENAI_API_KEY", "https://api.openai.com/v1"),
+        ("groq", "GROQ_API_KEY", "https://api.groq.com/openai/v1"),
+    ],
+)
+def test_a_saved_key_needs_no_warning(
+    monkeypatch: pytest.MonkeyPatch, kind: str, name: str, address: str, where: str
+) -> None:
     """BB-549: also when the settings write out the provider's own address."""
-    _choose(
-        "anthropic",
-        "claude-haiku-5-5",
-        f'base_url = "https://api.anthropic.com"\napi_key_env = "{KEY}"\n',
-    )
+    written = f'base_url = "{address}"\n' if address else ""
+    _choose(kind, "some-model", f'{written}api_key_env = "{name}"\n')
     monkeypatch.setenv("HACHI_SECRET_STORE", where)
-    create_default_secret_store().set(KEY, "saved")
+    create_default_secret_store().set(name, "saved")
     monkeypatch.delenv("HACHI_SECRET_STORE")
 
-    assert KEY not in _install()
+    assert name not in _install()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the service file is for macOS")
+@pytest.mark.usefixtures("home")
+def test_an_address_that_only_the_terminal_has_does_not_matter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BB-549: the service doesn't see that address, and it finds the key."""
+    _choose("openai-compatible", "some-model")
+    create_default_secret_store().set("OPENAI_API_KEY", "saved")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
+
+    assert "OPENAI_API_KEY" not in _install()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the service file is for macOS")

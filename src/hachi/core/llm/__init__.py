@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         small_model,
     )
     from hachi.core.llm._broken_reply import keep_what_arrived
+    from hachi.core.llm._chat_model import chat_model
     from hachi.core.llm._client import (
         _OPENAI_COMPAT_PRESETS,
         AnthropicClient,
@@ -88,6 +89,7 @@ _EXPORTS = {
     "load_background_client": "_background",
     "session_background_client": "_background",
     "small_model": "_background",
+    "chat_model": "_chat_model",
     "keep_what_arrived": "_broken_reply",
     "ModelCallStoppedError": "_stop_signal",
     "pause": "_stop_signal",
@@ -165,6 +167,7 @@ __all__ = [
     "ToolCall",
     "UnconfiguredLLMClient",
     "advise_on_refusal",
+    "chat_model",
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
     "create_llm_client",

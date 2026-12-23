@@ -46,7 +46,9 @@ def _missing_key_notice(settings: ResolvedConfig) -> str | None:
     env_file = get_hachi_paths().config_dir / ".env"
     store = create_default_secret_store()
     # Only the vendor's own server gets a key from the store by the variable's name (BB-334).
-    is_vendor = name == vendor_name and is_own_server(provider.kind, provider.base_url)
+    is_vendor = name == vendor_name and (
+        not provider.base_url or is_own_server(provider.kind, provider.base_url)
+    )
     if (
         read_dotenv_value(env_file, name)
         or (provider.api_key_ref and store.get(provider.api_key_ref))
