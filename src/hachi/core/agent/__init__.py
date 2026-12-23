@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         DelegationTerms,
         delegate_on,
         delegation_terms,
+        seconds_to_work,
     )
     from hachi.core.agent._direct_calls import DirectSpending, SpeechCall, SpendLimits
     from hachi.core.agent._idempotency import IdempotencyGuard, make_idempotency_key
@@ -61,6 +62,7 @@ _EXPORTS = {
     "DelegationTerms": "_delegation_terms",
     "delegate_on": "_delegation_terms",
     "delegation_terms": "_delegation_terms",
+    "seconds_to_work": "_delegation_terms",
     "DirectSpending": "_direct_calls",
     "SpeechCall": "_direct_calls",
     "SpendLimits": "_direct_calls",
@@ -123,6 +125,7 @@ __all__ = [
     "make_idempotency_key",
     "read_ending",
     "reports_failure",
+    "seconds_to_work",
     "take_time",
     "turn_outcome",
     "what_happened",

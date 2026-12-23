@@ -12,12 +12,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from hachi.core.agent._shortened_text import REPORT_ANSWER_CHARS
+from hachi.core.agent._tool_time import take_time
 
 if TYPE_CHECKING:
     import threading
     from collections.abc import Iterator
 
-DEFAULT_TIMEOUT_SECONDS = 120.0
+DEFAULT_TIMEOUT_SECONDS = 300.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +55,16 @@ _terms: ContextVar[DelegationTerms] = ContextVar("hachi.delegation_terms", defau
 def delegation_terms() -> DelegationTerms:
     """Return the terms for the tasks that this thread delegates."""
     return _terms.get()
+
+
+def seconds_to_work() -> float:
+    """Return how long a task that this thread delegates now may take.
+
+    Code that sets its own terms keeps an eye on the time of the call itself. For any other
+    task, this asks for the time, because the limit for every tool is shorter (BB-541).
+    """
+    terms = delegation_terms()
+    return take_time(terms.seconds) if terms is _USUAL_TERMS else terms.seconds
 
 
 @contextmanager

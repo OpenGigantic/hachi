@@ -520,8 +520,13 @@ class RoleResolver:
 
 
 def _finished_status(reply: str, steps: int) -> SubAgentStatus:
-    """Return ERROR for an empty answer, or when a spending cap refused the first call."""
+    """Return ERROR for an empty answer, or when a spending cap refused the first call.
+
+    An answer that the time limit cut short is a TIMEOUT.
+    """
     outcome = turn_outcome(reply)
+    if outcome is TurnOutcome.TIME_LIMIT:
+        return SubAgentStatus.TIMEOUT
     refused = steps == 0 and outcome is TurnOutcome.SPENDING_LIMIT
     failed = refused or outcome is TurnOutcome.EMPTY
     return SubAgentStatus.ERROR if failed else SubAgentStatus.SUCCESS
@@ -757,7 +762,7 @@ class SubAgentRuntime:
 
         # Execute with guards
         try:
-            result = self._execute_with_timeout(loop, start_time)
+            result = self._run_loop(loop)
             elapsed = time.monotonic() - start_time
             token_estimate = self._estimate_tokens_from_memory(memory)
 
@@ -854,39 +859,29 @@ class SubAgentRuntime:
         finally:
             loop.shutdown(wait=False)
 
-    def _execute_with_timeout(self, loop: ExecutionLoop, start_time: float) -> str:
-        """Run the execution loop with a wall-clock timeout check.
+    def _run_loop(self, loop: ExecutionLoop) -> str:
+        """Run the loop until it has an answer, or nobody waits for one any more.
 
-        The timeout is checked between iterations by the ExecutionLoop's
-        natural pausing points. This avoids threading complexity while still
-        providing a hard ceiling on sub-agent runtime.
+        The loop keeps the time limit itself, and returns what it has when the time is up.
 
         Args:
-            loop:       The configured ExecutionLoop instance.
-            start_time: The monotonic timestamp when execution began.
+            loop: The configured ExecutionLoop instance.
 
         Returns:
             The final textual response from the sub-agent.
 
         Raises:
-            TimeoutError: If wall-clock time exceeds timeout_seconds.
+            TimeoutError: Nobody waits for the result.
             AgentException: If the iteration limit is exceeded.
         """
-        # Wrap the on_event callback to inject timeout checks
         original_event = self._on_event
         terms = delegation_terms()
 
-        def _timeout_aware_event(*args: Any, **kwargs: Any) -> None:
-            elapsed = time.monotonic() - start_time
-            if elapsed > self._timeout_seconds:
-                raise TimeoutError(
-                    f"Sub-agent '{self._role}' exceeded timeout: "
-                    f"{elapsed:.1f}s > {self._timeout_seconds:.0f}s"
-                )
+        def _event_while_awaited(*args: Any, **kwargs: Any) -> None:
             terms.raise_if_given_up(str(args[0]))
             original_event(*args, **kwargs)
 
-        loop.on_event = _timeout_aware_event
+        loop.on_event = _event_while_awaited
 
         return loop.run(max_iterations=self._max_iterations)
 

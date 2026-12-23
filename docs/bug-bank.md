@@ -5848,3 +5848,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The end of the input ends the session, and every way out of the chat shuts the agent down.
 - Avoid: A loop that reads input must end when there is no more input.
 - Locked by: `test_the_end_of_the_input_ends_the_session`.
+
+### BB-541: A delegated task that took over two minutes lost everything it had found
+
+- Symptom: The main agent read only "Tool execution timed out after 120.0s", although the sub-agent had worked and its calls were paid for.
+  With a slow local model, most delegated tasks ended so.
+- Root cause: `delegate_task` was under the limit for every tool, while one of several parallel tasks could ask for 300 seconds.
+  The sub-agent also had a clock of its own, which raised an error just before its loop returned what it had.
+- Fix: A single task asks for 300 seconds too.
+  The loop alone keeps the time, and the report holds what the sub-agent had written, with the status `timeout`.
+- Avoid: Keep one clock for each limit.
+  When the time is up, return what there is.
+- Locked by: `test_a_single_task_may_take_longer_than_other_tools`, `test_what_a_sub_agent_found_before_its_time_was_up_arrives`.

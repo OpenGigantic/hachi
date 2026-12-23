@@ -6,6 +6,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -16,7 +17,23 @@ from hachi.core.memory import Delegation
 from hachi.core.obs.trace import TraceContext, bind
 from hachi.tools.delegation_tools import register_delegation_tools
 
-Step = Callable[[], str | ToolCall]
+
+@dataclass(frozen=True)
+class _LongReply:
+    """A reply that starts with *text*, and goes on for some *seconds*."""
+
+    text: str
+    seconds: float
+
+    def stream(self) -> Iterator[str]:
+        yield self.text
+        ends_at = time.monotonic() + self.seconds
+        while time.monotonic() < ends_at:
+            time.sleep(0.1)
+            yield " And more."
+
+
+Step = Callable[[], str | ToolCall | _LongReply]
 
 
 class _Model:
@@ -35,7 +52,11 @@ class _Model:
         reply = step()
         if isinstance(reply, ToolCall):
             return LLMResponse(tool_calls=[reply], usage=TokenUsage())
-        yield reply
+        if isinstance(reply, _LongReply):
+            yield from reply.stream()
+            reply = reply.text
+        else:
+            yield reply
         return LLMResponse(content=reply, usage=TokenUsage())
 
 
@@ -186,6 +207,29 @@ def test_a_task_for_an_unknown_role_has_failed() -> None:
 
     assert result["results"][0]["status"] == "error"
     assert result["summary"].startswith("0/1")
+
+
+def test_a_single_task_may_take_longer_than_other_tools() -> None:
+    """BB-541: the limit for every tool ended it, although its work was almost done."""
+    chat = _Chat(_Model(research=[_says("The result.", after=1)]), tool=0.3)
+
+    result = chat.call("delegate_task", role="coder", task="research")
+
+    assert "The result." in result["content"]
+    assert "Status: success" in result["content"]
+
+
+def test_what_a_sub_agent_found_before_its_time_was_up_arrives() -> None:
+    """BB-541: the main agent read only that the time was up."""
+    long = _LongReply("The first file is written.", seconds=10)
+    chat = _Chat(_Model(research=[_uses("write_file"), lambda: long]), turn=3)
+
+    result = chat.call("delegate_task", role="coder", task="research")
+
+    assert "The first file is written." in result["content"]
+    assert "Status: timeout" in result["content"]
+    assert [entry.status for entry in chat.memory.logged] == ["timeout"]
+    assert chat.reply == "All done."
 
 
 def test_a_finished_result_survives_a_slow_task() -> None:

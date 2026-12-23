@@ -34,6 +34,7 @@ from hachi.core.agent import (
     SubAgentStatus,
     ToolRegistry,
     delegation_terms,
+    seconds_to_work,
 )
 from hachi.core.memory import Delegation, FactSource, MemoryProvider
 from hachi.core.obs.trace import current as current_trace
@@ -585,7 +586,7 @@ def _make_delegate_task(
                 tool_registry=scoped_registry,
                 llm_client=sub_agent_llm,
                 model=model or None,
-                timeout_seconds=delegation_terms().seconds,
+                timeout_seconds=seconds_to_work(),
                 on_event=on_event,
                 cost_tracker=cost_tracker,
                 max_cost_usd=max_cost_usd,
