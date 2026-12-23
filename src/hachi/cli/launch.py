@@ -312,16 +312,16 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
         if runtime is not None:
             runtime.shutdown()
         server.stop()
-        _say_what_still_runs()
+        _say_what_still_runs(threading.enumerate())
 
 
-def _say_what_still_runs() -> None:
+def _say_what_still_runs(threads: list[threading.Thread]) -> None:
     """Explain the wait when a command outlives the turn that was stopped.
 
     Python exits when these threads have ended, so a running tool isn't cut off halfway.
     """
     deadline = time.monotonic() + _EXIT_GRACE_SECONDS
-    for thread in threading.enumerate():
+    for thread in threads:
         if not thread.name.startswith(TOOL_THREAD_PREFIX):
             continue
         thread.join(max(deadline - time.monotonic(), 0))
