@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from hachi.core.display import EMPTY_VALUE
-from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.views.row_filter import FilterableView
 from hachi.tui.cockpit.views.table import (
     CockpitTable,
     InspectorAction,
@@ -135,7 +135,7 @@ def _conn_inspector(
     return fields, actions, f"connection · {conn.name}"
 
 
-class ConnectionsView(CockpitView):
+class ConnectionsView(FilterableView):
     """MCP / integration connections table (isTable view).
 
     Columns: health · connection · tools.
@@ -176,7 +176,9 @@ class ConnectionsView(CockpitView):
         self._data = data
         caps = data.capabilities()
         servers, _ = data.mcp()
-        self._conns = [_from_capability(c) for c in caps] + [_from_mcp(s) for s in servers]
+        self._conns = self._filtered(
+            [_from_capability(c) for c in caps] + [_from_mcp(s) for s in servers]
+        )
         self._rebuild()
 
     def _build_rows(self) -> list[TableRow]:
@@ -223,29 +225,15 @@ class ConnectionsView(CockpitView):
                 inspector_fields=fields,
                 inspector_actions=actions,
                 inspector_title=title,
+                countdown=self._filter_note,
                 empty_text="no connections configured",
             )
         )
 
     def move_selection(self, delta: int) -> None:
         """Move table selection and rebuild the inspector for the new row."""
-        table = self.query_one(CockpitTable)
-        table.move_selection(delta)
-        fields, actions, title = self._inspector_for_index(table.selected_index)
-        table.load(
-            TableContent(
-                columns=[
-                    TableColumn("health", 22),
-                    TableColumn("connection", grow=True),
-                    TableColumn("tools", 7, align="right"),
-                ],
-                rows=self._build_rows(),
-                inspector_fields=fields,
-                inspector_actions=actions,
-                inspector_title=title,
-                empty_text="no connections configured",
-            )
-        )
+        self.query_one(CockpitTable).move_selection(delta)
+        self._rebuild()
 
     def toggle_inspector(self) -> None:
         """Show/hide the connection detail inspector panel."""

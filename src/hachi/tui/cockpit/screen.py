@@ -9,7 +9,7 @@ Implements the full keyboard model from the design's ``onKey`` handler:
 - j/k / arrows → move_selection on active view
 - enter/i → toggle_inspector
 - escape → close inspector
-- / → filter toast
+- / → on_filter on the active view
 - y/n/A → decide_top on approvals / dashboard views
 - dashboard drill-down shortcuts a/p/t/r/l
 - 1-6 → memory rail layers
@@ -121,7 +121,7 @@ class CockpitScreen(Screen[None]):
     ------
     TrustBar (top, height 4)
     ContentSwitcher (middle, 1fr; holds all 12 view widgets)
-    CockpitFooter (bottom, height 1)
+    CockpitFooter (bottom, height 2)
     """
 
     # Focus is set per view by _focus_current_view(): the chat composer takes it,
@@ -299,6 +299,7 @@ class CockpitScreen(Screen[None]):
         """Handle the full keyboard model from the design prototype."""
         if self._handle_key(event):
             event.prevent_default()
+            event.stop()  # The app would try the key on a window that this one has opened.
 
     def _handle_key(self, event: events.Key) -> bool:
         """Run the action for *event*'s key and return whether it consumed the key."""
@@ -404,7 +405,6 @@ class CockpitScreen(Screen[None]):
             self._inspector_open = False
             self._dispatch_optional(active, "toggle_inspector")
         elif key == "slash":
-            self.notify_toast(f"filter {view}", glyph="/", color=NAVY)
             self._dispatch_optional(active, "on_filter")
         elif (view, key) in _DECISION_KEYS:
             self._handle_decide_top(active, _DECISION_KEYS[view, key])

@@ -456,6 +456,7 @@ tests/unit/tui/cockpit/test_chat_approval_modal.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_default_view.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_history.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_scrolling.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_keys_and_help.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_stop.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_unanswered_turn.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_data_dashboard.py,CLI & Terminal UI

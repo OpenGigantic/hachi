@@ -1,6 +1,6 @@
 """SkillsView: installed skills list with OG 3-pass inspector.
 
-Left pane: selectable list with columns [use, skill, stale] + footer tab line.
+Left pane: selectable list with columns [use, skill, stale] + how many there are.
 Right pane: OG inspector for the selected skill: pass1 index / pass2 dense /
             pass3 full token costs from a matching OgNode (matched by name);
             falls back to the skill's own fields if no node found.
@@ -14,7 +14,7 @@ from rich.text import Text
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
-from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.views.row_filter import FilterableView
 from hachi.tui.theme import (
     AMBER,
     BORDER_MUTED,
@@ -120,12 +120,12 @@ def _og_inspector_text(skill: Skill, node: OgNode | None) -> Text:
     return t
 
 
-class SkillsView(CockpitView):
+class SkillsView(FilterableView):
     """Installed skills list with OG 3-pass inspector.
 
     Layout
     ------
-    Left pane (flex): selectable rows [use · skill · stale] + "tabs" footer line.
+    Left pane (flex): selectable rows [use · skill · stale] + how many there are.
     Right pane (340 cols): OG inspector: pass1 index / pass2 dense / pass3 full
                            token costs; deps, source, usage.  OgNode matched by
                            ``skill.name``; falls back to skill's own fields if absent.
@@ -163,7 +163,7 @@ class SkillsView(CockpitView):
     #sk-tabs {{
         border-top: solid {BORDER_MUTED};
         padding: 0 1;
-        height: 1;
+        height: 2;
         color: {MUTED};
     }}
     #sk-inspector-pane {{
@@ -197,13 +197,13 @@ class SkillsView(CockpitView):
         with Horizontal():
             with Vertical(id="sk-list-pane"):
                 yield Static("", id="sk-list")
-                yield Static("tabs:  installed  ·  marketplace  ·  authored", id="sk-tabs")
+                yield Static("", id="sk-tabs")
             yield Static("", id="sk-inspector-pane")
 
     def populate(self, data: CockpitData) -> None:
         """Build or refresh the skills view from *data*."""
         self._data = data
-        self._skills = data.skills()
+        self._skills = self._filtered(data.skills())
         self._og_nodes = data.og()
         self._selected = min(self._selected, max(0, len(self._skills) - 1))
         self._render_list()
@@ -220,12 +220,8 @@ class SkillsView(CockpitView):
     def _render_list(self) -> None:
         self.query_one("#sk-list", Static).update(_skill_list_text(self._skills, self._selected))
 
-        # footer tabs
-        tabs_t = Text()
-        tabs_t.append("tabs:  ", style=MUTED)
-        tabs_t.append("installed", style=FOREGROUND)
-        tabs_t.append("  ·  marketplace  ·  authored", style=MUTED)
-        self.query_one("#sk-tabs", Static).update(tabs_t)
+        note = self._filter_note or f"{len(self._skills)} installed"
+        self.query_one("#sk-tabs", Static).update(Text(note, style=MUTED))
 
     def _render_inspector(self) -> None:
         insp = self.query_one("#sk-inspector-pane", Static)

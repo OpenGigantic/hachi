@@ -177,29 +177,8 @@ class ApprovalsView(CockpitView):
 
     def move_selection(self, delta: int) -> None:
         """Move table selection and rebuild the inspector for the new row."""
-        table = self.query_one(CockpitTable)
-        table.move_selection(delta)
-        fields, actions, title = self._inspector_for_index(table.selected_index)
-        countdown = _COUNTDOWN_TEXT if self._approvals else ""
-        flag = _UNGATED_FLAG if any(a.risk == "high" for a in self._approvals) else ""
-        table.load(
-            TableContent(
-                columns=[
-                    TableColumn("age", 6),
-                    TableColumn("agent", 14),
-                    TableColumn("action", grow=True),
-                    TableColumn("target", 22),
-                    TableColumn("risk", 8),
-                ],
-                rows=self._build_rows(),
-                inspector_fields=fields,
-                inspector_actions=actions,
-                inspector_title=title,
-                countdown=countdown,
-                flag=flag,
-                empty_text=_EMPTY_TEXT,
-            )
-        )
+        self.query_one(CockpitTable).move_selection(delta)
+        self._rebuild()
 
     def toggle_inspector(self) -> None:
         """Show/hide the request detail inspector panel."""

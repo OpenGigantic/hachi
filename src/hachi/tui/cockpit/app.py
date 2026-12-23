@@ -78,7 +78,7 @@ Screen {
 
 /* ── Footer ──────────────────────────────────────────────────────── */
 #cockpit-footer {
-    height: 1;
+    height: 2;
     background: #201E25;
     border-top: tall #322F38;
     padding: 0 1;
@@ -99,7 +99,7 @@ Screen {
 }
 
 #ct-header {
-    height: 1;
+    height: 2;
     color: #6E6A74;
     border-bottom: tall #322F38;
     padding: 0 1;
@@ -120,7 +120,7 @@ Screen {
 }
 
 #ct-footer {
-    height: 1;
+    height: 2;
     border-top: tall #322F38;
     padding: 0 1;
     display: none;

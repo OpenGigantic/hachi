@@ -23,6 +23,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Static
 
 from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.views.row_filter import SearchWindow
 from hachi.tui.theme import (
     AMBER,
     BORDER_MUTED,
@@ -263,7 +264,7 @@ class MemoryView(CockpitView):
     Hooks
     -----
     move_selection(delta): j/k moves the selected recall row.
-    on_filter(): invoke recall / open a query input (logs intent; stub).
+    on_filter(): asks what to search for, and shows what the memory recalls.
     """
 
     view_id: ClassVar[str] = "memory"
@@ -312,7 +313,7 @@ class MemoryView(CockpitView):
     #mem-quarantine {{
         border-top: solid {BORDER_MUTED};
         padding: 1 0;
-        height: 3;
+        height: auto;
     }}
     """
 
@@ -329,6 +330,7 @@ class MemoryView(CockpitView):
             *children, name=name, id=id, classes=classes, disabled=disabled, markup=markup
         )
         self._layer = 0
+        self._query = _DEFAULT_QUERY
         self._selected = 0
         self._hits: list[RecallHit] = []
         self._vault_facts: list[Fact] = []
@@ -353,7 +355,7 @@ class MemoryView(CockpitView):
         """Build or refresh the memory view from *data*."""
         self._data = data
         snap = data.memory()
-        self._hits = data.recall(_DEFAULT_QUERY)
+        self._hits = data.recall(self._query)
         self._selected = min(self._selected, max(0, len(self._hits) - 1))
 
         self._update_vault_facts(snap)
@@ -400,7 +402,7 @@ class MemoryView(CockpitView):
     def _render_recall(self) -> None:
         header = Text()
         header.append("/  ", style=BRAND)
-        header.append(f'"{_DEFAULT_QUERY}"', style=FOREGROUND)
+        header.append(f'"{self._query}"', style=FOREGROUND)
         header.append(f"    {len(self._hits)} hits\n\n", style=MUTED)
         body = _recall_table(self._hits, self._selected)
         combined = Text()
@@ -468,12 +470,16 @@ class MemoryView(CockpitView):
             self.select_layer(int(widget_id[len(prefix) :]))
 
     def on_filter(self) -> None:
-        """Open the recall search input (hook; currently logs intent).
+        """Ask what to search the memory for (key: /)."""
+        window = SearchWindow("Search the memory for", self._query, "↵ search   esc cancel")
+        self.app.push_screen(window, self._search)
 
-        The screen calls this when the user presses ``/`` while this view is active.
-        A future iteration will mount an Input widget for the query string.
-        """
-        # Placeholder: in a future iteration mount an Input for the query.
+    def _search(self, query: str | None) -> None:
+        if not query or self._data is None:
+            return
+        self._query = query
+        self._selected = 0
+        self.populate(self._data)
 
     # ------------------------------------------------------------------
     # Action hooks (routed from CockpitScreen via _dispatch_optional)

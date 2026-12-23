@@ -295,7 +295,7 @@ class CockpitTable(Widget):
     }}
 
     CockpitTable #ct-header {{
-        height: 1;
+        height: 2;
         padding: 0 1;
         color: {_DIM};
         border-bottom: tall {BORDER_MUTED};

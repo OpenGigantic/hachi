@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 from hachi.core.display import EMPTY_VALUE
-from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.views.row_filter import FilterableView
 from hachi.tui.cockpit.views.table import (
     CockpitTable,
     InspectorAction,
@@ -65,7 +65,7 @@ def _task_inspector(task: TaskRow) -> tuple[list[InspectorField], list[Inspector
     return fields, actions, f"task · {task.title[:24]}"
 
 
-class TasksView(CockpitView):
+class TasksView(FilterableView):
     """Work-queue table with lifecycle tabs (isTable view).
 
     Columns: state · kind · label · owner · age · retry.
@@ -112,6 +112,10 @@ class TasksView(CockpitView):
         self._rebuild()
 
     def _visible_rows(self) -> list[TaskRow]:
+        """Return the rows of the active tab that the filter lets through."""
+        return self._filtered(self._tab_rows())
+
+    def _tab_rows(self) -> list[TaskRow]:
         """Return the rows appropriate for the currently active tab."""
         tab = self._active_tab
         if tab == "active":
@@ -182,35 +186,15 @@ class TasksView(CockpitView):
                 inspector_actions=actions,
                 inspector_title=title,
                 tabs=tabs,
+                countdown=self._filter_note,
                 empty_text="no tasks for this filter",
             )
         )
 
     def move_selection(self, delta: int) -> None:
         """Move table selection and rebuild the inspector for the new row."""
-        table = self.query_one(CockpitTable)
-        table.move_selection(delta)
-        tasks = self._visible_rows()
-        fields, actions, title = self._inspector_for_index(tasks, table.selected_index)
-        columns = [
-            TableColumn("state", 10),
-            TableColumn("kind", 14),
-            TableColumn("label", grow=True),
-            TableColumn("owner", 10),
-            TableColumn("age", 10),
-            TableColumn("retry", 6, align="right"),
-        ]
-        table.load(
-            TableContent(
-                columns=columns,
-                rows=self._build_rows(tasks),
-                inspector_fields=fields,
-                inspector_actions=actions,
-                inspector_title=title,
-                tabs=self._build_tabs(),
-                empty_text="no tasks for this filter",
-            )
-        )
+        self.query_one(CockpitTable).move_selection(delta)
+        self._rebuild()
 
     def toggle_inspector(self) -> None:
         """Show/hide the task detail inspector panel."""

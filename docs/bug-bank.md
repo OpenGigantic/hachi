@@ -4447,3 +4447,21 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When the model gets context, show the person the same context.
   Resume a conversation under its own id instead of copying it.
 - Locked by: `tests/integration/test_tui_resume.py` and `tests/unit/tui/cockpit/test_chat_history.py`.
+
+### BB-438: The help closed at once, and nothing on the screen said which keys work
+
+- Symptom: `?` seemed to do nothing.
+  The line with the key hints at the bottom was empty in every view, and so were the column titles of the tables.
+  The hints and the help named keys that did nothing, such as `P` for pause, and `/` only showed a message.
+- Root cause: Textual hands a key on to the app after the screen has used it, and the app looks for a binding on the window that is on top by then.
+  The key that opened the help was therefore also the key that closed it.
+  The bands had a height of 1 with a border, and the border takes the only row.
+  The hints were copied from the design, and nothing compared them with the keys that have a handler.
+- Fix: `CockpitScreen` stops a key that it has used.
+  The bands are two rows high.
+  The footer and the help show only keys with a handler, with quitting, in 80 columns.
+  `/` filters the tables and the skills, and searches the memory.
+- Avoid: Stop a key event when its key opens a window.
+  In Textual a border is part of the height.
+  Take a key hint out together with its handler.
+- Locked by: `tests/unit/tui/cockpit/test_keys_and_help.py`, which presses every key in the footer of each view.
