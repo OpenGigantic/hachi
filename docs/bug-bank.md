@@ -5591,3 +5591,20 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The test looks for words that are longer than the random part.
 - Avoid: Don't look for short lowercase words in text that contains a random name.
 - Locked by: `test_run_due_gives_each_schedule_an_agent_and_a_conversation`.
+
+### BB-515: A search listed the names in a blocked folder
+
+- Symptom: With a blocked folder inside an allowed one, `find .` listed the names of the files in it, while `ls` on the blocked folder was refused.
+- Root cause: The rule that a command may not take a folder with a blocked one in it covered copies and approved commands, but not searches on the list of allowed commands.
+- Fix: `find` and `tree` follow the same rule, also when they use the working folder without naming it.
+  The denial names `find_files`, which leaves blocked folders out.
+- Avoid: When a rule covers a kind of command, check every command that runs without a question against it.
+- Locked by: `test_a_search_does_not_go_through_a_blocked_folder`.
+
+### BB-516: After an approval, a shortened option of `git` showed a blocked file
+
+- Symptom: In a repository with a blocked folder, an approved `git status` with a shortened option showed staged text from that folder.
+- Root cause: The rule compared whole option names, and Git also takes the first letters of some.
+- Fix: `repository_exposure` treats the beginning of an option name like the option.
+- Avoid: Compare the options of another program by their beginning if that program does.
+- Locked by: `test_a_shortened_option_shows_no_blocked_file`.

@@ -19,11 +19,14 @@ from hachi.core.security._command_policy import command_words
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
+_LEAVES_OUT = ", or search with find_files, which leaves that directory out"
 _CASE_INSENSITIVE = sys.platform in {"darwin", "win32"}
 _HOME_VARIABLES = re.compile(r"\$\{?HOME\}?(?!\w)|\$env:USERPROFILE|%USERPROFILE%", re.IGNORECASE)
 _WORD_BREAKS = re.compile(r"[\s\"'`;&|()<>{},=:]+")
 NO_OVERRIDE = "This restriction cannot be overridden."
 _LISTING_STEMS = frozenset({"ls", "dir"})
+# These go through all subfolders.
+SEARCH_PROGRAMS = frozenset({"find", "tree"})
 
 
 def _fold(text: str) -> str:
@@ -117,6 +120,11 @@ def _lists_one_folder(arguments: Sequence[str]) -> bool:
     )
 
 
+def _starts_with_a_path(arguments: Sequence[str]) -> bool:
+    """Return whether a search names where to start, and doesn't use the working folder."""
+    return bool(arguments) and arguments[0][:1] not in {"", "-", "(", ")", "!", ","}
+
+
 def _names_folder(text: str, folder: Path) -> bool:
     """Return whether *text* spells out *folder*, in full or from the home folder."""
     spellings = [str(folder), str(folder.resolve())]
@@ -154,7 +162,8 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
     """Return why *command* must not run in *cwd* if it reaches a blocked folder, else None.
 
     A command reaches a folder when it runs inside it, names it or something in it, or
-    takes a folder that contains it. Listing the names in a containing folder is fine.
+    takes a folder that contains it. Listing the names in a containing folder is fine, but
+    not the names in its subfolders.
     A blocked folder that doesn't exist counts too, because a command could create it.
 
     Args:
@@ -169,7 +178,10 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
     scripts = [argument for argument in arguments if re.search(r"\s", argument)]
     upward = [word for text in scripts for word in _WORD_BREAKS.split(text) if ".." in word]
     named = _resolved([*arguments, *words, *upward], cwd)
+    is_search = bool(arguments) and Path(arguments[0]).stem.lower() in SEARCH_PROGRAMS
     containers = [] if _lists_one_folder(arguments) else named
+    if is_search and not _starts_with_a_path(arguments[1:]):
+        containers = [cwd, *named]
     text = _fold(expanded)
     for folder in folders:
         if (
@@ -181,6 +193,6 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
         if any(is_inside(folder, path) for path in containers):
             return (
                 f"The command uses a directory that contains the blocked directory '{folder}'. "
-                f"Name a more specific path. {NO_OVERRIDE}"
+                f"Name a more specific path{_LEAVES_OUT if is_search else ''}. {NO_OVERRIDE}"
             )
     return None

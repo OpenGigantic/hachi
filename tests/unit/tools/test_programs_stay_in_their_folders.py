@@ -596,3 +596,59 @@ def test_a_script_in_quotes_can_not_go_up_to_a_blocked_folder(
     assert not (computer.home / ".keys").exists()
     assert "blocked directory" in answer
     assert "hi" in computer.run(f"bash -c {quote}echo hi ...{quote}", asks=True)
+
+
+@pytest.mark.parametrize("asks", [False, True])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find .",
+        "find",
+        "find -name a*",
+        "find ../Desktop -type f",
+        "tree",
+        "tree -L 2",
+        "tree .",
+        "find ! -name b",
+    ],
+)
+def test_a_search_does_not_go_through_a_blocked_folder(
+    computer: _Computer, command: str, asks: bool
+) -> None:
+    closed = computer.desk / "closed"
+    closed.mkdir()
+    (closed / "a-name.txt").write_text(KEY, encoding="utf-8")
+    computer.blocked.append(closed)
+
+    answer = computer.run(command, asks=asks)
+
+    assert "a-name" not in answer
+    assert "find_files" in answer
+    assert computer.asked == []
+    assert "a-name" not in computer.call("find_files", name="a*")
+
+
+def test_a_search_next_to_a_blocked_folder_works(computer: _Computer) -> None:
+    for name in ("closed", "open"):
+        (computer.desk / name).mkdir()
+        (computer.desk / name / "a-name.txt").write_text("text", encoding="utf-8")
+    computer.blocked.append(computer.desk / "closed")
+
+    assert "a-name.txt" in computer.run("find open")
+    assert "a-name.txt" in computer.run("find .", str(computer.desk / "open"))
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize("command", ["git status --verb", "git status --v", "git commit --verb"])
+def test_a_shortened_option_shows_no_blocked_file(computer: _Computer, command: str) -> None:
+    folder = computer.repository()
+    (folder / "closed").mkdir()
+    (folder / "closed" / "id").write_text(KEY, encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=folder, check=True)
+    computer.blocked.append(folder / "closed")
+
+    answer = computer.run(command, str(folder), asks=True)
+
+    assert not _leaks(answer)
+    assert "blocked directory" in answer
+    assert computer.asked == []

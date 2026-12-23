@@ -1,10 +1,10 @@
-"""The commands that copy or move files, which Hachi carries out itself."""
+"""The commands that copy, move, or search files on the list of allowed commands."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from hachi.core.security._blocked_folders import blocked_folder_exposure
+from hachi.core.security._blocked_folders import SEARCH_PROGRAMS, blocked_folder_exposure
 from hachi.core.security._command_policy import split_command
 
 if TYPE_CHECKING:
@@ -16,10 +16,10 @@ SAME_COMMAND = {"cp": "copy", "copy": "cp", "mv": "move", "move": "mv"}
 
 
 def transfer_exposure(command: str, cwd: Path, folders: Iterable[Path]) -> str | None:
-    """Return why a copy or a move must not run, or None if it may or if it is neither.
+    """Return why a copy, a move, or a search must not run, or None if it may or is none of them.
 
-    It can be on the list of allowed commands, and could still create a blocked folder that
-    doesn't exist yet, such as ``~/.ssh`` (BB-484).
+    It can be on the list of allowed commands. A copy could still create a blocked folder that
+    doesn't exist yet, such as ``~/.ssh`` (BB-484), and a search could list one (BB-515).
 
     Args:
         command: The command line.
@@ -27,7 +27,9 @@ def transfer_exposure(command: str, cwd: Path, folders: Iterable[Path]) -> str |
         folders: The folders the user blocked.
     """
     program, _arguments = split_command(command)
-    return blocked_folder_exposure(command, cwd, folders) if program in SAME_COMMAND else None
+    if program not in SAME_COMMAND.keys() | SEARCH_PROGRAMS:
+        return None
+    return blocked_folder_exposure(command, cwd, folders)
 
 
 def other_name(command: str) -> str:

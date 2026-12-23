@@ -39,9 +39,17 @@ _SHOW_FILES = frozenset(
 )
 _SHOW_FILES_WITH_AN_OPTION = frozenset({"commit", "log", "reflog", "rev-list", "status"})
 # Options that add the text of the files to what these commands print.
-_PATCH_OPTION = re.compile(
-    r"-[A-Za-z0-9]*[pucmvLUW].*"
-    r"|--(patch|unified|cc|binary|word-diff|color-words|remerge-diff|diff-merges|verbose).*"
+_SHORT_PATCH_OPTION = re.compile(r"-[A-Za-z0-9]*[pucmvLUW].*")
+_PATCH_OPTIONS = (
+    "--binary",
+    "--cc",
+    "--color-words",
+    "--diff-merges",
+    "--patch",
+    "--remerge-diff",
+    "--unified",
+    "--verbose",
+    "--word-diff",
 )
 
 
@@ -75,8 +83,17 @@ def _shows_files(arguments: Sequence[str]) -> bool:
         return False
     options = arguments[arguments.index(names[0]) + 1 :]
     return names[0] in _SHOW_FILES or (
-        names[0] in _SHOW_FILES_WITH_AN_OPTION
-        and any(_PATCH_OPTION.fullmatch(option) for option in options)
+        names[0] in _SHOW_FILES_WITH_AN_OPTION and any(_adds_text(option) for option in options)
+    )
+
+
+def _adds_text(option: str) -> bool:
+    """Return whether an option adds the text of files. Git takes a shortened name too."""
+    if not option.startswith("--"):
+        return _SHORT_PATCH_OPTION.fullmatch(option) is not None
+    name = option.partition("=")[0]
+    return name != "--" and any(
+        name.startswith(patch) or patch.startswith(name) for patch in _PATCH_OPTIONS
     )
 
 

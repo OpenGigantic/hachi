@@ -191,6 +191,9 @@ A command that matches `blocked_commands`, such as `rm -rf`, is never run withou
 
 No approval opens a blocked folder, or lifts the size limit, `allow_write=false`, or a disabled terminal.
 Hachi recognizes a blocked folder from the text of the command, so read a script before you allow it: what an approved program does after it starts is up to that program.
+If you block a folder inside an allowed one, `find` and `tree` don't run on the allowed folder, and Hachi searches it with its own file search, which leaves the blocked folder out.
+In a Git repository, the names of files in a blocked folder stay visible, because Git keeps them for the whole repository.
+Their text doesn't.
 
 `hachi run "..."`, schedules, sub-agents, channels, and the OpenAI-compatible API have nobody to ask, so Hachi refuses there right away.
 
