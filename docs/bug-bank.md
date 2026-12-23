@@ -4420,3 +4420,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   `OPENAI_API_KEY` still goes only to OpenAI, or to a server that the settings name it for.
 - Avoid: A connection check that works out its own address tests another connection than the one that people use.
 - Locked by: `tests/integration/test_provider_key_address.py`.
+
+### BB-447: Commands didn't accept or show what the other commands of their group did
+
+- Symptom: `hachi schedule add` asks for a name, but `pause`, `resume`, `remove`, and `run-now` took only the whole id.
+  `hachi memory add` printed half of the fact's id and `memory search` printed none, so `memory forget` had nothing to work with.
+  `hachi unset` and `hachi secrets --delete` said that they removed a key that never existed.
+  `hachi config-set` refused the "Ask before…" switches.
+  `--cron` ran at another hour than the user expected, because nothing said that it means UTC.
+- Root cause: Each command looked up its argument in its own way, and none was tried with what the one before it prints.
+- Fix: `find_schedule_id` in `cli/commands/_schedule_lookup.py` takes a name, an id, or the start of an id, and refuses one that several schedules match.
+  The memory commands print whole ids, a removal of something unknown exits with 1, and `config-set` and `config-get` know the switches.
+- Avoid: Test a command with the output of the command that comes before it, not with a value that the test made up.
+- Locked by: `tests/unit/cli/test_schedule_names.py`, `tests/unit/cli/test_ask_before_settings.py`, `tests/test_memory_cli_crud.py`, and `tests/test_cli_creds_and_og.py`.

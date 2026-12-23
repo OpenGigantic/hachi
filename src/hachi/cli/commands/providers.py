@@ -15,6 +15,7 @@ from hachi.core.security import create_default_secret_store
 
 if TYPE_CHECKING:
     from hachi.core.config import ProviderSettings
+    from hachi.core.security import SecretStore
 
 console = Console()
 
@@ -204,6 +205,16 @@ def models(
         )
 
 
+def _delete_secret(store: SecretStore, name: str) -> None:
+    """Delete a secret, or say that there is none with this name and exit."""
+    is_recorded = any(row.get("name") == name for row in store.list_metadata())
+    if not is_recorded and store.get(name) is None:
+        console.print(f"[yellow]Not found:[/yellow] {name!r}")
+        raise typer.Exit(1)
+    store.delete(name)
+    console.print(f"Deleted secret metadata and value for: [cyan]{name}[/cyan]")
+
+
 def secrets(
     list_only: bool = typer.Option(False, "--list", help="List stored secret metadata."),
     delete: str | None = typer.Option(None, "--delete", help="Delete a secret by logical name."),
@@ -225,8 +236,7 @@ def secrets(
         return
 
     if delete:
-        store.delete(delete)
-        console.print(f"Deleted secret metadata and value for: [cyan]{delete}[/cyan]")
+        _delete_secret(store, delete)
         return
 
     if set_key:

@@ -65,8 +65,9 @@ def memory_search(
         ts = row.get("timestamp", "")
         category = row.get("category", "")
         console.print(
-            f"  [dim]{ts}[/dim] [magenta]{category}[/magenta]  {row.get('raw_content', '')}"
+            f"  [dim]{ts}[/dim] [magenta]{category}[/magenta]  {escape(row.get('raw_content', ''))}"
         )
+        console.print(f"    [dim]id: {escape(row['id'])}[/dim]", soft_wrap=True)
 
 
 @memory_app.command("download-model")
@@ -164,7 +165,9 @@ def memory_add(
         )
         raise typer.Exit(1)
 
-    console.print(f"[green]Stored[/green] [dim]({to}/{cat})[/dim]  {fact_id[:16]}…")
+    console.print(
+        f"[green]Stored[/green] [dim]({to}/{cat})[/dim]  {escape(fact_id)}", soft_wrap=True
+    )
 
 
 @memory_app.command("forget")
@@ -207,7 +210,9 @@ def memory_forget(
     if forgotten is None:
         console.print(f"[yellow]Not found:[/yellow] {fact_id!r} in {from_} collection.")
         raise typer.Exit(1)
-    console.print(f"[green]Deleted[/green] {fact_id[:16]}… from [dim]{from_}[/dim]")
+    console.print(
+        f"[green]Deleted[/green] {escape(fact_id)} from [dim]{from_}[/dim]", soft_wrap=True
+    )
     if forgotten.kept:
         console.print(
             f"Hachi no longer uses the {forgotten.kept} message(s) that say it, but you can"

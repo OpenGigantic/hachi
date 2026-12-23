@@ -9,6 +9,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
 
+from hachi.cli.commands._schedule_lookup import describe_next_run, find_schedule_id
 from hachi.core.config import get_hachi_paths
 from hachi.gateway.orchestrator import boot_agent
 from hachi.jobs import Schedule
@@ -17,6 +18,8 @@ from hachi.jobs.scheduler import Scheduler, ScheduleStore
 console = Console()
 
 schedule_app = typer.Typer(help="Manage proactive scheduled tasks (cron / interval / once).")
+
+_WHICH = "The schedule's name, its id, or the start of its id."
 
 
 def _get_scheduler() -> Scheduler:
@@ -27,7 +30,7 @@ def _get_scheduler() -> Scheduler:
 def schedule_add(
     name: str = typer.Argument(..., help="Short name for the schedule."),
     task: str = typer.Argument(..., help="Instruction the agent runs when it fires."),
-    cron: str | None = typer.Option(None, "--cron", help="5-field cron, e.g. '0 9 * * 1-5'."),
+    cron: str | None = typer.Option(None, "--cron", help="5-field cron in UTC, as '0 9 * * 1-5'."),
     every: int | None = typer.Option(None, "--every", help="Interval in seconds."),
     at: str | None = typer.Option(None, "--at", help="One-shot ISO datetime (UTC)."),
     deliver_to: str = typer.Option("chat", "--deliver-to", help="chat | webhook | log."),
@@ -57,7 +60,7 @@ def schedule_add(
         raise typer.Exit(2) from e
     console.print(
         f"[green]Scheduled[/green] '{schedule.name}' ({kind}), id {schedule.schedule_id}\n"
-        f"Next run: {schedule.next_run}"
+        f"Next run: {describe_next_run(schedule.next_run)}"
     )
 
 
@@ -78,11 +81,12 @@ def schedule_list() -> None:
 
 @schedule_app.command("show")
 def schedule_show(
-    schedule_id: str = typer.Argument(..., help="Schedule ID (or unique prefix) to inspect."),
+    schedule_id: str = typer.Argument(..., help=_WHICH),
     as_json: bool = typer.Option(False, "--json", help="Emit full details as JSON."),
 ) -> None:
     """Show full details for a single schedule."""
-    schedule = _get_scheduler().get(schedule_id)
+    scheduler = _get_scheduler()
+    schedule = scheduler.get(find_schedule_id(scheduler, schedule_id))
     if schedule is None:
         console.print(f"[red]Schedule not found:[/red] {schedule_id!r}")
         raise typer.Exit(1)
@@ -97,7 +101,8 @@ def schedule_show(
     console.print(f"  Kind:     {schedule.kind.value}")
     console.print(f"  Task:     {schedule.task}")
     if schedule.cron:
-        console.print(f"  Cron:     {schedule.cron}")
+        zone = "UTC" if schedule.timezone == "utc" else schedule.timezone
+        console.print(f"  Cron:     {schedule.cron} ({zone})")
     if schedule.interval_seconds is not None:
         console.print(f"  Interval: {schedule.interval_seconds}s")
     if schedule.run_at:
@@ -113,14 +118,16 @@ def schedule_show(
 
 @schedule_app.command("pause")
 def schedule_pause(
-    schedule_id: str = typer.Argument(..., help="Schedule ID to pause."),
+    schedule_id: str = typer.Argument(..., help=_WHICH),
     as_json: bool = typer.Option(False, "--json", help="Emit result as JSON."),
 ) -> None:
     """Pause a schedule so it stops firing without being deleted.
 
-    Resume it later with `hachi schedule resume <id>`.
+    Resume it later with `hachi schedule resume <name>`.
     """
-    ok = _get_scheduler().set_enabled(schedule_id, enabled=False)
+    scheduler = _get_scheduler()
+    schedule_id = find_schedule_id(scheduler, schedule_id)
+    ok = scheduler.set_enabled(schedule_id, enabled=False)
     if as_json:
         print(json.dumps({"paused": ok, "id": schedule_id}))
         return
@@ -133,11 +140,13 @@ def schedule_pause(
 
 @schedule_app.command("resume")
 def schedule_resume(
-    schedule_id: str = typer.Argument(..., help="Schedule ID to resume."),
+    schedule_id: str = typer.Argument(..., help=_WHICH),
     as_json: bool = typer.Option(False, "--json", help="Emit result as JSON."),
 ) -> None:
     """Resume a previously paused schedule."""
-    ok = _get_scheduler().set_enabled(schedule_id, enabled=True)
+    scheduler = _get_scheduler()
+    schedule_id = find_schedule_id(scheduler, schedule_id)
+    ok = scheduler.set_enabled(schedule_id, enabled=True)
     if as_json:
         print(json.dumps({"resumed": ok, "id": schedule_id}))
         return
@@ -150,10 +159,12 @@ def schedule_resume(
 
 @schedule_app.command("remove")
 def schedule_remove(
-    schedule_id: str = typer.Argument(..., help="Schedule id to remove."),
+    schedule_id: str = typer.Argument(..., help=_WHICH),
 ) -> None:
-    """Remove a schedule by id."""
-    if _get_scheduler().cancel(schedule_id):
+    """Remove a schedule."""
+    scheduler = _get_scheduler()
+    schedule_id = find_schedule_id(scheduler, schedule_id)
+    if scheduler.cancel(schedule_id):
         console.print(f"[green]Removed[/green] {schedule_id}")
     else:
         console.print(f"[yellow]No schedule found:[/yellow] {schedule_id}")
@@ -189,7 +200,7 @@ def schedule_run_due() -> None:
 
 @schedule_app.command("run-now")
 def schedule_run_now(
-    schedule_id: str = typer.Argument(..., help="Schedule ID to run immediately."),
+    schedule_id: str = typer.Argument(..., help=_WHICH),
 ) -> None:
     """Run a specific schedule immediately, regardless of its next-run time.
 
@@ -200,7 +211,7 @@ def schedule_run_now(
     import datetime
 
     scheduler = _get_scheduler()
-    schedule = scheduler.get(schedule_id)
+    schedule = scheduler.get(find_schedule_id(scheduler, schedule_id))
     if schedule is None:
         console.print(f"[red]Schedule not found:[/red] {schedule_id!r}")
         raise typer.Exit(1)

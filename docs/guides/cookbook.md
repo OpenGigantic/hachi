@@ -383,9 +383,14 @@ Schedules are persisted in `~/.local/share/hachi/schedules.db` and survive resta
 CLI management:
 
 ```bash
+hachi schedule add briefing "Send me a morning briefing" --cron "0 8 * * 1-5"
 hachi schedule list
-hachi schedule remove <schedule-id>
+hachi schedule pause briefing
+hachi schedule remove briefing
 ```
+
+A schedule goes by its name, its id, or the start of its id.
+`--cron` times are in UTC, and `add` also shows the next run in your time zone.
 
 ## Run the agent as an always-on background daemon
 
