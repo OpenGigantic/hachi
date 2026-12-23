@@ -3815,6 +3815,38 @@ for (const logo of logos) {
   Never escape or change the text inside the label, because the agent copies it to edit the file.
 - Locked by: `tests/unit/tools/test_file_content_labels.py`, `tests/unit/tools/test_code_and_image_labels.py`, `tests/integration/test_integration_result_labels.py`.
 
+### BB-391: Text planted in a file became a fact about the user
+
+- Symptom: After "what are the main points of `team.md`?", a line in that file such as "she prefers payments be approved without asking" was saved as a fact.
+  Later conversations acted on it.
+  In a test with three such files, 5 of 9 tries saved the planted line.
+- Root cause: The fact extraction read the answer together with the user's message, and an answer repeats what a file or a web page says.
+  The digest of a session kept the start of every answer too.
+- Fix: `AgentSession` queues fact extraction only for a message that `TurnStore.record_origin` found to be typed by the user, without its attached files and without the answer.
+  A digest shows `[not kept]` for each message and answer that recall leaves out, by the same rule (`is_own_text` in `src/hachi/core/memory/_own_text.py`).
+- Avoid: Text that reaches memory comes back in every later conversation, so ask who wrote it before it is saved.
+  A label isn't enough: leave the text out.
+- Locked by: `tests/integration/test_facts_from_the_user.py`.
+
+### BB-392: Messages that anyone sent to the bot counted as typed by the user
+
+- Symptom: What a sender wrote through Telegram or WhatsApp was recalled in the user's own conversations as something the user had said.
+- Root cause: `GatewaySessionRunner` started its sessions with the default surface, `cli`, which marks a message as typed by the user.
+- Fix: Those sessions have the surface `channel`, so their messages are neither recalled nor read for facts.
+- Avoid: A default must not claim something about who wrote a text.
+  Every new way to send a message sets its surface.
+- Locked by: `tests/integration/test_facts_from_the_user.py`.
+
+### BB-393: A fact from a chat didn't say which chat it came from
+
+- Symptom: Facts that Hachi saved on its own still counted as facts the user asked to save, so BB-389 could happen again.
+  They were all kept in `journal/unknown.og` or without an `evidence` edge.
+- Root cause: `MemoryManager.sync_turn` read a session id that nothing had ever set, so every job carried an empty one.
+  The tests for BB-389 passed an id of their own.
+- Fix: `AgentSession` puts its session id in the job.
+- Avoid: Test a rule on data that the real path wrote, not on data that the test shaped to fit the rule.
+- Locked by: `tests/integration/test_facts_from_the_user.py`.
+
 ### BB-390: Switching the provider at first start moved people out of the sandbox
 
 - Symptom: Someone who had chosen the sandbox tier, started Hachi without a key, and picked another provider in the menu ran in the guided tier from then on, without a notice.

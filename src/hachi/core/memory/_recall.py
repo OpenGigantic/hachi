@@ -14,9 +14,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from hachi.core.memory._episodes import add_episodes
+from hachi.core.memory._own_text import is_own_text, without_files
 from hachi.core.memory._redaction import redact_text
 from hachi.core.security import scan as guard_scan
-from hachi.core.sessions import ATTACHED_FILE
 from hachi.core.storage import find_excerpt
 
 if TYPE_CHECKING:
@@ -40,30 +40,6 @@ _MAX_EXCERPT_CHARS: dict[Source, int] = {"user": 600, "assistant": 300}
 _ANSWER_RANK_FACTOR = 2
 # About 3,000 tokens of English. Smaller models answer worse with more than that.
 _MAX_BLOCK_CHARS = 12_000
-
-# An answer can repeat a web page, a file, or an email, and text planted there would come
-# back in later conversations as if Hachi had said it. So an answer is recalled only when
-# each tool of its turn is listed here, because these tools bring in no outside text.
-_TOOLS_WITHOUT_OUTSIDE_TEXT = frozenset(
-    {
-        "cancel_schedule",
-        "core_delete_memory",
-        "core_delete_user_profile",
-        "core_save_memory",
-        "core_save_user_profile",
-        "core_save_user_profile_structured",
-        "create_schedule",
-        "delete_schedule",
-        "evaluate_math",
-        "get_agent_config",
-        "list_schedules",
-        "list_skills",
-        "notify_user",
-        "set_agent_config",
-        "use_tools",
-        "write_file",
-    }
-)
 
 _LABELS: dict[Source, str] = {
     "user": "User",
@@ -201,13 +177,13 @@ def recall_turns(turns: TurnSource, query: str, in_context: Collection[str]) -> 
     room = _MAX_BLOCK_CHARS
     # Some matches are left out below, so look at more than are needed.
     for turn in _user_first(turns.search(query, 2 * _MAX_TURNS)):
-        if turn.text in seen or not _is_safe_to_recall(turn):
+        if turn.text in seen or not is_own_text(turn):
             continue
         seen.add(turn.text)
         source: Source = "user" if turn.role == "user" else "assistant"
         at_length = len(items) < _TURNS_AT_LENGTH
         size = _MAX_LONG_CHARS if at_length else _MAX_EXCERPT_CHARS[source]
-        text = redact_text(find_excerpt(_without_files(turn.text), query, size))
+        text = redact_text(find_excerpt(without_files(turn.text), query, size))
         items.append(RecalledItem(f"turn:{turn.id}", source, text, turn.said_at))
         room -= len(text)
         if len(items) == _MAX_TURNS or room <= 0:
@@ -224,27 +200,6 @@ def _user_first(matches: Sequence[Turn]) -> list[Turn]:
             ranked, key=lambda r: r[0] if r[1].role == "user" else r[0] * _ANSWER_RANK_FACTOR
         )
     ]
-
-
-def _is_safe_to_recall(turn: Turn) -> bool:
-    if turn.role == "user":
-        is_own = turn.from_user
-    else:
-        is_own = (
-            not turn.after_outside_text
-            and turn.tools is not None
-            and _TOOLS_WITHOUT_OUTSIDE_TEXT.issuperset(turn.tools)
-        )
-    if not is_own:
-        return False
-    is_safe, _ = guard_scan(_without_files(turn.text))
-    return is_safe
-
-
-def _without_files(message: str) -> str:
-    """Cut a message after the name of its first attached file, before the file's text."""
-    written, mark, attached = message.partition(ATTACHED_FILE)
-    return written + mark + attached.partition("\n")[0]
 
 
 def render_recall(items: Iterable[RecalledItem]) -> str:

@@ -11,7 +11,7 @@ import datetime
 import json
 import sqlite3
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from hachi.core.security import UNTRUSTED_MARK
 from hachi.core.storage import FTS_TOKENIZER, match_any_word
@@ -69,18 +69,26 @@ _SCHEMA = (
     "INSERT INTO turn_text(turn_text) VALUES ('rebuild')",
     "INSERT INTO turn_origin SELECT * FROM logged_origin",
 )
-_SEARCH = """
-WITH hits AS (
-    SELECT rowid AS id, rank FROM turn_text WHERE turn_text MATCH ? ORDER BY rank LIMIT ?
-)
+_TURN = """
 SELECT m.id, m.session_id, m.role, m.content, m.timestamp, o.from_user,
     (SELECT max(e.holds_outside_text) FROM turn_origin AS e
         WHERE e.session_id = o.session_id AND e.message_id <= o.message_id),
     (SELECT json_group_array(json(e.tools)) FROM turn_origin AS e
         WHERE e.session_id = o.session_id AND e.message_id <= o.message_id)
+"""
+_SEARCH = f"""
+WITH hits AS (
+    SELECT rowid AS id, rank FROM turn_text WHERE turn_text MATCH ? ORDER BY rank LIMIT ?
+)
+{_TURN}
 FROM hits JOIN messages AS m ON m.id = hits.id JOIN turn_origin AS o ON o.message_id = hits.id
 ORDER BY hits.rank
-"""
+"""  # noqa: S608 (constants of this program)
+_NEWEST_OF_SESSION = f"""
+{_TURN}
+FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
+WHERE o.session_id = ? ORDER BY o.message_id DESC LIMIT ?
+"""  # noqa: S608 (constants of this program)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,13 +152,16 @@ class TurnStore:
             conn.rollback()
             raise
 
-    def record_origin(self, session_id: str, *, surface: str, tools: Sequence[str] | None) -> None:
+    def record_origin(self, session_id: str, *, surface: str, tools: Sequence[str] | None) -> bool:
         """Keep where a session's newest message and answer came from.
 
         Args:
             session_id: The session.
             surface: Where the message was sent, such as ``cli``, ``web``, or ``api``.
             tools: The tools used for the answer, empty if it used none, or None if unknown.
+
+        Returns:
+            Whether the user typed the message.
         """
         is_typed = surface in _TYPED_SURFACES
         used = None if tools is None else json.dumps(list(tools))
@@ -168,6 +179,12 @@ class TurnStore:
                 (used, session_id),
             )
             self._conn.commit()
+            typed = self._conn.execute(
+                "SELECT from_user FROM turn_origin WHERE message_id ="
+                " (SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'user')",
+                (session_id,),
+            ).fetchone()
+        return typed is not None and bool(typed[0])
 
     def search(self, query: str, limit: int) -> list[Turn]:
         """Find the messages that share the most, and the rarest, words with *query*.
@@ -184,19 +201,31 @@ class TurnStore:
             return []
         with self._lock:
             rows = self._conn.execute(_SEARCH, (expression, limit)).fetchall()
-        return [
-            Turn(
-                id=row[0],
-                session_id=row[1],
-                role=row[2],
-                text=row[3],
-                said_at=_read_time(row[4]),
-                from_user=bool(row[5]),
-                after_outside_text=bool(row[6]),
-                tools=_read_tools(row[7]),
-            )
-            for row in rows
-        ]
+        return [_read_turn(row) for row in rows]
+
+    def read_newest(self, session_id: str, limit: int) -> list[Turn]:
+        """Return a session's newest messages, newest first.
+
+        Args:
+            session_id: The session.
+            limit: The most messages to return.
+        """
+        with self._lock:
+            rows = self._conn.execute(_NEWEST_OF_SESSION, (session_id, limit)).fetchall()
+        return [_read_turn(row) for row in rows]
+
+
+def _read_turn(row: tuple[Any, ...]) -> Turn:
+    return Turn(
+        id=row[0],
+        session_id=row[1],
+        role=row[2],
+        text=row[3],
+        said_at=_read_time(row[4]),
+        from_user=bool(row[5]),
+        after_outside_text=bool(row[6]),
+        tools=_read_tools(row[7]),
+    )
 
 
 def _read_time(stored: str) -> datetime.datetime:

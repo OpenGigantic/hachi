@@ -33,6 +33,7 @@ class GatewaySessionRunner:
             agent = self._agents.get(session_key)
             if agent is None:
                 agent = self._boot()
+                agent.surface = "channel"  # Anyone may be writing, not only the user (BB-392).
                 self._agents[session_key] = agent
             return agent
 

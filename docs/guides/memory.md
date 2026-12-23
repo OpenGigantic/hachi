@@ -51,13 +51,16 @@ Hachi logs a warning at startup, and `hachi doctor` shows the backend in use as 
 
 Every write goes through the memory guard first; a blocked one is kept in `memory_records.db`, never in the memory files or their index, so recall can't find it.
 
-1. Auto-sync: after every clean turn, `sync_turn` queues a durable `extract_fact` job (`core/runtime/job_handlers.py`).
+1. Auto-sync: after every turn, the session queues a durable `extract_fact` job (`core/runtime/job_handlers.py`) with what you typed.
+   Answers, attached files, and messages from a channel, an app, or a schedule are never read for facts, because text planted there would come back as something you said.
    The job asks the model for typed nodes (facts, preferences, rules, and so on) and writes them to the memory files through `MemoryWriter`, which refreshes the index so the next turn can recall them.
    The model is the one in `[provider]`, or the one you name for `compaction` in [`[routing.capabilities]`](configuration.md#routing).
-   Exchanges under 30 characters are skipped, and `_is_substantive_fact` drops extracted facts that are trivial, such as "ok" or "thanks".
+   Very short messages are skipped, and `_is_substantive_fact` drops extracted facts that are trivial, such as "ok" or "thanks".
+   Each fact names its conversation in an `evidence` edge.
 2. Tools: `core_save_memory` saves workspace facts, and `core_save_user_profile` saves profile facts, through the session's memory provider.
    `/remember` and `POST /memory/facts` do the same.
 3. Episodes: when a session ends, its turns are digested into an episode in `journal/<session>.og`.
+   What isn't recalled on its own (see [Reading and recall](#reading-and-recall)) shows as `[not kept]` in it.
 
 A node whose name is already in its file gets the new text.
 Each profile holds at most 200 facts that someone asked to save; a save past that is refused, so the agent has to remove one first.

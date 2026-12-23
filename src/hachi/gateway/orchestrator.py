@@ -401,8 +401,8 @@ class AgentSession:
     - Async Prefetch: After each turn, a background thread pre-fetches context
       relevant to the user's latest message. The result is consumed at the START
       of the next turn, so the turn does not wait on recall.
-    - Auto-Sync: The execution loop calls memory.sync_turn() after every completed
-      task, extracting facts in the background without tool calls.
+    - Auto-Sync: After every turn, a background job looks for lasting facts in what the
+      user typed.
     """
 
     # The memory backend: it searches, and builds each turn's long-term memory block.
@@ -424,6 +424,7 @@ class AgentSession:
         self.loop = loop
         self.skill_engine = skill_engine
         self.memory = memory
+        memory.extracts_each_turn = False  # This session does it, for what the user typed.
         self.integrations = integrations
         self.mcp_manager = mcp_manager
         self.permission_gate = permission_gate
@@ -1517,7 +1518,7 @@ class AgentSession:
                     self._session_id, "assistant", response or "", model=self.model_name or None
                 )
                 used = getattr(self.loop, "last_tool_calls", None)
-                self._session_store.turns.record_origin(
+                is_typed = self._session_store.turns.record_origin(
                     self._session_id, surface=surface, tools=used
                 )
                 self._emit_event(
@@ -1528,6 +1529,8 @@ class AgentSession:
                         "messages_written": 2,
                     },
                 )
+                if is_typed:
+                    self.memory.queue_fact_extraction(user_input, session_id=self._session_id)
             except Exception:
                 # Log session log failures instead of swallowing them.
                 logger.warning(
