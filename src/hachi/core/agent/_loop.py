@@ -680,8 +680,10 @@ class ExecutionLoop:
         for attempt in range(1, _MAX_LLM_RETRIES + 1):
             chunks_yielded = 0
             streamed_parts: list[str] = []
+            sent: dict[str, Any] = {}
             try:
                 pause(delay)
+                sent = kwargs
                 gen = stream_well_formed(self._turn_client, **kwargs)
                 while True:
                     try:
@@ -693,11 +695,11 @@ class ExecutionLoop:
                     on_delta(chunk)
                     # Cooperative mid-stream cancel: check after each chunk so an
                     # in-flight generation stops as soon as the next chunk arrives.
-                    self._raise_if_over(streamed_parts)
+                    self._raise_if_over(streamed_parts, sent)
             except (_StreamCancelled, _StreamTimedOut):
                 raise  # propagate to run() without retry
             except Exception as exc:
-                self._raise_if_over(streamed_parts, exc)
+                self._raise_if_over(streamed_parts, sent, exc)
                 if (
                     chunks_yielded > 0
                     or attempt >= _MAX_LLM_RETRIES
@@ -715,12 +717,19 @@ class ExecutionLoop:
                 self.on_event(LLM_RETRY, {"attempt": attempt, "error": str(exc)})
         return LLMResponse()  # unreachable; satisfies type checker
 
-    def _raise_if_over(self, arrived: list[str], cause: Exception | None = None) -> None:
-        """End a model call with the text that has *arrived* after a Stop or the time limit."""
-        if self._cancel_event.is_set():
-            raise _StreamCancelled("".join(arrived)) from cause
-        if self._time_is_up():
-            raise _StreamTimedOut("".join(arrived)) from cause
+    def _raise_if_over(
+        self, arrived: list[str], sent: dict[str, Any], cause: Exception | None = None
+    ) -> None:
+        """End a model call with the text that has *arrived* after a Stop or the time limit.
+
+        What the call used is estimated from the request that was *sent*, if any.
+        """
+        is_stopped = self._cancel_event.is_set()
+        if not is_stopped and not self._time_is_up():
+            return
+        text = "".join(arrived)
+        _spend_guard.record_cut_call(self.cost_tracker, self._turn_client, sent, text)
+        raise (_StreamCancelled(text) if is_stopped else _StreamTimedOut(text)) from cause
 
     def _time_is_up(self) -> bool:
         return self._wall_deadline is not None and time.monotonic() >= self._wall_deadline

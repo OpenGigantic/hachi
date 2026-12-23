@@ -30,6 +30,7 @@ def _missing_key_notice(settings: ResolvedConfig) -> str | None:
     from hachi.core.config import (
         default_api_key_env_for,
         get_hachi_paths,
+        is_own_server,
         provider_requires_api_key,
     )
     from hachi.core.security import create_default_secret_store, read_dotenv_value
@@ -45,7 +46,7 @@ def _missing_key_notice(settings: ResolvedConfig) -> str | None:
     env_file = get_hachi_paths().config_dir / ".env"
     store = create_default_secret_store()
     # Only the vendor's own server gets a key from the store by the variable's name (BB-334).
-    is_vendor = name == vendor_name and not provider.base_url
+    is_vendor = name == vendor_name and is_own_server(provider.kind, provider.base_url)
     if (
         read_dotenv_value(env_file, name)
         or (provider.api_key_ref and store.get(provider.api_key_ref))

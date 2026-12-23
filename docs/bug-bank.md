@@ -5933,7 +5933,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The routing settings keep "not set" as None, also in a save, and the model is looked up when it's used.
   The command names a `default_model` that still wins.
 - Avoid: Don't fill in a derived value where settings are loaded, because a save makes it permanent.
-- Locked by: `test_another_model_is_used_with_routing_too`, `test_the_default_that_the_web_form_sends_back_follows_the_provider`, `test_a_default_that_another_setting_names_is_pointed_out`.
+- Locked by: `test_another_model_is_used_with_routing_too`, `test_the_default_that_the_web_form_sends_back_follows_the_provider`, `test_a_model_that_goes_before_the_new_one_is_pointed_out`.
 
 ### BB-549: Installing the service gave wrong advice about the key
 
@@ -5957,3 +5957,21 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Zeros count as damage, comments alone don't, a repaired file is forgotten, and a byte order mark is skipped.
 - Avoid: Test a warning with files that are fine but unusual, not only with broken ones.
 - Locked by: `tests/unit/core/test_memory_damaged_files.py`.
+
+### BB-551: A window that closed while Hachi was ending cut the end short
+
+- Symptom: After `exit` or Ctrl+D in the simple chat, closing the window during "Shutting down Hachi..." left the conversation open and without a digest.
+  A service that was stopped twice in different ways lost it too.
+- Root cause: BB-547 ignored more signals only after a first signal, not after another way to end.
+- Fix: Every command ignores stop signals for the first 3 seconds of its end, however that began.
+- Avoid: Protect the shutdown itself, not one of the ways that lead to it.
+- Locked by: `test_a_window_that_closes_after_the_exit_does_not_cut_it_short`.
+
+### BB-552: A model call that was cut off was never counted
+
+- Symptom: After a Stop or the time limit during an answer, `/spend` and the caps didn't know about that call, although the provider bills it.
+- Root cause: The provider tells what a call used only at the end of the answer, and the loop recorded nothing without it.
+- Fix: `record_cut_call` estimates the prompt and the text that had arrived.
+  It uses the estimate that the caps use, which is slightly high.
+- Avoid: Each way to leave a paid call must record its cost.
+- Locked by: `test_a_call_that_is_cut_off_is_counted`.

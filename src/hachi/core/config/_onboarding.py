@@ -195,6 +195,12 @@ _PROVIDER_PROBE_BASE_URLS: dict[str, str] = {
 }
 
 
+def is_own_server(kind: str, base_url: str | None) -> bool:
+    """Return whether *base_url* is the address of the provider that *kind* names."""
+    own = _PROVIDER_PROBE_BASE_URLS.get(kind, "https://api.openai.com/v1")
+    return locate_server(kind, base_url, own)[1]
+
+
 def _persist_to_dotenv(paths: HachiPaths, env_name: str, key: str) -> KeyPersistResult:
     """Write the key to the ``0600`` ``config_dir/.env`` file, or keep it in this session."""
     env_file = paths.config_dir / ".env"

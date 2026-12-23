@@ -103,12 +103,17 @@ def test_a_key_that_is_only_in_the_terminal_is_named(monkeypatch: pytest.MonkeyP
 @pytest.mark.usefixtures("home")
 @pytest.mark.parametrize("where", ["keyring", "dotenv"])
 def test_a_saved_key_needs_no_warning(monkeypatch: pytest.MonkeyPatch, where: str) -> None:
-    _choose("anthropic", "claude-haiku-5-5")
+    """BB-549: also when the settings write out the provider's own address."""
+    _choose(
+        "anthropic",
+        "claude-haiku-5-5",
+        f'base_url = "https://api.anthropic.com"\napi_key_env = "{KEY}"\n',
+    )
     monkeypatch.setenv("HACHI_SECRET_STORE", where)
     create_default_secret_store().set(KEY, "saved")
     monkeypatch.delenv("HACHI_SECRET_STORE")
 
-    assert "hachi secrets" not in _install()
+    assert KEY not in _install()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the service file is for macOS")

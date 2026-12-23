@@ -9,7 +9,7 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 
-from hachi.cli.stop_signals import stop_as_with_ctrl_c
+from hachi.cli.stop_signals import ignore_repeats, stop_as_with_ctrl_c
 
 if TYPE_CHECKING:
     from hachi.channels import InboundMessage
@@ -162,6 +162,7 @@ def channel_telegram(
     except KeyboardInterrupt:
         console.print("\n[dim]Stopping Telegram bot...[/dim]")
     finally:
+        ignore_repeats()
         turns.stop(runner.interrupt)
         runner.shutdown()
 
@@ -248,6 +249,7 @@ def channel_whatsapp(
     except KeyboardInterrupt:
         console.print("\n[dim]Stopping WhatsApp webhook server...[/dim]")
     finally:
+        ignore_repeats()
         server.server_close()
         turns.stop(runner.interrupt)
         runner.shutdown()

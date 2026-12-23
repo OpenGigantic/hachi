@@ -483,8 +483,8 @@ _KEEP_BAD_BYTES = "surrogateescape"
 
 
 def _read_file(path: Path) -> str:
-    """Return a memory file's text, or nothing when there is no file."""
-    return path.read_text(encoding="utf-8", errors=_KEEP_BAD_BYTES) if path.exists() else ""
+    """Return a memory file's text without a byte order mark, or nothing when there is no file."""
+    return path.read_text(encoding="utf-8-sig", errors=_KEEP_BAD_BYTES) if path.exists() else ""
 
 
 def _write_file(path: Path, text: str) -> None:

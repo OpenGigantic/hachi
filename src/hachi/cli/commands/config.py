@@ -281,17 +281,20 @@ def _set_switch(cfg: ResolvedConfig, key: str, value: str) -> None:
 
 def _set_model(config: ResolvedConfig, model: str) -> str | None:
     """Use *model* for chats, and return a notice if the routing settings name another one."""
+    from hachi.core.llm import Capability, RoutingPolicy
     from hachi.gateway.provider_routing import retarget_routing_candidates
 
     routing = config.routing
     if routing is not None:
         retarget_routing_candidates(routing, config.provider.model, model)
     config.provider.model = model
-    if routing is None or routing.default_model in {None, "", model}:
+    policy = RoutingPolicy.from_config(config)
+    first = next(iter(policy.candidates(Capability.REASONING)), policy.default_model)
+    if first == model:
         return None
     return (
-        f"Chats still use {routing.default_model}, because default_model under [routing] in "
-        "settings.toml names it. Remove that line to use the new model."
+        f"The [routing] section in settings.toml names {first} for chats, and that goes before "
+        "the model you set. Remove it there to use the new model."
     )
 
 
@@ -342,7 +345,8 @@ def config_set(
     notice = _save_tier(value) if canonical == "permissions.tier" else notice
 
     if as_json:
-        print(json.dumps({"key": key, "value": value, "ok": True}))
+        noted = {"notice": notice} if notice else {}
+        print(json.dumps({"key": key, "value": value, "ok": True, **noted}))
         return
     console.print(f"[green]Set[/green] {key} = {value!r}")
     if notice:

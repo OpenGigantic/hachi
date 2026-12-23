@@ -185,6 +185,7 @@ def _run_repl() -> None:
         stop_as_with_ctrl_c()
         _talk(agent)
     finally:
+        ignore_repeats()
         agent.shutdown()
         schedules.stop()
 
@@ -388,6 +389,7 @@ def _run_once(prompt: str) -> None:
                 _say_notice(TOOLS_RAN)
             raise typer.Exit(RunStatus.FAILED) from None
         finally:
+            ignore_repeats()
             try:
                 agent.shutdown()
             except Exception:  # noqa: BLE001 - shutdown is best-effort

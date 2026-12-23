@@ -93,6 +93,9 @@ def test_a_fact_right_after_a_byte_order_mark_is_found(
     assert index.refresh() == 2
     assert caplog.records == []
 
+    MemoryWriter(tmp_path / "memory", graph_index=index).forget_fact("profile:likes-tea")
+    assert "likes-tea" not in profile.read_text(encoding="utf-8")
+
 
 def test_a_file_that_cannot_be_read_is_named_once(
     index: MemoryIndex, tmp_path: Path, caplog: pytest.LogCaptureFixture

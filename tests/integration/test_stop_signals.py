@@ -239,6 +239,31 @@ def test_the_end_of_the_input_ends_the_session(chat: _Chat) -> None:
     _assert_ended_with_a_digest()
 
 
+@pytest.mark.parametrize("stop", STOPS)
+def test_a_window_that_closes_after_the_exit_does_not_cut_it_short(
+    start: Callable[..., subprocess.Popen[bytes]], chosen: ModelServer, stop: signal.Signals
+) -> None:
+    """BB-551: the digest was lost if the window closed while Hachi was already ending."""
+    is_saving = threading.Event()
+
+    def _save_slowly() -> None:
+        is_saving.set()
+        time.sleep(3)  # Hachi waits for it at the end.
+
+    chosen.before_facts = _save_slowly
+    chat = _Chat(start, "You", "--repl")
+    assert is_saving.wait(30)
+    os.write(chat.terminal, b"exit\r")
+    chat.screen.wait_for("Shutting down")
+    time.sleep(0.3)
+
+    chat.process.send_signal(stop)
+
+    chat.process.wait(timeout=30)
+    chat.screen.close()
+    _assert_ended_with_a_digest()
+
+
 def test_a_single_task_that_runs_out_of_time_ends_its_session(
     start: Callable[..., subprocess.Popen[bytes]], chosen: ModelServer
 ) -> None:

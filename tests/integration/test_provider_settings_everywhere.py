@@ -147,13 +147,26 @@ def test_the_default_that_the_web_form_sends_back_follows_the_provider(
     assert get_routing()["default_model"] == "model-b"
 
 
-def test_a_default_that_another_setting_names_is_pointed_out(
-    decoy: ModelServer, chosen: ModelServer
+@pytest.mark.parametrize("names_it", ['default_model = "big"', 'capabilities.reasoning = ["big"]'])
+@pytest.mark.parametrize("option", [[], ["--json"]])
+def test_a_model_that_goes_before_the_new_one_is_pointed_out(
+    decoy: ModelServer, chosen: ModelServer, names_it: str, option: list[str]
 ) -> None:
     """BB-548: without a word, the new model wasn't used."""
-    configure(chosen, "openai-compatible", "own", more='[routing]\ndefault_model = "big"\n')
+    configure(chosen, "openai-compatible", "own", more=f"[routing]\n{names_it}\n")
+
+    said = CliRunner().invoke(app, ["config-set", "provider.model", "new", *option]).output
+
+    assert "[routing]" in said
+    assert "big" in said
+
+
+def test_a_new_model_for_every_chat_needs_no_notice(
+    decoy: ModelServer, chosen: ModelServer
+) -> None:
+    routing = '[routing]\ndefault_model = "big"\ncapabilities.reasoning = ["own"]\n'
+    configure(chosen, "openai-compatible", "own", more=routing)
 
     said = CliRunner().invoke(app, ["config-set", "provider.model", "new"]).output
 
-    assert "big" in said
-    assert "default_model" in said
+    assert "big" not in said

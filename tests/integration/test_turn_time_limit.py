@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Iterator
 
+import pytest
+
 from hachi.core.agent import ExecutionLoop, SubAgentMemory, ToolRegistry
-from hachi.core.llm import LLMResponse, OpenAICompatibleClient, TokenUsage, ToolCall
+from hachi.core.llm import CostTracker, LLMResponse, OpenAICompatibleClient, TokenUsage, ToolCall
 from tests.integration.model_server import ModelServer
 
 
@@ -72,3 +75,32 @@ def test_a_silent_model_ends_with_the_turn(chosen: ModelServer) -> None:
     assert time.monotonic() - started < 3
     assert reply.startswith("[TIME LIMIT REACHED]")
     assert reply.endswith("Partial: Noted.")
+
+
+@pytest.mark.parametrize("ended_by", ["time limit", "Stop"])
+def test_a_call_that_is_cut_off_is_counted(chosen: ModelServer, ended_by: str) -> None:
+    """BB-552: the provider bills it, and neither `/spend` nor a cap knew about it."""
+    asked = threading.Event()
+
+    def _stay_silent() -> None:
+        asked.set()
+        time.sleep(5)
+
+    chosen.during_answer = _stay_silent
+    tracker = CostTracker()
+    loop = ExecutionLoop(
+        OpenAICompatibleClient(base_url=f"{chosen.url}/v1", model="m"),
+        ToolRegistry(),
+        SubAgentMemory(),
+        cost_tracker=tracker,
+        max_wall_seconds=1 if ended_by == "time limit" else 60,
+    )
+    loop.add_user_message("One token has about two or three bytes. " * 100)
+    if ended_by == "Stop":
+        threading.Thread(target=lambda: asked.wait(10) and loop.cancel()).start()
+
+    loop.run()
+    loop.shutdown()
+
+    assert 1_000 < tracker.snapshot().input_tokens < 5_000
+    assert tracker.snapshot().output_tokens > 0
