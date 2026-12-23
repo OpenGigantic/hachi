@@ -15,11 +15,18 @@ if TYPE_CHECKING:
     from hachi.core.sessions._session_links import ReopenedSession, SavedSession
     from hachi.core.sessions._store import SessionStore
     from hachi.core.sessions._titler import fallback_title, generate_title
-    from hachi.core.sessions._turn_search import ATTACHED_FILE, RESUMED_TASK, Turn, TurnStore
+    from hachi.core.sessions._turn_search import (
+        ATTACHED_FILE,
+        RESUMED_TASK,
+        Period,
+        Turn,
+        TurnStore,
+    )
 
 _EXPORTS = {
     "ATTACHED_FILE": "_turn_search",
     "RESUMED_TASK": "_turn_search",
+    "Period": "_turn_search",
     "ReopenedSession": "_session_links",
     "SavedSession": "_session_links",
     "SessionStore": "_store",
@@ -32,6 +39,7 @@ _EXPORTS = {
 __all__ = [
     "ATTACHED_FILE",
     "RESUMED_TASK",
+    "Period",
     "ReopenedSession",
     "SavedSession",
     "SessionStore",

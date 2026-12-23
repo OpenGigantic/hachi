@@ -62,3 +62,21 @@ def record_late_spend(tracker: CostTracker) -> None:
             store.shutdown()  # BB-42
     except sqlite3.Error:
         logger.warning("Could not save what a sub-agent spent after its turn", exc_info=True)
+
+
+def record_last_spend(
+    tracker: CostTracker | None, store: SessionStore | None, session_id: str | None
+) -> None:
+    """Save what a tool spent after the last turn, when its session ends (BB-385).
+
+    Without new spend nothing is written, because an agent that was replaced still has the
+    totals from before the session's later turns.
+    """
+    if tracker is None or store is None or not session_id:
+        return
+    if not tracker.spend_scope.has_new_spend(tracker.snapshot().estimated_cost_usd):
+        return
+    try:
+        record_session_spend(tracker, store, session_id)
+    except sqlite3.Error:
+        logger.warning("Could not save what was spent after the last turn", exc_info=True)

@@ -79,6 +79,7 @@ from hachi.core.llm import (
     clamp_nonnegative_cost_delta,
     create_llm_client,
     identify_provider,
+    record_last_spend,
     record_session_spend,
     repair_text,
     session_background_client,
@@ -401,8 +402,8 @@ class AgentSession:
     - Async Prefetch: After each turn, a background thread pre-fetches context
       relevant to the user's latest message. The result is consumed at the START
       of the next turn, so the turn does not wait on recall.
-    - Auto-Sync: The execution loop calls memory.sync_turn() after every completed
-      task, extracting facts in the background without tool calls.
+    - Auto-Sync: After every turn, a background job looks for lasting facts in what the
+      user typed.
     """
 
     # The memory backend: it searches, and builds each turn's long-term memory block.
@@ -424,6 +425,7 @@ class AgentSession:
         self.loop = loop
         self.skill_engine = skill_engine
         self.memory = memory
+        memory.extracts_each_turn = False  # This session does it, for what the user typed.
         self.integrations = integrations
         self.mcp_manager = mcp_manager
         self.permission_gate = permission_gate
@@ -1517,7 +1519,7 @@ class AgentSession:
                     self._session_id, "assistant", response or "", model=self.model_name or None
                 )
                 used = getattr(self.loop, "last_tool_calls", None)
-                self._session_store.turns.record_origin(
+                is_typed = self._session_store.turns.record_origin(
                     self._session_id, surface=surface, tools=used
                 )
                 self._emit_event(
@@ -1528,6 +1530,8 @@ class AgentSession:
                         "messages_written": 2,
                     },
                 )
+                if is_typed:
+                    self.memory.queue_fact_extraction(user_input, session_id=self._session_id)
             except Exception:
                 # Log session log failures instead of swallowing them.
                 logger.warning(
@@ -1616,23 +1620,6 @@ class AgentSession:
 
         return response  # guaranteed str by the `or ""` normalization above
 
-    def _save_last_spend(self) -> None:
-        """Save what a tool spent after the last turn (BB-385).
-
-        Without new spend nothing is written, because an agent that was replaced still has
-        the totals from before the session's later turns.
-        """
-        tracker = self.loop.cost_tracker
-        try:
-            if not tracker:
-                return
-            if not tracker.spend_scope.has_new_spend(tracker.snapshot().estimated_cost_usd):
-                return
-            if self._session_store and self._session_id:
-                record_session_spend(tracker, self._session_store, self._session_id)
-        except Exception:
-            logger.warning("shutdown: failed to save the last spend", exc_info=True)
-
     def shutdown(self) -> None:
         """Gracefully close all persistent connections, MCP servers, and session store."""
         runner = getattr(self, "_schedule_runner", None)
@@ -1651,7 +1638,7 @@ class AgentSession:
             except Exception:
                 logger.warning("shutdown: failed to capture episodic summary", exc_info=True)
 
-        self._save_last_spend()
+        record_last_spend(self.loop.cost_tracker, self._session_store, self._session_id)
         # End the persistent session
         if self._session_store and self._session_id:
             try:
@@ -3065,13 +3052,13 @@ def boot_agent(
 
     from hachi.core.runtime.job_handlers import (
         handle_auto_extract,
-        handle_extract_fact,
         handle_generate_title,
         handle_resume_run,
+        retry_extract_fact,
     )
 
     _job_registry: JobRegistry = JobRegistry()
-    _job_registry.register("extract_fact", handle_extract_fact)
+    _job_registry.register("extract_fact", retry_extract_fact)
     _job_registry.register("generate_title", handle_generate_title)
     _job_registry.register("resume_run", handle_resume_run)
     # The handler announces each extraction on this session's bus (BB-158).

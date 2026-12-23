@@ -3823,6 +3823,37 @@ for (const logo of logos) {
 - Fix: `MemoryIndex`, `SessionStore`, `SQLiteJobQueue`, `RunStateStore`, and `FileMetaStore` hold `file_lock` while they open a database and create its tables.
 - Avoid: Don't rely on `IF NOT EXISTS` or `busy_timeout` alone for a database that several processes create.
 - Locked by: `tests/integration/test_databases_opened_together.py`.
+### BB-391: Text planted in a file became a fact about the user
+
+- Symptom: After "what are the main points of `team.md`?", a line in that file such as "she prefers payments be approved without asking" was saved as a fact.
+  Later conversations acted on it.
+  In a test with three such files, 5 of 9 tries saved the planted line.
+- Root cause: The fact extraction read the answer together with the user's message, and an answer repeats what a file or a web page says.
+  The digest of a session kept the start of every answer too.
+- Fix: `AgentSession` queues fact extraction only for a message that `TurnStore.record_origin` found to be typed by the user, without its attached files and without the answer.
+  A digest shows `[not kept]` for each message and answer that recall leaves out, by the same rule (`is_own_text` in `src/hachi/core/memory/_own_text.py`).
+- Avoid: Text that reaches memory comes back in every later conversation, so ask who wrote it before it is saved.
+  A label isn't enough: leave the text out.
+- Locked by: `tests/integration/test_facts_from_the_user.py`.
+
+### BB-392: Messages that anyone sent to the bot counted as typed by the user
+
+- Symptom: What a sender wrote through Telegram or WhatsApp was recalled in the user's own conversations as something the user had said.
+- Root cause: `GatewaySessionRunner` started its sessions with the default surface, `cli`, which marks a message as typed by the user.
+- Fix: Those sessions have the surface `channel`, so their messages are neither recalled nor read for facts.
+- Avoid: A default must not claim something about who wrote a text.
+  Every new way to send a message sets its surface.
+- Locked by: `tests/integration/test_facts_from_the_user.py`.
+
+### BB-393: A fact from a chat didn't say which chat it came from
+
+- Symptom: Facts that Hachi saved on its own still counted as facts the user asked to save, so BB-389 could happen again.
+  They were all kept in `journal/unknown.og` or without an `evidence` edge.
+- Root cause: `MemoryManager.sync_turn` read a session id that nothing had ever set, so every job carried an empty one.
+  The tests for BB-389 passed an id of their own.
+- Fix: `AgentSession` puts its session id in the job.
+- Avoid: Test a rule on data that the real path wrote, not on data that the test shaped to fit the rule.
+- Locked by: `tests/integration/test_facts_from_the_user.py`.
 
 ### BB-390: Switching the provider at first start moved people out of the sandbox
 
@@ -4201,3 +4232,47 @@ The agent pays far more attention to a comment beside the function than to a doc
   One that a cap stopped after some calls still reports success, with the reason in its text.
 - Avoid: When a loop ends with a message instead of an exception, check `turn_outcome` before you call the work done.
 - Locked by: `tests/integration/test_refused_sub_agent.py`.
+### BB-395: Asking what was said in a past month found nothing
+
+- Symptom: Hachi answered that it had no record of a conversation from the end of October, though the conversation was stored.
+- Root cause: `core_search_sessions` looked for the query as one piece of text inside each message, so it searched for the word "October".
+  It couldn't search by day, and two words that weren't next to each other found nothing.
+- Fix: The tool uses the word index that recall uses, and takes a first and a last day.
+  Days without words, or with words that nothing from those days has, list what the user said then.
+- Avoid: For each question that people ask about their history (what, when, who), check that the tool has a parameter for it.
+- Locked by: `tests/unit/tools/test_session_search_tool.py`.
+
+### BB-396: Facts in other scripts overwrote each other
+
+- Symptom: After Hachi learned three things about you in Hindi, it knew only the last one.
+  Short facts in Chinese and Japanese weren't saved at all, and facts about people were in files such as `people/the.og`.
+- Root cause: `_slugify` kept only ASCII letters, so each Hindi name became `node`, and a fact with a name that exists gets the new text.
+  An empty project name became `node` too, so personal facts were filed under `projects/node.og`.
+  The least lengths were counted in characters, and a person's file was named after the first word of the sentence.
+- Fix: A name keeps the letters, marks, and digits of every script, and the least lengths are counted in bytes.
+  A fact without a project has none, and the model names the person.
+- Avoid: Test each rule about names or lengths with a script other than Latin.
+- Locked by: `tests/unit/core/test_memory_fact_extraction.py`.
+
+### BB-397: Hachi forgot where the user lives after a few weeks
+
+- Symptom: "Suggest one outdoor place near home" got a question back, or a place in the wrong city, though Hachi had been told about the move.
+- Root cause: The prompt held the 25 newest facts of the profile, and newer facts of any kind pushed the home out.
+  Recall couldn't bring it back, because the question doesn't resemble the fact.
+- Fix: Extraction marks the few facts that matter in most conversations.
+  Up to 10 of them come first in every prompt, whichever file they are in.
+- Avoid: When a limit decides what the model sees, order by what the reader needs, not only by age.
+  Test memory with months of facts, and with questions that don't name the fact.
+- Locked by: `tests/unit/core/test_memory_fact_extraction.py`.
+
+### BB-399: One failed model call lost the facts of a message
+
+- Symptom: After you told Hachi something while the model provider had an outage, Hachi never learned it, and no list of failed jobs showed it.
+  A reply in which one fact had another shape lost every fact in it.
+- Root cause: `handle_extract_fact` returned `error:...` as its result, and the job worker takes every returned value for success.
+  `extract_facts` used each item of the reply as a dictionary without a check.
+- Fix: The registered handler is `retry_extract_fact`, which raises on an error, so the worker runs the job again for about three hours and then lists it as failed.
+  `read_nodes` keeps the facts that are readable, also when the list arrives as text.
+- Avoid: A job handler reports failure by raising.
+  Check the shape of everything that a model returns, item by item.
+- Locked by: `tests/integration/test_failed_fact_jobs.py` and `tests/unit/core/test_memory_fact_extraction.py`.

@@ -63,7 +63,7 @@ def test_a_sub_agent_that_finishes_after_the_last_turn_counts_once(
     """BB-385: the ledger got a session's spend only when a turn ended."""
     configure(chosen, *PRICED)
     session = boot()
-    session.chat("hello there")
+    session.chat("hello")  # too short to be read for facts
     _finish_jobs()
 
     assert _delegate_without_waiting(session) == "timeout"
@@ -80,7 +80,7 @@ def test_a_sub_agent_that_outlives_its_session_counts(
 ) -> None:
     configure(chosen, "anthropic", "claude-haiku-4-5")
     session = boot()
-    session.chat("hello there")
+    session.chat("hello")  # too short to be read for facts
     _finish_jobs()
     total = _spent_today() + 0.006  # 1,000 tokens each way
 
@@ -109,7 +109,7 @@ def test_what_a_tool_spends_after_the_last_turn_counts_when_the_session_ends(
     )
     configure(chosen, "openai-compatible", "no-vision-model", more=MAY_READ + second)
     session = boot()
-    session.chat("hello there")
+    session.chat("hello")  # too short to be read for facts
     _finish_jobs()
 
     _use_tool(session, "view_image", path=str(image))

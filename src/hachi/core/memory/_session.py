@@ -9,9 +9,8 @@ Architecture:
     - Sliding Window: Only the most recent N raw messages are kept in active memory.
     - Skill-Switch Compaction: When the agent switches from one .og skill to another,
       all messages from the previous skill execution are compressed into a single summary.
-    - Auto-Sync: After every completed turn, sync_turn() enqueues a background job
-      to extract permanent facts, routing user identity to user_profile and workspace
-      facts to core_memory. The user never needs to say "remember this."
+    - Auto-Sync: After every completed turn, a background job looks for lasting facts in
+      what the user typed. The user never needs to say "remember this."
     - Background work uses the durable job queue, not fire-and-forget daemon threads.
     - Persistence Interface: Designed so storage backends (SQLite, JSON, etc.)
       can be plugged in later without changing the public API.
@@ -35,6 +34,7 @@ import httpx
 
 from hachi.core.config import read_env
 from hachi.core.llm import Message
+from hachi.core.memory._fact_jobs import queue_fact_job
 
 if TYPE_CHECKING:
     from hachi.core.memory._conversation import IterationState
@@ -113,7 +113,8 @@ def build_episode_summary(interactions: list[dict[str, Any]], *, max_chars: int 
 # second line of defense against whatever short strings LLM extraction
 # occasionally emits despite the "do not extract transient status" instruction.
 # ---------------------------------------------------------------------------
-_MIN_FACT_LENGTH: int = 12  # characters
+# In UTF-8 bytes, because one Chinese or Hindi character says more than a letter (BB-396).
+_MIN_FACT_LENGTH: int = 12
 
 _TRIVIAL_FACT_PATTERNS: frozenset[str] = frozenset(
     {
@@ -142,7 +143,7 @@ def _is_substantive_fact(fact: str) -> bool:
     """Return True when ``fact`` is worth persisting to long-term memory.
 
     Rejects facts that are:
-    - Shorter than ``_MIN_FACT_LENGTH`` characters (after stripping whitespace).
+    - Shorter than ``_MIN_FACT_LENGTH`` bytes (after stripping whitespace).
     - A single-/two-word acknowledgement in ``_TRIVIAL_FACT_PATTERNS``.
 
     This guard is intentionally conservative. It only rejects clearly
@@ -156,7 +157,7 @@ def _is_substantive_fact(fact: str) -> bool:
         True if the fact should be persisted, False if it should be skipped.
     """
     stripped = fact.strip()
-    if len(stripped) < _MIN_FACT_LENGTH:
+    if len(stripped.encode()) < _MIN_FACT_LENGTH:
         return False
     if stripped.lower() in _TRIVIAL_FACT_PATTERNS:
         return False
@@ -186,8 +187,9 @@ def extract_facts(
     llm_client: Any,
     memory_writer: Any = None,
     session_id: str = "",
+    said_on: str = "",
 ) -> str:
-    """Extract permanent facts from a conversation exchange and write them to the memory files.
+    """Extract lasting facts from what the user typed and write them to the memory files.
 
     ``handle_extract_fact`` in ``job_handlers.py`` calls it from a durable job, which
     rebuilds its services from config so the job survives a process restart.
@@ -196,11 +198,13 @@ def extract_facts(
     ``memory_writer`` writes to the ``.og`` memory files through the memory guard.
 
     Args:
-        text:          Combined user+assistant exchange text (already truncated at call site).
+        text:          What the user typed. Only the first 3,000 characters are read.
         llm_client:    A BaseLLMClient with a ``.generate()`` method.
         memory_writer: The MemoryWriter for the memory files; without one, nothing is
                        extracted.
-        session_id:    Session identifier forwarded to typed MemoryNodes (for journal routing).
+        session_id:    The conversation, which each fact names as its source.
+        said_on:       The day the user typed it, as ``YYYY-MM-DD``, so "last month" can be
+                       saved as a date.
 
     Returns:
         A short status string suitable for use as a job output, e.g.
@@ -208,7 +212,7 @@ def extract_facts(
     """
     from hachi.core.llm import Message as _LLMMessage
 
-    if not text or len(text.strip()) < 10:
+    if not text or len(text.strip().encode()) < 10:
         return "skipped:too_short"
 
     snippet = text[:3000]
@@ -217,109 +221,34 @@ def extract_facts(
         return "skipped:no_writer"
 
     # ---- M1 typed path ----
+    from hachi.core.memory._fact_prompt import (
+        FACT_INSTRUCTIONS,
+        FACT_TOOL,
+        describe_message,
+        read_list,
+        read_nodes,
+    )
     from hachi.core.memory._tool_support import refuses_tools, report_no_tool_call
     from hachi.core.memory._writer import MemoryNode, _slugify
 
     model = str(getattr(llm_client, "model", "unknown"))
-    # prose: off
-    _EXTRACT_TOOL: dict[str, Any] = {
-        "name": "extract_memory_nodes",
-        "description": (
-            "Extract durable memory nodes from a conversation exchange. "
-            "Only extract facts that should persist across sessions. "
-            "Omit transient commands, status, and single-use instructions."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "nodes": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "name": {
-                                "type": "string",
-                                "description": "Unique slug for this node (kebab-case)",
-                            },
-                            "role": {
-                                "type": "string",
-                                "enum": [
-                                    "fact",
-                                    "preference",
-                                    "event",
-                                    "rule",
-                                    "task",
-                                    "person",
-                                ],
-                                "description": (
-                                    "fact=technical/workspace; preference=user identity/style; "
-                                    "event=something that happened; "
-                                    "rule=agent behavior correction; "
-                                    "task=work item; person=info about a person"
-                                ),
-                            },
-                            "dense": {
-                                "type": "string",
-                                "description": "One concise sentence (≤20 words) for the fact.",
-                            },
-                            "keywords": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                                "description": "2-5 search keywords",
-                            },
-                            "project_slug": {
-                                "type": "string",
-                                "description": (
-                                    "For fact/task nodes: kebab-case project name. "
-                                    "Omit for personal facts."
-                                ),
-                            },
-                            "status": {
-                                "type": "string",
-                                "enum": ["open", "done", "blocked", ""],
-                                "description": "For task nodes: current status.",
-                            },
-                            "edges": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                                "description": (
-                                    "Typed relationship edges in ->[:key=value] format. "
-                                    "Examples: ->[:about=billing-db-migration], "
-                                    "->[:involves=alice]. Omit if no relationships apply."
-                                ),
-                            },
-                        },
-                        "required": ["name", "role", "dense"],
-                    },
-                }
-            },
-            "required": ["nodes"],
-        },
-    }
-
     try:
         response = llm_client.generate(
-            messages=[_LLMMessage(role="user", content=f"Extract memory from:\n\n{snippet}")],
-            system_prompt=(
-                "You are a precision memory extraction engine. "
-                "Extract ONLY durable facts worth keeping across sessions. "
-                "Use the extract_memory_nodes tool. "
-                "Return an empty nodes list if nothing is worth extracting."
-            ),
-            tools=[_EXTRACT_TOOL],
+            messages=[_LLMMessage(role="user", content=describe_message(snippet, said_on))],
+            system_prompt=FACT_INSTRUCTIONS,
+            tools=[FACT_TOOL],
         )
     except httpx.HTTPStatusError as exc:
         if refuses_tools(exc):
             return report_no_tool_call(model)
         raise
-    # prose: on
     _record_extraction_spend(llm_client, response)
 
     call = next((c for c in response.tool_calls or [] if c.name == "extract_memory_nodes"), None)
     if call is None:
         return report_no_tool_call(model)
 
-    raw_nodes: list[dict[str, Any]] = (call.input or {}).get("nodes", [])
+    raw_nodes = read_nodes(call.input)
     if not raw_nodes:
         logger.debug("extract_facts (typed): no nodes extracted")
         return "extracted_typed:0"
@@ -332,17 +261,20 @@ def extract_facts(
         role = raw.get("role", "fact")
         if role not in ("fact", "preference", "event", "rule", "task", "person"):
             role = "fact"
-        name = _slugify(raw.get("name", "") or raw.get("dense", "node")[:40])
+        name = _slugify(str(raw.get("name") or dense[:40]))
+        project, person = str(raw.get("project_slug") or ""), str(raw.get("person") or "")
         nodes.append(
             MemoryNode(
                 name=name,
                 role=role,
                 dense=dense,
-                keywords=list(raw.get("keywords", [])),
+                keywords=read_list(raw.get("keywords")),
                 session_id=session_id,
-                project_slug=_slugify(raw.get("project_slug", "")),
-                status=str(raw.get("status", "")),
-                edges=[str(e) for e in raw.get("edges", []) if e],
+                project_slug=_slugify(project) if project else "",
+                person_slug=_slugify(person) if person else "",
+                always=raw.get("always") is True,
+                status=str(raw.get("status") or ""),
+                edges=read_list(raw.get("edges")),
             )
         )
 
@@ -461,6 +393,9 @@ class MemoryManager:
         self._memory_writer: Any = None  # MemoryWriter; set by orchestrator for M1 write path
         # The provider this conversation uses, so its text goes to no other one (BB-350).
         self.provider_id: str = ""
+        # An AgentSession turns this off and extracts facts itself, because it knows who
+        # wrote each message.
+        self.extracts_each_turn: bool = True
         # Optional shared LLM client.  When set, _resolve_llm_client() returns it
         # instead of constructing a new instance via get_llm_client().
         self._llm_client: Any | None = llm_client
@@ -487,67 +422,40 @@ class MemoryManager:
     # Automatic Post-Turn Sync
     # ==========================================
 
-    def sync_turn(self, user_content: str, assistant_content: str) -> None:
-        """Extract and persist facts from a completed turn in the background.
-
-        Routes user identity facts (name, preference, habit, etc.) to the bounded
-        user_profile collection, and workspace facts to core_memory.
-
-        Enqueues a durable job when job_queue is available. Without a queue, memory
-        sync is disabled and a WARNING is logged; no thread is spawned.
+    def sync_turn(
+        self,
+        user_content: str,
+        assistant_content: str,  # noqa: ARG002 (an answer can repeat a file or a web page)
+    ) -> None:
+        """Look for facts in what the user typed in a completed turn, in the background.
 
         Args:
-            user_content: The user's message text for this turn.
-            assistant_content: The assistant's final response text.
+            user_content: The user's message.
+            assistant_content: The answer, which is never read for facts (BB-391).
+        """
+        self.queue_fact_extraction(user_content)
+
+    def queue_fact_extraction(self, typed: str, *, session_id: str = "") -> None:
+        """Look for facts in what the user typed, in a durable background job.
+
+        Without a job queue nothing is extracted, and a warning says so.
+
+        Args:
+            typed: A message that the user typed. The text of attached files is left out.
+            session_id: The conversation it belongs to, which each fact names as its source.
         """
         # Typed extraction writes the .og memory files through the MemoryWriter (BB-138).
-        if not self._memory_writer:
+        if self._memory_writer is None:
             return
-
-        # Skip trivially short exchanges
-        combined = f"{user_content or ''}\n{assistant_content or ''}".strip()
-        if len(combined) < 30:
-            return
-
-        if self.job_queue:
-            # Route through the durable queue so failures are visible in jobs/failed
-            # and surfaced as TUI badge warnings, never silently swallowed.
-            #
-            # Use the durable handler_name="extract_fact" path so the job
-            # survives a process restart.  Payload contains only JSON-serializable
-            # primitives (str / bool): no live closures, no client references.
-            # The handler rebuilds services from config via build_job_context.
-            from hachi.jobs.queue import Job, JobStatus
-
-            session_id_val: str = getattr(self, "_session_id", "") or ""
-            job = Job(
-                job_id="",  # Assigned by queue
-                name="fact_extraction",
-                handler_name="extract_fact",
-                payload={
-                    "session_id": session_id_val,
-                    "text": combined,
-                    "provider_id": self.provider_id,
-                },
-                status=JobStatus.PENDING,
-                job_type="sync",
-            )
-            try:
-                job_id = self.job_queue.enqueue(job)
-                logger.debug("Enqueued durable fact extraction job %s", job_id)
-            except Exception as e:
-                # Enqueue failure is itself a visible error. Do NOT fall back to a
-                # thread that would swallow subsequent errors silently.
-                logger.error("Failed to enqueue fact extraction job: %s", e)
-        else:
-            # No job queue configured: memory sync is disabled.
-            # This is a configuration gap; log at WARNING so operators notice.
+        if self.job_queue is None:
             logger.warning(
                 "Memory sync skipped: no job queue configured. "
                 "Without a job queue, background fact extraction is disabled and "
                 "memory write failures cannot be surfaced. Configure a job queue "
                 "to enable the full memory pipeline."
             )
+            return
+        queue_fact_job(self.job_queue, typed, session_id=session_id, provider_id=self.provider_id)
 
     def write_episode(
         self, session_id: str, summary: str, keywords: list[str] | None = None
@@ -870,7 +778,8 @@ class MemoryManager:
             user_query: The user's input that triggered this task.
             result:     The agent's final response (or a budget/suspend message).
         """
-        self.sync_turn(user_query, result)
+        if self.extracts_each_turn:
+            self.sync_turn(user_query, result)
         self.complete_current_task(result[:100] if result else "Task completed")
 
     def repair_tool_pairs(self) -> int:

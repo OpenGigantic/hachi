@@ -11,7 +11,7 @@ import datetime
 import json
 import sqlite3
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from hachi.core.security import UNTRUSTED_MARK
 from hachi.core.storage import FTS_TOKENIZER, match_any_word
@@ -69,18 +69,72 @@ _SCHEMA = (
     "INSERT INTO turn_text(turn_text) VALUES ('rebuild')",
     "INSERT INTO turn_origin SELECT * FROM logged_origin",
 )
-_SEARCH = """
-WITH hits AS (
-    SELECT rowid AS id, rank FROM turn_text WHERE turn_text MATCH ? ORDER BY rank LIMIT ?
-)
+_TURN = """
 SELECT m.id, m.session_id, m.role, m.content, m.timestamp, o.from_user,
     (SELECT max(e.holds_outside_text) FROM turn_origin AS e
         WHERE e.session_id = o.session_id AND e.message_id <= o.message_id),
     (SELECT json_group_array(json(e.tools)) FROM turn_origin AS e
         WHERE e.session_id = o.session_id AND e.message_id <= o.message_id)
+"""
+_SEARCH = f"""
+WITH hits AS (
+    SELECT rowid AS id, rank FROM turn_text WHERE turn_text MATCH ? ORDER BY rank LIMIT ?
+)
+{_TURN}
 FROM hits JOIN messages AS m ON m.id = hits.id JOIN turn_origin AS o ON o.message_id = hits.id
 ORDER BY hits.rank
-"""
+"""  # noqa: S608 (constants of this program)
+_MATCH_IN_PERIOD = f"""
+WITH hits AS (
+    SELECT turn_text.rowid AS id, turn_text.rank AS rank
+    FROM turn_text JOIN messages AS said ON said.id = turn_text.rowid
+    WHERE turn_text MATCH ? AND said.timestamp >= ? AND said.timestamp < ?
+    ORDER BY turn_text.rank LIMIT ?
+)
+{_TURN}
+FROM hits JOIN messages AS m ON m.id = hits.id JOIN turn_origin AS o ON o.message_id = hits.id
+ORDER BY hits.rank
+"""  # noqa: S608 (constants of this program)
+_HOLDING_TEXT = f"""
+{_TURN}
+FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
+WHERE instr(lower(m.content), lower(?)) > 0 AND m.timestamp >= ? AND m.timestamp < ?
+ORDER BY m.id DESC LIMIT ?
+"""  # noqa: S608 (constants of this program)
+# Every n-th message, so a long period is covered from its start to its end.
+_USERS_IN_PERIOD = f"""
+WITH said AS (
+    SELECT id, row_number() OVER (ORDER BY id) - 1 AS place, count(*) OVER () AS total
+    FROM messages WHERE role = 'user' AND timestamp >= ?2 AND timestamp < ?3
+)
+{_TURN}, said.total
+FROM said JOIN messages AS m ON m.id = said.id JOIN turn_origin AS o ON o.message_id = said.id
+WHERE said.place % ((said.total + ?1 - 1) / ?1) = 0 ORDER BY m.id
+"""  # noqa: S608 (constants of this program)
+_NEWEST_OF_SESSION = f"""
+{_TURN}
+FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
+WHERE o.session_id = ? ORDER BY o.message_id DESC LIMIT ?
+"""  # noqa: S608 (constants of this program)
+
+
+@dataclass(frozen=True, slots=True)
+class Period:
+    """The time to search in. A side without a time is open.
+
+    Attributes:
+        since: The first moment.
+        until: The first moment after it.
+    """
+
+    since: datetime.datetime | None = None
+    until: datetime.datetime | None = None
+
+    def _bounds(self) -> tuple[str, str]:
+        """Return the two sides as ``messages.timestamp`` writes a time."""
+        since = "" if self.since is None else self.since.astimezone(datetime.UTC).isoformat()
+        until = "~" if self.until is None else self.until.astimezone(datetime.UTC).isoformat()
+        return since, until
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,13 +198,16 @@ class TurnStore:
             conn.rollback()
             raise
 
-    def record_origin(self, session_id: str, *, surface: str, tools: Sequence[str] | None) -> None:
+    def record_origin(self, session_id: str, *, surface: str, tools: Sequence[str] | None) -> bool:
         """Keep where a session's newest message and answer came from.
 
         Args:
             session_id: The session.
             surface: Where the message was sent, such as ``cli``, ``web``, or ``api``.
             tools: The tools used for the answer, empty if it used none, or None if unknown.
+
+        Returns:
+            Whether the user typed the message.
         """
         is_typed = surface in _TYPED_SURFACES
         used = None if tools is None else json.dumps(list(tools))
@@ -168,13 +225,20 @@ class TurnStore:
                 (used, session_id),
             )
             self._conn.commit()
+            typed = self._conn.execute(
+                "SELECT from_user FROM turn_origin WHERE message_id ="
+                " (SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'user')",
+                (session_id,),
+            ).fetchone()
+        return typed is not None and bool(typed[0])
 
-    def search(self, query: str, limit: int) -> list[Turn]:
+    def search(self, query: str, limit: int, period: Period | None = None) -> list[Turn]:
         """Find the messages that share the most, and the rarest, words with *query*.
 
         Args:
             query: The text to search for.
             limit: The most messages to return.
+            period: Find only what was said in it.
 
         Returns:
             The messages, best match first.
@@ -182,21 +246,60 @@ class TurnStore:
         expression = match_any_word(query)
         if not expression:
             return []
+        if period is None:
+            return self._read(_SEARCH, (expression, limit))
+        return self._read(_MATCH_IN_PERIOD, (expression, *period._bounds(), limit))
+
+    def find_text(self, text: str, limit: int, period: Period) -> list[Turn]:
+        """Find the messages that hold *text* letter for letter, newest first.
+
+        This finds a part of a word, and words of a language written without spaces.
+
+        Args:
+            text: The text, in any case.
+            limit: The most messages to return.
+            period: Find only what was said in it.
+        """
+        return self._read(_HOLDING_TEXT, (text, *period._bounds(), limit))
+
+    def read_period(self, period: Period, limit: int) -> tuple[list[Turn], int]:
+        """Return what users wrote in a period, oldest first, and how many messages that was.
+
+        Args:
+            period: The period.
+            limit: The most messages to return. When there are more, they are spread over it.
+        """
+        since, until = period._bounds()
         with self._lock:
-            rows = self._conn.execute(_SEARCH, (expression, limit)).fetchall()
-        return [
-            Turn(
-                id=row[0],
-                session_id=row[1],
-                role=row[2],
-                text=row[3],
-                said_at=_read_time(row[4]),
-                from_user=bool(row[5]),
-                after_outside_text=bool(row[6]),
-                tools=_read_tools(row[7]),
-            )
-            for row in rows
-        ]
+            rows = self._conn.execute(_USERS_IN_PERIOD, (limit, since, until)).fetchall()
+        return [_read_turn(row) for row in rows], rows[0][-1] if rows else 0
+
+    def read_newest(self, session_id: str, limit: int) -> list[Turn]:
+        """Return a session's newest messages, newest first.
+
+        Args:
+            session_id: The session.
+            limit: The most messages to return.
+        """
+        return self._read(_NEWEST_OF_SESSION, (session_id, limit))
+
+    def _read(self, query: str, values: tuple[str | int, ...]) -> list[Turn]:
+        with self._lock:
+            rows = self._conn.execute(query, values).fetchall()
+        return [_read_turn(row) for row in rows]
+
+
+def _read_turn(row: tuple[Any, ...]) -> Turn:
+    return Turn(
+        id=row[0],
+        session_id=row[1],
+        role=row[2],
+        text=row[3],
+        said_at=_read_time(row[4]),
+        from_user=bool(row[5]),
+        after_outside_text=bool(row[6]),
+        tools=_read_tools(row[7]),
+    )
 
 
 def _read_time(stored: str) -> datetime.datetime:

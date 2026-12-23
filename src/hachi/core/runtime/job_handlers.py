@@ -14,6 +14,8 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.errors import HachiError
+
 if TYPE_CHECKING:
     from hachi.core.events import EventBus
 
@@ -121,6 +123,7 @@ def handle_extract_fact(
     _llm_client_factory: Any = None,
     _memory_writer_factory: Any = None,
     provider_id: str = "",
+    said_on: str = "",
     **_kwargs: Any,
 ) -> str:
     """Durable handler for background fact extraction into the memory files.
@@ -181,6 +184,7 @@ def handle_extract_fact(
             llm_client=ctx.llm_client,
             memory_writer=ctx.memory_writer,
             session_id=session_id or "",
+            said_on=said_on,
         )
         logger.debug("handle_extract_fact: completed session=%r result=%r", session_id, result)
         return result
@@ -201,6 +205,22 @@ def handle_extract_fact(
         close = getattr(ctx.llm_client, "close", None)
         if callable(close):
             close()
+
+
+class FactExtractionError(HachiError):
+    """The search for facts in a message failed, and may work later."""
+
+
+def retry_extract_fact(**payload: Any) -> str:
+    """Run :func:`handle_extract_fact`, and raise if it failed, so the worker tries again.
+
+    Raises:
+        FactExtractionError: If the model call or the write failed (BB-399).
+    """
+    result = handle_extract_fact(**payload)
+    if result.startswith("error:"):
+        raise FactExtractionError(f"no facts were saved from a message ({result[6:]})")
+    return result
 
 
 # ---------------------------------------------------------------------------

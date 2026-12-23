@@ -35,6 +35,7 @@ class ModelServer(ThreadingHTTPServer):
         self.requests: list[dict[str, Any]] = []
         self.supports_tools = True
         self.refuses_tools = False
+        self.fails_extraction = False
         self._arrived = threading.Condition()
 
     @property
@@ -84,7 +85,9 @@ class ModelHandler(BaseHTTPRequestHandler):
                 "body": body,
             }
         )
-        if extracts and self.server.refuses_tools:
+        if extracts and self.server.fails_extraction:
+            self._send(500, json.dumps({"error": {"message": "The server is overloaded."}}))
+        elif extracts and self.server.refuses_tools:
             self._send(400, json.dumps({"error": {"message": NO_TOOLS}}))
         elif self.path.endswith("/messages"):
             self._send(200, _anthropic_reply(request, extracts))

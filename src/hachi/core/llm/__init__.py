@@ -60,7 +60,11 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.router import ModelRouter, NoRouteError, RouteConstraints
     from hachi.core.llm._routing.snapshot import RoutingSnapshot
     from hachi.core.llm._routing.validate import validate_routing
-    from hachi.core.llm._session_spend import record_late_spend, record_session_spend
+    from hachi.core.llm._session_spend import (
+        record_last_spend,
+        record_late_spend,
+        record_session_spend,
+    )
     from hachi.core.llm._spend_scope import DailyBudget, SpendScope
     from hachi.core.llm._stop_signal import ModelCallStoppedError, pause, stoppable_by
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
@@ -97,6 +101,7 @@ _EXPORTS = {
     "record_background_usage": "_cost",
     "record_voice_usage": "_cost",
     "today_utc_str": "_cost",
+    "record_last_spend": "_session_spend",
     "record_late_spend": "_session_spend",
     "record_session_spend": "_session_spend",
     "DailyBudget": "_spend_scope",
@@ -158,6 +163,7 @@ __all__ = [
     "load_background_client",
     "pause",
     "record_background_usage",
+    "record_last_spend",
     "record_late_spend",
     "record_session_spend",
     "record_voice_usage",

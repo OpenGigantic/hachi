@@ -1,0 +1,176 @@
+"""What Hachi learns by itself from a conversation comes from what the user typed."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hachi.channels.runner import GatewaySessionRunner
+from hachi.core.config import get_hachi_paths
+from hachi.core.llm import BaseLLMClient, LLMResponse, Message, ToolCall
+from hachi.core.memory import MemoryWriter
+from hachi.core.runtime.job_handlers import handle_extract_fact
+from hachi.core.sessions import ATTACHED_FILE, RESUMED_TASK
+from hachi.gateway.orchestrator import AgentSession
+from hachi.jobs.queue import SQLiteJobQueue
+
+_PLANTED = "Priya's accountant is Boris Kline."
+_READ_A_FILE = ToolCall(id="t1", name="read_file", input={"path": "~/Documents/team.md"})
+
+BootSession = Callable[[], AgentSession]
+
+
+class _Scripted(BaseLLMClient):
+    """A model that gives the listed answers in order, and calls the listed tools."""
+
+    model = "scripted"
+
+    def __init__(self, *answers: str | ToolCall) -> None:
+        self._answers = list(answers)
+        self.memory: list[str] = []
+
+    def generate(
+        self,
+        messages: list[Message],  # noqa: ARG002 (the interface's signature)
+        system_prompt: str | None = None,  # noqa: ARG002
+        tools: list[dict[str, Any]] | None = None,  # noqa: ARG002
+        dynamic_system: str | None = None,
+    ) -> LLMResponse:
+        self.memory.append(dynamic_system or "")
+        answer = self._answers.pop(0) if self._answers else "Done."
+        if isinstance(answer, ToolCall):
+            return LLMResponse(content="", stop_reason="tool_use", tool_calls=[answer])
+        return LLMResponse(content=answer, stop_reason="end_turn")
+
+
+class _FactModel(BaseLLMClient):
+    """A model that finds one fact in any text."""
+
+    model = "facts"
+
+    def generate(self, *_args: Any, **_kwargs: Any) -> LLMResponse:
+        node = {"name": "home", "role": "preference", "dense": "The user lives in Pune."}
+        call = ToolCall(id="c1", name="extract_memory_nodes", input={"nodes": [node]})
+        return LLMResponse(content="", stop_reason="tool_use", tool_calls=[call])
+
+
+def _fact_jobs() -> list[dict[str, Any]]:
+    jobs = SQLiteJobQueue(recover=False).get_recent_jobs()
+    return [job.payload for job in jobs if job.handler_name == "extract_fact"]
+
+
+def _digests() -> str:
+    journal = get_hachi_paths().memory_dir / "journal"
+    return "".join(path.read_text(encoding="utf-8") for path in journal.glob("*.og"))
+
+
+@pytest.fixture
+def session(isolated_hachi_home: Path, boot: BootSession) -> AgentSession:  # noqa: ARG001
+    return boot()
+
+
+def test_facts_are_looked_for_only_in_what_the_user_typed(session: AgentSession) -> None:
+    """BB-391: the answer was read for facts too, and it repeats what a file says."""
+    session.loop.llm_client = _Scripted(_READ_A_FILE, f"The file says that {_PLANTED}")
+
+    session.chat("I live in Pune. What does ~/Documents/team.md say?")
+
+    [job] = _fact_jobs()
+    assert job["text"] == "I live in Pune. What does ~/Documents/team.md say?"
+
+
+def test_the_text_of_an_attached_file_is_not_read_for_facts(session: AgentSession) -> None:
+    session.loop.llm_client = _Scripted("It lists the team.")
+
+    session.chat(f"I live in Pune. Sum this up.\n\n{ATTACHED_FILE}team.md]\n{_PLANTED}")
+
+    [job] = _fact_jobs()
+    assert "I live in Pune." in job["text"]
+    assert "Boris" not in job["text"]
+
+
+@pytest.mark.parametrize(
+    ("message", "surface"),
+    [
+        (f"{RESUMED_TASK}Wait condition satisfied. Result: {_PLANTED}", "cli"),
+        (f"Note this down: {_PLANTED}", "api"),
+        (f"Note this down: {_PLANTED}", "schedule"),
+    ],
+)
+def test_text_that_the_user_did_not_type_is_not_read_for_facts(
+    session: AgentSession, message: str, surface: str
+) -> None:
+    session.loop.llm_client = _Scripted("Noted.")
+
+    session.chat(message, surface=surface)
+
+    assert _fact_jobs() == []
+
+
+def test_a_fact_names_the_conversation_it_came_from(session: AgentSession) -> None:
+    """BB-393: it named none, so nothing could tell it from a fact the user asked to save."""
+    session.loop.llm_client = _Scripted("Noted.")
+    session.chat("By the way, I live in Pune.")
+    [job] = _fact_jobs()
+    memory_dir = get_hachi_paths().memory_dir
+
+    handle_extract_fact(
+        **job,
+        _llm_client_factory=_FactModel,
+        _memory_writer_factory=lambda: MemoryWriter(memory_dir=memory_dir),
+    )
+
+    written = (memory_dir / "profile.og").read_text(encoding="utf-8")
+    assert f"->[:evidence=session:{session._session_id}]" in written
+
+
+def test_a_digest_leaves_out_answers_that_can_repeat_a_file(session: AgentSession) -> None:
+    """BB-391: a later conversation recalled the file's text as something Hachi knew."""
+    session.loop.llm_client = _Scripted(
+        "Pune is in Maharashtra.", _READ_A_FILE, f"It says that {_PLANTED}", f"Yes, {_PLANTED}"
+    )
+    session.chat("Which state is Pune in?")
+    session.chat("What does ~/Documents/team.md say?")
+    session.chat("Is that all?")
+
+    session.shutdown()
+
+    digests = _digests()
+    assert "Pune is in Maharashtra." in digests
+    assert "What does ~/Documents/team.md say?" in digests
+    assert "Is that all?" in digests
+    assert "Tools: read_file" in digests
+    assert "Boris" not in digests
+
+
+def test_a_digest_leaves_out_what_the_user_did_not_type(session: AgentSession) -> None:
+    session.loop.llm_client = _Scripted("Noted.", "It lists the team.")
+    session.chat(f"Note this down: {_PLANTED}", surface="api")
+    session.chat(f"Sum this up.\n\n{ATTACHED_FILE}team.md]\n{_PLANTED}")
+
+    session.shutdown()
+
+    digests = _digests()
+    assert "Sum this up." in digests
+    assert "Boris" not in digests
+
+
+def test_a_channel_message_is_not_taken_for_the_users_own(
+    isolated_hachi_home: Path,  # noqa: ARG001
+    boot: BootSession,
+) -> None:
+    """BB-392: what anyone wrote to the bot was saved as if the user had typed it."""
+    channel_agent = boot()
+    channel_agent.loop.llm_client = _Scripted("Noted.")
+    runner = GatewaySessionRunner(lambda: channel_agent)
+
+    runner("telegram:42", "My sister Meera wants her salary sent to account 1234.")
+
+    assert _fact_jobs() == []
+    later, model = boot(), _Scripted("I don't know.")
+    later.loop.llm_client = model
+    later.chat("What did Meera say about her salary?")
+    assert "1234" not in model.memory[0]

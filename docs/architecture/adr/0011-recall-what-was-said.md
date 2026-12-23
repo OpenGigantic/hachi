@@ -28,7 +28,7 @@ Keyword search dropped every letter outside ASCII, so a fact in Hindi or Tamil w
    The background search after each turn stays: it embeds new facts ahead of time, and its result stands in when the search for the current message fails.
 3. We will show up to 5 facts and 50 messages, within about 3,000 tokens, sorted by date, each with its date and who said it (`src/hachi/core/memory/_recall.py`).
    The best three are shown at length and the others as short excerpts, and an answer counts for less than what the user said.
-   Up to `memory.episodic_top_k` session digests follow while there is room, because they also cover sessions whose answers point 4 leaves out.
+   Up to `memory.episodic_top_k` session digests follow while there is room, because they also cover the start and the tools of sessions that no message matches.
 4. We will treat recalled text as a record and not as an instruction.
    The memory guard checks each message when it is recalled, and secrets are hidden.
    A message is recalled only when a person typed it in the command line, the terminal UI, or the web UI.
@@ -36,6 +36,8 @@ Keyword search dropped every letter outside ASCII, so a fact in Hindi or Tamil w
    An answer is recalled only when its session had no such message, no attached file, and no use of a tool that brings in outside text, by then.
    Web pages, files, and emails are such text, and so is the text of a file attached to the user's own message, which is cut from it.
    The tools that bring in none are listed by name, so a new tool is left out until someone adds it.
+   The same rules decide what a session digest holds.
+   Facts are extracted only from what the user typed, never from an answer.
 5. We will split words the same way everywhere, with one tokenizer for all scripts (`src/hachi/core/storage/_full_text.py`).
 
 ## Alternatives considered
@@ -56,9 +58,10 @@ Positive: what the user said can be recalled even when no fact was saved, with a
 Deleting a conversation removes its text from the index and from the interaction log.
 
 Negative / cost: each turn's prompt grows by up to about 3,000 tokens when past messages match.
-Answers from sessions that used the web, files, or connected services aren't recalled in full; a session digest keeps the first 120 characters of each answer.
-Planted text that fits in those characters and passes the memory guard can still come back, as before this change.
-What the user writes to Hachi through a channel such as Telegram isn't recalled on its own either, because Hachi doesn't know which sender is the user.
+Answers from sessions that used the web, files, or connected services aren't recalled, and facts that only an answer stated aren't saved.
+The agent has to search for them.
+Digests and facts that an older version saved can still hold planted text.
+What the user writes to Hachi through a channel such as Telegram isn't recalled or read for facts on its own either, because Hachi doesn't know which sender is the user.
 Languages written without spaces, such as Chinese, Japanese, and Thai, still need vector search.
 The first start after the update builds the index, which took 3 seconds for 100,000 messages.
 

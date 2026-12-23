@@ -28,11 +28,11 @@ def has_ended(valid_until: str) -> bool:
 
 
 _NODE_HEADER = re.compile(r"^::node\[([^\]]+)\]", re.MULTILINE)
-_EDGE = re.compile(r"^->\[:(updated|valid_until|evidence)=([^\]]+)\]", re.MULTILINE)
+_EDGE = re.compile(r"^->\[:(updated|valid_until|evidence|always)=([^\]]+)\]", re.MULTILINE)
 
 
 def read_node_edges(text: str) -> dict[str, dict[str, str]]:
-    """Map each node in an ``.og`` file to its times and to the chat that it came from.
+    """Map each node in an ``.og`` file to the edges that recall and the prompt use.
 
     The ``.og`` parser keeps no edge attributes, so they are read from the text.
     """
