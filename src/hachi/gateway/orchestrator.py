@@ -1638,7 +1638,8 @@ class AgentSession:
             except Exception:
                 logger.warning("shutdown: failed to capture episodic summary", exc_info=True)
 
-        record_last_spend(self.loop.cost_tracker, self._session_store, self._session_id)
+        tracker = getattr(self.loop, "cost_tracker", None)
+        record_last_spend(tracker, self._session_store, self._session_id)
         # End the persistent session
         if self._session_store and self._session_id:
             try:

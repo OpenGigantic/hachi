@@ -16,7 +16,6 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from hachi.tools._session_search import search_past_sessions
 from hachi.tools.keyword_memory_tools import use_keyword_memory
 
 if TYPE_CHECKING:
@@ -263,6 +262,8 @@ def register_session_tools(registry: ToolRegistry, session_store: SessionStore) 
         registry: The tool registry to register into.
         session_store: A SessionStore instance for cross-session search.
     """
+    from hachi.tools._session_search import search_past_sessions
+
     registry.register(
         {
             "name": "core_search_sessions",

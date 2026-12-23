@@ -92,7 +92,7 @@ def test_a_speech_tool_counts_once(
 
     assert session.loop.cost_tracker is not None
     assert session.loop.cost_tracker.snapshot().estimated_cost_usd == pytest.approx(price)
-    session.chat("hello there")
+    session.chat("hello")  # too short to be read for facts
     _finish_jobs()
     # The turn and the session's title are one call each.
     assert _spent_today() == pytest.approx(price + 2 * PRICE_OF_A_CALL)
@@ -130,7 +130,7 @@ def test_speech_counts_toward_the_caps_of_the_session(
     cap = f"[limits]\nmax_{period}_cost_usd = 0.3\n"
     configure(chosen, *PRICED, more=VOICE + MAY_READ + cap)
     session = boot()
-    session.chat("hello there")  # starts the turn that the tool calls belong to
+    session.chat("hello")  # starts the turn that the tool calls belong to
 
     first, second = (_speech_tool(session, image.parent, "speak_text") for _ in range(2))
 
@@ -237,7 +237,7 @@ def test_an_image_for_another_model_counts_once(
     session = boot()
 
     _use_tool(session, "view_image", path=str(image))
-    session.chat("hello there")
+    session.chat("hello")  # too short to be read for facts
     _finish_jobs()
 
     # The chat model has no price, so the image is all that costs money.
