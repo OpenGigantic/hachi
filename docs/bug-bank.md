@@ -5947,3 +5947,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   It reads the settings before anything is installed, and notes go to stderr.
 - Avoid: When you give advice, follow it in a test, and check that the problem is gone.
 - Locked by: `test_a_key_from_the_web_settings_needs_no_warning`, `test_the_advice_for_a_server_of_ones_own_works`, `test_no_service_is_installed_with_settings_that_stop_it`, `test_the_shown_service_file_can_be_saved_and_used`.
+
+### BB-550: The warning about a damaged memory file missed damage and came for good files
+
+- Symptom: No warning came for a header with zeros after it, or for a file that was damaged a second time.
+  A file with only comments was called damaged.
+  After a byte order mark, which Notepad can write, the first fact was missing without a word.
+- Root cause: The check for BB-538 only looked for a line that starts with `::`, and it remembered a file for good.
+- Fix: Zeros count as damage, comments alone don't, a repaired file is forgotten, and a byte order mark is skipped.
+- Avoid: Test a warning with files that are fine but unusual, not only with broken ones.
+- Locked by: `tests/unit/core/test_memory_damaged_files.py`.
