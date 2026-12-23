@@ -91,6 +91,10 @@ class SpendScope:
         """
         return self._turn_start or spent
 
+    def has_new_spend(self, total_usd: float) -> bool:
+        """Return whether some of the session's cost isn't in the daily ledger yet."""
+        return total_usd > self.recorded_usd
+
     def record_new_spend(
         self, read_total_usd: Callable[[], float], write: Callable[[float], None]
     ) -> None:

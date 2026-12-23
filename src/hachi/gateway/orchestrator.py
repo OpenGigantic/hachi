@@ -1624,7 +1624,9 @@ class AgentSession:
         """
         tracker = self.loop.cost_tracker
         try:
-            if not tracker or not tracker.has_new_spend():
+            if not tracker:
+                return
+            if not tracker.spend_scope.has_new_spend(tracker.snapshot().estimated_cost_usd):
                 return
             if self._session_store and self._session_id:
                 record_session_spend(tracker, self._session_store, self._session_id)
