@@ -5888,3 +5888,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The command names a key that isn't saved in Hachi, with the command that saves it.
 - Avoid: When you hand work to another process, check there what it needs, or say what it won't have.
 - Locked by: `test_a_key_that_is_only_in_the_terminal_is_named`, `test_a_saved_key_needs_no_warning`, `test_a_local_model_needs_no_key`.
+
+### BB-545: The service file that `--dry-run` shows was broken
+
+- Symptom: The output of `hachi daemon install --dry-run` couldn't be used as a file when a line had more than 80 characters.
+- Root cause: The Rich console wraps long lines, and it did so in the middle of a path.
+- Fix: The command prints the file unchanged with `typer.echo`.
+- Avoid: Don't send text that another program reads through a console that formats it.
+- Locked by: `test_the_shown_service_file_can_be_saved_and_used`.

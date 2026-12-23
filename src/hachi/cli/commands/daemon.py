@@ -71,7 +71,7 @@ def daemon_install(
         else:
             unit = "\n".join(argv)
         console.print(f"[dim]# dry-run (platform: {platform})[/dim]")
-        console.print(unit)
+        typer.echo(unit)
         return
 
     try:

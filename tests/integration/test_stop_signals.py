@@ -34,6 +34,14 @@ TOKEN = "token-of-the-test"
 STOPS = [signal.SIGTERM, signal.SIGHUP]
 
 
+@pytest.fixture(autouse=True)
+def _a_closing_terminal_counts() -> Iterator[None]:
+    """Programs that a test starts get SIGHUP, even if the tests themselves run under `nohup`."""
+    before = signal.signal(signal.SIGHUP, signal.SIG_DFL)
+    yield
+    signal.signal(signal.SIGHUP, before)
+
+
 @pytest.fixture
 def start(
     decoy: ModelServer, chosen: ModelServer, monkeypatch: pytest.MonkeyPatch

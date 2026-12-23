@@ -107,3 +107,19 @@ def test_a_local_model_needs_no_key() -> None:
     _choose("ollama", "own-model")
 
     assert "hachi secrets" not in _install()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the service file is for macOS")
+def test_the_shown_service_file_can_be_saved_and_used(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-545: long lines were broken in the middle of a path."""
+    program = home / ("long-" * 20) / "hachi"
+    program.parent.mkdir()
+    program.touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(program.parent))
+
+    shown = CliRunner().invoke(app, ["daemon", "install", "--dry-run"]).output
+
+    service = plistlib.loads(shown[shown.index("<?xml") :].encode())
+    assert service["ProgramArguments"][0] == str(program.resolve())
