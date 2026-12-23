@@ -14,6 +14,17 @@ from collections.abc import Callable
 from hachi.core.agent import ToolRegistry
 from hachi.jobs.scheduler import Scheduler
 
+# The model can't know this, and promises a reminder that nothing is left to send (BB-487).
+_WHEN_IT_RUNS = (
+    "It runs only while Hachi is open (the web app, the terminal app, or hachi gateway). "
+    "To keep it running without them, the user can run: hachi daemon install."
+)
+_WHERE_THE_RESULT_IS = {
+    "chat": "Each result appears in a conversation of its own, not in this one.",
+    "webhook": "Each result goes to the webhook.",
+    "log": "The user sees each result with: hachi schedule show.",
+}
+
 
 def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
     def schedule_task(
@@ -45,6 +56,7 @@ def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
                 "schedule_id": schedule.schedule_id,
                 "name": schedule.name,
                 "next_run": schedule.next_run,
+                "note": f"{_WHEN_IT_RUNS} {_WHERE_THE_RESULT_IS.get(schedule.deliver_to, '')}",
             },
             indent=2,
         )

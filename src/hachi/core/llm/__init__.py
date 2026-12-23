@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         identify_provider,
         load_background_client,
         session_background_client,
+        small_model,
     )
     from hachi.core.llm._broken_reply import keep_what_arrived
     from hachi.core.llm._client import (
@@ -86,6 +87,7 @@ _EXPORTS = {
     "identify_provider": "_background",
     "load_background_client": "_background",
     "session_background_client": "_background",
+    "small_model": "_background",
     "keep_what_arrived": "_broken_reply",
     "ModelCallStoppedError": "_stop_signal",
     "pause": "_stop_signal",
@@ -184,6 +186,7 @@ __all__ = [
     "resolve_available_models",
     "server_of",
     "session_background_client",
+    "small_model",
     "stop_requested",
     "stoppable_by",
     "stream_well_formed",

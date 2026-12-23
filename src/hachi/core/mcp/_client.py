@@ -167,6 +167,13 @@ _MCP_TRUNCATION_MARKER: str = (
 TransportKind = Literal["stdio", "sse", "http"]
 
 
+def _split_args(args: object) -> list[str]:
+    """Return a server's arguments, which settings and skills write as a list or as one text."""
+    if isinstance(args, list):
+        return [str(arg) for arg in args]
+    return shlex.split(str(args), posix=(os.name != "nt")) if args else []
+
+
 @dataclass
 class MCPServerConfig:
     """Transport-aware config for a single MCP server.
@@ -241,11 +248,7 @@ class MCPServerConfig:
             transport = _transport_raw  # type: ignore[assignment]
 
         args_raw = entry.get("args", "")
-        if isinstance(args_raw, list):
-            args = [str(a) for a in args_raw]
-        else:
-            # Legacy: space-separated string
-            args = shlex.split(str(args_raw), posix=(os.name != "nt")) if args_raw else []
+        args = _split_args(args_raw)
 
         env_raw = entry.get("env", {})
         env: dict[str, str] = (
@@ -1666,7 +1669,7 @@ class MCPManager:
                 return False
 
             args_raw = node.config.get("args", "")
-            args = shlex.split(args_raw, posix=(os.name != "nt")) if args_raw else []
+            args = _split_args(args_raw)
 
             env = {}
             for key, value in node.config.items():

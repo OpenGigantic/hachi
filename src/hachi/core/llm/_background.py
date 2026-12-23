@@ -104,7 +104,7 @@ def load_background_client(capability: Capability, provider_id: str = "") -> Bas
             f"settings now name {config.provider.kind!r} or another address"
         )
     return _build_named_client(config, capability) or _build_client(
-        config, config.provider, _default_model(config.provider)
+        config, config.provider, small_model(config.provider)
     )
 
 
@@ -125,7 +125,7 @@ def session_background_client(
     named = _build_named_client(config, capability)
     if named is not None:
         return named
-    model = _default_model(config.provider)
+    model = small_model(config.provider)
     if model == config.provider.model:
         return own
     try:
@@ -134,8 +134,8 @@ def session_background_client(
         return own  # A session starts without a key, and its own client says what to set.
 
 
-def _default_model(provider: ProviderSettings) -> str:
-    """Return the model for background calls when the settings name none.
+def small_model(provider: ProviderSettings) -> str:
+    """Return the model for background calls and sub-agents when the settings name none.
 
     Other vendors serve their own models through Anthropic's protocol, so only a user of a
     Claude model gets the small one, and only if ``allowed_models`` permits it.

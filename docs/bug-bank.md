@@ -5233,7 +5233,8 @@ The agent pays far more attention to a comment beside the function than to a doc
   DeepSeek thinks by default, and then wants its thoughts back with each request.
 - Fix: New defaults with known prices, and one `DEFAULT_MODEL` for Anthropic.
   `_provider_rules.py` holds what a single provider wants.
-  Setup asks for another model when the provider doesn't list the chosen one.
+  The guided setup asks for another model when the provider doesn't list the chosen one.
+  Setup with `--yes` doesn't check this.
   A chat that fails because of its model says how to choose another.
   A home that an earlier version set up without a choice still counts as not set up.
 - Still open: Tested against the documented rules, not against the real services of OpenAI, Gemini, Groq, DeepSeek, Together, and OpenRouter.
@@ -5259,3 +5260,30 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't shorten the paths with `~` there.
   With a home folder in an unusual place, the model then refused 9 of 10 files in `Documents`.
 - Locked by: `test_the_model_learns_where_the_allowed_folders_are`.
+
+### BB-485: Sub-agents asked for a Claude model that the provider doesn't have
+
+- Symptom: With another vendor's model over Anthropic's protocol, such as a model that starts with `glm-`, the chat worked and every sub-agent asked that vendor for `claude-haiku-5-5`.
+  A setup whose `allowed_models` leaves out the small Claude model used it anyway.
+- Root cause: Every provider of the kind `anthropic` got the default sub-agent model, whatever the settings said.
+- Fix: Sub-agents choose their model with `small_model`, the rule that titles and summaries already follow.
+- Avoid: Use one function to choose a model that the user didn't name.
+- Locked by: `tests/integration/test_sub_agent_model.py`.
+
+### BB-486: An allowed folder with a space in its name opened another folder to the file server
+
+- Symptom: With `/x/Tax Files` allowed, the filesystem MCP server was started for `/x/Tax` and `Files`.
+  It couldn't open the allowed folder, and it could open `/x/Tax` if that folder existed.
+- Root cause: The paths were joined with spaces into one text and split again later.
+- Fix: The arguments stay a list.
+- Avoid: Don't join arguments into a command line that is split again.
+- Locked by: `test_an_allowed_folder_with_a_space_reaches_the_filesystem_server_whole`.
+
+### BB-487: Hachi promised a reminder that nothing was left to send
+
+- Symptom: After `hachi run "Remind me every minute"`, the answer was "You'll get a reminder in chat every minute".
+  Schedules run only while Hachi is open, and their results appear in conversations of their own.
+- Root cause: `create_schedule` answered only with the id and the time of the next run, so the model couldn't know.
+- Fix: The answer names both facts and `hachi daemon install`.
+- Avoid: When a tool's effect depends on something that the model can't see, say so in the tool's answer.
+- Locked by: `tests/unit/tools/test_schedule_answers.py`.

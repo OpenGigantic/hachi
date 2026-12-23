@@ -2847,7 +2847,8 @@ DeepSeek's models think by default, and a task with tools then has to send the t
 
 Decided.
 Each provider's default is its low-cost model that supports tools, has a published price, and has no date for its end: Claude Haiku 5.5, GPT-6 Luna, Gemini 3.5 Flash-Lite, `openai/gpt-oss-120b` on Groq, Muse Glimmer 30B on Together, and DeepSeek Flash.
-Settings that name a model keep it.
+Settings that name a model keep it for the chat.
+Titles, summaries, facts, and sub-agents use Claude Haiku 5.5 for people who chat with a Claude model, unless their `allowed_models` leaves it out.
 On api.openai.com and api.deepseek.com, Hachi turns reasoning off.
 Other addresses of OpenAI-compatible servers get only the fields that all of them know.
 
