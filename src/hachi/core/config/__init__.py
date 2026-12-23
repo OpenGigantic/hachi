@@ -45,6 +45,12 @@ if TYPE_CHECKING:
     )
     from hachi.core.config._paths import HachiPaths, ensure_directories, get_hachi_paths
     from hachi.core.config._provider_answers import apply_connection_answers, is_same_address
+    from hachi.core.config._provider_keys import (
+        ANTHROPIC_ADDRESS,
+        other_anthropic_address,
+        sendable_key_variable,
+        takes_anthropic_key,
+    )
     from hachi.core.config._settings import (
         EvalReportSettings,
         EventsSettings,
@@ -89,6 +95,10 @@ _EXPORTS = {
     "write_global_config": "_loader",
     "apply_connection_answers": "_provider_answers",
     "is_same_address": "_provider_answers",
+    "ANTHROPIC_ADDRESS": "_provider_keys",
+    "other_anthropic_address": "_provider_keys",
+    "sendable_key_variable": "_provider_keys",
+    "takes_anthropic_key": "_provider_keys",
     "OnboardingService": "_onboarding",
     "PROVIDER_KEY_URLS": "_onboarding",
     "ProviderProbeResult": "_onboarding",
@@ -127,6 +137,7 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "ANTHROPIC_ADDRESS",
     "DEFAULT_TIMEZONE",
     "PROVIDER_KEY_URLS",
     "EvalReportSettings",
@@ -163,6 +174,7 @@ __all__ = [
     "load_effective_config",
     "load_saved_settings",
     "looks_like_env_var_name",
+    "other_anthropic_address",
     "parse_cost_cap",
     "persist_provider_api_key",
     "persist_provider_api_key_with_fallback",
@@ -173,8 +185,10 @@ __all__ = [
     "resolve_provider_model",
     "resolve_timezone_name",
     "resolve_tzinfo",
+    "sendable_key_variable",
     "set_env",
     "set_env_default",
+    "takes_anthropic_key",
     "unset_env",
     "validate_config",
     "write_first_permissions",

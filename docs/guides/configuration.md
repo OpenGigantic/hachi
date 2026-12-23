@@ -109,8 +109,8 @@ Below is a compact summary by section.
 |-----|------|---------|--------|
 | `kind` | str | `"anthropic"` | LLM backend selector |
 | `model` | str | `"claude-haiku-4-5"` | Model id sent to the provider |
-| `base_url` | str\|null | `null` | Base URL for OpenAI-compatible endpoints |
-| `api_key_env` | str\|null | `null` | [SENSITIVE] Env var holding the API key |
+| `base_url` | str\|null | `null` | Base URL of the provider's server, such as a proxy. It needs its own key |
+| `api_key_env` | str\|null | `null` | [SENSITIVE] Env var holding the API key. It wins over the provider's usual variable |
 | `api_key_ref` | str\|null | `null` | [SENSITIVE] Secret-store reference |
 | `allowed_models` | list[str] | `[]` | Allowlist; empty = no restriction |
 | `headers` | dict[str,str] | `{}` | [SENSITIVE] Extra HTTP headers |

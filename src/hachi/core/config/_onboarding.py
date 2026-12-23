@@ -28,6 +28,7 @@ from hachi.core.config._paths import (
     get_hachi_paths,
 )
 from hachi.core.config._provider_answers import apply_connection_answers
+from hachi.core.config._provider_keys import locate_server, sendable_key_variable
 from hachi.core.config._settings import PermissionTier, ProviderKind
 from hachi.core.security import set_permissions_tier
 from hachi.core.storage import atomic_write_json, quarantine_corrupt_file
@@ -461,10 +462,14 @@ def probe_provider_connection(
         )
 
     # Cloud / OpenAI-compatible / Anthropic providers require a key.
-    env_name = (api_key_env or default_api_key_env_for(kind_n)).strip()
+    own = _PROVIDER_PROBE_BASE_URLS.get(kind_n, "https://api.openai.com/v1")
+    address, is_own = locate_server(kind_n, base_url, own)
+    env_name = sendable_key_variable(
+        default_api_key_env_for(kind_n), api_key_env, is_own_address=is_own
+    ).strip()
     env_val = read_env(env_name, "").strip() if env_name else ""
     resolved_key = (api_key or "").strip() or env_val
-    if not resolved_key and env_name:
+    if not resolved_key and env_name and is_own:
         try:
             from hachi.core.security import create_default_secret_store
 
@@ -483,16 +488,12 @@ def probe_provider_connection(
         )
 
     if kind_n == "anthropic":
-        root = (base_url or _PROVIDER_PROBE_BASE_URLS["anthropic"]).rstrip("/")
-        url = f"{root}/v1/models"
+        url = f"{address}/v1/models"
         headers: dict[str, str] = {"anthropic-version": "2023-06-01"}
         if resolved_key:
             headers["x-api-key"] = resolved_key
     else:
-        resolved_base = (
-            base_url or _PROVIDER_PROBE_BASE_URLS.get(kind_n, "https://api.openai.com/v1")
-        ).rstrip("/")
-        url = f"{resolved_base}/models"
+        url = f"{address}/models"
         # A user-supplied endpoint may be an unauthenticated local server: send no
         # Authorization header rather than an empty bearer token.
         headers = {"Authorization": f"Bearer {resolved_key}"} if resolved_key else {}

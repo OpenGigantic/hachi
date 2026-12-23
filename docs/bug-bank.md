@@ -3858,6 +3858,21 @@ for (const logo of logos) {
   Take a key and its address from the same place.
 - Locked by: `tests/integration/test_speech_provider.py`.
 
+### BB-383: A provider's key and address didn't stay together
+
+- Symptom: With `kind = "anthropic"` and your own server in `base_url`, chat, images, and background calls went to Anthropic instead.
+  Without `ANTHROPIC_API_KEY`, they carried the key of your server.
+  The setup wizard and `hachi doctor --live` sent `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GROQ_API_KEY` to whatever address they checked.
+  The web chat's Test button sent a key typed for another server to Anthropic, and the key for Groq to OpenAI.
+  The key of a second Anthropic account, named in `api_key_env`, was ignored.
+- Root cause: `create_llm_client` dropped `base_url` for Anthropic and preferred `ANTHROPIC_API_KEY` to every other key.
+  Each connection check had its own way to pick a key, and none looked at the address.
+- Fix: `src/hachi/core/config/_provider_keys.py` says which key an address may receive, and chat, setup, `hachi doctor`, and the web test ask it.
+  The vendor's key goes to the vendor, to the server in `ANTHROPIC_BASE_URL`, or to a server that the settings name it for.
+- Avoid: Never choose a key without its address.
+  A setting that a provider can't use must stop with a message, because ignoring an address sends the text somewhere else.
+- Locked by: `tests/integration/test_provider_key_address.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

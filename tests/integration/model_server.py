@@ -91,6 +91,14 @@ class ModelHandler(BaseHTTPRequestHandler):
         else:
             self._send(200, _openai_reply(request, extracts and self.server.supports_tools))
 
+    def do_GET(self) -> None:
+        """Keep a request for the list of models, and answer with an empty one."""
+        key = self.headers.get("x-api-key") or self.headers.get("Authorization", "")
+        self.server.keep(
+            {"model": "", "key": key.removeprefix("Bearer "), "stream": False, "body": self.path}
+        )
+        self._send(200, json.dumps({"data": []}))
+
     def do_CONNECT(self) -> None:
         """Keep a call to a real provider, which this server receives as its proxy."""
         self.server.keep({"model": "", "key": "", "stream": False, "body": self.path})
