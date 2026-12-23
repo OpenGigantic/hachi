@@ -6,6 +6,7 @@ names is checked completely before it changes anything.
 
 from __future__ import annotations
 
+import io
 from collections import deque
 from datetime import datetime
 from itertools import islice
@@ -28,6 +29,9 @@ if TYPE_CHECKING:
 
 _MOST_LISTED = 200
 _USUAL_PART = ("n", "10")
+# How much of a file `head` and `tail` look at. The size limit doesn't apply to them, and a
+# line can be as long as the file.
+_MOST_READ = 5_000_000
 _LONG_LISTING = frozenset("ltS")
 _REMOVES_FOLDERS = frozenset({"rmdir", "rd"})
 
@@ -140,20 +144,24 @@ def _first_part(path: Path, call: NativeCall) -> str:
     unit, number = call.count or _USUAL_PART
     if unit == "c":
         with path.open("rb") as data:
-            return data.read(int(number)).decode("utf-8", errors="replace")
+            return data.read(min(int(number), _MOST_READ)).decode("utf-8", errors="replace")
     with path.open(encoding="utf-8", errors="replace") as text:
-        return "".join(islice(text, int(number)))
+        return "".join(islice(io.StringIO(text.read(_MOST_READ)), int(number)))
 
 
 def _last_part(path: Path, call: NativeCall) -> str:
     unit, number = call.count or _USUAL_PART
     size = int(number)
-    is_from_start = number.startswith("+")  # `tail -n +3` starts at the third line.
-    if unit == "c":
-        with path.open("rb") as data:
-            data.seek(size - 1 if is_from_start else max(0, path.stat().st_size - size))
+    is_from_start = not call.shows_an_end  # `tail -n +3` starts at the third line.
+    most = min(size, _MOST_READ) if unit == "c" else _MOST_READ
+    with path.open("rb") as data:
+        if not is_from_start:
+            data.seek(max(0, path.stat().st_size - most))
+        elif unit == "c":
+            data.seek(size - 1)
+        if unit == "c":
             return data.read().decode("utf-8", errors="replace")
-    with path.open(encoding="utf-8", errors="replace") as text:
+        text = io.TextIOWrapper(data, encoding="utf-8", errors="replace")
         if is_from_start:
             return "".join(islice(text, max(0, size - 1), None))
         return "".join(deque(text, maxlen=size))

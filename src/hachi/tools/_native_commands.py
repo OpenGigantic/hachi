@@ -91,6 +91,11 @@ class NativeCall:
         return bool(self.options & {"r", "R"})
 
     @property
+    def shows_an_end(self) -> bool:
+        """Whether ``head`` or ``tail`` shows a part of limited size, unlike ``tail -n +3``."""
+        return self.count is None or not self.count[1].startswith("+")
+
+    @property
     def may_replace(self) -> bool:
         """Whether the command allows replacing a file. ``-n`` wins over ``-f``."""
         return "f" in self.options and "n" not in self.options

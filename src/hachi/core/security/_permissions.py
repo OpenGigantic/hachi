@@ -753,9 +753,11 @@ class PermissionGate:
                     return blocked_result
 
                 place = (_resolve_path(cwd or "."), self._fs.blocked_paths)
-                refusal = refuse_command(command) or transfer_exposure(command, *place)
-                refusal = refusal or repository_exposure(command, *place)
-                return self._allow_unless(refusal, f"Command '{ac}' is allowed.")
+                exposure = transfer_exposure(command, *place)
+                exposure = exposure or repository_exposure(command, *place)
+                if exposure is not None and self._tier != "unrestricted":
+                    return PermissionResult.refused(exposure)
+                return self._allow_unless(refuse_command(command), f"Command '{ac}' is allowed.")
 
         return PermissionResult(
             False,

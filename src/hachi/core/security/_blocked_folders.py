@@ -184,13 +184,15 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
         containers = [cwd, *named]
     text = _fold(expanded)
     for folder in folders:
-        if (
+        is_contained = any(is_inside(folder, path) for path in containers)
+        is_used = (
             _names_folder(text, folder)
             or _wildcard_matches(words, cwd, folder)
             or any(is_inside(path, folder) for path in (cwd, *named))
-        ):
+        )
+        if is_used and not (is_search and is_contained):
             return f"The command uses the blocked directory '{folder}'. {NO_OVERRIDE}"
-        if any(is_inside(folder, path) for path in containers):
+        if is_contained:
             return (
                 f"The command uses a directory that contains the blocked directory '{folder}'. "
                 f"Name a more specific path{_LEAVES_OUT if is_search else ''}. {NO_OVERRIDE}"

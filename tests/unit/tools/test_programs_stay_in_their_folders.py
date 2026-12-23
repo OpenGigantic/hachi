@@ -610,6 +610,7 @@ def test_a_script_in_quotes_can_not_go_up_to_a_blocked_folder(
         "tree -L 2",
         "tree .",
         "find ! -name b",
+        "find . -not -path '*/.*'",
     ],
 )
 def test_a_search_does_not_go_through_a_blocked_folder(
@@ -624,6 +625,7 @@ def test_a_search_does_not_go_through_a_blocked_folder(
 
     assert "a-name" not in answer
     assert "find_files" in answer
+    assert "Nobody can approve" not in answer  # It names find as a command that works.
     assert computer.asked == []
     assert "a-name" not in computer.call("find_files", name="a*")
 

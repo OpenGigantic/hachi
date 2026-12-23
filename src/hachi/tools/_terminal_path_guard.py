@@ -133,7 +133,8 @@ def _check_copy_or_move(
     denied = _check_all(gate, [dst], "write")
     if denied is None and is_move:
         return _check_removals(gate, args[:-1], effective_cwd)
-    return denied or _check_all(gate, srcs, "read")
+    # Not "read", because the size limit is for text that Hachi shows (BB-517).
+    return denied or _check_all(gate, srcs, "list")
 
 
 def _check_removals(gate: PathGate, args: list[str], effective_cwd: Path) -> str | None:
@@ -318,10 +319,12 @@ def _check_command_paths(
         return _check_words(gate, ["." if len(argv) == 1 else "", *argv[1:]], effective_cwd, "list")
     if not is_native(stem):
         return _check_generic_path_args(gate, stem, argv[1:], effective_cwd)
-    operands = list(read_native_call(stem, argv[1:]).operands)
+    call = read_native_call(stem, argv[1:])
+    operands = list(call.operands)
     if stem in _REMOVE_STEMS:
         return _check_removals(gate, operands, effective_cwd)
-    operation = "list" if stem in _LIST_STEMS else "write" if stem in _WRITE_STEMS else "read"
+    is_list = stem in _LIST_STEMS or (stem in {"head", "tail"} and call.shows_an_end)
+    operation = "list" if is_list else "write" if stem in _WRITE_STEMS else "read"
     targets = [_resolve_against(word, effective_cwd) for word in operands or ["."]]
     return _check_all(gate, targets, operation)
 

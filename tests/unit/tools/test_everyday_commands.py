@@ -359,3 +359,54 @@ def test_an_allowed_folder_is_open_in_every_spelling_of_its_name(desk: Path, com
     answer = registry.execute(ToolCall(id="1", name="run_terminal_command", input=arguments))
 
     assert "Exit Code: 0" in str(answer)
+
+
+def _large(path: Path, *, end: str) -> None:
+    """Write a file over the size limit that takes no room on most disks."""
+    with path.open("wb") as data:
+        data.write(b"first\nsecond\n")
+        data.seek(60 * 1024 * 1024)
+        data.write(f"\n{end}".encode())
+
+
+def test_a_large_file_can_be_copied(desk: Path) -> None:
+    """The size limit is for text that Hachi reads, and a copy shows none (BB-517)."""
+    _large(desk / "film.mov", end="last\n")
+
+    assert "Exit Code: 0" in _run(desk, "cp film.mov old")
+
+    assert (desk / "old" / "film.mov").stat().st_size == (desk / "film.mov").stat().st_size
+
+
+@pytest.mark.parametrize(
+    ("command", "shown"),
+    [
+        ("head -n 2 server.log", "first\nsecond\n"),
+        ("head -c 5 server.log", "first"),
+        ("tail -n 2 server.log", "one before\nlast\n"),
+        ("tail -c 5 server.log", "last\n"),
+    ],
+)
+def test_the_ends_of_a_large_file_can_be_read(desk: Path, command: str, shown: str) -> None:
+    _large(desk / "server.log", end="one before\nlast\n")
+
+    output = _run(desk, command).partition("--- STDOUT ---\n")[2]
+
+    assert output.partition("\n<<<UNTRUSTED")[0].rstrip("\n") == shown.rstrip("\n")
+
+
+@pytest.mark.parametrize(
+    "command", ["head -n 9", "head -c 99999999", "tail -n 99", "tail -c 99999999"]
+)
+def test_a_part_of_a_large_file_stays_small(desk: Path, command: str) -> None:
+    """A line can be as long as the file, and all of it would be in memory at once."""
+    _large(desk / "server.log", end="last\n")
+
+    assert len(_run(desk, f"{command} server.log")) < 6_000_000
+
+
+@pytest.mark.parametrize("command", ["cat server.log", "tail -n +2 server.log"])
+def test_the_size_limit_holds_for_a_whole_file(desk: Path, command: str) -> None:
+    _large(desk / "server.log", end="last\n")
+
+    assert "exceeds max_file_size_mb" in _run(desk, command)

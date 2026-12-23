@@ -5608,3 +5608,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `repository_exposure` treats the beginning of an option name like the option.
 - Avoid: Compare the options of another program by their beginning if that program does.
 - Locked by: `test_a_shortened_option_shows_no_blocked_file`.
+
+### BB-517: A large file couldn't be copied, and nobody could see the end of a large log
+
+- Symptom: `cp` refused a file over 50 MB, and so did `head` and `tail`, also when a person would have approved it.
+  In 0.4.0, an approval made both work.
+- Root cause: Since BB-346, no approval lifts the size limit, and these commands counted as reading the whole file.
+- Fix: The limit no longer applies to a copy, or to the part that `head` and `tail` show.
+  They look at 5 million characters at most, because a line can be as long as the file.
+- Avoid: Before a refusal becomes final, list what it refused until then, and check that each case should stay closed.
+- Locked by: `test_a_large_file_can_be_copied`, `test_the_ends_of_a_large_file_can_be_read`, `test_the_size_limit_holds_for_a_whole_file`.
