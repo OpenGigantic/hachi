@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 
 from hachi.core.agent import ExecutionLoop, SubAgentMemory, ToolRegistry
 from hachi.core.llm import CostTracker, LLMResponse, OpenAICompatibleClient, TokenUsage, ToolCall
-from tests.integration.model_server import ModelServer
+from hachi.gateway.orchestrator import AgentSession
+from tests.integration.model_server import ModelServer, configure
 
 
 class _AsksForTwoFiles:
@@ -105,3 +107,33 @@ def test_a_call_that_is_cut_off_is_counted(chosen: ModelServer, ended_by: str) -
     spent = tracker.snapshot()
     assert spent.input_tokens == 1_600  # 4,000 bytes, counted once
     assert spent.output_tokens == 3  # "Noted."
+
+
+@pytest.mark.parametrize("ended_by", ["time limit", "Stop"])
+def test_the_model_knows_the_text_that_was_cut_off(
+    chosen: ModelServer, boot: Callable[[], AgentSession], ended_by: str
+) -> None:
+    """BB-553: after a Stop, "continue" reached a model that knew nothing of its own text."""
+    configure(chosen, "openai-compatible", "own-model")
+    session = boot()
+    has_written = threading.Event()
+
+    def _fall_silent() -> None:
+        has_written.set()
+        time.sleep(5)
+
+    chosen.during_answer = _fall_silent
+    if ended_by == "Stop":
+        threading.Thread(target=lambda: has_written.wait(10) and session.loop.cancel()).start()
+    else:
+        session.loop.max_wall_seconds = 1
+    assert "Noted." in session.chat("Tell me a story")
+
+    chosen.during_answer = lambda: None
+    session.loop.max_wall_seconds = 60
+    session.chat("continue")
+
+    [*_, last] = [json.loads(r["body"]) for r in chosen.requests if r["stream"]]
+    said = [m for m in last["messages"] if m["role"] != "system"]
+    assert [message["role"] for message in said] == ["user", "assistant", "user"]
+    assert str(said[1]["content"]).count("Noted.") == 1

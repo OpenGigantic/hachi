@@ -734,9 +734,26 @@ class ExecutionLoop:
     def _time_is_up(self) -> bool:
         return self._wall_deadline is not None and time.monotonic() >= self._wall_deadline
 
+    def _keep_unfinished(self, unfinished: str, reason: str) -> str:
+        """Add the text of an *unfinished* step to the history, and return the whole turn's text.
+
+        Without it, the model doesn't know what a later "continue" means (BB-553).
+        """
+        if unfinished.strip():
+            block = {"type": "text", "text": f"{unfinished}\n\n[{reason}]"}
+            self.memory.add_message(Message(role="assistant", content=[block]))
+        return "".join(self._partial_text) + unfinished
+
+    def _stop_at_cancel(self, task: str, unfinished: str = "") -> str:
+        """End the turn that a person stopped, and return what it has."""
+        partial = self._keep_unfinished(unfinished, "The user stopped this answer here.")
+        self.on_event("session_cancelled", {"partial_text": partial, "status": "user_cancel"})
+        self.memory.complete_task(task, f"Cancelled: {partial[:80]}")
+        return f"[CANCELLED] {partial}" if partial else "[CANCELLED]"
+
     def _stop_at_time_limit(self, task: str, unfinished: str = "") -> str:
         """End the turn, and return what it has, with the text of an *unfinished* step."""
-        partial = "".join(self._partial_text) + unfinished
+        partial = self._keep_unfinished(unfinished, "The time for this answer was over here.")
         self.on_event(
             SESSION_TIME_LIMIT,
             {
@@ -990,13 +1007,7 @@ class ExecutionLoop:
                 # without leaving orphaned tool_use blocks in history.
                 # A cancel() during the call ends it in _stream_generate.
                 if self._cancel_event.is_set():
-                    partial = "".join(self._partial_text)
-                    self.on_event(
-                        "session_cancelled",
-                        {"partial_text": partial, "status": "user_cancel"},
-                    )
-                    self.memory.complete_task(user_input_for_turn, f"Cancelled: {partial[:80]}")
-                    return f"[CANCELLED] {partial}" if partial else "[CANCELLED]"
+                    return self._stop_at_cancel(user_input_for_turn)
 
                 # Wall-clock deadline check at iteration boundary (belt-and-suspenders;
                 # also checked inside the stream loop for faster response).
@@ -1116,17 +1127,7 @@ class ExecutionLoop:
                                 llm_model=_llm_model,
                             )
                 except _StreamCancelled as exc:
-                    # Mid-stream cancel: partial text is in exc.partial_text plus whatever
-                    # was already flushed into _partial_text from prior iterations.
-                    partial = "".join(self._partial_text) + exc.partial_text
-                    self.on_event(
-                        "session_cancelled",
-                        {"partial_text": partial, "status": "user_cancel"},
-                    )
-                    self.memory.complete_task(
-                        user_input_for_turn, f"Cancelled (mid-stream): {partial[:80]}"
-                    )
-                    return f"[CANCELLED] {partial}" if partial else "[CANCELLED]"
+                    return self._stop_at_cancel(user_input_for_turn, exc.partial_text)
                 except _StreamTimedOut as exc:
                     return self._stop_at_time_limit(user_input_for_turn, exc.partial_text)
 

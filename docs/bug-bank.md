@@ -5976,3 +5976,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   Thinking that the model hadn't shown isn't in it, because nothing tells Hachi about it.
 - Avoid: Each way to leave a paid call must record its cost.
 - Locked by: `test_a_call_that_is_cut_off_is_counted`.
+
+### BB-553: The model didn't know the text of an answer that was stopped
+
+- Symptom: After a Stop or a time limit in the middle of an answer, "continue" started the answer again, or the model asked what to continue.
+- Root cause: The loop returned the text to the user and left it out of the history, which held two messages from the user in a row.
+- Fix: `_keep_unfinished` adds the text to the history, with a note that says why it ends there.
+- Avoid: What the user has seen from the model belongs in the history, however the turn ended.
+- Locked by: `test_the_model_knows_the_text_that_was_cut_off`.
