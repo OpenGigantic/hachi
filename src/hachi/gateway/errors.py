@@ -117,7 +117,7 @@ def _extract_httpx_error_message(response: httpx.Response) -> str:
     """Pull a human-readable error message from an upstream provider HTTP response."""
     try:
         body: Any = response.json()
-    except ValueError:
+    except (ValueError, httpx.StreamError):  # Not JSON, or a stream that nobody has read.
         body = None
     if isinstance(body, dict):
         err = body.get("error")
@@ -137,23 +137,41 @@ def _extract_httpx_error_message(response: httpx.Response) -> str:
     return f"AI provider returned HTTP {response.status_code}."
 
 
-def _anthropic_error_response(exc: BaseException) -> JSONResponse:
-    """Map an Anthropic SDK status error to an actionable gateway error response."""
-    status_code = getattr(exc, "status_code", None) or 400
-    message: str | None = None
+def failed_turn_message(exc: BaseException) -> str:
+    """Return why a turn failed, in the words that its sender gets."""
+    if isinstance(exc, ProviderReplyError):
+        return exc.detail
+    if isinstance(exc, httpx.HTTPStatusError):
+        message = _extract_httpx_error_message(exc.response)
+        return _provider_status_message(exc.response.status_code, message)
+    if isinstance(exc, httpx.RequestError):
+        return f"AI provider unreachable: {str(exc).strip() or type(exc).__name__}"
+    if hasattr(exc, "status_code") and hasattr(exc, "body"):  # From a provider's own SDK.
+        return _provider_status_message(exc.status_code, _extract_sdk_error_message(exc))
+    return str(exc) or type(exc).__name__
+
+
+def _provider_status_message(status_code: int, message: str) -> str:
+    if status_code in _UPSTREAM_TRANSIENT_STATUSES:
+        return f"AI provider temporarily unavailable: {message}"
+    return message
+
+
+def _extract_sdk_error_message(exc: BaseException) -> str:
+    """Pull a human-readable error message from a status error of a provider's SDK."""
     body = getattr(exc, "body", None)
     if isinstance(body, dict):
         err = body.get("error")
-        if isinstance(err, dict) and isinstance(err.get("message"), str):
-            message = err["message"]
-    if not message:
-        message = getattr(exc, "message", None) or "AI provider request failed."
+        if isinstance(err, dict) and isinstance(err.get("message"), str) and err["message"]:
+            return str(err["message"])
+    return getattr(exc, "message", None) or "AI provider request failed."
+
+
+def _provider_status_response(status_code: int, exc: BaseException) -> JSONResponse:
+    """Map an HTTP error of the model provider to an actionable gateway error response."""
+    message = failed_turn_message(exc)
     if status_code in _UPSTREAM_TRANSIENT_STATUSES:
-        return _failed_turn_response(
-            status_code=503,
-            code="provider_unavailable",
-            message=f"AI provider temporarily unavailable: {message}",
-        )
+        return _failed_turn_response(status_code=503, code="provider_unavailable", message=message)
     client_status = status_code if status_code in _CLIENT_FORWARDED_STATUSES else 400
     return _failed_turn_response(status_code=client_status, code="provider_error", message=message)
 
@@ -171,7 +189,7 @@ def register_provider_error_handlers(app: FastAPI) -> None:
         async def _anthropic_status_error_handler(
             _request: Request, exc: anthropic.APIStatusError
         ) -> JSONResponse:
-            return _anthropic_error_response(exc)
+            return _provider_status_response(exc.status_code, exc)
 
     @app.exception_handler(LLMNotConfiguredError)
     async def _llm_not_configured_handler(
@@ -188,35 +206,21 @@ def register_provider_error_handlers(app: FastAPI) -> None:
         _request: Request, exc: ProviderReplyError
     ) -> JSONResponse:
         return _failed_turn_response(
-            status_code=exc.http_status, code="provider_unavailable", message=exc.detail
+            status_code=exc.http_status,
+            code="provider_unavailable",
+            message=failed_turn_message(exc),
         )
 
     @app.exception_handler(httpx.HTTPStatusError)
     async def _httpx_status_error_handler(
         _request: Request, exc: httpx.HTTPStatusError
     ) -> JSONResponse:
-        status_code = exc.response.status_code
-        message = _extract_httpx_error_message(exc.response)
-        if status_code in _UPSTREAM_TRANSIENT_STATUSES:
-            return _failed_turn_response(
-                status_code=503,
-                code="provider_unavailable",
-                message=f"AI provider temporarily unavailable: {message}",
-            )
-        client_status = status_code if status_code in _CLIENT_FORWARDED_STATUSES else 400
-        return _failed_turn_response(
-            status_code=client_status,
-            code="provider_error",
-            message=message,
-        )
+        return _provider_status_response(exc.response.status_code, exc)
 
     @app.exception_handler(httpx.RequestError)
     async def _httpx_request_error_handler(
         _request: Request, exc: httpx.RequestError
     ) -> JSONResponse:
-        detail = str(exc).strip() or type(exc).__name__
         return _failed_turn_response(
-            status_code=503,
-            code="provider_unavailable",
-            message=f"AI provider unreachable: {detail}",
+            status_code=503, code="provider_unavailable", message=failed_turn_message(exc)
         )
