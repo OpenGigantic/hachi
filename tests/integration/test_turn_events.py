@@ -194,6 +194,29 @@ def test_every_reader_of_a_failed_turn_gets_the_reason_that_its_sender_gets(worl
     assert last["payload"]["error"] == answer["message"]
 
 
+@pytest.mark.parametrize("which", ["gateway", "saved"])
+def test_a_turn_that_failed_is_still_there_until_another_one_is_saved(
+    world: World, which: str
+) -> None:
+    """BB-463: a reload hid the question and the reason, so there was nothing to try again."""
+    ids = first_run("one")
+    with run_gateway() as gateway:
+        world.model.fails = True
+        message = {"prompt": "two", "idempotency_key": "k2"}
+        gateway.http.post(f"/sessions/{ids.gateway}/messages", json=message)
+        failed = gateway.events(getattr(ids, which))
+        world.model.fails = False
+        gateway.say(ids.gateway, "three")
+        saved = gateway.events(getattr(ids, which))
+
+    started, ended = [e for e in failed if e["event_type"] in (STARTED, FAILED)]
+    assert (started["event_type"], ended["event_type"]) == (STARTED, FAILED)
+    assert started["payload"]["user_input"] == "two"
+    assert started["payload"]["request_id"] == "k2"
+    assert failed[0]["turn_id"] != started["turn_id"] == ended["turn_id"]
+    assert FAILED not in [event["event_type"] for event in saved]
+
+
 def test_a_turn_that_a_cap_refuses_ends_like_any_other(world: World) -> None:
     world.set_limits("max_daily_cost_usd = 1.0")
     with run_gateway() as gateway:

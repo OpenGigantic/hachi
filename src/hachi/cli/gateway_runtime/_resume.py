@@ -106,15 +106,18 @@ class _ResumeMixin(_RuntimeBase):
         return super()._boot_session_agent(session_id, saved.saved_id)
 
     def unsaved_turn_events(self, gateway_id: str) -> list[GatewayEvent]:
-        """Return the events of the turn that runs now, whose messages aren't saved yet."""
+        """Return the events of the last turn if its messages aren't saved.
+
+        That is the turn that runs now, or one that failed.
+        """
         with self._agents_lock:
             agent = self._agents.get(gateway_id)
-            turn_lock = self._chat_locks.get(gateway_id)
-        if agent is None or turn_lock is None or not turn_lock.locked():
+        if agent is None:
             return []
         events = agent.snapshot_runtime_events(limit=EVENTS_PER_RUN)
         started = max(
-            (i for i, event in enumerate(events) if event.name == SESSION_CHAT_STARTED), default=0
+            (i for i, event in enumerate(events) if event.name == SESSION_CHAT_STARTED),
+            default=len(events),
         )
         turn = events[started:]
         if any(event.name == SESSION_PERSISTED for event in turn):

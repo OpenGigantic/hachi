@@ -111,6 +111,12 @@ export function namesTurns(events: TurnEvent[]): boolean {
   return events.every((event) => event.event_type !== 'session.turn.started' || event.turn_id);
 }
 
+/** Return whether this tab has all that it takes to send the question of a reply again. */
+export function canResend(question: ChatMessage | undefined, reply: ChatMessage): boolean {
+  // The history has the names of attached files, but not the ids that a message needs.
+  return (question?.attachments ?? []).length === (reply.turn?.attachmentIds ?? []).length;
+}
+
 /** A place for one message, which is copied before its first change. */
 interface Slot {
   message: ChatMessage;

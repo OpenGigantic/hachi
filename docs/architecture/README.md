@@ -169,6 +169,7 @@ FastAPI control plane exposing:
   Give each event to the message of its turn, not to the message on the screen.
   A turn goes on when its readers leave, so a client can come back to it.
   The events of the running turn are kept until it ends, up to 20,000, so a client that comes back gets the answer from its start.
+  A failed turn isn't saved: the history has it only until another turn is saved or the gateway stops.
 - `GET  /health`: liveness probe
 - `POST /v1/chat/completions`: OpenAI-compat facade
 

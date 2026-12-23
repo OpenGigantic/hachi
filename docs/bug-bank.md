@@ -4424,11 +4424,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: When the connection broke during an answer, a retry ran the whole task again.
   Retry worked for the last message only, and the partial answer was replaced by the error.
   Another tab showed the address of the provider and a link for developers as the reason.
+  After a reload, the question and the reason were gone.
 - Root cause: A retry made a new key, so the gateway couldn't know that it was the same message.
+  A failed turn isn't saved, and the gateway added only a running turn to the saved history.
   The event of a failed turn had the text of the exception, not the reason that the request gets.
 - Fix: A message keeps its key for every retry, and each failed reply has its own Retry button.
   A lost connection keeps the partial answer, and the reply goes on by itself when the stream is back.
   `failed_turn_message` writes the reason for both the event and the response.
+  The history ends with the last turn if it failed, and a reply whose files the page can't send again has no Retry button.
 - Avoid: Make the key when the person sends the message, not when a request is made.
 - Locked by: `frontend/tests/chat-turns-on-page.test.tsx`, `tests/integration/test_turn_events.py`, and `tests/unit/gateway/test_provider_reply_errors.py`.
 

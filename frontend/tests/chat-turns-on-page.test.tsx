@@ -282,6 +282,69 @@ describe('a turn that fails (BB-463)', () => {
   });
 });
 
+describe('a failed turn after a reload (BB-463)', () => {
+  async function failAndReload(prompt: string, requestId: string) {
+    gateway.save('saved-1', 't0', 'before', 'Before.');
+    sessionStorage.setItem('hachi.liveSessionId', 'saved-1');
+    gateway.emit('saved-1', 't1', 'session.chat.started', {
+      user_input: prompt,
+      request_id: requestId,
+    });
+    gateway.emit('saved-1', 't1', 'session.chat.failed', { error: 'The server is busy.' });
+    await openPage();
+  }
+
+  it('is there with its reason, and is sent again with its key', async () => {
+    await failAndReload('one', 'k1');
+    await reads('Q: before', 'A: Before.', 'Q: one', 'A: The server is busy.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => expect(gateway.sent).toHaveLength(1));
+    expect(gateway.sent[0]).toMatchObject({ prompt: 'one', key: 'k1' });
+  });
+
+  it('offers no retry that would leave out the files of the message', async () => {
+    await failAndReload(
+      'look\n\n[Attached image: a.png]\n(Use the view_image tool with path: /a)',
+      'k1',
+    );
+    await waitFor(() => expect(screen.getByText('The server is busy.')).toBeVisible());
+
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+});
+
+describe('a session that the gateway no longer has (BB-463)', () => {
+  it('is replaced, and the message is sent there once, under the same question', async () => {
+    const store = await openPage();
+    const first = await send(store, 'one');
+    await act(async () => first.answer({ code: 'session_expired', message: 'expired' }, 410));
+    await waitFor(() => expect(gateway.sent).toHaveLength(2));
+    const second = gateway.sent[1];
+    gateway.start('live-2', 't1', second ?? '');
+    gateway.end('live-2', 't1');
+    await act(async () => second?.answer({ response: 'First.', turn_id: 't1' }));
+
+    await reads('Q: one', 'A: First.');
+    expect(second).toMatchObject({ sessionId: 'live-2', prompt: 'one' });
+    expect(second?.key).not.toBe(first.key);
+    await isResting();
+  });
+
+  it('is said at the question when the message may have been handled', async () => {
+    const store = await openPage();
+    const first = await send(store, 'one');
+    await act(async () => first.answer({ code: 'unknown_session', message: 'Unknown' }, 404));
+
+    await reads('Q: one', 'A: Connection reset. Please send your message again.');
+    expect(gateway.sent).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(gateway.sent).toHaveLength(2));
+    expect(gateway.sent[1]).toMatchObject({ sessionId: 'live-2', prompt: 'one' });
+  });
+});
+
 describe('approval requests in the chat (BB-464)', () => {
   it('confirms a decision with one message', async () => {
     const store = await openPage();

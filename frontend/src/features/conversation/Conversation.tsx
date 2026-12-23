@@ -33,7 +33,7 @@ import { StarterButton } from './components/StarterButton';
 import { ConversationComposer } from './components/composer/ConversationComposer';
 import { JumpToLatest } from '../../components/ui/JumpToLatest';
 import { PendingCard } from '../../components/ui/PendingCard';
-import { isWorking } from '../../lib/data/domains/chatTurns';
+import { canResend, isWorking } from '../../lib/data/domains/chatTurns';
 import { openPastConversation } from './data';
 import { CHAT_STARTERS } from './starters';
 import { useFollowOutput } from './useFollowOutput';
@@ -344,7 +344,11 @@ export function Conversation() {
                         isStreaming={streamingThis}
                         operator={operator}
                         onRetry={
-                          isPastSession || (streaming && msg.error) ? undefined : retryMessage
+                          isPastSession ||
+                          (streaming && msg.error) ||
+                          !canResend(messages[idx - 1], msg)
+                            ? undefined
+                            : retryMessage
                         }
                         lastUsedModel={isLast ? lastUsedModel : null}
                       />
