@@ -21,6 +21,10 @@ def _tool_result_msg(tool_use_id: str, content, is_error: bool = False) -> Messa
     return Message(role="user", content=[block])
 
 
+def _shortened(text: str) -> str:
+    return f"{_CLEARED_TOOL_RESULT}\n{text[:300]}"
+
+
 def _mgr_with(history: list[Message]) -> MemoryManager:
     mgr = MemoryManager(max_active_messages=100)
     mgr._history = list(history)
@@ -36,7 +40,7 @@ def test_clears_large_old_tool_result() -> None:
     mgr = _mgr_with(history)
     cleared = mgr.clear_stale_tool_results(keep_recent_messages=6)
     assert cleared == 1
-    assert mgr.history[0].content[0]["content"] == _CLEARED_TOOL_RESULT
+    assert mgr.history[0].content[0]["content"] == _shortened(big)
     # pairing preserved
     assert mgr.history[0].content[0]["tool_use_id"] == "t1"
 
@@ -47,7 +51,7 @@ def test_preserves_is_error_flag_when_clearing() -> None:
     mgr = _mgr_with(history)
     mgr.clear_stale_tool_results(keep_recent_messages=6)
     block = mgr.history[0].content[0]
-    assert block["content"] == _CLEARED_TOOL_RESULT
+    assert block["content"] == _shortened(big)
     assert block.get("is_error") is True
 
 
@@ -144,7 +148,7 @@ def test_loop_clears_when_over_threshold(monkeypatch) -> None:
     out = loop.run(max_iterations=2)
 
     assert "final answer" in out
-    assert mgr.history[0].content[0]["content"] == _CLEARED_TOOL_RESULT
+    assert mgr.history[0].content[0]["content"] == _shortened(big)
     assert any(ev == "tool_results_cleared" for ev, _ in events)
 
 

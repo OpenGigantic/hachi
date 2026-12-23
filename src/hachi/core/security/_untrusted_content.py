@@ -100,7 +100,7 @@ def _split_label(text: str) -> tuple[str, str, str]:
     return text[:start], text[start:end], text[end:]
 
 
-def truncate_guarded(text: str, max_chars: int) -> str:
+def truncate_guarded(text: str, max_chars: int, note: str | None = None) -> str:
     """Cut *text* to *max_chars*, and keep the label if it is labeled as untrusted.
 
     The limit applies to the content inside the label, so labeling a text doesn't cost the
@@ -109,9 +109,12 @@ def truncate_guarded(text: str, max_chars: int) -> str:
     Args:
         text: A tool result or extracted text, labeled or not.
         max_chars: Largest number of characters of content to keep.
+        note: What to write below a text that was cut, which can be nothing. By default it is
+            how much there was and how much is left.
     """
     before, content, after = _split_label(text)
     if len(content) <= max_chars:
         return text
-    note = f"[truncated: {len(content)} chars total, showing first {max_chars}]"
-    return f"{before}{content[:max_chars]}{after}\n{note}"
+    if note is None:
+        note = f"[truncated: {len(content)} chars total, showing first {max_chars}]"
+    return f"{before}{content[:max_chars]}{after}\n{note}".rstrip("\n")

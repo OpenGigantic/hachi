@@ -178,8 +178,138 @@ def test_old_results_stay_longer_when_the_model_accepts_more() -> None:
     for memory in (small, large):
         _ask(memory, "Hello")
         for number in range(10):
-            _use_tool(memory, number, f"room {100 + number} " + "is big " * 1_000)
+            _use_tool(memory, number, "It is big. " * 700 + f"room {100 + number}")
+        memory.prepare_for_turn()  # It asks for notes first, and makes room a step later.
+        _use_tool(memory, 10, "ok")
         memory.prepare_for_turn()
 
     assert "room 100" not in _text(small)
     assert "room 100" in _text(large)
+
+
+def test_a_cleared_result_keeps_its_beginning() -> None:
+    memory = MemoryManager()
+    label = guard_untrusted("Number: 731\n" + "shelf " * 2_000, source="tool:look")[0]
+    _ask(memory, "Add up the numbers.")
+    _use_tool(memory, 1, label)
+    for number in range(2, 6):
+        _use_tool(memory, number, "ok")
+
+    assert memory.clear_stale_tool_results() == 1
+    cleared = memory.history[3].content[0]["content"]
+    assert "Number: 731" in cleared
+    assert "<<<UNTRUSTED_CONTENT_END>>>" in cleared
+    assert len(cleared) < 1_000
+    assert memory.clear_stale_tool_results(keep_recent_messages=3, min_chars=200) == 0
+
+
+def test_a_result_that_would_not_get_shorter_stays() -> None:
+    memory = MemoryManager()
+    _ask(memory, "Look.")
+    _use_tool(memory, 1, "a" * 350)
+    for number in range(2, 6):
+        _use_tool(memory, number, "ok")
+
+    assert memory.clear_stale_tool_results(keep_recent_messages=3, min_chars=200) == 0
+    assert memory.history[3].content[0]["content"] == "a" * 350
+
+
+def test_what_a_cleared_result_kept_is_in_the_list_of_steps() -> None:
+    memory = MemoryManager(max_active_messages=20)
+    _ask(memory, "Add up the numbers.")
+    _use_tool(memory, 1, "Number: 731\n" + "shelf " * 2_000)
+    for number in range(2, 6):
+        _use_tool(memory, number, "ok")
+    memory.clear_stale_tool_results()
+    for number in range(6, 20):
+        _use_tool(memory, number, "ok")
+
+    assert "Number: 731" in _text(memory)
+
+
+def _read_until_asked(memory: MemoryManager) -> None:
+    """Follow a chain of large results until the memory asks for notes about them."""
+    _ask(memory, "My cat is called Miso.", "Nice name.")
+    memory.add_message(Message(role="user", content="Add up the numbers in the rooms."))
+    for number in range(1, 40):
+        _use_tool(memory, number, "wall " * 700 + f"room {100 + number}")
+        memory.prepare_for_turn()
+        if "Write down now" in str(memory.history[-1].content):
+            return
+    raise AssertionError("the memory never asked for notes")
+
+
+def _reply(memory: MemoryManager, text: str) -> None:
+    """Answer with *text* and one more tool call, whose result arrives."""
+    said = [{"type": "text", "text": text}] if text else []
+    call = {"type": "tool_use", "id": "next", "name": "look", "input": {"at": 99}}
+    found = {"type": "tool_result", "tool_use_id": "next", "content": "room 199"}
+    memory.add_message(Message(role="assistant", content=[*said, call]))
+    memory.add_message(Message(role="user", content=[found]))
+    memory.prepare_for_turn()
+
+
+def test_the_model_is_asked_for_notes_while_every_result_is_still_there() -> None:
+    memory = MemoryManager()
+
+    _read_until_asked(memory)
+
+    results = [b for m in memory.history for b in m.content if isinstance(b, dict)]
+    whole = [b for b in results if "wall room" in str(b.get("content"))]
+    assert len(whole) == sum(b["type"] == "tool_result" for b in results)
+    assert memory.clear_stale_tool_results(keep_recent_messages=3, min_chars=200) == 0
+
+
+def test_noted_steps_leave_with_their_calls() -> None:
+    """BB-466: a call that had lost its result made the model take back its notes."""
+    memory = MemoryManager()
+    _read_until_asked(memory)
+
+    _reply(memory, "Notes: room 101, room 102.")
+
+    left = _text(memory)
+    for kept in ("Miso", "Add up the numbers", "Notes: room 101, room 102.", "room 199"):
+        assert kept in left
+    calls = [b["id"] for m in memory.history for b in m.content if "input" in b]
+    assert calls == ["next"]
+    assert 'look({"at": 1})' in left
+    assert "wall" not in left
+    assert memory.estimate_token_count() < 1_000
+
+
+def test_the_notes_survive_when_the_conversation_is_shortened_later() -> None:
+    memory = MemoryManager(max_active_messages=40)
+    _read_until_asked(memory)
+    notes = "Notes: " + ", ".join(f"room {number}" for number in range(100, 400))
+
+    _reply(memory, notes)
+    for turn in range(40):
+        _ask(memory, f"question {turn}")
+
+    assert "CONTEXT CHECKPOINT" in _text(memory)
+    assert notes in _text(memory)
+
+
+def test_without_notes_the_beginning_of_each_result_stays() -> None:
+    memory = MemoryManager()
+    _read_until_asked(memory)
+
+    _reply(memory, "")
+
+    results = [b for m in memory.history for b in m.content if isinstance(b, dict)]
+    shortened = [b for b in results if "Shortened to make room" in str(b.get("content"))]
+    assert len(shortened) >= 5
+    assert all("wall wall" in b["content"] for b in shortened)
+
+
+def test_the_model_is_asked_again_when_the_history_has_grown_again() -> None:
+    memory = MemoryManager()
+    _read_until_asked(memory)
+    _reply(memory, "Notes: room 101.")
+    _read_until_asked(memory)
+
+    _reply(memory, "Notes: room 101 and more.")
+
+    assert "Notes: room 101." in _text(memory)
+    assert "Notes: room 101 and more." in _text(memory)
+    assert memory.estimate_token_count() < 2_000

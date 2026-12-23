@@ -2765,6 +2765,7 @@ The model registry knows the window.
 A model that it doesn't know, such as a local one, keeps 24,000 tokens.
 `HACHI_MAX_ACTIVE_TOKENS` still sets another budget.
 The thresholds that remove old tool results grow with the budget: to 30,000 and 40,000 tokens.
+In the middle of a task, the model first gets the chance to take notes from these results (BB-470).
 The number of messages is limited to 200 instead of 30.
 A turn may take 50 steps instead of 15, and 100 tool calls instead of 50.
 

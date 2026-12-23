@@ -97,3 +97,26 @@ def test_a_long_turn_with_large_results_keeps_the_request_and_the_calls() -> Non
     assert REQUEST in last
     # A call is a block of its own, or a line in the list of dropped steps.
     assert {int(part) for part in re.findall(r'part\\*": (\d+)', last)} == set(range(1, 31))
+
+
+class _NoteTaker(_Reader):
+    """A model that writes down what it has read when it is asked to."""
+
+    def generate(self, messages: list[Message], **kwargs: Any) -> LLMResponse:
+        response = super().generate(messages, **kwargs)
+        newest = messages[-1].content
+        asked = isinstance(newest, list) and "Write down now" in str(newest[-1])
+        seen = re.findall(r"\b10\d\d\b", json.dumps([m.content for m in messages]))
+        notes = f"Notes: {' '.join(dict.fromkeys(seen))}" if asked else response.content
+        return response.model_copy(update={"content": notes})
+
+
+def test_the_model_can_take_notes_before_old_results_are_shortened() -> None:
+    """The number is in the middle of each result, which isn't what stays of it."""
+    model = _NoteTaker(parts=30)
+
+    _run(model, _after_a_first_turn(), result="word " * 700 + "{} " + "word " * 100)
+
+    last = model.requests[-1]
+    assert max(map(len, model.requests)) < 4 * 24_000
+    assert [part for part in range(1, 31) if str(1000 + part) not in last] == []

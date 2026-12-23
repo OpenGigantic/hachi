@@ -4472,3 +4472,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `count_tokens` counts a picture as 1,600 tokens, and text by its bytes.
 - Avoid: Estimate each kind of content by what the model charges for it.
 - Locked by: `tests/unit/core/memory/test_history_window.py`.
+
+### BB-470: The model lost what it had found in long results, or took it back
+
+- Symptom: A task that reads 22 files of 7,000 characters ended without its answer, or read the files again.
+  Hachi also said that its own correct notes were "not in any tool output" and dropped them.
+- Root cause: Above a threshold, `clear_stale_tool_results` replaced old results with a remark, in the middle of the task and without a warning.
+  A number that the model had read but not written down was gone.
+  Numbers that it had written down had no source any more, so the model took them for invented, whatever the remark said.
+- Fix: One step before it makes room, Hachi asks the model to write down what it still needs.
+  Then `replace_noted_steps` takes the finished steps out, calls included, and puts the notes into a checkpoint as the findings of these steps.
+  Without notes, the beginning of each result stays.
+  On recorded requests, the model took its notes back in 29 of 80 answers with a remark, and in 7 of 80 with the findings.
+- Avoid: Don't change an earlier message in a way that contradicts what the model said about it.
+  Try several wordings on recorded requests and count the outcomes, because one good run proves little.
+- Locked by: `tests/unit/core/memory/test_history_window.py`, `tests/unit/core/agent/test_long_turns.py`.

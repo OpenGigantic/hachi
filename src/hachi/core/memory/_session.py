@@ -38,6 +38,8 @@ from hachi.core.memory import _checkpoint, _history_window
 from hachi.core.memory._fact_jobs import queue_fact_job
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from hachi.core.memory._conversation import IterationState
 
 logger = logging.getLogger(__name__)
@@ -294,6 +296,9 @@ _TOOL_RESULT_CLEAR_TOKENS = 12000
 # Placeholder swapped in for large, re-fetchable tool outputs in older turns. The
 # wording tells the model the output is recoverable by re-running the tool.
 _CLEARED_TOOL_RESULT = _checkpoint.CLEARED_RESULT
+# Results in the newest messages stay whole, and so do small ones.
+_RECENT_MESSAGES = 6
+_SMALL_RESULT_CHARS = 600
 
 _MAX_ACTIVE_TOKENS: int = _history_window.DEFAULT_BUDGET
 
@@ -376,6 +381,7 @@ class MemoryManager:
             )
         self._last_user_query: str = ""
         self._request: Message | None = None  # What the user asked for in the running turn.
+        self._notes_asked = False  # Whether the model was asked to note what it needs.
         self.job_queue = job_queue
         self.strict_errors: bool = True
         self._memory_writer: Any = None  # MemoryWriter; set by orchestrator for M1 write path
@@ -669,12 +675,14 @@ class MemoryManager:
         """The most characters for the list of dropped steps, about an eighth of the budget."""
         return self._max_active_tokens // 2
 
-    def clear_stale_tool_results(self, keep_recent_messages: int = 6, min_chars: int = 600) -> int:
-        """Losslessly reclaim context by shrinking large, re-fetchable tool outputs.
+    def clear_stale_tool_results(
+        self, keep_recent_messages: int = _RECENT_MESSAGES, min_chars: int = _SMALL_RESULT_CHARS
+    ) -> int:
+        """Reclaim context by shrinking large tool outputs that the model can fetch again.
 
         Unlike the LLM-summary compaction, this drops NO messages and rewrites NO
         structure. It only replaces the *content* of oversized ``tool_result``
-        blocks in older messages with a short placeholder. Every ``tool_use`` keeps
+        blocks in older messages with their beginning and a note. Every ``tool_use`` keeps
         its paired ``tool_result`` (so the Anthropic API never 400s), and the model
         can re-run a tool if it needs the output again. It costs no tokens
         (no LLM call), so it runs as the cheap first line of defense before the lossy
@@ -687,13 +695,22 @@ class MemoryManager:
                 results aren't worth the churn and re-fetch hint).
 
         Returns:
-            The number of tool_result blocks cleared (0 if nothing qualified).
+            The number of tool_result blocks cleared. It is 0 if nothing qualified, or if the
+            model hasn't had the chance to write down what it needs from them.
         """
-        if len(self._history) <= keep_recent_messages:
+        if self._history and _checkpoint.asks_for_notes(self._history[-1]):
             return 0
+        self._notes_asked = False
+        clearable = list(self._find_clearable(keep_recent_messages, min_chars))
+        for block, shorter in clearable:
+            block["content"] = shorter
+        return len(clearable)
 
-        cleared = 0
-        older = self._history[: len(self._history) - keep_recent_messages]
+    def _find_clearable(
+        self, keep_recent_messages: int, min_chars: int
+    ) -> Iterator[tuple[dict[str, Any], str]]:
+        """Yield each older tool result that gets shorter, with its short form."""
+        older = self._history[: max(0, len(self._history) - keep_recent_messages)]
         for msg in older:
             if not isinstance(msg.content, list):
                 continue
@@ -701,13 +718,37 @@ class MemoryManager:
                 if not isinstance(block, dict) or block.get("type") != "tool_result":
                     continue
                 content = block.get("content")
-                if content == _CLEARED_TOOL_RESULT:
-                    continue  # already cleared (idempotent)
+                if not content or _checkpoint.is_cleared(content):
+                    continue
                 size = len(content) if isinstance(content, str) else len(str(content))
-                if size > min_chars:
-                    block["content"] = _CLEARED_TOOL_RESULT
-                    cleared += 1
-        return cleared
+                shorter = _checkpoint.clear_result(content)
+                if size > max(min_chars, len(shorter)):
+                    yield block, shorter
+
+    def _make_room(self) -> int:
+        """Take out the finished steps, once the model has taken notes from their results.
+
+        In the middle of a task this asks for the notes first, and makes room at the next
+        step. Without notes it only shortens the old results.
+
+        Returns:
+            The number of results that were removed or shortened.
+        """
+        newest = self._history[-1]
+        is_in_task = _checkpoint.has_tool_result(newest)
+        if self._notes_asked and is_in_task and _checkpoint.has_text(self._history[-2]):
+            before = len(self._history)
+            with self._history_lock:
+                self._history = _checkpoint.replace_noted_steps(self._history, self._steps_size)
+            self._skill_start_index = min(self._skill_start_index, len(self._history))
+            self._notes_asked = False
+            return (before - len(self._history) + 1) // 2
+        if self._notes_asked or not is_in_task:
+            return self.clear_stale_tool_results()
+        if any(self._find_clearable(_RECENT_MESSAGES, _SMALL_RESULT_CHARS)):
+            _checkpoint.ask_for_notes(newest)
+            self._notes_asked = True
+        return 0
 
     def reset(self) -> None:
         """Full reset of the memory manager: clear the history and the ledger.
@@ -720,6 +761,7 @@ class MemoryManager:
         self._skill_start_index = 0
         self._last_user_query = ""
         self._request = None
+        self._notes_asked = False
         self._compaction_in_flight = False
 
     def prepare_for_turn(self) -> IterationState:
@@ -756,7 +798,7 @@ class MemoryManager:
             compacted = True
 
         if self.estimate_token_count() > self.scale_to_budget(_TOOL_RESULT_CLEAR_TOKENS):
-            tool_results_cleared = self.clear_stale_tool_results()
+            tool_results_cleared = self._make_room()
 
         history_repaired = self.repair_tool_pairs()
 

@@ -16,9 +16,22 @@ if TYPE_CHECKING:
 # prose: off
 HEADER = "[CONTEXT CHECKPOINT — REFERENCE ONLY, DO NOT RESPOND TO THIS]"
 CLEARED_RESULT = (
-    "[tool result cleared to reclaim context — re-run the tool if you need this output again]"
+    "[Shortened to make room, after you read all of it. What you noted from it is right. Only the "
+    "beginning is left here. If you need more of it, run the tool again.]"
 )
+NOTES_REQUEST = (
+    "[To make room, the tool calls above and their results are removed after this reply. Write "
+    "down now what you still need from them, such as each number or name you found so far. Your "
+    "notes stay. Then go on with the task in the same reply.]"
+)
+_NOTED_START = "[Checkpoint of the task above."
+_NOTED_HEADER = (
+    _NOTED_START + " {} steps are finished. Their complete results were read and recorded as the "
+    "findings below, so there is no need to repeat them. Go on from here.]"
+)
+_FINDINGS = "Findings from their results:"
 # prose: on
+_STEPS_HEADER = "What was said and done, shortened. You saw every result in full at the time:"
 PREVIOUS_TASK_HEADER = "[System: Previous task context compacted]"
 PLACEHOLDER = (
     "[Context compacted asynchronously. "
@@ -35,7 +48,8 @@ class Detail:
     result: int
 
 
-BRIEF = Detail(text=500, tool_input=200, result=300)
+BRIEF = Detail(text=1_000, tool_input=200, result=300)
+_NOTED_STEPS = Detail(text=4_000, tool_input=200, result=0)
 FULL = Detail(text=2_000, tool_input=500, result=1_500)
 
 
@@ -52,6 +66,76 @@ def write_checkpoint(summary: str, steps: str) -> str:
 def fill_placeholder(checkpoint: str, summary: str) -> str:
     """Return *checkpoint* with *summary* in the place of its placeholder."""
     return write_checkpoint(summary, checkpoint.partition(PLACEHOLDER)[2].strip())
+
+
+def clear_result(content: str | list[dict[str, Any]]) -> str:
+    """Return a remark that a tool result is shortened, and the beginning of the result."""
+    return f"{CLEARED_RESULT}\n{_shorten_result(content, BRIEF.result)}".rstrip("\n")
+
+
+def replace_noted_steps(history: Sequence[Message], limit: int) -> list[Message]:
+    """Take the finished steps out of a history whose last reply holds notes about them.
+
+    The notes move into the checkpoint. A model that sees its own claims without the results
+    behind them often thinks that it made them up, takes them back, and starts again.
+
+    Args:
+        history: The conversation. It ends with the reply and the results of its tool calls.
+        limit: The most characters for the list of the steps.
+
+    Returns:
+        What was said, then a checkpoint with the steps and the notes, then the last calls
+        and their results.
+    """
+    *before, reply, results = history
+    steps = [message for message in before if _is_step(message)]
+    said = [message for message in before if not _is_step(message)]
+    header = _NOTED_HEADER.format(sum(message.role == "assistant" for message in steps))
+    done = list_steps(steps, _NOTED_STEPS, limit)
+    notes = "\n".join(str(block["text"]) for block in _blocks(reply) if block["type"] == "text")
+    checkpoint = f"{header}\n{done}\n\n{_FINDINGS}\n{notes}"
+    calls = [block for block in _blocks(reply) if block["type"] != "text"]
+    return [
+        *said,
+        steps[0].model_copy(update={"role": "user", "content": checkpoint}),
+        reply.model_copy(update={"content": calls}),
+        results,
+    ]
+
+
+def _is_step(message: Message) -> bool:
+    return any(block.get("type") in {"tool_use", "tool_result"} for block in _blocks(message))
+
+
+def has_text(message: Message) -> bool:
+    """Return whether *message* says anything beside its tool calls."""
+    if isinstance(message.content, str):
+        return bool(message.content.strip())
+    return any(str(block.get("text", "")).strip() for block in message.content)
+
+
+def has_tool_result(message: Message) -> bool:
+    """Return whether *message* brings the results of the model's last tool calls."""
+    return any(block.get("type") == "tool_result" for block in _blocks(message))
+
+
+def ask_for_notes(message: Message) -> None:
+    """Add :data:`NOTES_REQUEST` below the tool results of *message*."""
+    message.content = [*_blocks(message), {"type": "text", "text": NOTES_REQUEST}]
+
+
+def asks_for_notes(message: Message) -> bool:
+    """Return whether *message* holds :data:`NOTES_REQUEST`."""
+    return any(block.get("text") == NOTES_REQUEST for block in _blocks(message))
+
+
+def _blocks(message: Message) -> list[dict[str, Any]]:
+    return message.content if isinstance(message.content, list) else []
+
+
+def is_cleared(content: object) -> bool:
+    """Return whether *content* is what :func:`clear_result` returned."""
+    return isinstance(content, str) and content.startswith(CLEARED_RESULT)
 
 
 def list_steps(messages: Sequence[Message], detail: Detail, limit: int) -> str:
@@ -73,7 +157,7 @@ def list_steps(messages: Sequence[Message], detail: Detail, limit: int) -> str:
             kept.append(f"[{len(steps) - len(kept)} earlier steps are left out]")
             break
         kept.append(step)
-    return "\n".join(reversed(kept))
+    return "\n".join([_STEPS_HEADER, *reversed(kept)]) if kept else ""
 
 
 def _read_steps(messages: Sequence[Message], detail: Detail, limit: int) -> Iterator[str]:
@@ -84,7 +168,7 @@ def _read_steps(messages: Sequence[Message], detail: Detail, limit: int) -> Iter
             continue
         for block in message.content:
             kind = block.get("type")
-            if kind == "text":
+            if kind == "text" and block.get("text") != NOTES_REQUEST:
                 yield _shorten_text(message.role, str(block.get("text", "")), detail, limit)
             elif kind == "tool_use":
                 tool_input = json.dumps(block.get("input", {}), ensure_ascii=False, default=str)
@@ -97,14 +181,16 @@ def _read_steps(messages: Sequence[Message], detail: Detail, limit: int) -> Iter
 
 
 def _shorten_text(role: str, text: str, detail: Detail, limit: int) -> str:
-    for header in (HEADER, PREVIOUS_TASK_HEADER):
+    for header in (HEADER, PREVIOUS_TASK_HEADER, _NOTED_START):
         if text.startswith(header):  # It already is short, and stands for many messages.
             return truncate_guarded(text.removeprefix(header).strip(), limit // 2)
     return f"[{role.upper()}] {truncate_guarded(text, detail.text)}" if text.strip() else ""
 
 
 def _shorten_result(content: str | list[dict[str, Any]], size: int) -> str:
-    if isinstance(content, list):  # a picture, with or without a text
+    if isinstance(content, list):  # A picture, with or without a text.
         texts = [str(block.get("text", "")) for block in content if block.get("type") == "text"]
-        content = " ".join(texts) or "[not a text]"
-    return "" if content == CLEARED_RESULT else truncate_guarded(content, size)
+        content = " ".join(texts)
+    if not size:
+        return ""
+    return truncate_guarded(content.removeprefix(CLEARED_RESULT).lstrip("\n"), size, note="")
