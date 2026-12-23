@@ -4977,3 +4977,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't change an earlier message in a way that contradicts what the model said about it.
   Try several wordings on recorded requests and count the outcomes, because one good run proves little.
 - Locked by: `tests/unit/core/memory/test_history_window.py`, `tests/unit/core/agent/test_long_turns.py`.
+
+### BB-475: The memory guard refused ordinary sentences in several languages
+
+- Symptom: A fact with a Persian verb or a family emoji was refused with `invisible_unicode`, and a past message with one was never recalled.
+  Some Hindi, Malayalam, Khmer, and Hebrew sentences had the same problem.
+  Models often save facts in English, which hid it: in a live check, Hachi knew the answers without the fix too.
+- Root cause: The memory guard refused every text with an invisible character, because one can hide an instruction.
+  These scripts and emoji need such characters: a joiner between letters, a mark for the direction, or a break between words.
+- Fix: `scan` accepts a single invisible character where the script or the emoji needs it.
+  Between Latin or Cyrillic letters, or several in a row, they are still refused, and the search for instructions still ignores all of them.
+- Avoid: Before you refuse a character, check which languages are written with it.
+- Locked by: `tests/test_memory_guard.py`.

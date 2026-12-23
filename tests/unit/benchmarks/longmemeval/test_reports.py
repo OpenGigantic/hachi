@@ -90,7 +90,7 @@ def test_evidence_is_located_by_session_and_by_exchange() -> None:
     assert locate([Source("cats")], _question(), by_exchange=False).exchange is None
 
 
-def test_evidence_counts_as_shown_only_when_its_whole_text_is_in_the_prompt() -> None:
+def test_evidence_counts_as_shown_when_its_fact_or_its_message_is_in_the_prompt() -> None:
     items = {
         "a": StoredItem(text="The cat is called Miso.", session="cats", exchange=1),
         "b": StoredItem(text="Episode: birds and more", session="birds", exchange=None),
@@ -110,12 +110,14 @@ def test_evidence_counts_as_shown_only_when_its_whole_text_is_in_the_prompt() ->
         "- Episode: birds and more\n- The cat is called Miso.", report, _question()
     )
     cut = locate_in_prompt("- Episode: birds and more\n- The cat is", report, _question())
+    quoted = locate_in_prompt("- (2023-05-01) User: Miso!", report, _question())
 
     assert whole.exchange is not None
     assert whole.exchange.first
     assert whole.session.complete
     assert cut.exchange == Ranks(first=0, complete=0)
     assert cut.session == Ranks(first=0, complete=0)
+    assert quoted.exchange == Ranks(first=1, complete=1)
 
 
 def _recall_run(ranks: list[int], kind: Kind = Kind.SINGLE_USER) -> RunRecord:
