@@ -4532,3 +4532,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `read_word_text` goes through paragraphs and tables in their order, with one line for each row.
 - Avoid: Test a document reader with a table, not only with paragraphs.
 - Locked by: `tests/unit/core/storage/test_document_extraction.py`, which the `optional-extras` job in CI runs.
+
+### BB-474: Reading your own attachment needed an approval
+
+- Symptom: You attached a long file, and Hachi asked to read a path that doesn't exist, such as `<current folder>/d386d574...`.
+  In the sandbox tier it couldn't read the rest of the file, or list your attachments.
+- Root cause: `register_file_tools` gave the file's id to `check_path`, which took it for a file in the current folder.
+- Fix: `read_attachment` and `list_attachments` don't ask, because they reach only the files that you attached or allowed Hachi to attach.
+  `attach_file` still checks its path.
+- Avoid: Give a permission check the thing that is accessed, not an id that looks like a path.
+- Locked by: `tests/unit/tools/test_attachment_permissions.py`.

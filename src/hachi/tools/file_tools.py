@@ -208,40 +208,28 @@ def _read_attachment(
 
 
 def register_file_tools(registry: Any, gate: Any) -> None:
-    """Register file attachment tools into *registry*, gated by *gate*.
+    """Register the attachment tools into *registry*.
 
     Args:
         registry: :class:`~hachi.core.agent.ToolRegistry` instance.
-        gate:     :class:`~hachi.core.security.PermissionGate` instance.
+        gate:     :class:`~hachi.core.security.PermissionGate` that allows or refuses the path
+                  of a file to attach.
     """
 
-    def _gated(
-        fn: Callable[..., str], action: str, resource_key: str = "path"
-    ) -> Callable[..., str]:
-        """Wrap *fn* with a permission gate check."""
+    def _gated(tool: Callable[..., str], action: str) -> Callable[..., str]:
+        """Check the path that a call names. An attachment's id isn't a path."""
 
-        def _inner(**kwargs: Any) -> str:
-            resource = kwargs.get(resource_key, "files")
-            decision = gate.check_path(str(resource), action)
-            if not decision.allowed:
-                return json.dumps({"error": f"Permission denied: {decision.reason}"})
-            return fn(**kwargs)
+        def _checked(**kwargs: Any) -> str:
+            if (path := kwargs.get("path")) is not None:
+                decision = gate.check_path(str(path), action)
+                if not decision.allowed:
+                    return json.dumps({"error": f"Permission denied: {decision.reason}"})
+            return tool(**kwargs)
 
-        _inner.__name__ = fn.__name__
-        return _inner
+        return _checked
 
-    registry.register(
-        ATTACH_FILE_SCHEMA,
-        _gated(_attach_file, action="write", resource_key="path"),
-        group="files",
-    )
-    registry.register(
-        LIST_ATTACHMENTS_SCHEMA,
-        _gated(_list_attachments, action="read", resource_key="path"),
-        group="files",
-    )
-    registry.register(
-        READ_ATTACHMENT_SCHEMA,
-        _gated(_read_attachment, action="read", resource_key="file_id"),
-        group="files",
-    )
+    # Without a path, these reach only Hachi's own store. The user put its files there, or
+    # allowed it.
+    registry.register(ATTACH_FILE_SCHEMA, _gated(_attach_file, "write"), group="files")
+    registry.register(LIST_ATTACHMENTS_SCHEMA, _gated(_list_attachments, "read"), group="files")
+    registry.register(READ_ATTACHMENT_SCHEMA, _gated(_read_attachment, "read"), group="files")
