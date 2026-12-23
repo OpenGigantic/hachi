@@ -6124,3 +6124,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   Only a list without any usable model leads to the default model.
 - Avoid: When a list exists so that one entry can stand in for another, handle the failure of each entry on its own.
 - Locked by: `test_a_list_works_without_the_model_that_has_no_key`, `TestModelsWithoutAClient` in `tests/test_routing_router.py`.
+
+### BB-568: The history named a model that hadn't answered
+
+- Symptom: With a list in `[routing.capabilities]`, the saved messages, the record of each turn, and the `/model` command of the web chat named the default model, although another one had answered.
+  After a failed call, they didn't name the fallback model that had answered either.
+- Root cause: A session took its model's name from the default when it started, and used it for every turn.
+- Fix: The execution loop keeps the name of the model that gave the last answer (`answered_by`), which `/spend` already used.
+  `/model` asks `chat_model`.
+- Avoid: Take a fact about a turn from the turn, not from the settings.
+- Locked by: `test_the_history_and_the_model_command_name_the_model_that_answers`.

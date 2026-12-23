@@ -1263,6 +1263,11 @@ class AgentSession:
         finally:
             self._chat_lock.release()
 
+    @property
+    def _answered_by(self) -> str:
+        """The model of the last answer, or the default model before there is one."""
+        return getattr(self.loop, "answered_by", "") or self.model_name
+
     def end_turns(self) -> None:
         """Stop the running turn and any later one, because the session is about to end.
 
@@ -1337,7 +1342,7 @@ class AgentSession:
                 agent_output=response,
                 tool_calls=getattr(self.loop, "last_tool_calls", []),
                 memory_hits=[r.get("content", "") for r in (recalled or [])],
-                model_used=self.model_name or None,
+                model_used=self._answered_by or None,
                 token_cost=turn_cost_usd,
                 tokens=turn_tokens,
             )
@@ -1527,7 +1532,7 @@ class AgentSession:
             try:
                 used = getattr(self.loop, "last_tool_calls", None)
                 turn = FinishedTurn(
-                    turn_id, user_input, response or "", surface, self.model_name, used, changes
+                    turn_id, user_input, response or "", surface, self._answered_by, used, changes
                 )
                 log_turn(
                     turn, self._session_store, self._session_id, self.memory, self._memory_provider
@@ -1624,7 +1629,7 @@ class AgentSession:
                 "response_preview": (response or "")[:180],
                 **ending_fields(read_ending(response)),
                 # C-MODEL: actual model id for the last turn (None before first turn).
-                "model": self.model_name or None,
+                "model": self._answered_by or None,
                 # Token split for per-turn usage display.
                 "input_tokens": _cost_snap.input_tokens if _cost_snap else None,
                 "output_tokens": _cost_snap.output_tokens if _cost_snap else None,

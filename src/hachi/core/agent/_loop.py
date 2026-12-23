@@ -1140,8 +1140,9 @@ class ExecutionLoop:
 
                 # Account for token usage / estimated cost and surface it live.
                 if self.cost_tracker is not None:
-                    model_name = response.model or getattr(self._turn_client, "model", "unknown")
-                    self.cost_tracker.record(model_name, response.usage, feature="chat")
+                    # The history names it too, because a list or a fallback can choose it (BB-568).
+                    self.answered_by = response.model or getattr(self._turn_client, "model", "")
+                    self.cost_tracker.record(self.answered_by, response.usage, feature="chat")
                     self.on_event("usage", self.cost_tracker.snapshot().to_dict())
                     # Per-call cache/cost breakdown (hit-rate + fresh/cached/no-cache
                     # spread) so cache effectiveness is observable per request as well
@@ -1149,7 +1150,7 @@ class ExecutionLoop:
                     try:
                         self.on_event(
                             "cache_metrics",
-                            self.cost_tracker.cache_metrics(model_name, response.usage),
+                            self.cost_tracker.cache_metrics(self.answered_by, response.usage),
                         )
                     except Exception:
                         pass

@@ -37,6 +37,7 @@ class ModelServer(ThreadingHTTPServer):
         self.supports_tools = True
         self.refuses_tools = False
         self.fails_extraction = False
+        self.missing_models: set[str] = set()
         self.answer = "Noted."
         self.title = "A short text"
         self.facts = NODES
@@ -100,6 +101,8 @@ class ModelHandler(BaseHTTPRequestHandler):
         )
         if extracts and self.server.fails_extraction:
             self._send(500, json.dumps({"error": {"message": "The server is overloaded."}}))
+        elif request["model"] in self.server.missing_models:
+            self._send(404, json.dumps({"error": {"message": "There is no such model."}}))
         elif extracts and self.server.refuses_tools:
             self._send(400, json.dumps({"error": {"message": NO_TOOLS}}))
         elif self.path.endswith("/messages"):

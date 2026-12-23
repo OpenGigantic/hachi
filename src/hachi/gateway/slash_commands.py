@@ -7,11 +7,13 @@ save is never answered as a saved one (BB-140).
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from hachi.gateway.control_plane import GatewayControlPlane
 
+logger = logging.getLogger(__name__)
 
 _SLASH_HELP_TEXT = (
     "Available slash commands:\n"
@@ -78,19 +80,20 @@ def _command_reply(control_plane: GatewayControlPlane, word: str, arg: str) -> s
 
 
 def _model_reply() -> str:
-    model_name: str
-    provider_kind: str
+    model_name = "unknown"
+    provider = ""
     try:
         from hachi.core.config import load_effective_config as _load_cfg
+        from hachi.core.llm import chat_model
 
         cfg = _load_cfg()
-        model_name = cfg.provider.model
-        provider_kind = cfg.provider.kind
+        model_name = chat_model(cfg)
+        if model_name == cfg.provider.model:
+            provider = f" (provider: {cfg.provider.kind})"
     except Exception:
-        model_name = "unknown"
-        provider_kind = "unknown"
+        logger.warning("Could not read the settings for /model", exc_info=True)
     return (
-        f"Current model: **{model_name}** (provider: {provider_kind})\n\n"
+        f"Current model: **{model_name}**{provider}\n\n"
         "To change the model, go to **Settings → Provider** in the web UI, "
         "or run `hachi setup --tier lightning` and select a different model."
     )
