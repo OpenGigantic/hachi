@@ -373,9 +373,15 @@ class _ConfigMixin(_RuntimeBase):
     def setup_state(self) -> dict[str, Any]:
         service = OnboardingService()
         state = service.resume_state()
+        needs_provider, needs_key = service.needs_setup(), service.needs_provider_key()
+        saved = load_effective_config().provider
         return {
             "state": state.model_dump(mode="python", exclude_none=True),
-            "needs_setup": service.needs_setup() or service.needs_provider_key(),
+            "needs_setup": needs_provider or needs_key,
+            # None while setup still has to pick one. The wizard replaces no other provider.
+            "provider": None
+            if needs_provider
+            else {"kind": saved.kind, "model": saved.model, "needs_key": needs_key},
             "environment": service.detect_environment(),
         }
 

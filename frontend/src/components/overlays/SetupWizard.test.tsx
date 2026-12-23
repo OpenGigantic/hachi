@@ -45,6 +45,7 @@ type SetupState = {
   keyAlreadySet: boolean;
   tier: 'lightning' | 'recommended' | 'enhanced' | 'power';
   completed: boolean;
+  savedProvider?: { kind: string; model: string; needsKey: boolean } | null;
 };
 
 function setupAt(overrides: Partial<SetupState> = {}) {
@@ -117,6 +118,38 @@ describe('SetupWizard: key step gate (BB-82)', () => {
     render(<SetupWizard />);
     const btn = screen.getByRole('button', { name: /^next$/i }) as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
+  });
+});
+
+describe('SetupWizard: a provider that is already there (BB-621)', () => {
+  const savedProvider = { kind: 'openai-compatible', model: 'mine', needsKey: false };
+  const showKeyStep = (over: Partial<SetupState>) => {
+    setupAt(over);
+    render(<SetupWizard />);
+  };
+
+  it('names the saved provider and says that it stays', () => {
+    showKeyStep({ keyAlreadySet: true, savedProvider });
+    expect(screen.getByText('openai-compatible · mine')).toBeTruthy();
+    expect(screen.queryByText('Anthropic · Claude')).toBeNull();
+    expect(screen.queryByText(/key configured/)).toBeNull();
+    expect(screen.getByText(/Hachi keeps using this provider/)).toBeTruthy();
+  });
+
+  it('says that the key of the saved provider is missing', () => {
+    showKeyStep({ keyAlreadySet: false, savedProvider: { ...savedProvider, needsKey: true } });
+    expect(screen.getByText(/The key of this provider is missing/)).toBeTruthy();
+  });
+
+  it('names Claude once the person types a key for it', () => {
+    showKeyStep({ keyAlreadySet: true, savedProvider, key: 'sk-ant-new' });
+    expect(screen.getByText('Anthropic · Claude')).toBeTruthy();
+  });
+
+  it('forgets the typed key when the setup ends, so the next one starts without it', () => {
+    setupAt({ step: 4, key: 'sk-ant-old' });
+    useStore.getState().setupNext();
+    expect(useStore.getState().setup.key).toBe('');
   });
 });
 

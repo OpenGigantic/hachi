@@ -9,6 +9,7 @@ import { useStore } from '../../lib/store/store';
 import { HachiMark } from '../brand/HachiMark';
 import { Icon } from '../icons/Icon';
 import { ConnectorLogo } from '../icons/ConnectorLogo';
+import { SavedProviderNote } from './SavedProviderNote';
 import { Switch } from '../ui/Switch';
 import {
   loadSetup,
@@ -350,6 +351,7 @@ function Step1({
   keyAlreadySet: boolean;
 }) {
   const isChecking = keyValidation.status === 'checking';
+  const savedProvider = useStore((s) => s.setup.savedProvider);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -373,13 +375,16 @@ function Step1({
             fontSize: 14,
           }}
         >
-          Anthropic · Claude
+          {savedProvider && !setupKey
+            ? `${savedProvider.kind} · ${savedProvider.model}`
+            : 'Anthropic · Claude'}
         </div>
       </div>
       <div>
         <div style={{ fontSize: 13, color: 'var(--hachi-muted)', marginBottom: 6 }}>API key</div>
         {/* Show a "key already configured" indicator when the env boolean is true and user hasn't started typing */}
-        {keyAlreadySet && !setupKey && (
+        {savedProvider && !setupKey && <SavedProviderNote needsKey={savedProvider.needsKey} />}
+        {keyAlreadySet && !savedProvider && !setupKey && (
           <div
             style={{
               display: 'flex',
@@ -406,9 +411,11 @@ function Step1({
             onBlur={onValidate}
             type="password"
             placeholder={
-              keyAlreadySet
-                ? 'Enter a new key to replace the existing one'
-                : 'Paste your API key here'
+              savedProvider
+                ? 'Enter a Claude key to use Anthropic'
+                : keyAlreadySet
+                  ? 'Enter a new key to replace the existing one'
+                  : 'Paste your API key here'
             }
             disabled={isChecking}
             style={{

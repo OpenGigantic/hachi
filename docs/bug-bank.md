@@ -6248,3 +6248,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   The gateway refuses the address of the provider that is being replaced, unless the new kind lets the person enter an address.
 - Avoid: Don't send a value that the form doesn't show, and don't drop an address without a word, because the key may be meant for that address.
 - Locked by: `test_another_kind_does_not_take_over_the_old_address`, `test_a_new_key_is_not_tested_at_the_old_address`, `AddProviderDialog.test.tsx`.
+
+### BB-621: Running the setup wizard again replaced the provider with Anthropic
+
+- Symptom: You chatted with your own server and ran the setup wizard in the web UI again to change the safety level.
+  After that, every chat went to Anthropic with the default Claude model, or failed because there was no key.
+  With a server that needs no key, the wizard didn't let you pass its key step at all.
+- Root cause: `buildApplyPlan` put Anthropic into every plan, whatever the person did, and `GET /setup` didn't say which provider is set up.
+- Fix: `GET /setup` names the saved provider and says whether its key is missing.
+  The wizard shows it, and sends a provider only when somebody types a Claude key or nothing is set up yet.
+  A Claude key goes to Anthropic's own address and leaves a saved Claude model as it is.
+- Avoid: Send only what the person answered, and leave the rest out of the plan (compare BB-347 and BB-369).
+- Locked by: `setup.test.ts`, `SetupWizard.test.tsx`, `test_setup_without_a_provider_answer_keeps_the_saved_one`.

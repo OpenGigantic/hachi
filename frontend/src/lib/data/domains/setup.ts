@@ -32,6 +32,8 @@ interface GatewayOnboardingState {
 interface GatewaySetupResponse {
   state: GatewayOnboardingState;
   needs_setup: boolean;
+  /** The provider that is already set up, or null while setup still has to pick one. */
+  provider: { kind: string; model: string; needs_key: boolean } | null;
   environment: {
     anthropic_env?: boolean;
     openai_env?: boolean;
@@ -86,26 +88,32 @@ interface WizardAnswers {
   channel: boolean;
 }
 
+/**
+ * Build the provider answer, or undefined to keep the provider that is set up.
+ *
+ * Claude is the only provider that the wizard offers, and typing its key is how a person
+ * chooses it. The key goes to Anthropic's own address (null), never to the saved server,
+ * and a saved Claude model stays.
+ *
+ * The gateway stores the raw `api_key` in the OS secret store and the process
+ * environment, and writes only the variable's name to the settings file.
+ */
+function buildProviderAnswer(key: string): Record<string, string | null> | undefined {
+  const saved = useStore.getState().setup.savedProvider;
+  const rawKey = key.trim();
+  if (saved && !rawKey) return undefined;
+  return {
+    kind: 'anthropic',
+    ...(saved?.kind === 'anthropic' ? {} : { model: 'claude-haiku-5-5' }),
+    base_url: null,
+    api_key_env: 'ANTHROPIC_API_KEY',
+    ...(rawKey ? { api_key: rawKey } : {}),
+  };
+}
+
 function buildApplyPlan(answers: WizardAnswers): Record<string, unknown> {
   const permissionTier = safetyToPermissionTier(answers.safety);
-
-  // Provider block: always anthropic (the only provider the wizard exposes).
-  // api_key_env is the conventional env-var name the gateway resolves the key
-  // from; the raw key itself is sent separately as `api_key` (below).
-  const provider: Record<string, string> = {
-    kind: 'anthropic',
-    model: 'claude-haiku-5-5',
-    api_key_env: 'ANTHROPIC_API_KEY',
-  };
-  // If the user typed a non-empty key, send the RAW secret as `api_key`. The
-  // gateway persists it to the OS secret store + process env under
-  // ANTHROPIC_API_KEY and records only the env-var name in config, so the raw key
-  // never lands in a config file. (Sending it as `api_key_ref` was the old bug:
-  // that field is a reference *name*, not a secret, so the key was dropped.)
-  const rawKey = answers.key.trim();
-  if (rawKey) {
-    provider.api_key = rawKey;
-  }
+  const provider = buildProviderAnswer(answers.key);
 
   // Integrations block: only include google if the user connected it.
   // "channel" (Slack/WhatsApp) has no capability id in the gateway config.
@@ -119,7 +127,7 @@ function buildApplyPlan(answers: WizardAnswers): Record<string, unknown> {
     tier: 'lightning',
     steps: ['welcome', 'provider', 'safety', 'finish'],
     answers: {
-      provider,
+      ...(provider ? { provider } : {}),
       permission_tier: permissionTier,
       ...(Object.keys(integrations).length > 0 ? { integrations } : {}),
     },
@@ -180,13 +188,20 @@ async function _loadSetupImpl(): Promise<void> {
       ? (rawTier as (typeof WIZARD_TIERS)[number])
       : 'lightning';
 
-    // Determine if an API key is already set in the environment.
-    const keyAlreadySet = Boolean(raw.environment?.anthropic_env);
+    // The saved provider decides whether a key is needed. A Claude key in the environment
+    // counts only while no provider is set up.
+    const saved = raw.provider;
+    const keyAlreadySet = saved ? !saved.needs_key : Boolean(raw.environment?.anthropic_env);
 
     store.hydrate({
       setup: {
         ...currentSetup,
         keyAlreadySet,
+        savedProvider: saved && {
+          kind: saved.kind,
+          model: saved.model,
+          needsKey: saved.needs_key,
+        },
         tier: selectedTier,
       },
     });

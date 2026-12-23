@@ -188,8 +188,10 @@ interface State extends ConversationHistory {
     channel: boolean;
     /** 'onboard' = full wizard; 'edit-provider' = provider/key step only */
     mode: 'onboard' | 'edit-provider';
-    /** True when the backend reports an API key is already configured in the environment */
+    /** True when the provider that setup would use already has the key it needs */
     keyAlreadySet: boolean;
+    /** The provider that is already set up; null while setup still has to pick one */
+    savedProvider?: { kind: string; model: string; needsKey: boolean } | null;
     /** Onboarding wizard tier; gates which setup steps + integrations appear. Distinct from `safety`. */
     tier: 'lightning' | 'recommended' | 'enhanced' | 'power';
     /** True once the wizard has been completed end-to-end; openSetup resets to step 0 when true. */
@@ -807,7 +809,7 @@ export const useStore = create<State & Actions>()(
                     ]
                   : s.routines;
               return {
-                setup: { ...s.setup, open: false, completed: true },
+                setup: { ...s.setup, open: false, completed: true, key: '' },
                 safety: su.safety,
                 routines: newRoutines,
               };
