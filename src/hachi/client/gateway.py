@@ -315,10 +315,10 @@ class GatewayClient:
         return self._post(f"/approvals/{request_id}", body) or {}
 
     def permissions_audit(self, limit: int = 50) -> list[AuditEntry]:
-        """GET /permissions/audit → list[AuditEntry]."""
+        """GET /permissions/audit → list[AuditEntry], newest first."""
         raw = self._get("/permissions/audit", limit=limit)
         items = raw if isinstance(raw, list) else []
-        return [AuditEntry.from_api(e) for e in items]
+        return [AuditEntry.from_api(e) for e in reversed(items)]
 
     # ------------------------------------------------------------------
     # Jobs
@@ -447,17 +447,23 @@ class GatewayClient:
         return self._get(f"/sessions/{session_id}") or {}
 
     def send_message(
-        self, session_id: str, text: str, timeout: float | None = None
+        self,
+        session_id: str,
+        text: str,
+        timeout: float | None = None,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
-        """POST /sessions/{session_id}/messages → raw dict {session_id, response}."""
-        return (
-            self._post(
-                f"/sessions/{session_id}/messages",
-                {"prompt": text},
-                timeout=timeout,
-            )
-            or {}
+        """POST /sessions/{session_id}/messages → raw dict {session_id, response, turn_id}.
+
+        The first event of the message's turn repeats ``request_id``. The gateway answers
+        a second request with the same one from the first.
+        """
+        body = (
+            {"prompt": text}
+            if request_id is None
+            else {"prompt": text, "idempotency_key": request_id}
         )
+        return self._post(f"/sessions/{session_id}/messages", body, timeout=timeout) or {}
 
     def interrupt_session(self, session_id: str, timeout: float = 10.0) -> bool:
         """POST /sessions/{session_id}/interrupt → whether a turn was told to stop."""

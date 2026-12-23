@@ -49,18 +49,18 @@ class PaletteItem:
 # Order and mnemonics EXACTLY match the help keymap in the design (Hachi Cockpit.dc.html).
 # ---------------------------------------------------------------------------
 VIEWS: tuple[ViewMeta, ...] = (
-    ViewMeta(view_id="chat",        label="chat",        mnemonic="c", altitude="focus"),
-    ViewMeta(view_id="dashboard",   label="dashboard",   mnemonic="d", altitude="cockpit"),
-    ViewMeta(view_id="agents",      label="agents",      mnemonic="a", altitude="cockpit"),
-    ViewMeta(view_id="tasks",       label="tasks",       mnemonic="t", altitude="cockpit"),
-    ViewMeta(view_id="approvals",   label="approvals",   mnemonic="p", altitude="cockpit"),
-    ViewMeta(view_id="governance",  label="governance",  mnemonic="g", altitude="cockpit"),
-    ViewMeta(view_id="memory",      label="memory",      mnemonic="m", altitude="cockpit"),
-    ViewMeta(view_id="skills",      label="skills",      mnemonic="k", altitude="cockpit"),
-    ViewMeta(view_id="audit",       label="audit",       mnemonic="l", altitude="cockpit"),
-    ViewMeta(view_id="resources",   label="resources",   mnemonic="r", altitude="cockpit"),
+    ViewMeta(view_id="chat", label="chat", mnemonic="c", altitude="focus"),
+    ViewMeta(view_id="dashboard", label="dashboard", mnemonic="d", altitude="cockpit"),
+    ViewMeta(view_id="agents", label="agents", mnemonic="a", altitude="cockpit"),
+    ViewMeta(view_id="tasks", label="tasks", mnemonic="t", altitude="cockpit"),
+    ViewMeta(view_id="approvals", label="approvals", mnemonic="p", altitude="cockpit"),
+    ViewMeta(view_id="governance", label="governance", mnemonic="g", altitude="cockpit"),
+    ViewMeta(view_id="memory", label="memory", mnemonic="m", altitude="cockpit"),
+    ViewMeta(view_id="skills", label="skills", mnemonic="k", altitude="cockpit"),
+    ViewMeta(view_id="audit", label="audit", mnemonic="l", altitude="cockpit"),
+    ViewMeta(view_id="resources", label="resources", mnemonic="r", altitude="cockpit"),
     ViewMeta(view_id="connections", label="connections", mnemonic="n", altitude="cockpit"),
-    ViewMeta(view_id="settings",    label="settings",    mnemonic="s", altitude="cockpit"),
+    ViewMeta(view_id="settings", label="settings", mnemonic="s", altitude="cockpit"),
 )
 
 # Lookup maps derived from VIEWS, built once at import time.
@@ -79,91 +79,62 @@ def view_by_mnemonic(char: str) -> ViewMeta | None:
 
 
 # ---------------------------------------------------------------------------
-# Per-view footer key hints.
-# Mirrors footerFor(v) in the design prototype exactly.
+# Footer key hints: only keys that have a handler in the screen or the view.
 # ---------------------------------------------------------------------------
+_MOVE = FooterKey("↑↓", "move")
+_SECTION = FooterKey("↑↓", "section")
+_DETAILS = FooterKey("↵", "details")
+_FILTER = FooterKey("/", "filter")
+
 _FOOTER_KEYS: dict[str, list[FooterKey]] = {
     "chat": [
         FooterKey("↵", "send"),
-        FooterKey("⇧↵", "newline"),
-        FooterKey("⌃K", "palette"),
+        FooterKey("⌃J", "new line"),
+        FooterKey("esc", "stop"),
         FooterKey("⌃O", "cockpit"),
-        FooterKey("⎋", "interrupt"),
     ],
     "dashboard": [
-        FooterKey("↵", "drill in"),
-        FooterKey("a", "approvals"),
+        FooterKey("p", "approvals"),
         FooterKey("t", "tasks"),
-        FooterKey("r", "resources"),
-        FooterKey("l", "ledger"),
+        FooterKey("l", "audit"),
     ],
-    "agents": [
-        FooterKey("↵", "trace"),
-        FooterKey("w", "watch"),
-        FooterKey("x", "cancel"),
-        FooterKey("r", "retry"),
-        FooterKey("d", "delegate"),
-        FooterKey("/", "filter"),
-    ],
-    "tasks": [
-        FooterKey("↵", "detail"),
-        FooterKey("P", "pause"),
-        FooterKey("Re", "resume"),
-        FooterKey("X", "cancel"),
-        FooterKey("R", "retry"),
-        FooterKey("/", "filter"),
-    ],
+    "agents": [_MOVE, _DETAILS, _FILTER],
+    "tasks": [_MOVE, FooterKey("←→", "tab"), _DETAILS, _FILTER],
     "approvals": [
         FooterKey("y", "allow"),
         FooterKey("A", "always"),
         FooterKey("n", "deny"),
-        FooterKey("␣", "select"),
-        FooterKey("Y", "all"),
-        FooterKey("N", "none"),
+        _DETAILS,
     ],
     "governance": [
-        FooterKey("e", "edit"),
+        _SECTION,
         FooterKey("T", "tier"),
-        FooterKey("G", "gate"),
-        FooterKey("H", "hot-reload"),
+        FooterKey("a", "apply"),
+        FooterKey("v", "revert"),
     ],
     "memory": [
         FooterKey("1-6", "layer"),
         FooterKey("/", "search"),
-        FooterKey("e", "edit"),
+        FooterKey("a", "add"),
         FooterKey("x", "delete"),
-        FooterKey("a", "add fact"),
     ],
-    "skills": [
-        FooterKey("↵", "3-pass"),
-        FooterKey("E", "edit"),
-        FooterKey("n", "new"),
-        FooterKey("x", "uninstall"),
-        FooterKey("/", "filter"),
-    ],
-    "audit": [
-        FooterKey("f", "follow"),
-        FooterKey("/", "filter"),
-        FooterKey("w", "watch ⚠"),
-        FooterKey("E", "export"),
-    ],
-    "resources": [
-        FooterKey("r", "refresh"),
-        FooterKey("↔", "scope"),
-        FooterKey("↵", "filter audit"),
-    ],
-    "connections": [
-        FooterKey("+", "add"),
-        FooterKey("t", "test"),
-        FooterKey("r", "retry"),
-        FooterKey("d", "disconnect"),
-    ],
-    "settings": [
-        FooterKey("e", "edit"),
-        FooterKey("m", "switch model"),
-        FooterKey("✓", "validate"),
-    ],
+    "skills": [_MOVE, _DETAILS, _FILTER],
+    "audit": [_MOVE, _DETAILS, _FILTER],
+    "resources": [FooterKey("⌃R", "refresh")],
+    "connections": [_MOVE, FooterKey("e", "on or off"), _FILTER],
+    "settings": [_SECTION, FooterKey("m", "switch model")],
 }
+
+
+def common_keys(view_id: str) -> list[FooterKey]:
+    """Return the hints for the keys that work in every view.
+
+    A question mark is ordinary text in the chat, so the help key is left out there.
+    """
+    commands, leave = FooterKey("⌃K", "commands"), FooterKey("⌃Q", "quit")
+    if view_id == "chat":
+        return [commands, leave]
+    return [FooterKey("⌃O", "chat"), commands, FooterKey("?", "help"), leave]
 
 
 def footer_keys(view_id: str) -> list[FooterKey]:
@@ -175,65 +146,33 @@ def footer_keys(view_id: str) -> list[FooterKey]:
 
 
 # ---------------------------------------------------------------------------
-# Command palette items.
-# Mirrors paletteAll() in the design prototype.
+# Command palette items. CommandPalette runs each action.
 # ---------------------------------------------------------------------------
+_DO = (
+    ("approve all pending", "", "do:approve_all"),
+    ("stop the running task", "", "do:stop_task"),
+    ("switch model, in settings", "", "do:switch_model"),
+    ("change the tier, in governance", "", "do:change_tier"),
+    ("add a fact about you to memory", "", "do:add_fact"),
+    ("quit", "⌃Q", "do:quit"),
+)
+_OPEN = (
+    ("the approval that waits", "", "open:approval"),
+    ("memory: facts about you", "", "open:memory_user"),
+    ("memory: blocked writes", "", "open:memory_blocked"),
+    ("keyboard shortcuts", "?", "open:help"),
+)
+
 
 def palette_items() -> list[PaletteItem]:
     """Return the full command palette item list.
 
     Items are grouped by section in order: 'go to', 'do', 'open'.
-    The screen filters this list by the user's search query.
+    The palette filters this list by what the person types.
     """
-    # --- go to ---
-    items: list[PaletteItem] = [
-        PaletteItem(
-            section="go to",
-            label=v.label,
-            key=f"g{v.mnemonic}",
-            action=f"go:{v.view_id}",
-        )
-        for v in VIEWS
+    views = [(view.label, f"g{view.mnemonic}", f"go:{view.view_id}") for view in VIEWS]
+    return [
+        *(PaletteItem("go to", *item) for item in views),
+        *(PaletteItem("do", *item) for item in _DO),
+        *(PaletteItem("open", *item) for item in _OPEN),
     ]
-
-    # --- do ---
-    items.extend([
-        PaletteItem(
-            section="do", label="approve all pending",
-            key="", action="do:approve_all",
-        ),
-        PaletteItem(
-            section="do", label="require approval for ungated tools",
-            key="G", action="do:gate_ungated",
-        ),
-        PaletteItem(
-            section="do", label="switch model",
-            key="m", action="do:switch_model",
-        ),
-        PaletteItem(
-            section="do", label="compact memory now",
-            key="", action="do:compact_memory",
-        ),
-        PaletteItem(
-            section="do", label="export audit (jsonl)",
-            key="E", action="do:export_audit",
-        ),
-    ])
-
-    # --- open ---
-    items.extend([
-        PaletteItem(
-            section="open", label="session: AI funding one-pager",
-            key="", action="open:session_latest",
-        ),
-        PaletteItem(
-            section="open", label="skill: research-protocol",
-            key="", action="open:skill_research",
-        ),
-        PaletteItem(
-            section="open", label='memory: "Acme raised $40M"',
-            key="", action="open:memory_latest",
-        ),
-    ])
-
-    return items

@@ -143,6 +143,11 @@ class ApprovalModal(ModalScreen[None]):
         self._approval = approval
         self._cockpit_screen = cockpit_screen
 
+    @property
+    def request_id(self) -> str:
+        """The request that the window asks about."""
+        return self._approval.id
+
     def compose(self) -> ComposeResult:
         """Yield the approval dialog layout."""
         ap = self._approval

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from hachi.core.display import EMPTY_VALUE
-from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.views.row_filter import FilterableView
 from hachi.tui.cockpit.views.table import (
     CockpitTable,
     InspectorAction,
@@ -126,16 +126,15 @@ def _conn_inspector(
     if conn.status in ("none", "blocked"):
         fields.append(InspectorField(divider=True))
         fields.append(
-            InspectorField(line=True, value="not connected; configure in settings", color=_DIM)
+            InspectorField(line=True, value="not connected; set it up in the web UI", color=_DIM)
         )
-    actions: list[InspectorAction] = [
-        InspectorAction(key="e", label="enable / configure", primary=True, action="enable"),
-        InspectorAction(key="d", label="disable", primary=False, action="disable"),
-    ]
+    actions: list[InspectorAction] = []
+    if conn.source == "capability":
+        actions = [InspectorAction(key="e", label="turn on or off", primary=True, action="enable")]
     return fields, actions, f"connection · {conn.name}"
 
 
-class ConnectionsView(CockpitView):
+class ConnectionsView(FilterableView):
     """MCP / integration connections table (isTable view).
 
     Columns: health · connection · tools.
@@ -176,7 +175,9 @@ class ConnectionsView(CockpitView):
         self._data = data
         caps = data.capabilities()
         servers, _ = data.mcp()
-        self._conns = [_from_capability(c) for c in caps] + [_from_mcp(s) for s in servers]
+        self._conns = self._filtered(
+            [_from_capability(c) for c in caps] + [_from_mcp(s) for s in servers]
+        )
         self._rebuild()
 
     def _build_rows(self) -> list[TableRow]:
@@ -223,29 +224,15 @@ class ConnectionsView(CockpitView):
                 inspector_fields=fields,
                 inspector_actions=actions,
                 inspector_title=title,
+                countdown=self._filter_note,
                 empty_text="no connections configured",
             )
         )
 
     def move_selection(self, delta: int) -> None:
         """Move table selection and rebuild the inspector for the new row."""
-        table = self.query_one(CockpitTable)
-        table.move_selection(delta)
-        fields, actions, title = self._inspector_for_index(table.selected_index)
-        table.load(
-            TableContent(
-                columns=[
-                    TableColumn("health", 22),
-                    TableColumn("connection", grow=True),
-                    TableColumn("tools", 7, align="right"),
-                ],
-                rows=self._build_rows(),
-                inspector_fields=fields,
-                inspector_actions=actions,
-                inspector_title=title,
-                empty_text="no connections configured",
-            )
-        )
+        self.query_one(CockpitTable).move_selection(delta)
+        self._rebuild()
 
     def toggle_inspector(self) -> None:
         """Show/hide the connection detail inspector panel."""
@@ -272,7 +259,7 @@ class ConnectionsView(CockpitView):
             # MCP servers don't have a toggle endpoint: surface a hint.
             if hasattr(cockpit_screen, "notify_toast"):
                 cockpit_screen.notify_toast(
-                    f"{conn.name} is an MCP server; configure in settings", glyph="◈"
+                    f"{conn.name} is an MCP server. Change it with: hachi mcp", glyph="◈"
                 )
             return
 
@@ -282,11 +269,11 @@ class ConnectionsView(CockpitView):
         if cap is None:
             return
         new_enabled = not cap.enabled
-        self._data.set_capability(cap.id, enabled=new_enabled)
+        saved = self._data.set_capability(cap.id, enabled=new_enabled)
 
         # Re-fetch so the table reflects the persisted state.
         self.populate(self._data)
 
-        state_label = "enabled" if new_enabled else "disabled"
+        state_label = ("enabled" if new_enabled else "disabled") if saved else "not changed"
         if hasattr(cockpit_screen, "notify_toast"):
             cockpit_screen.notify_toast(f"{cap.name} {state_label}", glyph="◈")

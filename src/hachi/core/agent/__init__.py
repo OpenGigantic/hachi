@@ -44,7 +44,11 @@ if TYPE_CHECKING:
         SubAgentStatus,
         reports_failure,
     )
-    from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, ToolResultBlocks
+    from hachi.core.agent._tool_results import (
+        TOOL_RESULT_CHARS,
+        TOOL_THREAD_PREFIX,
+        ToolResultBlocks,
+    )
     from hachi.core.agent._tool_time import take_time
     from hachi.core.agent._turn_context import TurnContext
     from hachi.core.agent._turn_notice import TurnEnding, read_ending, what_happened
@@ -76,6 +80,7 @@ _EXPORTS = {
     "SubAgentStatus": "_sub_agent",
     "reports_failure": "_sub_agent",
     "TOOL_RESULT_CHARS": "_tool_results",
+    "TOOL_THREAD_PREFIX": "_tool_results",
     "ToolResultBlocks": "_tool_results",
     "take_time": "_tool_time",
     "TurnContext": "_turn_context",
@@ -89,6 +94,7 @@ _EXPORTS = {
 __all__ = [
     "DEFAULT_SUB_AGENT_MODEL",
     "TOOL_RESULT_CHARS",
+    "TOOL_THREAD_PREFIX",
     "DelegationTerms",
     "DirectSpending",
     "ExecutionLoop",

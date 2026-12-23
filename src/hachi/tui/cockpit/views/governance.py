@@ -34,7 +34,7 @@ from hachi.tui.theme import (
 if TYPE_CHECKING:
     from textual.app import ComposeResult
 
-    from hachi.client.models import SpendLimits
+    from hachi.client.models import ConfigSnapshot, SpendLimits
     from hachi.tui.cockpit.data import CockpitData
 
 _ASK_BEFORE_NOTE = (
@@ -46,7 +46,9 @@ _RAIL_ITEMS = ["Permissions", "Budgets", "Approval Rules", "Safety", "Integratio
 
 def _tier_rules_text(tier: str) -> Text:
     """Say what Hachi does alone, after asking, and never in *tier*."""
-    rules = TIER_DESCRIPTIONS.get(tier, TIER_DESCRIPTIONS["sandbox"])
+    rules = TIER_DESCRIPTIONS.get(tier)
+    if rules is None:
+        return Text("  not loaded\n", style=MUTED)
     t = Text()
     for label, color, actions in (
         ("on its own", GREEN, rules.alone),
@@ -89,7 +91,7 @@ def _permissions_text(cfg: object, risky_ungated: list) -> Text:  # type: ignore
         n = len(risky_ungated)
         t.append(f"{n} integration tools run WITHOUT an approval gate:\n", style=DANGER)
         t.append(f"  {names}\n", style=MUTED)
-        t.append("  [G] require approval for all of these  (recommended)\n", style=NAVY)
+        t.append("  [T] change the tier, so that Hachi asks first\n", style=NAVY)
         t.append("\n")
 
     t.append(f"  edits write {permissions_hint()}\n", style=MUTED)
@@ -119,7 +121,7 @@ def _budgets_text(limits: SpendLimits | None) -> Text:
         t.append(f"  {label}  ", style=MUTED)
         t.append(f"{cap or unset}\n", style=GREEN if cap else MUTED)
     t.append("\n  Budget caps are enforced by the gateway before each LLM call.\n", style=MUTED)
-    t.append("  [e] edit caps\n", style=NAVY)
+    t.append("  Set them under [limits] in settings.toml or in the web UI.\n", style=MUTED)
     return t
 
 
@@ -129,22 +131,23 @@ def _approval_rules_text(tier: str) -> Text:
     t.append(f"  tier: {tier}\n\n", style=MUTED)
     t.append(_tier_rules_text(tier))
     t.append("\n")
-    t.append("  [e] edit rules\n", style=NAVY)
+    t.append("  [T] change tier\n", style=NAVY)
     return t
 
 
-def _safety_text() -> Text:
+def _safety_text(cfg: ConfigSnapshot, blocked_writes: int) -> Text:
+    """Render the Safety pane with what the gateway reports."""
     t = Text()
     t.append("safety\n\n", style=f"bold {FOREGROUND}")
-    t.append("  prompt guard      ", style=MUTED)
-    t.append("enabled ✓\n", style=GREEN)
-    t.append("  memory guard      ", style=MUTED)
-    t.append("enabled ✓\n", style=GREEN)
-    t.append("  tool call signing ", style=MUTED)
-    t.append("enabled ✓\n", style=GREEN)
-    t.append("  sub-agent sandbox ", style=MUTED)
-    t.append("enabled ✓\n\n", style=GREEN)
-    t.append("  [T] change tier\n", style=NAVY)
+    asks = "always" if cfg.asks_before_sending else "as the tier says"
+    for label, value in (
+        ("tier                    ", cfg.tier),
+        ("asks before sending data", asks if cfg.tier in TIER_DESCRIPTIONS else ""),
+        ("blocked memory writes   ", str(blocked_writes)),
+    ):
+        t.append(f"  {label}  ", style=MUTED)
+        t.append(f"{value or 'not loaded'}\n", style=NAVY)
+    t.append("\n  [T] change tier\n", style=NAVY)
     return t
 
 
@@ -270,7 +273,7 @@ class GovernanceView(CockpitView):
         elif self._selected == 2:
             pane.update(_approval_rules_text(cfg.tier))
         elif self._selected == 3:
-            pane.update(_safety_text())
+            pane.update(_safety_text(cfg, len(self._data.memory().blocked)))
         else:
             pane.update(_integrations_text(caps))
 
@@ -288,54 +291,35 @@ class GovernanceView(CockpitView):
     # Authoring actions (keyed a/v from CockpitScreen.on_key)
     # ------------------------------------------------------------------
 
-    def _first_dirty_target(self) -> str | None:
+    def _first_target(self) -> str | None:
         """Return the name of the first authoring target, or None if none exist."""
-        if self._data is None:
-            return None
-        targets = self._data.authoring_targets()
-        if not targets:
-            return None
-        return str(targets[0].name)
+        targets = self._data.authoring_targets() if self._data else []
+        return str(targets[0].name) if targets else None
 
     def authoring_apply(self) -> None:
-        """Apply the pending patch for the first authoring target.
-
-        After the call the view re-renders and a toast is shown on the screen.
-        Gracefully no-ops when there is no target or no data.
-        """
-        if self._data is None:
+        """Apply the change that waits for the first authoring target (key: a)."""
+        name = self._first_target()
+        if self._data is None or name is None:
+            self._toast("no skill file to change", "◈")
             return
-        name = self._first_dirty_target()
-        if name is None:
-            screen: Any = self.app.screen
-            if hasattr(screen, "notify_toast"):
-                screen.notify_toast("no authoring targets to apply", glyph="◈")
-            return
-        self._data.authoring_apply(name)
+        applied = self._data.authoring_apply(name)
         self._render_pane()
-        screen = self.app.screen
-        if hasattr(screen, "notify_toast"):
-            screen.notify_toast(f"{name} applied · re-indexed", glyph="✓")
+        self._toast(f"{name} applied" if applied else f"no change waits for {name}", "◈")
 
     def authoring_revert(self) -> None:
-        """Revert the first authoring target to disk.
-
-        After the call the view re-renders and a toast is shown on the screen.
-        Gracefully no-ops when there is no target or no data.
-        """
-        if self._data is None:
+        """Take back the last change to the first authoring target (key: v)."""
+        name = self._first_target()
+        if self._data is None or name is None:
+            self._toast("no skill file to change", "◈")
             return
-        name = self._first_dirty_target()
-        if name is None:
-            screen: Any = self.app.screen
-            if hasattr(screen, "notify_toast"):
-                screen.notify_toast("no authoring targets to revert", glyph="◈")
-            return
-        self._data.authoring_revert(name)
+        reverted = self._data.authoring_revert(name)
         self._render_pane()
-        screen = self.app.screen
+        self._toast(f"{name} reverted" if reverted else f"no change to take back in {name}", "◈")
+
+    def _toast(self, message: str, glyph: str) -> None:
+        screen: Any = self.app.screen
         if hasattr(screen, "notify_toast"):
-            screen.notify_toast(f"{name} reverted to disk", glyph="⟳")
+            screen.notify_toast(message, glyph=glyph)
 
     def change_tier(self) -> None:
         """Cycle the permission tier: sandbox → guided → unrestricted (key: T).
@@ -365,6 +349,4 @@ class GovernanceView(CockpitView):
             message = f"{next_tier} saved, but the stricter tier {tier_now} applies"
         else:
             message = f"tier → {next_tier}"
-        screen: Any = self.app.screen
-        if hasattr(screen, "notify_toast"):
-            screen.notify_toast(message, glyph="⟳" if saved else "!")
+        self._toast(message, "⟳" if saved else "!")

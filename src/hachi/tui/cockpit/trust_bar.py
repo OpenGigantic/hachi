@@ -140,6 +140,7 @@ class TrustBar(Widget):
     _snapshot: TrustBarSnapshot | None = None
     _view_label: str = "dashboard"
     _approval_count: int = 0
+    _is_working: bool = False
     _frame: reactive[int] = reactive(0)
 
     def compose(self) -> ComposeResult:
@@ -160,6 +161,8 @@ class TrustBar(Widget):
         snapshot: TrustBarSnapshot,
         view_label: str = "",
         approval_count: int | None = None,
+        *,
+        is_working: bool = False,
     ) -> None:
         """Update the trust bar with new data and re-render.
 
@@ -167,8 +170,10 @@ class TrustBar(Widget):
             snapshot: The TrustBarSnapshot from CockpitData.trust_bar().
             view_label: Human-readable name of the currently active view.
             approval_count: Override the approval count (defaults to snapshot value).
+            is_working: Whether the chat waits for an answer.
         """
         self._snapshot = snapshot
+        self._is_working = is_working
         self._view_label = view_label
         if approval_count is not None:
             self._approval_count = approval_count
@@ -202,11 +207,9 @@ class TrustBar(Widget):
 
         # tier badge
         if snap:
-            tier = snap.tier or "guided"
+            tier = snap.tier
             tier_fg, _tier_bg = _tier_style(tier)
             t.append(tier, style=f"bold {tier_fg}")
-        else:
-            t.append("guided", style=f"bold {NAVY}")
 
         # center view label (padded)
         center = f"  {self._view_label}  " if self._view_label else ""
@@ -217,6 +220,8 @@ class TrustBar(Widget):
         t.append(frame_glyph, style=AMBER)
         if snap and snap.active_job_count > 0:
             t.append(f"  working · {snap.active_job_count} active", style=MUTED)
+        elif self._is_working:
+            t.append("  working", style=MUTED)
         else:
             t.append("  on watch", style=MUTED)
 

@@ -11,9 +11,10 @@ import httpx
 import pytest
 from textual.app import App, ComposeResult
 from textual.pilot import Pilot
-from textual.widgets import Input, Static
+from textual.widgets import Static
 
 from hachi.client.gateway import GatewayClient
+from hachi.tui.cockpit.composer import Composer
 from hachi.tui.cockpit.data import CockpitData
 from hachi.tui.cockpit.trust_bar import TrustBar
 from hachi.tui.cockpit.views.chat import ChatView
@@ -195,7 +196,7 @@ def _chat_transcript(monkeypatch: pytest.MonkeyPatch, stream: bytes) -> str:
         async with _ChatHost().run_test(headless=True, size=(160, 60)) as pilot:
             chat = pilot.app.query_one(ChatView)
             chat.populate(CockpitData(GatewayClient("http://gateway.test")))
-            composer = chat.query_one(Input)
+            composer = chat.query_one(Composer)
             composer.focus()
             composer.value = "hello"
             await pilot.press("enter")

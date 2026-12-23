@@ -136,12 +136,13 @@ class SettingsView(CockpitView):
         except ValueError:
             next_idx = 0
         next_model = model_ids[next_idx]
-        self._data.switch_model(next_model)
+        saved = self._data.switch_model(next_model)
         # Re-populate so the displayed model reflects the change.
         self._refresh_panels()
+        message = f"model → {next_model}" if saved else "model not changed"
         scr2: Any = self.app.screen
         if hasattr(scr2, "notify_toast"):
-            scr2.notify_toast(f"model → {next_model}", glyph="⟳")
+            scr2.notify_toast(message, glyph="⟳" if saved else "!")
 
     # ------------------------------------------------------------------
     # Internal rendering
@@ -183,21 +184,19 @@ class SettingsView(CockpitView):
         cfg = self._data.config() if self._data else None
         model_list = self._data.models() if self._data else []
 
-        provider = cfg.provider_kind if cfg else "anthropic"
+        provider = cfg.provider_kind if cfg else EMPTY_VALUE
         model = cfg.model if cfg else EMPTY_VALUE
-        tier = cfg.tier if cfg else "guided"
+        tier = cfg.tier if cfg else EMPTY_VALUE
 
         t = Text()
         t.append("Provider & model\n\n", style=FOREGROUND)
 
         t.append("provider  ", style=_DIM)
-        t.append(f"{provider}  ", style=MUTED)
-        t.append("[change]\n", style=NAVY)
+        t.append(f"{provider}\n", style=MUTED)
 
         t.append("model     ", style=_DIM)
         t.append(f"{model}  ", style=MUTED)
-        t.append("[m] switch  ", style=NAVY)
-        t.append("[v] validate\n", style=GREEN)
+        t.append("[m] switch\n", style=NAVY)
 
         # List allowed models from API
         if model_list:
@@ -208,8 +207,7 @@ class SettingsView(CockpitView):
             t.append(f"{labels}\n", style=MUTED)
         else:
             t.append("allowed   ", style=_DIM)
-            t.append("haiku · sonnet · opus  ", style=MUTED)
-            t.append("(guardrail)\n", style=_DIM)
+            t.append(f"{EMPTY_VALUE}\n", style=MUTED)
 
         t.append("tier      ", style=_DIM)
         t.append(f"{tier}\n", style=MUTED)
@@ -219,7 +217,8 @@ class SettingsView(CockpitView):
         t.append("\n")
         t.append(
             "providers: anthropic · openai-compatible · openrouter · groq"
-            " · together · deepseek · gemini · ollama\n",
+            " · together · deepseek · gemini · ollama\n"
+            "To use another one, quit and run: hachi quickstart\n",
             style=_DIM,
         )
         return t
@@ -227,17 +226,15 @@ class SettingsView(CockpitView):
     def _section_memory(self) -> Text:
         """Build the memory section from ConfigSnapshot flags."""
         cfg = self._data.config() if self._data else None
-        history = cfg.enable_session_history if cfg else True
-        semantic = cfg.enable_semantic_memory if cfg else True
-
         t = Text()
         t.append("Memory\n\n", style=FOREGROUND)
-
-        t.append("session history   ", style=_DIM)
-        t.append("on\n" if history else "off\n", style=GREEN if history else MUTED)
-
-        t.append("semantic memory   ", style=_DIM)
-        t.append("on\n" if semantic else "off\n", style=GREEN if semantic else MUTED)
+        for label, is_on in (
+            ("session history   ", cfg.enable_session_history if cfg else None),
+            ("semantic memory   ", cfg.enable_semantic_memory if cfg else None),
+        ):
+            t.append(label, style=_DIM)
+            state = EMPTY_VALUE if is_on is None else "on" if is_on else "off"
+            t.append(f"{state}\n", style=GREEN if is_on else MUTED)
 
         t.append("\n")
         t.append(
@@ -248,20 +245,15 @@ class SettingsView(CockpitView):
         return t
 
     def _section_subagents(self) -> Text:
-        """Build the sub-agents section with model defaults."""
+        """Build the sub-agents section with the model they use."""
         cfg = self._data.config() if self._data else None
-        model = cfg.model if cfg else "claude-haiku-4-5"
+        model = cfg.model if cfg else EMPTY_VALUE
 
         t = Text()
         t.append("Sub-agents\n\n", style=FOREGROUND)
 
         t.append("default model     ", style=_DIM)
-        t.append(f"{model}  ", style=MUTED)
-        t.append("(cost-aware)\n", style=_DIM)
-
-        t.append("per-role model    ", style=_DIM)
-        t.append("researcher→haiku · coder→sonnet  ", style=MUTED)
-        t.append("[e]\n", style=NAVY)
+        t.append(f"{model}\n", style=MUTED)
 
         t.append("\n")
         t.append(
@@ -278,8 +270,6 @@ class SettingsView(CockpitView):
         t.append("Appearance\n\n", style=FOREGROUND)
         t.append("theme     ", style=_DIM)
         t.append("hachi (warm-dark)\n", style=MUTED)
-        t.append("font      ", style=_DIM)
-        t.append("JetBrains Mono\n", style=MUTED)
         t.append("palette   ", style=_DIM)
         t.append(
             "brand #E25A44 · navy #7C9BD1 · amber #E0922E · green #3F9D6B\n",
@@ -290,30 +280,15 @@ class SettingsView(CockpitView):
     def _section_setup(self) -> Text:
         """Build the setup wizard section from SetupState."""
         state = self._data.setup() if self._data else None
-        needs = state.needs_setup if state else False
-        steps = state.completed_steps if state else ()
-        tier = state.selected_tier if state else EMPTY_VALUE
-        env_ok = state.anthropic_env if state else False
 
         t = Text()
         t.append("Setup wizard\n\n", style=FOREGROUND)
-
-        t.append("tier         ", style=_DIM)
-        t.append(f"{tier}\n", style=MUTED)
-
-        t.append("api key env  ", style=_DIM)
-        t.append("ok\n" if env_ok else "missing\n", style=GREEN if env_ok else BRAND)
-
-        t.append("steps done   ", style=_DIM)
-        t.append(f"{len(steps)}\n", style=MUTED)
-
-        if needs:
-            t.append("\n")
-            t.append("[s] open setup wizard  ", style=NAVY)
-            t.append("(setup incomplete)\n", style=BRAND)
+        if state is None:
+            t.append("not loaded\n", style=MUTED)
+        elif state.needs_setup:
+            t.append("Setup isn't finished.\n", style=BRAND)
+            t.append("Quit, and run: hachi quickstart\n", style=MUTED)
         else:
-            t.append("\n")
-            t.append("Setup complete  ", style=GREEN)
-            t.append("✓\n", style=GREEN)
-
+            t.append("Setup complete  ✓\n", style=GREEN)
+            t.append("To go through it again, quit and run: hachi quickstart\n", style=MUTED)
         return t

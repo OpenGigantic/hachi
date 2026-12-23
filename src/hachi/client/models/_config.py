@@ -32,8 +32,8 @@ class ConfigSnapshot:
     model: str
     tier: str  # "sandbox" | "guided" | "unrestricted"
     safety: str  # "guarded" | "standard" | "open"
-    enable_session_history: bool
-    enable_semantic_memory: bool
+    enable_session_history: bool | None  # None until the gateway has reported it
+    enable_semantic_memory: bool | None
     limits: SpendLimits | None  # None until the gateway has reported them
     tier_notice: str | None = None  # why the tier isn't the saved one, or can't be known
     asks_before_sending: bool = False  # in every tier, because of a setting

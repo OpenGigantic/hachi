@@ -462,15 +462,26 @@ tests/unit/tools/test_guided_command_execution.py,Security & Trust
 tests/unit/tools/test_keyword_memory_tools.py,Memory & Context
 tests/unit/tui/cockpit/test_chat_approval_modal.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_default_view.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_chat_history.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_chat_scrolling.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_keys_and_help.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_real_values.py,CLI & Terminal UI
+tests/unit/cli/test_cockpit_demo.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_stop.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_unanswered_turn.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_data_dashboard.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_data_fallback.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_screen_boundaries.py,CLI & Terminal UI
 tests/unit/cli/test_activity_log.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_composer.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_memory_view_actions.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_spend_cap_display.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_transcript.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_tui_error_boundaries.py,CLI & Terminal UI
+tests/integration/test_tui_resume.py,CLI & Terminal UI
+tests/integration/test_tui_stop_and_quit.py,CLI & Terminal UI
+tests/integration/test_tui_turns.py,CLI & Terminal UI
+tests/unit/cli/test_exit_with_running_command.py,CLI & Terminal UI
 tests/unit/webui/test_webui_assets.py,CLI & Terminal UI
 tests/integration/test_sandbox_tier_session.py,Security & Trust
 tests/unit/core/security/test_read_only_tier.py,Security & Trust

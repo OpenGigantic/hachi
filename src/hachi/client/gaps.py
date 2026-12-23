@@ -1,9 +1,8 @@
 """Hachi Cockpit placeholder / gap data.
 
-Provides representative placeholder values for every model type so the cockpit
-is always demonstrable even when the gateway is unreachable or an endpoint
-errors.  Values mirror the mock data baked into the Hachi Cockpit design HTML
-(the ``state`` / ``tableData`` / ``inspectorData`` objects).
+Provides representative placeholder values for every model type, for the cockpit's
+demo, which runs without a gateway.  Values mirror the mock data baked into the Hachi
+Cockpit design HTML (the ``state`` / ``tableData`` / ``inspectorData`` objects).
 
 Expose ``DATA_GAPS``, a frozenset naming any domain still considered preview
 (currently empty, all endpoints are wired).
@@ -45,6 +44,8 @@ from hachi.core.display import EMPTY_VALUE
 
 # Domains still considered preview (none at this time; all endpoints are wired).
 DATA_GAPS: frozenset[str] = frozenset()
+
+TIER_NOT_LOADED = "The gateway can't be reached, so the tier in force is unknown."
 
 
 # ---------------------------------------------------------------------------
@@ -437,7 +438,7 @@ def placeholder_config() -> ConfigSnapshot:
         enable_session_history=True,
         enable_semantic_memory=True,
         limits=None,
-        tier_notice="The gateway can't be reached, so the tier in force is unknown.",
+        tier_notice=TIER_NOT_LOADED,
     )
 
 

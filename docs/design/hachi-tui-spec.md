@@ -145,7 +145,8 @@ The solution is that focus determines the keymap:
 
 - When a text input is focused (chat composer, a filter box, an edit field), printable keys type.
   Navigation happens via chords (`⌃`/`Alt`), slash commands (`/…`), and the palette (`⌃K`).
-  `Esc` interrupts the turn or blurs the input.
+  `Esc` interrupts the turn, keeps a draft, and blurs an empty input.
+  A key that isn't a shortcut then starts a message.
 - When no text input is focused (any cockpit data view), single-key hotkeys are live (k9s/LazyGit style): `j/k` move, `↵` inspect, `/` filter, `:` command, letters do context actions.
   `Esc` goes up the breadcrumb.
 
@@ -227,7 +228,7 @@ This is the evolution of today's `SessionScreen`.
 
 Interactions:
 
-- Composer: `↵` send, `⇧↵` newline, `↑/↓` history recall (when the slash menu is hidden), `/` opens the slash palette (the existing 20 commands), `⎋` graceful interrupt of the running turn.
+- Composer: `↵` send, `⌃J` or `⇧↵` newline (many terminals send `⇧↵` as `↵`), `↑/↓` history recall (when the slash menu is hidden), `/` opens the slash palette (the existing 20 commands), `⎋` graceful interrupt of the running turn.
 - Cards: tool calls and delegations render as collapsible inline cards (reuse `ToolCard`).
   `↵` on a card opens the Inspector with the full request and result, or the full agent trace for a delegation card.
   Cards stream status live.
@@ -716,8 +717,9 @@ The full keymap, grouped by the four view groups plus global and context keys.
 Reuses `HelpModal`.
 Lists the `g<letter>` mnemonics, the palette, and the current screen's context keys.
 
-### Quick session switcher (`⌃J`)
+### Quick session switcher (not built)
 
+`⌃J` starts a new line in the composer, so the switcher needs another key.
 A small overlay listing active and recent sessions to jump between conversations (multi-session supervision), each with its state glyph and spend.
 
 ## User flows (keystroke-level)
@@ -812,7 +814,6 @@ Rare = overlays.
 | Interrupt | `⎋` (chat) / `⌃C` | stop turn / cancel in-flight |
 | Refresh | `⌃R` | re-pull snapshot |
 | Help | `?` | cheat-sheet |
-| Session switch | `⌃J` | jump between conversations |
 
 Discoverability principles:
 
@@ -827,7 +828,7 @@ Discoverability principles:
 ```
 GLOBAL (any focus)
   ⌃K            command palette            ⌃O   altitude toggle (focus/cockpit)
-  ⌃J            session switcher           ⌃R   refresh snapshot
+  ⌃J            new line (composer)        ⌃R   refresh snapshot
   ⌃W            notifications history      ?    help / keymap
   ⌃C            interrupt / cancel         ⌃Q   quit
 

@@ -31,7 +31,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from hachi.core.agent import _safety_guards, _spend_guard
-from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, ToolResultBlocks
+from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, TOOL_THREAD_PREFIX, ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, unfinished_note
 from hachi.core.events import (
@@ -482,7 +482,7 @@ class ExecutionLoop:
         # max_workers=4 is conservative for I/O-bound tools; does not starve other
         # concurrent sessions since each session's loop uses its own pool.
         self._tool_pool = concurrent.futures.ThreadPoolExecutor(
-            max_workers=4, thread_name_prefix="hachi-tool"
+            max_workers=4, thread_name_prefix=TOOL_THREAD_PREFIX
         )
         # Emitted once per ExecutionLoop instance when no budget is configured (budget nudge).
         self._nudge_emitted: bool = False

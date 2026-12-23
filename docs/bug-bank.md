@@ -4989,3 +4989,128 @@ The agent pays far more attention to a comment beside the function than to a doc
   Between Latin or Cyrillic letters, or several in a row, they are still refused, and the search for instructions still ignores all of them.
 - Avoid: Before you refuse a character, check which languages are written with it.
 - Locked by: `tests/test_memory_guard.py`.
+### BB-433: The terminal UI showed each answer one turn late
+
+- Symptom: From the second message on, the chat showed the answer of the turn before.
+  An approval in a later turn was never shown, so the turn waited for nothing until it was denied.
+  A message sent while Hachi worked mixed both turns.
+- Root cause: BB-431 named the turn of every event, but the chat didn't read the name.
+  It stopped its stream as soon as the request was answered, before it had read the turn's last events.
+  The next stream started with those, and the old end of turn closed the new reply.
+- Fix: The chat sends a key with each message and learns its turn from `session.chat.started`.
+  `ConversationTurns` in `tui/cockpit/chat_turn.py` gives every event to its turn and drops the events of others.
+  The answer to the request is the final text, and one stream stays open until the last open turn has ended.
+  What Hachi writes after a tool call is a new line below it, and a tool's line changes when the tool finishes.
+- Avoid: Don't apply an event to the message on the screen.
+  Test a conversation of at least two quick messages against a real gateway, because a fake stream doesn't repeat old events.
+- Locked by: `tests/integration/test_tui_turns.py` and `tests/unit/tui/cockpit/test_transcript.py`.
+
+### BB-434: A chat longer than the screen couldn't be read
+
+- Symptom: Only the first screen of a long answer was visible in the terminal UI.
+  Later questions and answers were below the screen, and no key and no mouse wheel moved the text.
+- Root cause: The transcript was as high as the screen, so its text was cut off there and nothing was left to scroll.
+- Fix: The transcript is as high as its text, inside a pane that scrolls.
+  The pane follows new text until the reader scrolls up, and again when the reader is back at the end.
+  Page Up and Page Down scroll while the composer has the focus, and so do Home and End while it is empty.
+- Avoid: Test a view with more text than fits on the screen, and read its last line.
+  Textual's `anchor` lets go at the end when somebody scrolls down there, so `ChatView` holds on again before it adds text.
+- Locked by: `tests/unit/tui/cockpit/test_chat_scrolling.py`.
+
+### BB-435: The chat input lost what people typed and pasted
+
+- Symptom: A paste of several lines arrived as its first line.
+  No key added a line, and Ctrl+J announced a session switcher that doesn't exist.
+  After Escape in an idle chat, everything typed next disappeared or ran as shortcuts.
+- Root cause: The composer was a single-line `Input`, which drops the other lines of a paste.
+  Escape took its focus without a sign, and the chat ignored each key that wasn't a shortcut.
+- Fix: `tui/cockpit/composer.py` is a `TextArea` that sends on Enter, adds a line on Ctrl+J or Shift+Enter, and grows to eight lines.
+  Escape keeps a draft.
+  In an empty chat it turns the shortcuts on, the composer says so, and any key or paste that isn't a shortcut goes into the composer.
+- Avoid: A key press must do something that the person can see.
+  Send real key codes through a pseudo terminal, because many terminals send Shift+Enter as Enter.
+- Locked by: `tests/unit/tui/cockpit/test_composer.py`.
+
+### BB-436: Quitting the terminal UI waited for the turn and ended with a traceback
+
+- Symptom: Ctrl+Q while Hachi worked did nothing until the turn was finished, 37 seconds in one case, and for minutes while an approval waited.
+  Every quit then printed a traceback with `CancelledError`.
+  After a stop, the chat didn't say that the turn had stopped, and the composer lost the focus.
+  Ctrl+C only showed a hint.
+- Root cause: The app waits for its threads when it closes, and one of them waited for the answer to the message.
+  Nothing told the gateway to stop the turn.
+  The traceback came from uvicorn: when it is told not to wait for open streams, it leaves out the application's shutdown too, and cancels it instead.
+  A stop that reached the gateway before the turn started was dropped, and the chat closed the reply at `session.turn.cancelled`, before the notice came.
+- Fix: Quitting stops the turn, waits until the gateway has ended and saved it, and then closes the app, in about a second.
+  A stop is sent again until the message is answered, and messages that wait are not sent.
+  Ctrl+C stops the turn or clears the draft, and closes the app on a second press.
+  `StartupReportingServer` lets the application finish.
+  A tool that is running isn't cut off, so `hachi` says when it waits for one.
+- Avoid: Before you wait for a thread, tell what it waits for to end.
+  Check quitting in a pseudo terminal, while a turn runs, because a pilot doesn't show what the terminal shows afterwards.
+- Locked by: `tests/integration/test_tui_stop_and_quit.py`, `tests/test_gateway_startup.py`, and `tests/unit/cli/test_exit_with_running_command.py`.
+
+### BB-437: A continued conversation opened on an empty screen
+
+- Symptom: `hachi -c` and `hachi -r` gave the model the earlier messages, but the chat showed the start page, as if nothing had been said.
+  The new messages were saved as another conversation, so the next `hachi -c` had lost the part before them.
+- Root cause: The launcher passed the saved id to the gateway's runtime only.
+  The terminal UI didn't know that it continued anything, and started a session with a new id, which got a copy of the messages in its memory.
+  `hachi -c` also chose the session that was started last, even when another one had the newest message.
+- Fix: The launcher passes the saved id to the chat, which loads the messages through `GET /sessions/{id}/events` and sends new ones to the same id, so the gateway resumes that conversation (BB-353).
+  When the gateway answers 410, because the conversation has no owner or was closed, the chat says so and goes on in a new session that knows the messages.
+  `hachi -c` takes the conversation with the newest message.
+- Avoid: When the model gets context, show the person the same context.
+  Resume a conversation under its own id instead of copying it.
+- Locked by: `tests/integration/test_tui_resume.py` and `tests/unit/tui/cockpit/test_chat_history.py`.
+
+### BB-438: The help closed at once, and nothing on the screen said which keys work
+
+- Symptom: `?` seemed to do nothing.
+  The line with the key hints at the bottom was empty in every view, and so were the column titles of the tables.
+  The hints and the help named keys that did nothing, such as `P` for pause, and `/` only showed a message.
+- Root cause: Textual hands a key on to the app after the screen has used it, and the app looks for a binding on the window that is on top by then.
+  The key that opened the help was therefore also the key that closed it.
+  The bands had a height of 1 with a border, and the border takes the only row.
+  The hints were copied from the design, and nothing compared them with the keys that have a handler.
+- Fix: `CockpitScreen` stops a key that it has used.
+  The bands are two rows high.
+  The footer and the help show only keys with a handler, with quitting, in 80 columns.
+  `/` filters the tables and the skills, and searches the memory.
+- Avoid: Stop a key event when its key opens a window.
+  In Textual a border is part of the height.
+  Take a key hint out together with its handler.
+- Locked by: `tests/unit/tui/cockpit/test_keys_and_help.py`, which presses every key in the footer of each view.
+
+### BB-439: Views and commands offered keys and actions that didn't exist
+
+- Symptom: The panes named keys such as `[G] require approval`, `[e] edit caps`, `[x] cancel task`, and `[r] re-run role`, and nothing happened.
+  Five of the six tabs of the task view couldn't be reached.
+  Most commands in the `Ctrl+K` list only showed a message, such as "compact memory queued", about work that nobody did.
+- Root cause: The hints came from the design, and `_dispatch_optional` skips a missing handler without a word.
+- Fix: A hint without a handler is gone, or names the place where the change is made.
+  The arrow keys switch the tabs, and `6` lists the memory writes that were blocked.
+  Every command in the list does what it says.
+- Avoid: Don't show a key or a command before its handler exists.
+- Locked by: `tests/unit/tui/cockpit/test_keys_and_help.py`, which presses every key that a pane names and runs every command.
+
+### BB-440: The terminal UI showed made-up numbers in a real session
+
+- Symptom: On an empty home, the resources view showed 2 active agents, 1,284 messages, and a 61% cache hit rate.
+  The dashboard always said that Hachi is working.
+  The safety pane listed "tool call signing" as enabled, which Hachi doesn't have.
+  When the gateway failed, the views showed sample approvals, tasks, and a model.
+  The panel beside the chat stayed at 0 tokens and $0.00.
+- Root cause: The views had the design's numbers as literals, which is the mistake of BB-60 again.
+  `CockpitData._call` used the sample data for two cases: no gateway, and a gateway call that failed.
+  The panel was built once, before the first turn, and summed a field that the gateway always sends as 0.
+- Fix: The views show what the gateway reports, and a dash or "not loaded" for the rest.
+  A failed call returns an empty or unknown value, and the top line says that Hachi reconnects.
+  Apart from the two cases below, sample data appears only with `hachi cockpit --demo`, and the top line then says "sample data".
+  A change that the gateway refused is no longer reported as done.
+- Still open: `skills()` and `og()` return sample skills when their call fails, because `test_cockpit_data_fallback.py` asserts it.
+  A cockpit whose gateway client can't be built also opens on sample data, because `test_tui_error_boundaries.py` asserts it.
+  Its top line says "sample data".
+- Avoid: Keep sample data out of every path that a real session can take.
+  Test a view against a gateway with an empty home and against one that fails.
+- Locked by: `tests/unit/tui/cockpit/test_real_values.py`, `tests/unit/cli/test_cockpit_demo.py`, and `tests/integration/test_tui_turns.py`.

@@ -48,16 +48,25 @@ hachi run          # starts immediately
 hachi run
 ```
 
-The Textual TUI opens.
+The terminal UI opens.
 Type your message and press **Enter**.
 
-| Shortcut | Action |
-|----------|--------|
-| `Ctrl+C` | Quit |
-| `Ctrl+L` | Clear screen |
-| `/help`  | List slash commands |
-| `/tools` | Show loaded tool groups |
-| `/skills`| List available .og skills |
+| Key | Action |
+|-----|--------|
+| `Ctrl+J` | Start a new line in your message |
+| `Page Up`, `Page Down`, `Home`, `End` | Scroll the conversation |
+| `Esc` | Stop the running task, or turn the single-key shortcuts on |
+| `Ctrl+C` | Stop the running task, or clear your message; press it twice to quit |
+| `Ctrl+K` | Open the list of commands |
+| `Ctrl+O` | Switch between the chat and the cockpit, which shows tasks, approvals, memory, and spend |
+| `Ctrl+Q` | Quit |
+
+The bottom line shows the keys that work in the view you're in.
+Outside the chat, `?` shows all of them.
+In the chat, press `Esc` first.
+
+When you quit during a task, Hachi stops the task first.
+A command that already runs isn't cut off: Hachi closes when it has finished.
 
 Resume a previous session:
 
@@ -71,6 +80,8 @@ hachi run --continue
 # List sessions first if you want to see what's there:
 hachi session list
 ```
+
+The conversation opens with its last 50 questions and answers, and your next message continues it.
 
 ## Run a one-shot task from the CLI
 

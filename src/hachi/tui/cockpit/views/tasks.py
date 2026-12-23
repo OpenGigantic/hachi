@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar, Literal
 
+from hachi.client.models import TaskRow
 from hachi.core.display import EMPTY_VALUE
-from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.views.row_filter import FilterableView
 from hachi.tui.cockpit.views.table import (
     CockpitTable,
     InspectorAction,
@@ -21,13 +22,13 @@ from hachi.tui.cockpit.views.table import (
     TableRow,
     TableTab,
 )
-from hachi.tui.theme import DANGER, FOREGROUND, MUTED, NAVY, status_color, status_word
+from hachi.tui.theme import DANGER, FOREGROUND, MUTED, status_color, status_word
 
 if TYPE_CHECKING:
     from textual.app import ComposeResult
     from textual.widget import Widget
 
-    from hachi.client.models import TaskRow
+    from hachi.client.models import Routine
     from hachi.tui.cockpit.data import CockpitData
 
 _DIM = "#6E6A74"
@@ -41,7 +42,6 @@ TabLabel = Literal["active", "scheduled", "completed", "failed", "paused", "bloc
 def _task_inspector(task: TaskRow) -> tuple[list[InspectorField], list[InspectorAction], str]:
     """Build inspector fields + actions for a single TaskRow."""
     color = status_color(task.status)
-    pct = f"{int(task.progress * 100)}%"
     # The em dash marks an empty value in the inspector.
     fields: list[InspectorField] = [
         InspectorField(line=True, value=task.title, color=FOREGROUND),
@@ -49,28 +49,36 @@ def _task_inspector(task: TaskRow) -> tuple[list[InspectorField], list[Inspector
         InspectorField(row=True, label="id", value=task.id, color=_DIM),
         InspectorField(row=True, label="state", value=status_word(task.status), color=color),
         InspectorField(row=True, label="kind", value=task.meta or EMPTY_VALUE, color=MUTED),
-        InspectorField(row=True, label="progress", value=pct, color=NAVY),
         InspectorField(divider=True),
         InspectorField(row=True, label="when", value=task.when or EMPTY_VALUE, color=MUTED),
-        InspectorField(row=True, label="spent", value=f"${task.spent:.4f}", color=NAVY),
     ]
     if task.error:
         fields.append(InspectorField(divider=True))
         fields.append(InspectorField(line=True, value=task.error, color=DANGER))
 
-    actions: list[InspectorAction] = [
-        InspectorAction(key="x", label="cancel task", primary=False, action="cancel"),
-        InspectorAction(key="r", label="retry task", primary=True, action="retry"),
-    ]
-    return fields, actions, f"task · {task.title[:24]}"
+    return fields, [], f"task · {task.title[:24]}"
 
 
-class TasksView(CockpitView):
+def _from_routine(routine: Routine) -> TaskRow:
+    """Return a scheduled routine as a row of the work queue."""
+    return TaskRow(
+        id=routine.id,
+        title=routine.title,
+        status="on-watch",
+        progress=0.0,
+        spent=0.0,
+        meta=routine.schedule,
+        when=routine.next,
+        error="",
+    )
+
+
+class TasksView(FilterableView):
     """Work-queue table with lifecycle tabs (isTable view).
 
     Columns: state · kind · label · owner · age · retry.
     Tabs: active · scheduled · completed · failed · paused · blocked.
-    Data source: ``CockpitData.active_tasks()`` + ``CockpitData.failed_tasks()``.
+    Data source: ``CockpitData.active_tasks()``, ``failed_tasks()``, and ``routines()``.
     Inspector: full task detail with error line for failed tasks.
     """
 
@@ -97,6 +105,7 @@ class TasksView(CockpitView):
         )
         self._active: list[TaskRow] = []
         self._failed: list[TaskRow] = []
+        self._routines: list[Routine] = []
         self._active_tab: str = "active"
         self._data: CockpitData | None = None
 
@@ -109,21 +118,38 @@ class TasksView(CockpitView):
         self._data = data
         self._active = data.active_tasks()
         self._failed = data.failed_tasks()
+        self._routines = data.routines()
         self._rebuild()
 
     def _visible_rows(self) -> list[TaskRow]:
+        """Return the rows of the active tab that the filter lets through."""
+        return self._filtered(self._tab_rows())
+
+    def _tab_rows(self) -> list[TaskRow]:
         """Return the rows appropriate for the currently active tab."""
         tab = self._active_tab
         if tab == "active":
-            return [t for t in self._active if t.status == "working"]
+            return [t for t in self._active if t.status in ("working", "on-watch")]
         if tab == "failed":
             return self._failed
         if tab == "blocked":
             return [t for t in self._active if t.status == "blocked"]
         if tab == "completed":
             return [t for t in self._active if t.status == "done"]
-        # scheduled / paused: no direct gateway data yet; return all active as fallback.
-        return self._active
+        return [_from_routine(r) for r in self._routines if r.paused == (tab == "paused")]
+
+    def next_tab(self) -> None:
+        """Show the next tab (key: right)."""
+        self._show_tab(1)
+
+    def previous_tab(self) -> None:
+        """Show the previous tab (key: left)."""
+        self._show_tab(-1)
+
+    def _show_tab(self, step: int) -> None:
+        index = _TAB_LABELS.index(self._active_tab) + step
+        self._active_tab = _TAB_LABELS[index % len(_TAB_LABELS)]
+        self._rebuild()
 
     def _build_tabs(self) -> list[TableTab]:
         """Build the lifecycle tab list, marking the active one."""
@@ -134,7 +160,6 @@ class TasksView(CockpitView):
         rows: list[TableRow] = []
         for task in tasks:
             color = status_color(task.status)
-            retry_label = EMPTY_VALUE if not task.error else "1"
             rows.append(
                 TableRow(
                     cells=[
@@ -143,7 +168,7 @@ class TasksView(CockpitView):
                         TableCell(task.title, color=FOREGROUND),
                         TableCell(EMPTY_VALUE, color=_DIM),  # owner (not in model)
                         TableCell(task.when, color=MUTED),
-                        TableCell(retry_label, color=DANGER if task.error else _DIM, align="right"),
+                        TableCell(EMPTY_VALUE, color=_DIM, align="right"),  # not in model
                     ],
                     accent_color=color,
                 )
@@ -182,35 +207,15 @@ class TasksView(CockpitView):
                 inspector_actions=actions,
                 inspector_title=title,
                 tabs=tabs,
-                empty_text="no tasks for this filter",
+                countdown=self._filter_note,
+                empty_text=f"no {self._active_tab} tasks",
             )
         )
 
     def move_selection(self, delta: int) -> None:
         """Move table selection and rebuild the inspector for the new row."""
-        table = self.query_one(CockpitTable)
-        table.move_selection(delta)
-        tasks = self._visible_rows()
-        fields, actions, title = self._inspector_for_index(tasks, table.selected_index)
-        columns = [
-            TableColumn("state", 10),
-            TableColumn("kind", 14),
-            TableColumn("label", grow=True),
-            TableColumn("owner", 10),
-            TableColumn("age", 10),
-            TableColumn("retry", 6, align="right"),
-        ]
-        table.load(
-            TableContent(
-                columns=columns,
-                rows=self._build_rows(tasks),
-                inspector_fields=fields,
-                inspector_actions=actions,
-                inspector_title=title,
-                tabs=self._build_tabs(),
-                empty_text="no tasks for this filter",
-            )
-        )
+        self.query_one(CockpitTable).move_selection(delta)
+        self._rebuild()
 
     def toggle_inspector(self) -> None:
         """Show/hide the task detail inspector panel."""

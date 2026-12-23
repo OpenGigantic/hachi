@@ -87,8 +87,10 @@ def cockpit(
         None,
         "--base-url",
         envvar="HACHI_GATEWAY_URL",
-        help="Gateway base URL (e.g. http://127.0.0.1:8787). "
-        "Falls back to $HACHI_GATEWAY_URL; omit for offline placeholder mode.",
+        help="Gateway base URL (e.g. http://127.0.0.1:8787). Falls back to $HACHI_GATEWAY_URL.",
+    ),
+    demo: bool = typer.Option(
+        False, "--demo", help="Show sample data instead of connecting to a gateway."
     ),
     token: str | None = typer.Option(
         None,
@@ -99,16 +101,22 @@ def cockpit(
 ) -> None:
     """Launch the Hachi Cockpit, the REST-only terminal UI.
 
-    Talks to a running ``hachi gateway`` over HTTP when ``--base-url`` (or
-    ``$HACHI_GATEWAY_URL``) is set; otherwise renders representative placeholder
-    data so the surface is always demonstrable. For an interactive agent chat
-    session, use ``hachi run`` (live chat streaming is not yet wired here).
+    Talks to a running ``hachi gateway`` over HTTP at ``--base-url`` (or
+    ``$HACHI_GATEWAY_URL``). With ``--demo`` it shows sample data instead.
+    ``hachi run`` opens the same cockpit and starts its own gateway.
     """
+    if not (base_url or demo):
+        console.print(
+            "The cockpit needs a gateway to connect to. Start Hachi with `hachi run`, "
+            "name a running gateway with --base-url, or look around with --demo."
+        )
+        raise typer.Exit(2)
+
     # Lazy import: the cockpit is a self-contained REST-only surface and must not
     # pull the in-process agent stack into CLI startup.
     from hachi.tui.cockpit.app import CockpitApp
 
-    CockpitApp(base_url=base_url, token=token).run()
+    CockpitApp(base_url=None if demo else base_url, token=token).run()
 
 
 def run_repl_command() -> None:
