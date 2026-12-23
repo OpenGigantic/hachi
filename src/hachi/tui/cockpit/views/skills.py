@@ -14,6 +14,7 @@ from rich.text import Text
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
+from hachi.core.display import EMPTY_VALUE
 from hachi.tui.cockpit.views.row_filter import FilterableView
 from hachi.tui.theme import (
     AMBER,
@@ -35,6 +36,10 @@ if TYPE_CHECKING:
     from hachi.tui.cockpit.data import CockpitData
 
 
+_USE_WIDTH = 7
+_STALE_WIDTH = 10
+
+
 def _stale_badge(skill: Skill) -> tuple[str, str]:
     """Return (badge_text, color) for the stale column."""
     if not skill.stale:
@@ -43,14 +48,15 @@ def _stale_badge(skill: Skill) -> tuple[str, str]:
     return (f"{lu} !", AMBER if lu != "never" else DANGER)
 
 
-def _skill_list_text(skills: list[Skill], selected: int) -> Text:
-    """Render the skills list table."""
+def _skill_list_text(skills: list[Skill], selected: int, width: int) -> Text:
+    """Render the skills list table in *width* columns."""
+    name_width = max(16, min(32, width - _USE_WIDTH - _STALE_WIDTH))
     t = Text()
     # header
-    t.append(f"{'use':<8}", style=MUTED)
-    t.append(f"{'skill':<32}", style=MUTED)
+    t.append(f"  {'use':<{_USE_WIDTH - 2}}", style=MUTED)
+    t.append(f"{'skill':<{name_width}}", style=MUTED)
     t.append("stale\n", style=MUTED)
-    t.append("─" * 60 + "\n", style=BORDER_MUTED)
+    t.append("─" * (_USE_WIDTH + name_width + _STALE_WIDTH) + "\n", style=BORDER_MUTED)
 
     for i, skill in enumerate(skills):
         is_sel = i == selected
@@ -59,17 +65,17 @@ def _skill_list_text(skills: list[Skill], selected: int) -> Text:
         t.append(border, style=border_col)
 
         # use count column
-        uses_str = skill.uses[:6] if skill.uses else "0"
+        count = skill.uses.partition(" ")[0] or "0"
         use_col = FOREGROUND if is_sel else MUTED
-        t.append(f"{uses_str:<8}", style=use_col)
+        t.append(f"{count:<{_USE_WIDTH - 2}}", style=use_col)
 
         # skill name column
         name_col = FOREGROUND if is_sel else MUTED
-        t.append(f"{skill.name[:30]:<32}", style=name_col)
+        t.append(f"{skill.name[: name_width - 1]:<{name_width}}", style=name_col)
 
         # stale column
         badge, badge_col = _stale_badge(skill)
-        t.append(f"{badge:<12}", style=badge_col)
+        t.append(badge, style=badge_col)
         t.append("\n")
 
     if not skills:
@@ -85,25 +91,21 @@ def _og_inspector_text(skill: Skill, node: OgNode | None) -> Text:
     t.append(skill.name + "\n\n", style=FOREGROUND)
 
     # -- pass 1: index -------------------------------------------------------
-    idx_tokens = node.index if node else 0
+    index, dense, full = (node.index, node.dense, node.full) if node else (EMPTY_VALUE,) * 3
     t.append("pass 1  ", style=NAVY)
     t.append("index\n", style=f"bold {NAVY}")
-    t.append(f"  keywords: {skill.name.replace('-', ', ')} · routing hit\n", style=MUTED)
-    t.append(f"  ~{idx_tokens} tok\n\n", style=MUTED)
+    t.append(f"  {index} tok\n\n", style=MUTED)
 
     # -- pass 2: dense -------------------------------------------------------
-    dense_tokens = node.dense if node else 0
     t.append("pass 2  ", style=AMBER)
     t.append("dense\n", style=f"bold {AMBER}")
     t.append(f"  {skill.desc[:60]}\n", style=MUTED)
-    t.append(f"  ~{dense_tokens} tok\n\n", style=MUTED)
+    t.append(f"  {dense} tok\n\n", style=MUTED)
 
     # -- pass 3: full --------------------------------------------------------
-    full_tokens = node.full if node else 0
     t.append("pass 3  ", style=GREEN)
     t.append("load\n", style=f"bold {GREEN}")
-    t.append("  [Enter load full]", style=NAVY)
-    t.append(f"  est {full_tokens} tok\n\n", style=MUTED)
+    t.append(f"  {full} tok\n\n", style=MUTED)
 
     # -- deps / metadata ------------------------------------------------
     t.append("─" * 40 + "\n", style=BORDER_MUTED)
@@ -112,8 +114,6 @@ def _og_inspector_text(skill: Skill, node: OgNode | None) -> Text:
         t.append("  ".join(node.deps[:4]) + "\n", style=MUTED)
     t.append("used      ", style=MUTED)
     t.append(f"{skill.uses}  ·  last {skill.last_used}\n", style=MUTED)
-    t.append("source    ", style=MUTED)
-    t.append(f"~/.hachi/skills/{skill.name}.og\n", style=MUTED)
     if node:
         t.append("kind      ", style=MUTED)
         t.append(node.kind + "\n", style=MUTED)
@@ -127,7 +127,7 @@ class SkillsView(FilterableView):
     ------
     Left pane (flex): selectable rows [use · skill · stale] + how many there are.
     Right pane (340 cols): OG inspector: pass1 index / pass2 dense / pass3 full
-                           token costs; deps, source, usage.  OgNode matched by
+                           token costs; deps, usage.  OgNode matched by
                            ``skill.name``; falls back to skill's own fields if absent.
 
     Data used
@@ -159,6 +159,8 @@ class SkillsView(FilterableView):
     #sk-list {{
         padding: 1 1;
         height: auto;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
     }}
     #sk-tabs {{
         border-top: solid {BORDER_MUTED};
@@ -218,10 +220,15 @@ class SkillsView(FilterableView):
         return None
 
     def _render_list(self) -> None:
-        self.query_one("#sk-list", Static).update(_skill_list_text(self._skills, self._selected))
+        pane = self.query_one("#sk-list", Static)
+        pane.update(_skill_list_text(self._skills, self._selected, pane.content_size.width))
 
         note = self._filter_note or f"{len(self._skills)} installed"
         self.query_one("#sk-tabs", Static).update(Text(note, style=MUTED))
+
+    def on_resize(self) -> None:
+        """Fit the list to the new width."""
+        self.call_after_refresh(self._render_list)
 
     def _render_inspector(self) -> None:
         insp = self.query_one("#sk-inspector-pane", Static)

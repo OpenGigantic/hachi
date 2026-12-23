@@ -20,6 +20,7 @@ TableContent: everything one ``load`` shows (columns, rows, inspector, tabs, sta
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import takewhile
 from typing import TYPE_CHECKING, Literal
 
 from rich.text import Text
@@ -43,6 +44,10 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 Align = Literal["left", "right", "center"]
+
+
+# A grow column narrower than this pushes the columns after it out of view.
+_READABLE_WIDTH = 16
 
 
 @dataclass
@@ -222,12 +227,18 @@ def _render_row(
 
 
 def _grow_width(columns: list[TableColumn], total_width: int) -> int:
-    """Calculate the width allocated to grow columns."""
+    """Calculate the width allocated to grow columns.
+
+    Where that leaves too little to read, they take the room of the columns after them.
+    """
     fixed = sum(col.width for col in columns if not col.grow)
     grow_count = sum(1 for col in columns if col.grow)
     if grow_count == 0:
         return 0
-    return max(8, (total_width - fixed) // grow_count)
+    width = (total_width - fixed) // grow_count
+    if width < _READABLE_WIDTH:
+        width = total_width - sum(col.width for col in takewhile(lambda c: not c.grow, columns))
+    return max(8, width)
 
 
 # ---------------------------------------------------------------------------
@@ -313,6 +324,10 @@ class CockpitTable(Widget):
 
     CockpitTable .ct-row.selected {{
         background: {SURFACE};
+    }}
+
+    CockpitTable .ct-empty {{
+        padding: 0 1;
     }}
 
     CockpitTable #ct-footer {{
@@ -406,6 +421,7 @@ class CockpitTable(Widget):
             insp.add_class("visible")
         else:
             insp.remove_class("visible")
+        self.call_after_refresh(self._fit_columns)
 
     def show_inspector(self, *, visible: bool = True) -> None:
         """Programmatically set inspector visibility."""
@@ -448,6 +464,7 @@ class CockpitTable(Widget):
         if not self.is_attached:
             return
         tabs_widget = self.query_one("#ct-tabs", Static)
+        tabs_widget.display = bool(self._tabs)
         if not self._tabs:
             tabs_widget.update("")
             return
@@ -469,9 +486,15 @@ class CockpitTable(Widget):
         if not self._columns:
             header.update("")
             return
-        # Use a fixed total width for offline/test mode; will be recalculated on resize.
-        total = self.size.width or 80
-        header.update(_render_header(self._columns, total))
+        header.update(_render_header(self._columns, self._row_width()))
+
+    def _row_width(self) -> int:
+        """Return how many columns a row has, or 80 before the first layout."""
+        return self.query_one("#ct-header", Static).content_size.width or 80
+
+    def _fit_columns(self) -> None:
+        self._render_header()
+        self._render_rows()
 
     def _render_rows(self) -> None:
         if not self.is_attached:
@@ -489,7 +512,7 @@ class CockpitTable(Widget):
                 )
             return
 
-        total = self.size.width or 80
+        total = self._row_width()
         for i, row in enumerate(self._rows):
             sel = i == self._sel
             rendered = _render_row(row, self._columns, total, selected=sel)
@@ -547,8 +570,7 @@ class CockpitTable(Widget):
 
     def on_resize(self) -> None:
         """Re-render on resize to recalculate grow column widths."""
-        self._render_header()
-        self._render_rows()
+        self.call_after_refresh(self._fit_columns)
 
     def on_mount(self) -> None:
         """Initial render after mount."""

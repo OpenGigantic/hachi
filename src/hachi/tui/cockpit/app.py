@@ -112,15 +112,18 @@ Screen {
 
 .ct-row {
     height: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
     padding: 0 1;
 }
 
 .ct-row.selected {
+    padding: 0 1 0 0;  /* The accent bar takes the first column. */
     background: rgba(255, 255, 255, 0.04);
 }
 
 #ct-footer {
-    height: 2;
+    height: auto;
     border-top: tall #322F38;
     padding: 0 1;
     display: none;

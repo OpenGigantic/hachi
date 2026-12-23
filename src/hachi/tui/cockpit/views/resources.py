@@ -1,8 +1,6 @@
-"""ResourcesView: token / cost / throughput / footprint meter grid.
+"""ResourcesView: four cards with tokens, cost, work, and memory.
 
-Faithful recreation of the Resources panel from the Hachi Cockpit design
-(the Resources section of Hachi Cockpit.dc.html).  Four bordered cards in a 2-column
-grid; ▓░ bar chars driven by live ``SpendSnapshot`` data.
+The cards show what the gateway reports, and nothing it doesn't (BB-440).
 """
 
 from __future__ import annotations
@@ -27,7 +25,7 @@ from hachi.tui.theme import (
 if TYPE_CHECKING:
     from textual.app import ComposeResult
 
-    from hachi.client.models import SpendSnapshot
+    from hachi.client.models import MemorySnapshot, SpendSnapshot
     from hachi.tui.cockpit.data import CockpitData
 
 # Color aliases matching the design
@@ -36,6 +34,7 @@ _BORDER = BORDER_MUTED
 
 # ▓░ bar parameters
 _BAR_WIDTH = 14
+_COST_BAR_WIDTH = 8
 
 
 def _bar(value: int, total: int, color: str, width: int = _BAR_WIDTH) -> Text:
@@ -72,8 +71,9 @@ class MeterCard(Static):
 class ResourcesView(CockpitView):
     """Resource / spend meter grid (2 by 2 cards).
 
-    Four cards: tokens (session), cost (by model), throughput, footprint.
-    Data source: ``CockpitData.spend()``.
+    Four cards: tokens, cost (by model), work, memory.
+    Data sources: ``CockpitData.spend()``, the task, agent, and approval lists, and
+    ``CockpitData.memory()``.
 
     Layout: two rows of two side-by-side cards via Horizontal/Vertical containers.
     """
@@ -113,149 +113,82 @@ class ResourcesView(CockpitView):
                 yield MeterCard("", id="res-footprint")
 
     def populate(self, data: CockpitData) -> None:
-        """Populate all four meter cards from spend data."""
-        sp = data.spend()
+        """Fill the four cards with what the gateway reports."""
+        spend = data.spend()
+        cards = {
+            "#res-tokens": _tokens_text(spend) if spend else _not_loaded("tokens"),
+            "#res-cost": _cost_text(spend) if spend else _not_loaded("cost"),
+            "#res-throughput": _work_text(data) if spend else _not_loaded("work"),
+            "#res-footprint": _memory_text(data.memory()),
+        }
+        for card, text in cards.items():
+            self.query_one(card, MeterCard).update(text)
 
-        # ------------------------------------------------------------------
-        # Card 1: tokens (session)
-        # ------------------------------------------------------------------
-        tokens_card = self.query_one("#res-tokens", MeterCard)
-        tokens_card.update(self._build_tokens(sp))
 
-        # ------------------------------------------------------------------
-        # Card 2: cost (by model)
-        # ------------------------------------------------------------------
-        cost_card = self.query_one("#res-cost", MeterCard)
-        cost_card.update(self._build_cost(sp))
+def _not_loaded(title: str) -> Text:
+    return Text.assemble((f"{title}\n", MUTED), ("not loaded", _DIM))
 
-        # ------------------------------------------------------------------
-        # Card 3: throughput (static labels where API has no metric)
-        # ------------------------------------------------------------------
-        throughput_card = self.query_one("#res-throughput", MeterCard)
-        throughput_card.update(self._build_throughput())
 
-        # ------------------------------------------------------------------
-        # Card 4: footprint
-        # ------------------------------------------------------------------
-        footprint_card = self.query_one("#res-footprint", MeterCard)
-        footprint_card.update(self._build_footprint())
-
-    # ------------------------------------------------------------------
-    # Internal builders
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _build_tokens(snap: SpendSnapshot) -> Text:
-        """Build the tokens card content from a SpendSnapshot."""
-        # Sum across turns for session totals
-        in_t = sum(t.in_t for t in snap.turns)
-        out_t = sum(t.out for t in snap.turns)
-        total = in_t + out_t
-        # Estimate cache read as 60% of input (static representative)
-        cache_rd = int(in_t * 0.61)
-        cache_wr = int(in_t * 0.06)
-
-        bar_total = max(total, 1)
-
-        t = Text()
-        t.append("tokens (session)\n", style=MUTED)
-
-        # input
-        t.append("input    ", style=_DIM)
-        t.append(_fmt_k(in_t).ljust(5), style=MUTED)
-        t.append_text(_bar(in_t, bar_total, NAVY))
+def _tokens_text(spend: SpendSnapshot) -> Text:
+    """Build the card with the tokens that went in and came out."""
+    sent = sum(model.input_tokens for model in spend.models)
+    received = sum(model.output_tokens for model in spend.models)
+    total = sent + received
+    t = Text()
+    t.append("tokens\n", style=MUTED)
+    for label, count in (("input", sent), ("output", received)):
+        t.append(f"{label:<9}", style=_DIM)
+        t.append(_fmt_k(count).ljust(6), style=MUTED)
+        t.append_text(_bar(count, total, NAVY))
         t.append("\n")
+    t.append(f"{'total':<9}", style=_DIM)
+    t.append(_fmt_k(total), style=FOREGROUND)
+    return t
 
-        # output
-        t.append("output   ", style=_DIM)
-        t.append(_fmt_k(out_t).ljust(5), style=MUTED)
-        t.append_text(_bar(out_t, bar_total, NAVY))
-        t.append("\n")
 
-        # cache rd
-        hit_pct = int(cache_rd / max(in_t, 1) * 100)
-        t.append("cache rd ", style=_DIM)
-        t.append(_fmt_k(cache_rd).ljust(5), style=MUTED)
-        t.append_text(_bar(cache_rd, bar_total, GREEN))
-        t.append(f"  {hit_pct}% hit", style=_DIM)
-        t.append("\n")
+def _cost_text(spend: SpendSnapshot) -> Text:
+    """Build the card with today's cost, and the cost of each model."""
+    total = sum(model.cost for model in spend.models)
+    t = Text()
+    t.append("cost\n", style=MUTED)
+    t.append(f"${spend.today_usd:.2f} today\n", style=GREEN)
+    for model in spend.models:
+        share = model.cost / total if total > 0 else 0.0
+        t.append(f"{model.name[:18]:<19}", style=_DIM)
+        t.append(f"${model.cost:.2f} ", style=MUTED)
+        t.append("█" * round(share * _COST_BAR_WIDTH), style=model.color or AMBER)
+        t.append(f" {share:.0%}\n", style=MUTED)
+    calls = len(spend.turns)
+    if calls:
+        t.append(f"model calls {calls} · ${total / calls:.4f} each", style=_DIM)
+    return t
 
-        # cache wr
-        t.append("cache wr ", style=_DIM)
-        t.append(_fmt_k(cache_wr).ljust(5), style=MUTED)
-        t.append_text(_bar(cache_wr, bar_total, GREEN))
-        t.append("\n")
 
-        # total
-        t.append("total    ", style=_DIM)
-        t.append(_fmt_k(total), style=FOREGROUND)
+def _work_text(data: CockpitData) -> Text:
+    """Build the card that counts what runs, waits, and failed."""
+    agents = data.agents()
+    counts = (
+        ("running tasks", len(data.active_tasks())),
+        ("failed tasks", len(data.failed_tasks())),
+        ("agents at work", sum(1 for agent in agents if agent.status == "working")),
+        ("approvals waiting", len(data.approvals())),
+    )
+    t = Text()
+    t.append("work\n", style=MUTED)
+    for label, count in counts:
+        t.append(f"{label:<19}", style=_DIM)
+        t.append(f"{count}\n", style=MUTED)
+    return t
 
-        return t
 
-    @staticmethod
-    def _build_cost(snap: SpendSnapshot) -> Text:
-        """Build the cost card content from a SpendSnapshot."""
-        total_cost = sum(m.cost for m in snap.models)
-
-        t = Text()
-        t.append("cost\n", style=MUTED)
-        t.append(f"${total_cost:.2f} total\n", style=GREEN)
-        t.append("by model\n", style=_DIM)
-
-        for m in snap.models:
-            pct = int(m.cost / total_cost * 100) if total_cost > 0 else 0
-            bar_filled = max(1, round(pct / 100 * 12)) if pct > 0 else 0
-            t.append(f"{m.name[:8]:<9}", style=_DIM)
-            t.append(f"${m.cost:.2f}  ", style=MUTED)
-            t.append("█" * bar_filled, style=m.color or AMBER)
-            t.append(f"  {pct}%", style=MUTED)
-            t.append("\n")
-
-        calls = sum(t_row.n for t_row in snap.turns)
-        avg = total_cost / calls if calls > 0 else 0.0
-        t.append(f"calls {calls} · avg ${avg:.4f}/call", style=_DIM)
-
-        return t
-
-    @staticmethod
-    def _build_throughput() -> Text:
-        """Build the throughput card with static representative values."""
-        t = Text()
-        t.append("throughput\n", style=MUTED)
-
-        rows = [
-            ("active agents", "2", "queue depth", "4"),
-            ("running tasks", "2", "failed (24h)", "1"),
-            ("tools (turn)", "5", "web calls", "6"),
-            ("iters (turn)", "5/10", "", ""),
-        ]
-        for l1, v1, l2, v2 in rows:
-            t.append(f"{l1:<16}", style=_DIM)
-            t.append(f"{v1:<6}", style=MUTED)
-            if l2:
-                t.append(f"{l2:<16}", style=_DIM)
-                t.append(f"{v2}", style=MUTED)
-            t.append("\n")
-
-        return t
-
-    @staticmethod
-    def _build_footprint() -> Text:
-        """Build the footprint card with static local-first labels."""
-        t = Text()
-        t.append("footprint (local-first)\n", style=MUTED)
-
-        t.append("vault     ", style=_DIM)
-        t.append("core 218 · user 12 · agent 8\n", style=MUTED)
-
-        t.append("sessions.db  ", style=_DIM)
-        t.append("1,284 msgs · 4.2 MB\n", style=MUTED)
-
-        t.append("jobs.db      ", style=_DIM)
-        t.append("12 pending · 0 stuck\n", style=MUTED)
-
-        t.append("runs local ", style=GREEN)
-        t.append("✓", style=GREEN)
-        t.append(" · remote calls: LLM only", style=_DIM)
-
-        return t
+def _memory_text(memory: MemorySnapshot) -> Text:
+    """Build the card that counts the facts in each part of the memory."""
+    t = Text()
+    t.append("memory (local)\n", style=MUTED)
+    for group in memory.groups:
+        count = len(group.facts)
+        t.append(f"{group.title[:18]:<19}", style=_DIM)
+        t.append(f"{count} {'fact' if count == 1 else 'facts'}\n", style=MUTED)
+    if not memory.groups:
+        t.append("not loaded", style=_DIM)
+    return t

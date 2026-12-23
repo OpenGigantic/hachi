@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+_DAY_TOTAL = "durable-ledger"
 _MODEL_COLORS = ["#C2703D", "#3D7AC2", "#5BA86A", "#A85B9E", "#C2A23D"]
 
 
@@ -56,6 +57,8 @@ class SpendModel:
     tokens: int
     cost: float
     color: str
+    input_tokens: int = 0
+    output_tokens: int = 0
 
     @classmethod
     def from_api(cls, d: dict[str, Any], index: int = 0) -> SpendModel:
@@ -65,6 +68,8 @@ class SpendModel:
             tokens=d.get("tokens") or 0,
             cost=d.get("cost") or 0.0,
             color=raw_color.strip() if raw_color.strip() else _pick_color(index),
+            input_tokens=d.get("input_tokens") or 0,
+            output_tokens=d.get("output_tokens") or 0,
         )
 
 
@@ -81,7 +86,9 @@ class SpendSnapshot:
     def from_api(cls, d: dict[str, Any]) -> SpendSnapshot:
         turns = tuple(SpendTurn.from_api(t) for t in (d.get("turns") or []))
         tidies = tuple(SpendTidy.from_api(t) for t in (d.get("tidies") or []))
-        models = tuple(SpendModel.from_api(m, i) for i, m in enumerate(d.get("models") or []))
+        # Without an open session, the gateway sends the day's total as a model of its own.
+        rows = [m for m in (d.get("models") or []) if m.get("name") != _DAY_TOTAL]
+        models = tuple(SpendModel.from_api(m, i) for i, m in enumerate(rows))
         # The gateway leaves the day's total out when nothing was spent today.
         today_usd = d.get("cumulative_usd") or 0.0
         return cls(turns=turns, tidies=tidies, models=models, today_usd=today_usd)

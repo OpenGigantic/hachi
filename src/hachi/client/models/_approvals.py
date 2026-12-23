@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from hachi.client.models._time_labels import _format_ts
+from hachi.core.display import EMPTY_VALUE
 
 
 def _derive_risk(operation: str, tool: str) -> Literal["low", "medium", "high"]:
@@ -101,7 +102,7 @@ class AuditEntry:
         }
         decision = decision_map.get(raw_decision, raw_decision)
         return cls(
-            ts=_format_ts(None),  # no ts from gateway; use now
+            ts=_format_ts(d["timestamp"]) if d.get("timestamp") else EMPTY_VALUE,
             op=d.get("operation") or d.get("tool") or "unknown",
             target=d.get("target") or "",
             policy=d.get("reason") or d.get("operation") or "",

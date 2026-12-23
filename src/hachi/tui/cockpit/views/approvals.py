@@ -1,15 +1,15 @@
 """ApprovalsView: pending approval requests table for the Hachi Cockpit.
 
 Columns: age · agent · action · target · risk. The inspector shows full
-request detail with allow / deny / always action buttons and an auto-deny
-countdown footer. An ungated-tool warning flag is shown when any pending
-approval has a high-risk operation.
+request detail with allow / deny / always action buttons, and the footer says
+when Hachi denies a request by itself.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
+from hachi.core.display import EMPTY_VALUE
 from hachi.tui.cockpit.base import CockpitView
 from hachi.tui.cockpit.views.table import (
     CockpitTable,
@@ -38,7 +38,6 @@ _RISK_COLOR: dict[str, str] = {
 }
 
 _COUNTDOWN_TEXT = "⧖ approvals auto-deny in 180s; you decide before then"
-_UNGATED_FLAG = "⚠ ungated tool: this approval bypasses your policy"
 _EMPTY_TEXT = "✓ no approvals waiting. Hachi is resting"
 
 
@@ -76,7 +75,7 @@ class ApprovalsView(CockpitView):
     Columns: age · agent · action · target · risk.
     Data source: ``CockpitData.approvals()``.
     Inspector: full request detail with allow/deny/always action buttons.
-    Footer: auto-deny countdown when any pending; ungated-tool flag on high-risk.
+    Footer: when Hachi denies a request by itself, while any is pending.
     ``decide_top(action)`` decides the selected (or first) approval and refreshes.
     """
 
@@ -124,7 +123,7 @@ class ApprovalsView(CockpitView):
             rows.append(
                 TableRow(
                     cells=[
-                        TableCell("now", color=_DIM),  # age: no timestamp in model
+                        TableCell(EMPTY_VALUE, color=_DIM),  # age: no timestamp in model
                         TableCell(appr.scope, color=MUTED),  # agent / scope
                         TableCell(appr.action, color=FOREGROUND),
                         TableCell(target, color=MUTED),
@@ -159,8 +158,6 @@ class ApprovalsView(CockpitView):
 
         # Countdown when there are pending approvals.
         countdown = _COUNTDOWN_TEXT if self._approvals else ""
-        # Flag when any approval looks high-risk / ungated.
-        flag = _UNGATED_FLAG if any(a.risk == "high" for a in self._approvals) else ""
 
         table.load(
             TableContent(
@@ -170,7 +167,6 @@ class ApprovalsView(CockpitView):
                 inspector_actions=actions,
                 inspector_title=title,
                 countdown=countdown,
-                flag=flag,
                 empty_text=_EMPTY_TEXT,
             )
         )

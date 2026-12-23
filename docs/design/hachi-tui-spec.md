@@ -717,8 +717,9 @@ The full keymap, grouped by the four view groups plus global and context keys.
 Reuses `HelpModal`.
 Lists the `g<letter>` mnemonics, the palette, and the current screen's context keys.
 
-### Quick session switcher (`⌃J`)
+### Quick session switcher (not built)
 
+`⌃J` starts a new line in the composer, so the switcher needs another key.
 A small overlay listing active and recent sessions to jump between conversations (multi-session supervision), each with its state glyph and spend.
 
 ## User flows (keystroke-level)
@@ -813,7 +814,6 @@ Rare = overlays.
 | Interrupt | `⎋` (chat) / `⌃C` | stop turn / cancel in-flight |
 | Refresh | `⌃R` | re-pull snapshot |
 | Help | `?` | cheat-sheet |
-| Session switch | `⌃J` | jump between conversations |
 
 Discoverability principles:
 
@@ -828,7 +828,7 @@ Discoverability principles:
 ```
 GLOBAL (any focus)
   ⌃K            command palette            ⌃O   altitude toggle (focus/cockpit)
-  ⌃J            session switcher           ⌃R   refresh snapshot
+  ⌃J            new line (composer)        ⌃R   refresh snapshot
   ⌃W            notifications history      ?    help / keymap
   ⌃C            interrupt / cancel         ⌃Q   quit
 

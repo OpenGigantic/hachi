@@ -126,12 +126,11 @@ def _conn_inspector(
     if conn.status in ("none", "blocked"):
         fields.append(InspectorField(divider=True))
         fields.append(
-            InspectorField(line=True, value="not connected; configure in settings", color=_DIM)
+            InspectorField(line=True, value="not connected; set it up in the web UI", color=_DIM)
         )
-    actions: list[InspectorAction] = [
-        InspectorAction(key="e", label="enable / configure", primary=True, action="enable"),
-        InspectorAction(key="d", label="disable", primary=False, action="disable"),
-    ]
+    actions: list[InspectorAction] = []
+    if conn.source == "capability":
+        actions = [InspectorAction(key="e", label="turn on or off", primary=True, action="enable")]
     return fields, actions, f"connection · {conn.name}"
 
 
@@ -260,7 +259,7 @@ class ConnectionsView(FilterableView):
             # MCP servers don't have a toggle endpoint: surface a hint.
             if hasattr(cockpit_screen, "notify_toast"):
                 cockpit_screen.notify_toast(
-                    f"{conn.name} is an MCP server; configure in settings", glyph="◈"
+                    f"{conn.name} is an MCP server. Change it with: hachi mcp", glyph="◈"
                 )
             return
 
@@ -270,11 +269,11 @@ class ConnectionsView(FilterableView):
         if cap is None:
             return
         new_enabled = not cap.enabled
-        self._data.set_capability(cap.id, enabled=new_enabled)
+        saved = self._data.set_capability(cap.id, enabled=new_enabled)
 
         # Re-fetch so the table reflects the persisted state.
         self.populate(self._data)
 
-        state_label = "enabled" if new_enabled else "disabled"
+        state_label = ("enabled" if new_enabled else "disabled") if saved else "not changed"
         if hasattr(cockpit_screen, "notify_toast"):
             cockpit_screen.notify_toast(f"{cap.name} {state_label}", glyph="◈")

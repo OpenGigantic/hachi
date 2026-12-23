@@ -4465,3 +4465,34 @@ The agent pays far more attention to a comment beside the function than to a doc
   In Textual a border is part of the height.
   Take a key hint out together with its handler.
 - Locked by: `tests/unit/tui/cockpit/test_keys_and_help.py`, which presses every key in the footer of each view.
+
+### BB-439: Views and commands offered keys and actions that didn't exist
+
+- Symptom: The panes named keys such as `[G] require approval`, `[e] edit caps`, `[x] cancel task`, and `[r] re-run role`, and nothing happened.
+  Five of the six tabs of the task view couldn't be reached.
+  Most commands in the `Ctrl+K` list only showed a message, such as "compact memory queued", about work that nobody did.
+- Root cause: The hints came from the design, and `_dispatch_optional` skips a missing handler without a word.
+- Fix: A hint without a handler is gone, or names the place where the change is made.
+  The arrow keys switch the tabs, and `6` lists the memory writes that were blocked.
+  Every command in the list does what it says.
+- Avoid: Don't show a key or a command before its handler exists.
+- Locked by: `tests/unit/tui/cockpit/test_keys_and_help.py`, which presses every key that a pane names and runs every command.
+
+### BB-440: The terminal UI showed made-up numbers in a real session
+
+- Symptom: On an empty home, the resources view showed 2 active agents, 1,284 messages, and a 61% cache hit rate.
+  The dashboard always said that Hachi is working.
+  The safety pane listed "tool call signing" as enabled, which Hachi doesn't have.
+  When the gateway failed, the views showed sample approvals, tasks, and a model.
+  The panel beside the chat stayed at 0 tokens and $0.00.
+- Root cause: The views had the design's numbers as literals, which is the mistake of BB-60 again.
+  `CockpitData._call` used the sample data for two cases: no gateway, and a gateway call that failed.
+  The panel was built once, before the first turn, and summed a field that the gateway always sends as 0.
+- Fix: The views show what the gateway reports, and a dash or "not loaded" for the rest.
+  A failed call returns an empty or unknown value, and the top line says that Hachi reconnects.
+  Sample data appears only with `hachi cockpit --demo`, and the top line then says "sample data".
+  A change that the gateway refused is no longer reported as done.
+- Still open: `skills()` and `og()` return sample skills when their call fails, because `test_cockpit_data_fallback.py` asserts it.
+- Avoid: Keep sample data out of every path that a real session can take.
+  Test a view against a gateway with an empty home and against one that fails.
+- Locked by: `tests/unit/tui/cockpit/test_real_values.py`, `tests/unit/cli/test_cockpit_demo.py`, and `tests/integration/test_tui_turns.py`.

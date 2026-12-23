@@ -85,7 +85,7 @@ class ChatView(CockpitView):
     a right rail with plan checklist + context block + approval card, and a
     focusable composer pinned at the bottom of the transcript column.
 
-    Data sources: ``CockpitData.config()``, ``CockpitData.sessions()``.
+    Data sources: ``CockpitData.config()``, ``spend()``, and ``approvals()``.
 
     Live streaming:
         A Textual thread worker iterates ``CockpitData.stream()`` and marshals
@@ -289,7 +289,7 @@ class ChatView(CockpitView):
         """Render the transcript and right rail with live config/session data."""
         self._data = data
         self._render_transcript()
-        self._render_rail()
+        self.refresh_rail()
 
     def resume(self, data: CockpitData, saved_id: str) -> None:
         """Show the messages of a saved conversation, and carry it on.
@@ -335,7 +335,7 @@ class ChatView(CockpitView):
 
         data = self._data
         if data is None or not data.is_live:
-            # Offline / demo mode: local echo stub
+            # The demo has no model, so it answers with a fixed line.
             self._transcript.add("you", stripped)
             self._transcript.add("hachi", "Got it. Working on that now.")
             self._render_transcript()
@@ -467,51 +467,40 @@ class ChatView(CockpitView):
         for prompt in _STARTER_PROMPTS:
             t.append("  ▸ ", style=BRAND)
             t.append(f"{prompt}\n", style=MUTED)
-        t.append("\n↵ send · / commands · ⌃K palette · ⌃O cockpit\n", style=_DIM)
+        t.append("\n↵ send · ⌃K commands · ⌃O cockpit\n", style=_DIM)
 
     # ------------------------------------------------------------------
     # Right rail
     # ------------------------------------------------------------------
 
-    def _render_rail(self) -> None:
+    def refresh_rail(self) -> None:
+        """Show what this conversation has used, and whether an approval waits."""
+        for rail in self.query("#chat-rail").results(Static):
+            rail.update(self._build_rail())
+
+    def _build_rail(self) -> Text:
         """Build the right-rail content from live config + session data."""
         t = Text()
 
         # No plan section: nothing emits a per-turn plan yet (BB-60), so the
         # rail shows only the context and approval data Hachi really has.
         t.append("context\n", style=_DIM)
-        cfg = self._data.config() if self._data else None
-        sessions = self._data.sessions(limit=1) if self._data else []
-        sess = sessions[0] if sessions else None
-
-        # Prefer the live session we created; fall back to sessions list
-        active_sid = self._session_id or (sess.id if sess else None)
-        turns = sess.turns if sess else 0
-
-        model_name = cfg.model if cfg else EMPTY_VALUE
-        sess_id_display = (active_sid[:6] if active_sid else EMPTY_VALUE).upper()
-
-        total_cost = 0.0
-        if self._data:
-            sp = self._data.spend()
-            total_cost = sum(m.cost for m in sp.models)
-        in_total = 0
-        if self._data:
-            sp2 = self._data.spend()
-            in_total = sum(tr.in_t for tr in sp2.turns)
+        data = self._data
+        cfg = data.config() if data else None
+        # Without a session, the gateway would answer with the spend of all sessions.
+        has_spend = data is not None and (self._session_id is not None or not data.is_live)
+        spend = data.spend(self._session_id) if data and has_spend else None
+        tokens = sum(model.tokens for model in spend.models) if spend else None
+        cost = sum(model.cost for model in spend.models) if spend else None
 
         t.append("model   ", style=_DIM)
-        t.append(f"{model_name}\n", style=MUTED)
+        t.append(f"{cfg.model if cfg else EMPTY_VALUE}\n", style=MUTED)
 
         t.append("tokens  ", style=_DIM)
-        tok_k = f"{in_total // 1000}k" if in_total >= 1000 else str(in_total)
-        t.append(f"{tok_k}\n", style=MUTED)
+        t.append(f"{EMPTY_VALUE if tokens is None else f'{tokens:,}'}\n", style=MUTED)
 
         t.append("spend   ", style=_DIM)
-        t.append(f"${total_cost:.2f}\n", style=MUTED)
-
-        t.append("session ", style=_DIM)
-        t.append(f"0x{sess_id_display[:4]} · t{turns}\n", style=MUTED)
+        t.append(f"{EMPTY_VALUE if cost is None else f'${cost:.2f}'}\n", style=MUTED)
 
         t.append("\n")
         t.append("─" * 28 + "\n", style=BORDER_MUTED)
@@ -527,8 +516,8 @@ class ChatView(CockpitView):
             detail = first.touches[0] if first.touches else first.scope
             t.append(f"⚠ {count} {noun} waiting\n", style=BRAND)
             t.append(f"{first.request} ({detail})\n", style=MUTED)
-            t.append("[a] review now", style=NAVY)
+            t.append("esc, then [a] review now", style=NAVY)
         else:
             t.append("✓ no approvals waiting\n", style=MUTED)
 
-        self.query_one("#chat-rail", Static).update(t)
+        return t

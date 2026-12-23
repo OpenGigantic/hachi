@@ -34,7 +34,7 @@ _DIM = "#6E6A74"
 
 
 def _agent_inspector(agent: AgentRow) -> tuple[list[InspectorField], list[InspectorAction], str]:
-    """Build inspector fields + actions for a single AgentRow."""
+    """Build the inspector fields and title for a single AgentRow."""
     color = status_color(agent.status)
     # The em dash marks an empty value in the inspector.
     fields: list[InspectorField] = [
@@ -44,16 +44,13 @@ def _agent_inspector(agent: AgentRow) -> tuple[list[InspectorField], list[Inspec
         InspectorField(row=True, label="status", value=status_word(agent.status), color=color),
         InspectorField(row=True, label="outcome", value=agent.outcome or EMPTY_VALUE, color=MUTED),
         InspectorField(divider=True),
-        InspectorField(row=True, label="tokens", value=str(agent.tokens), color=NAVY),
+        InspectorField(
+            row=True, label="tokens", value=str(agent.tokens or EMPTY_VALUE), color=NAVY
+        ),
         InspectorField(row=True, label="model", value=EMPTY_VALUE, color=_DIM),
         InspectorField(row=True, label="cost", value=EMPTY_VALUE, color=_DIM),
     ]
-    actions: list[InspectorAction] = [
-        InspectorAction(key="t", label="open trace", primary=True, action="trace"),
-        InspectorAction(key="r", label="re-run role", primary=False, action="rerun"),
-    ]
-    title = f"agent · {agent.role}"
-    return fields, actions, title
+    return fields, [], f"agent · {agent.role}"
 
 
 class AgentsView(FilterableView):

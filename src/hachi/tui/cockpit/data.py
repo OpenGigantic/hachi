@@ -1,10 +1,10 @@
 """CockpitData: the data facade for all 12 cockpit views.
 
-Constructed with an optional GatewayClient (None ⇒ pure-offline mode).
-Every method goes through `CockpitData._call`, which falls back to the matching
-placeholder_*() from hachi.client.gaps, or an empty result for an action, when
-the client is missing or the call fails.
-Methods NEVER raise to the caller; they always return real or placeholder data.
+Constructed with an optional GatewayClient. Without one the cockpit is a demo, and
+every method returns the matching placeholder_*() from hachi.client.gaps.
+With one, a call that fails returns an empty or unknown value, so a real session
+doesn't show sample data. The exceptions are skills() and og().
+Every method that reads for a view goes through `CockpitData._call` and never raises.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import logging
 from typing import TYPE_CHECKING, TypeVar
 
 from hachi.client.gaps import (
+    TIER_NOT_LOADED,
     placeholder_active_jobs,
     placeholder_activity,
     placeholder_agents,
@@ -72,6 +73,7 @@ from hachi.client.sse import (
     saved_events,
     stream_events,
 )
+from hachi.core.display import EMPTY_VALUE
 
 if TYPE_CHECKING:
     import threading
@@ -82,6 +84,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
+
+UNKNOWN_TIER = "tier unknown"
 
 
 class CockpitData:
@@ -104,9 +108,13 @@ class CockpitData:
         self._client = client
 
     def _call(
-        self, what: str, call: Callable[[GatewayClient], _T], fallback: Callable[[], _T]
+        self,
+        what: str,
+        call: Callable[[GatewayClient], _T],
+        fallback: Callable[[], _T],
+        failed: Callable[[], _T] | None = None,
     ) -> _T:
-        """Return `call(client)`, or `fallback()` offline or when the call fails.
+        """Return `call(client)`, or a stand-in offline or when the call fails.
 
         This is the cockpit's boundary with the gateway: a view keeps rendering
         whatever the gateway returns.
@@ -118,7 +126,8 @@ class CockpitData:
         Args:
             what: The call to name in the log, such as `skills()`.
             call: Reads from or writes to the gateway through the client.
-            fallback: Builds the result for offline mode or a failed call.
+            fallback: Builds the result for offline mode.
+            failed: Builds the result for a failed call. Default: `fallback`.
         """
         if self._client is None:
             return fallback()
@@ -129,7 +138,7 @@ class CockpitData:
         except Exception:
             # Boundary: the cockpit's gateway calls, so one bad response can't crash a view.
             log.exception("%s failed on an unexpected error", what)
-        return fallback()
+        return (failed or fallback)()
 
     # ------------------------------------------------------------------
     # Skills view
@@ -145,12 +154,14 @@ class CockpitData:
 
     def memory(self) -> MemorySnapshot:
         """Return the current memory snapshot (groups, blocked, proposed)."""
-        return self._call("memory()", lambda client: client.get_memory(), placeholder_memory)
+        return self._call(
+            "memory()", lambda client: client.get_memory(), placeholder_memory, _no_memory
+        )
 
     def recall(self, q: str, top_k: int = 8) -> list[RecallHit]:
         """Semantic recall query against the memory vault."""
         return self._call(
-            "recall()", lambda client: client.recall(q, top_k=top_k), placeholder_recall
+            "recall()", lambda client: client.recall(q, top_k=top_k), placeholder_recall, list
         )
 
     # ------------------------------------------------------------------
@@ -171,6 +182,7 @@ class CockpitData:
             "authoring_targets()",
             lambda client: client.list_authoring_targets(),
             placeholder_auth_targets,
+            list,
         )
 
     def authoring_source(self, name: str) -> tuple[str, list[DiffLine]]:
@@ -185,10 +197,13 @@ class CockpitData:
     # Spend / Resources
     # ------------------------------------------------------------------
 
-    def spend(self, session_id: str | None = None) -> SpendSnapshot:
-        """Return the spend snapshot (turns, tidies, models)."""
+    def spend(self, session_id: str | None = None) -> SpendSnapshot | None:
+        """Return the spend snapshot (turns, tidies, models), or None if it isn't known."""
         return self._call(
-            "spend()", lambda client: client.get_spend(session_id=session_id), placeholder_spend
+            "spend()",
+            lambda client: client.get_spend(session_id=session_id),
+            placeholder_spend,
+            lambda: None,
         )
 
     # ------------------------------------------------------------------
@@ -198,7 +213,7 @@ class CockpitData:
     def approvals(self) -> list[Approval]:
         """Return the list of pending approval requests."""
         return self._call(
-            "approvals()", lambda client: client.list_approvals(), placeholder_approvals
+            "approvals()", lambda client: client.list_approvals(), placeholder_approvals, list
         )
 
     def decide_approval(
@@ -221,9 +236,12 @@ class CockpitData:
     # ------------------------------------------------------------------
 
     def audit(self, limit: int = 50) -> list[AuditEntry]:
-        """Return the permission audit log."""
+        """Return the permission audit log, newest first."""
         return self._call(
-            "audit()", lambda client: client.permissions_audit(limit=limit), placeholder_audit_log
+            "audit()",
+            lambda client: client.permissions_audit(limit=limit),
+            placeholder_audit_log,
+            list,
         )
 
     # ------------------------------------------------------------------
@@ -233,7 +251,7 @@ class CockpitData:
     def active_tasks(self) -> list[TaskRow]:
         """Return currently active jobs."""
         return self._call(
-            "active_tasks()", lambda client: client.active_jobs(), placeholder_active_jobs
+            "active_tasks()", lambda client: client.active_jobs(), placeholder_active_jobs, list
         )
 
     def failed_tasks(self, limit: int = 20) -> list[TaskRow]:
@@ -242,6 +260,7 @@ class CockpitData:
             "failed_tasks()",
             lambda client: client.failed_jobs(limit=limit),
             placeholder_failed_jobs,
+            list,
         )
 
     # ------------------------------------------------------------------
@@ -251,7 +270,7 @@ class CockpitData:
     def routines(self) -> list[Routine]:
         """Return scheduled routines."""
         return self._call(
-            "routines()", lambda client: client.list_schedules(), placeholder_routines
+            "routines()", lambda client: client.list_schedules(), placeholder_routines, list
         )
 
     # ------------------------------------------------------------------
@@ -261,7 +280,10 @@ class CockpitData:
     def agents(self, top_k: int = 10) -> list[AgentRow]:
         """Return sub-agent reports."""
         return self._call(
-            "agents()", lambda client: client.subagent_reports(top_k=top_k), placeholder_agents
+            "agents()",
+            lambda client: client.subagent_reports(top_k=top_k),
+            placeholder_agents,
+            list,
         )
 
     # ------------------------------------------------------------------
@@ -274,6 +296,7 @@ class CockpitData:
             "activity()",
             lambda client: client.runtime_events(session_id=session_id, limit=limit)[0],
             placeholder_activity,
+            list,
         )
 
     def tool_calls(self, session_id: str | None = None, limit: int = 100) -> list[ToolCallRow]:
@@ -282,6 +305,7 @@ class CockpitData:
             "tool_calls()",
             lambda client: client.runtime_events(session_id=session_id, limit=limit)[1],
             placeholder_tool_calls,
+            list,
         )
 
     # ------------------------------------------------------------------
@@ -291,7 +315,10 @@ class CockpitData:
     def capabilities(self) -> list[Capability]:
         """Return the list of integration capabilities."""
         return self._call(
-            "capabilities()", lambda client: client.list_capabilities(), placeholder_capabilities
+            "capabilities()",
+            lambda client: client.list_capabilities(),
+            placeholder_capabilities,
+            list,
         )
 
     def set_capability(self, cap_id: str, *, enabled: bool) -> dict[str, object]:
@@ -308,6 +335,7 @@ class CockpitData:
             "mcp()",
             lambda client: client.mcp_inventory(),
             lambda: (placeholder_mcp_servers(), placeholder_mcp_tools()),
+            lambda: ([], []),
         )
 
     # ------------------------------------------------------------------
@@ -317,7 +345,10 @@ class CockpitData:
     def sessions(self, limit: int = 10) -> list[SessionInfo]:
         """Return recent sessions."""
         return self._call(
-            "sessions()", lambda client: client.list_sessions(limit=limit), placeholder_sessions
+            "sessions()",
+            lambda client: client.list_sessions(limit=limit),
+            placeholder_sessions,
+            list,
         )
 
     # ------------------------------------------------------------------
@@ -326,15 +357,19 @@ class CockpitData:
 
     def config(self) -> ConfigSnapshot:
         """Return the current gateway configuration."""
-        return self._call("config()", lambda client: client.get_config(), placeholder_config)
+        return self._call(
+            "config()", lambda client: client.get_config(), placeholder_config, _unknown_config
+        )
 
     def models(self) -> list[ModelInfo]:
         """Return the list of available models."""
-        return self._call("models()", lambda client: client.list_models(), placeholder_models)
+        return self._call("models()", lambda client: client.list_models(), placeholder_models, list)
 
-    def setup(self) -> SetupState:
-        """Return the setup wizard state."""
-        return self._call("setup()", lambda client: client.get_setup(), placeholder_setup)
+    def setup(self) -> SetupState | None:
+        """Return the setup wizard state, or None if it isn't known."""
+        return self._call(
+            "setup()", lambda client: client.get_setup(), placeholder_setup, lambda: None
+        )
 
     def health(self) -> HealthStatus:
         """Return the gateway health status."""
@@ -346,7 +381,7 @@ class CockpitData:
 
     @property
     def is_live(self) -> bool:
-        """True when a gateway client is attached (online mode, not placeholders)."""
+        """True when a gateway client is attached, and False in the demo."""
         return self._client is not None
 
     @property
@@ -492,16 +527,15 @@ class CockpitData:
         """Assemble the TrustBarSnapshot from multiple gateway calls.
 
         Combines config (tier/model/safety) + pending approval count +
-        active job count + total spend cost.  Falls back to placeholder
-        on any error.
+        active job count + total spend cost.  Says that it reconnects
+        when the gateway doesn't answer.
         """
-        return self._call("trust_bar()", _live_trust_bar, placeholder_trust_bar)
+        return self._call("trust_bar()", _live_trust_bar, placeholder_trust_bar, _unknown_trust_bar)
 
     def dashboard(self) -> DashboardSnapshot:
         """Assemble the DashboardSnapshot.
 
         Combines active_jobs + approvals + sessions + trust_bar.
-        Falls back to placeholder on any error.
         """
         return self._call(
             "dashboard()",
@@ -512,6 +546,7 @@ class CockpitData:
                 trust_bar=self.trust_bar(),
             ),
             placeholder_dashboard,
+            lambda: DashboardSnapshot((), (), (), _unknown_trust_bar()),
         )
 
 
@@ -527,3 +562,25 @@ def _live_trust_bar(client: GatewayClient) -> TrustBarSnapshot:
     return TrustBarSnapshot.from_parts(
         client.get_config(), client.list_approvals(), client.active_jobs(), client.get_spend()
     )
+
+
+def _unknown_config() -> ConfigSnapshot:
+    """Return the config to show when the gateway doesn't answer."""
+    return ConfigSnapshot(
+        provider_kind=EMPTY_VALUE,
+        model=EMPTY_VALUE,
+        tier=UNKNOWN_TIER,
+        safety=UNKNOWN_TIER,
+        enable_session_history=None,
+        enable_semantic_memory=None,
+        limits=None,
+        tier_notice=TIER_NOT_LOADED,
+    )
+
+
+def _unknown_trust_bar() -> TrustBarSnapshot:
+    return TrustBarSnapshot.from_parts(_unknown_config(), [], [], None, reconnecting=True)
+
+
+def _no_memory() -> MemorySnapshot:
+    return MemorySnapshot(groups=(), blocked=(), proposed=None)

@@ -29,9 +29,9 @@ _BOT = "▄"  # lower half block ▄
 
 # (color, top-glyphs, bot-glyphs) per state
 _PATTERNS: dict[str, tuple[str, str, str]] = {
-    "watch":   (NAVY,   f"{_TOP}{_TOP}", f"{_BOT}{_BOT}"),
-    "work":    (AMBER,  f"{_TOP}{_TOP}", f"{_BOT}{_BOT}"),
-    "done":    (GREEN,  f"{_TOP}{_TOP}", f"{_BOT}{_BOT}"),
+    "watch": (NAVY, f"{_TOP}{_TOP}", f"{_BOT}{_BOT}"),
+    "work": (AMBER, f"{_TOP}{_TOP}", f"{_BOT}{_BOT}"),
+    "done": (GREEN, f"{_TOP}{_TOP}", f"{_BOT}{_BOT}"),
     "blocked": (DANGER, f"{_TOP}{_TOP}", f"{_BOT}{_BOT}"),
 }
 

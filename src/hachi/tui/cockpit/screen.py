@@ -82,15 +82,12 @@ _DECISION_KEYS = {
 
 # View-specific keys that call a method on the active view, by (view, key).
 _VIEW_COMMANDS = {
-    # Connections, e: toggle enable/disable the selected capability (mirrors the
-    # inspector "enable / configure" primary action label in the design).
+    # Connections, e: turn the selected capability on or off.
     ("connections", "e"): "toggle_capability",
     # Governance:
     # a: apply the selected authoring target's pending patch
     # v: revert the selected authoring target to disk
     # T: cycle permission tier (sandbox → guided → unrestricted)
-    # (H = hot-reload listed in design footer for governance; a/v/T are unambiguous
-    #  and not already claimed in that view)
     ("governance", "a"): "authoring_apply",
     ("governance", "v"): "authoring_revert",
     ("governance", "T"): "change_tier",
@@ -99,6 +96,9 @@ _VIEW_COMMANDS = {
     ("memory", "a"): "add_fact",
     # Settings, m: cycle to the next available model.
     ("settings", "m"): "switch_model",
+    # Tasks, left and right: show another tab.
+    ("tasks", "left"): "previous_tab",
+    ("tasks", "right"): "next_tab",
 }
 
 # Memory, 1 to 6: show the rail layer with that number (the rail has six layers).
@@ -469,9 +469,11 @@ class CockpitScreen(Screen[None]):
     def _refresh_trust_bar(self) -> None:
         """Fetch trust_bar data and update the TrustBar widget."""
         try:
-            snap = self.cockpit_data.trust_bar()
+            data = self.cockpit_data
+            label = self._current_view if data.is_live else f"{self._current_view} · sample data"
             tb = self.query_one("#cockpit-trust-bar", TrustBar)
-            tb.set_snapshot(snap, view_label=self._current_view)
+            is_working = self.query_one(ChatView).is_working
+            tb.set_snapshot(data.trust_bar(), view_label=label, is_working=is_working)
         except Exception as exc:
             # Boundary: a trust bar that fails to render must not take down the cockpit.
             log.exception("refreshing the trust bar failed")
@@ -495,6 +497,9 @@ class CockpitScreen(Screen[None]):
             active: The currently active CockpitView widget (may be None).
             action: One of 'allow', 'deny', 'always'.
         """
+        if not self.cockpit_data.approvals():
+            self.notify_toast("no approvals waiting", color=NAVY)
+            return
         self._dispatch_optional(active, "decide_top", action)
         self._refresh_trust_bar()
         _labels = {"allow": "allowed", "deny": "denied", "always": "always allowed"}

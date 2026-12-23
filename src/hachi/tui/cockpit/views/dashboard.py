@@ -12,9 +12,9 @@ from rich.text import Text
 from textual.containers import Grid
 from textual.widgets import Static
 
-from hachi.core.display import EMPTY_VALUE
 from hachi.tui import art as _art
 from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.views.chat import ChatView
 from hachi.tui.theme import (
     AMBER,
     BORDER_MUTED,
@@ -30,19 +30,15 @@ from hachi.tui.theme import (
 if TYPE_CHECKING:
     from textual.app import ComposeResult
 
-    from hachi.client.models import Approval
+    from hachi.client.models import Approval, DashboardSnapshot, ToolCallRow, TrustBarSnapshot
     from hachi.tui.cockpit.data import CockpitData
 
+
+_CALLS_SHOWN = 3
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _bar(filled: int, total: int = 10, filled_char: str = "▓", empty_char: str = "░") -> str:
-    """Return a fixed-width block-bar string."""
-    filled = max(0, min(filled, total))
-    return filled_char * filled + empty_char * (total - filled)
 
 
 def _needs_you_text(top: Approval | None) -> Text:
@@ -86,28 +82,36 @@ def _pack_text(agents: list) -> Text:  # type: ignore[type-arg]
     return t
 
 
-def _spend_text(tb: object) -> Text:
+def _activity_text(snap: DashboardSnapshot, *, is_working: bool, calls: list[ToolCallRow]) -> Text:
+    """Build the activity panel body: whether Hachi works, and its last tool calls."""
+    t = Text()
+    if snap.trust_bar.reconnecting:
+        t.append("The gateway doesn't answer", style=f"bold {FOREGROUND}")
+    elif is_working:
+        t.append("Hachi is working", style=f"bold {FOREGROUND}")
+    else:
+        t.append("Hachi is on watch", style=f"bold {FOREGROUND}")
+    for call in calls[-_CALLS_SHOWN:]:
+        t.append(f"\n  {call.ts}  ", style=MUTED)
+        t.append(f"{call.tool[:18]:<19}", style=AMBER)
+        t.append(call.dur, style=MUTED)
+    return t
+
+
+def _spend_text(tb: TrustBarSnapshot) -> Text:
     """Build the spend panel body from a TrustBarSnapshot."""
     t = Text()
-    cost = getattr(tb, "total_cost_usd", 0.0)
-    jobs = getattr(tb, "active_job_count", 0)
-    approvals = getattr(tb, "approval_count", 0)
-    model = getattr(tb, "model", EMPTY_VALUE)
-    tier = getattr(tb, "tier", EMPTY_VALUE)
-
     t.append("  cost       ", style=MUTED)
-    t.append(f"${cost:.4f}", style=GREEN)
+    t.append("not loaded" if tb.today_usd is None else f"${tb.today_usd:.4f}", style=GREEN)
     t.append("\n  tier       ", style=MUTED)
-    t.append(tier, style=NAVY)
+    t.append(tb.tier, style=NAVY)
     t.append("\n  model      ", style=MUTED)
-    t.append(model[:28], style=MUTED)
+    t.append(tb.model[:28], style=MUTED)
     t.append("\n  active     ", style=MUTED)
-    t.append(str(jobs), style=AMBER)
+    t.append(str(tb.active_job_count), style=AMBER)
     t.append("  jobs\n  pending    ", style=MUTED)
-    t.append(str(approvals), style=BRAND if approvals > 0 else MUTED)
-    t.append("  approvals\n", style=MUTED)
-    t.append("  tokens  ", style=MUTED)
-    t.append(_bar(5), style=NAVY)
+    t.append(str(tb.approval_count), style=BRAND if tb.approval_count > 0 else MUTED)
+    t.append("  approvals", style=MUTED)
     return t
 
 
@@ -161,8 +165,8 @@ class DashboardView(CockpitView):
 
     Layout
     ------
-    Row 1: activity (loyal-loop motif + tool bar) | needs-you (top approval + y/n)
-    Row 2: the pack (sub-agents)                 | spend today (cost/tokens/tier)
+    Row 1: activity (loyal-loop motif + tool calls) | needs-you (top approval + y/n)
+    Row 2: the pack (sub-agents)                 | spend today (cost/tier/model)
     Row 3: work queue (active tasks)             | recent (audit tail)
 
     Data used
@@ -171,6 +175,7 @@ class DashboardView(CockpitView):
                                            recent_sessions, trust_bar)
     data.agents()    -> list[AgentRow]
     data.audit()     -> list[AuditEntry]
+    data.tool_calls() -> list[ToolCallRow]
 
     Hooks
     -----
@@ -233,15 +238,14 @@ class DashboardView(CockpitView):
         self._top_approval = approvals[0] if approvals else None
 
         # ── activity ────────────────────────────────────────────────────────
+        live = sum(1 for a in agents if a.status == "working")
         act = Text()
         act.append("activity\n", style=MUTED)
-        loop_line = _art.ouroboros(width=24, height=5)
-        act.append_text(loop_line)
+        act.append_text(_art.ouroboros(width=24, height=5))
         act.append("\n")
-        act.append("Hachi is working", style=f"bold {FOREGROUND}")
-        act.append("\n  tools/turn  ", style=MUTED)
-        act.append(_bar(5), style=AMBER)
-        act.append("  5 / turn", style=MUTED)
+        is_chatting = any(chat.is_working for chat in self.screen.query(ChatView))
+        is_working = is_chatting or live > 0 or len(snap.active_jobs) > 0
+        act.append_text(_activity_text(snap, is_working=is_working, calls=data.tool_calls()))
         self.query_one("#activity-panel", Static).update(act)
 
         # ── needs you ───────────────────────────────────────────────────────
@@ -253,7 +257,6 @@ class DashboardView(CockpitView):
 
         # ── the pack ────────────────────────────────────────────────────────
         pack = Text()
-        live = sum(1 for a in agents if a.status == "working")
         pack.append(f"the pack  ({live} live)\n", style=MUTED)
         pack.append_text(_pack_text(agents))
         self.query_one("#pack-panel", Static).update(pack)

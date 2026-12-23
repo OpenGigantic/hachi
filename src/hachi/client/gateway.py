@@ -315,10 +315,10 @@ class GatewayClient:
         return self._post(f"/approvals/{request_id}", body) or {}
 
     def permissions_audit(self, limit: int = 50) -> list[AuditEntry]:
-        """GET /permissions/audit → list[AuditEntry]."""
+        """GET /permissions/audit → list[AuditEntry], newest first."""
         raw = self._get("/permissions/audit", limit=limit)
         items = raw if isinstance(raw, list) else []
-        return [AuditEntry.from_api(e) for e in items]
+        return [AuditEntry.from_api(e) for e in reversed(items)]
 
     # ------------------------------------------------------------------
     # Jobs

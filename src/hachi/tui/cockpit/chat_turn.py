@@ -261,10 +261,12 @@ def _tool_name(payload: Mapping[str, object]) -> str:
 def _ask_for_approval(host: ChatView, turn: ChatTurn, payload: Mapping[str, object]) -> None:
     if not turn.is_ended and not turn.has_final_text:
         host._handle_permission_event(payload)
+        host.refresh_rail()
 
 
 def _close_approval(host: ChatView, _turn: ChatTurn, payload: Mapping[str, object]) -> None:
     host.close_approval(str(payload.get("request_id") or ""))
+    host.refresh_rail()
 
 
 def _show_budget_notice(host: ChatView, turn: ChatTurn, payload: Mapping[str, object]) -> None:
@@ -279,6 +281,7 @@ def _end_turn(host: ChatView, turn: ChatTurn, payload: Mapping[str, object]) -> 
     turn.is_over = True
     _show_notice(host, turn, str(payload.get("notice") or ""))
     host._transcript.close(turn)
+    host.refresh_rail()
     _stop_reading(host)
 
 
@@ -325,6 +328,7 @@ def _settle(host: ChatView, turn: ChatTurn, notice: str) -> None:
         host._transcript.add_text(turn, _NO_REPLY)
     host._transcript.close(turn)
     host._render_transcript()
+    host.refresh_rail()
     _stop_reading(host)
 
 

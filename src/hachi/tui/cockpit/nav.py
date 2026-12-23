@@ -99,7 +99,7 @@ _FOOTER_KEYS: dict[str, list[FooterKey]] = {
         FooterKey("l", "audit"),
     ],
     "agents": [_MOVE, _DETAILS, _FILTER],
-    "tasks": [_MOVE, _DETAILS, _FILTER],
+    "tasks": [_MOVE, FooterKey("←→", "tab"), _DETAILS, _FILTER],
     "approvals": [
         FooterKey("y", "allow"),
         FooterKey("A", "always"),
@@ -146,86 +146,33 @@ def footer_keys(view_id: str) -> list[FooterKey]:
 
 
 # ---------------------------------------------------------------------------
-# Command palette items.
-# Mirrors paletteAll() in the design prototype.
+# Command palette items. CommandPalette runs each action.
 # ---------------------------------------------------------------------------
+_DO = (
+    ("approve all pending", "", "do:approve_all"),
+    ("stop the running task", "", "do:stop_task"),
+    ("switch model, in settings", "", "do:switch_model"),
+    ("change the tier, in governance", "", "do:change_tier"),
+    ("add a fact about you to memory", "", "do:add_fact"),
+    ("quit", "⌃Q", "do:quit"),
+)
+_OPEN = (
+    ("the approval that waits", "", "open:approval"),
+    ("memory: facts about you", "", "open:memory_user"),
+    ("memory: blocked writes", "", "open:memory_blocked"),
+    ("keyboard shortcuts", "?", "open:help"),
+)
 
 
 def palette_items() -> list[PaletteItem]:
     """Return the full command palette item list.
 
     Items are grouped by section in order: 'go to', 'do', 'open'.
-    The screen filters this list by the user's search query.
+    The palette filters this list by what the person types.
     """
-    # --- go to ---
-    items: list[PaletteItem] = [
-        PaletteItem(
-            section="go to",
-            label=v.label,
-            key=f"g{v.mnemonic}",
-            action=f"go:{v.view_id}",
-        )
-        for v in VIEWS
+    views = [(view.label, f"g{view.mnemonic}", f"go:{view.view_id}") for view in VIEWS]
+    return [
+        *(PaletteItem("go to", *item) for item in views),
+        *(PaletteItem("do", *item) for item in _DO),
+        *(PaletteItem("open", *item) for item in _OPEN),
     ]
-
-    # --- do ---
-    items.extend(
-        [
-            PaletteItem(
-                section="do",
-                label="approve all pending",
-                key="",
-                action="do:approve_all",
-            ),
-            PaletteItem(
-                section="do",
-                label="require approval for ungated tools",
-                key="G",
-                action="do:gate_ungated",
-            ),
-            PaletteItem(
-                section="do",
-                label="switch model",
-                key="m",
-                action="do:switch_model",
-            ),
-            PaletteItem(
-                section="do",
-                label="compact memory now",
-                key="",
-                action="do:compact_memory",
-            ),
-            PaletteItem(
-                section="do",
-                label="export audit (jsonl)",
-                key="E",
-                action="do:export_audit",
-            ),
-        ]
-    )
-
-    # --- open ---
-    items.extend(
-        [
-            PaletteItem(
-                section="open",
-                label="session: AI funding one-pager",
-                key="",
-                action="open:session_latest",
-            ),
-            PaletteItem(
-                section="open",
-                label="skill: research-protocol",
-                key="",
-                action="open:skill_research",
-            ),
-            PaletteItem(
-                section="open",
-                label='memory: "Acme raised $40M"',
-                key="",
-                action="open:memory_latest",
-            ),
-        ]
-    )
-
-    return items

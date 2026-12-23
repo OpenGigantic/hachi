@@ -56,10 +56,7 @@ def _audit_inspector(
         InspectorField(row=True, label="policy", value=entry.policy or EMPTY_VALUE, color=MUTED),
         InspectorField(row=True, label="decision", value=entry.decision, color=dec_color),
     ]
-    actions: list[InspectorAction] = [
-        InspectorAction(key="c", label="copy target", primary=False, action="copy"),
-    ]
-    return fields, actions, f"event · {entry.op}"
+    return fields, [], f"event · {entry.op}"
 
 
 class AuditView(FilterableView):

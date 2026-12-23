@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from textual.pilot import Pilot
+from textual.widgets import Static
 
 from hachi.tui.cockpit.app import CockpitApp
 from hachi.tui.cockpit.approval import ApprovalModal
@@ -148,3 +149,22 @@ def test_a_message_sent_while_hachi_works_gets_its_own_answer(world: World) -> N
         ("you", "second"),
         ("hachi", "RESULT second"),
     ]
+
+
+def test_the_side_panel_counts_each_turn(world: World) -> None:
+    """BB-440: the panel stayed at 0 tokens and $0.00, whatever the conversation used."""
+
+    async def _body(gateway: Gateway) -> list[str]:
+        panels: list[str] = []
+        async with _chat(gateway) as (_pilot, chat):
+            for text in ("one", "two"):
+                await _ask(chat, text)
+                await _until(lambda: not chat.is_working)
+                panels.append(str(chat.query_one("#chat-rail", Static).render()))
+        return panels
+
+    with run_gateway() as gateway:
+        first, second = asyncio.run(_body(gateway))
+
+    assert "tokens  2,000" in first
+    assert "tokens  4,000" in second

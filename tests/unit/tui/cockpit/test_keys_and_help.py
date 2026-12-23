@@ -5,15 +5,19 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
+from functools import partial
 
 import pytest
+from textual.events import Key
 from textual.pilot import Pilot
 from textual.widgets import Input, Static
 
 from hachi.tui.cockpit.app import CockpitApp
+from hachi.tui.cockpit.approval import ApprovalModal
 from hachi.tui.cockpit.footer import CockpitFooter
 from hachi.tui.cockpit.help import HelpModal
-from hachi.tui.cockpit.nav import VIEWS, common_keys, footer_keys
+from hachi.tui.cockpit.nav import VIEWS, common_keys, footer_keys, palette_items
+from hachi.tui.cockpit.palette import CommandPalette
 from hachi.tui.cockpit.screen import CockpitScreen
 from hachi.tui.cockpit.views.agents import AgentsView
 from hachi.tui.cockpit.views.memory import MemoryView
@@ -81,33 +85,67 @@ def test_the_footer_shows_its_keys_in_80_columns(view: str) -> None:
     _run(_body)
 
 
-_SINGLE_KEYS = {"↵": "enter", "↑↓": "down", "/": "slash", "?": "question_mark", "1-6": "3"}
+_SINGLE_KEYS = {
+    "↵": "enter",
+    "↑↓": "down",
+    "←→": "right",
+    "/": "slash",
+    "?": "question_mark",
+    "1-6": "3",
+    "Enter": "enter",
+}
 
 
-@pytest.mark.parametrize("view", [view.view_id for view in VIEWS if view.view_id != "chat"])
+_DATA_VIEWS = [view.view_id for view in VIEWS if view.view_id != "chat"]
+
+
+def _assert_works(screen: CockpitScreen, view: str, key: str) -> None:
+    """Fail unless *key* does something in *view*. It isn't carried out."""
+    called: list[str] = []
+
+    def _dispatch(widget: object, method: str, *_args: object) -> None:
+        called.append(method if hasattr(widget, method) else "missing")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(screen, "_dispatch_optional", _dispatch)
+        patch.setattr(screen, "go", called.append)
+        patch.setattr(screen, "open_help", partial(called.append, "help"))
+        patch.setattr(screen, "_current_view", view)
+        assert screen._handle_key(_key(_SINGLE_KEYS.get(key, key))), f"{view}: {key}"
+    assert called, f"{view}: {key}"
+    assert "missing" not in called, f"{view}: {key}"
+
+
+@pytest.mark.parametrize("view", _DATA_VIEWS)
 def test_every_key_in_the_footer_of_a_view_has_a_handler(view: str) -> None:
     async def _body(_pilot: Pilot[None], screen: CockpitScreen) -> None:
         for hint in [*footer_keys(view), *common_keys(view)]:
-            if "⌃" in hint.key:
-                continue  # The app and the screen bind these, for every view.
-            called: list[str] = []
-            screen._dispatch_optional = lambda widget, method, *_args, seen=called: seen.append(  # type: ignore[method-assign]
-                method if hasattr(widget, method) else "missing"
-            )
-            screen.go = called.append  # type: ignore[method-assign]
-            screen.open_help = lambda seen=called: seen.append("help")  # type: ignore[method-assign]
-            screen._current_view = view
-            key = _SINGLE_KEYS.get(hint.key, hint.key)
-            assert screen._handle_key(_key(key)), hint
-            assert called, hint
-            assert "missing" not in called, hint
+            if "⌃" not in hint.key:  # The app and the screen bind those, for every view.
+                _assert_works(screen, view, hint.key)
 
     _run(_body)
 
 
-def _key(name: str) -> object:
-    from textual.events import Key
+@pytest.mark.parametrize("view", _DATA_VIEWS)
+def test_every_key_named_inside_a_view_has_a_handler(view: str) -> None:
+    """BB-439: the panes offered [H], [G], [e], [x], and others that did nothing."""
 
+    async def _body(pilot: Pilot[None], screen: CockpitScreen) -> None:
+        screen.go(view)
+        pane = screen.query_one(f"#view-{view}")
+        for _ in range(8):  # The longest list of sections has six.
+            await pilot.pause()
+            shown = "\n".join(_plain(static) for static in pane.query(Static))
+            for hint in re.findall(r"\[(\w|Enter)(?: \w+)*\]", shown):
+                _assert_works(screen, view, hint)
+            move = getattr(pane, "move_selection", None)
+            if move is not None:
+                move(1)
+
+    _run(_body, size=(200, 60))
+
+
+def _key(name: str) -> Key:
     return Key(name, name if len(name) == 1 else None)
 
 
@@ -169,3 +207,86 @@ def test_the_table_header_is_visible() -> None:
         assert re.search(r"state\s+kind\s+label", _plain(header))
 
     _run(_body)
+
+
+def test_every_command_in_the_palette_runs() -> None:
+    """BB-440: most commands only showed a message, about work that nobody did."""
+
+    async def _body(pilot: Pilot[None], screen: CockpitScreen) -> None:
+        for item in palette_items():
+            if item.action == "do:quit":
+                continue
+            palette = CommandPalette(screen)
+            await pilot.app.push_screen(palette)
+            palette._selected = palette._filtered.index(item)
+            await pilot.press("enter")
+            await pilot.pause()
+            assert palette not in pilot.app.screen_stack, item
+            if item.action.startswith("go:"):
+                assert screen._current_view == item.action.removeprefix("go:")
+            while pilot.app.screen is not screen:
+                pilot.app.pop_screen()
+                await pilot.pause()
+
+    _run(_body)
+
+
+def test_opening_the_approval_from_the_palette_does_not_answer_it() -> None:
+    """The Enter that runs the command must not reach the window that the command opens."""
+
+    async def _body(pilot: Pilot[None], _screen: CockpitScreen) -> None:
+        await pilot.press("ctrl+k", *"approval that", "enter")
+        await pilot.pause()
+        assert isinstance(pilot.app.screen, ApprovalModal)
+
+    _run(_body)
+
+
+def test_quitting_from_the_palette_closes_hachi() -> None:
+    async def _body(pilot: Pilot[None], _screen: CockpitScreen) -> None:
+        await pilot.press("ctrl+k", *"quit", "enter")
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert not pilot.app.is_running
+
+    _run(_body)
+
+
+def test_the_selected_command_stays_in_view() -> None:
+    async def _body(pilot: Pilot[None], _screen: CockpitScreen) -> None:
+        await pilot.press("ctrl+k", *["down"] * (len(palette_items()) - 1))
+        await pilot.pause()
+        pane = pilot.app.screen.query_one("#palette-list")
+        lines = pane.query_one(Static).size.height
+        assert pane.scroll_y + pane.size.height >= lines - 1
+
+    _run(_body)
+
+
+def test_the_arrow_keys_change_the_tab_of_the_tasks() -> None:
+    """BB-439: six tabs were shown, and no key reached the other five."""
+
+    async def _body(pilot: Pilot[None], screen: CockpitScreen) -> None:
+        screen.go("tasks")
+        table = screen.query_one("#tasks-table", CockpitTable)
+        await pilot.press("right")
+        assert [tab.label for tab in table._tabs if tab.active] == ["scheduled"]
+        assert [row.cells[2].text for row in table._rows] == ["Daily digest"]
+        await pilot.press("left", "left")
+        assert [tab.label for tab in table._tabs if tab.active] == ["blocked"]
+
+    _run(_body)
+
+
+@pytest.mark.parametrize(("width", "columns"), [(80, 3), (120, 6)])
+def test_the_table_uses_the_room_beside_the_details(width: int, columns: int) -> None:
+    """The columns were laid out below the details, where nobody could see the last three."""
+
+    async def _body(pilot: Pilot[None], screen: CockpitScreen) -> None:
+        screen.go("tasks")
+        await pilot.pause()
+        header = screen.query_one("#tasks-table #ct-header", Static)
+        visible = _plain(header)[: header.content_size.width].split()
+        assert visible == ["state", "kind", "label", "owner", "age", "retry"][:columns]
+
+    _run(_body, size=(width, 40))

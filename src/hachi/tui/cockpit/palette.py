@@ -1,7 +1,7 @@
 """CommandPalette: command palette overlay for the Hachi Cockpit.
 
 Centered modal (~60 wide) with a fuzzy-filtered list of all palette items
-grouped by section (go to / do / open).  j/k and up/down move selection;
+grouped by section (go to / do / open).  Up and down move the selection;
 enter executes; escape closes.
 
 Usage (from CockpitScreen)::
@@ -11,18 +11,24 @@ Usage (from CockpitScreen)::
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
-from textual import on
+from textual import events, on
 from textual.containers import Vertical, VerticalScroll
+from textual.geometry import Region
 from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
 from hachi.tui.cockpit.nav import PaletteItem, palette_items
+from hachi.tui.cockpit.views.chat import ChatView
+from hachi.tui.cockpit.views.memory import MemoryView
 from hachi.tui.theme import BORDER_MUTED, BRAND, FOREGROUND, MUTED, NAVY, SURFACE
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from textual.app import ComposeResult
     from textual.binding import BindingType
 
@@ -34,20 +40,9 @@ _SELECTED_BG = "#2A2830"
 # Section display order and labels
 _SECTION_ORDER = ["go to", "do", "open"]
 
-# "do:" actions that show a toast, and the view each one then opens, if any.
-_NOTICE_ACTIONS: dict[str, tuple[str, str | None]] = {
-    "do:gate_ungated": ("require approval for ungated tools", None),
-    "do:switch_model": ("switch model  (open settings)", "settings"),
-    "do:compact_memory": ("compact memory queued", None),
-    "do:export_audit": ("export audit  (open audit)", "audit"),
-}
-
-# "open:" actions and the view each one opens.
-_OPEN_ACTIONS = {
-    "open:session_latest": "chat",
-    "open:skill_research": "skills",
-    "open:memory_latest": "memory",
-}
+# Where the memory view shows the facts about the person, and the blocked writes.
+_USER_LAYER = 3
+_BLOCKED_LAYER = 5
 
 
 def _fuzzy_match(query: str, text: str) -> bool:
@@ -148,7 +143,7 @@ class CommandPalette(ModalScreen[None]):
 
     CommandPalette VerticalScroll#palette-list {{
         height: auto;
-        max-height: 60vh;
+        max-height: 50vh;
         padding: 0;
     }}
 
@@ -195,7 +190,7 @@ class CommandPalette(ModalScreen[None]):
             with VerticalScroll(id="palette-list"):
                 yield Static("", id="palette-content")
             yield Static(
-                "  enter · run   esc · close   j/k · move",
+                "↵ run   ↑↓ move   esc close",
                 classes="palette-hint",
             )
 
@@ -217,24 +212,23 @@ class CommandPalette(ModalScreen[None]):
         self._rebuild_list()
 
     # ------------------------------------------------------------------
-    # Key handling (j/k/up/down/enter pass-through)
+    # Key handling (up/down/enter; the input takes the other keys)
     # ------------------------------------------------------------------
 
-    def on_key(self, event: object) -> None:
+    def on_key(self, event: events.Key) -> None:
         """Handle navigation and selection keys inside the palette."""
-        # event is textual Key event
-        key = getattr(event, "key", "")
-        if key in ("j", "down"):
+        if event.key == "down":
             self._selected = min(self._selected + 1, len(self._filtered) - 1)
             self._rebuild_list()
-            getattr(event, "prevent_default", lambda: None)()
-        elif key in ("k", "up"):
+        elif event.key == "up":
             self._selected = max(self._selected - 1, 0)
             self._rebuild_list()
-            getattr(event, "prevent_default", lambda: None)()
-        elif key == "enter":
+        elif event.key == "enter":
             self._execute_selected()
-            getattr(event, "prevent_default", lambda: None)()
+        else:
+            return
+        event.prevent_default()
+        event.stop()  # The app would try the key on a window that the command has opened.
 
     # ------------------------------------------------------------------
     # Rendering
@@ -255,17 +249,25 @@ class CommandPalette(ModalScreen[None]):
             sections[sec].append((global_idx, item))
 
         t = Text(no_wrap=False)
+        line = selected_line = 0
         for section in _SECTION_ORDER:
             group = sections[section]
             if not group:
                 continue
             t.append_text(_render_section_header(section))
+            line += 1
             for idx, item in group:
                 selected = idx == self._selected
+                if selected:
+                    selected_line = line
                 t.append_text(_render_item(item, selected=selected))
                 t.append("\n")
+                line += 1
 
         content.update(t)
+        pane = self.query_one("#palette-list", VerticalScroll)
+        # The section's title comes into view with its first item.
+        pane.scroll_to_region(Region(0, max(selected_line - 1, 0), 1, 2), animate=False)
 
     # ------------------------------------------------------------------
     # Execution
@@ -296,26 +298,46 @@ class CommandPalette(ModalScreen[None]):
         elif action == "do:approve_all":
             self._approve_all()
 
-        elif action in _NOTICE_ACTIONS:
-            toast, next_view = _NOTICE_ACTIONS[action]
-            screen.notify_toast(toast, color=NAVY)
-            if next_view is not None:
-                screen.go(next_view)
-
-        elif action in _OPEN_ACTIONS:
-            screen.go(_OPEN_ACTIONS[action])
-
         else:
-            # Unknown action: best-effort toast
-            screen.notify_toast(f"palette: {item.label}", color=NAVY)
+            commands: dict[str, Callable[[], object]] = {
+                "do:stop_task": self._stop_task,
+                "do:switch_model": partial(screen.go, "settings"),
+                "do:change_tier": partial(screen.go, "governance"),
+                "do:add_fact": self._add_fact,
+                "do:quit": partial(screen.app.call_later, screen.app.action_quit),
+                "open:approval": screen.open_approval_modal,
+                "open:memory_user": partial(self._open_memory, _USER_LAYER),
+                "open:memory_blocked": partial(self._open_memory, _BLOCKED_LAYER),
+                "open:help": screen.open_help,
+            }
+            commands[action]()
+
+    def _stop_task(self) -> None:
+        """Stop the running turn of the chat, or say that there is none."""
+        chat = self._cockpit_screen.query_one(ChatView)
+        if chat.is_working:
+            chat.handle_escape()
+        else:
+            self._cockpit_screen.notify_toast("no task is running", color=NAVY)
+
+    def _open_memory(self, layer: int) -> MemoryView:
+        """Show one layer of the memory."""
+        self._cockpit_screen.go("memory")
+        memory = self._cockpit_screen.query_one(MemoryView)
+        memory.select_layer(layer)
+        return memory
+
+    def _add_fact(self) -> None:
+        """Ask for a fact about the person."""
+        self._open_memory(_USER_LAYER).add_fact()
 
     def _approve_all(self) -> None:
         """Approve all pending approvals and say how many."""
         screen = self._cockpit_screen
-        approvals = screen.cockpit_data.approvals()
-        for ap in approvals:
-            screen.cockpit_data.decide_approval(ap.id, "allow")
+        data = screen.cockpit_data
+        answers = [data.decide_approval(approval.id, "allow") for approval in data.approvals()]
+        approved = sum(1 for answer in answers if answer)
         screen.notify_toast(
-            f"approved {len(approvals)} pending" if approvals else "no pending approvals",
+            f"approved {approved} of {len(answers)} pending" if answers else "no pending approvals",
             color=BRAND,
         )
