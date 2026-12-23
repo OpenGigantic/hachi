@@ -117,7 +117,7 @@ from hachi.core.security import (
 from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
 from hachi.gateway._session_conversation import open_conversation
-from hachi.gateway._turn_log import FinishedTurn, log_turn
+from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn
 from hachi.gateway.shared_services import ProcessSharedServices
 from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.workspace import (
@@ -411,6 +411,7 @@ class AgentSession:
 
     # The memory backend: it searches, and builds each turn's long-term memory block.
     _memory_provider: MemoryProvider | None = None
+    surface: str = "cli"  # Where the session's messages are typed.
 
     def __init__(
         self,
@@ -460,7 +461,6 @@ class AgentSession:
         # Session persistence
         self._session_store: SessionStore | None = None
         self._session_id: str | None = None
-        self.surface = "cli"  # Where the session's messages are typed.
         # Auto-title is generated once, from the first turn's exchange.
         self._title_generated: bool = False
         # Tracks the cumulative cost after the previous turn so we can compute the
@@ -1098,6 +1098,8 @@ class AgentSession:
         return results
 
     def _enqueue_prefetch_job(self, query: str, turn_id: str) -> None:
+        if not is_kept(self.surface):  # There is no next turn.
+            return
         # Record the turn_id so _pop_prefetch can validate provenance
         with self._prefetch_lock:
             self._last_prefetch_turn_id = turn_id
@@ -1181,6 +1183,8 @@ class AgentSession:
         When ``_durable_title=False`` (default), the ``func=`` path runs and
         produces an LLM-generated title.
         """
+        if not is_kept(self.surface):
+            return
         if not self._job_queue:
             self._run_title_job(session_id, user_input, response)
             return
@@ -1324,7 +1328,7 @@ class AgentSession:
         per-turn tool names, the active model, the per-turn cost/token deltas) onto one
         durable eval/audit row. A logging failure is swallowed: it must never break a turn.
         """
-        if not (self._session_store and self._session_id):
+        if not (self._session_store and self._session_id and is_kept(self.surface)):
             return
         try:
             self._session_store.log_interaction(
@@ -1355,7 +1359,7 @@ class AgentSession:
         persistence failure must never break the turn.
         """
         suspend = getattr(self.loop, "last_suspend", None)
-        if suspend is None or not self._session_id:
+        if suspend is None or not self._session_id or not is_kept(self.surface):
             return
         try:
             import uuid as _uuid
@@ -1530,7 +1534,7 @@ class AgentSession:
                     {
                         "turn_id": turn_id,
                         "session_id": self._session_id,
-                        "messages_written": 2,
+                        "messages_written": 2 if is_kept(surface) else 0,
                     },
                 )
             except Exception:

@@ -163,7 +163,10 @@ FastAPI control plane exposing:
 - `GET  /sessions/{id}/events`: JSON snapshot of past events (paginated via `after`/`limit`)
 - `GET  /sessions/{id}/stream`: SSE event stream (the real live-update channel; auto-reconnects)
 - `GET  /health`: liveness probe
-- `POST /v1/chat/completions`: OpenAI-compat facade
+- `POST /v1/chat/completions`: chat completions for OpenAI clients.
+  Each request gets a session and an agent of its own for one turn, which starts from the messages that the client sent.
+  Nothing of it is saved except its cost in the daily spending.
+  `openai_messages.py` reads the conversation, `openai_turn.py` runs the turn, and `openai_errors.py` writes the errors in OpenAI's format.
 
 Start standalone: `uv run hachi gateway --host 127.0.0.1 --port 8787 --runtime`
 
