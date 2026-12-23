@@ -15,6 +15,7 @@ Until 1.0, a minor version can include breaking changes.
 - `SIGINT` from another program closes the full-screen chat.
 - The text that had arrived before a spending limit ended an answer stays in the chat.
 - A message after an answer that you stopped before its first word works with providers that don't accept two questions in a row.
+- A long chat with a Claude model costs less, because each turn finds the conversation in the prompt cache instead of paying for all of it again.
 - A list in `[routing.capabilities]` keeps working when one of its models has no key or a broken server address.
 - A model that you set with `hachi config-set provider.model` or in the settings is used for chats, also when a list in `[routing.capabilities]` already names it further down.
 - A list in `[routing.capabilities]` that names a model twice uses its first place, and an empty name no longer sends chats to a model that you never chose.

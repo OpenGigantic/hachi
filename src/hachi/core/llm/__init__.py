@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.llm._broken_reply import keep_what_arrived
     from hachi.core.llm._chat_model import chat_model
+    from hachi.core.llm._claude_prompt import messages_in_cache
     from hachi.core.llm._client import (
         _OPENAI_COMPAT_PRESETS,
         AnthropicClient,
@@ -129,6 +130,7 @@ _EXPORTS = {
     "ProviderReplyError": "_provider_reply",
     "server_of": "_provider_reply",
     "advise_on_refusal": "_provider_rules",
+    "messages_in_cache": "_claude_prompt",
     "LoggedRequest": "_request_log",
     "has_logged_requests": "_request_log",
     "log_requests": "_request_log",
@@ -195,6 +197,7 @@ __all__ = [
     "limit_first_answer",
     "load_background_client",
     "log_requests",
+    "messages_in_cache",
     "pause",
     "prompt_tokens",
     "record_background_usage",

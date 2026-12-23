@@ -20,6 +20,7 @@ from hachi.core.llm import (
     UnfinishedCall,
     keep_what_arrived,
     log_requests,
+    messages_in_cache,
     prompt_tokens,
     unfinished_calls,
 )
@@ -183,8 +184,9 @@ def _cached_tokens(last: FinishedCall, request: Mapping[str, Any]) -> int:
     is_new_turn = request.get("dynamic_system", "") != last.dynamic_system
     if is_new_turn and last.usage.cache_creation_tokens:
         # Only Anthropic reports what it writes to its cache. It gets the time of the turn
-        # before the messages, so a new turn finds only what stands before the time.
-        stable = estimate_input_tokens([], request["system_prompt"], request["tools"])
+        # after the question, so a new turn finds only what goes up to the last question.
+        earlier = messages_in_cache(request["messages"])
+        stable = estimate_input_tokens(earlier, request["system_prompt"], request["tools"])
         return min(seen, round(stable * last.density))
     return seen
 

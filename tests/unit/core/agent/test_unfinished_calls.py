@@ -78,15 +78,25 @@ def test_what_a_server_adds_to_each_prompt_is_not_multiplied() -> None:
     assert used == TokenUsage(input_tokens=10_000, output_tokens=100)
 
 
-def test_on_claude_a_new_turn_writes_the_messages_to_the_cache_again() -> None:
-    """The time of the turn stands before them, so only the system prompt is still there."""
+def test_on_claude_a_new_turn_finds_the_messages_up_to_the_last_question() -> None:
+    """The time of a turn follows its question, so the cache holds only what comes before it."""
     usage = TokenUsage(input_tokens=10, cache_read_tokens=4_990, cache_creation_tokens=1_000)
+    request = _request(11_000, "It's 1 pm.")
+    text = request["messages"][0].content
+    # The last question ends after 7,500 tokens, and its answer has 500.
+    parts = [text[:17_500], "", text[17_500:18_750], text[18_750:20_000], text[20_000:]]
+    request["messages"] = [
+        Message(role=role, content=part)
+        for role, part in zip(["user", "assistant"] * 2 + ["user"], parts, strict=True)
+    ]
 
     same_turn = best_estimate(CUT, _request(11_000), _last(usage), asked_at=1.0)
-    new_turn = best_estimate(CUT, _request(11_000, "It's 1 pm."), _last(usage), asked_at=1.0)
+    next_turn = best_estimate(CUT, request, _last(usage), asked_at=1.0)
+    other_chat = best_estimate(CUT, _request(11_000, "It's 1 pm."), _last(usage), asked_at=1.0)
 
     assert (same_turn.cache_read_tokens, same_turn.cache_creation_tokens) == (6_000, 600)
-    assert (new_turn.cache_read_tokens, new_turn.cache_creation_tokens) == (1_200, 5_400)
+    assert (next_turn.cache_read_tokens, next_turn.cache_creation_tokens) == (5_700, 900)
+    assert (other_chat.cache_read_tokens, other_chat.cache_creation_tokens) == (1_200, 5_400)
 
 
 def test_what_the_server_had_reported_counts_first() -> None:
