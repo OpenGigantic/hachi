@@ -3887,6 +3887,15 @@ for (const logo of logos) {
 - Avoid: Never call a paid service without a cap check before it and a record after it.
 - Locked by: `tests/integration/test_paid_tool_spending.py`.
 
+### BB-385: What a sub-agent spent after its session's last turn was lost
+
+- Symptom: A sub-agent that ran longer than `timeout_sec` kept running after the session's last turn, and its calls never appeared in `/spend` or counted toward the daily cap.
+- Root cause: A session wrote its spend to the daily ledger when a turn ended and when its title was ready, and at no other time.
+- Fix: When a sub-agent that the session stopped waiting for finishes, `record_late_spend` in `src/hachi/core/llm/_session_spend.py` writes what is new, also after the session has closed.
+  A session writes the rest when it ends.
+- Avoid: Work that can outlive a turn must record its own spend when it finishes.
+- Locked by: `tests/integration/test_late_spending.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

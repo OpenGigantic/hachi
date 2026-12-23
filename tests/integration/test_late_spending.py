@@ -1,0 +1,118 @@
+"""What a session spends after its last turn still counts (BB-385)."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hachi.core.llm import ToolCall
+from hachi.core.sessions import SessionStore
+from hachi.gateway.orchestrator import AgentSession
+from tests.integration.model_server import ModelServer, configure
+from tests.integration.test_background_spending import (
+    PRICE_OF_A_CALL,
+    PRICED,
+    _finish_jobs,
+    _spent_today,
+)
+from tests.integration.test_chat_provider import MAY_READ, _use_tool, image  # noqa: F401
+
+Boot = Callable[[], AgentSession]
+TASK = "Compare the two offers."
+
+
+@pytest.fixture
+def let_it_answer(chosen: ModelServer, monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """The server answers the sub-agent's call only once this event is set."""
+    event = threading.Event()
+    keep = chosen.keep
+
+    def _keep(request: dict[str, Any]) -> None:
+        keep(request)
+        if TASK in request["body"]:
+            event.wait(30)
+
+    monkeypatch.setattr(chosen, "keep", _keep)
+    return event
+
+
+def _delegate_without_waiting(session: AgentSession) -> str:
+    """Start a sub-agent that is still running when its time is up, and return its status."""
+    arguments = {"tasks": [{"role": "researcher", "task": TASK}], "timeout_sec": 1}
+    call = ToolCall(id="t1", name="delegate_parallel_tasks", input=arguments)
+    status: str = json.loads(str(session.loop.registry.execute(call)))["results"][0]["status"]
+    return status
+
+
+def _wait_until_spent(usd: float) -> None:
+    deadline = time.monotonic() + 20
+    while _spent_today() < usd - 1e-9 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert _spent_today() == pytest.approx(usd)
+
+
+def test_a_sub_agent_that_finishes_after_the_last_turn_counts_once(
+    decoy: ModelServer, chosen: ModelServer, boot: Boot, let_it_answer: threading.Event
+) -> None:
+    """BB-385: the ledger got a session's spend only when a turn ended."""
+    configure(chosen, *PRICED)
+    session = boot()
+    session.chat("hello there")
+    _finish_jobs()
+
+    assert _delegate_without_waiting(session) == "timeout"
+    let_it_answer.set()
+
+    # The turn, the title, and the sub-agent, while the session is still open.
+    _wait_until_spent(3 * PRICE_OF_A_CALL)
+    session.shutdown()
+    assert _spent_today() == pytest.approx(3 * PRICE_OF_A_CALL)
+
+
+def test_a_sub_agent_that_outlives_its_session_counts(
+    decoy: ModelServer, chosen: ModelServer, boot: Boot, let_it_answer: threading.Event
+) -> None:
+    configure(chosen, "anthropic", "claude-haiku-4-5")
+    session = boot()
+    session.chat("hello there")
+    _finish_jobs()
+    total = _spent_today() + 0.006  # 1,000 tokens each way
+
+    assert _delegate_without_waiting(session) == "timeout"
+    session.shutdown()
+    let_it_answer.set()
+
+    _wait_until_spent(total)
+    store = SessionStore()
+    [saved] = store.get_recent_sessions(limit=1)
+    store.shutdown()
+    assert saved["total_cost_usd"] == pytest.approx(total)
+
+
+def test_what_a_tool_spends_after_the_last_turn_counts_when_the_session_ends(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Boot,
+    image: Path,  # noqa: F811
+) -> None:
+    """A tool that takes too long is left running, and can pay after its turn is over."""
+    second = (
+        '[routing.capabilities]\nvision = ["gpt-4o"]\n'
+        '[providers.second]\nkind = "openai-compatible"\nmodel = "gpt-4o"\n'
+        f'base_url = "{chosen.url}/v1"\napi_key_env = "CHOSEN_KEY"\n'
+    )
+    configure(chosen, "openai-compatible", "no-vision-model", more=MAY_READ + second)
+    session = boot()
+    session.chat("hello there")
+    _finish_jobs()
+
+    _use_tool(session, "view_image", path=str(image))
+    session.shutdown()
+
+    assert _spent_today() == pytest.approx(PRICE_OF_A_CALL)

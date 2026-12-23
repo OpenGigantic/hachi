@@ -36,6 +36,7 @@ from hachi.core.agent import (
     SubAgentStatus,
     ToolRegistry,
 )
+from hachi.core.llm import record_late_spend
 from hachi.core.memory import Delegation, MemoryProvider
 from hachi.core.security import PermissionGate
 from hachi.jobs import Job, JobStatus
@@ -779,6 +780,8 @@ def _make_delegate_parallel_tasks(
             else:
                 # Timed out: cancel the future (best-effort)
                 fut.cancel()
+                if cost_tracker is not None:
+                    fut.add_done_callback(lambda _: record_late_spend(cost_tracker))
                 results[idx] = {
                     "index": idx,
                     "role": role,
