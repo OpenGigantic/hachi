@@ -147,6 +147,8 @@ def _is_new_spelling(source: Path, target: Path) -> bool:
 
 def _is_within(path: Path, folder: Path) -> bool:
     """Return whether *path* would be somewhere in *folder*, in any spelling."""
+    if not folder.exists():
+        return False  # A link that leads nowhere holds nothing.
     return any(parent.exists() and parent.samefile(folder) for parent in path.parents)
 
 

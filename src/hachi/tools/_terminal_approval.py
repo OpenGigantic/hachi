@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from hachi.core.security import AskBefore, InteractivePermissionGate, PermissionResult, SwitchGate
-from hachi.tools._terminal_path_guard import check_terminal_paths
+from hachi.tools._terminal_path_guard import check_terminal_paths, names_another_repository
 from hachi.tools._terminal_workspace_guard import (
     WorkspaceGate,
     check_workspace,
@@ -46,6 +46,9 @@ class _PathReview:
         if result.allowed or result.final:
             return result
         self.concerns.append(result.reason)
+        if operation == "delete" and path not in result.reason:
+            # The command can name another place, through a link.
+            self.concerns.append(f"This takes '{path}' out of its folder.")
         return PermissionResult(True, result.reason)
 
 
@@ -107,6 +110,11 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
         command: The command line.
         cwd: The folder the command runs in.
     """
+    if gate.tier != "unrestricted" and names_another_repository(command):
+        return TerminalVerdict(
+            "Permission Denied: Git can use only the repository of its working folder here. "
+            "Leave out -C, --git-dir, and --work-tree, and give that folder as cwd."
+        )
     switch = _switch_result(gate, command, cwd)
     if not isinstance(gate, InteractivePermissionGate) or isinstance(gate, SwitchGate):
         denied = _denial_by_rules(gate, command, cwd)
@@ -135,9 +143,8 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
     if denied is None and (current.final or current.reason != workspace.reason):
         denied = _denial(current)
     denied = denied or _changed_since(switch, gate, command, cwd)
-    if denied is not None or not current.allowed:
-        return TerminalVerdict(denied)
-    return TerminalVerdict(None, command_environment(gate, command))
+    is_as_written = denied is not None or not current.allowed
+    return TerminalVerdict(denied, None if is_as_written else command_environment(gate, command))
 
 
 def shell_script_denial(gate: TerminalGate, shell: str, script: str, cwd: str) -> str | None:

@@ -63,33 +63,11 @@ _GIT_DELETE_SUBCOMMANDS: frozenset[str] = frozenset({"clean", "rm"})
 _GIT_GLOBAL_VALUE_FLAGS: frozenset[str] = frozenset(
     {"-c", "--config-env", "--exec-path", "--git-dir", "--namespace", "--work-tree"}
 )
-_GIT_SUBCMD_VALUE_FLAGS: frozenset[str] = frozenset(
-    {"-L", "-S", "-G", "-e", "-n", "--max-count", "--since", "--until", "--author", "--grep"}
-)
-_URL_PREFIXES: tuple[str, ...] = ("http://", "https://", "ssh://", "git://")
-
-# Flags whose immediately following token is a non-path parameter value.
-_VALUE_FLAGS: dict[str, frozenset[str]] = {
-    "head": frozenset({"-n", "-c", "--lines", "--bytes"}),
-    "tail": frozenset({"-n", "-c", "--lines", "--bytes"}),
-    "find": frozenset(
-        {
-            "-name",
-            "-iname",
-            "-path",
-            "-ipath",
-            "-regex",
-            "-type",
-            "-maxdepth",
-            "-mindepth",
-            "-size",
-            "-mtime",
-            "-user",
-            "-group",
-            "-perm",
-        }
-    ),
-    "tree": frozenset({"-L", "-P", "-I"}),
+# The words after these are text in a commit, and never a path. With the subcommand, because
+# another one could read the same word as a path.
+_GIT_TEXT_OPTIONS = {
+    "commit": frozenset({"-m", "--message", "--author", "--date"}),
+    "tag": frozenset({"-m", "--message"}),
 }
 
 
@@ -109,42 +87,32 @@ class PathGate(Protocol):
         ...
 
 
-def _path_operands(stem: str, args: list[str]) -> list[str]:
-    """Return the words that *stem* can read as paths, exactly as they are written.
+def _paths_in(words: list[str], folder: Path) -> list[str]:
+    """Return everything in *words* that a program could open as a path.
 
-    An option that can hold a path counts as well (BB-488).
+    Hachi can't know how another program reads its options. So a word counts as a path unless
+    it can't be one: the value of an option, a word that a file is named like, and everything
+    after ``--`` (BB-499). A word such as ``5`` is then a path in the folder, which is allowed.
     """
-    if is_native(stem):
-        return list(read_native_call(stem, args).operands)
-    value_flags = _VALUE_FLAGS.get(stem, frozenset())
     paths: list[str] = []
-    is_value = False
-    for index, word in enumerate(args):
-        if is_value:
-            is_value = False
-        elif word == "--":
-            return [*paths, *args[index + 1 :]]
-        else:
-            is_value = word in value_flags
-            paths.extend(path_candidates(word))
+    for index, word in enumerate(words):
+        if word == "--":
+            return [*paths, *words[index + 1 :]]
+        paths.extend(path_candidates(word))
+        if word.startswith("-") and _exists(word, folder):
+            paths.append(word)
     return paths
+
+
+def _exists(word: str, folder: Path) -> bool:
+    try:
+        return os.path.lexists(folder / word)
+    except (OSError, ValueError):
+        return False
 
 
 def _resolve_against(token: str, effective_cwd: Path) -> Path:
     return (effective_cwd / token).resolve()
-
-
-def _looks_like_path(token: str, effective_cwd: Path) -> bool:
-    if token.startswith(_URL_PREFIXES):
-        return False
-    if token in {".", ".."} or token.startswith(("~", "/", "\\", "./", "../", ".\\", "..\\")):
-        return True
-    if "/" in token or "\\" in token:
-        return True
-    try:
-        return os.path.lexists(effective_cwd / token)
-    except (OSError, ValueError):
-        return False
 
 
 def _check_all(gate: PathGate, targets: list[Path], operation: str) -> str | None:
@@ -175,16 +143,21 @@ def _check_removals(gate: PathGate, args: list[str], effective_cwd: Path) -> str
     """
     entries = [locate_entry(tok, effective_cwd) for tok in args]
     folders = [entry.parent for entry in entries if entry.is_symlink()]
-    return _check_all(gate, [*folders, *entries], "delete")
+    return _check_all(gate, folders, "write") or _check_all(gate, entries, "delete")
 
 
 def _check_transfers(
     gate: PathGate, stem: str, words: list[str], effective_cwd: Path
 ) -> str | None:
     """Check the named paths of a copy or a move, and then each entry that it would create."""
-    args = _path_operands(stem, words)
+    is_known = is_native(stem)
+    args = (
+        list(read_native_call(stem, words).operands)
+        if is_known
+        else _paths_in(words, effective_cwd)
+    )
     denied = _check_copy_or_move(gate, args, effective_cwd, is_move=stem in _MOVE_STEMS)
-    if denied is not None or not is_native(stem):
+    if denied is not None or not is_known:
         return denied
     try:
         transfers = plan_transfers(stem, words, effective_cwd)
@@ -269,50 +242,25 @@ def _parse_git_invocation(
     return git_cwd, dir_overrides, "", []
 
 
-def _extract_git_operands(sub_args: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
-    """Return ``(flag_value_pairs, positional_tokens)`` for a git subcommand."""
-    skip_next = False
-    flag_values: list[tuple[str, str]] = []
-    positionals: list[str] = []
-    for tok in sub_args:
-        if not tok:
-            continue
-        if skip_next:
-            skip_next = False
-            continue
-        if tok == "--":
-            continue
-        if tok.startswith("-"):
-            if tok in _GIT_SUBCMD_VALUE_FLAGS:
-                skip_next = True
-            flag_values.extend((tok, value) for value in path_candidates(tok))
-            continue
-        positionals.append(tok)
-    return flag_values, positionals
-
-
 def _check_git_operands(
     gate: PathGate, subcommand: str, sub_args: list[str], git_cwd: Path, op: str
 ) -> str | None:
-    flag_values, positionals = _extract_git_operands(sub_args)
-    for tok, val in flag_values:
-        if val and _looks_like_path(val, git_cwd):
-            target_op = "write" if tok.startswith("--output=") else op
-            denied = _check_all(gate, [_resolve_against(val, git_cwd)], target_op)
-            if denied is not None:
-                return denied
+    texts = _GIT_TEXT_OPTIONS.get(subcommand, frozenset())
+    words = [
+        word
+        for before, word in zip(["", *sub_args], sub_args, strict=False)
+        if before not in texts and word.partition("=")[0] not in texts
+    ]
+    outputs = [word for word in words if word.startswith("--output=")]
+    denied = _check_words(gate, outputs, git_cwd, "write")
+    if denied is None and subcommand in {"init", "clone"}:
+        return _check_words(gate, words, git_cwd, "write")
+    return denied or _check_words(gate, words, git_cwd, op)
 
-    if subcommand in {"init", "clone"} and positionals:
-        dest = positionals[-1] if not positionals[-1].startswith(_URL_PREFIXES) else None
-        if dest is not None:
-            return _check_all(gate, [_resolve_against(dest, git_cwd)], "write")
 
-    for tok in positionals:
-        if not (tok == os.devnull and op == "read") and _looks_like_path(tok, git_cwd):
-            denied = _check_all(gate, [_resolve_against(tok, git_cwd)], op)
-            if denied is not None:
-                return denied
-    return None
+def _check_words(gate: PathGate, words: list[str], folder: Path, operation: str) -> str | None:
+    paths = [word for word in _paths_in(words, folder) if word and word != os.devnull]
+    return _check_all(gate, [_resolve_against(word, folder) for word in paths], operation)
 
 
 def _check_git_paths(gate: PathGate, argv: list[str], effective_cwd: Path) -> str | None:
@@ -330,21 +278,9 @@ def _check_generic_path_args(
 ) -> str | None:
     if stem in _NON_PATH_STEMS:
         return None
-    skip_code_arg = False
-    for tok in args:
-        if not tok:
-            continue
-        if skip_code_arg:
-            skip_code_arg = False
-            continue
-        if stem in _CODE_EXEC_STEMS and tok in {"-c", "-e", "--eval"}:
-            skip_code_arg = True
-            continue
-        named = [word for word in path_candidates(tok) if _looks_like_path(word, effective_cwd)]
-        denied = _check_all(gate, [_resolve_against(word, effective_cwd) for word in named], "read")
-        if denied is not None:
-            return denied
-    return None
+    is_code = [False, *(stem in _CODE_EXEC_STEMS and tok in {"-c", "-e", "--eval"} for tok in args)]
+    words = [tok for tok, is_skipped in zip(args, is_code, strict=False) if not is_skipped]
+    return _check_words(gate, words, effective_cwd, "read")
 
 
 def _check_cwd(gate: PathGate, stem: str, raw_cwd: str) -> tuple[Path | None, str | None]:
@@ -375,18 +311,27 @@ def _check_command_paths(
 
     if stem in _COPY_STEMS or stem in _MOVE_STEMS:
         return _check_transfers(gate, stem, argv[1:], effective_cwd)
-    args = _path_operands(stem, argv[1:])
-    if stem in _LIST_STEMS:
-        targets = (
-            [_resolve_against(tok, effective_cwd) for tok in args] if args else [effective_cwd]
-        )
-        return _check_all(gate, targets, "list")
+    if stem in _LIST_STEMS and not is_native(stem):
+        return _check_words(gate, ["." if len(argv) == 1 else "", *argv[1:]], effective_cwd, "list")
+    if not is_native(stem):
+        return _check_generic_path_args(gate, stem, argv[1:], effective_cwd)
+    operands = list(read_native_call(stem, argv[1:]).operands)
     if stem in _REMOVE_STEMS:
-        return _check_removals(gate, args, effective_cwd)
-    for stems, op in ((_READ_STEMS, "read"), (_WRITE_STEMS, "write")):
-        if stem in stems:
-            return _check_all(gate, [_resolve_against(tok, effective_cwd) for tok in args], op)
-    return _check_generic_path_args(gate, stem, argv[1:], effective_cwd)
+        return _check_removals(gate, operands, effective_cwd)
+    operation = "list" if stem in _LIST_STEMS else "write" if stem in _WRITE_STEMS else "read"
+    targets = [_resolve_against(word, effective_cwd) for word in operands or ["."]]
+    return _check_all(gate, targets, operation)
+
+
+def names_another_repository(command: str) -> bool:
+    """Return whether *command* points Git at a repository outside its working folder.
+
+    The checks on a repository look at the working folder, so Git has to use that one.
+    """
+    words = command_words(command)
+    if not words or PurePath(program_name(words[0])).stem != "git":
+        return False
+    return bool(_parse_git_invocation(words[1:], Path())[1])
 
 
 def check_terminal_paths(gate: PathGate, command: str, cwd: str) -> str | None:
@@ -403,7 +348,7 @@ def check_terminal_paths(gate: PathGate, command: str, cwd: str) -> str | None:
     """
     argv = command_words(command) or command.split()
     stem = PurePath(program_name(argv[0])).stem if argv else ""
-    effective_cwd, cwd_err = _check_cwd(gate, stem, cwd.strip())
+    effective_cwd, cwd_err = _check_cwd(gate, stem, cwd)
     if cwd_err is not None or effective_cwd is None:
         return cwd_err
     if not argv:
@@ -412,3 +357,5 @@ def check_terminal_paths(gate: PathGate, command: str, cwd: str) -> str | None:
         return _check_command_paths(gate, stem, argv, effective_cwd)
     except NativeCommandError as exc:
         return f"Error: {exc}"
+    except (OSError, RuntimeError, ValueError) as exc:
+        return f"Error: Hachi can't check the paths of this command: {exc}"

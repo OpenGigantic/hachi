@@ -20,7 +20,7 @@ from hachi.core.storage import (
     read_lines,
     resolve_media_type,
 )
-from hachi.tools.os_tools import _normalize_user_path
+from hachi.tools.os_tools import UnusableNameError, _normalize_user_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -255,7 +255,10 @@ def find_files(
     look = gate.preview_path if isinstance(gate, InteractivePermissionGate) else gate.check_path
     is_approved = False
     if folder.strip():
-        named = _normalize_user_path(folder)
+        try:
+            named = _normalize_user_path(folder)
+        except UnusableNameError as exc:
+            return f"Error: {exc}"
         is_approved = not look(str(named), "read").allowed
         verdict = gate.check_path(str(named), "read")
         if not verdict.allowed:

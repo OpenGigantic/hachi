@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 _CASE_INSENSITIVE = sys.platform in {"darwin", "win32"}
 _HOME_VARIABLES = re.compile(r"\$\{?HOME\}?(?!\w)|\$env:USERPROFILE|%USERPROFILE%", re.IGNORECASE)
 _WORD_BREAKS = re.compile(r"[\s\"'`;&|()<>{},=:]+")
-_NO_OVERRIDE = "This restriction cannot be overridden."
+NO_OVERRIDE = "This restriction cannot be overridden."
 _LISTING_STEMS = frozenset({"ls", "dir"})
 
 
@@ -35,17 +35,25 @@ def is_inside(path: Path, folder: Path) -> bool:
     """Return whether *path* is *folder* or something in it.
 
     The folder is recognized by its name and by its identity on disk, so another
-    capitalization or a second mount point of the same folder counts as well.
+    capitalization or a second mount point of the same folder counts as well. A folder that
+    doesn't exist yet is recognized by the identity of the place where it would be.
     """
     resolved, target = path.resolve(), folder.resolve()
     lineage = (resolved, *resolved.parents)
     if _fold(str(target)) in {_fold(str(part)) for part in lineage}:
         return True
-    try:
-        identity = target.stat()
-    except OSError:
-        return False
-    return any(_has_identity(part, identity) for part in lineage)
+    for place in (target, *target.parents):
+        try:
+            identity = place.stat()
+        except OSError:
+            continue
+        missing = [_fold(name) for name in target.relative_to(place).parts]
+        return any(
+            [_fold(name) for name in resolved.relative_to(part).parts[: len(missing)]] == missing
+            for part in lineage
+            if _has_identity(part, identity)
+        )
+    return False
 
 
 def is_same_or_in(path: Path, folder: Path) -> bool:
@@ -149,10 +157,10 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
             or _wildcard_matches(words, cwd, folder)
             or any(is_inside(path, folder) for path in (cwd, *named))
         ):
-            return f"The command uses the blocked directory '{folder}'. {_NO_OVERRIDE}"
+            return f"The command uses the blocked directory '{folder}'. {NO_OVERRIDE}"
         if any(is_inside(folder, path) for path in containers):
             return (
                 f"The command uses a directory that contains the blocked directory '{folder}'. "
-                f"Name a more specific path. {_NO_OVERRIDE}"
+                f"Name a more specific path. {NO_OVERRIDE}"
             )
     return None

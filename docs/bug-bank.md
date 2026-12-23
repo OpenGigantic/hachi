@@ -5442,3 +5442,93 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `is_same_or_in` also asks the disk whether it's the same folder.
 - Avoid: To open something, compare its identity on the disk, never only a name in lower case.
 - Locked by: `test_an_allowed_folder_is_open_in_every_spelling_of_its_name`.
+
+### BB-499: A program could open a path that the check took for something else
+
+- Symptom: `head`, `tail`, `find`, and `git` could read a file outside the allowed folders, or in a blocked one, without a question.
+  `git init` could create a folder there.
+- Root cause: The check guessed which words aren't paths: the value of an option, a word that looks like a web address, and a word that starts with a dash.
+  The programs read some of those words as paths.
+- Fix: Every word that a program could open counts as a path, and only the text of a commit message is left out.
+  Hachi carries out `head` and `tail` itself, so check and command share one reading.
+- Avoid: Never let a check decide that a word isn't a path because of how the program is supposed to read it.
+- Locked by: `tests/unit/tools/test_programs_stay_in_their_folders.py`.
+
+### BB-500: A command could run in another folder than the one that was checked
+
+- Symptom: With certain spellings of `cwd`, a command ran in a closed folder without a question.
+- Root cause: The check cleaned up the text of `cwd`, and the executor used it as it was.
+- Fix: `_command_folder` resolves the folder once, and the checks, the request, and the command all use the result.
+- Avoid: Resolve a path once, where it enters, and pass the result on.
+- Locked by: `test_the_working_folder_is_the_one_that_was_checked`.
+
+### BB-501: Git followed links in its own data to closed folders
+
+- Symptom: In a repository that came with links inside `.git`, a commit could overwrite a file anywhere, and `git log` could show the history of a repository in a closed folder.
+- Root cause: The check of a repository looked at the places of its folders, not at the links in them.
+- Fix: Every link in `.git` that leads out of the repository's own data must lead to a place that the agent may change.
+- Avoid: A repository can come from anyone. Check what its data points to before a program uses it.
+- Locked by: `test_a_repository_with_links_to_other_places_is_not_used`, `test_the_history_of_a_closed_repository_stays_closed`.
+
+### BB-502: Git showed the files of a blocked folder in a repository
+
+- Symptom: With a blocked folder inside a repository, `git diff`, `git show`, and `git grep` printed its files without a question.
+- Root cause: Git works on the whole repository, and the check looked only at the words of the command.
+- Fix: `repository_exposure` refuses the commands that show the text of files if the repository contains a blocked folder.
+  `git status` and `git log` still work.
+- Avoid: Ask what a command reads, not only what it names.
+- Locked by: `test_a_blocked_folder_in_a_repository_stays_closed`.
+
+### BB-503: A request for approval didn't say what a repository would start
+
+- Symptom: After an approval, a Git command could run a program from the repository's settings or a hook, and the request hadn't mentioned it.
+  With `-C`, the check looked at the wrong repository.
+- Root cause: Hachi turns such settings off for the commands that need no approval, so the check called them safe.
+  An approved command runs as written, where they are active.
+- Fix: The request names every setting and hook that the approved command could start.
+  Below the unrestricted tier, Git works only on the repository of `cwd`.
+- Avoid: "Safe" depends on how a command runs. When two paths run it differently, check for each.
+- Locked by: `test_a_person_learns_what_the_settings_of_a_repository_would_start`, `test_another_repository_is_named_by_the_working_folder`.
+
+### BB-504: `npm ls` described packages in closed folders
+
+- Symptom: `npm ls` printed names and descriptions of packages in the folders above the project, and of linked packages in closed folders.
+- Root cause: npm looks for a project in every parent folder and follows the links in `node_modules`.
+- Fix: `places_npm_reads` finds those places, and the gate checks them.
+- Avoid: Look at what a program reads without being told.
+- Locked by: `test_npm_does_not_describe_a_project_in_a_closed_folder`.
+
+### BB-505: A request to delete didn't name the place behind a link
+
+- Symptom: The request for `rm -r link/photos` showed only those words, although the folder was somewhere else.
+  If the link changed during the wait, another folder was deleted.
+- Root cause: The request named the paths that need approval only when the rules refused the path itself.
+- Fix: The request names the real path of everything that leaves its folder, and a change of that path during the wait stops the command.
+- Avoid: Show a person what will happen, not what was typed.
+- Locked by: `test_a_person_sees_what_a_link_would_remove`, `test_a_link_that_changes_during_the_wait_removes_nothing`.
+
+### BB-506: A name that no file can have ended a tool with an exception
+
+- Symptom: `~name/file` for an unknown user, a null character, or a very long name gave "Tool execution failed".
+  Writing to a named pipe never returned.
+- Root cause: The file tools resolved a name before any error handling, and `write_file` opened whatever was there.
+- Fix: `_normalize_user_path` and `_command_folder` raise `UnusableNameError`, and each tool answers with its text.
+  `write_file` changes only regular files.
+- Avoid: Treat a path from a model as input that can be wrong in every way.
+- Locked by: `test_an_impossible_name_gets_an_answer`, `test_a_named_pipe_is_refused`.
+
+### BB-507: Signs in quotes stopped ordinary commands
+
+- Symptom: `git log --format=%h` and a commit message with `;`, `->`, or `100%` were refused as shell operators.
+- Root cause: The check looked for the signs in the whole command, although no shell reads it.
+- Fix: Outside Windows, signs in quotes are text for every program, and `%` and `^` are plain characters.
+- Avoid: Test a safety check with ordinary commands too.
+- Locked by: `test_everyday_git_commands_need_no_question`.
+
+### BB-508: A blocked folder that didn't exist yet could be created by a second path
+
+- Symptom: On a Mac, a request for a blocked folder that didn't exist, written with the path of the data volume, was treated as a folder that a person may approve.
+- Root cause: The identity on disk can be compared only for a folder that exists.
+- Fix: `is_inside` compares the identity of the nearest existing parent, and then the names below it.
+- Avoid: Test each rule about a folder with the folder missing.
+- Locked by: `test_a_blocked_folder_is_known_on_a_second_mount_point`.

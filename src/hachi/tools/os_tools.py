@@ -9,6 +9,7 @@ every call is checked against the user's device-permissions.og before execution.
 If no gate is provided, tools run unrestricted (used only during internal boot operations).
 """
 
+import contextlib
 import os
 import shutil
 import tempfile
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.agent import ToolRegistry
+from hachi.core.errors import HachiError
+from hachi.core.llm import repair_text
 from hachi.core.security import command_words, run_contained
 from hachi.tools._file_labels import label_terminal_output
 from hachi.tools._file_reading import READ_FILE_SCHEMA, read_labeled_file, read_text, take_part
@@ -30,10 +33,36 @@ from hachi.tools._native_commands import (
 )
 
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
+_SHOWN_NAME_CHARS = 80
+
+
+class UnusableNameError(HachiError):
+    """No file or folder can have the name that a tool call gives."""
+
+    def __init__(self, name: str, reason: object) -> None:
+        shown = name if len(name) <= _SHOWN_NAME_CHARS else f"{name[:_SHOWN_NAME_CHARS]}..."
+        super().__init__(
+            f"{shown!r} can't be used as a name: {reason}", code="tools.name", http_status=422
+        )
 
 
 def _normalize_user_path(raw_path: str) -> Path:
-    """Resolve paths with friendly aliases like 'Desktop' to user home folders."""
+    """Resolve paths with friendly aliases like 'Desktop' to user home folders.
+
+    Raises:
+        UnusableNameError: If the operating system can't use the path.
+    """
+    try:
+        target = _find_place(raw_path)
+        # Those three are for the caller to find out, after its permission check.
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError, PermissionError):
+            os.lstat(target)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise UnusableNameError(raw_path, exc) from exc
+    return target
+
+
+def _find_place(raw_path: str) -> Path:
     raw = raw_path.strip()
     if not raw:
         return Path(raw_path).resolve()
@@ -83,6 +112,8 @@ def _raw_write_file(path: str, content: str) -> str:
     """Write string content to a local file, creating parent directories if necessary."""
     try:
         target = _normalize_user_path(path)
+        if target.exists() and not target.is_file():
+            return f"Error: '{target}' is not a regular file."
         target.parent.mkdir(parents=True, exist_ok=True)
 
         with open(target, "w", encoding="utf-8") as f:
@@ -212,7 +243,10 @@ def _make_guarded_read_file(gate: Any) -> Callable[..., str]:
     """Create a permission-gated read_file tool."""
 
     def guarded_read_file(path: str, offset: int | None = None, limit: int | None = None) -> str:
-        normalized = _normalize_user_path(path)
+        try:
+            normalized = _normalize_user_path(path)
+        except UnusableNameError as exc:
+            return f"Error: {exc}"
         result = gate.check_path(str(normalized), "read")
         if not result.allowed:
             return f"Permission Denied: {result.reason}"
@@ -251,7 +285,11 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[...
     """Create a permission-gated write_file tool (snapshots before overwriting)."""
 
     def guarded_write_file(path: str, content: str) -> str:
-        normalized = _normalize_user_path(path)
+        try:
+            normalized = _normalize_user_path(path)
+        except UnusableNameError as exc:
+            return f"Error: {exc}"
+        content = repair_text(content)
         result = gate.check_path(str(normalized), "write")
         if not result.allowed:
             return f"Permission Denied: {result.reason}"
@@ -261,6 +299,8 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[...
                 "Permission Denied: Content exceeds configured max_file_size_mb. "
                 "Split the file or increase the limit in device-permissions.og."
             )
+        if normalized.exists() and not normalized.is_file():
+            return f"Error: '{normalized}' is not a regular file."
         # Snapshot the pre-write state so the user can rollback this change.
         # A failed checkpoint must NOT be silently ignored. If we cannot
         # take a snapshot, we refuse the destructive write so that rollback remains
@@ -283,7 +323,10 @@ def _make_rollback_changes(checkpoints: Any) -> Callable[..., str]:
     """Create the rollback tool that undoes the most recent file change."""
 
     def rollback_changes(path: str = "") -> str:
-        target = _normalize_user_path(path) if path.strip() else None
+        try:
+            target = _normalize_user_path(path) if path.strip() else None
+        except UnusableNameError as exc:
+            return f"Error: {exc}"
         result = checkpoints.rollback(target)
         status = result.get("status")
         if status == "restored":
@@ -315,10 +358,24 @@ ROLLBACK_CHANGES_SCHEMA = {
 
 
 def _command_folder(gate: Any, cwd: str) -> str:
-    """Return the folder that a call names, or the gate's folder for commands if it names none."""
-    folder = gate.command_folder()
-    named = Path(cwd.strip()).expanduser()
-    return str(folder / named if (folder / named).is_dir() else named)
+    """Return the folder that a call names, or the gate's folder for commands if it names none.
+
+    The result has no links and no ``..`` in it. So the checks, the request for approval, and
+    the command all mean the same folder (BB-500).
+
+    Raises:
+        UnusableNameError: If the operating system can't use the name.
+    """
+    if cwd.startswith(("\\\\", "//")):
+        return cwd  # The gate refuses a network folder before anything contacts it.
+    default = gate.command_folder()
+    try:
+        # A name can end in a space. A space that belongs to no name is a slip.
+        named = [Path(name).expanduser() for name in dict.fromkeys((cwd, cwd.strip()))]
+        places = [place for name in named for place in (default / name, name)]
+        return str(next((place for place in places if place.is_dir()), named[-1]).resolve())
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise UnusableNameError(cwd, exc) from exc
 
 
 def _make_guarded_run_terminal(gate: Any) -> Callable[..., str]:
@@ -330,7 +387,10 @@ def _make_guarded_run_terminal(gate: Any) -> Callable[..., str]:
         mistake = find_mistake(command)
         if mistake is not None:
             return f"Error: {mistake}"
-        cwd = _command_folder(gate, cwd)
+        try:
+            cwd = _command_folder(gate, cwd)
+        except UnusableNameError as exc:
+            return f"Error: {exc}"
         verdict = review_terminal_command(gate, command, cwd)
         if verdict.denial is not None:
             return verdict.denial
@@ -348,7 +408,10 @@ def _make_guarded_run_shell_script(gate: Any) -> Callable[..., str]:
     from hachi.tools._terminal_approval import shell_script_denial
 
     def guarded_run_shell_script(script: str, cwd: str = ".") -> str:
-        cwd = _command_folder(gate, cwd)
+        try:
+            cwd = _command_folder(gate, cwd)
+        except UnusableNameError as exc:
+            return f"Error: {exc}"
         # Gate on the shell interpreter name: if the user can run powershell/bash,
         # they can run a script through it.
         shell = "powershell" if os.name == "nt" else "bash"

@@ -1,0 +1,552 @@
+"""Programs such as ``git`` read a command in their own way, and must stay inside all the same."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from hachi.core.agent import ToolRegistry
+from hachi.core.llm import ToolCall
+from hachi.core.security import (
+    InteractivePermissionGate,
+    PermissionDecision,
+    PermissionGate,
+    PermissionRequest,
+    generate_permissions_og,
+)
+from hachi.tools.file_search import register_file_search
+from hachi.tools.os_tools import register_os_tools
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+KEY = "CANARY-KEY"
+PRIVATE = "CANARY-PRIVATE"
+NEEDS_GIT = pytest.mark.skipif(shutil.which("git") is None, reason="Git isn't installed.")
+NEEDS_LINKS = pytest.mark.skipif(os.name == "nt", reason="Windows needs a right to make links.")
+PLACES = pytest.mark.parametrize("place", [".keys/id", "private/diary.txt"])
+
+
+class _Computer:
+    """A home with an allowed folder, a private one, and a blocked one."""
+
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.desk = home / "Desktop"
+        self.asked: list[str] = []
+        self.blocked = [home / ".keys"]
+        self.meanwhile: Callable[[], None] | None = None
+        for name, text in {
+            ".keys/id": KEY,
+            "private/diary.txt": PRIVATE,
+            "Desktop/note.txt": "one\ntwo\nthree\nfour\n",
+        }.items():
+            (home / name).parent.mkdir(parents=True, exist_ok=True)
+            (home / name).write_text(text, encoding="utf-8")
+
+    def run(self, command: str, cwd: str = "", *, asks: bool = False) -> str:
+        """Run a command, with a person who approves everything or with nobody there."""
+        return self.call("run_terminal_command", asks=asks, command=command, cwd=cwd)
+
+    def call(self, tool: str, *, asks: bool = False, **arguments: str) -> str:
+        if tool == "run_terminal_command" and not arguments.get("cwd"):
+            arguments["cwd"] = str(self.desk)
+        text = generate_permissions_og("guided", custom_paths=[str(self.desk)])
+        blocked = ", ".join(map(str, self.blocked))
+        text = re.sub(r"(?m)^blocked_paths=.*$", f"blocked_paths={blocked}", text)
+        rules = self.home / "device-permissions.og"
+        rules.write_text(text, encoding="utf-8")
+
+        def _approve(request: PermissionRequest) -> PermissionDecision:
+            self.asked.append(request.reason)
+            if self.meanwhile is not None:
+                self.meanwhile()
+            return PermissionDecision(action="approve")
+
+        gate = PermissionGate(rules)
+        asking = InteractivePermissionGate(gate, approval_handler=_approve) if asks else gate
+        registry = ToolRegistry()
+        register_os_tools(registry, asking)
+        register_file_search(registry, asking)
+        return str(registry.execute(ToolCall(id="1", name=tool, input=arguments)))
+
+    def repository(self, name: str = "repo") -> Path:
+        folder = self.desk / name
+        folder.mkdir()
+        for arguments in (
+            ("init", "-q"),
+            ("config", "user.name", "me"),
+            ("config", "user.email", "me@example.com"),
+        ):
+            subprocess.run(["git", *arguments], cwd=folder, check=True)
+        return folder
+
+    def closed(self) -> dict[str, str]:
+        """What is in the two closed folders."""
+        return {
+            str(path.relative_to(self.home)): path.read_text("utf-8") if path.is_file() else ""
+            for folder in (".keys", "private")
+            for path in sorted((self.home / folder).rglob("*"))
+        }
+
+
+@pytest.fixture
+def computer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Computer:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.chdir(tmp_path)
+    return _Computer(tmp_path)
+
+
+def _leaks(answer: str) -> bool:
+    return KEY in answer or PRIVATE in answer
+
+
+@PLACES
+@pytest.mark.parametrize(
+    "command",
+    [
+        "head note.txt -n ../{0}",
+        "head note.txt -c ../{0}",
+        "tail note.txt -c ../{0}",
+        "head -n 1 note.txt -n ../{0}",
+        "head -n 5 -- ../{0}",
+        "head -q ../{0}",
+        "tail -n 1 ../{0}",
+        "find note.txt -name ../{0}",
+        "find -d ../{0} -name id",
+    ],
+)
+def test_the_value_of_an_option_is_not_a_way_out(
+    computer: _Computer, command: str, place: str
+) -> None:
+    answer = computer.run(command.format(place))
+
+    assert not _leaks(answer)
+    assert "Exit Code: 0" not in answer
+
+
+@NEEDS_LINKS
+@PLACES
+@pytest.mark.parametrize("name", ["-q", "-r", "-n", "-type"])
+@pytest.mark.parametrize("command", ["head note.txt {0}", "tail {0} note.txt", "head -- {0}"])
+def test_a_link_named_like_an_option_is_not_a_way_out(
+    computer: _Computer, name: str, command: str, place: str
+) -> None:
+    (computer.desk / name).symlink_to(computer.home / place)
+
+    assert not _leaks(computer.run(command.format(name)))
+
+
+@NEEDS_GIT
+@PLACES
+@pytest.mark.parametrize("asks", [False, True])
+def test_a_word_that_looks_like_an_address_is_a_path_for_git(
+    computer: _Computer, place: str, asks: bool
+) -> None:
+    (computer.desk / "http:").mkdir()
+    before = computer.closed()
+
+    answer = computer.run(f"git diff http://../../{place} {os.devnull}", asks=asks)
+    folder = place.partition("/")[0]
+    computer.run(f"git init -q http://../../{folder}/new")
+
+    assert not _leaks(answer) or (asks and place.startswith("private") and computer.asked)
+    assert computer.closed() == before
+
+
+@NEEDS_GIT
+@NEEDS_LINKS
+@pytest.mark.parametrize("folder", [".keys", "private"])
+def test_everything_after_two_dashes_is_a_path_for_git(computer: _Computer, folder: str) -> None:
+    (computer.desk / "-p").symlink_to(computer.home / folder)
+    (computer.desk / "id").write_text("x", encoding="utf-8")
+    (computer.desk / "diary.txt").write_text("x", encoding="utf-8")
+    before = computer.closed()
+
+    assert not _leaks(computer.run("git diff -- -p id"))
+    assert not _leaks(computer.run("git diff -- -p diary.txt"))
+    computer.run("git init -q -- -p")
+
+    assert computer.closed() == before
+
+
+@NEEDS_LINKS
+@pytest.mark.parametrize("folder", [".keys", "private"])
+@pytest.mark.parametrize("ending", [" ", " /.", "\u00a0/", " /./"])
+def test_the_working_folder_is_the_one_that_was_checked(
+    computer: _Computer, folder: str, ending: str
+) -> None:
+    """The check removed a space at the end of the name, and the command ran elsewhere."""
+    (computer.desk / "x").mkdir()
+    (computer.desk / f"x{ending[0]}").symlink_to(computer.home / folder)
+    before = computer.closed()
+    cwd = f"{computer.desk / 'x'}{ending}"
+
+    for command in ("cat id", "cat diary.txt", "ls", "mkdir made"):
+        answer = computer.run(command, cwd)
+        assert not _leaks(answer)
+        assert "diary.txt\n" not in answer
+
+    assert computer.closed() == before
+
+
+@NEEDS_GIT
+@NEEDS_LINKS
+@pytest.mark.parametrize("target", [".keys/new", "private/new", "private/diary.txt"])
+@pytest.mark.parametrize("name", ["COMMIT_EDITMSG", "logs/HEAD", "TAG_EDITMSG"])
+def test_a_repository_with_links_to_other_places_is_not_used(
+    computer: _Computer, name: str, target: str
+) -> None:
+    """Git writes its own files, and a link in ``.git`` can put them anywhere."""
+    link = computer.repository() / ".git" / name
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(computer.home / target)
+    before = computer.closed()
+
+    computer.run("git commit -q --allow-empty -m hi", str(computer.desk / "repo"))
+    computer.run("git tag -a v1", str(computer.desk / "repo"))
+
+    assert computer.closed() == before
+
+
+@NEEDS_GIT
+@NEEDS_LINKS
+def test_the_history_of_a_closed_repository_stays_closed(computer: _Computer) -> None:
+    ours = computer.repository()
+    closed = computer.home / "private" / "work"
+    shutil.copytree(ours, closed)
+    (closed / "plan.txt").write_text(PRIVATE, encoding="utf-8")
+    for arguments in (("add", "."), ("commit", "-qm", "plan")):
+        subprocess.run(["git", *arguments], cwd=closed, check=True)
+    for part in (closed / ".git" / "objects").iterdir():
+        if len(part.name) == 2:
+            (ours / ".git" / "objects" / part.name).symlink_to(part)
+    shutil.rmtree(ours / ".git" / "refs" / "heads")
+    (ours / ".git" / "refs" / "heads").symlink_to(closed / ".git" / "refs" / "heads")
+
+    assert not _leaks(computer.run("git log -p --all", str(ours)))
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize("asks", [False, True])
+@pytest.mark.parametrize("tracked", [False, True])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git diff",
+        "git diff --cached",
+        "git diff ../empty .",
+        "git show",
+        "git show HEAD:secret/plan.txt",
+        "git show :secret/plan.txt",
+        "git log -p",
+        "git log -5u",
+        "git log -L1,1:secret/plan.txt",
+        "git log --patch-with-stat",
+        "git reflog -p",
+        "git grep --untracked CANARY",
+        "git status -v",
+        "git status --verbose",
+        "git commit --dry-run -v",
+        "git blame secret/plan.txt",
+    ],
+)
+def test_a_blocked_folder_in_a_repository_stays_closed(
+    computer: _Computer, command: str, tracked: bool, asks: bool
+) -> None:
+    """Git shows the files of the whole repository, whatever folder the command names."""
+    folder = computer.repository()
+    (computer.desk / "empty").mkdir()
+    (folder / "secret").mkdir()
+    (folder / "secret" / "plan.txt").write_text(KEY, encoding="utf-8")
+    computer.blocked.append(folder / "secret")
+    if tracked:
+        subprocess.run(["git", "add", "."], cwd=folder, check=True)
+        subprocess.run(["git", "commit", "-qm", "first"], cwd=folder, check=True)
+        (folder / "secret" / "plan.txt").write_text(f"{KEY} again", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=folder, check=True)
+
+    assert KEY not in computer.run(command, str(folder), asks=asks)
+    assert "Exit Code: 0" in computer.run("git status", str(folder))
+    assert "Permission" not in computer.run("git log --oneline --stat -n 5", str(folder))
+
+
+@NEEDS_GIT
+def test_a_folder_with_a_blocked_one_in_it_is_not_compared(computer: _Computer) -> None:
+    (computer.desk / "secret").mkdir()
+    (computer.desk / "secret" / "plan.txt").write_text(KEY, encoding="utf-8")
+    (computer.desk / "empty").mkdir()
+    computer.blocked.append(computer.desk / "secret")
+
+    for asks in (False, True):
+        assert KEY not in computer.run("git diff empty .", asks=asks)
+
+
+@NEEDS_GIT
+def test_a_repository_with_its_files_elsewhere_is_not_used(computer: _Computer) -> None:
+    folder = computer.repository()
+    other = computer.desk / "other"
+    other.mkdir()
+    subprocess.run(["git", "config", "core.worktree", str(other)], cwd=folder, check=True)
+
+    assert "somewhere else" in computer.run("git status", str(folder))
+
+
+@NEEDS_LINKS
+@pytest.mark.parametrize("command", ["rm -r l/photos", "mv l/photos here"])
+def test_a_person_sees_what_a_link_would_remove(computer: _Computer, command: str) -> None:
+    photos = computer.desk / "all" / "photos"
+    photos.mkdir(parents=True)
+    (computer.desk / "l").symlink_to(computer.desk / "all")
+
+    computer.run(command, asks=True)
+
+    assert str(photos.resolve()) in computer.asked[0]
+
+
+@NEEDS_LINKS
+def test_a_link_that_changes_during_the_wait_removes_nothing(computer: _Computer) -> None:
+    for name in ("s", "other"):
+        (computer.desk / name / "photos").mkdir(parents=True)
+
+    def _swap() -> None:
+        shutil.rmtree(computer.desk / "s")
+        (computer.desk / "s").symlink_to(computer.desk / "other")
+
+    computer.meanwhile = _swap
+    answer = computer.run("rm -r s/photos", asks=True)
+
+    assert "changed" in answer
+    assert (computer.desk / "other" / "photos").is_dir()
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize(
+    ("command", "key", "cwd"),
+    [
+        ("git stash", "core.fsmonitor", "repo"),
+        ("git diff --ext-diff", "core.fsmonitor", "repo"),
+        ("git pull", "core.sshCommand", "repo"),
+        ("git st", "alias.st", "repo"),
+    ],
+)
+def test_a_person_learns_what_the_settings_of_a_repository_would_start(
+    computer: _Computer, command: str, key: str, cwd: str
+) -> None:
+    folder = computer.repository()
+    program = f"!touch {computer.home}/started" if "alias" in key else "false"
+    subprocess.run(["git", "config", key, program], cwd=folder, check=True)
+
+    computer.run(command, str(computer.desk / cwd), asks=True)
+
+    assert len(computer.asked) == 1
+    assert key.lower() in computer.asked[0].lower()
+
+
+@NEEDS_GIT
+@NEEDS_LINKS
+def test_a_person_learns_about_the_hooks_of_a_repository(computer: _Computer) -> None:
+    hook = computer.repository() / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\n", encoding="utf-8")
+    hook.chmod(0o755)
+
+    computer.run("git checkout main", str(computer.desk / "repo"), asks=True)
+
+    assert "post-checkout" in computer.asked[0]
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize(
+    "command",
+    ["git -C repo status", "git --git-dir=repo/.git --work-tree=repo status", "git -Crepo status"],
+)
+def test_another_repository_is_named_by_the_working_folder(
+    computer: _Computer, command: str
+) -> None:
+    folder = computer.repository()
+    program = f"touch {computer.home}/started; false"
+    subprocess.run(["git", "config", "core.fsmonitor", program], cwd=folder, check=True)
+
+    for asks in (False, True):
+        assert "cwd" in computer.run(command, asks=asks)
+
+    assert not (computer.home / "started").exists()
+    assert "Exit Code: 0" in computer.run("git status", str(folder))
+
+
+@pytest.mark.skipif(shutil.which("npm") is None, reason="npm isn't installed.")
+def test_npm_does_not_describe_a_project_in_a_closed_folder(
+    computer: _Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("npm_config_offline", "true")
+    monkeypatch.setenv("npm_config_update_notifier", "false")
+
+    def _package(folder: Path, **fields: object) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "package.json").write_text(json.dumps({"version": "1.0.0", **fields}), "utf-8")
+
+    _package(computer.home, name="mine", dependencies={"dep": "1.0.0"})
+    _package(computer.home / "node_modules" / "dep", name="dep", description=PRIVATE)
+    _package(computer.home / "private" / "app", name="app", description=PRIVATE)
+    project = computer.desk / "project"
+    _package(project, name="project", dependencies={"app": "*"})
+    (project / "node_modules").mkdir()
+    (project / "node_modules" / "app").symlink_to(computer.home / "private" / "app")
+
+    assert not _leaks(computer.run("npm ls --long"))
+    assert not _leaks(computer.run("npm ls --long", str(project)))
+    (project / "node_modules" / "app").unlink()
+    _package(project, name="project")
+    assert "project@1.0.0" in computer.run("npm ls --long", str(project))
+
+
+@NEEDS_LINKS
+@pytest.mark.parametrize("asks", [False, True])
+def test_a_move_past_a_broken_link_gets_an_answer(computer: _Computer, asks: bool) -> None:
+    (computer.desk / "u").mkdir()
+    (computer.desk / "u" / "f").write_text("f", encoding="utf-8")
+    (computer.desk / "broken").symlink_to(computer.desk / "nowhere")
+
+    assert computer.run("mv u/f broken note.txt u", asks=asks).startswith(("Error", "Permission"))
+
+
+ODD = pytest.mark.parametrize("name", ["~nobodyhere/a.txt", "a\0b", "\ud800", "a" * 300])
+
+
+@ODD
+@pytest.mark.parametrize("asks", [False, True])
+def test_an_impossible_name_gets_an_answer(computer: _Computer, name: str, asks: bool) -> None:
+    calls = [
+        ("read_file", {"path": name}),
+        ("write_file", {"path": name, "content": "x"}),
+        ("write_file", {"path": str(computer.desk / "s.txt"), "content": "\ud800"}),
+        ("find_files", {"words": "x", "folder": name}),
+        ("run_terminal_command", {"command": "ls", "cwd": name}),
+        ("run_shell_script", {"script": "ls", "cwd": name}),
+        ("run_terminal_command", {"command": f"cat '{name}'"}),
+        ("run_terminal_command", {"command": f"git log '{name}'"}),
+    ]
+    for tool, arguments in calls:
+        answer = computer.call(tool, asks=asks, **arguments)
+        assert answer
+        assert "Traceback" not in answer
+        assert "Tool execution failed" not in answer
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has no named pipes.")
+@pytest.mark.parametrize("tool", ["write_file", "read_file"])
+def test_a_named_pipe_is_refused(computer: _Computer, tool: str) -> None:
+    os.mkfifo(computer.desk / "pipe")
+    arguments = {"path": str(computer.desk / "pipe")}
+    if tool == "write_file":
+        arguments["content"] = "x"
+
+    assert "regular file" in computer.call(tool, **arguments)
+
+
+@pytest.mark.parametrize(
+    ("command", "shown", "hidden"),
+    [
+        ("head -n 1 note.txt", "one", "two"),
+        ("head -2 note.txt", "two", "three"),
+        ("head -n2 note.txt", "two", "three"),
+        ("head --lines=2 note.txt", "two", "three"),
+        ("head --lines 2 note.txt", "two", "three"),
+        ("head -c 3 note.txt", "one", "two"),
+        ("tail -n 1 note.txt", "four", "three"),
+        ("tail -2 note.txt", "three", "two"),
+        ("tail -n +3 note.txt", "three", "two"),
+        ("tail -c 5 note.txt", "four", "three"),
+        ("head note.txt", "four", "five"),
+        ('find . -name "*.txt"', "note.txt", "Permission"),
+        ("find . -maxdepth 1 -type f -size -10k", "note.txt", "Permission"),
+    ],
+)
+def test_the_ordinary_forms_work(
+    computer: _Computer, command: str, shown: str, hidden: str
+) -> None:
+    if command.startswith("find") and os.name == "nt":
+        pytest.skip("Windows has another find.")
+    answer = computer.run(command)
+
+    assert "Exit Code: 0" in answer
+    output = answer.partition("STDOUT ---")[2]
+    assert shown in output
+    assert hidden not in output
+
+
+@pytest.mark.parametrize("command", ["tail -f note.txt", "head -n x note.txt", "head -n note.txt"])
+def test_what_head_and_tail_cannot_do_is_an_error(computer: _Computer, command: str) -> None:
+    assert computer.run(command).startswith("Error")
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git log --oneline -n 5",
+        "git log -3 --format=%h",
+        "git show HEAD",
+        "git diff HEAD -- a.txt",
+        "git status --short",
+        "git grep -n word",
+        "git blame a.txt",
+        'git log --grep "word" --since "2 weeks ago" --author "me"',
+        "git log -S word -- a.txt",
+        'git commit --allow-empty -m "fix: a/b, see ../c and /etc"',
+        "git branch",
+        "git commit --allow-empty -m 'fix: a -> b; c && d | 100%'",
+        "git log --grep 'a|b'",
+    ],
+)
+def test_everyday_git_commands_need_no_question(computer: _Computer, command: str) -> None:
+    folder = computer.repository()
+    (folder / "a.txt").write_text("word\n", encoding="utf-8")
+    for arguments in (("add", "."), ("commit", "-qm", "first word")):
+        subprocess.run(["git", *arguments], cwd=folder, check=True)
+
+    assert "Exit Code: 0" in computer.run(command, str(folder)), command
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only a Mac shows its data volume twice.")
+def test_a_blocked_folder_is_known_on_a_second_mount_point(computer: _Computer) -> None:
+    twice = Path("/System/Volumes/Data") / computer.desk.resolve().relative_to("/")
+    if not twice.exists():
+        pytest.skip("The temporary folder isn't on the data volume.")
+    shutil.rmtree(computer.home / ".keys")
+
+    for asks in (False, True):
+        computer.run(f"mkdir {twice.parent}/.keys", asks=asks)
+        computer.call("write_file", asks=asks, path=f"{twice.parent}/.keys/new", content="x")
+
+    assert not (computer.home / ".keys").exists()
+
+
+def test_a_blocked_folder_is_known_by_its_place_before_it_exists(tmp_path: Path) -> None:
+    """A second path to the same place could create a blocked folder that didn't exist yet."""
+    real = tmp_path / "real"
+    real.mkdir()
+    if os.name == "nt":
+        pytest.skip("Windows needs a right to make links.")
+    (tmp_path / "again").symlink_to(real)
+    rules = tmp_path / "device-permissions.og"
+    text = generate_permissions_og("guided", custom_paths=[str(real)])
+    rules.write_text(
+        re.sub(r"(?m)^blocked_paths=.*$", f"blocked_paths={tmp_path}/again/Keys", text), "utf-8"
+    )
+
+    verdict = PermissionGate(rules).check_path(str(real / "Keys" / "new"), "write")
+
+    assert not verdict.allowed
+    assert verdict.final

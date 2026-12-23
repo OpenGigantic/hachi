@@ -6,7 +6,9 @@ names is checked completely before it changes anything.
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime
+from itertools import islice
 from typing import TYPE_CHECKING
 
 from hachi.tools._copy_or_move import copy_or_move, remove_entry
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _MOST_LISTED = 200
+_USUAL_PART = ("n", "10")
 _LONG_LISTING = frozenset("ltS")
 _REMOVES_FOLDERS = frozenset({"rmdir", "rd"})
 
@@ -45,21 +48,21 @@ def run_native(program: str, words: Sequence[str], folder: Path) -> str:
     if program in {"cp", "copy", "mv", "move"}:
         return copy_or_move(program, words, folder)
     call = read_native_call(program, words)
-    if program in {"ls", "dir"}:
-        return _succeed(_list(call, folder))
-    if not call.operands:
+    if not call.operands and program not in {"ls", "dir"}:
         raise NativeCommandError(f"{program} requires at least one name.")
+    return f"--- STDOUT ---\n{_carry_out(program, call, folder)}\n\nExit Code: 0"
+
+
+def _carry_out(program: str, call: NativeCall, folder: Path) -> str:
+    if program in {"ls", "dir"}:
+        return _list(call, folder)
     if program in {"cat", "type"}:
-        return _succeed("".join(_show(word, folder) for word in call.operands))
+        return "".join(_show(word, folder) for word in call.operands)
+    if program in {"head", "tail"}:
+        return _show_parts(program, call, folder)
     if program in {"mkdir", "md"}:
-        return _succeed(_make_folders(call, folder))
-    if program == "touch":
-        return _succeed(_touch(call, folder))
-    return _succeed(_remove(program, call, folder))
-
-
-def _succeed(output: str) -> str:
-    return f"--- STDOUT ---\n{output}\n\nExit Code: 0"
+        return _make_folders(call, folder)
+    return _touch(call, folder) if program == "touch" else _remove(program, call, folder)
 
 
 def format_listing(folder: Path, options: frozenset[str] = frozenset()) -> str:
@@ -110,12 +113,50 @@ def _list(call: NativeCall, folder: Path) -> str:
     )
 
 
-def _show(word: str, folder: Path) -> str:
+def _find_file(word: str, folder: Path) -> Path:
     path = find_entry(word, folder).resolve()
     if not path.is_file():
         kind = "a folder. Use ls" if path.is_dir() else "not a regular file"
         raise NativeCommandError(f"'{path}' is {kind}.")
-    return path.read_text(encoding="utf-8", errors="replace")
+    return path
+
+
+def _show(word: str, folder: Path) -> str:
+    return _find_file(word, folder).read_text(encoding="utf-8", errors="replace")
+
+
+def _show_parts(program: str, call: NativeCall, folder: Path) -> str:
+    """Return the first or the last part of each file, as ``head`` and ``tail`` do."""
+    paths = [_find_file(word, folder) for word in call.operands]
+    parts = [
+        _first_part(path, call) if program == "head" else _last_part(path, call) for path in paths
+    ]
+    if len(parts) == 1 or "q" in call.options:
+        return "".join(parts)
+    return "\n".join(f"==> {path} <==\n{part}" for path, part in zip(paths, parts, strict=True))
+
+
+def _first_part(path: Path, call: NativeCall) -> str:
+    unit, number = call.count or _USUAL_PART
+    if unit == "c":
+        with path.open("rb") as data:
+            return data.read(int(number)).decode("utf-8", errors="replace")
+    with path.open(encoding="utf-8", errors="replace") as text:
+        return "".join(islice(text, int(number)))
+
+
+def _last_part(path: Path, call: NativeCall) -> str:
+    unit, number = call.count or _USUAL_PART
+    size = int(number)
+    is_from_start = number.startswith("+")  # `tail -n +3` starts at the third line.
+    if unit == "c":
+        with path.open("rb") as data:
+            data.seek(size - 1 if is_from_start else max(0, path.stat().st_size - size))
+            return data.read().decode("utf-8", errors="replace")
+    with path.open(encoding="utf-8", errors="replace") as text:
+        if is_from_start:
+            return "".join(islice(text, max(0, size - 1), None))
+        return "".join(deque(text, maxlen=size))
 
 
 def _apply(paths: Sequence[Path], change: Callable[[Path], None], verb: str) -> str:

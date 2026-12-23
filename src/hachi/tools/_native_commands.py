@@ -27,6 +27,7 @@ _MAKING = "pv"
 _OPTIONS = {
     **dict.fromkeys(("ls", "dir"), _LISTING),
     **dict.fromkeys(("cat", "type", "touch"), ""),
+    **dict.fromkeys(("head", "tail"), "qvnc"),
     **dict.fromkeys(("cp", "copy"), _COPYING),
     **dict.fromkeys(("mv", "move"), _MOVING),
     **dict.fromkeys(("rm", "del", "erase", "rmdir", "rd"), _REMOVING),
@@ -35,14 +36,22 @@ _OPTIONS = {
 _LONG_OPTIONS = {
     "--all": "a",
     "--archive": "a",
+    "--bytes": "c",
     "--force": "f",
+    "--lines": "n",
     "--no-clobber": "n",
     "--parents": "p",
+    "--quiet": "q",
     "--recursive": "R",
     "--verbose": "v",
 }
+# The options of these programs that take a number.
+_COUNTED = {"head": "nc", "tail": "nc"}
+_COUNT = re.compile(r"\+?\d+")
 # What only a shell understands. Commands run without one.
-_SHELL_OPERATORS = ("&&", "||", "|", ";", "`", "$(", ">", "<", "^", "%")
+_SHELL_OPERATORS: tuple[str, ...] = ("&&", "||", "|", ";", "`", "$(", ">", "<")
+if os.name == "nt":
+    _SHELL_OPERATORS += ("^", "%")  # cmd.exe reads these when it starts a `.cmd` file.
 _LONE_AMPERSAND = re.compile(r"(?:^|\s)&(?:\s|$)|&$")
 _QUOTED = re.compile(
     r""""[^"]*"|'[^']*'""" if os.name == "nt" else r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\""""
@@ -69,10 +78,12 @@ class NativeCall:
     Attributes:
         operands: The words that name files and folders, exactly as they are written.
         options: The letters of its options.
+        count: The option that says how much to show, with its number, such as ``("n", "5")``.
     """
 
     operands: tuple[str, ...]
     options: frozenset[str]
+    count: tuple[str, str] | None = None
 
     @property
     def is_recursive(self) -> bool:
@@ -88,8 +99,9 @@ class NativeCall:
 def find_mistake(command: str) -> str | None:
     """Return why *command* can't run as it is written, or None if it can.
 
-    A sign such as ``;`` is fine inside quotes if Hachi carries the command out itself,
-    because no other program reads it then.
+    A sign such as ``;`` is fine inside quotes, because no shell reads it. On Windows that holds
+    only for what Hachi carries out itself: ``cmd.exe`` reads the signs when it starts a
+    ``.cmd`` file.
     """
     if not command.strip() or "\0" in command:
         return "Give a program and its arguments, without null characters."
@@ -99,7 +111,8 @@ def find_mistake(command: str) -> str | None:
     bare = _QUOTED.sub("", command.strip())
     if "\n" in bare:
         return "Give one command per call, on one line."
-    text = bare if is_native(program_name(words[0])) else command
+    is_text = os.name != "nt" or is_native(program_name(words[0]))
+    text = bare if is_text else command
     if _LONE_AMPERSAND.search(bare) or any(sign in text for sign in _SHELL_OPERATORS):
         return (
             "Shell operators are not allowed in run_terminal_command. "
@@ -127,17 +140,39 @@ def read_native_call(program: str, words: Sequence[str]) -> NativeCall:
     """
     operands: list[str] = []
     options: set[str] = set()
-    for index, word in enumerate(words):
+    count: tuple[str, str] | None = None
+    rest = list(words)
+    while rest:
+        word = rest.pop(0)
         if word == "--":
-            operands.extend(words[index + 1 :])
+            operands.extend(rest)
             break
-        letters = _read_option(program, word)
-        if letters is None:
+        counted = _read_count(program, word, rest)
+        letters = None if counted else _read_option(program, word)
+        if counted:
+            count = counted
+        elif letters is None:
             operands.append(word)
         options.update(letters or ())
     for word in operands:
         _check_operand(word)
-    return NativeCall(tuple(operands), frozenset(options))
+    return NativeCall(tuple(operands), frozenset(options), count)
+
+
+def _read_count(program: str, word: str, rest: list[str]) -> tuple[str, str] | None:
+    """Return an option of ``head`` or ``tail`` with its number, which can be the next word."""
+    if program not in _COUNTED or not word.startswith("-") or word == "-":
+        return None
+    name, _, number = word.partition("=") if word.startswith("--") else (word[:2], "", word[2:])
+    if re.fullmatch(r"-\d+", word):
+        return "n", word[1:]
+    letter = _LONG_OPTIONS.get(name, "?") if name.startswith("--") else name[1:]
+    if letter not in _COUNTED[program]:
+        return None
+    number = number or (rest.pop(0) if rest else "")
+    if not _COUNT.fullmatch(number):
+        raise NativeCommandError(f"The option {name} of {program} needs a number.")
+    return letter, number
 
 
 def _check_operand(word: str) -> None:

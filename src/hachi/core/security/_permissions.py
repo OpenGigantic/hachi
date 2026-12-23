@@ -38,6 +38,7 @@ from hachi.core.security._command_policy import (
     refuse_repository_write,
 )
 from hachi.core.security._read_only_tier import is_read_only, refuse_changes, refuse_operation
+from hachi.core.security._repository_exposure import repository_exposure
 from hachi.core.security._shown_path import shown_path
 from hachi.core.security._tier_rules import limit_rules, read_rules, tier_of
 from hachi.core.security._transfer_commands import SAME_COMMAND, other_name, transfer_exposure
@@ -601,7 +602,8 @@ class PermissionGate:
 
     def hard_command_denial(self, command: str, cwd: Path) -> PermissionResult | None:
         """Return a denial if *command* reaches something no approval can open, else None."""
-        exposure = blocked_folder_exposure(command, cwd, self._fs.blocked_paths)
+        place = (cwd, self._fs.blocked_paths)
+        exposure = blocked_folder_exposure(command, *place) or repository_exposure(command, *place)
         return PermissionResult.refused(exposure) if exposure is not None else None
 
     def blocked_pattern_denial(self, command: str) -> PermissionResult | None:
@@ -751,6 +753,7 @@ class PermissionGate:
 
                 place = (_resolve_path(cwd or "."), self._fs.blocked_paths)
                 refusal = refuse_command(command) or transfer_exposure(command, *place)
+                refusal = refusal or repository_exposure(command, *place)
                 return self._allow_unless(refusal, f"Command '{ac}' is allowed.")
 
         return PermissionResult(
