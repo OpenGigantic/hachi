@@ -6181,3 +6181,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `fill_hidden_headers` puts the saved value back, or leaves the header out when the address is another one.
 - Avoid: If a form gets a mask instead of a value, handle that mask when it comes back.
 - Locked by: `test_the_provider_form_keeps_a_header_whose_value_it_hides`, `test_probe_sends_a_hidden_header_only_to_its_own_server`.
+
+### BB-574: A new address set in the terminal got the old key
+
+- Symptom: `hachi config-set provider.base_url` changed the address and kept the rest, so the next chat sent the key and the headers of the old server to the new one.
+- Root cause: The command wrote the address itself, and didn't use `apply_connection_answers`, which clears them for setup and the web UI (BB-335, BB-572).
+- Fix: The command uses that function, and says when the provider no longer uses its key.
+- Avoid: Never write `provider.base_url` alone.
+- Locked by: `test_config_set_keeps_the_key_and_headers_only_for_the_same_server`.

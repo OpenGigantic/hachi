@@ -12,7 +12,7 @@ from hachi.cli.main import app
 from hachi.core.config import load_effective_config
 from hachi.gateway.orchestrator import AgentSession
 from hachi.gateway.provider_admin import add_or_update_provider, list_providers
-from tests.integration.model_server import ModelServer, configure
+from tests.integration.model_server import OWN_KEY, ModelServer, configure
 
 Boot = Callable[[], AgentSession]
 OWN = {"X-Tenant": "ours"}
@@ -78,6 +78,24 @@ def test_the_settings_page_keeps_headers_only_for_the_same_server(
     runtime.shutdown()
 
     assert load_effective_config().provider.headers == ({} if moves else OWN)
+
+
+@pytest.mark.usefixtures("decoy")
+@pytest.mark.parametrize("moves", [False, True])
+def test_config_set_keeps_the_key_and_headers_only_for_the_same_server(
+    chosen: ModelServer, start_server: Callable[[], ModelServer], boot: Boot, moves: bool
+) -> None:
+    """BB-574: the new server got the key and the headers of the old one."""
+    configure(chosen, "openai-compatible", "m")
+    server = start_server() if moves else chosen
+
+    result = CliRunner().invoke(app, ["config-set", "provider.base_url", f"{server.url}/v1/"])
+    boot().chat("Hello")
+
+    [chat] = [request for request in server.requests if request["stream"]]
+    assert (chat["key"], chat["tenant"]) == (("", None) if moves else (OWN_KEY, "ours"))
+    output = " ".join(result.output.split())
+    assert ("belong to the old address" in output) is moves
 
 
 @pytest.mark.usefixtures("decoy")

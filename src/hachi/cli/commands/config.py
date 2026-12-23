@@ -15,6 +15,7 @@ from hachi.core.config import (
     InvalidCostCapError,
     OnboardingService,
     SettingsFileError,
+    apply_connection_answers,
     find_bad_values,
     find_unknown_keys,
     get_hachi_paths,
@@ -30,7 +31,13 @@ from hachi.gateway.workspace import get_workspace_dir
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from hachi.core.config import HachiPaths, PermissionTier, ResolvedConfig, SettingsProblem
+    from hachi.core.config import (
+        HachiPaths,
+        PermissionTier,
+        ProviderSettings,
+        ResolvedConfig,
+        SettingsProblem,
+    )
 
 console = Console()
 
@@ -279,6 +286,19 @@ def _set_switch(cfg: ResolvedConfig, key: str, value: str) -> None:
     setattr(cfg.permissions.ask_before, key.removeprefix(_SWITCHES), value == "true")
 
 
+def _set_address(provider: ProviderSettings, base_url: str) -> str | None:
+    """Change the address of *provider*, and say so if that drops its key or headers."""
+    before = provider.model_copy()
+    apply_connection_answers(provider, {"base_url": base_url}, kind_changed=False)
+    credentials = [(p.api_key_env, p.api_key_ref, p.headers) for p in (before, provider)]
+    if credentials[0] == credentials[1]:
+        return None
+    return (
+        "The saved key and headers belong to the old address, so the provider no longer uses "
+        "them. If the new server needs a key, set it with hachi quickstart."
+    )
+
+
 def config_set(
     key: str = typer.Argument(..., help="Dot-separated key, e.g. provider.model."),
     value: str = typer.Argument(..., help="New value (always stored as a string or parsed)."),
@@ -303,7 +323,7 @@ def config_set(
 
             notice = set_chat_model(cfg, value)
         elif canonical == "provider.base_url":
-            cfg.provider.base_url = value
+            notice = _set_address(cfg.provider, value)
         elif canonical == "permissions.tier":
             cfg.permissions.tier = _parse_tier(value)
         elif canonical == "agent.max_tokens":

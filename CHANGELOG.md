@@ -17,7 +17,7 @@ Until 1.0, a minor version can include breaking changes.
 - A message after an answer that you stopped before its first word works with providers that don't accept two questions in a row.
 - `hachi quickstart` and the agent's own settings tool change the model that chats use, also after you picked one in the web UI.
 - `hachi quickstart --base-url` works with `openai-compatible` and `ollama` too, and isn't ignored any more.
-- The headers of a provider stay with its server: another address doesn't get them, and saving the provider in the web UI keeps their values.
+- The key and the headers of a provider stay with its server: an address that you set with `hachi config-set` or `hachi quickstart` doesn't get them, and saving the provider in the web UI keeps their values.
 - `/spend` and the spending caps also count a call for a title or for facts whose answer broke off.
 - The history of a chat and `/model` in the web chat name the model that answers, also when a list or a fallback chose it.
 - A list in `[routing.capabilities]` keeps working when one of its models has no key or a broken server address.
