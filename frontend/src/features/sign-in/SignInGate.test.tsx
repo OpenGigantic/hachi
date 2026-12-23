@@ -66,6 +66,7 @@ describe('A page without a valid token (BB-449)', () => {
     expect(screen.queryByText(/ready/)).toBeNull();
     expect(screen.getByText('cat ~/.hachi/gateway-token')).toBeTruthy();
     expect(screen.getByText('hachi serve --open')).toBeTruthy();
+    expect(screen.getByText(/prints the full path, as "Token file"/)).toBeTruthy();
   });
 
   it.each([

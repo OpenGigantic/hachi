@@ -311,13 +311,15 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
       {/* Per-modality */}
       {hasModalities && (
         <div>
-          <div className={styles.modalitiesHeading}>By modality (today)</div>
+          <div className={styles.modalitiesHeading}>By modality</div>
           <div className={styles.modalityList}>
             {Object.entries(modalities ?? {}).map(
               ([key, val]) =>
                 val != null && (
                   <div key={key} className={styles.modalityTile}>
-                    <span className={styles.modalityName}>{key}</span>
+                    <span className={styles.modalityName}>
+                      {key === 'text' ? 'Text (latest conversation)' : `${key} (today)`}
+                    </span>
                     <span className={styles.modalityAmount}>{usd(val)}</span>
                   </div>
                 ),

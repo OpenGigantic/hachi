@@ -4483,6 +4483,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: After an installation, the library flagged every skill as "not used in 90 days" and offered to remove it.
   The authoring page asked the gateway for `deep_research.og`, which only exists in the sample data.
   The spend settings showed the oldest open conversation as "Per model (today)", and today's total as "All time".
+  Its "By modality (today)" showed the text cost of one conversation next to the voice cost of the day.
   The integrations page spoke of a "Playwright fallback" when web search wasn't set up at all.
   An empty Routines tab said "set up a routine" without a way to do it.
   Before the first conversation, the library said "No skills installed yet", although Hachi brings 65.

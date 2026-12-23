@@ -77,9 +77,10 @@ export function SignInForm({ onSignedIn }: SignInFormProps) {
         Sign in
       </Button>
       <p className={styles.note}>
-        If you set <code>HACHI_GATEWAY_API_TOKEN</code> yourself, use that value. On Windows, the
-        command is <code>type %USERPROFILE%\.hachi\gateway-token</code>. To skip this page next
-        time, start Hachi with <code>hachi serve --open</code>.
+        <code>hachi serve</code> also prints the full path, as "Token file". If you set{' '}
+        <code>HACHI_GATEWAY_API_TOKEN</code> yourself, use that value. On Windows, the command is{' '}
+        <code>type %USERPROFILE%\.hachi\gateway-token</code>. To skip this page next time, start
+        Hachi with <code>hachi serve --open</code>.
       </p>
     </form>
   );

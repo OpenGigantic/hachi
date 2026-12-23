@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -92,3 +93,25 @@ def test_a_caller_sees_nothing_of_a_session_that_belongs_to_another(gateway: Gat
     assert _names(gateway, "/jobs/active", "job_id") == ["mine"]
     assert _names(gateway, "/jobs/failed", "job_id") == ["mine-failed"]
     assert _names(gateway, "/subagents/reports", "role") == ["mine"]
+
+
+def test_the_mcp_servers_of_every_session_are_listed_once(gateway: Gateway) -> None:
+    for number, session_id in enumerate((gateway.open_session(), gateway.open_session())):
+        manager = gateway.runtime._agents[session_id].mcp_manager
+        manager.register_boot_failure("shared", "command not found")
+        manager.register_boot_failure(f"only-{number}", "command not found")
+
+    # In the newer session the shared server runs, although it failed in the older one.
+    manager._servers["shared"] = MagicMock(
+        is_alive=True,
+        _loading=False,
+        _last_error=None,
+        transport_kind="stdio",
+        tools=[{"name": "f"}],
+    )
+
+    inventory = gateway.http.get("/runtime/mcp/inventory").json()
+
+    status = {server["name"]: server["status"] for server in inventory["servers"]}
+    assert status == {"only-0": "failed", "only-1": "failed", "shared": "ready"}
+    assert (inventory["server_count"], inventory["total_tool_count"]) == (3, 1)
