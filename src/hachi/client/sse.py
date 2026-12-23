@@ -55,12 +55,14 @@ class RuntimeEvent:
     ``event_type``: domain event name, e.g. ``text.stream.delta``.
     ``payload``:    raw event payload dict.
     ``time``:       ISO-8601 timestamp string from the gateway envelope.
+    ``turn_id``:    the turn the event belongs to, or None between turns.
     """
 
     sequence: int
     event_type: str
     payload: dict[str, Any]
     time: str
+    turn_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,17 +128,19 @@ class _Frame:
         """Read the gateway's envelope from the frame's data, keeping what it could read."""
         sequence, event_type, time = 0, self.name, ""
         payload: dict[str, Any] = {}
+        turn_id: str | None = None
         with contextlib.suppress(*_NOT_AN_ENVELOPE):
             envelope = json.loads("\n".join(self.data))
             sequence = int(envelope.get("sequence") or 0)
             event_type = str(envelope.get("event_type") or self.name)
             payload = dict(envelope.get("payload") or {})
             time = str(envelope.get("time") or "")
+            turn_id = str(envelope.get("turn_id") or "") or None
         # The frame's id field, when it's a number, is the sequence.
         if self.id is not None:
             with contextlib.suppress(ValueError):
                 sequence = int(self.id)
-        return RuntimeEvent(sequence=sequence, event_type=event_type, payload=payload, time=time)
+        return RuntimeEvent(sequence, event_type, payload, time, turn_id)
 
 
 def _parse_sse_frames(
@@ -150,7 +154,7 @@ def _parse_sse_frames(
     - Blank lines dispatch the accumulated frame.
     - ``id``, ``event``, ``data`` fields are accumulated per frame.
     - The ``data`` field is assumed to contain a JSON envelope with shape
-      ``{sequence, event_type, payload, time}`` (the gateway's
+      ``{sequence, event_type, payload, time, turn_id}`` (the gateway's
       ``GatewayEventPayload``); a frame whose data isn't one still yields an event.
     """
     reader = _LineReader()

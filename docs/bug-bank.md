@@ -4372,3 +4372,19 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A request waits for the one with the same key that runs now, and then gets its response.
 - Avoid: A check for something that is saved at the end misses everything that is still under way.
 - Locked by: `tests/integration/test_turn_events.py`.
+
+### BB-433: The terminal UI showed each answer one turn late
+
+- Symptom: From the second message on, the chat showed the answer of the turn before.
+  An approval in a later turn was never shown, so the turn waited for nothing until it was denied.
+  A message sent while Hachi worked mixed both turns.
+- Root cause: BB-431 named the turn of every event, but the chat didn't read the name.
+  It stopped its stream as soon as the request was answered, before it had read the turn's last events.
+  The next stream started with those, and the old end of turn closed the new reply.
+- Fix: The chat sends a key with each message and learns its turn from `session.chat.started`.
+  `ConversationTurns` in `tui/cockpit/chat_turn.py` gives every event to its turn and drops the events of others.
+  The answer to the request is the final text, and one stream stays open until the last open turn has ended.
+  What Hachi writes after a tool call is a new line below it, and a tool's line changes when the tool finishes.
+- Avoid: Don't apply an event to the message on the screen.
+  Test a conversation of at least two quick messages against a real gateway, because a fake stream doesn't repeat old events.
+- Locked by: `tests/integration/test_tui_turns.py` and `tests/unit/tui/cockpit/test_transcript.py`.

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import logging
 import threading
-from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
@@ -36,30 +35,15 @@ from textual.worker import Worker, get_current_worker
 
 from hachi.client.gateway import GatewayError
 from hachi.core.display import EMPTY_VALUE
-from hachi.core.events import (
-    PERMISSION_REQUESTED,
-    SESSION_CANCELLED,
-    SESSION_CHAT_COMPLETED,
-    SESSION_CHAT_STARTED,
-    TEXT_STREAM,
-    TOOL_CALL_COMPLETED,
-    TOOL_CALL_STARTED,
-)
 from hachi.tui.cockpit import chat_turn
 from hachi.tui.cockpit.base import CockpitView
-from hachi.tui.theme import (
-    AMBER,
-    BORDER_MUTED,
-    BRAND,
-    DANGER,
-    FOREGROUND,
-    GREEN,
-    MUTED,
-    NAVY,
-    SURFACE,
-)
+from hachi.tui.cockpit.transcript import Transcript, render_messages
+from hachi.tui.cockpit.transcript import TranscriptMessage as _TranscriptMessage
+from hachi.tui.theme import BORDER_MUTED, BRAND, FOREGROUND, MUTED, NAVY, SURFACE
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from textual import events
     from textual.app import ComposeResult
     from textual.widget import Widget
@@ -83,26 +67,6 @@ _STARTER_PROMPTS: tuple[str, ...] = (
     "triage my inbox and flag what needs a reply",
     "watch a repo for new releases",
 )
-
-# Event types sourced from hachi/core/events/_taxonomy.py
-_EV_TEXT_DELTA = TEXT_STREAM  # "text.stream.delta"
-_EV_TOOL_STARTED = TOOL_CALL_STARTED  # "tool.call.started"
-_EV_TOOL_DONE = TOOL_CALL_COMPLETED  # "tool.call.completed"
-_EV_PERM_REQUESTED = PERMISSION_REQUESTED  # "permission.requested"
-_EV_CHAT_COMPLETED = SESSION_CHAT_COMPLETED  # "session.chat.completed"
-_EV_CHAT_STARTED = SESSION_CHAT_STARTED  # "session.chat.started"
-_EV_CANCELLED = SESSION_CANCELLED  # "session.turn.cancelled"
-
-
-class _TranscriptMessage:
-    """Mutable transcript entry.  speaker: 'you' | 'hachi' | 'tool'."""
-
-    __slots__ = ("is_streaming", "speaker", "text")
-
-    def __init__(self, speaker: str, text: str, *, is_streaming: bool = False) -> None:
-        self.speaker = speaker
-        self.text = text
-        self.is_streaming = is_streaming
 
 
 class ChatView(CockpitView):
@@ -201,11 +165,13 @@ class ChatView(CockpitView):
         self._last_seq: int = 0
         self._stop = threading.Event()
         self._stream_worker: Worker[None] | None = None
-        self._reply_text_seen = False
+        self._sending = threading.Lock()  # One message at a time, in the order they were typed.
+        self._turns = chat_turn.ConversationTurns()
 
         # In-memory transcript. It starts empty: a first run shows the empty
         # state and starter prompts instead of a fabricated conversation.
-        self._messages: list[_TranscriptMessage] = []
+        self._transcript = Transcript()
+        self._messages: list[_TranscriptMessage] = self._transcript.messages
 
     def compose(self) -> ComposeResult:
         """Build the split layout: transcript+composer | right rail."""
@@ -277,42 +243,15 @@ class ChatView(CockpitView):
         if not stripped:
             return
 
-        self._messages.append(_TranscriptMessage("you", stripped))
-        self._render_transcript()
-
         data = self._data
         if data is None or not data.is_live:
             # Offline / demo mode: local echo stub
-            self._messages.append(_TranscriptMessage("hachi", "Got it. Working on that now."))
+            self._transcript.add("you", stripped)
+            self._transcript.add("hachi", "Got it. Working on that now.")
             self._render_transcript()
             return
 
-        self.run_worker(
-            partial(self._send_thread_worker, stripped),
-            thread=True,
-            exclusive=True,
-            group="send",
-        )
-
-    def _send_thread_worker(self, text: str) -> None:
-        """Boot the session, POST the prompt, and report back on the UI thread."""
-        chat_turn.send_thread_worker(self, text)
-
-    def _begin_live_turn(self, session_id: str) -> None:
-        """Record the session, seed the streaming reply, and open the SSE stream."""
-        chat_turn.begin_live_turn(self, session_id)
-
-    def _on_send_result(self, result: dict[str, object]) -> None:
-        """Render the POST response when SSE produced no text deltas."""
-        chat_turn.on_send_result(self, result)
-
-    def _show_send_error(self, exc: GatewayError) -> None:
-        """Show a rejected prompt instead of leaving an empty reply line."""
-        chat_turn.show_send_error(self, exc)
-
-    def _msg(self, speaker: str, text: str, *, is_streaming: bool = False) -> _TranscriptMessage:
-        """Build a transcript entry for a turn callback."""
-        return _TranscriptMessage(speaker, text, is_streaming=is_streaming)
+        chat_turn.begin_turn(self, stripped)
 
     # ------------------------------------------------------------------
     # Stream worker (thread)
@@ -328,100 +267,37 @@ class ChatView(CockpitView):
         data = self._data
         session_id = self._session_id
 
+        stop = self._stop
+
         if data is None or session_id is None:
             return
 
         try:
-            for ev in data.stream(session_id, after=self._last_seq, stop_event=self._stop):
-                if worker.is_cancelled or self._stop.is_set():
+            for ev in data.stream(session_id, after=self._last_seq, stop_event=stop):
+                if worker.is_cancelled or stop.is_set():
                     break
                 self._last_seq = max(self._last_seq, ev.sequence)
                 self.app.call_from_thread(self._apply_event, ev)
         except GatewayError:
             # Stream errors (no LLM key, network, etc.): degrade gracefully
-            self.app.call_from_thread(self._on_stream_error)
+            self.app.call_from_thread(chat_turn.on_stream_error, self)
         except Exception:
             # Boundary: the stream worker's thread, so a bad event ends the reply, not the TUI.
             log.exception("chat stream failed on an unexpected error")
-            self.app.call_from_thread(self._on_stream_error)
+            self.app.call_from_thread(chat_turn.on_stream_error, self)
 
     # ------------------------------------------------------------------
     # Event application (main thread via call_from_thread)
     # ------------------------------------------------------------------
 
     def _apply_event(self, ev: RuntimeEvent) -> None:
-        """Apply a single SSE event to the in-memory transcript.
+        """Show one event of the stream, if it belongs to one of this chat's turns.
 
         Called on the Textual main thread via ``app.call_from_thread``.
-
-        Event types (from hachi/core/events/_taxonomy.py):
-          - ``text.stream.delta``    → append text delta to in-progress hachi line
-          - ``tool.call.started``    → append a tool-started card
-          - ``tool.call.completed``  → append a tool-done card
-          - ``permission.requested`` → push ApprovalModal (if request_id present)
-          - ``session.chat.completed`` / ``session.turn.cancelled`` → finalize line
-          - ``budget.unenforced`` → append a warning card; all others → ignored silently
         """
-        et = ev.event_type
-        p = ev.payload
+        chat_turn.apply_event(self, ev)
 
-        if et == _EV_TEXT_DELTA:
-            delta = str(p.get("text") or "")
-            self._append_to_streaming_line(delta)
-
-        elif et == _EV_TOOL_STARTED:
-            name = str(p.get("name") or "?")
-            inp = p.get("input") or {}
-            inp_str = str(inp)[:80] if inp else ""
-            card = f"◐ {name}"
-            if inp_str:
-                card += f"  {inp_str}"
-            self._messages.append(_TranscriptMessage("tool", card))
-            self._render_transcript()
-
-        elif et == _EV_TOOL_DONE:
-            name = str(p.get("name") or "?")
-            preview = str(p.get("result_preview") or "")[:80]
-            card = f"✓ {name}"
-            if preview:
-                card += f"  {preview}"
-            self._messages.append(_TranscriptMessage("tool", card))
-            self._render_transcript()
-
-        elif et == _EV_PERM_REQUESTED:
-            self._handle_permission_event(p)
-
-        elif et in (_EV_CHAT_COMPLETED, _EV_CANCELLED):
-            chat_turn.end_reply(self, p)
-
-        elif et == _EV_CHAT_STARTED:
-            # Nothing to render; stream is underway
-            pass
-        else:
-            chat_turn.show_budget_notice(self, ev)  # All other event types are ignored.
-
-    def _append_to_streaming_line(self, delta: str) -> None:
-        """Append *delta* to the last in-progress hachi message."""
-        if delta:
-            self._reply_text_seen = True
-        for msg in reversed(self._messages):
-            if msg.speaker == "hachi" and msg.is_streaming:
-                msg.text += delta
-                self._render_transcript()
-                return
-        # No in-progress line: create one
-        self._messages.append(_TranscriptMessage("hachi", delta, is_streaming=True))
-        self._render_transcript()
-
-    def _finalize_streaming_line(self) -> None:
-        """Mark the last streaming hachi line as complete (remove caret)."""
-        for msg in reversed(self._messages):
-            if msg.speaker == "hachi" and msg.is_streaming:
-                msg.is_streaming = False
-                break
-        self._render_transcript()
-
-    def _handle_permission_event(self, payload: dict[str, object]) -> None:
+    def _handle_permission_event(self, payload: Mapping[str, object]) -> None:
         """Push the leash modal if the payload carries a request_id.
 
         The ``permission.requested`` payload (from hachi/core/security/_approvals.py) always
@@ -436,13 +312,9 @@ class ChatView(CockpitView):
             # Degrade gracefully: show an inline card so the user is not blocked.
             op = str(payload.get("operation") or "action")
             tool = str(payload.get("tool") or "?")
-            self._messages.append(
-                _TranscriptMessage(
-                    "tool",
-                    f"⚠ approval needed: {op} → {tool}  (no request_id in event payload)",
-                )
+            self._transcript.add(
+                "tool", f"⚠ approval needed: {op} → {tool}  (no request_id in event payload)"
             )
-            self._render_transcript()
             return
 
         # Build an Approval model from the event payload
@@ -469,19 +341,7 @@ class ChatView(CockpitView):
             return
         # Outside the cockpit there is no screen to decide through: show inline card
         card = f"⚠ approval needed: {approval.op} → {approval.action}"
-        self._messages.append(_TranscriptMessage("tool", card))
-        self._render_transcript()
-
-    def _on_stream_error(self) -> None:
-        """Handle stream-level errors on the main thread (no LLM key, network, etc.)."""
-        self._finalize_streaming_line()
-        # If the streaming hachi line is empty, give a minimal feedback message
-        for msg in reversed(self._messages):
-            if msg.speaker == "hachi":
-                if not msg.text:
-                    msg.text = "(stream ended, no reply)"
-                break
-        self._render_transcript()
+        self._transcript.add("tool", card)
 
     def _interrupt_stream(self) -> None:
         """Stop the running turn."""
@@ -493,35 +353,12 @@ class ChatView(CockpitView):
 
     def _render_transcript(self) -> None:
         """Re-build the transcript Static from the in-memory message list."""
-        t = Text()
+        text = render_messages(self._messages)
         if not self._messages:
-            self._render_empty_state(t)
-        for msg in self._messages:
-            if msg.speaker == "you":
-                t.append("you ▸", style=NAVY)
-                t.append(f" {msg.text}\n", style=FOREGROUND)
-            elif msg.speaker == "hachi":
-                t.append("hachi ▸", style=BRAND)
-                t.append(f" {msg.text}", style=FOREGROUND)
-                if msg.is_streaming:
-                    t.append("█", style=BRAND)  # streaming caret
-                t.append("\n")
-            elif msg.speaker == "tool":
-                # Tool card: indented, with separator lines
-                t.append("━" * 40 + "\n", style=BORDER_MUTED)
-                # Parse glyph prefix to pick color
-                raw = msg.text
-                if raw.startswith("✓"):
-                    t.append(f"  {raw}\n", style=GREEN)
-                elif raw.startswith("◐"):
-                    t.append(f"  {raw}\n", style=AMBER)
-                elif raw.startswith("⚠"):
-                    t.append(f"  {raw}\n", style=DANGER)
-                else:
-                    t.append(f"  {raw}\n", style=MUTED)
-                t.append("━" * 40 + "\n", style=BORDER_MUTED)
-
-        self.query_one("#chat-transcript", Static).update(t)
+            self._render_empty_state(text)
+        # An answer can arrive while the app closes, when the transcript is gone already.
+        for transcript in self.query("#chat-transcript").results(Static):
+            transcript.update(text)
 
     def _render_empty_state(self, t: Text) -> None:
         """Render the first-run greeting and starter prompts into *t*."""
