@@ -163,6 +163,7 @@ class TestChatImplInnerDailyCapRefusal:
         sess._session_store = store
         sess._max_daily_cost_usd = cap
         sess._session_id = "test-session"
+        sess.model_name = "a-model"
 
         emitted: list[tuple[str, dict]] = []
         sess._event_emitter = lambda name, payload: emitted.append((name, payload))

@@ -116,6 +116,7 @@ from hachi.core.security import (
 )
 from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
+from hachi.gateway._running_turns import report_failure, start_turn
 from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway._turn_log import FinishedTurn, log_turn
 from hachi.gateway.shared_services import ProcessSharedServices
@@ -1305,6 +1306,7 @@ class AgentSession:
                 session_id=self._session_id or "unknown",
                 surface=surface,
             ),
+            report_failure(self._emit_event, turn_id),
         ):
             return self._chat_impl_inner(user_input, turn_id=turn_id, surface=surface)
 
@@ -1435,6 +1437,8 @@ class AgentSession:
             {
                 "turn_id": turn_id,
                 "session_id": self._session_id,
+                "request_id": start_turn(turn_id),
+                "user_input": user_input,
                 "prompt_preview": user_input[:140],
             },
         )
@@ -1446,7 +1450,7 @@ class AgentSession:
         daily_cap_reason = self._daily_cap_exceeded()
         if daily_cap_reason:
             self._emit_event(BUDGET_EXCEEDED, {"reason": daily_cap_reason})
-            return f"[BUDGET LIMIT REACHED] {daily_cap_reason}"
+            return self._complete_turn(turn_id, f"[BUDGET LIMIT REACHED] {daily_cap_reason}")
 
         self._memory_snapshot = self._build_frozen_snapshot()
 
@@ -1520,7 +1524,7 @@ class AgentSession:
             try:
                 used = getattr(self.loop, "last_tool_calls", None)
                 turn = FinishedTurn(
-                    user_input, response or "", surface, self.model_name, used, changes
+                    turn_id, user_input, response or "", surface, self.model_name, used, changes
                 )
                 log_turn(
                     turn, self._session_store, self._session_id, self.memory, self._memory_provider
@@ -1590,6 +1594,10 @@ class AgentSession:
                 self._title_generated = True
                 self._enqueue_title_job(self._session_id, user_input, response or "")
 
+        return self._complete_turn(turn_id, response)
+
+    def _complete_turn(self, turn_id: str, response: str) -> str:
+        """Report the end of a turn, and return its *response*."""
         # Populate the ``model`` field so the frontend
         # can display the "last used model" badge without a separate API call.
         _cost_snap = None
@@ -1619,7 +1627,7 @@ class AgentSession:
             },
         )
 
-        return response  # guaranteed str by the `or ""` normalization above
+        return response
 
     def shutdown(self) -> None:
         """Gracefully close all persistent connections, MCP servers, and session store."""

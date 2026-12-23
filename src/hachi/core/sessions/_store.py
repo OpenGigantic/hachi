@@ -23,6 +23,7 @@ from typing import Any
 
 from hachi.core.config import get_hachi_paths
 from hachi.core.sessions import _modality_spend, _open, _session_links, _turn_search
+from hachi.core.sessions._message_turns import MessageTurns
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +163,7 @@ class SessionStore:
         self._migrate_schema()
         self.turns = _turn_search.TurnStore(self._conn, self._lock)
         self.links = _session_links.SessionLinks(self._conn, self._lock)
+        self.message_turns = MessageTurns(self._conn, self._lock)
 
     def _migrate_schema(self) -> None:
         """Apply additive migrations to databases created by older versions.
@@ -892,13 +894,13 @@ class SessionStore:
                 chronological order). Bounds context bloat on very long sessions.
 
         Returns:
-            List of dicts with role, content, tool_name, timestamp, model; oldest first.
+            List of dicts with role, content, tool_name, timestamp, model, turn_id; oldest first.
         """
         self.flush_sync()
         with self._lock:
             rows = self._conn.execute(
-                "SELECT role, content, tool_name, timestamp, model FROM messages "
-                "WHERE session_id = ? ORDER BY id DESC LIMIT ?",
+                "SELECT role, content, tool_name, timestamp, model, turn_id FROM messages "
+                "LEFT JOIN message_turns USING (id) WHERE session_id = ? ORDER BY id DESC LIMIT ?",
                 (session_id, limit),
             ).fetchall()
 

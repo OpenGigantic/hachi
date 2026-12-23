@@ -10,6 +10,7 @@ import pytest
 from fastapi import Request
 
 from hachi.core.security import PermissionRequest, get_approval_registry
+from hachi.gateway._running_turns import RunningTurns
 from hachi.gateway.control_plane import GatewayControlPlane, GatewayProtocolError
 from hachi.gateway.session_stream import StreamWindow, session_event_stream
 
@@ -18,6 +19,7 @@ class _Plane:
     """Replays a script of event batches; an exception in the script is raised instead."""
 
     def __init__(self, script: list[Any]) -> None:
+        self.running_turns = RunningTurns()
         self._script = script
         self.calls: list[Any] = []
 

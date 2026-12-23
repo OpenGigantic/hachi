@@ -1228,7 +1228,7 @@
           "sessions"
         ],
         "summary": "Stream Session Events",
-        "description": "Server-Sent Events stream of runtime events, used instead of client polling.\n\nPushes events as they arrive, then closes after ``max_idle_cycles`` idle\npolls. An EventSource reconnects on its own, so closing idle streams is cheap.\nClients resume with the last ``id`` they saw via the ``after`` query param.",
+        "description": "Server-Sent Events stream of runtime events, used instead of client polling.\n\nEach event names its turn. The first event of a turn, ``session.chat.started``, has\nthe whole message in ``user_input`` and the sender's ``Idempotency-Key`` in\n``request_id``. Every turn ends with one ``session.chat.completed`` or\n``session.chat.failed``. A turn goes on when its readers leave.\n\nPushes events as they arrive, then closes after ``max_idle_cycles`` idle\npolls. An EventSource reconnects on its own, so closing idle streams is cheap.\nClients resume with the last ``id`` they saw via the ``after`` query param.",
         "operationId": "stream_session_events_sessions__session_id__stream_get",
         "parameters": [
           {
@@ -5205,6 +5205,17 @@
           "time": {
             "type": "string",
             "title": "Time"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
           }
         },
         "type": "object",
@@ -5998,6 +6009,17 @@
               }
             ],
             "title": "Notice"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
           }
         },
         "type": "object",

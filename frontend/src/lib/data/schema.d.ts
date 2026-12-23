@@ -511,6 +511,11 @@ export interface paths {
          * Stream Session Events
          * @description Server-Sent Events stream of runtime events, used instead of client polling.
          *
+         *     Each event names its turn. The first event of a turn, ``session.chat.started``, has
+         *     the whole message in ``user_input`` and the sender's ``Idempotency-Key`` in
+         *     ``request_id``. Every turn ends with one ``session.chat.completed`` or
+         *     ``session.chat.failed``. A turn goes on when its readers leave.
+         *
          *     Pushes events as they arrive, then closes after ``max_idle_cycles`` idle
          *     polls. An EventSource reconnects on its own, so closing idle streams is cheap.
          *     Clients resume with the last ``id`` they saw via the ``after`` query param.
@@ -2118,6 +2123,8 @@ export interface components {
             };
             /** Time */
             time: string;
+            /** Turn Id */
+            turn_id?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2488,6 +2495,8 @@ export interface components {
             outcome?: components["schemas"]["TurnOutcome"] | null;
             /** Notice */
             notice?: string | null;
+            /** Turn Id */
+            turn_id?: string | null;
         };
         /**
          * SetupApplyRequest

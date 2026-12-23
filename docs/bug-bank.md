@@ -4348,3 +4348,27 @@ The agent pays far more attention to a comment beside the function than to a doc
   Searching for a part of a word also ignores case in every script now, not only for A to Z.
 - Avoid: Test text search with a language that has no spaces, and ask for a part of the sentence, not for the whole.
 - Locked by: `tests/unit/core/test_memory_index_languages.py`, `tests/unit/core/sessions/test_turn_search.py`, and `tests/unit/core/storage/test_full_text.py`.
+
+### BB-431: A chat could show the answer of the turn before
+
+- Symptom: In the terminal UI, every answer after the first was the previous one.
+  In the web UI this happened after a quick follow-up, after a reload while Hachi was answering, and with a second tab.
+  An approval request could stay invisible for the same reason.
+- Root cause: Most events didn't say which turn they belong to, so a client gave whatever followed its cursor to the message on the screen.
+  The stream looked for events once a second while nothing had happened, so the answer to the request often arrived first and left the turn's events for the next message.
+- Fix: Every event has a `turn_id`, also in saved history, and so has the answer to the request.
+  `session.chat.started` names the sender's `Idempotency-Key` in `request_id`, and has the whole message.
+  Every turn ends with one `session.chat.completed` or `session.chat.failed`, also when it fails or a cap refuses it.
+  The stream sends events within 50 ms while a message is being answered, and doesn't count that time as idle.
+- Avoid: Give each event the id of what it belongs to, and let clients route by it.
+  A cursor says what a client has seen, not what an event is about.
+- Locked by: `tests/integration/test_turn_events.py`.
+
+### BB-432: A repeated request ran the turn a second time
+
+- Symptom: A client that lost its connection sent its message again with the same `Idempotency-Key`, while Hachi was still working on it.
+  Hachi then did the whole task twice.
+- Root cause: The key was looked up in the saved responses only, and a response is saved when the turn ends.
+- Fix: A request waits for the one with the same key that runs now, and then gets its response.
+- Avoid: A check for something that is saved at the end misses everything that is still under way.
+- Locked by: `tests/integration/test_turn_events.py`.

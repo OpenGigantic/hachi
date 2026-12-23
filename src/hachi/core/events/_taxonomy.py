@@ -21,6 +21,7 @@ BOOT_FAILED = "boot.failed"
 # Session lifecycle
 SESSION_CHAT_STARTED = "session.chat.started"
 SESSION_CHAT_COMPLETED = "session.chat.completed"
+SESSION_CHAT_FAILED = "session.chat.failed"
 SESSION_PERSISTED = "session.persisted"
 SESSION_RESUMED = "session.resumed"
 SESSION_SHUTDOWN = "session.shutdown"

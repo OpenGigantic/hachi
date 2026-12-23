@@ -7,7 +7,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
-from hachi.core.events._taxonomy import RuntimeEvent
+from hachi.core.events._taxonomy import (
+    SESSION_CHAT_COMPLETED,
+    SESSION_CHAT_FAILED,
+    SESSION_CHAT_STARTED,
+    RuntimeEvent,
+)
 from hachi.core.security import redact_secrets
 
 #: How many event numbers each run of a session has to itself. No run gets near it.
@@ -132,10 +137,21 @@ class SkillSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class RuntimeEventSnapshot:
+    """One event of a session.
+
+    Attributes:
+        name: What happened, such as ``tool.call.started``.
+        payload: What the event says.
+        timestamp: When it happened, in ISO 8601.
+        sequence: Its number in the session.
+        turn_id: The turn that ran when it happened, or None between turns.
+    """
+
     name: str
     payload: dict[str, Any]
     timestamp: str
     sequence: int = 0
+    turn_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,7 +212,12 @@ def advance_activity(
         )
     if event_name == "job.started":
         return replace(prev, label=f"Running job: {payload.get('label', 'job')}", state="running")
-    if event_name in ("session.chat.completed", "job.completed", "job.failed"):
+    if event_name in (
+        SESSION_CHAT_COMPLETED,
+        SESSION_CHAT_FAILED,
+        "job.completed",
+        "job.failed",
+    ):
         # A finished background job (success OR failure) returns activity to idle.
         # A failed job is already surfaced via the warn counter and the jobs snapshot;
         # it must NOT flip the main activity status to "Failed", or a successful chat
@@ -238,6 +259,7 @@ class RuntimeReadModelStore:
         # Monotonic per-store event counter; the sole source of event sequence
         # numbers that paging clients poll against.
         self._sequence = 0
+        self._turn_id: str | None = None
         self._activity = _IDLE_ACTIVITY
 
     def start_run(self, run: int) -> None:
@@ -258,9 +280,10 @@ class RuntimeReadModelStore:
     def append_event(self, event: RuntimeEvent) -> None:
         with self._lock:
             self._sequence += 1
+            turn_id = self._follow_turn(event)
             self._events.append(
                 RuntimeEventSnapshot(
-                    event.name, dict(event.payload), event.timestamp, self._sequence
+                    event.name, dict(event.payload), event.timestamp, self._sequence, turn_id
                 )
             )
             # This log is the single source for sequence-based polling (the gateway
@@ -416,6 +439,15 @@ class RuntimeReadModelStore:
                 self._permission_audit = self._permission_audit[-500:]
             if len(self._subagent_reports) > 300:
                 self._subagent_reports = self._subagent_reports[-300:]
+
+    def _follow_turn(self, event: RuntimeEvent) -> str | None:
+        """Return the turn that an event belongs to, which may start or end with it."""
+        if event.name == SESSION_CHAT_STARTED:
+            self._turn_id = event.payload.get("turn_id")
+        turn_id = self._turn_id
+        if event.name in {SESSION_CHAT_COMPLETED, SESSION_CHAT_FAILED}:
+            self._turn_id = None
+        return turn_id
 
     def boot_ready(self) -> bool:
         with self._lock:

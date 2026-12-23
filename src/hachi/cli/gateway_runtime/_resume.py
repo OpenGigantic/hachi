@@ -114,6 +114,6 @@ class _ResumeMixin(_RuntimeBase):
         if any(event.name == SESSION_PERSISTED for event in turn):
             return []
         return [
-            GatewayEvent(event.sequence, event.name, event.payload, event.timestamp)
+            GatewayEvent(event.sequence, event.name, event.payload, event.timestamp, event.turn_id)
             for event in turn
         ]
