@@ -19,6 +19,7 @@ from hachi.cli.launch import _launch_assistant
 from hachi.core.config import (
     OnboardingService,
     SettingsFileError,
+    find_ready_provider,
     get_hachi_paths,
     permissions_in_force,
     save_permission_tier,
@@ -347,26 +348,11 @@ def setup(
     ensure_workspace()
 
     service = OnboardingService()
-    detected = service.detect_environment()
-
-    provider: dict[str, str] = {
+    provider = find_ready_provider(service) or {
         "kind": "anthropic",
         "api_key_env": "ANTHROPIC_API_KEY",
         "model": "claude-haiku-4-5",
     }
-
-    if detected.get("ollama_cli"):
-        provider = {
-            "kind": "ollama",
-            "base_url": "http://127.0.0.1:11434/v1",
-            "model": "llama3.1:8b",
-        }
-    elif detected.get("openai_env"):
-        provider = {
-            "kind": "openai-compatible",
-            "api_key_env": "OPENAI_API_KEY",
-            "model": "gpt-4o-mini",
-        }
 
     answers: dict[str, object] = {"provider": provider}
     if permission_tier is not None:

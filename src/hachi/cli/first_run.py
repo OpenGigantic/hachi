@@ -20,6 +20,7 @@ from hachi.core.config import (
     SettingsFileError,
     default_api_key_env_for,
     default_model_for,
+    find_ready_provider,
     get_hachi_paths,
     load_effective_config,
     load_saved_settings,
@@ -70,7 +71,7 @@ def _load_usable_settings(output: Console | None = None) -> ResolvedConfig:
 def _run_first_launch_setup() -> None:
     """Run the guided setup when a person starts Hachi before it is set up.
 
-    A provider key in the environment, or a terminal nobody is at, skips this:
+    A provider that can answer now, or a terminal nobody is at, skips this:
     ``_apply_quick_setup_if_needed`` covers both without asking.
 
     Raises:
@@ -80,7 +81,7 @@ def _run_first_launch_setup() -> None:
         return
     _load_usable_settings()
     service = OnboardingService()
-    if not service.needs_setup() or service.best_provider_from_env():
+    if not service.needs_setup() or find_ready_provider(service):
         return
 
     from hachi.cli.wizard import run_setup_before_start
@@ -98,9 +99,9 @@ def _run_first_launch_setup() -> None:
 def _apply_quick_setup_if_needed() -> None:
     """Silently apply a sensible default config on first run.
 
-    Uses :meth:`~hachi.core.config.OnboardingService.best_provider_from_env`
-    to pick the highest-priority provider whose credentials are present. Falls
-    back to anthropic (the key may be missing; ``_pre_flight_check`` surfaces that).
+    Uses :func:`~hachi.core.config.find_ready_provider` to pick the first provider
+    that has a key, or a running Ollama. Falls back to anthropic (the key may be
+    missing; ``_pre_flight_check`` surfaces that).
     A provider the user chose, every other saved setting, and an existing permissions
     file stay as they are.
 
@@ -113,7 +114,7 @@ def _apply_quick_setup_if_needed() -> None:
         write_first_permissions(get_hachi_paths(), permission_tier)
         return
 
-    provider = service.best_provider_from_env() or {
+    provider = find_ready_provider(service) or {
         "kind": "anthropic",
         "model": "claude-haiku-4-5",
         "api_key_env": "ANTHROPIC_API_KEY",

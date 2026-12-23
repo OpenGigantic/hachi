@@ -26,6 +26,8 @@ from hachi.core.config import (
     persist_provider_api_key_with_fallback,
 )
 
+_KEY_REJECTED = (401, 403)
+
 
 @dataclass(frozen=True, slots=True)
 class _Connection:
@@ -78,9 +80,11 @@ class _ConnectionAttempt:
             # Deliberately no provider default here: "gpt-4o-mini" is api.openai.com's
             # model, not whatever a local server serves. Leaving it blank lets the probe
             # fill it in from /v1/models.
-            self._model = (inputs.model or "").strip() or choice.custom_model or ""
+            self._model = (inputs.model or "").strip() or choice.model or ""
         else:
-            self._model = (inputs.model or "").strip() or default_model_for(self._kind)
+            self._model = (
+                (inputs.model or "").strip() or choice.model or default_model_for(self._kind)
+            )
 
     def result(self) -> _Connection:
         """Return what step 2 settled."""
@@ -154,6 +158,9 @@ class _ConnectionAttempt:
             message = f"[red]✗[/red] {reason}"
             inputs.console.print(Padding(message, (0, 2, 1, 2)), highlight=False)
             if not self._recover(env_name):
+                # Only the provider can say that a key is wrong, so one it never saw is kept.
+                if probe.status_code not in _KEY_REJECTED:
+                    self._persist_key(env_name)
                 return
 
     def ensure_custom_model(self) -> None:
@@ -279,7 +286,7 @@ class _ConnectionAttempt:
         )
 
     def _persist_key(self, env_name: str) -> None:
-        """Store the key the provider accepted, and report where it went."""
+        """Store the key unless the provider rejected it, and report where it went."""
         key = self._raw_key
         if not key:
             return

@@ -32,7 +32,7 @@ Use `settings.example.toml` (repo root) as a template: copy and rename it, and n
 ## Automatic setup
 
 `hachi serve`, `hachi gateway`, and the terminal UI set up a provider by themselves only while no settings file names one.
-They use the first provider whose API key is in the environment, or Ollama when its command is installed, and keep everything else in the file.
+They use the first provider whose API key is in the environment, or Ollama when its server runs and has a model, and keep everything else in the file.
 With neither, `hachi` in a terminal runs the guided setup.
 
 Once `settings.toml` has a `[provider]` section, a start never changes it.

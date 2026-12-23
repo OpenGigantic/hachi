@@ -4372,3 +4372,26 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A request waits for the one with the same key that runs now, and then gets its response.
 - Avoid: A check for something that is saved at the end misses everything that is still under way.
 - Locked by: `tests/integration/test_turn_events.py`.
+
+### BB-443: The first start chose an Ollama that wasn't running, and every message failed
+
+- Symptom: On a computer with the `ollama` program, the first `hachi` skipped the setup and saved `ollama` with `llama3.1`.
+  When its server didn't run, or didn't have that model, every message failed with status 503.
+  `hachi setup` even preferred Ollama to a key that the user had set.
+- Root cause: `OnboardingService.best_provider_from_env` counts an installed program like a key in the environment.
+- Fix: `find_ready_provider` in `src/hachi/core/config/_automatic_provider.py` asks the Ollama server for its models, and takes one that can chat.
+  Every place that chooses a provider without asking calls it.
+  Without an answer the user gets the setup, or the message about the missing key where nobody can answer.
+- Avoid: A program on the disk isn't a choice, and isn't proof that it works.
+  Choose something for the user only after it has answered.
+- Locked by: `tests/unit/cli/test_first_run_setup.py`.
+
+### BB-444: Setup dropped a key that it couldn't check
+
+- Symptom: Without a network, the user typed a key and chose "Continue without checking".
+  The last screen said "Not set", and the start asked for the key again.
+- Root cause: Since BB-171, the setup saves a key only after the provider accepted it, and it handled "no answer" like "wrong key".
+- Fix: Only a key that the provider rejected (status 401 or 403) is dropped.
+  Every other one is saved, and the last screen says "Not checked".
+- Avoid: "Couldn't check" and "is wrong" are different answers, so handle them separately.
+- Locked by: `tests/unit/cli/test_unchecked_key.py`.
