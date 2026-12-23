@@ -33,6 +33,8 @@ Until 1.0, a minor version can include breaking changes.
 - Tries that broke off during the model's thinking or a tool call's arguments count toward the spend and the caps, and so does an image tool's model call that you stop.
 - Stopping while Hachi is still connecting to the model's server no longer counts a call.
 - A stopped call in a long conversation counts about what the provider bills, instead of up to 31 times as much.
+- When you switch a provider to another service in the web UI, the new key no longer goes to the old service's server.
+  The address, key, headers, and allowed models start fresh.
 
 ## 0.4.0 - 2026-12-23
 

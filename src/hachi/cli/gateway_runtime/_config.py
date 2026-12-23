@@ -22,7 +22,10 @@ from hachi.core.config import (
 )
 from hachi.core.security import create_default_secret_store
 from hachi.gateway.control_plane import GatewayProtocolError
-from hachi.gateway.provider_routing import sync_routing_after_provider_switch
+from hachi.gateway.provider_routing import (
+    refuse_old_address,
+    sync_routing_after_provider_switch,
+)
 from hachi.gateway.workspace import get_permissions_file
 
 _logger = logging.getLogger(__name__)
@@ -136,6 +139,9 @@ class _ConfigMixin(_RuntimeBase):
         model = provider.get("model")
         api_key = provider.get("api_key")
         api_key_ref = provider.get("api_key_ref")
+        refuse_old_address(
+            config.provider, str(kind or current_provider_kind), provider.get("base_url")
+        )
 
         if kind is not None:
             from typing import get_args

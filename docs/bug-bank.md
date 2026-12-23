@@ -6238,3 +6238,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `hachi doctor` shows all five caps from `resolve_enforced_caps`, which the agent uses too.
 - Avoid: Show a setting through the function that the runtime uses to read it.
 - Locked by: `test_doctor_shows_the_caps_in_force`.
+
+### BB-620: A new provider's key went to the old provider's server
+
+- Symptom: In the settings page, you edited a provider at your own server, picked Groq, OpenRouter, DeepSeek, or Anthropic, and typed its key.
+  "Test connection" and every chat then sent that key and the messages to your own server.
+- Root cause: The form hides the address for these providers, but still sent the old one, and `add_or_update_provider`, `probe_provider`, and `update_provider` accepted it.
+- Fix: Another service starts with its own address and with no key, headers, or allowed models, and the form shows a saved address for every service.
+  The gateway refuses the address of the provider that is being replaced, unless the new kind lets the person enter an address.
+- Avoid: Don't send a value that the form doesn't show, and don't drop an address without a word, because the key may be meant for that address.
+- Locked by: `test_another_kind_does_not_take_over_the_old_address`, `test_a_new_key_is_not_tested_at_the_old_address`, `AddProviderDialog.test.tsx`.

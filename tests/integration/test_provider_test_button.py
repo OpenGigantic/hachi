@@ -81,3 +81,15 @@ def test_the_request_goes_to_the_address_that_was_checked(sent: list[httpx.Reque
 
     assert [str(request.url) for request in sent] == ["https://93.184.216.34/v1/models"] * 2
     assert {request.headers["host"] for request in sent} == {"claude.company.example"}
+
+
+@pytest.mark.parametrize("kind", ["groq", "openrouter"])
+def test_a_new_key_is_not_tested_at_the_old_address(sent: list[httpx.Request], kind: str) -> None:
+    """BB-620: "Test connection" sent the key of the new provider to the old one's server."""
+    result = provider_admin.probe_provider(
+        {"kind": kind, "name": "__primary__", "base_url": OWN, "api_key": "new-key"}
+    )
+
+    assert sent == []
+    assert result["ok"] is False
+    assert "belongs to the provider you are replacing" in result["detail"]

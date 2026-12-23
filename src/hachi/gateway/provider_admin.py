@@ -32,6 +32,7 @@ from hachi.gateway._net_guard import validate_gateway_outbound_url
 from hachi.gateway._provider_probe_guard import (
     PinnedGetConfig,
     ProbeTarget,
+    find_saved_provider,
     pinned_get_capped,
     resolve_saved_key_for_probe,
     saved_provider_if_base_url_matches,
@@ -41,8 +42,8 @@ from hachi.gateway.provider_routing import (
     carry_provider_key_fields,
     fill_hidden_headers,
     forget_models_of,
-    resolve_updated_model,
-    same_server,
+    merge_provider_form,
+    refuse_old_address,
     sync_routing_for_provider_update,
 )
 
@@ -137,7 +138,7 @@ def add_or_update_provider(name: str, spec: dict[str, Any]) -> dict[str, Any]:
         The masked provider entry after write.
 
     Raises:
-        ValueError: Invalid kind or empty name.
+        ValueError: Invalid kind, empty name, or the address of the provider it replaces.
     """
     name = name.strip()
     if not name:
@@ -151,17 +152,21 @@ def add_or_update_provider(name: str, spec: dict[str, Any]) -> dict[str, Any]:
             f"provider.kind must be one of: {', '.join(sorted(_VALID_KINDS))}; got {kind!r}"
         )
 
-    model = str(spec.get("model") or "").strip()
-    base_url: str | None = str(spec.get("base_url") or "").strip() or None
-    allowed_models: list[str] = [
-        str(m).strip() for m in (spec.get("allowed_models") or []) if str(m).strip()
-    ]
-    headers: dict[str, str] = {str(k): str(v) for k, v in (spec.get("headers") or {}).items()}
+    form = ProviderSettings(
+        kind=kind,
+        model=str(spec.get("model") or "").strip(),
+        base_url=str(spec.get("base_url") or "").strip() or None,
+        allowed_models=[
+            str(m).strip() for m in (spec.get("allowed_models") or []) if str(m).strip()
+        ],
+        headers={str(k): str(v) for k, v in (spec.get("headers") or {}).items()},
+    )
     raw_api_key: str = str(spec.get("api_key") or "").strip()
 
     with _CONFIG_LOCK:
         config = load_effective_config()
-        previous = config.provider if name == "__primary__" else (config.providers or {}).get(name)
+        previous = find_saved_provider(config, name)
+        ps = merge_provider_form(previous, form)
 
         # Determine the vault key name for this provider's secret
         vault_key = f"provider.{name}.api_key"
@@ -178,15 +183,6 @@ def add_or_update_provider(name: str, spec: dict[str, Any]) -> dict[str, Any]:
             # provider still works if the vault is cleared (e.g. clean install).
             fallback_env = default_api_key_env_for(kind) or None
 
-        # Build the new ProviderSettings. Switching kind must not carry the
-        # previous provider's model id (BB-232).
-        ps = ProviderSettings(
-            kind=kind,
-            model=resolve_updated_model(kind, model, previous),
-            base_url=base_url,
-            allowed_models=allowed_models,
-            headers=fill_hidden_headers(headers, same_server(previous, kind, base_url)),
-        )
         carry_provider_key_fields(
             ps,
             api_key_ref=api_key_ref,
@@ -494,6 +490,7 @@ def probe_provider(spec: dict[str, Any]) -> dict[str, Any]:
         return {"ok": ok, "detail": detail, "models": models}
 
     try:
+        refuse_old_address(find_saved_provider(load_effective_config(), name), kind, base_url)
         if kind == "ollama":
             root = base_url.rstrip("/") or "http://localhost:11434"
             if root.endswith("/v1"):

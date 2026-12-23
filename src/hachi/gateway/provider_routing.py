@@ -7,18 +7,23 @@ from typing import TYPE_CHECKING
 from hachi.core.config import (
     RoutingSettings,
     default_api_key_env_for,
+    is_own_server,
     is_same_address,
     read_env,
     resolve_provider_model,
     retarget_routing_candidates,
 )
 from hachi.core.llm import Capability
+from hachi.gateway.control_plane import GatewayProtocolError
 
 if TYPE_CHECKING:
     from hachi.core.config import ProviderSettings, ResolvedConfig
 
 # What the provider form gets to see instead of a header's value.
 HIDDEN_VALUE = "***"
+
+# The form asks for an address only for these. The others have a server of their own.
+_KINDS_WITH_ENTERED_ADDRESS = frozenset({"openai-compatible", "ollama"})
 
 
 def resolve_updated_model(kind: str, model: str, previous: ProviderSettings | None) -> str:
@@ -54,6 +59,60 @@ def same_server(
     if previous is None or str(previous.kind).lower() != kind:
         return None
     return previous if is_same_address(kind, previous.base_url, base_url) else None
+
+
+def refuse_old_address(previous: ProviderSettings | None, kind: str, base_url: str | None) -> None:
+    """Stop a provider of another kind from taking over the address of the one it replaces.
+
+    A client can send the old address along although the form no longer shows it. The key of
+    the new provider would then go to the old server. Leaving the address out without a word
+    isn't safe either, because the key may be meant for the server at that address.
+
+    Args:
+        previous: The saved provider, if there is one.
+        kind: The kind of the new one.
+        base_url: The address in the request, if it has one.
+
+    Raises:
+        GatewayProtocolError: If the address belongs to *previous* and not to *kind*.
+    """
+    if previous is None or not base_url or kind in _KINDS_WITH_ENTERED_ADDRESS:
+        return
+    old_kind = str(previous.kind).lower()
+    if old_kind == kind or is_own_server(kind, base_url):
+        return
+    if is_same_address(old_kind, previous.base_url, base_url):
+        raise GatewayProtocolError(
+            f"The address {base_url} belongs to the provider you are replacing. "
+            f"Leave base_url out to use the server of {kind}.",
+            code="address_of_other_provider",
+        )
+
+
+def merge_provider_form(
+    previous: ProviderSettings | None, form: ProviderSettings
+) -> ProviderSettings:
+    """Return the provider that the *form* describes, filled in from the saved one.
+
+    Args:
+        previous: The saved provider, if there is one.
+        form: What the person sent, with an empty model for the default one and a
+            ``HIDDEN_VALUE`` for each header that they left alone.
+
+    Raises:
+        GatewayProtocolError: If the address belongs to another provider.
+    """
+    kind = str(form.kind)
+    refuse_old_address(previous, kind, form.base_url)
+    # Switching kind must not carry the previous provider's model id (BB-232).
+    return form.model_copy(
+        update={
+            "model": resolve_updated_model(kind, form.model, previous),
+            "headers": fill_hidden_headers(
+                form.headers, same_server(previous, kind, form.base_url)
+            ),
+        }
+    )
 
 
 def carry_provider_key_fields(

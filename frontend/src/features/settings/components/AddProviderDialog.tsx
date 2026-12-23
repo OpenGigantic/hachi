@@ -6,6 +6,8 @@
 // key AND fetch the real model list, so the default-model field becomes a picker
 // instead of a guess that 404s. Allowed-models and custom headers live under
 // "Advanced". Edit mode: name is locked, kind can be switched; Test reuses the stored key.
+// The address, key, headers, and models belong to one service, so another one starts
+// without them, and the saved ones come back with the saved service.
 //
 // Submit delegates to the parent via onSave(name, spec), the same contract the
 // previous inline form used.
@@ -147,7 +149,6 @@ export function AddProviderDialog({
   const [allowedRaw, setAllowedRaw] = useState(initial?.allowed_models_raw ?? '');
   const [headers, setHeaders] = useState<HeaderRow[]>(initial?.headers ?? []);
   const [nameAuto, setNameAuto] = useState(!isEditing); // name tracks kind until edited
-  const [baseAuto, setBaseAuto] = useState(!isEditing); // base url tracks kind until edited
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -159,17 +160,21 @@ export function AddProviderDialog({
   const [manualModel, setManualModel] = useState(false);
 
   const meta = kindOf(kind);
+  const isSavedKind = isEditing && kind === initial?.kind;
+  // A saved address counts for chats even when the service usually has its own.
+  const showsBase = meta.needsBase || (isSavedKind && !!initial?.base_url);
 
   function selectKind(value: string) {
-    const next = kindOf(value);
-    const switchingKind = value !== kind;
-    setKind(value);
-    if (nameAuto) setName(value);
-    if (baseAuto) setBaseUrl(next.defaultBaseUrl);
-    else if (switchingKind && (!baseUrl.trim() || baseUrl.trim() === meta.defaultBaseUrl)) {
-      setBaseUrl(next.defaultBaseUrl);
+    if (value !== kind) {
+      const saved = value === initial?.kind ? initial : undefined;
+      setKind(value);
+      setBaseUrl(saved?.base_url ?? kindOf(value).defaultBaseUrl);
+      setModel(saved?.model ?? '');
+      setAllowedRaw(saved?.allowed_models_raw ?? '');
+      setHeaders(saved?.headers ?? []);
+      setApiKey('');
     }
-    if (switchingKind) setModel('');
+    if (nameAuto) setName(value);
     // Target changed, so any earlier probe result no longer applies.
     setModels([]);
     setProbeResult(null);
@@ -309,7 +314,7 @@ export function AddProviderDialog({
           </div>
 
           {/* Base URL */}
-          {meta.needsBase && (
+          {showsBase && (
             <div>
               <label className={panelStyles.label} htmlFor="provider-base-url">
                 Base URL
@@ -318,10 +323,7 @@ export function AddProviderDialog({
                 id="provider-base-url"
                 className={panelStyles.input}
                 value={baseUrl}
-                onChange={(e) => {
-                  setBaseUrl(e.target.value);
-                  setBaseAuto(false);
-                }}
+                onChange={(e) => setBaseUrl(e.target.value)}
                 placeholder={meta.defaultBaseUrl}
               />
             </div>
@@ -331,7 +333,7 @@ export function AddProviderDialog({
           {meta.needsKey && (
             <div>
               <label className={panelStyles.label} htmlFor="provider-api-key">
-                API key{isEditing ? ' (leave blank to keep it, unless the address changes)' : ''}
+                API key{isSavedKind ? ' (leave blank to keep it, unless the address changes)' : ''}
               </label>
               <div className={styles.keyField}>
                 <input
@@ -340,7 +342,7 @@ export function AddProviderDialog({
                   className={styles.keyInput}
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={isEditing ? '••••••••' : 'sk-…'}
+                  placeholder={isSavedKind ? '••••••••' : 'sk-…'}
                   autoComplete="new-password"
                 />
                 <button
