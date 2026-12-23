@@ -19,6 +19,7 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi quickstart --base-url` works with `openai-compatible` and `ollama` too, and isn't ignored any more.
 - The last extra provider can be removed in the web UI, and chats no longer go to a removed provider.
 - The key and the headers of a provider stay with its server: an address that you set with `hachi config-set` or `hachi quickstart` doesn't get them, and saving the provider in the web UI keeps their values.
+- A Gemini provider with your own server in `base_url` no longer gets the Google key from the environment.
 - When the connection to Claude ends in the middle of an answer, Hachi says so, and never runs a tool with half of its arguments.
 - You can go back to version 0.4.0 after an update: its chats no longer stop with an error about the memory index.
 - `hachi config-validate` accepts a server of your own that needs no key, and `hachi doctor` asks for a key when `base_url` is the provider's own address.

@@ -965,6 +965,8 @@ def create_llm_client(
         api_key = _resolve_api_key(effective_env) or read_saved_key(
             kind, effective_env, secret_store, base_url=effective_base, default_base_url=own_url
         )
+        if kind == "gemini" and same_server and not api_key:  # BB-590: only for Google itself.
+            api_key = _resolve_api_key("GEMINI_API_KEY") or _resolve_api_key("GOOGLE_AI_API_KEY")
 
     if kind == "ollama":
         from hachi.core.llm._ollama import OllamaClient
@@ -981,9 +983,6 @@ def create_llm_client(
 
     if kind == "gemini":
         # Google Gemini: official OpenAI-compatible endpoint (free tier).
-        # Falls back to GEMINI_API_KEY then GOOGLE_AI_API_KEY env vars.
-        if not api_key:
-            api_key = _resolve_api_key("GEMINI_API_KEY") or _resolve_api_key("GOOGLE_AI_API_KEY")
         return _openai_client(
             extra_headers,
             base_url=str(base_url or _OPENAI_COMPAT_PRESETS["gemini"]),

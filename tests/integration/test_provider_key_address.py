@@ -116,6 +116,39 @@ def test_a_key_that_is_gone_is_not_replaced_by_the_vendors_key(
     assert not client.api_key  # type: ignore[attr-defined]  # both kinds build this client
 
 
+@pytest.mark.parametrize("variable", ["GEMINI_API_KEY", "GOOGLE_AI_API_KEY"])
+@pytest.mark.parametrize("keys", [(), ('api_key_env = "UNSET_KEY"',)], ids=["no-key", "missing"])
+def test_googles_key_stays_away_from_another_address(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Boot,
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    keys: tuple[str, ...],
+) -> None:
+    """BB-590: a Gemini provider at another address got the key from the environment."""
+    monkeypatch.delenv("GEMINI_API_KEY")
+    monkeypatch.setenv(variable, "key-of-google")
+    _save(_provider("gemini", f"{chosen.url}/v1", *keys))
+
+    boot().chat(SECRET)
+
+    assert {key for _model, key in chosen.chats} == {""}
+    assert decoy.requests == []
+
+
+@pytest.mark.parametrize("variable", ["GEMINI_API_KEY", "GOOGLE_AI_API_KEY"])
+def test_google_gets_its_key_from_either_variable(
+    monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv(variable, "key-of-google")
+
+    client = create_llm_client({"kind": "gemini", "model": "gemini-2.5-flash"})
+
+    assert client.api_key == "key-of-google"  # type: ignore[attr-defined]
+
+
 def test_a_named_key_wins_at_the_vendors_own_address(
     decoy: ModelServer, boot: Boot, monkeypatch: pytest.MonkeyPatch
 ) -> None:

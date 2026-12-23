@@ -6238,3 +6238,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `hachi doctor` shows all five caps from `resolve_enforced_caps`, which the agent uses too.
 - Avoid: Show a setting through the function that the runtime uses to read it.
 - Locked by: `test_doctor_shows_the_caps_in_force`.
+
+### BB-590: A Gemini provider at another address got Google's key
+
+- Symptom: With `kind = "gemini"`, your own server in `base_url`, and no key for it, each request carried the key from `GEMINI_API_KEY` or `GOOGLE_AI_API_KEY` to that server.
+- Root cause: `create_llm_client` asks `sendable_key_variable` which key an address may get, and then looked up Google's two variables once more for this kind, without the address.
+- Fix: That second lookup runs only for Google's own address.
+- Avoid: A fallback for a key needs the same check of the address as the first lookup (BB-383).
+- Locked by: `test_googles_key_stays_away_from_another_address`, `test_google_gets_its_key_from_either_variable`.
