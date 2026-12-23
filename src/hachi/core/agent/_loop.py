@@ -1219,7 +1219,7 @@ class ExecutionLoop:
                             if new_skill != self.memory.active_skill:
                                 self.memory.signal_skill_switch(new_skill)
 
-                # Submit all tool calls to the thread pool concurrently.
+                # Submit the tool calls to the thread pool (see submit_batch).
                 # Results are collected in original order so the API receives a
                 # well-ordered tool_result block list (Anthropic requires it).
                 #
@@ -1241,7 +1241,7 @@ class ExecutionLoop:
                     _trace_ctx,
                 )
 
-                # BB-115: all calls are already submitted, so a suspend must not
+                # BB-115: most calls are already running, so a suspend must not
                 # relabel calls that really ran as "[not executed]" (the model would
                 # redo side effects on resume). On the first suspend, cancel() every
                 # later call: True means it never started; anything else ran (or is

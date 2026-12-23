@@ -60,6 +60,7 @@ The loop implements the ReAct (reason + act) pattern:
 1. Build a `TurnContext`, a frozen snapshot of the current turn state.
 2. Call the LLM with the full message history + tool specs.
 3. For each tool call in the response: validate via `PermissionGate`, dispatch to the matching `ToolSpec`, and append the result.
+   Calls of one response run at the same time, except those that use the files, which run in their order (`_safety_guards.py`).
 4. If the response is a final text message, emit `session.chat.completed` and return.
 5. If the iteration limit is reached, return a partial summary with `status=incomplete`.
 

@@ -5618,3 +5618,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   They look at 5 million characters at most, because a line can be as long as the file.
 - Avoid: Before a refusal becomes final, list what it refused until then, and check that each case should stay closed.
 - Locked by: `test_a_large_file_can_be_copied`, `test_the_ends_of_a_large_file_can_be_read`, `test_the_size_limit_holds_for_a_whole_file`.
+
+### BB-518: Commands of one step ran at the same time, so a copy became a file with a folder's name
+
+- Symptom: Haiku 5.5 asked for `git add` and `git commit` in one step, and the commit failed on Git's lock in 3 of 3 runs.
+  With a slow command that makes a folder and a copy into it, the copy made a file with the folder's name in 40 of 40 runs, without an error.
+- Root cause: `TurnToolGuard.submit_batch` started all calls of a step at once, whatever they did.
+- Fix: Tools that use the files run one after another, in the order of the calls.
+  Other tools, such as a web search, still run at the same time.
+  A call that waits doesn't run after a stop or a suspension.
+- Avoid: Before calls run at the same time, ask whether one could need what another does.
+- Locked by: `tests/unit/core/agent/test_calls_of_one_step.py`.
