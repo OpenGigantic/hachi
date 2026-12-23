@@ -29,7 +29,6 @@ import os
 import shlex
 import subprocess
 import threading
-import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
@@ -144,6 +143,9 @@ def _resolve_secret_refs(mapping: dict[str, str], store: Any) -> dict[str, str]:
 # Responses larger than this are truncated with a visible marker so the LLM
 # knows the output was cut and can ask for a narrower query.
 _MCP_RESPONSE_MAX_CHARS: int = 64_000
+# What a local server gets for its first answer on top of the request timeout, because
+# `npx` may have to download it first.
+_DOWNLOAD_SECONDS: float = 7.0
 # prose: off
 _MCP_TRUNCATION_MARKER: str = (
     "\n\n[TRUNCATED: MCP response exceeded {limit} characters. "
@@ -531,23 +533,14 @@ class StdioTransport(MCPTransport):
                 name="mcp-stderr-drain",
             ).start()
 
-            # FIX 3: Poll for up to 5 s (10 x 0.5 s) rather than breaking after one iteration.
-            for _ in range(10):
-                time.sleep(0.5)
-                if self._process.poll() is not None:
-                    print(f"  [mcp] {self._name} exited during startup.")
-                    self._process = None
-                    return False
-
+            # Nothing waits here for the server to be ready (BB-417). The first request waits
+            # in the pipe until the server reads it, and fails at once if the server exits.
             self._reader_thread = threading.Thread(
                 target=self._stdout_reader,
                 name=f"mcp-reader-{self._name}",
                 daemon=True,
             )
             self._reader_thread.start()
-
-            # Extra wait for npx to finish downloading on first run
-            time.sleep(2)
             return True
 
         except FileNotFoundError:
@@ -1462,7 +1455,10 @@ class MCPServerConnection:
 
         # stdio / SSE: send then wait
         self._transport.send(message)
-        return self._transport.receive(request_id, self._request_timeout_seconds)
+        timeout = self._request_timeout_seconds
+        if method == "initialize" and isinstance(self._transport, StdioTransport):
+            timeout += _DOWNLOAD_SECONDS
+        return self._transport.receive(request_id, timeout)
 
     def _send_notification(self, method: str, params: dict[str, Any]) -> None:
         """Send a JSON-RPC notification (no response expected).

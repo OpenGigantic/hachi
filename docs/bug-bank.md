@@ -4334,3 +4334,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Test what people install, which isn't what the lock file says.
   Give a dependency an upper bound when you pass it objects of another library, or use its private parts.
 - Locked by: `scripts/smoke_installed.py`, in `ci.yml` and `release.yml`.
+
+### BB-417: Every local MCP server took seven seconds to start
+
+- Symptom: With one local MCP server in the settings, each new session waited 7 seconds before its first turn, and so did each request to `/v1/chat/completions`.
+- Root cause: The start of a local server slept for 5 seconds to see whether the process exits, and for 2 more in case `npx` was still downloading.
+- Fix: It doesn't wait.
+  The first request stays in the pipe until the server reads it, and the end of the server's output tells that it exited.
+  The answer to that request may take the 7 seconds longer, so a first download has as much time as before.
+- Avoid: Don't sleep to give something time to get ready.
+  Wait for its answer, with a limit.
+- Locked by: `tests/integration/test_mcp_server_start.py`.
