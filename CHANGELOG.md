@@ -4,6 +4,14 @@ This file records notable changes to Hachi.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 Until 1.0, a minor version can include breaking changes.
 
+## Unreleased
+
+### Fixed
+
+- A model that you set with `hachi config-set provider.model` or in the settings is used for chats, also when a list in `[routing.capabilities]` already names it further down.
+- A list in `[routing.capabilities]` that names a model twice uses its first place, and an empty name no longer sends chats to a model that you never chose.
+- `hachi config-set provider.model` no longer says that a Claude model without a key goes before the model you set.
+
 ## 0.4.0 - 2026-12-23
 
 ### Added

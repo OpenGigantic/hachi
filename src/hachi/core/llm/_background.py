@@ -22,7 +22,12 @@ from hachi.core.llm._client import (
     OpenAICompatibleClient,
     create_llm_client,
 )
-from hachi.core.llm._routing import Capability, ConfiguredProvider, find_serving_provider
+from hachi.core.llm._routing import (
+    Capability,
+    ConfiguredProvider,
+    RoutingPolicy,
+    find_serving_provider,
+)
 from hachi.core.security import create_default_secret_store
 
 logger = logging.getLogger(__name__)
@@ -149,7 +154,7 @@ def small_model(provider: ProviderSettings) -> str:
 
 def _build_named_client(config: ResolvedConfig, capability: Capability) -> BaseLLMClient | None:
     """Build a client for the first usable model that the settings name for *capability*."""
-    names = config.routing.capabilities.get(capability.value, []) if config.routing else []
+    names = RoutingPolicy.from_config(config).candidates(capability) if config.routing else []
     for model in names:
         provider = find_provider(config, model)
         try:

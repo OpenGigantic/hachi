@@ -345,6 +345,7 @@ If there is more, Hachi is told how much is missing, and reads on in the file wi
 
 A model goes to the provider that lists it, as its `model` or in its `allowed_models`.
 A model that no provider lists goes to your first provider of that vendor's kind, such as `anthropic` for a `claude-` model.
+If a list in `capabilities` names a model twice, its first place counts, and an empty name is ignored.
 Hachi warns about a model that none of your providers serves, and answers with the model in `[provider]` instead.
 An image needs a model that reads images from one of your providers; without one, `view_image` says what to set.
 

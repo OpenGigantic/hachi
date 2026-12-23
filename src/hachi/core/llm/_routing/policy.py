@@ -50,9 +50,10 @@ class RoutingPolicy(BaseModel):
     def candidates(self, cap: Capability) -> list[str]:
         """Return the ordered candidate model ids for *cap*.
 
-        An empty list means the router should derive candidates from the registry.
+        The first place of an id that the settings list twice counts, and empty ids are left
+        out. An empty list means the router should derive candidates from the registry.
         """
-        return self.capabilities.get(cap, [])
+        return list(dict.fromkeys(m for m in self.capabilities.get(cap, []) if m.strip()))
 
     def costly_capability_warnings(self, registry: ModelRegistry) -> list[str]:
         """Cost-governance guard (pure; never mutates routing).
@@ -83,7 +84,7 @@ class RoutingPolicy(BaseModel):
             return warnings
 
         for cap in (Capability.REASONING, Capability.CODING):
-            models = self.capabilities.get(cap) or [self.default_model]
+            models = self.candidates(cap) or [self.default_model]
             resolved = models[0] if models else self.default_model
             if not resolved or resolved == self.default_model:
                 continue

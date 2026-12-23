@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 import pytest
@@ -14,10 +15,11 @@ from hachi.core.config import (
     load_effective_config,
     write_global_config,
 )
+from hachi.core.llm import chat_model
 from hachi.core.sessions import SessionStore
 from hachi.gateway.control_plane import GatewayUnavailableError
 from hachi.gateway.orchestrator import AgentSession
-from hachi.gateway.provider_admin import get_routing, set_routing
+from hachi.gateway.provider_admin import add_or_update_provider, get_routing, set_routing
 from tests.integration.model_server import ModelServer, configure
 
 
@@ -46,6 +48,12 @@ def _change_a_skill() -> None:
         _InProcessGatewayRuntime().authoring_generate("greeting.og", "Say good morning.")
     except GatewayUnavailableError:
         pass  # What the model answers doesn't matter here.
+
+
+def _saved_list(purpose: str) -> list[str]:
+    routing = load_effective_config().routing
+    assert routing is not None
+    return routing.capabilities[purpose]
 
 
 @pytest.mark.parametrize(
@@ -177,3 +185,111 @@ def test_a_model_that_goes_before_the_new_one_is_pointed_out(
     assert [model for model, _ in chosen.chats] == [used]
     assert ("big" in said) == (used == "big")
     assert ("[routing]" in said) == (used == "big")
+
+
+def _set_model_in_the_terminal(model: str, _base_url: str) -> None:
+    CliRunner().invoke(app, ["config-set", "provider.model", model])
+
+
+def _set_model_in_the_terminal_ui(model: str, _base_url: str) -> None:
+    _InProcessGatewayRuntime().update_provider({"provider": {"model": model}})
+
+
+def _set_model_in_the_web_ui(model: str, base_url: str) -> None:
+    spec = {"kind": "openai-compatible", "model": model, "base_url": base_url}
+    add_or_update_provider("__primary__", spec)
+
+
+@pytest.mark.parametrize(
+    "set_model",
+    [_set_model_in_the_terminal, _set_model_in_the_terminal_ui, _set_model_in_the_web_ui],
+)
+def test_a_new_model_that_the_list_already_names_is_used(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Callable[[], AgentSession],
+    set_model: Callable[[str, str], None],
+) -> None:
+    """BB-558: the list then named it twice, and chats went to the model between the two."""
+    listed = 'capabilities.reasoning = ["gpt-4o", "gpt-4.1", "gpt-4o-mini"]'
+    configure(chosen, "openai-compatible", "gpt-4o", more=f"[routing]\n{listed}\n")
+
+    set_model("gpt-4o-mini", f"{chosen.url}/v1")
+    boot().chat("Hello")
+
+    assert [model for model, _key in chosen.chats] == ["gpt-4o-mini"]
+    assert _saved_list("reasoning") == ["gpt-4o-mini", "gpt-4.1"]
+
+
+def test_the_web_settings_save_no_model_twice(decoy: ModelServer, chosen: ModelServer) -> None:
+    """BB-558: the gateway saved a list as it came."""
+    configure(chosen, "openai-compatible", "own")
+
+    set_routing("own", {"reasoning": ["a", "b", " a "]})
+
+    assert _saved_list("reasoning") == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    ("listed", "used"),
+    [
+        (["a", "b", "a"], "a"),  # BB-558: the last place of a name counted.
+        (["", "b"], "b"),  # BB-559: the server was asked for a model that nobody had named.
+        ([" ", ""], "own"),
+    ],
+)
+def test_the_first_name_in_a_saved_list_is_used(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Callable[[], AgentSession],
+    listed: list[str],
+    used: str,
+) -> None:
+    routing = f"[routing]\ncapabilities.reasoning = {json.dumps(listed)}\n"
+    configure(chosen, "openai-compatible", "own", more=routing)
+
+    said = chat_model(load_effective_config())
+    boot().chat("Hello")
+
+    assert (said, [model for model, _key in chosen.chats]) == (used, [used])
+
+
+@pytest.mark.parametrize(
+    "routing",
+    [
+        'default_model = "claude-haiku-5-5"',
+        'capabilities.reasoning = ["claude-haiku-5-5", "big"]',
+        'capabilities.reasoning = ["big", "claude-haiku-5-5"]',
+    ],
+)
+def test_a_model_without_a_key_is_not_named_as_the_one_in_use(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Callable[[], AgentSession],
+    monkeypatch: pytest.MonkeyPatch,
+    routing: str,
+) -> None:
+    """BB-559: the command said that this model goes before the new one, and chats used the new."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    claude = '[providers.claude]\nkind = "anthropic"\n'
+    configure(chosen, "openai-compatible", "own", more=f"[routing]\n{routing}\n{claude}")
+
+    said = CliRunner().invoke(app, ["config-set", "provider.model", "new"]).output
+    boot().chat("Hello")
+
+    assert [model for model, _key in chosen.chats] == ["new"]
+    assert "[routing]" not in said
+
+
+def test_a_model_can_be_set_when_the_address_of_another_provider_is_broken(
+    decoy: ModelServer, chosen: ModelServer
+) -> None:
+    """BB-559: no client can be built for this address, and the command asks which model is used."""
+    claude = '[providers.claude]\nkind = "anthropic"\napi_key_env = "CHOSEN_KEY"\n'
+    claude += 'base_url = "http://\\u0001"\n'
+    default = '[routing]\ndefault_model = "claude-haiku-5-5"\n'
+    configure(chosen, "openai-compatible", "own", more=default + claude)
+
+    result = CliRunner().invoke(app, ["config-set", "provider.model", "new"])
+
+    assert (result.exit_code, load_effective_config().provider.model) == (0, "new")

@@ -57,11 +57,14 @@ def carry_provider_key_fields(
 
 
 def retarget_routing_candidates(routing: RoutingSettings, previous_model: str, model: str) -> None:
-    """Replace *previous_model* in saved routing candidates after a model change."""
+    """Replace *previous_model* in saved routing candidates after a model change.
+
+    A list that already names *model* keeps only the first of the two places.
+    """
     if routing.default_model == previous_model:
         routing.default_model = model
     routing.capabilities = {
-        cap: [model if candidate == previous_model else candidate for candidate in models]
+        cap: list(dict.fromkeys(model if name == previous_model else name for name in models))
         for cap, models in (routing.capabilities or {}).items()
     }
 
