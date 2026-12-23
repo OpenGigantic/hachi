@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
 
 # The execution loop cuts a tool result here, so a longer part would lose its end.
 MAX_PART_CHARS = 8_000
+_HEAD_BYTES = 65_536
 
 # prose: off
 PART_PROPERTIES: dict[str, Any] = {
@@ -75,6 +77,17 @@ def read_labeled_file(path: Path, offset: int | None = None, limit: int | None =
     except (OSError, UnreadableFileError) as exc:
         return f"Error reading file: {exc}"
     return take_part(label_file_text(content, path.name), offset, limit)
+
+
+def is_utf_8(path: Path) -> bool:
+    """Return whether the start of the file at *path* is UTF-8 text."""
+    with path.open("rb") as data:
+        head = data.read(_HEAD_BYTES)
+    try:
+        codecs.getincrementaldecoder("utf-8")().decode(head)
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def read_text(path: Path) -> str:

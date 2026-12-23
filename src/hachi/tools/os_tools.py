@@ -22,7 +22,13 @@ from hachi.core.errors import HachiError
 from hachi.core.llm import repair_text
 from hachi.core.security import command_words, run_contained
 from hachi.tools._file_labels import label_terminal_output
-from hachi.tools._file_reading import READ_FILE_SCHEMA, read_labeled_file, read_text, take_part
+from hachi.tools._file_reading import (
+    READ_FILE_SCHEMA,
+    is_utf_8,
+    read_labeled_file,
+    read_text,
+    take_part,
+)
 from hachi.tools._folder_commands import format_listing, run_native
 from hachi.tools._native_commands import (
     NativeCommandError,
@@ -115,10 +121,12 @@ def _raw_write_file(path: str, content: str) -> str:
         if target.exists() and not target.is_file():
             return f"Error: '{target}' is not a regular file."
         target.parent.mkdir(parents=True, exist_ok=True)
+        is_converted = target.is_file() and not is_utf_8(target)
 
         with open(target, "w", encoding="utf-8") as f:
             f.write(content)
-        return f"Successfully wrote {len(content)} characters to '{target}'."
+        note = " It had another encoding before, and is saved as UTF-8 now." if is_converted else ""
+        return f"Successfully wrote {len(content)} characters to '{target}'.{note}"
     except Exception as e:
         return f"Error writing file: {str(e)}"
 

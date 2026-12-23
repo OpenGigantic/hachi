@@ -5467,7 +5467,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: In a repository that came with links inside `.git`, a commit could overwrite a file anywhere, and `git log` could show the history of a repository in a closed folder.
 - Root cause: The check of a repository looked at the places of its folders, not at the links in them.
 - Fix: Every link in `.git` that leads out of the repository's own data must lead to a place that the agent may change.
-- Avoid: A repository can come from anyone. Check what its data points to before a program uses it.
+- Avoid: A repository can come from anyone, so check what its data points to before a program uses it.
 - Locked by: `test_a_repository_with_links_to_other_places_is_not_used`, `test_the_history_of_a_closed_repository_stays_closed`.
 
 ### BB-502: Git showed the files of a blocked folder in a repository
@@ -5487,7 +5487,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   An approved command runs as written, where they are active.
 - Fix: The request names every setting and hook that the approved command could start.
   Below the unrestricted tier, Git works only on the repository of `cwd`.
-- Avoid: "Safe" depends on how a command runs. When two paths run it differently, check for each.
+- Avoid: "Safe" depends on how a command runs, so when it can run in two ways, check for each.
 - Locked by: `test_a_person_learns_what_the_settings_of_a_repository_would_start`, `test_another_repository_is_named_by_the_working_folder`.
 
 ### BB-504: `npm ls` described packages in closed folders
@@ -5532,3 +5532,31 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `is_inside` compares the identity of the nearest existing parent, and then the names below it.
 - Avoid: Test each rule about a folder with the folder missing.
 - Locked by: `test_a_blocked_folder_is_known_on_a_second_mount_point`.
+
+### BB-509: A file search missed words that were there
+
+- Symptom: `find_files` missed a word that lay across the 65,536th character of a line, and words with an accent in RTF and HTML files, with a soft hyphen, or with a curly apostrophe.
+  Quotation marks around the words found nothing.
+- Root cause: A long line was cut without an overlap, and the search compared a file's codes with the user's letters.
+- Fix: The parts of a line overlap by 200 characters, and `_search_text.py` brings both sides into one form.
+- Avoid: Test a search with files that real programs saved.
+- Locked by: `tests/unit/tools/test_file_search_forms.py`.
+
+### BB-510: A file search didn't understand usual patterns, or say what it left out
+
+- Symptom: `*.jpg, *.png`, `*.{jpg,png}`, and `**/*.pdf` found nothing.
+  A folder wasn't found by its name.
+  The answer didn't mention `node_modules`, and called presentations "like pictures".
+  A file whose words had all been found was dropped when the time was up.
+- Root cause: The pattern went to `fnmatch` as it was, and the search yielded only files.
+- Fix: `read_patterns` splits such patterns, folders are results too, and the answer counts everything that was skipped, with the reason.
+- Avoid: "No files found" must be true, or say what wasn't searched.
+- Locked by: `tests/unit/tools/test_file_search_forms.py`.
+
+### BB-511: Editing a file changed its encoding without a word
+
+- Symptom: After `read_file` and `write_file`, a file in Windows-1252 or UTF-16 was UTF-8, and nobody was told.
+- Root cause: `write_file` always writes UTF-8.
+- Fix: The answer says that the file had another encoding before.
+- Avoid: Mention every change to a user's file that nobody asked for.
+- Locked by: `test_a_changed_encoding_is_mentioned`.

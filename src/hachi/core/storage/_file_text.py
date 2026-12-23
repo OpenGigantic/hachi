@@ -80,6 +80,7 @@ _TYPE_BY_SUFFIX: Mapping[str, str] = MappingProxyType(
 
 _HEAD_BYTES = 8_192
 _LINE_CHARS = 65_536
+_OVERLAP_CHARS = 200
 # How an Office file from before 2007 starts, and any Office file with a password.
 _OLD_OFFICE_MARK = bytes.fromhex("D0CF11E0A1B11AE1")
 # Text in an old encoding has some bytes that aren't UTF-8. In other files, most aren't.
@@ -182,7 +183,8 @@ def extract_text(data: IO[bytes], media_type: str) -> str:
 def read_lines(data: IO[bytes], media_type: str) -> Iterator[str]:
     """Yield the lines of a file. Only a document is held in memory as a whole.
 
-    A line of more than 65,536 characters comes in several parts.
+    A line of more than 65,536 characters comes in several parts. Each starts with the end of
+    the part before, so a word is always whole in one of them.
 
     Args:
         data: The file, open for reading at its start.
@@ -199,7 +201,10 @@ def read_lines(data: IO[bytes], media_type: str) -> Iterator[str]:
         return
     encoding, errors = ("utf-16", "replace") if is_utf_16 else ("utf-8", _OLDER_TEXT)
     with io.TextIOWrapper(data, encoding=encoding, errors=errors) as text:
-        yield from iter(lambda: text.readline(_LINE_CHARS), "")
+        end = ""
+        for part in iter(lambda: text.readline(_LINE_CHARS), ""):
+            yield end + part
+            end = "" if part.endswith("\n") else part[-_OVERLAP_CHARS:]
 
 
 def read_word_text(document: Document) -> str:

@@ -32,28 +32,45 @@ def _fold(text: str) -> str:
 
 
 def is_inside(path: Path, folder: Path) -> bool:
-    """Return whether *path* is *folder* or something in it.
+    """Return whether *path* is *folder* or something in it. See :func:`find_folder_of`."""
+    return find_folder_of(path, (folder,)) is not None
 
-    The folder is recognized by its name and by its identity on disk, so another
+
+def find_folder_of(path: Path, folders: Iterable[Path]) -> Path | None:
+    """Return the first of *folders* that *path* is, or is in, else None.
+
+    A folder is recognized by its name and by its identity on disk, so another
     capitalization or a second mount point of the same folder counts as well. A folder that
     doesn't exist yet is recognized by the identity of the place where it would be.
     """
-    resolved, target = path.resolve(), folder.resolve()
+    resolved = path.resolve()
     lineage = (resolved, *resolved.parents)
-    if _fold(str(target)) in {_fold(str(part)) for part in lineage}:
-        return True
-    for place in (target, *target.parents):
-        try:
-            identity = place.stat()
-        except OSError:
+    names = {_fold(str(part)) for part in lineage}
+    identities: list[tuple[Path, os.stat_result]] | None = None
+    for folder in folders:
+        target = folder.resolve()
+        if _fold(str(target)) in names:
+            return folder
+        if identities is None:
+            identities = [(part, info) for part in lineage if (info := _stat(part)) is not None]
+        found = ((place, info) for place in (target, *target.parents) if (info := _stat(place)))
+        place, info = next(found, (target, None))
+        if info is None:  # The folder is on a drive that isn't there.
             continue
-        missing = [_fold(name) for name in target.relative_to(place).parts]
-        return any(
-            [_fold(name) for name in resolved.relative_to(part).parts[: len(missing)]] == missing
-            for part in lineage
-            if _has_identity(part, identity)
-        )
-    return False
+        same = next((part for part, other in identities if os.path.samestat(other, info)), None)
+        if same is not None:
+            missing = [_fold(name) for name in target.relative_to(place).parts]
+            below = resolved.relative_to(same).parts[: len(missing)]
+            if [_fold(name) for name in below] == missing:
+                return folder
+    return None
+
+
+def _stat(path: Path) -> os.stat_result | None:
+    try:
+        return path.stat()
+    except OSError:
+        return None
 
 
 def is_same_or_in(path: Path, folder: Path) -> bool:

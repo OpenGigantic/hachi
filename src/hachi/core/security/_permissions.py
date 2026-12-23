@@ -27,6 +27,7 @@ from hachi.core.config import get_hachi_paths
 from hachi.core.security._ask_before import AskBefore
 from hachi.core.security._blocked_folders import (
     blocked_folder_exposure,
+    find_folder_of,
     is_inside,
     is_same_or_in,
     unwrapped,
@@ -534,12 +535,12 @@ class PermissionGate:
             return PermissionResult.refused(f"Invalid path: '{path}'.")
 
         # 1. Blocked paths always win
-        for bp in self._fs.blocked_paths:
-            if is_inside(resolved, bp):
-                return PermissionResult.refused(
-                    f"'{resolved}' is inside blocked directory '{bp}'. "
-                    f"This restriction cannot be overridden.",
-                )
+        blocked = find_folder_of(resolved, self._fs.blocked_paths)
+        if blocked is not None:
+            return PermissionResult.refused(
+                f"'{resolved}' is inside blocked directory '{blocked}'. "
+                f"This restriction cannot be overridden.",
+            )
 
         # 2. Path accessibility check
         path_allowed = self._fs.allow_all
