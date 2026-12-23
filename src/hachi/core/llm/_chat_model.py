@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from hachi.core.llm._background import find_provider
-from hachi.core.llm._routing import Capability, RoutingPolicy
+from hachi.core.llm._routing import Capability, ModelRegistry, RoutingPolicy
 
 if TYPE_CHECKING:
     from hachi.core.config import ResolvedConfig
@@ -19,6 +19,9 @@ def chat_model(config: ResolvedConfig) -> str:
     is skipped. The router also skips a provider that doesn't answer, which settings can't tell.
     """
     policy = RoutingPolicy.from_config(config)
-    named = [*policy.candidates(Capability.REASONING), policy.default_model]
-    served = (model for model in named if find_provider(config, model) is not None)
-    return next(served, config.provider.model)
+    known = ModelRegistry.build(config, None)
+    for model in (*policy.candidates(Capability.REASONING), policy.default_model):
+        listed = known.get(model)
+        if find_provider(config, model, listed.provider if listed else None) is not None:
+            return model
+    return config.provider.model

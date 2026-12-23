@@ -154,6 +154,7 @@ def test_the_default_that_the_web_form_sends_back_follows_the_provider(
         ('default_model = "big"', "big"),
         ('capabilities.reasoning = ["big"]', "big"),
         ('default_model = "big"\ncapabilities.reasoning = ["own"]', "new"),
+        ('default_model = "deepseek-flash"', "new"),  # Only the model list knows its vendor.
         ('default_model = "claude-haiku-5-5"', "new"),  # Older versions saved this for everyone.
         ('capabilities.reasoning = ["claude-haiku-5-5", "big"]', "big"),
         ('default_model = "big"\ncapabilities.reasoning = ["claude-haiku-5-5"]', "big"),

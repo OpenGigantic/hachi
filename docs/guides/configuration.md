@@ -271,7 +271,7 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
   Hachi counts one token for every 2.5 bytes of text, which is slightly more than `claude-haiku-5-5` bills for English text and tool definitions.
   Text that is mostly numbers, hashes, or encoded data can use more tokens than the estimate.
 - After a Stop or a time limit in the middle of an answer, the provider doesn't say what the call used, so Hachi counts an estimate.
-  It covers the prompt and the text that had arrived, but not thinking that the model kept to itself, which some providers bill.
+  It covers the prompt and the text that had arrived, but not an unfinished tool call or thinking that the model kept to itself, which some providers bill.
 - An answer that Hachi has already paid for is returned even when it reaches a cap.
   The cap then stops the next call.
 - Background calls count toward the daily cap, and Hachi checks the session and daily caps before each one.

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
         BaseLLMClient,
         CostTracker,
         DailyBudget,
+        LLMResponse,
         Message,
     )
 
@@ -204,10 +205,21 @@ def record_cut_call(
     """
     if tracker is None or not request:
         return
-    usage = TokenUsage(
+    model = getattr(client, "model", "unknown")
+    tracker.record(model, _estimate_usage(request, arrived), feature="chat")
+
+
+def usage_of(response: LLMResponse, request: Mapping[str, Any]) -> TokenUsage:
+    """Return what a call used, or an estimate if the reply broke off before it said so."""
+    if response.interruption and not response.usage.input_tokens:
+        return _estimate_usage(request, response.content)
+    return response.usage
+
+
+def _estimate_usage(request: Mapping[str, Any], arrived: str) -> TokenUsage:
+    return TokenUsage(
         input_tokens=estimate_input_tokens(**request), output_tokens=_text_tokens(arrived)
     )
-    tracker.record(getattr(client, "model", "unknown"), usage, feature="chat")
 
 
 def _text_tokens(text: str) -> int:

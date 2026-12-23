@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from types import FrameType
 
-_STOPS = ("SIGTERM", "SIGHUP")
+_STOPS = ("SIGINT", "SIGTERM", "SIGHUP")
 # What a signal does unless somebody chose something else. Python has its own way for Ctrl+C.
 _DEFAULTS = (signal.SIG_DFL, signal.default_int_handler)
 # A stop signal that comes later than this after the first one isn't a repeat of it.
@@ -33,7 +33,7 @@ def stop_as_with_ctrl_c() -> None:
         ignore_repeats()
         raise KeyboardInterrupt
 
-    for name in ("SIGINT", *_STOPS):
+    for name in _STOPS:
         _handle(name, _interrupt)
 
 

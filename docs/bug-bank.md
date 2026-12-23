@@ -5961,21 +5961,23 @@ The agent pays far more attention to a comment beside the function than to a doc
 ### BB-551: A window that closed while Hachi was ending cut the end short
 
 - Symptom: After `exit` or Ctrl+D in the simple chat, closing the window during "Shutting down Hachi..." left the conversation open and without a digest.
-  A service lost it too when a process manager passed Ctrl+C on and sent SIGTERM right behind it.
-- Root cause: BB-547 ignored more signals only after a first SIGTERM or SIGHUP, not after Ctrl+C or another way to end.
-- Fix: Every command ignores stop signals for the first 3 seconds of its end, however that began.
+  A service lost it too when a process manager passed Ctrl+C on and sent SIGTERM right behind it, and after a double Ctrl+C.
+- Root cause: BB-547 ignored more signals only after a first SIGTERM or SIGHUP, and it never ignored Ctrl+C.
+- Fix: Every command ignores all stop signals, Ctrl+C included, for the first 3 seconds of its end, however that began.
+  After that, one more ends the process at once.
   Ctrl+C goes through the same handler, so there's no gap before the end begins.
 - Avoid: Protect the shutdown itself, not one of the ways that lead to it.
-- Locked by: `test_a_window_that_closes_after_the_exit_does_not_cut_it_short`, `test_a_stop_right_behind_ctrl_c_does_not_cut_the_end_short`.
+- Locked by: `test_a_window_that_closes_after_the_exit_does_not_cut_it_short`, `test_ctrl_c_with_another_stop_does_not_cut_the_end_short`.
 
 ### BB-552: A model call that was cut off was never counted
 
 - Symptom: After a Stop or the time limit during an answer, `/spend` and the caps didn't know about that call, although the provider bills it.
+  A sub-agent's call that the Stop ended was missing too, and an answer whose connection broke counted as 0 tokens.
 - Root cause: The provider tells what a call used only at the end of the answer, and the loop recorded nothing without it.
-- Fix: `record_cut_call` estimates the prompt and the text that had arrived.
-  Thinking that the model hadn't shown isn't in it, because nothing tells Hachi about it.
+- Fix: `record_cut_call` and `usage_of` estimate the prompt and the text that had arrived.
+  An unfinished tool call and thinking aren't in it, because the loop doesn't get to see them.
 - Avoid: Each way to leave a paid call must record its cost.
-- Locked by: `test_a_call_that_is_cut_off_is_counted`.
+- Locked by: `test_a_call_that_is_cut_off_is_counted`, `test_a_call_whose_connection_breaks_is_counted`, `test_the_call_of_a_sub_agent_that_a_stop_ends_is_counted`.
 
 ### BB-553: The model didn't know the text of an answer that was stopped
 
@@ -5984,3 +5986,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_keep_unfinished` adds the text to the history, with a note that says why it ends there.
 - Avoid: What the user has seen from the model belongs in the history, however the turn ended.
 - Locked by: `test_the_model_knows_the_text_that_was_cut_off`.
+
+### BB-554: A fallback model's cost was counted at the first model's price
+
+- Symptom: When another model answered because the first one failed, `/spend` named the first model and used its price, so a cap could come too late.
+- Root cause: The reply didn't say which model of the chain had answered.
+- Fix: `LLMResponse.model` names the fallback model that answered, and the loop records the cost under it.
+- Avoid: Book a cost under the model that answered, not under the one that was asked.
+- Locked by: `test_the_model_that_answered_is_the_one_that_is_paid`.

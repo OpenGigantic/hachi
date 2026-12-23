@@ -166,16 +166,27 @@ def test_a_service_that_is_stopped_ends_its_sessions(
     _assert_ended_with_a_digest()
 
 
-@pytest.mark.parametrize("seconds_between", [0.0005, 0.002, 0.02])
-def test_a_stop_right_behind_ctrl_c_does_not_cut_the_end_short(
-    start: Callable[..., subprocess.Popen[bytes]], seconds_between: float
+@pytest.mark.parametrize("seconds_between", [0.0005, 0.02])
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (signal.SIGINT, signal.SIGTERM),
+        (signal.SIGINT, signal.SIGINT),
+        (signal.SIGTERM, signal.SIGINT),
+    ],
+)
+def test_ctrl_c_with_another_stop_does_not_cut_the_end_short(
+    start: Callable[..., subprocess.Popen[bytes]],
+    first: signal.Signals,
+    second: signal.Signals,
+    seconds_between: float,
 ) -> None:
     """BB-551: a process manager passes Ctrl+C on, and sends SIGTERM right behind it."""
     process = _serve_one_message(start, "serve", "--no-frontend")
 
-    process.send_signal(signal.SIGINT)
+    process.send_signal(first)
     time.sleep(seconds_between)
-    process.send_signal(signal.SIGTERM)
+    process.send_signal(second)
 
     assert process.wait(timeout=30) == 0
     _assert_ended_with_a_digest()
@@ -267,7 +278,7 @@ def test_the_end_of_the_input_ends_the_session(chat: _Chat) -> None:
     _assert_ended_with_a_digest()
 
 
-@pytest.mark.parametrize("stop", STOPS)
+@pytest.mark.parametrize("stop", [*STOPS, signal.SIGINT])
 def test_a_window_that_closes_after_the_exit_does_not_cut_it_short(
     start: Callable[..., subprocess.Popen[bytes]], chosen: ModelServer, stop: signal.Signals
 ) -> None:

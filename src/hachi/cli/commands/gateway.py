@@ -29,6 +29,7 @@ from hachi.cli.gateway_server import (
     _wait_for_gateway_readiness,
     _wait_until_interrupted,
 )
+from hachi.cli.stop_signals import ignore_repeats
 from hachi.core.config import read_env
 from hachi.gateway._startup import startup_timeout_seconds
 from hachi.gateway.control_plane import GatewayHTTPServer
@@ -231,6 +232,7 @@ def serve(
     except KeyboardInterrupt:
         console.print("\n  [dim]Stopping...[/dim]")
     finally:
+        ignore_repeats()
         # The activity log is closed by now, so closing connections adds no lines to it.
         runtime.shutdown()
         server.stop()

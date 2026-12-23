@@ -133,6 +133,7 @@ class LLMResponse(BaseModel):
         ),
     )
     interruption: str = Field(default="", description="Why the reply broke off, if it did.")
+    model: str = Field(default="", description="The fallback model that answered, if one did.")
 
 
 class BaseLLMClient(abc.ABC):

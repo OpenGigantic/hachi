@@ -394,7 +394,10 @@ class ResilientClient(BaseLLMClient):
 
             fn = fn_builder(client)
             try:
-                return resilient_call(fn, self._policy, recorder)
+                response = resilient_call(fn, self._policy, recorder)
+                if client is not self._inner:
+                    response.model = str(getattr(client, "model", ""))
+                return response
             except ModelCallStoppedError:
                 raise
             except Exception as exc:

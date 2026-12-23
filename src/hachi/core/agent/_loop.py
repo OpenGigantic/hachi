@@ -47,11 +47,13 @@ from hachi.core.llm import (
     BaseLLMClient,
     LLMResponse,
     Message,
+    ModelCallStoppedError,
     ToolCall,
     keep_what_arrived,
     pause,
     repair_json,
     repair_text,
+    stop_requested,
     stoppable_by,
     stream_well_formed,
     tool_use_history_block,
@@ -722,10 +724,12 @@ class ExecutionLoop:
     ) -> None:
         """End a model call with the text that has *arrived* after a Stop or the time limit.
 
-        What the call used is estimated from the request that was *sent*, if any.
+        A sub-agent's call also ends with the turn of the agent that started it. What the call
+        used is estimated from the request that was *sent*, if any.
         """
-        is_stopped = self._cancel_event.is_set()
-        if not is_stopped and not self._time_is_up():
+        is_stopped = self._cancel_event.is_set() or stop_requested()
+        is_cut = is_stopped or self._time_is_up() or isinstance(cause, ModelCallStoppedError)
+        if not is_cut:
             return
         text = "".join(arrived)
         _spend_guard.record_cut_call(self.cost_tracker, self._turn_client, sent, text)
@@ -1133,8 +1137,9 @@ class ExecutionLoop:
 
                 # Account for token usage / estimated cost and surface it live.
                 if self.cost_tracker is not None:
-                    model_name = getattr(self._turn_client, "model", "unknown")
-                    self.cost_tracker.record(model_name, response.usage, feature="chat")
+                    model_name = response.model or getattr(self._turn_client, "model", "unknown")
+                    usage = _spend_guard.usage_of(response, gen_kwargs)
+                    self.cost_tracker.record(model_name, usage, feature="chat")
                     self.on_event("usage", self.cost_tracker.snapshot().to_dict())
                     # Per-call cache/cost breakdown (hit-rate + fresh/cached/no-cache
                     # spread) so cache effectiveness is observable per request as well
@@ -1142,7 +1147,7 @@ class ExecutionLoop:
                     try:
                         self.on_event(
                             "cache_metrics",
-                            self.cost_tracker.cache_metrics(model_name, response.usage),
+                            self.cost_tracker.cache_metrics(model_name, usage),
                         )
                     except Exception:
                         pass
