@@ -477,4 +477,5 @@ tests/integration/test_sub_agent_tools.py,Security & Trust
 tests/integration/test_ask_before_switches.py,Security & Trust
 tests/integration/test_schedule_commands.py,Jobs & Scheduling
 tests/integration/test_schedules_in_the_gateway.py,Jobs & Scheduling
+tests/unit/gateway/test_schedule_runs.py,Jobs & Scheduling
 tests/unit/core/security/test_ask_before.py,Security & Trust

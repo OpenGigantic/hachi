@@ -20,6 +20,7 @@ import threading
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -119,6 +120,7 @@ from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
 from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway._turn_log import FinishedTurn, log_turn
+from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.schedule_runs import run_in_chat
 from hachi.gateway.shared_services import ProcessSharedServices
 from hachi.gateway.turn_endings import ending_fields
@@ -3036,21 +3038,7 @@ def boot_agent(
     # machinery (the WaitConditionRegistry + restart recovery + timeout sweep)
     # stays gated behind [jobs] durable_handlers=true.
     # ------------------------------------------------------------------
-    from functools import partial
-
-    from hachi.core.runtime.job_handlers import (
-        handle_auto_extract,
-        handle_generate_title,
-        handle_resume_run,
-        retry_extract_fact,
-    )
-
-    _job_registry: JobRegistry = JobRegistry()
-    _job_registry.register("extract_fact", retry_extract_fact)
-    _job_registry.register("generate_title", handle_generate_title)
-    _job_registry.register("resume_run", handle_resume_run)
-    # The handler announces each extraction on this session's bus (BB-158).
-    _job_registry.register("auto_extract", partial(handle_auto_extract, event_bus=_event_bus))
+    _job_registry = build_job_registry(_event_bus)
 
     if _jobs_cfg.durable_handlers:
         from hachi.core.runtime.waits import get_wait_registry

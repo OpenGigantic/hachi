@@ -418,9 +418,9 @@ def _bind_runtime_wake_queue(cp: GatewayControlPlane) -> None:
     holder_lock = threading.Lock()
 
     def _get_queue() -> JobQueue:
-        from hachi.core.runtime.job_handlers import handle_resume_run
+        from hachi.gateway.job_registry import build_job_registry
         from hachi.gateway.shared_services import ProcessSharedServices
-        from hachi.jobs.queue import JobRegistry, JobWorker, ResidentWorkerThread, SQLiteJobQueue
+        from hachi.jobs.queue import JobWorker, ResidentWorkerThread, SQLiteJobQueue
 
         shared = ProcessSharedServices.instance()
         worker = resident_worker()
@@ -429,9 +429,7 @@ def _bind_runtime_wake_queue(cp: GatewayControlPlane) -> None:
         with holder_lock:
             if not holder:
                 queue = SQLiteJobQueue()
-                registry = JobRegistry()
-                registry.register("resume_run", handle_resume_run)
-                worker = ResidentWorkerThread(JobWorker(queue, registry=registry))
+                worker = ResidentWorkerThread(JobWorker(queue, registry=build_job_registry()))
                 worker.start()
                 holder.append((queue, worker))
             return holder[0][0]

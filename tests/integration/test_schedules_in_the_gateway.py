@@ -10,7 +10,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import partialmethod
 from pathlib import Path
@@ -26,6 +26,8 @@ from hachi.cli.commands.gateway import _start_serve_gateway
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, set_active_runtime
 from hachi.cli.gateway_server import _build_gateway_control_plane, _start_gateway_server
 from hachi.core.config import get_hachi_paths
+from hachi.core.runtime.state import RunState, RunStatus
+from hachi.core.runtime.store import RunStateStore
 from hachi.gateway.control_plane import GatewayHTTPServer
 from hachi.jobs import Job, JobStatus
 from hachi.jobs.scheduler import Schedule, Scheduler, ScheduleRunner, ScheduleStore
@@ -208,6 +210,22 @@ def test_a_refused_action_is_recorded_with_the_setting_that_refused_it(
     assert failed[-1]["error"] == run["detail"]
 
 
+def test_an_email_that_was_refused_is_recorded_too(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tools that ask by themselves word their refusal in another way."""
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client.apps.googleusercontent.com")
+    monkeypatch.setenv("HACHI_OAUTH_NONINTERACTIVE", "1")
+    set_tier("unrestricted")
+    _add(_call("google_send_email", to="a@example.com", subject="Hi", body="Hi"))
+    with _gateway() as http:
+        [run] = _wait_for_runs(http)
+
+    assert run["outcome"] == "refused"
+    assert run["detail"].startswith("google_send_email: ")
+    assert "network_egress" in run["detail"]
+
+
 def test_a_failed_run_is_recorded_with_its_error(world: World) -> None:
     """BB-410: the list of failed jobs had an empty error, and only with a chat open."""
     world.model.refuses = True
@@ -295,7 +313,7 @@ def test_a_run_after_its_conversation_was_deleted_gets_a_new_one(world: World) -
     assert _texts(messages)[0] == "Write the report."
 
 
-def test_jobs_are_served_after_a_run_without_a_chat(world: World) -> None:
+def test_every_job_is_served_after_a_run_without_a_chat(world: World) -> None:
     """The run's agent takes its worker with it, and a wake must not wait for a chat."""
     runtime = _InProcessGatewayRuntime()
     plane = _build_gateway_control_plane(runtime=runtime, support=runtime)
@@ -308,12 +326,41 @@ def test_jobs_are_served_after_a_run_without_a_chat(world: World) -> None:
         _wait_until(lambda: not runtime.active_jobs() and world.model.requests, "the run ended")
         queue = plane.resolve_wake_queue()
         assert queue is not None
-        job_id = queue.enqueue(Job(job_id="", name="wake", handler_name="resume_run"))
+        # The queue is shared, so the worker also gets what closed chats left there, and one
+        # that has no handler for a job fails it for good.
+        handlers = ("resume_run", "extract_fact", "generate_title", "auto_extract")
+        jobs = [queue.enqueue(Job(job_id="", name=h, handler_name=h)) for h in handlers]
 
-        _wait_until(lambda: queue.get_job(job_id).status == JobStatus.COMPLETED, "the wake ran")
+        ended = {JobStatus.COMPLETED, JobStatus.FAILED}
+        _wait_until(lambda: {queue.get_job(job).status for job in jobs} <= ended, "they ran")
+        assert {queue.get_job(job).status for job in jobs} == {JobStatus.COMPLETED}
     finally:
         runtime.shutdown()
         server.stop()
+
+
+def test_a_run_does_not_take_a_resumed_task_for_a_crashed_one(world: World) -> None:
+    """Each agent that started marked every durable run in progress as crashed."""
+    settings = get_hachi_paths().global_config_toml
+    durable = "\n[jobs]\ndurable_handlers = true\n"
+    settings.write_text(settings.read_text(encoding="utf-8") + durable, encoding="utf-8")
+
+    def _save(run_id: str) -> None:
+        now = datetime.now(UTC).isoformat()
+        run = RunState(run_id=run_id, session_id="s", status=RunStatus.RUNNING, updated_at=now)
+        with closing(RunStateStore()) as store:
+            store.upsert(run)
+
+    _save("before the restart")
+    with _gateway() as http:
+        _open_chat(http)
+        _save("in progress")
+        _add()
+        _wait_for_runs(http)
+        with closing(RunStateStore()) as store:
+            found = {run.run_id: run.status for run in store.list_all(limit=5)}
+
+    assert found == {"before the restart": RunStatus.FAILED, "in progress": RunStatus.RUNNING}
 
 
 def test_the_weekly_report_outlives_the_agent_that_started_it(

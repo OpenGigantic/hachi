@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent import TurnOutcome, read_ending, what_happened
 from hachi.core.events import JOB_COMPLETED, JOB_FAILED, JOB_STARTED, now_iso
-from hachi.core.security import redact_secrets
+from hachi.core.security import UNTRUSTED_MARK, redact_secrets
 from hachi.core.sessions import SessionStore
 from hachi.jobs.scheduler import RunNotStartedError, RunOutcome, RunResult, deliver_result
 
@@ -38,8 +38,12 @@ _OUTCOMES = {
 }
 _NOT_FAILED = frozenset({RunOutcome.COMPLETED, RunOutcome.WAITING})
 
-# How the result of a tool starts when Hachi or a person refused the call.
-_REFUSAL = re.compile(r"(?:⛔ )?(?:Permission Denied|Action not approved): (.+)", re.DOTALL)
+# How the result of a tool starts when Hachi or a person refused the call. A tool that can
+# quote a message is labeled as untrusted, and then only the mark of such a tool counts.
+_REFUSAL = re.compile(
+    r"(?:⛔ )?(?:Permission Denied|Action not approved): (?P<reason>.+)"
+    rf"|[^\n]*\n{re.escape(UNTRUSTED_MARK)}[^\n]*\n⛔ Action not approved: (?P<quoted>.+)"
+)
 _ALL_TOOL_CALLS = 500  # As many as an agent keeps.
 
 
@@ -133,7 +137,7 @@ def _refusals(agent: AgentSession, started_at: str) -> list[str]:
     """Return why Hachi refused tool calls since *started_at*, each reason once."""
     calls = agent.snapshot_tool_calls(limit=_ALL_TOOL_CALLS)
     found = [
-        f"{call.name}: {match[1].strip()}"
+        f"{call.name}: {(match['reason'] or match['quoted']).strip()}"
         for call in calls
         if call.timestamp >= started_at and (match := _REFUSAL.match(call.detail))
     ]

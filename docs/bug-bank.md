@@ -4343,6 +4343,10 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: BB-45 gave the process one runner, but the first session started it and stopped it when it closed.
   The flag that said "started" stayed set, so no later session started another.
 - Fix: `ScheduleService` belongs to the gateway, which starts it once it serves requests and stops it when it stops.
+  Agents now start and end without a chat, which exposed three more things of this kind.
+  Every agent that started marked the durable runs in progress as crashed, so only the first one in a process does that recovery.
+  The weekly failure report read from the first session's database, which was closed by then, so it opens its own.
+  The worker that serves the job queue while no chat is open knew only one kind of job and failed all others for good, so every worker gets its handlers from `build_job_registry`.
 - Avoid: What the whole process needs belongs to the process, not to the first session that comes along.
   When you share something between sessions, test what happens after the session that made it closes.
 - Locked by: `tests/integration/test_schedules_in_the_gateway.py`.
