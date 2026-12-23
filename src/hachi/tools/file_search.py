@@ -16,14 +16,15 @@ from typing import TYPE_CHECKING, Any
 from hachi.core.security import InteractivePermissionGate, guard_untrusted
 from hachi.core.storage import (
     UnreadableFileError,
-    extract_text,
     is_document,
+    read_lines,
     resolve_media_type,
 )
 from hachi.tools.os_tools import _normalize_user_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from typing import IO
 
     from hachi.core.agent import ToolRegistry
     from hachi.core.security import PermissionGate
@@ -35,6 +36,9 @@ _LINE_CHARS = 200
 _SKIPPED_FOLDERS = frozenset({"node_modules", "__pycache__"})
 # macOS sets this flag on an iCloud file that isn't on this computer. Reading would download it.
 _NOT_DOWNLOADED = 0x40000000
+_LISTING_SHARE = 0.5
+# Reading a document can't be stopped halfway, so a very large one could use up all the time.
+_MOST_DOCUMENT_BYTES = 20 * 1024 * 1024
 
 # prose: off
 FIND_FILES_SCHEMA: dict[str, Any] = {
@@ -65,6 +69,10 @@ FIND_FILES_SCHEMA: dict[str, Any] = {
 # prose: on
 
 
+class _NotSearchedError(UnreadableFileError):
+    """The search leaves a file out. The message says why."""
+
+
 @dataclass(frozen=True)
 class _File:
     path: Path
@@ -83,13 +91,16 @@ class _Search:
 
     words: tuple[str, ...]
     pattern: str
-    deadline: float
-    left_out: Counter[str] = field(default_factory=Counter)
+    may: Callable[[Path, str], bool]
+    started: float
+    left_out: Counter[tuple[str, str]] = field(default_factory=Counter)
     is_late: bool = False
 
-    def has_time(self) -> bool:
-        self.is_late = self.is_late or monotonic() > self.deadline
-        return not self.is_late
+    def has_time(self, share: float = 1.0) -> bool:
+        """Return whether less than *share* of the time has passed."""
+        has_time = monotonic() - self.started < _MOST_SECONDS * share
+        self.is_late = self.is_late or not has_time
+        return has_time
 
     def match(self, file: _File) -> _Match | None:
         """Return the match if the words are in the file's name and text, else None."""
@@ -97,27 +108,56 @@ class _Search:
         missing = [word for word in self.words if word not in name]
         if not missing:
             return _Match(file)
-        text = self._read(file)
-        folded = _fold(text)
-        if not all(word in folded for word in missing):
+        if not self.has_time():
             return None
-        found = [line for line in text.splitlines() if any(w in _fold(line) for w in missing)]
-        return _Match(file, tuple(_shorten(line, missing) for line in found[:_MOST_LINES]))
-
-    def _read(self, file: _File) -> str:
-        if getattr(file.info, "st_flags", 0) & _NOT_DOWNLOADED:
-            self.left_out["They are only in iCloud."] += 1
-            return ""
-        media_type = resolve_media_type(file.path.name)
         try:
-            with file.path.open("rb") as data:
-                return extract_text(data, media_type) if file.info.st_size else ""
+            return self._match_text(file, missing)
+        except _NotSearchedError as exc:
+            reason = str(exc)
         except UnreadableFileError as exc:
-            reason = str(exc) if is_document(media_type) else "They hold no text, like pictures."
-            self.left_out[reason] += 1
+            is_known = is_document(resolve_media_type(file.path.name))
+            reason = str(exc) if is_known else "They hold no text, like pictures."
         except OSError:
-            self.left_out["They couldn't be opened."] += 1
-        return ""
+            reason = "They couldn't be opened."
+        self.left_out["file", reason] += 1
+        return None
+
+    def _match_text(self, file: _File, missing: list[str]) -> _Match | None:
+        absent = set(missing)
+        found: list[str] = []
+        for line in self._read_lines(file):
+            folded = _fold(line)
+            here = [word for word in missing if word in folded]
+            if here and len(found) < _MOST_LINES:
+                found.append(_shorten(line, missing))
+            absent.difference_update(here)
+            if not absent and len(found) == _MOST_LINES:
+                break
+            if not self.has_time():
+                return None
+        return None if absent else _Match(file, tuple(found))
+
+    def _read_lines(self, file: _File) -> Iterator[str]:
+        media_type = resolve_media_type(file.path.name)
+        if getattr(file.info, "st_flags", 0) & _NOT_DOWNLOADED:
+            raise _NotSearchedError("They are only in iCloud.")
+        if not self.may(file.path, "read"):
+            raise _NotSearchedError("They are over the size limit in Hachi's permissions.")
+        if is_document(media_type) and file.info.st_size > _MOST_DOCUMENT_BYTES:
+            raise _NotSearchedError("They are large documents. Read one by its path.")
+        with _open(file) as data:
+            yield from read_lines(data, media_type)
+
+
+def _open(file: _File) -> IO[bytes]:
+    """Open the file that was found, and not a link that has taken its place since."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    data = os.fdopen(os.open(file.path, flags), "rb")
+    # Windows doesn't give an open file the same identity as its path in every version.
+    if os.name != "nt" and not os.path.samestat(os.fstat(data.fileno()), file.info):
+        data.close()
+        raise OSError("Another file is there now.")
+    return data
 
 
 def _fold(text: str) -> str:
@@ -130,28 +170,43 @@ def _shorten(line: str, words: list[str]) -> str:
     return line[max(0, start - _LINE_CHARS // 4) :][:_LINE_CHARS].strip()
 
 
-def _list_files(folder: Path, may_open: Callable[[Path], bool], search: _Search) -> Iterator[_File]:
+def _is_shown(path: Path, info: os.stat_result) -> bool:
+    """Return whether a file manager shows the file or folder."""
+    is_hidden = getattr(info, "st_flags", 0) & stat.UF_HIDDEN
+    is_hidden = is_hidden or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_HIDDEN
+    return not is_hidden and not path.name.startswith(".")
+
+
+def _list_entries(folder: str, names: list[str], search: _Search) -> Iterator[_File]:
+    """Yield the entries that the user can see and that Hachi may open."""
+    for name in sorted(names):
+        path = Path(folder, name)
+        try:
+            info = path.lstat()
+        except OSError:
+            continue  # It was deleted a moment ago.
+        if _is_shown(path, info) and search.may(path, "list"):
+            yield _File(path, info)
+
+
+def _list_files(folder: Path, search: _Search) -> Iterator[_File]:
     """Yield the files in *folder* whose names fit, without following a link."""
-    for place, folders, names in os.walk(folder):
-        if not search.has_time():
+
+    def _count(_error: OSError) -> None:
+        search.left_out["folder", "They couldn't be opened."] += 1
+
+    for place, folders, names in os.walk(folder, onerror=_count):
+        kept = [name for name in folders if name not in _SKIPPED_FOLDERS]
+        folders[:] = [entry.path.name for entry in _list_entries(place, kept, search)]
+        fitting = [name for name in names if fnmatch.fnmatchcase(_fold(name), search.pattern)]
+        for file in _list_entries(place, fitting, search):
+            if stat.S_ISREG(file.info.st_mode):
+                yield file
+            # The rest of the time is for reading what was found.
+            if not search.has_time(_LISTING_SHARE):
+                return
+        if not search.has_time(_LISTING_SHARE):
             return
-        folders[:] = [
-            name
-            for name in sorted(folders)
-            if not name.startswith(".")
-            and name not in _SKIPPED_FOLDERS
-            and may_open(Path(place, name))
-        ]
-        for name in names:
-            if name.startswith(".") or not fnmatch.fnmatchcase(_fold(name), search.pattern):
-                continue
-            path = Path(place, name)
-            try:
-                info = path.lstat()
-            except OSError:
-                continue
-            if stat.S_ISREG(info.st_mode) and may_open(path):
-                yield _File(path, info)
 
 
 def _is_slow_to_read(file: _File) -> bool:
@@ -171,8 +226,8 @@ def _report(matches: list[_Match], folders: list[Path], search: _Search) -> str:
     more = f" These are the {_MOST_SHOWN} newest." if len(matches) > _MOST_SHOWN else ""
     newest = sorted(matches, key=lambda match: match.file.info.st_mtime, reverse=True)
     parts = [f"{count} in {where}.{more}", *(_describe(match) for match in newest[:_MOST_SHOWN])]
-    for reason, number in search.left_out.most_common():
-        parts.append(f"Not searched: {number} file{'s' * (number != 1)}. {reason}")
+    for (kind, reason), number in search.left_out.most_common():
+        parts.append(f"Not searched: {number} {kind}{'s' * (number != 1)}. {reason}")
     if search.is_late:
         parts.append("The search isn't complete, because the time was up. Name a smaller folder.")
     return "\n".join(parts)
@@ -197,8 +252,11 @@ def find_files(
     """
     if not words.strip() and not name.strip():
         return "Error: Give words, a name, or both."
+    look = gate.preview_path if isinstance(gate, InteractivePermissionGate) else gate.check_path
+    is_approved = False
     if folder.strip():
         named = _normalize_user_path(folder)
+        is_approved = not look(str(named), "read").allowed
         verdict = gate.check_path(str(named), "read")
         if not verdict.allowed:
             return f"Permission Denied: {verdict.reason}"
@@ -206,28 +264,24 @@ def find_files(
             return f"Error: '{named}' isn't a folder."
         folders = [named]
     else:
-        opened = [path for path in gate.get_allowed_paths() if path.is_dir()]
+        opened = {path.resolve(): None for path in gate.get_allowed_paths() if path.is_dir()}
         folders = [path for path in opened if not any(other in path.parents for other in opened)]
-    look = gate.preview_path if isinstance(gate, InteractivePermissionGate) else gate.check_path
+
+    def _may(path: Path, operation: str) -> bool:
+        verdict = look(str(path), operation)
+        # What a person approved covers the places in that folder that an approval can open.
+        return verdict.allowed or (is_approved and not verdict.final)
 
     pattern = _fold(name.strip()).replace("[", "[[]")  # A name can hold brackets.
     search = _Search(
         words=tuple(_fold(words).split()),
         pattern=pattern if any(sign in pattern for sign in "*?") else f"*{pattern}*",
-        deadline=monotonic() + _MOST_SECONDS,
+        may=_may,
+        started=monotonic(),
     )
-    files = [
-        file
-        for start in folders
-        for file in _list_files(start, lambda path: not look(str(path), "read").final, search)
-    ]
-    matches = []
-    for file in sorted(files, key=_is_slow_to_read):
-        if not search.has_time():
-            break
-        match = search.match(file)
-        if match is not None:
-            matches.append(match)
+    files = [file for start in folders for file in _list_files(start, search)]
+    found = (search.match(file) for file in sorted(files, key=_is_slow_to_read))
+    matches = [match for match in found if match is not None]
     return guard_untrusted(_report(matches, folders, search), source="file search")[0]
 
 

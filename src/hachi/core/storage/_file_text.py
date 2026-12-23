@@ -7,6 +7,7 @@ model are given the same reason, with what to do about it.
 from __future__ import annotations
 
 import codecs
+import io
 import logging
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -78,6 +79,7 @@ _TYPE_BY_SUFFIX: Mapping[str, str] = MappingProxyType(
 )
 
 _HEAD_BYTES = 8_192
+_LINE_CHARS = 65_536
 # How an Office file from before 2007 starts, and any Office file with a password.
 _OLD_OFFICE_MARK = bytes.fromhex("D0CF11E0A1B11AE1")
 # Text in an old encoding has some bytes that aren't UTF-8. In other files, most aren't.
@@ -164,6 +166,29 @@ def extract_text(data: IO[bytes], media_type: str) -> str:
             "This file has no text. If it's a scan, attach its pages as PNG or JPEG pictures."
         )
     return text
+
+
+def read_lines(data: IO[bytes], media_type: str) -> Iterator[str]:
+    """Yield the lines of a file. Only a document is held in memory as a whole.
+
+    A line of more than 65,536 characters comes in several parts.
+
+    Args:
+        data: The file, open for reading at its start.
+        media_type: Its type, from :func:`resolve_media_type`.
+
+    Raises:
+        UnreadableFileError: If the file has no text that Hachi can read.
+    """
+    head = data.read(_HEAD_BYTES)
+    data.seek(0)
+    is_utf_16 = head.startswith(_UTF_16_MARKS)
+    if is_document(media_type) or not (is_utf_16 or _is_text(head)):
+        yield from extract_text(data, media_type).splitlines() if head else ()
+        return
+    encoding = "utf-16" if is_utf_16 else "utf-8"
+    with io.TextIOWrapper(data, encoding=encoding, errors="replace") as text:
+        yield from iter(lambda: text.readline(_LINE_CHARS), "")
 
 
 def read_word_text(document: Document) -> str:

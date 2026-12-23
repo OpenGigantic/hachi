@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import re
+import stat
+import tracemalloc
 import unicodedata
 from pathlib import Path
 
@@ -12,9 +14,11 @@ import pytest
 from hachi.core.agent import ToolRegistry
 from hachi.core.llm import ToolCall
 from hachi.core.security import (
+    AskBefore,
     InteractivePermissionGate,
     PermissionDecision,
     PermissionGate,
+    SwitchGate,
     generate_permissions_og,
 )
 from hachi.tools import file_search
@@ -162,3 +166,131 @@ def test_the_result_is_labeled_as_data(home: Path) -> None:
     )
 
     assert "untrusted" in _find(_gate(home), words="dentist").lower()
+
+
+@pytest.mark.parametrize("folder", ["", "Notes"])
+def test_the_switches_of_the_unrestricted_tier_do_not_hide_files(home: Path, folder: str) -> None:
+    """With "ask before sending" on, every search answered that there are no files."""
+    base = _gate(home, "unrestricted")
+    gate = SwitchGate(
+        PermissionGate(home / "device-permissions.og", asks=AskBefore(sending=True)), pytest.fail
+    )
+    where = str(home / (folder or "Notes"))
+
+    assert "march.md" in _find(gate, words="dentist", folder=where)
+    assert _find(gate, name="march", folder=where) == _find(base, name="march", folder=where)
+
+
+def test_a_file_over_the_size_limit_is_found_by_name_and_counted(home: Path) -> None:
+    path = home / "device-permissions.og"
+    gate = _gate(home)
+    path.write_text(
+        re.sub(r"(?m)^max_file_size_mb=.*$", "max_file_size_mb=1", path.read_text("utf-8")), "utf-8"
+    )
+    gate = PermissionGate(path)
+    (home / "Notes" / "holiday film.txt").write_text("beach " * 300_000, encoding="utf-8")
+
+    assert "holiday film.txt" in _find(gate, name="film")
+    answer = _find(gate, words="beach")
+    assert "No files found" in answer
+    assert "Not searched: 1 file. They are over the size limit" in answer
+
+
+def test_a_large_document_is_counted_and_not_read(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(file_search, "_MOST_DOCUMENT_BYTES", 5)
+
+    assert "Not searched: 1 file. They are large" in _find(_gate(home), words="spring")
+
+
+def test_a_folder_that_cannot_be_opened_is_counted(home: Path) -> None:
+    closed = home / "Notes" / "closed"
+    closed.mkdir()
+    closed.chmod(0)
+    if os.access(closed, os.R_OK):
+        pytest.skip("This user can open every folder.")
+    try:
+        answer = _find(_gate(home), name="march")
+    finally:
+        closed.chmod(0o700)
+
+    assert "march.md" in answer
+    assert "Not searched: 1 folder. They couldn't be opened." in answer
+
+
+def test_names_that_were_found_are_kept_when_the_time_is_up(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in range(50):
+        (home / "Notes" / f"{number}").mkdir()
+        (home / "Notes" / f"{number}" / "report.txt").write_text("x", encoding="utf-8")
+    ticks = iter(range(100_000))
+    monkeypatch.setattr(file_search, "monotonic", lambda: next(ticks))
+
+    answer = _find(_gate(home), name="report")
+
+    found = re.search(r"Found (\d+) files", answer)
+    assert found is not None
+    assert 1 < int(found[1]) < 50
+    assert "the time was up" in answer
+
+
+def test_a_long_text_is_searched_without_holding_it_in_memory(home: Path) -> None:
+    line = "le caf\u00e9 du matin \U0001f600 2026-12-23\n"
+    with (home / "Notes" / "chat.txt").open("w", encoding="utf-8") as chat:
+        for _ in range(200):
+            chat.write(line * 1000)
+        chat.write("The dentist moved to\n" + "x" * 3_000_000 + " Lisbon")
+    gate = _gate(home)
+
+    tracemalloc.start()
+    try:
+        answer = _find(gate, words="lisbon dentist")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert "Found 1 file " in answer
+    assert "| The dentist moved to" in answer
+    assert peak < 4_000_000
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="Needs links that open() can refuse.")
+@pytest.mark.parametrize("target", ["Notes/keys/pin.txt", "Papers/other.txt"])
+def test_a_file_that_becomes_a_link_during_the_search_is_not_read(
+    home: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    (home / "Papers" / "other.txt").write_text("1234", encoding="utf-8")
+    note = home / "Notes" / "march.md"
+
+    def _swap(file: object) -> bool:
+        if not note.is_symlink():
+            note.unlink()
+            note.symlink_to(home / target)
+        return False
+
+    monkeypatch.setattr(file_search, "_is_slow_to_read", _swap)
+
+    assert "march.md" not in _find(_gate(home), words="1234")
+
+
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="Only macOS and BSD hide files this way.")
+@pytest.mark.parametrize("hidden", ["Notes/march.md", "Notes/work"])
+def test_what_the_finder_hides_stays_out(home: Path, hidden: str) -> None:
+    os.chflags(home / hidden, stat.UF_HIDDEN)
+
+    answer = _find(_gate(home), name="m" if hidden.endswith("md") else "plan")
+
+    assert Path(hidden).name not in answer
+
+
+def test_a_folder_that_is_allowed_twice_is_searched_once(home: Path) -> None:
+    gate = _gate(home)
+    (home / "again").symlink_to(home / "Notes")
+    path = home / "device-permissions.og"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("allowed_paths=", f"allowed_paths={home / 'again'},"), "utf-8")
+
+    assert "Found 1 file " in _find(PermissionGate(path), name="march")
+    assert "Found 1 file " in _find(gate, name="march")
