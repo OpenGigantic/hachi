@@ -931,6 +931,12 @@ class SessionStore:
             row = self._conn.execute("SELECT COUNT(*) " + _BEFORE_CUTOFF, (cutoff_iso,)).fetchone()
             return int(row[0])
 
+    def read_ids_before(self, cutoff_iso: str) -> list[str]:
+        """Return the ids of the sessions that :meth:`delete_sessions_before` would delete."""
+        with self._lock:
+            rows = self._conn.execute("SELECT id " + _BEFORE_CUTOFF, (cutoff_iso,)).fetchall()
+        return [str(row[0]) for row in rows]
+
     def delete_sessions_before(self, cutoff_iso: str) -> int:
         """Delete all sessions that started before *cutoff_iso* and their messages.
 

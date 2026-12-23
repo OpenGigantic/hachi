@@ -42,6 +42,13 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status);
 """
+# Results of finished recall jobs can repeat what any session said.
+_FORGET = """
+DELETE FROM jobs WHERE (job_type = 'prefetch' AND status NOT IN ('pending', 'running'))
+OR (:session IN (session_id, json_extract(payload, '$.session_id')) AND (
+    :message IS NULL OR status NOT IN ('pending', 'running')
+    OR json_extract(payload, '$.message_id') = :message))
+"""
 
 
 def _default_db_path() -> Path:
@@ -108,6 +115,7 @@ class SQLiteJobQueue(JobQueue):
             # crash, which is acceptable for ephemeral jobs (prefetch/title/facts)
             # that are meaningless after a restart anyway (see _recover_running).
             self._db_conn.execute("PRAGMA synchronous=NORMAL")
+            self._db_conn.execute("PRAGMA secure_delete=ON")  # Overwrite deleted text on disk.
             self._init_db()
         # In-process side-table for callable (``func``) jobs. SQLite cannot persist a
         # live callable, so func-based jobs are dispatched in-process only, the same
@@ -483,6 +491,14 @@ class SQLiteJobQueue(JobQueue):
             count = int(cur.rowcount)
         logger.info("SQLiteJobQueue: re-drove %d dead-letter job(s)", count)
         return count
+
+    def forget_session(self, session_id: str, message_id: int | None = None) -> int:
+        """Delete the jobs that hold text of a session, because the user took it back."""
+        with self._conn() as conn:
+            deleted = conn.execute(_FORGET, {"session": session_id, "message": message_id})
+        with self._conn() as conn:  # The write-ahead log holds the text too.
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return int(deleted.rowcount)
 
     def shutdown(self) -> None:
         with self._lock:

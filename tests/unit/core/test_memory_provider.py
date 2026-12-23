@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import struct
 import subprocess
 import sys
 import textwrap
@@ -88,6 +89,22 @@ def test_embeds_facts_written_after_the_first_search(tmp_path: Path) -> None:
     provider.upsert(EDITOR)
     assert provider.search(REWORDED, top_k=1)[0]["content"] == EDITOR
     assert embedder.embedded.count(BILLING) == 1
+
+
+@needs_vector_search
+def test_a_forgotten_fact_leaves_no_vector_in_the_file(tmp_path: Path) -> None:
+    embedder = _embedder()
+    provider, index = _provider(tmp_path, embedder)
+    fact_id = provider.upsert(REWORDED)
+    provider.upsert(BILLING)
+    provider.search(REWORDED)
+    vector = struct.pack("<f", _unit(0.95, 0.05, 0)[1])
+    assert vector in index.db_path.read_bytes()
+
+    provider.forget_fact(fact_id)
+
+    assert vector not in index.db_path.read_bytes()
+    assert [r["content"] for r in provider.search(BILLING, top_k=1)] == [BILLING]
 
 
 @needs_vector_search

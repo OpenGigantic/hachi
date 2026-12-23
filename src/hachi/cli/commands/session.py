@@ -178,10 +178,15 @@ def session_search(
 @session_app.command("delete")
 def session_delete(
     session_id: str = typer.Argument(..., help="Session ID (or prefix) to delete."),
+    with_facts: bool = typer.Option(
+        False, "--with-facts", help="Also forget the facts that only this session taught."
+    ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt."),
     as_json: bool = typer.Option(False, "--json", help="Emit result as JSON."),
 ) -> None:
-    """Permanently delete a session and all its messages from the local store.
+    """Permanently delete a session, all its messages, and what was made from them.
+
+    Facts that Hachi learned from it stay in memory unless you add --with-facts.
 
     The deletion is irreversible.  Pass the full session ID or a unique prefix
     from 'hachi session list'.
@@ -223,8 +228,17 @@ def session_delete(
             store.shutdown()
             return
 
-    deleted = store.delete_session(session_id)
     store.shutdown()
+    _forget_session(session_id, with_facts=with_facts, as_json=as_json)
+
+
+def _forget_session(session_id: str, *, with_facts: bool, as_json: bool) -> None:
+    """Delete a session and what was made from it, and print what happened."""
+    from hachi.core.runtime.forgetting import forget_conversations, open_stores
+
+    with open_stores() as stores:
+        taught = len(stores.memory.read_facts_of(session_id))
+        deleted = bool(forget_conversations(stores, [session_id], with_facts=with_facts))
 
     if as_json:
         print(json.dumps({"ok": deleted, "session_id": session_id}))
@@ -234,6 +248,9 @@ def session_delete(
 
     if deleted:
         console.print(f"[green]Deleted[/green] session [cyan]{session_id}[/cyan].")
+        if taught:
+            outcome = "were forgotten too" if with_facts else "are still in memory"
+            console.print(f"{taught} fact(s) that only this session taught {outcome}.")
     else:
         console.print(f"[red]Session not found:[/red] {session_id}")
         raise typer.Exit(1)
@@ -409,6 +426,7 @@ def session_clean(
     import datetime
     import json as _json
 
+    from hachi.core.runtime.forgetting import forget_conversations_before, open_stores
     from hachi.core.sessions import SessionStore
 
     cutoff_dt = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=older_than)
@@ -456,8 +474,9 @@ def session_clean(
             store.shutdown()
             raise typer.Exit(0)
 
-    deleted = store.delete_sessions_before(cutoff_iso)
     store.shutdown()
+    with open_stores() as stores:
+        deleted = forget_conversations_before(stores, cutoff_iso)
 
     if as_json:
         print(_json.dumps({"deleted": deleted, "cutoff": cutoff_iso[:10], "dry_run": False}))

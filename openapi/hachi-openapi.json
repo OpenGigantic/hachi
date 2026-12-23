@@ -780,6 +780,7 @@
           "sessions"
         ],
         "summary": "Delete Session",
+        "description": "Close a session. Its saved id also deletes its history and what was made from it.\n\nFacts that Hachi learned from it stay, unless ``with_facts`` is true. Those that\nanother conversation taught too always stay.",
         "operationId": "delete_session_sessions__session_id__delete",
         "parameters": [
           {
@@ -789,6 +790,16 @@
             "schema": {
               "type": "string",
               "title": "Session Id"
+            }
+          },
+          {
+            "name": "with_facts",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "With Facts"
             }
           }
         ],
@@ -920,6 +931,57 @@
               "application/json": {
                 "schema": {
                   "title": "Response Get Session Messages Sessions  Session Id  Messages Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/sessions/{session_id}/facts": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Get Taught Facts",
+        "description": "Return the facts that only this conversation taught Hachi, by its saved id.",
+        "operationId": "get_taught_facts_sessions__session_id__facts_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaughtFactList"
                 }
               }
             }
@@ -3623,13 +3685,64 @@
         ]
       }
     },
+    "/memory/facts/{fact_id}/sources": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Get Fact Sources",
+        "description": "Return the messages that taught Hachi a fact, oldest first.\n\nThe list is empty when that isn't known, as for a fact that a person added here.",
+        "operationId": "get_fact_sources_memory_facts__fact_id__sources_get",
+        "parameters": [
+          {
+            "name": "fact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Fact Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactSourceList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
     "/memory/facts/{fact_id}": {
       "delete": {
         "tags": [
           "memory"
         ],
         "summary": "Delete Memory Fact",
-        "description": "Delete a fact from long-term memory by its id.\n\nReturns: ``{\"ok\": true}``",
+        "description": "Forget a fact, and stop using the messages that taught it.\n\nArgs:\n    fact_id: The fact's id.\n    request: The request, for the caller's token.\n    erase_messages: Also erase the text of those messages and of their answers. All\n        of them must be in conversations that the caller may use.\n\nReturns: ``{\"ok\": true, \"kept_messages\": 1}``, where the second is how many of those\nmessages still have their text.",
         "operationId": "delete_memory_fact_memory_facts__fact_id__delete",
         "parameters": [
           {
@@ -3639,6 +3752,16 @@
             "schema": {
               "type": "string",
               "title": "Fact Id"
+            }
+          },
+          {
+            "name": "erase_messages",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Erase Messages"
             }
           }
         ],
@@ -4992,6 +5115,55 @@
         "title": "ChannelInboundRequest",
         "description": "A message that a channel webhook delivers from an external service."
       },
+      "FactSourceItem": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "said_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Said At"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "said_at",
+          "text"
+        ],
+        "title": "FactSourceItem",
+        "description": "A message that taught Hachi a fact."
+      },
+      "FactSourceList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FactSourceItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "FactSourceList",
+        "description": "Body of GET /memory/facts/{fact_id}/sources."
+      },
       "GatewayEventPayload": {
         "properties": {
           "sequence": {
@@ -5840,6 +6012,42 @@
         ],
         "title": "SkillAddRequest",
         "description": "Body for POST /skills/add (G1-T6)."
+      },
+      "TaughtFactItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "TaughtFactItem",
+        "description": "A fact that only one conversation taught."
+      },
+      "TaughtFactList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TaughtFactItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "TaughtFactList",
+        "description": "Body of GET /sessions/{session_id}/facts."
       },
       "TurnOutcome": {
         "type": "string",

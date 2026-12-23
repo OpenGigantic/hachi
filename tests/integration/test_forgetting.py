@@ -1,0 +1,237 @@
+"""What a person makes Hachi forget is gone from every file that Hachi keeps."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from hachi.cli.main import app
+from hachi.core.runtime.forgetting import Stores, open_stores
+from hachi.core.sessions import ERASED
+from tests.integration.gateway_restarts import OTHER_TOKEN, Gateway, run_gateway
+from tests.integration.model_server import ModelServer, configure
+from tests.integration.test_background_spending import _finish_jobs
+
+# One word, because a full-text index stores the words of a text one by one.
+SECRET = "quixobalt"
+MESSAGE = f"My locker word is {SECRET}, please keep it in mind."
+FACT = f"The user's locker word is {SECRET}."
+OTHER_FACT = "The user has a dog called Bruno."
+
+
+@pytest.fixture
+def model(isolated_hachi_home: Path, decoy: ModelServer, chosen: ModelServer) -> ModelServer:
+    """A model that repeats the secret in its answers, titles, and facts."""
+    configure(chosen, "openai-compatible", "gpt-4o")
+    chosen.answer = f"I will remember {SECRET}."
+    chosen.title = f"Locker word {SECRET}"
+    chosen.facts = _facts("locker-word", FACT)
+    return chosen
+
+
+@pytest.fixture
+def stores(model: ModelServer) -> Iterator[Stores]:
+    """What Hachi keeps in the home that the model's gateway uses."""
+    with open_stores() as opened:
+        yield opened
+
+
+def _facts(name: str, text: str) -> dict[str, list[dict[str, str]]]:
+    return {"nodes": [{"name": name, "role": "preference", "dense": text}]}
+
+
+def _files_with_the_secret(home: Path) -> list[str]:
+    return sorted(
+        path.name
+        for path in home.rglob("*")
+        if path.is_file() and SECRET.encode() in path.read_bytes().lower()
+    )
+
+
+def _tell(gateway: Gateway, message: str = MESSAGE) -> str:
+    """Tell Hachi something in a new conversation, and return the conversation's saved id."""
+    session_id = gateway.open_session()
+    gateway.say(session_id, message)
+    _finish_jobs()
+    return str(gateway.runtime._agents[session_id]._session_id)
+
+
+def _fact_id(stores: Stores, text: str = FACT) -> str:
+    groups = stores.memory.read_listing().groups
+    return next(fact.id for group in groups for fact in group.facts if fact.text == text)
+
+
+def _run(*args: str) -> str:
+    result = CliRunner().invoke(app, list(args))
+    assert result.exit_code == 0, result.output
+    return " ".join(result.output.split())
+
+
+def test_a_deleted_conversation_leaves_only_the_facts_it_taught(
+    isolated_hachi_home: Path, model: ModelServer
+) -> None:
+    with run_gateway() as gateway:
+        saved = _tell(gateway)
+    assert "sessions.db" in _files_with_the_secret(isolated_hachi_home)
+    with run_gateway() as gateway:
+        gateway.http.delete(f"/sessions/{saved}").raise_for_status()
+        assert _files_with_the_secret(isolated_hachi_home) == ["memory_index.db", "profile.og"]
+    assert _files_with_the_secret(isolated_hachi_home) == ["memory_index.db", "profile.og"]
+
+
+def test_a_conversation_deleted_with_its_facts_leaves_nothing(
+    isolated_hachi_home: Path, model: ModelServer
+) -> None:
+    with run_gateway() as gateway:
+        saved = _tell(gateway)
+        taught = gateway.http.get(f"/sessions/{saved}/facts").json()["items"]
+        assert [fact["text"] for fact in taught] == [FACT]
+        # The conversation is still open, so its agent ends first and sums it up.
+        answer = gateway.http.delete(f"/sessions/{saved}", params={"with_facts": True})
+        answer.raise_for_status()
+        assert _files_with_the_secret(isolated_hachi_home) == []
+    assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+def test_a_fact_that_two_conversations_taught_outlives_one_of_them(
+    model: ModelServer, stores: Stores
+) -> None:
+    with run_gateway() as gateway:
+        first, second = _tell(gateway), _tell(gateway, f"The word is still {SECRET}.")
+        for saved, left in ((first, [FACT]), (second, [])):
+            gateway.http.delete(f"/sessions/{saved}", params={"with_facts": True})
+            groups = stores.memory.read_listing().groups
+            assert [fact.text for group in groups for fact in group.facts] == left
+
+
+def test_a_forgotten_fact_takes_its_message_out_of_recall(
+    isolated_hachi_home: Path, model: ModelServer, stores: Stores
+) -> None:
+    with run_gateway() as gateway:
+        saved = _tell(gateway)
+        fact = gateway.http.get(f"/memory/facts/{_fact_id(stores)}/sources").json()["items"]
+        assert [(source["session_id"], source["text"]) for source in fact] == [(saved, MESSAGE)]
+        deleted = gateway.http.delete(f"/memory/facts/{_fact_id(stores)}").json()
+        assert deleted == {"ok": True, "kept_messages": 1}
+        assert stores.sessions.turns.search(SECRET, limit=5) == []
+        model.requests.clear()
+        _tell(gateway, "What is my locker word?")
+        assert SECRET not in model.requests[0]["body"]
+        messages = stores.sessions.get_session_messages(saved)
+    assert MESSAGE in [message["content"] for message in messages]
+
+
+def test_a_fact_forgotten_with_its_messages_leaves_nothing(
+    isolated_hachi_home: Path, model: ModelServer, stores: Stores
+) -> None:
+    with run_gateway() as gateway:
+        saved = _tell(gateway)
+        # The next conversation recalls the secret, so the log holds it once more.
+        model.answer, model.title = "Yes.", "A question"
+        model.facts = _facts("dog", OTHER_FACT)
+        _tell(gateway, "Do you know the word for my locker?")
+        answer = gateway.http.delete(
+            f"/memory/facts/{_fact_id(stores)}", params={"erase_messages": True}
+        )
+        assert answer.json() == {"ok": True, "kept_messages": 0}
+        assert _files_with_the_secret(isolated_hachi_home) == []
+        messages = stores.sessions.get_session_messages(saved)
+        assert [message["content"] for message in messages] == [ERASED, ERASED]
+        _fact_id(stores, OTHER_FACT)
+    assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+def test_the_turn_that_forgets_a_fact_does_not_teach_it_again(
+    model: ModelServer, stores: Stores
+) -> None:
+    with run_gateway() as gateway:
+        _tell(gateway)
+        call = {"name": "core_delete_user_profile", "input": {"fact_id": _fact_id(stores)}}
+        model.calls = [call]
+        _tell(gateway, f"Forget that my locker word is {SECRET}.")
+        assert any("erase-forgotten" in request["body"] for request in model.requests)
+    assert stores.memory.search(SECRET) == []
+    assert stores.sessions.turns.search(SECRET, limit=5) == []
+
+
+def test_a_message_taken_back_while_the_model_reads_it_teaches_nothing(
+    model: ModelServer, stores: Stores
+) -> None:
+    def _delete_the_conversation() -> None:
+        newest = stores.sessions.get_recent_sessions(1)[0]
+        stores.sessions.delete_session(str(newest["id"]))
+
+    model.before_facts = _delete_the_conversation
+    with run_gateway() as gateway:
+        _tell(gateway)
+    assert stores.memory.search(SECRET) == []
+
+
+def test_a_fact_that_is_told_again_is_learned_again(model: ModelServer, stores: Stores) -> None:
+    with run_gateway() as gateway:
+        _tell(gateway)
+        gateway.http.delete(f"/memory/facts/{_fact_id(stores)}").raise_for_status()
+        _tell(gateway)
+        assert _fact_id(stores)
+
+
+def test_the_answer_kept_for_a_repeated_request_goes_with_the_conversation(
+    isolated_hachi_home: Path, model: ModelServer
+) -> None:
+    with run_gateway() as gateway:
+        session_id = gateway.open_session()
+        gateway.http.post(
+            f"/sessions/{session_id}/messages",
+            json={"prompt": MESSAGE, "idempotency_key": "once"},
+        ).raise_for_status()
+        _finish_jobs()
+        saved = str(gateway.runtime._agents[session_id]._session_id)
+        gateway.http.delete(f"/sessions/{saved}", params={"with_facts": True})
+        assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+def test_the_command_line_forgets_and_erases(
+    isolated_hachi_home: Path, model: ModelServer, stores: Stores
+) -> None:
+    with run_gateway() as gateway:
+        _tell(gateway)
+    forgotten = _run("memory", "forget", _fact_id(stores), "--from", "user")
+    assert "hachi memory erase-forgotten" in forgotten
+    assert _files_with_the_secret(isolated_hachi_home) == ["sessions.db"]
+    assert "My locker word is" in _run("memory", "erase-forgotten", "--yes")
+    assert _files_with_the_secret(isolated_hachi_home) == []
+    assert "No forgotten message" in _run("memory", "erase-forgotten", "--yes")
+
+
+@pytest.mark.parametrize("command", ["delete", "clean"])
+def test_the_command_line_deletes_what_a_conversation_left(
+    command: str, isolated_hachi_home: Path, model: ModelServer
+) -> None:
+    with run_gateway() as gateway:
+        saved = _tell(gateway)
+    if command == "delete":
+        assert "1 fact(s)" in _run("session", "delete", saved, "--yes", "--with-facts")
+        assert _files_with_the_secret(isolated_hachi_home) == []
+    else:
+        _run("session", "clean", "--older-than", "0", "--yes")
+        assert _files_with_the_secret(isolated_hachi_home) == ["memory_index.db", "profile.og"]
+
+
+def test_a_caller_cannot_read_or_erase_anothers_messages(
+    model: ModelServer, stores: Stores
+) -> None:
+    with run_gateway(OTHER_TOKEN) as gateway:
+        saved = _tell(gateway)
+    fact = f"/memory/facts/{_fact_id(stores)}"
+    with run_gateway() as gateway:
+        source = gateway.http.get(f"{fact}/sources").json()["items"][0]
+        assert source["text"] is None
+        erased = gateway.http.delete(fact, params={"erase_messages": True})
+        assert erased.status_code == 403
+        assert gateway.http.get(f"/sessions/{saved}/facts").status_code == 403
+    messages = stores.sessions.get_session_messages(saved)
+    assert messages[0]["content"] == MESSAGE
+    assert _fact_id(stores)

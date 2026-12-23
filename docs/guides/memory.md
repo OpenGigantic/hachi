@@ -56,7 +56,7 @@ Every write goes through the memory guard first; a blocked one is kept in `memor
    The job asks the model for typed nodes (facts, preferences, rules, and so on) and writes them to the memory files through `MemoryWriter`, which refreshes the index so the next turn can recall them.
    The model is the one in `[provider]`, or the one you name for `compaction` in [`[routing.capabilities]`](configuration.md#routing).
    Very short messages are skipped, and `_is_substantive_fact` drops extracted facts that are trivial, such as "ok" or "thanks".
-   Each fact names its conversation in an `evidence` edge.
+   Each fact names its conversation in an `evidence` edge, and each message that taught it in a `said_in` edge.
    A job that fails is tried again for about three hours, and then `hachi jobs dead-letter` lists it.
    The model is told the day of the message, so "last month" is saved as a date.
    It marks the few facts that matter in most conversations, such as your home, job, close family, health, and diet, and `MemoryWriter` keeps the mark in an `always` edge.
@@ -101,16 +101,40 @@ You can add `valid_until` by hand, and `MemoryWriter.replace_node` writes both e
   It searches by words, by days (`since` and `until`, in your time zone), or both.
   Days without words list what you said in that time.
   Messages that can repeat text from outside come last, in a block that is labeled as data.
-- A deleted conversation is gone from recall at once.
+- A deleted conversation is gone from recall at once (see [Forgetting](#forgetting)).
 - Up to `memory.episodic_top_k` past-session episodes follow while there is room.
 - Session snapshot: 25 facts about you, 25 directives from `agent.og`, and the eight newest other facts, newest first, go into the session-stable, prefix-cached system block.
   The facts about you start with up to 10 that have an `always` edge, from any memory file.
   Then come those from `profile.og` that someone asked to save, and then those from chats.
   Each has its date, so the newer of two facts that disagree is clear.
   `core/memory/_snapshot.py` builds it and drops any fact the memory guard flags, since the files can be edited by hand.
-- Profiles: `core_delete_memory`, `core_delete_user_profile`, and `DELETE /memory/facts/{id}` remove a node from its file; ids look like `profile:pref-1a2b3c` or `core_memory:fact-1a2b3c`.
 - The Memory screen (`GET /memory`) lists three groups, through `core/memory/_listing.py`: about you, about Hachi, and the workspace, with the blocked writes from `memory_records.db`.
 - The delegation log keeps each task a sub-agent ran, with its role, status, and result; the sub-agent reports (`GET /subagents/reports`) list the newest entries.
+
+## Forgetting
+
+`core/runtime/forgetting.py` is the one place that forgets, for the agent's tools, the command line, and the API.
+What you make Hachi forget is overwritten in Hachi's own files on this computer, and their write-ahead logs are emptied.
+
+- Forget a fact: ask Hachi to, use the Memory screen, or run `hachi memory forget <id>`.
+  Ids look like `profile:pref-1a2b3c` or `core_memory:fact-1a2b3c`.
+  The fact goes with its older versions, and so do the jobs that hold it.
+  Hachi also stops using the messages that taught it: no recall or search finds them, and the digest of their conversation is written again without them.
+  You can still read them in the conversation.
+- Erase those messages: run `hachi memory erase-forgotten`, or add `--erase` to `hachi memory forget`.
+  This replaces their text, and that of the answers to them, with a note that it was erased.
+  Only a person can do this, not the agent.
+- Delete a conversation: use the web UI, `hachi session delete <id>`, or `hachi session clean`.
+  Its messages go, with its digest, its jobs, its paused runs, and the tasks it gave to sub-agents.
+  The facts that Hachi learned from it stay, unless you add `--with-facts`.
+  A fact that another conversation taught too always stays.
+
+`GET /memory/facts/{id}/sources` returns the messages that taught a fact, and `GET /sessions/{id}/facts` the facts that only one conversation taught.
+Facts saved by an older version name only their conversation, so their messages aren't known.
+
+Forgetting can't reach copies outside those files: backups, the `.damaged-*` copies of a broken database, logs, files and schedules that Hachi wrote for you, and what the model provider or a chat app received.
+A conversation that is open keeps what was said in it until you start a new one.
+If you tell Hachi the same thing again, it learns it again.
 
 ### Retrieval-quality controls
 

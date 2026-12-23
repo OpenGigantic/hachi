@@ -38,7 +38,8 @@ from hachi.core.agent import (
     reports_failure,
 )
 from hachi.core.llm import record_late_spend
-from hachi.core.memory import Delegation, MemoryProvider
+from hachi.core.memory import Delegation, FactSource, MemoryProvider
+from hachi.core.obs.trace import current as current_trace
 from hachi.core.security import PermissionGate
 from hachi.jobs import Job, JobStatus
 from hachi.og_engine.parser import parse_og_file
@@ -876,6 +877,8 @@ def _enqueue_delegation_persistence(job_queue, memory, report: SubAgentReport) -
     """
     if memory is None:
         return
+    trace = current_trace()
+    session_id = trace.session_id if trace else ""
 
     if job_queue:
         job = Job(
@@ -883,7 +886,7 @@ def _enqueue_delegation_persistence(job_queue, memory, report: SubAgentReport) -
             name="persist_delegation",
             status=JobStatus.PENDING,
             func=_persist_delegation_result,
-            args=(memory, report),
+            args=(memory, report, session_id),
             job_type="persist",
         )
 
@@ -893,10 +896,10 @@ def _enqueue_delegation_persistence(job_queue, memory, report: SubAgentReport) -
         except Exception:
             logger.debug("Failed to enqueue delegation persistence job", exc_info=True)
 
-    _persist_delegation_result(memory, report)
+    _persist_delegation_result(memory, report, session_id)
 
 
-def _persist_delegation_result(memory, report: SubAgentReport) -> str:
+def _persist_delegation_result(memory, report: SubAgentReport, session_id: str = "") -> str:
     """Persist a delegation result to long-term memory.
 
     Two writes happen:
@@ -909,6 +912,7 @@ def _persist_delegation_result(memory, report: SubAgentReport) -> str:
     Args:
         memory: The session's memory provider, or None when there is none.
         report: The SubAgentReport to persist.
+        session_id: The conversation that asked for it, whose deletion removes it.
     """
     if memory is None:
         return ""
@@ -923,14 +927,15 @@ def _persist_delegation_result(memory, report: SubAgentReport) -> str:
                 duration_seconds=report.duration_seconds,
                 iterations=report.iterations,
                 tokens=report.token_estimate,
+                session_id=session_id,
             )
         )
 
         if report.status == SubAgentStatus.SUCCESS and len(report.summary) > 30:
-            memory.upsert(
-                f"[delegation:{report.role}] {report.summary[:500]}",
-                category="delegation_result",
-            )
+            summary = f"[delegation:{report.role}] {report.summary[:500]}"
+            fact_id = memory.upsert(summary, category="delegation_result")
+            if session_id:
+                memory.add_fact_source(fact_id, FactSource(session_id, 0))
 
         return entry_id
     except Exception:

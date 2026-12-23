@@ -97,6 +97,7 @@ class MemoryIndex:
     def _conn(self) -> Generator[sqlite3.Connection, None, None]:
         conn = sqlite3.connect(str(self._db_path), timeout=10, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA secure_delete = ON")  # Overwrite forgotten facts on disk.
         try:
             yield conn
             conn.commit()
@@ -400,6 +401,11 @@ class MemoryIndex:
             ).fetchall()
         found = {row["node_id"]: _result(row) for row in rows}
         return [found[node_id] for node_id in node_ids if node_id in found]
+
+    def overwrite_deleted(self) -> None:
+        """Merge the word index, which otherwise keeps the words of deleted nodes for a while."""
+        with self._conn() as conn:
+            conn.execute("INSERT INTO mem_fts(mem_fts) VALUES ('optimize')")
 
     @property
     def node_count(self) -> int:

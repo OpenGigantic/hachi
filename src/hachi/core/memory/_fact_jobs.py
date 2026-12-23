@@ -25,13 +25,16 @@ _TRIES = 6
 _BACKOFF_SECONDS = 10.0
 
 
-def queue_fact_job(queue: JobQueue, typed: str, *, session_id: str, provider_id: str) -> None:
+def queue_fact_job(
+    queue: JobQueue, typed: str, *, session_id: str, message_id: int, provider_id: str
+) -> None:
     """Queue one message for fact extraction.
 
     Args:
         queue: The durable queue.
         typed: The message. The text of attached files is left out.
         session_id: The conversation it belongs to, or an empty string.
+        message_id: The message, or 0. Each fact names it as its source.
         provider_id: The model provider that may read it (BB-350).
     """
     from hachi.jobs.queue import Job, JobStatus
@@ -45,6 +48,7 @@ def queue_fact_job(queue: JobQueue, typed: str, *, session_id: str, provider_id:
         handler_name="extract_fact",
         payload={
             "session_id": session_id,
+            "message_id": message_id,
             "text": text,
             "provider_id": provider_id,
             "said_on": datetime.now(UTC).astimezone().date().isoformat(),

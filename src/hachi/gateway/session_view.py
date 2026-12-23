@@ -59,9 +59,15 @@ class SessionView:
             return target
         if not sessions.is_live(target):
             return None
+        return target if self._owns(target) else None
+
+    def may_read(self) -> bool:
+        """Return whether the caller may read the session's messages."""
+        return self._owns(self.target())
+
+    def _owns(self, target: str) -> bool:
         owner = self.plane.get_session_owner(target)
-        may_use = None in (owner, self.caller_hash) or owner == self.caller_hash
-        return target if may_use else None
+        return None in (owner, self.caller_hash) or owner == self.caller_hash
 
     def close(self) -> dict[str, Any]:
         """Close the session for good. Its saved id also deletes the history."""

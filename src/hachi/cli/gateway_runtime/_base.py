@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from hachi.cli.gateway_runtime._conversation import carry_session
 from hachi.cli.gateway_runtime._ownership import run_with_session_store
 from hachi.core.config import get_hachi_paths
+from hachi.core.runtime.forgetting import forget_conversations, open_stores
 from hachi.core.security import get_approval_registry
 from hachi.core.sessions import SessionStore
 from hachi.gateway.control_plane import ConnectRequest, GatewayEvent, GatewayProtocolError
@@ -503,10 +504,8 @@ class _RuntimeBase:
 
     def delete_session_record(self, session_id: str) -> bool:
         """Permanently delete a persisted session from the store. True if it existed."""
-        deleted = self._with_session_store(
-            lambda s: s.delete_session(session_id), create_if_missing=False
-        )
-        return bool(deleted)
+        with open_stores() as stores:
+            return bool(forget_conversations(stores, [session_id]))
 
     def runtime_events(self, session_id: str | None, limit: int) -> list[dict[str, Any]]:
         if session_id:

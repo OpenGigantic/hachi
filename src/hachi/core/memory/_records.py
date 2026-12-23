@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Collection, Generator
     from pathlib import Path
 
 _SCHEMA = """
@@ -37,9 +37,11 @@ CREATE TABLE IF NOT EXISTS delegations (
     duration_seconds  REAL NOT NULL,
     iterations        INTEGER NOT NULL,
     tokens            INTEGER NOT NULL,
-    created_at        TEXT NOT NULL
+    created_at        TEXT NOT NULL,
+    session_id        TEXT NOT NULL DEFAULT ''
 );
 """
+_ADD_SESSION_ID = "ALTER TABLE delegations ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"
 
 # The longest task and result a logged delegation's text shows.
 _TASK_SHOWN = 300
@@ -82,6 +84,7 @@ class Delegation:
         duration_seconds: How long it ran.
         iterations: How many model turns it took.
         tokens: About how many tokens it used.
+        session_id: The conversation that asked for it, or an empty string if unknown.
     """
 
     role: str
@@ -91,6 +94,7 @@ class Delegation:
     duration_seconds: float = 0.0
     iterations: int = 0
     tokens: int = 0
+    session_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -127,6 +131,11 @@ class MemoryRecords:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")  # Another process may be adding it now.
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(delegations)")}
+            if "session_id" not in columns:
+                conn.execute(_ADD_SESSION_ID)
 
     @contextmanager
     def _connect(self) -> Generator[sqlite3.Connection, None, None]:
@@ -203,8 +212,8 @@ class MemoryRecords:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO delegations (id, role, task, status, summary,"
-                " duration_seconds, iterations, tokens, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " duration_seconds, iterations, tokens, created_at, session_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     entry_id,
                     delegation.role,
@@ -215,9 +224,22 @@ class MemoryRecords:
                     delegation.iterations,
                     delegation.tokens,
                     created_at,
+                    delegation.session_id,
                 ),
             )
         return entry_id
+
+    def forget_sessions(self, session_ids: Collection[str]) -> None:
+        """Delete the delegations that some conversations asked for.
+
+        Args:
+            session_ids: The conversations.
+        """
+        with self._connect() as conn:
+            conn.execute("PRAGMA secure_delete = ON")  # Overwrite the text on disk.
+            conn.executemany(
+                "DELETE FROM delegations WHERE session_id = ?", [(name,) for name in session_ids]
+            )
 
     def read_delegations(self, limit: int) -> list[LoggedDelegation]:
         """Return the logged delegations, newest first.

@@ -1,0 +1,68 @@
+"""Log a finished turn, and hand what the user typed to the memory."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from hachi.core.memory import FactSource
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from hachi.core.memory import MemoryChanges, MemoryManager, MemoryProvider
+    from hachi.core.sessions import SessionStore
+
+
+@dataclass(frozen=True, slots=True)
+class FinishedTurn:
+    """A turn that has its answer.
+
+    Attributes:
+        message: What was sent to Hachi.
+        answer: The answer.
+        surface: Where the message was sent, such as ``cli`` or ``web``.
+        model: The model that answered.
+        tools: The tools it used, or None if unknown.
+        changes: What the tools changed in the memory.
+    """
+
+    message: str
+    answer: str
+    surface: str
+    model: str
+    tools: Sequence[str] | None
+    changes: MemoryChanges
+
+
+def log_turn(
+    turn: FinishedTurn,
+    store: SessionStore,
+    session_id: str,
+    memory: MemoryManager,
+    provider: MemoryProvider | None,
+) -> None:
+    """Save a turn's messages, and let the memory learn from what the user typed.
+
+    A turn in which the user made Hachi forget something isn't learned from, because its
+    message names what to forget.
+
+    Args:
+        turn: The turn.
+        store: Where conversations are kept.
+        session_id: The conversation.
+        memory: The conversation's memory, which queues the search for facts.
+        provider: The memory backend, if there is one.
+    """
+    store.log_message(session_id, "user", turn.message)
+    store.log_message(session_id, "assistant", turn.answer, model=turn.model or None)
+    typed_id = store.turns.record_origin(session_id, surface=turn.surface, tools=turn.tools)
+    if typed_id is None:
+        return
+    if turn.changes.has_forgotten:
+        store.turns.forget(session_id, typed_id)
+        return
+    if provider is not None:
+        for fact_id in turn.changes.saved:
+            provider.add_fact_source(fact_id, FactSource(session_id, typed_id))
+    memory.queue_fact_extraction(turn.message, session_id=session_id, message_id=typed_id)

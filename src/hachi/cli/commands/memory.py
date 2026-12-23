@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from textwrap import shorten
 from typing import TYPE_CHECKING
 
 import typer
@@ -79,8 +80,7 @@ def memory_download_model() -> None:
 
     model_dir = get_hachi_paths().cache_dir / "models" / MINILM_NAME
     console.print(
-        f"Downloading [bold]{MINILM_NAME}[/bold] (about 90 MB) to "
-        f"[cyan]{model_dir}[/cyan]..."
+        f"Downloading [bold]{MINILM_NAME}[/bold] (about 90 MB) to [cyan]{model_dir}[/cyan]..."
     )
     try:
         download_minilm(model_dir)
@@ -174,31 +174,68 @@ def memory_forget(
         "--from",
         help="Collection to delete from: core | user | agent",
     ),
+    erase: bool = typer.Option(
+        False, "--erase", help="Also erase the text of the messages the fact came from."
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit result as JSON."),
 ) -> None:
     """Delete a fact from long-term memory by its ID.
 
+    Hachi also stops using the messages that the fact came from. Their text stays in their
+    conversations unless you add --erase.
+
     Run `hachi memory search <query>` to find the ID shown on each result.
     """
+    from hachi.core.memory import profile_file
+    from hachi.core.runtime.forgetting import forget_fact, open_stores
+
     if from_ not in {"core", *_PROFILES}:
         console.print(f"[red]Unknown collection:[/red] {from_!r}. Choose core, user, or agent.")
         raise typer.Exit(1)
 
-    memory = _open_memory()
-    if from_ == "core":
-        ok = memory.delete(fact_id)
-    else:
-        ok = memory.delete_profile_fact(_PROFILES[from_], fact_id)
+    forgotten = None
+    if from_ == "core" or fact_id.startswith(f"{profile_file(_PROFILES[from_])}:"):
+        with open_stores(_open_memory()) as stores:
+            forgotten = forget_fact(stores, fact_id, erase=erase)
 
     if as_json:
+        ok = forgotten is not None
         print(json.dumps({"deleted": ok, "id": fact_id, "collection": from_}))
         return
 
-    if ok:
-        console.print(f"[green]Deleted[/green] {fact_id[:16]}… from [dim]{from_}[/dim]")
-    else:
+    if forgotten is None:
         console.print(f"[yellow]Not found:[/yellow] {fact_id!r} in {from_} collection.")
         raise typer.Exit(1)
+    console.print(f"[green]Deleted[/green] {fact_id[:16]}… from [dim]{from_}[/dim]")
+    if forgotten.messages and not erase:
+        console.print(
+            f"The {len(forgotten.messages)} message(s) it came from aren't used any more, but"
+            " you can still read them in their conversations."
+            " Run `hachi memory erase-forgotten` to erase their text."
+        )
+
+
+@memory_app.command("erase-forgotten")
+def memory_erase_forgotten(
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt."),
+) -> None:
+    """Erase the text of the messages behind facts that you made Hachi forget.
+
+    The answers to those messages are erased too. This can't be undone.
+    """
+    from hachi.core.runtime.forgetting import erase_forgotten, open_stores
+
+    with open_stores(_open_memory()) as stores:
+        kept = stores.sessions.turns.read_forgotten()
+        if not kept:
+            console.print("No forgotten message has its text any more.")
+            return
+        for turn in kept:
+            console.print(f"[dim]{turn.said_at.astimezone():%Y-%m-%d}[/dim]", end="  ")
+            console.print(shorten(turn.text, 80), markup=False)
+        if not yes and not typer.confirm(f"Erase the text of {len(kept)} message(s)?"):
+            return
+        console.print(f"[green]Erased[/green] {erase_forgotten(stores)} message(s).")
 
 
 @memory_app.command("import")

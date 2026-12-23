@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import threading
 import uuid
 from collections.abc import Callable
@@ -147,7 +148,7 @@ class GatewayControlPlane:
         get_spend_daily: Callable[[], dict[str, Any]] | None = None,
         set_capability_enabled: Callable[[str, bool], dict[str, Any]] | None = None,
         add_memory_fact: Callable[[str, str], dict[str, Any]] | None = None,
-        delete_memory_fact: Callable[[str], dict[str, Any]] | None = None,
+        delete_memory_fact: Callable[..., dict[str, Any]] | None = None,
         # Limits, permissions, MCP, kennel, and skill handlers
         update_limits: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         add_allowed_folder: Callable[[str], dict[str, Any]] | None = None,
@@ -578,8 +579,8 @@ class GatewayControlPlane:
         if self._delete_session is not None:
             try:
                 deleted = bool(self._delete_session(normalized_session_id))
-            except Exception:
-                deleted = False
+            except (sqlite3.Error, OSError) as exc:
+                raise GatewayUnavailableError(f"The conversation wasn't deleted: {exc}") from exc
 
         if not was_live and not deleted:
             raise GatewayProtocolError("Unknown session_id")
@@ -1046,11 +1047,11 @@ class GatewayControlPlane:
             return {"id": "", "error": "memory not available"}
         return self._add_memory_fact(group, text)
 
-    def delete_memory_fact(self, fact_id: str) -> Any:
-        """Delete a fact from long-term memory (DELETE /memory/facts/{fact_id})."""
+    def delete_memory_fact(self, fact_id: str, *, erase_messages: bool = False) -> Any:
+        """Forget a fact, and erase its messages if asked (DELETE /memory/facts/{fact_id})."""
         if self._delete_memory_fact is None:
             return {"ok": False, "error": "memory not available"}
-        return self._delete_memory_fact(fact_id)
+        return self._delete_memory_fact(fact_id, erase_messages=erase_messages)
 
     # ==========================================
     # Limits, permissions, MCP, kennel, and skill handlers

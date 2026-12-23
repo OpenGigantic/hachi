@@ -12,7 +12,13 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.errors import HachiError
-from hachi.core.memory import LIMIT_REACHED, PROFILE_CATEGORIES, PROFILE_LIMIT, Profile
+from hachi.core.memory import (
+    LIMIT_REACHED,
+    PROFILE_CATEGORIES,
+    PROFILE_LIMIT,
+    Profile,
+    note_forgotten_fact,
+)
 
 if TYPE_CHECKING:
     from hachi.core.agent import ToolRegistry
@@ -180,9 +186,22 @@ def delete_fact(provider: MemoryProvider, fact_id: str) -> str:
     Returns:
         A message for the model that says whether the fact was removed.
     """
-    if provider.delete(fact_id):
-        return f"Memory fact {fact_id} has been removed. It will not appear in future searches."
-    return f"Could not find memory fact {fact_id} in the memory files; nothing was removed."
+    from hachi.core.runtime.forgetting import forget_fact, open_stores
+
+    with open_stores(provider) as stores:
+        forgotten = forget_fact(stores, fact_id)
+    if forgotten is None:
+        return f"Could not find memory fact {fact_id} in the memory files; nothing was removed."
+    note_forgotten_fact()
+    result = f"Memory fact {fact_id} has been removed. It will not appear in future searches."
+    if forgotten.messages:
+        days = {f"{message.said_at.astimezone():%Y-%m-%d}" for message in forgotten.messages}
+        result += (
+            " The messages it came from aren't used any more either, but the user can still read"
+            f" them in the conversation from {', '.join(sorted(days))}. Tell the user that, and"
+            " that `hachi memory erase-forgotten` erases their text."
+        )
+    return result
 
 
 def search_facts(provider: MemoryProvider, query: str, top_k: int = 5) -> str:

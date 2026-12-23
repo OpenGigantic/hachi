@@ -14,11 +14,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.security import UNTRUSTED_MARK
+from hachi.core.sessions import _forgotten
 from hachi.core.storage import FTS_TOKENIZER, match_any_word
 
 if TYPE_CHECKING:
     import threading
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
 # A user's message starts the text of each attached file with this, the file's name, and "]".
 ATTACHED_FILE = "[Attached file: "
@@ -74,11 +75,14 @@ SELECT m.id, m.session_id, m.role, m.content, m.timestamp, o.from_user,
     (SELECT max(e.holds_outside_text) FROM turn_origin AS e
         WHERE e.session_id = o.session_id AND e.message_id <= o.message_id),
     (SELECT json_group_array(json(e.tools)) FROM turn_origin AS e
-        WHERE e.session_id = o.session_id AND e.message_id <= o.message_id)
+        WHERE e.session_id = o.session_id AND e.message_id <= o.message_id),
+    EXISTS (SELECT 1 FROM forgotten_messages AS f WHERE f.message_id = m.id)
 """
+_NOT_FORGOTTEN = "NOT IN (SELECT message_id FROM forgotten_messages)"
 _SEARCH = f"""
 WITH hits AS (
-    SELECT rowid AS id, rank FROM turn_text WHERE turn_text MATCH ? ORDER BY rank LIMIT ?
+    SELECT rowid AS id, rank FROM turn_text
+    WHERE turn_text MATCH ? AND rowid {_NOT_FORGOTTEN} ORDER BY rank LIMIT ?
 )
 {_TURN}
 FROM hits JOIN messages AS m ON m.id = hits.id JOIN turn_origin AS o ON o.message_id = hits.id
@@ -89,6 +93,7 @@ WITH hits AS (
     SELECT turn_text.rowid AS id, turn_text.rank AS rank
     FROM turn_text JOIN messages AS said ON said.id = turn_text.rowid
     WHERE turn_text MATCH ? AND said.timestamp >= ? AND said.timestamp < ?
+        AND said.id {_NOT_FORGOTTEN}
     ORDER BY turn_text.rank LIMIT ?
 )
 {_TURN}
@@ -99,6 +104,7 @@ _HOLDING_TEXT = f"""
 {_TURN}
 FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
 WHERE instr(lower(m.content), lower(?)) > 0 AND m.timestamp >= ? AND m.timestamp < ?
+    AND m.id {_NOT_FORGOTTEN}
 ORDER BY m.id DESC LIMIT ?
 """  # noqa: S608 (constants of this program)
 # Every n-th message, so a long period is covered from its start to its end.
@@ -106,10 +112,16 @@ _USERS_IN_PERIOD = f"""
 WITH said AS (
     SELECT id, row_number() OVER (ORDER BY id) - 1 AS place, count(*) OVER () AS total
     FROM messages WHERE role = 'user' AND timestamp >= ?2 AND timestamp < ?3
+        AND id {_NOT_FORGOTTEN}
 )
 {_TURN}, said.total
 FROM said JOIN messages AS m ON m.id = said.id JOIN turn_origin AS o ON o.message_id = said.id
 WHERE said.place * ?1 % said.total < ?1 ORDER BY m.id
+"""  # noqa: S608 (constants of this program)
+_BY_ID = f"""
+{_TURN}
+FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
+WHERE o.session_id = ? AND o.message_id = ?
 """  # noqa: S608 (constants of this program)
 _NEWEST_OF_SESSION = f"""
 {_TURN}
@@ -154,6 +166,7 @@ class Turn:
             through a channel, an app, a schedule, or a resumed task.
         after_outside_text: Whether its session held an attached file or a message that the
             user didn't type by then. An answer can repeat such text.
+        is_forgotten: Whether the user took it back. Nothing may use it then.
     """
 
     id: int
@@ -164,6 +177,7 @@ class Turn:
     tools: tuple[str, ...] | None
     from_user: bool
     after_outside_text: bool
+    is_forgotten: bool = False
 
 
 class TurnStore:
@@ -181,6 +195,7 @@ class TurnStore:
         conn.execute("PRAGMA secure_delete = ON")  # Overwrite deleted text on disk.
         if not self._is_indexed():
             self._create_index()
+        conn.execute(_forgotten.CREATE_TABLE)
 
     def _is_indexed(self) -> bool:
         found = self._conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'turn_text'")
@@ -198,7 +213,9 @@ class TurnStore:
             conn.rollback()
             raise
 
-    def record_origin(self, session_id: str, *, surface: str, tools: Sequence[str] | None) -> bool:
+    def record_origin(
+        self, session_id: str, *, surface: str, tools: Sequence[str] | None
+    ) -> int | None:
         """Keep where a session's newest message and answer came from.
 
         Args:
@@ -207,7 +224,7 @@ class TurnStore:
             tools: The tools used for the answer, empty if it used none, or None if unknown.
 
         Returns:
-            Whether the user typed the message.
+            The message's id if the user typed it, or None.
         """
         is_typed = surface in _TYPED_SURFACES
         used = None if tools is None else json.dumps(list(tools))
@@ -226,11 +243,58 @@ class TurnStore:
             )
             self._conn.commit()
             typed = self._conn.execute(
-                "SELECT from_user FROM turn_origin WHERE message_id ="
+                "SELECT message_id FROM turn_origin WHERE from_user AND message_id ="
                 " (SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'user')",
                 (session_id,),
             ).fetchone()
-        return typed is not None and bool(typed[0])
+        return int(typed[0]) if typed else None
+
+    def find(self, session_id: str, message_id: int) -> Turn | None:
+        """Return one message of a session, or None if the session doesn't hold it."""
+        found = self._read(_BY_ID, (session_id, message_id))
+        return found[0] if found else None
+
+    def forget(self, session_id: str, message_id: int, *, erase: bool = False) -> bool:
+        """Stop using a message of the user and the answer to it.
+
+        Both stay in the conversation, but no search returns them.
+
+        Args:
+            session_id: The session.
+            message_id: The user's message.
+            erase: Also replace their text, on disk too, wherever ``sessions.db`` keeps it.
+
+        Returns:
+            Whether the session holds that message.
+        """
+        with self._lock, self._conn:
+            return _forgotten.forget_turn(self._conn, session_id, message_id, erase=erase)
+
+    def read_forgotten(self) -> list[Turn]:
+        """Return the messages the user took back that still have their text, oldest first."""
+        with self._lock:
+            kept = _forgotten.read_kept(self._conn)
+        found = (self.find(session_id, message_id) for message_id, session_id in kept)
+        return [turn for turn in found if turn is not None]
+
+    def drop_replies(self, session_ids: Collection[str]) -> None:
+        """Remove the answers kept to replay for clients of some conversations."""
+        with self._lock, self._conn:
+            for session_id in session_ids:
+                _forgotten.drop_replies(self._conn, session_id)
+
+    def drop_recalled(self, texts: list[str]) -> None:
+        """Remove what past turns recalled from the interaction log, if it repeats a text."""
+        with self._lock, self._conn:
+            _forgotten.drop_recalled(self._conn, texts)
+
+    def overwrite_deleted(self) -> None:
+        """Take deleted text out of the database's write-ahead log too.
+
+        Another process that reads at the same moment can delay this until it is done.
+        """
+        with self._lock:
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     def search(self, query: str, limit: int, period: Period | None = None) -> list[Turn]:
         """Find the messages that share the most, and the rarest, words with *query*.
@@ -275,7 +339,7 @@ class TurnStore:
         return [_read_turn(row) for row in rows], rows[0][-1] if rows else 0
 
     def read_newest(self, session_id: str, limit: int) -> list[Turn]:
-        """Return a session's newest messages, newest first.
+        """Return a session's newest messages, newest first, with the forgotten ones.
 
         Args:
             session_id: The session.
@@ -299,6 +363,7 @@ def _read_turn(row: tuple[Any, ...]) -> Turn:
         from_user=bool(row[5]),
         after_outside_text=bool(row[6]),
         tools=_read_tools(row[7]),
+        is_forgotten=bool(row[8]),
     )
 
 

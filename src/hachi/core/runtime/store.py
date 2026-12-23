@@ -163,6 +163,14 @@ class RunStateStore:
             ).fetchall()
         return [self._row_to_run(r) for r in rows]
 
+    def delete_session(self, session_id: str) -> None:
+        """Delete the runs of a session, which hold its messages."""
+        with self._db() as conn:
+            conn.execute("PRAGMA secure_delete = ON")  # Overwrite the text on disk.
+            conn.execute("DELETE FROM runs WHERE session_id = ?", (session_id,))
+        with self._db() as conn:  # The write-ahead log holds the text too.
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
     def close(self) -> None:
         """Close the underlying connection."""
         with self._lock:

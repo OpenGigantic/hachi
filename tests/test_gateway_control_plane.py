@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+
 from fastapi.testclient import TestClient
 
 from hachi.gateway.control_plane import GatewayControlPlane, GatewayEvent
@@ -539,3 +541,17 @@ def test_session_churn_respects_limits_and_recovers_capacity() -> None:
             },
         )
         assert replacement.status_code == 200
+
+
+def test_a_conversation_that_could_not_be_deleted_is_not_called_unknown() -> None:
+    """BB-404: the person must learn that the text is still there."""
+
+    def _delete(_session_id: str) -> bool:
+        raise sqlite3.OperationalError("database is locked")
+
+    client = TestClient(create_gateway_app(GatewayControlPlane(delete_session=_delete)))
+
+    response = client.delete("/sessions/saved-1")
+
+    assert response.status_code == 503
+    assert "wasn't deleted: database is locked" in response.text

@@ -4286,3 +4286,34 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A job handler reports failure by raising.
   Check the shape of everything that a model returns, item by item.
 - Locked by: `tests/integration/test_failed_fact_jobs.py` and `tests/unit/core/test_memory_fact_extraction.py`.
+
+### BB-402: What you deleted stayed in other files
+
+- Symptom: After you deleted a conversation, its text was still in its digest, in finished jobs, in the write-ahead log of the job queue, and in the word index of the memory files.
+  Deleting a fact left its older versions in the memory file.
+- Root cause: Each delete removed the row or node it was asked about.
+  Nothing knew where else the text had been copied, and SQLite keeps deleted text in the file until something overwrites it.
+- Fix: `core/runtime/forgetting.py` deletes from every store, and the tools, the command line, and the API call it.
+  The databases overwrite what they delete, merge their word index, and empty their write-ahead log.
+- Avoid: When you store a copy of what a person said, add it to `forgetting.py`.
+  Test a delete by searching every file for the bytes, while Hachi runs and after it ends.
+- Locked by: `tests/integration/test_forgetting.py` and `tests/unit/core/runtime/test_forgetting.py`.
+
+### BB-403: A forgotten fact came back
+
+- Symptom: You asked Hachi to forget something, and it still knew it in the next conversation.
+- Root cause: Recall also searches past messages, and the message that taught the fact was still there.
+  The request itself ("forget that my locker word is...") was read for facts, so it taught the fact again.
+- Fix: Each fact names the messages that taught it, and forgetting it takes them out of every search.
+  A turn in which a tool forgot something isn't recalled or read for facts.
+- Avoid: Before you delete something derived, find what it was derived from, and whether anything derives it again.
+- Locked by: `tests/integration/test_forgetting.py`.
+
+### BB-404: A failed deletion was reported as an unknown session
+
+- Symptom: When `sessions.db` was locked or damaged, deleting a conversation that wasn't open answered `Unknown session_id`, and one that was open answered that it was closed.
+  In both cases the conversation was still there, and nothing was logged.
+- Root cause: `GatewayControlPlane.close_session` caught every exception of the delete and went on as if there were no such conversation.
+- Fix: It raises `GatewayUnavailableError`, which says that the conversation wasn't deleted.
+- Avoid: Never turn an error into "not found", above all for a delete that a person relies on.
+- Locked by: `tests/test_gateway_control_plane.py`.

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from hachi.core.agent._turn_context import TurnContext
     from hachi.core.llm import ToolCall
+    from hachi.core.memory import MemoryChanges
     from hachi.core.security import TurnApprovals
 
     class _LoopGuardConfig(Protocol):
@@ -48,15 +49,19 @@ def _call_signature(tool_call: ToolCall) -> tuple[str, str]:
 
 def _run_in_turn(
     approvals: TurnApprovals | None,
+    changes: MemoryChanges | None,
     stop: threading.Event | None,
     run: Callable[..., ToolOutcome],
     *args: object,
 ) -> ToolOutcome:
     """Run a tool on a worker thread, where it can ask for approval if the turn can.
 
-    A Stop of the turn also ends the tool's own model calls, such as a sub-agent's.
+    A Stop of the turn also ends the tool's own model calls, such as a sub-agent's. What
+    the tool changes in the memory is noted in *changes*.
     """
-    with tool_approvals(approvals), stoppable_by(stop):
+    from hachi.core.memory import watch_memory
+
+    with tool_approvals(approvals), stoppable_by(stop), watch_memory(changes):
         return run(*args)
 
 
@@ -134,7 +139,11 @@ class TurnToolGuard:
         trace_ctx: object,
     ) -> dict[str, concurrent.futures.Future[ToolOutcome]]:
         """Submit allowed tool calls to *pool* and short-circuit guarded ones."""
-        run = functools.partial(_run_in_turn, self._approvals, self._cancel_event, executor)
+        from hachi.core.memory import current_changes
+
+        run = functools.partial(
+            _run_in_turn, self._approvals, current_changes(), self._cancel_event, executor
+        )
         futures: dict[str, concurrent.futures.Future[ToolOutcome]] = {}
         for tool_call in tool_calls:
             reason = self._rejection_reason(tool_call)

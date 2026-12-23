@@ -2704,3 +2704,22 @@ Why.
 A person who turns a switch on expects Hachi to ask, whatever the tier is called.
 With a list of sending tools, a new integration would send without asking until somebody noticed.
 With a list of local tools, it asks once too often until somebody adds it.
+
+## Forget a fact with its messages, and keep the facts of a deleted conversation (2026-12-23)
+
+Found.
+A forgotten fact came back, because recall also searches the message that taught it (BB-403).
+Deleted text stayed in digests, jobs, indexes, and write-ahead logs (BB-402).
+
+Decided.
+Forgetting a fact also takes the messages that taught it out of every search, and leaves them readable in their conversation.
+Erasing their text is a step of its own, which only a person can take.
+Deleting a conversation removes what was made from it, but keeps the facts it taught unless the person asks for those too.
+A maintainer can still change that last default.
+Hachi keeps no list of what was forgotten, so telling it again teaches it again.
+
+Why.
+A person who asks Hachi to forget something expects it not to know it, but may still want to read the old conversation.
+The agent can misread a request, so it can hide a message, which loses nothing, but can't erase one.
+People delete conversations to tidy up, and would lose what Hachi knows about them without a warning.
+A list of forgotten things, even as hashes, would keep a trace of what they wanted gone.

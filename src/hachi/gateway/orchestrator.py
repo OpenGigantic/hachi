@@ -95,10 +95,12 @@ from hachi.core.memory import (
     recall_for_message,
     render_recall,
     save_session_episode,
+    watch_memory,
 )
 from hachi.core.obs.trace import TraceContext
 from hachi.core.obs.trace import bind as _bind_trace_ctx
 from hachi.core.obs.tracing import configure_from_env, span
+from hachi.core.runtime.forgetting import forget_conversations, open_stores
 from hachi.core.security import (
     APPROVAL_TIMEOUT_SECONDS,
     ActionApprover,
@@ -115,6 +117,7 @@ from hachi.core.security import (
 from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
 from hachi.gateway._session_conversation import open_conversation
+from hachi.gateway._turn_log import FinishedTurn, log_turn
 from hachi.gateway.shared_services import ProcessSharedServices
 from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.workspace import (
@@ -721,7 +724,8 @@ class AgentSession:
         """Permanently delete a persisted session + its messages. True if it existed."""
         if not self._session_store:
             return False
-        return self._session_store.delete_session(session_id)
+        with open_stores(self._memory_provider) as stores:
+            return bool(forget_conversations(stores, [session_id]))
 
     def set_session_owner(self, owner_token_hash: str) -> str | None:
         """Persist the bearer token hash owning this session and return its store ID."""
@@ -1499,7 +1503,7 @@ class AgentSession:
         # 5. Add user message and run with TurnContext (no mutation)
         self.loop.add_user_message(user_input)
         # loop.run() may return None (e.g. empty content path); normalize to str
-        with turn_approvals(self.action_approver) as approvals:
+        with turn_approvals(self.action_approver) as approvals, watch_memory() as changes:
             turn_context = replace(turn_context, approvals=approvals)
             response: str = self.loop.run(turn_context=turn_context) or ""
 
@@ -1514,13 +1518,12 @@ class AgentSession:
         # 7. Log messages to session store (non-critical, fire-and-forget)
         if self._session_store and self._session_id:
             try:
-                self._session_store.log_message(self._session_id, "user", user_input)
-                self._session_store.log_message(
-                    self._session_id, "assistant", response or "", model=self.model_name or None
-                )
                 used = getattr(self.loop, "last_tool_calls", None)
-                is_typed = self._session_store.turns.record_origin(
-                    self._session_id, surface=surface, tools=used
+                turn = FinishedTurn(
+                    user_input, response or "", surface, self.model_name, used, changes
+                )
+                log_turn(
+                    turn, self._session_store, self._session_id, self.memory, self._memory_provider
                 )
                 self._emit_event(
                     SESSION_PERSISTED,
@@ -1530,8 +1533,6 @@ class AgentSession:
                         "messages_written": 2,
                     },
                 )
-                if is_typed:
-                    self.memory.queue_fact_extraction(user_input, session_id=self._session_id)
             except Exception:
                 # Log session log failures instead of swallowing them.
                 logger.warning(

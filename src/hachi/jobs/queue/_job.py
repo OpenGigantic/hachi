@@ -151,5 +151,19 @@ class JobQueue(ABC):
         """
 
     @abstractmethod
+    def forget_session(self, session_id: str, message_id: int | None = None) -> int:
+        """Delete the jobs that hold text of a session, because the user took it back.
+
+        Finished recall jobs of other sessions go too, because their results can repeat it.
+
+        Args:
+            session_id: The session, as in the jobs' payload.
+            message_id: Keep the unfinished jobs that are about other messages.
+
+        Returns:
+            How many jobs were deleted.
+        """
+
+    @abstractmethod
     def shutdown(self) -> None:
         """Graceful shutdown (flush pending work if durable backend)."""

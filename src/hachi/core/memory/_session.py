@@ -435,7 +435,9 @@ class MemoryManager:
         """
         self.queue_fact_extraction(user_content)
 
-    def queue_fact_extraction(self, typed: str, *, session_id: str = "") -> None:
+    def queue_fact_extraction(
+        self, typed: str, *, session_id: str = "", message_id: int = 0
+    ) -> None:
         """Look for facts in what the user typed, in a durable background job.
 
         Without a job queue nothing is extracted, and a warning says so.
@@ -443,6 +445,7 @@ class MemoryManager:
         Args:
             typed: A message that the user typed. The text of attached files is left out.
             session_id: The conversation it belongs to, which each fact names as its source.
+            message_id: The message, which each fact names too, or 0 if it isn't known.
         """
         # Typed extraction writes the .og memory files through the MemoryWriter (BB-138).
         if self._memory_writer is None:
@@ -455,7 +458,13 @@ class MemoryManager:
                 "to enable the full memory pipeline."
             )
             return
-        queue_fact_job(self.job_queue, typed, session_id=session_id, provider_id=self.provider_id)
+        queue_fact_job(
+            self.job_queue,
+            typed,
+            session_id=session_id,
+            message_id=message_id,
+            provider_id=self.provider_id,
+        )
 
     def write_episode(
         self, session_id: str, summary: str, keywords: list[str] | None = None

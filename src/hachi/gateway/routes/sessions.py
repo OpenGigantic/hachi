@@ -11,9 +11,11 @@ import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, params
 from fastapi.responses import StreamingResponse
 
+from hachi.core.runtime.forgetting import forget_taught_facts, open_stores
 from hachi.core.security import person_attached, truncate_guarded
 from hachi.gateway._startup import resolve_thread_limiter
 from hachi.gateway.control_plane import GatewayControlPlane
+from hachi.gateway.schemas.memory import TaughtFactItem, TaughtFactList
 from hachi.gateway.schemas.sessions import (
     AlwaysAllowRequest,
     SessionCloseResponse,
@@ -91,6 +93,7 @@ def build_sessions_router(
     sessions = APIRouter(prefix="/sessions", tags=["sessions"], dependencies=protected_dependencies)
     _add_session_routes(sessions, control_plane, _require_auth, _check_session_ownership)
     _add_message_routes(sessions, control_plane, _require_auth, _check_session_ownership)
+    _add_forget_routes(sessions, control_plane, _require_auth, _check_session_ownership)
     _add_control_routes(sessions, control_plane, _require_auth, _check_session_ownership)
     _add_history_routes(sessions, control_plane, _require_auth, _check_session_ownership)
     return sessions
@@ -232,24 +235,58 @@ def _add_message_routes(
         return result
 
 
+def _add_forget_routes(
+    sessions: APIRouter,
+    control_plane: GatewayControlPlane,
+    _require_auth: Callable[[Request], str | None],
+    _check_session_ownership: Callable[[str, str | None], None],
+) -> None:
+    """Add the routes that delete a session and list what it taught Hachi."""
+
+    @sessions.delete("/{session_id}", response_model=SessionCloseResponse)
+    async def delete_session(session_id: str, request: Request, *, with_facts: bool = False) -> Any:
+        """Close a session. Its saved id also deletes its history and what was made from it.
+
+        Facts that Hachi learned from it stay, unless ``with_facts`` is true. Those that
+        another conversation taught too always stay.
+        """
+        caller_hash = _require_auth(request)
+
+        def _close() -> dict[str, Any]:
+            view = SessionView(control_plane, session_id, caller_hash)
+            _check_session_ownership(view.target(), caller_hash)
+            closed = view.close()
+            if with_facts:
+                with open_stores() as stores:
+                    forget_taught_facts(stores, session_id)
+            return closed
+
+        return await anyio.to_thread.run_sync(_close)
+
+    @sessions.get("/{session_id}/facts")
+    async def get_taught_facts(session_id: str, request: Request) -> TaughtFactList:
+        """Return the facts that only this conversation taught Hachi, by its saved id."""
+        caller_hash = _require_auth(request)
+
+        def _read() -> TaughtFactList:
+            view = SessionView(control_plane, session_id, caller_hash)
+            _check_session_ownership(view.target(), caller_hash)
+            with open_stores() as stores:
+                taught = stores.memory.read_facts_of(session_id)
+            return TaughtFactList(
+                items=[TaughtFactItem(id=fact_id, text=text) for fact_id, text in taught.items()]
+            )
+
+        return await anyio.to_thread.run_sync(_read)
+
+
 def _add_control_routes(
     sessions: APIRouter,
     control_plane: GatewayControlPlane,
     _require_auth: Callable[[Request], str | None],
     _check_session_ownership: Callable[[str, str | None], None],
 ) -> None:
-    """Add the routes that close, interrupt, and clean up sessions."""
-
-    @sessions.delete("/{session_id}", response_model=SessionCloseResponse)
-    async def delete_session(session_id: str, request: Request) -> Any:
-        caller_hash = _require_auth(request)
-
-        def _close() -> dict[str, Any]:
-            view = SessionView(control_plane, session_id, caller_hash)
-            _check_session_ownership(view.target(), caller_hash)
-            return view.close()
-
-        return await anyio.to_thread.run_sync(_close)
+    """Add the routes that interrupt and clean up sessions."""
 
     # POST /sessions/{session_id}/interrupt
     # Stops the live execution loop within about a second, so that

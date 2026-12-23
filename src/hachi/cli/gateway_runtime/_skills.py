@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
+from hachi.core.runtime.forgetting import forget_fact, open_stores
 from hachi.core.security import redact_secrets
 from hachi.gateway.control_plane import GatewayProtocolError
 
@@ -182,22 +183,23 @@ class _SkillsMixin(_RuntimeBase):
 
         return {"ok": True, "kennel_id": kennel_id, "installed": True, "files": files}
 
-    def delete_memory_fact(self, fact_id: str) -> dict[str, Any]:
+    def delete_memory_fact(self, fact_id: str, *, erase_messages: bool = False) -> dict[str, Any]:
         """Delete a fact by its id (DELETE /memory/facts/{fact_id}).
 
         Args:
             fact_id: The fact's id, which names its memory file, such as
                 ``profile:pref-1a2b3c``.
+            erase_messages: Also erase the text of the messages that taught it.
 
         Returns:
-            Dict with ``ok`` boolean.
+            Dict with ``ok``, and ``kept_messages``: how many messages Hachi no longer uses
+            but still shows in their conversations.
         """
         if not fact_id.strip():
             raise GatewayProtocolError("fact_id cannot be empty")
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return {"ok": False, "error": "no active session"}
-        # The fact is a node in the memory files.
-        provider = agent.memory_provider
-        return {"ok": provider is not None and provider.delete(fact_id.strip())}
+        with open_stores() as stores:
+            forgotten = forget_fact(stores, fact_id.strip(), erase=erase_messages)
+        if forgotten is None:
+            return {"ok": False, "error": "no such fact"}
+        kept = [] if forgotten.is_erased else forgotten.messages
+        return {"ok": True, "kept_messages": len(kept)}

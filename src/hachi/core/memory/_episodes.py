@@ -53,12 +53,15 @@ def save_session_episode(provider: MemoryProvider, store: SessionStore, session_
 
 
 def _keep_own_text(rows: list[dict[str, Any]], turns: list[Turn]) -> list[dict[str, Any]]:
-    """Return the log's rows without the text that came in from outside."""
+    """Return the log's rows without forgotten turns and the text that came in from outside."""
     own = {turn.text for turn in turns if is_own_text(turn)}
     outside = {turn.text for turn in turns} - own
+    forgotten = {turn.text for turn in turns if turn.is_forgotten and turn.role == "user"}
     kept = []
     for row in rows:
         message, answer = row["user_input"] or "", row["agent_output"] or ""
+        if message in forgotten:
+            continue
         kept.append(
             {
                 **row,

@@ -1,0 +1,158 @@
+"""Forgetting reaches every store that can hold what a person said."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from hachi.core.config import get_hachi_paths
+from hachi.core.memory import (
+    Delegation,
+    FactSource,
+    MemoryNode,
+    MemoryRecords,
+    MemoryWriter,
+)
+from hachi.core.runtime.forgetting import (
+    Stores,
+    find_sources,
+    forget_conversations,
+    forget_fact,
+    open_stores,
+)
+from hachi.core.runtime.state import RunState, RunStatus
+from hachi.core.runtime.store import RunStateStore
+from hachi.jobs import Job, JobStatus
+
+SECRET = "quixobalt"
+
+
+@pytest.fixture
+def stores(isolated_hachi_home: Path) -> Iterator[Stores]:
+    with open_stores() as opened:
+        yield opened
+
+
+def _say(stores: Stores, text: str) -> FactSource:
+    """Save a message that the user typed in a conversation of its own."""
+    session_id = stores.sessions.start_session(model="m")
+    stores.sessions.log_message(session_id, "user", text)
+    stores.sessions.log_message(session_id, "assistant", "Noted.")
+    message_id = stores.sessions.turns.record_origin(session_id, surface="web", tools=[])
+    assert message_id is not None
+    return FactSource(session_id, message_id)
+
+
+def _learn(source: FactSource, name: str, text: str, supersedes: str = "") -> None:
+    edges = [f"->[:supersedes={supersedes}]"] if supersedes else []
+    node = MemoryNode(name=name, role="preference", dense=text, edges=edges, source=source)
+    MemoryWriter(get_hachi_paths().memory_dir).write_nodes([node], source.session_id)
+
+
+def _profile() -> str:
+    return (get_hachi_paths().memory_dir / "profile.og").read_text(encoding="utf-8")
+
+
+def test_the_older_versions_of_a_fact_are_forgotten_with_it(stores: Stores) -> None:
+    first, second = _say(stores, f"I live in {SECRET}."), _say(stores, "I moved to Pune.")
+    _learn(first, "home-old", f"The user lives in {SECRET}.")
+    _learn(second, "home", "The user lives in Pune.", supersedes="home-old")
+
+    forgotten = forget_fact(stores, "profile:home")
+
+    assert forgotten is not None
+    assert [message.text for message in forgotten.messages] == [
+        f"I live in {SECRET}.",
+        "I moved to Pune.",
+    ]
+    assert "home" not in _profile()
+    assert stores.sessions.turns.search(SECRET, limit=5) == []
+
+
+def test_a_fact_keeps_each_message_that_taught_it(stores: Stores) -> None:
+    first, second = _say(stores, "I like tea."), _say(stores, "Tea again, please.")
+    _learn(first, "drink", "The user likes tea.")
+    _learn(second, "drink", "The user likes tea.")
+
+    found = find_sources(stores, "profile:drink")
+
+    assert [source.text for source in found] == ["I like tea.", "Tea again, please."]
+
+
+def test_a_model_cannot_claim_a_source(stores: Stores) -> None:
+    said = _say(stores, "I like tea.")
+    claim = f"->[:said_in={said.session_id}/{said.message_id}]"
+    node = MemoryNode(name="drink", role="preference", dense="The user likes tea.", edges=[claim])
+    MemoryWriter(get_hachi_paths().memory_dir).write_nodes([node], "another")
+
+    assert find_sources(stores, "profile:drink") == []
+
+
+def test_a_fact_without_a_known_message_can_be_forgotten(stores: Stores) -> None:
+    fact_id = stores.memory.upsert("The office is in Pune.")
+
+    forgotten = forget_fact(stores, fact_id)
+
+    assert forgotten is not None
+    assert forgotten.messages == ()
+    assert forget_fact(stores, fact_id) is None
+
+
+def test_a_deleted_conversation_takes_its_sub_agents_tasks_with_it(stores: Stores) -> None:
+    said, other = _say(stores, "Look it up."), _say(stores, "And this.")
+    for source, task in ((said, SECRET), (other, "the weather")):
+        stores.memory.log_delegation(
+            Delegation("analyst", task, "success", "Done.", session_id=source.session_id)
+        )
+
+    forget_conversations(stores, [said.session_id])
+
+    records = get_hachi_paths().memory_records_db
+    assert [entry.text for entry in MemoryRecords(records).read_delegations(10)] == [
+        "[analyst] [success] the weather\nResult: Done."
+    ]
+    assert SECRET.encode() not in records.read_bytes()
+
+
+def test_a_deleted_conversation_takes_its_paused_runs_with_it(stores: Stores) -> None:
+    said = _say(stores, "Wait for the mail.")
+    runs = RunStateStore()
+    for run_id, session_id in (("mine", said.session_id), ("other", "elsewhere")):
+        runs.upsert(
+            RunState(
+                run_id=run_id,
+                session_id=session_id,
+                status=RunStatus.WAITING,
+                payload={"reason": SECRET if run_id == "mine" else "mail"},
+                updated_at="2026-01-01T00:00:00+00:00",
+            )
+        )
+
+    forget_conversations(stores, [said.session_id])
+
+    assert [run.run_id for run in runs.list_all()] == ["other"]
+    runs.close()
+
+
+@pytest.mark.parametrize("about_the_message", [True, False])
+def test_only_the_jobs_about_a_forgotten_message_are_dropped(
+    stores: Stores, about_the_message: bool
+) -> None:
+    said = _say(stores, "I like tea.")
+    _learn(said, "drink", "The user likes tea.")
+    waiting = Job(
+        job_id="waiting",
+        name="extract_fact",
+        status=JobStatus.PENDING,
+        payload={
+            "session_id": said.session_id,
+            "message_id": said.message_id + (0 if about_the_message else 5),
+        },
+    )
+    stores.jobs.enqueue(waiting)
+
+    forget_fact(stores, "profile:drink")
+
+    assert (stores.jobs.get_job("waiting") is None) == about_the_message

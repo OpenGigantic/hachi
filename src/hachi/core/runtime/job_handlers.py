@@ -124,6 +124,7 @@ def handle_extract_fact(
     _memory_writer_factory: Any = None,
     provider_id: str = "",
     said_on: str = "",
+    message_id: int = 0,
     **_kwargs: Any,
 ) -> str:
     """Durable handler for background fact extraction into the memory files.
@@ -177,15 +178,7 @@ def handle_extract_fact(
     from hachi.core.agent import SpendCapReachedError
 
     try:
-        from hachi.core.memory import extract_facts
-
-        result: str = extract_facts(
-            text,
-            llm_client=ctx.llm_client,
-            memory_writer=ctx.memory_writer,
-            session_id=session_id or "",
-            said_on=said_on,
-        )
+        result = _extract_unless_forgotten(ctx, text, message_id, said_on)
         logger.debug("handle_extract_fact: completed session=%r result=%r", session_id, result)
         return result
     except SpendCapReachedError:
@@ -205,6 +198,40 @@ def handle_extract_fact(
         close = getattr(ctx.llm_client, "close", None)
         if callable(close):
             close()
+
+
+def _extract_unless_forgotten(ctx: JobContext, text: str, message_id: int, said_on: str) -> str:
+    """Save the facts in a message, but none when the user takes it back before or meanwhile."""
+    from hachi.core.memory import FactSource, extract_facts
+
+    session_id = ctx.session_id or ""
+    source = FactSource(session_id, message_id) if message_id else None
+    if source and _is_taken_back(session_id, message_id):
+        return "skipped:forgotten"
+    ctx.memory_writer.source = source
+    result: str = extract_facts(
+        text,
+        llm_client=ctx.llm_client,
+        memory_writer=ctx.memory_writer,
+        session_id=session_id,
+        said_on=said_on,
+    )
+    if source and _is_taken_back(session_id, message_id):
+        ctx.memory_writer.forget_message(source)
+        return "skipped:forgotten"
+    return result
+
+
+def _is_taken_back(session_id: str, message_id: int) -> bool:
+    """Return whether the user deleted a message or made Hachi forget it."""
+    from hachi.core.sessions import SessionStore
+
+    store = SessionStore()
+    try:
+        turn = store.turns.find(session_id, message_id)
+    finally:
+        store.shutdown()
+    return turn is None or turn.is_forgotten
 
 
 class FactExtractionError(HachiError):

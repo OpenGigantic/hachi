@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -36,6 +37,13 @@ class ModelServer(ThreadingHTTPServer):
         self.supports_tools = True
         self.refuses_tools = False
         self.fails_extraction = False
+        self.answer = "Noted."
+        self.title = "A short text"
+        self.facts = NODES
+        # The tool calls it makes, one in each of its next replies to a chat.
+        self.calls: list[dict[str, Any]] = []
+        # What happens while it reads a message for facts.
+        self.before_facts: Callable[[], None] = lambda: None
         self._arrived = threading.Condition()
 
     @property
@@ -92,7 +100,7 @@ class ModelHandler(BaseHTTPRequestHandler):
         elif self.path.endswith("/messages"):
             self._send(200, _anthropic_reply(request, extracts))
         else:
-            self._send(200, _openai_reply(request, extracts and self.server.supports_tools))
+            self._send(200, self._openai_reply(request, extracts and self.server.supports_tools))
 
     def do_GET(self) -> None:
         """Keep a request for the list of models, and answer with an empty one."""
@@ -107,6 +115,26 @@ class ModelHandler(BaseHTTPRequestHandler):
         self.server.keep({"model": "", "key": "", "stream": False, "body": self.path})
         self.send_error(502)
 
+    def _openai_reply(self, request: dict[str, Any], extracts: bool) -> str:
+        usage = {"prompt_tokens": 1_000, "completion_tokens": 1_000}
+        if request.get("stream"):
+            delta: dict[str, Any] = {"content": self.server.answer}
+            if self.server.calls:
+                call = self.server.calls.pop(0)
+                function = {"name": call["name"], "arguments": json.dumps(call["input"])}
+                delta = {"tool_calls": [{"index": 0, "id": "call-1", "function": function}]}
+            chunks = [
+                {"choices": [{"delta": delta, "finish_reason": "stop"}]},
+                {"choices": [], "usage": usage},
+            ]
+            return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+        message: dict[str, Any] = {"content": self.server.title}
+        if extracts:
+            self.server.before_facts()
+            call = {"name": "extract_memory_nodes", "arguments": json.dumps(self.server.facts)}
+            message = {"tool_calls": [{"id": "c1", "function": call}]}
+        return json.dumps({"choices": [{"message": message}], "usage": usage})
+
     def _send(self, status: int, text: str) -> None:
         stream = text.startswith(("event:", "data:"))
         self.send_response(status)
@@ -116,21 +144,6 @@ class ModelHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         """Keep the server quiet."""
-
-
-def _openai_reply(request: dict[str, Any], extracts: bool) -> str:
-    usage = {"prompt_tokens": 1_000, "completion_tokens": 1_000}
-    if request.get("stream"):
-        chunks = [
-            {"choices": [{"delta": {"content": "Noted."}, "finish_reason": "stop"}]},
-            {"choices": [], "usage": usage},
-        ]
-        return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
-    message: dict[str, Any] = {"content": "A short text"}
-    if extracts:
-        call = {"name": "extract_memory_nodes", "arguments": json.dumps(NODES)}
-        message = {"tool_calls": [{"id": "c1", "function": call}]}
-    return json.dumps({"choices": [{"message": message}], "usage": usage})
 
 
 def _anthropic_reply(request: dict[str, Any], extracts: bool) -> str:

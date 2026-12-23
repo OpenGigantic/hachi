@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
-from fastapi import APIRouter, Query, params
+import anyio
+from fastapi import APIRouter, Query, Request, params
 
+from hachi.core.runtime.forgetting import find_sources, open_stores
 from hachi.gateway.control_plane import GatewayControlPlane
-from hachi.gateway.schemas.memory import MemoryFactAddRequest
+from hachi.gateway.schemas.memory import FactSourceItem, FactSourceList, MemoryFactAddRequest
+from hachi.gateway.session_view import SessionView
 
 
 def build_memory_router(
-    control_plane: GatewayControlPlane, protected_dependencies: Sequence[params.Depends]
+    control_plane: GatewayControlPlane,
+    require_auth: Callable[[Request], str | None],
+    protected_dependencies: Sequence[params.Depends],
+    check_session_ownership: Callable[[str, str | None], None],
 ) -> APIRouter:
     """Build the memory router, with its handlers bound to what create_gateway_app passes in."""
     memory_router = APIRouter(
@@ -41,12 +47,57 @@ def build_memory_router(
         """
         return control_plane.add_memory_fact(group=payload.group, text=payload.text)
 
-    @memory_router.delete("/facts/{fact_id:path}")
-    async def delete_memory_fact(fact_id: str) -> Any:
-        """Delete a fact from long-term memory by its id.
+    @memory_router.get("/facts/{fact_id:path}/sources")
+    async def get_fact_sources(fact_id: str, request: Request) -> FactSourceList:
+        """Return the messages that taught Hachi a fact, oldest first.
 
-        Returns: ``{"ok": true}``
+        The list is empty when that isn't known, as for a fact that a person added here.
         """
-        return control_plane.delete_memory_fact(fact_id=fact_id)
+        caller_hash = require_auth(request)
+
+        def _read() -> FactSourceList:
+            with open_stores() as stores:
+                found = find_sources(stores, fact_id)
+            items = [
+                FactSourceItem(
+                    session_id=source.session_id,
+                    said_at=source.said_at,
+                    text=source.text
+                    if SessionView(control_plane, source.session_id, caller_hash).may_read()
+                    else None,
+                )
+                for source in found
+            ]
+            return FactSourceList(items=items)
+
+        return await anyio.to_thread.run_sync(_read)
+
+    @memory_router.delete("/facts/{fact_id:path}")
+    async def delete_memory_fact(
+        fact_id: str, request: Request, *, erase_messages: bool = False
+    ) -> Any:
+        """Forget a fact, and stop using the messages that taught it.
+
+        Args:
+            fact_id: The fact's id.
+            request: The request, for the caller's token.
+            erase_messages: Also erase the text of those messages and of their answers. All
+                of them must be in conversations that the caller may use.
+
+        Returns: ``{"ok": true, "kept_messages": 1}``, where the second is how many of those
+        messages still have their text.
+        """
+        caller_hash = require_auth(request)
+
+        def _forget() -> dict[str, Any]:
+            if erase_messages:
+                with open_stores() as stores:
+                    found = find_sources(stores, fact_id)
+                for source in found:
+                    view = SessionView(control_plane, source.session_id, caller_hash)
+                    check_session_ownership(view.target(), caller_hash)
+            return dict(control_plane.delete_memory_fact(fact_id, erase_messages=erase_messages))
+
+        return await anyio.to_thread.run_sync(_forget)
 
     return memory_router

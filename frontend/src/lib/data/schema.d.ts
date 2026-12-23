@@ -332,7 +332,13 @@ export interface paths {
         get: operations["get_session_sessions__session_id__get"];
         put?: never;
         post?: never;
-        /** Delete Session */
+        /**
+         * Delete Session
+         * @description Close a session. Its saved id also deletes its history and what was made from it.
+         *
+         *     Facts that Hachi learned from it stay, unless ``with_facts`` is true. Those that
+         *     another conversation taught too always stay.
+         */
         delete: operations["delete_session_sessions__session_id__delete"];
         options?: never;
         head?: never;
@@ -371,6 +377,26 @@ export interface paths {
         put?: never;
         /** Post Message */
         post: operations["post_message_sessions__session_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/facts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Taught Facts
+         * @description Return the facts that only this conversation taught Hachi, by its saved id.
+         */
+        get: operations["get_taught_facts_sessions__session_id__facts_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1435,6 +1461,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/memory/facts/{fact_id}/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Fact Sources
+         * @description Return the messages that taught Hachi a fact, oldest first.
+         *
+         *     The list is empty when that isn't known, as for a fact that a person added here.
+         */
+        get: operations["get_fact_sources_memory_facts__fact_id__sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/memory/facts/{fact_id}": {
         parameters: {
             query?: never;
@@ -1447,9 +1495,16 @@ export interface paths {
         post?: never;
         /**
          * Delete Memory Fact
-         * @description Delete a fact from long-term memory by its id.
+         * @description Forget a fact, and stop using the messages that taught it.
          *
-         *     Returns: ``{"ok": true}``
+         *     Args:
+         *         fact_id: The fact's id.
+         *         request: The request, for the caller's token.
+         *         erase_messages: Also erase the text of those messages and of their answers. All
+         *             of them must be in conversations that the caller may use.
+         *
+         *     Returns: ``{"ok": true, "kept_messages": 1}``, where the second is how many of those
+         *     messages still have their text.
          */
         delete: operations["delete_memory_fact_memory_facts__fact_id__delete"];
         options?: never;
@@ -2014,6 +2069,29 @@ export interface components {
             sender_name: string;
         };
         /**
+         * FactSourceItem
+         * @description A message that taught Hachi a fact.
+         */
+        FactSourceItem: {
+            /** Session Id */
+            session_id: string;
+            /**
+             * Said At
+             * Format: date-time
+             */
+            said_at: string;
+            /** Text */
+            text: string | null;
+        };
+        /**
+         * FactSourceList
+         * @description Body of GET /memory/facts/{fact_id}/sources.
+         */
+        FactSourceList: {
+            /** Items */
+            items: components["schemas"]["FactSourceItem"][];
+        };
+        /**
          * GatewayEventPayload
          * @description One event from a session's event stream.
          */
@@ -2416,6 +2494,24 @@ export interface components {
         SkillAddRequest: {
             /** Kennel Id */
             kennel_id: string;
+        };
+        /**
+         * TaughtFactItem
+         * @description A fact that only one conversation taught.
+         */
+        TaughtFactItem: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+        };
+        /**
+         * TaughtFactList
+         * @description Body of GET /sessions/{session_id}/facts.
+         */
+        TaughtFactList: {
+            /** Items */
+            items: components["schemas"]["TaughtFactItem"][];
         };
         /**
          * TurnOutcome
@@ -3049,7 +3145,9 @@ export interface operations {
     };
     delete_session_sessions__session_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                with_facts?: boolean;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -3147,6 +3245,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionMessageResponse"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_taught_facts_sessions__session_id__facts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaughtFactList"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -5225,9 +5361,49 @@ export interface operations {
             };
         };
     };
-    delete_memory_fact_memory_facts__fact_id__delete: {
+    get_fact_sources_memory_facts__fact_id__sources_get: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                fact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactSourceList"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_memory_fact_memory_facts__fact_id__delete: {
+        parameters: {
+            query?: {
+                erase_messages?: boolean;
+            };
             header?: never;
             path: {
                 fact_id: string;
