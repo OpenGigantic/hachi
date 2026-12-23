@@ -827,7 +827,7 @@ class SubAgentRuntime:
             )
             return SubAgentReport(
                 status=SubAgentStatus.TIMEOUT,
-                summary=f"Sub-agent timed out after {self._timeout_seconds:.0f} seconds.",
+                summary=f"Sub-agent timed out after {elapsed:.0f} seconds.",
                 role=self._role,
                 task=self._task,
                 duration_seconds=round(elapsed, 2),

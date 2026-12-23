@@ -212,7 +212,8 @@ def test_a_task_that_is_given_up_does_nothing_more() -> None:
 
     assert chat.written == []
     assert model.asked == ["slow"]
-    assert [entry.status for entry in chat.memory.logged] == ["timeout"]
+    [entry] = chat.memory.logged
+    assert (entry.status, entry.summary) == ("timeout", "Sub-agent timed out after 2 seconds.")
 
 
 def test_each_task_gets_the_whole_time_limit() -> None:

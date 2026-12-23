@@ -513,6 +513,20 @@ def test_a_sub_agent_is_refused_at_once(gateway: _Gateway) -> None:
     assert not made.exists()
 
 
+def test_a_parallel_sub_agent_is_refused_at_once(gateway: _Gateway) -> None:
+    """It runs in the context of a turn that a person watches, and still can't ask them."""
+    session_id = gateway.open_session()
+    made = gateway.allowed / "made"
+    call = {"name": "run_terminal_command", "input": {"command": f"touch {made}"}}
+    tasks = [{"role": "coder", "task": "CALL " + json.dumps(call)}]
+
+    reply = gateway.start_turn(session_id, "delegate_parallel_tasks", tasks=tasks)
+
+    assert "Permission Denied" in reply.result(timeout=_WAIT_SECONDS)
+    assert gateway.events(session_id, "permission.requested") == []
+    assert not made.exists()
+
+
 def test_a_run_outside_the_gateway_is_refused_at_once(
     isolated_hachi_home: Path, tmp_path: Path
 ) -> None:
