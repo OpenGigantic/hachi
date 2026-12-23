@@ -7,6 +7,7 @@ list of failed jobs. ``handle_extract_fact`` runs it.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from hachi.core.memory._own_text import without_files
@@ -39,7 +40,12 @@ def queue_fact_job(queue: JobQueue, typed: str, *, session_id: str, provider_id:
         job_id="",  # The queue assigns it.
         name="fact_extraction",
         handler_name="extract_fact",
-        payload={"session_id": session_id, "text": text, "provider_id": provider_id},
+        payload={
+            "session_id": session_id,
+            "text": text,
+            "provider_id": provider_id,
+            "said_on": datetime.now(UTC).astimezone().date().isoformat(),
+        },
         status=JobStatus.PENDING,
         job_type="sync",
     )

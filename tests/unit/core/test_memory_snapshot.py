@@ -51,7 +51,7 @@ def test_known_context_holds_the_eight_newest_facts_newest_first(tmp_path: Path)
     )
     snapshot = file_snapshot(_index(tmp_path, {"core_memory.og": facts}))
     listed = [line for line in snapshot.splitlines() if line.startswith("- ")]
-    assert listed == [f"- Fact number {n}." for n in range(9, 1, -1)]
+    assert listed == [f"- Fact number {n}. (2026-12-01)" for n in range(9, 1, -1)]
 
 
 def test_profile_facts_the_memory_guard_flags_stay_out(tmp_path: Path) -> None:

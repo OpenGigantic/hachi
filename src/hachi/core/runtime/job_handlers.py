@@ -121,6 +121,7 @@ def handle_extract_fact(
     _llm_client_factory: Any = None,
     _memory_writer_factory: Any = None,
     provider_id: str = "",
+    said_on: str = "",
     **_kwargs: Any,
 ) -> str:
     """Durable handler for background fact extraction into the memory files.
@@ -181,6 +182,7 @@ def handle_extract_fact(
             llm_client=ctx.llm_client,
             memory_writer=ctx.memory_writer,
             session_id=session_id or "",
+            said_on=said_on,
         )
         logger.debug("handle_extract_fact: completed session=%r result=%r", session_id, result)
         return result

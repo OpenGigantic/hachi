@@ -113,7 +113,8 @@ def build_episode_summary(interactions: list[dict[str, Any]], *, max_chars: int 
 # second line of defense against whatever short strings LLM extraction
 # occasionally emits despite the "do not extract transient status" instruction.
 # ---------------------------------------------------------------------------
-_MIN_FACT_LENGTH: int = 12  # characters
+# In UTF-8 bytes, because one Chinese or Hindi character says more than a letter (BB-396).
+_MIN_FACT_LENGTH: int = 12
 
 _TRIVIAL_FACT_PATTERNS: frozenset[str] = frozenset(
     {
@@ -142,7 +143,7 @@ def _is_substantive_fact(fact: str) -> bool:
     """Return True when ``fact`` is worth persisting to long-term memory.
 
     Rejects facts that are:
-    - Shorter than ``_MIN_FACT_LENGTH`` characters (after stripping whitespace).
+    - Shorter than ``_MIN_FACT_LENGTH`` bytes (after stripping whitespace).
     - A single-/two-word acknowledgement in ``_TRIVIAL_FACT_PATTERNS``.
 
     This guard is intentionally conservative. It only rejects clearly
@@ -156,7 +157,7 @@ def _is_substantive_fact(fact: str) -> bool:
         True if the fact should be persisted, False if it should be skipped.
     """
     stripped = fact.strip()
-    if len(stripped) < _MIN_FACT_LENGTH:
+    if len(stripped.encode()) < _MIN_FACT_LENGTH:
         return False
     if stripped.lower() in _TRIVIAL_FACT_PATTERNS:
         return False
@@ -186,8 +187,9 @@ def extract_facts(
     llm_client: Any,
     memory_writer: Any = None,
     session_id: str = "",
+    said_on: str = "",
 ) -> str:
-    """Extract permanent facts from a conversation exchange and write them to the memory files.
+    """Extract lasting facts from what the user typed and write them to the memory files.
 
     ``handle_extract_fact`` in ``job_handlers.py`` calls it from a durable job, which
     rebuilds its services from config so the job survives a process restart.
@@ -196,11 +198,13 @@ def extract_facts(
     ``memory_writer`` writes to the ``.og`` memory files through the memory guard.
 
     Args:
-        text:          Combined user+assistant exchange text (already truncated at call site).
+        text:          What the user typed. Only the first 3,000 characters are read.
         llm_client:    A BaseLLMClient with a ``.generate()`` method.
         memory_writer: The MemoryWriter for the memory files; without one, nothing is
                        extracted.
-        session_id:    Session identifier forwarded to typed MemoryNodes (for journal routing).
+        session_id:    The conversation, which each fact names as its source.
+        said_on:       The day the user typed it, as ``YYYY-MM-DD``, so "last month" can be
+                       saved as a date.
 
     Returns:
         A short status string suitable for use as a job output, e.g.
@@ -208,7 +212,7 @@ def extract_facts(
     """
     from hachi.core.llm import Message as _LLMMessage
 
-    if not text or len(text.strip()) < 10:
+    if not text or len(text.strip().encode()) < 10:
         return "skipped:too_short"
 
     snippet = text[:3000]
@@ -217,102 +221,21 @@ def extract_facts(
         return "skipped:no_writer"
 
     # ---- M1 typed path ----
+    from hachi.core.memory._fact_prompt import FACT_INSTRUCTIONS, FACT_TOOL, describe_message
     from hachi.core.memory._tool_support import refuses_tools, report_no_tool_call
     from hachi.core.memory._writer import MemoryNode, _slugify
 
     model = str(getattr(llm_client, "model", "unknown"))
-    # prose: off
-    _EXTRACT_TOOL: dict[str, Any] = {
-        "name": "extract_memory_nodes",
-        "description": (
-            "Extract durable memory nodes from a conversation exchange. "
-            "Only extract facts that should persist across sessions. "
-            "Omit transient commands, status, and single-use instructions."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "nodes": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "name": {
-                                "type": "string",
-                                "description": "Unique slug for this node (kebab-case)",
-                            },
-                            "role": {
-                                "type": "string",
-                                "enum": [
-                                    "fact",
-                                    "preference",
-                                    "event",
-                                    "rule",
-                                    "task",
-                                    "person",
-                                ],
-                                "description": (
-                                    "fact=technical/workspace; preference=user identity/style; "
-                                    "event=something that happened; "
-                                    "rule=agent behavior correction; "
-                                    "task=work item; person=info about a person"
-                                ),
-                            },
-                            "dense": {
-                                "type": "string",
-                                "description": "One concise sentence (≤20 words) for the fact.",
-                            },
-                            "keywords": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                                "description": "2-5 search keywords",
-                            },
-                            "project_slug": {
-                                "type": "string",
-                                "description": (
-                                    "For fact/task nodes: kebab-case project name. "
-                                    "Omit for personal facts."
-                                ),
-                            },
-                            "status": {
-                                "type": "string",
-                                "enum": ["open", "done", "blocked", ""],
-                                "description": "For task nodes: current status.",
-                            },
-                            "edges": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                                "description": (
-                                    "Typed relationship edges in ->[:key=value] format. "
-                                    "Examples: ->[:about=billing-db-migration], "
-                                    "->[:involves=alice]. Omit if no relationships apply."
-                                ),
-                            },
-                        },
-                        "required": ["name", "role", "dense"],
-                    },
-                }
-            },
-            "required": ["nodes"],
-        },
-    }
-
     try:
         response = llm_client.generate(
-            messages=[_LLMMessage(role="user", content=f"Extract memory from:\n\n{snippet}")],
-            system_prompt=(
-                "You are a precision memory extraction engine. "
-                "Extract ONLY durable facts worth keeping across sessions. "
-                "Use the extract_memory_nodes tool. "
-                "Return an empty nodes list if nothing is worth extracting."
-            ),
-            tools=[_EXTRACT_TOOL],
+            messages=[_LLMMessage(role="user", content=describe_message(snippet, said_on))],
+            system_prompt=FACT_INSTRUCTIONS,
+            tools=[FACT_TOOL],
         )
     except httpx.HTTPStatusError as exc:
         if refuses_tools(exc):
             return report_no_tool_call(model)
         raise
-    # prose: on
     _record_extraction_spend(llm_client, response)
 
     call = next((c for c in response.tool_calls or [] if c.name == "extract_memory_nodes"), None)
@@ -333,6 +256,7 @@ def extract_facts(
         if role not in ("fact", "preference", "event", "rule", "task", "person"):
             role = "fact"
         name = _slugify(raw.get("name", "") or raw.get("dense", "node")[:40])
+        project, person = str(raw.get("project_slug") or ""), str(raw.get("person") or "")
         nodes.append(
             MemoryNode(
                 name=name,
@@ -340,7 +264,9 @@ def extract_facts(
                 dense=dense,
                 keywords=list(raw.get("keywords", [])),
                 session_id=session_id,
-                project_slug=_slugify(raw.get("project_slug", "")),
+                project_slug=_slugify(project) if project else "",
+                person_slug=_slugify(person) if person else "",
+                always=raw.get("always") is True,
                 status=str(raw.get("status", "")),
                 edges=[str(e) for e in raw.get("edges", []) if e],
             )

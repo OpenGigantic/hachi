@@ -4136,3 +4136,36 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When you replace an object that holds state, list what it holds and test each part after the change, also with a turn running.
   Check both sides of a conversation, because a test that counts only the user's messages passes without the replies.
 - Locked by: `tests/integration/test_provider_change.py` and `tests/unit/core/sessions/test_session_links.py`.
+
+### BB-395: Asking what was said in a past month found nothing
+
+- Symptom: Hachi answered that it had no record of a conversation from the end of October, though the conversation was stored.
+- Root cause: `core_search_sessions` looked for the query as one piece of text inside each message, so it searched for the word "October".
+  It couldn't search by day, and two words that weren't next to each other found nothing.
+- Fix: The tool uses the word index that recall uses, and takes a first and a last day.
+  Days without words, or with words that nothing from those days has, list what the user said then.
+- Avoid: For each question that people ask about their history (what, when, who), check that the tool has a parameter for it.
+- Locked by: `tests/unit/tools/test_session_search_tool.py`.
+
+### BB-396: Facts in other scripts overwrote each other
+
+- Symptom: After Hachi learned three things about you in Hindi, it knew only the last one.
+  Short facts in Chinese and Japanese weren't saved at all, and facts about people were in files such as `people/the.og`.
+- Root cause: `_slugify` kept only ASCII letters, so each Hindi name became `node`, and a fact with a name that exists gets the new text.
+  An empty project name became `node` too, so personal facts were filed under `projects/node.og`.
+  The least lengths were counted in characters, and a person's file was named after the first word of the sentence.
+- Fix: A name keeps the letters, marks, and digits of every script, and the least lengths are counted in bytes.
+  A fact without a project has none, and the model names the person.
+- Avoid: Test each rule about names or lengths with a script other than Latin.
+- Locked by: `tests/unit/core/test_memory_fact_extraction.py`.
+
+### BB-397: Hachi forgot where the user lives after a few weeks
+
+- Symptom: "Suggest one outdoor place near home" got a question back, or a place in the wrong city, though Hachi had been told about the move.
+- Root cause: The prompt held the 25 newest facts of the profile, and newer facts of any kind pushed the home out.
+  Recall couldn't bring it back, because the question doesn't resemble the fact.
+- Fix: Extraction marks the few facts that matter in most conversations.
+  Up to 10 of them come first in every prompt, whichever file they are in.
+- Avoid: When a limit decides what the model sees, order by what the reader needs, not only by age.
+  Test memory with months of facts, and with questions that don't name the fact.
+- Locked by: `tests/unit/core/test_memory_fact_extraction.py`.

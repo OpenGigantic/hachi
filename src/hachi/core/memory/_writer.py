@@ -20,6 +20,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -62,18 +63,19 @@ class MemoryNode:
     updated: str = ""
     # The name of the older node that this one replaces.
     supersedes: str = ""
+    # Whether it matters in most conversations, such as where the user lives.
+    always: bool = False
 
 
 # ---------------------------------------------------------------------------
 # OG serialization helpers
 # ---------------------------------------------------------------------------
 
-_UNSAFE_NAME_RE = re.compile(r"[^a-zA-Z0-9_\-]")
-
 
 def _slugify(text: str, max_len: int = 48) -> str:
-    """Convert arbitrary text into a safe OG node-name / file-stem slug."""
-    slug = _UNSAFE_NAME_RE.sub("-", text.lower().strip())
+    """Convert text in any script into a safe OG node-name / file-stem slug (BB-396)."""
+    lowered = unicodedata.normalize("NFC", text.lower().strip())
+    slug = "".join(c if c in "_-" or unicodedata.category(c)[0] in "LMN" else "-" for c in lowered)
     slug = re.sub(r"-+", "-", slug).strip("-")
     return slug[:max_len] or "node"
 
@@ -111,6 +113,8 @@ def _node_block(node: MemoryNode, session_id: str = "") -> str:
         lines.append(f"->[:evidence=session:{node.session_id or session_id}]")
     if node.status:
         lines.append(f"->[:status={node.status}]")
+    if node.always:
+        lines.append("->[:always=true]")
     if node.supersedes:
         lines.append(f"->[:supersedes={_one_line(node.supersedes)}]")
     # Write typed edge declarations.
@@ -479,7 +483,7 @@ def _append_blocks(path: Path, blocks: list[str]) -> None:
 
 
 def _update_dense(path: Path, node: MemoryNode) -> None:
-    """Replace the whole ``::dense`` text of an existing node in place (BB-143)."""
+    """Replace the whole ``::dense`` text of an existing node in place, and its time (BB-143)."""
     text = _read_file(path)
 
     # The text runs to the next block or node marker, or to the end of the file.
@@ -490,5 +494,8 @@ def _update_dense(path: Path, node: MemoryNode) -> None:
     )
     dense = _inert(node.dense)
     new_text = pattern.sub(lambda m: m.group(1) + dense + "\n", text, count=1)
+    new_text = _with_edge(new_text, node.name, key="updated", value=node.updated or _ts())
+    if node.always:
+        new_text = _with_edge(new_text, node.name, key="always", value="true")
     if new_text != text:
         _write_file(path, new_text)
