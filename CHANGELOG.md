@@ -4,6 +4,15 @@ This file records notable changes to Hachi.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 Until 1.0, a minor version can include breaking changes.
 
+## Unreleased
+
+### Fixed
+
+- A model call that you stop while a fallback model answers counts under that model and at its price, and so does an image that a fallback model looked at.
+- Tries that broke off during the model's thinking or a tool call's arguments count toward the spend and the caps, and so does an image tool's model call that you stop.
+- Stopping while Hachi is still connecting to the model's server no longer counts a call.
+- A stopped call in a long conversation counts about what the provider bills, instead of up to 31 times as much.
+
 ## 0.4.0 - 2026-12-23
 
 ### Added

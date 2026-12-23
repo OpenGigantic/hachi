@@ -35,6 +35,7 @@ from hachi.core.agent._tool_arguments import without_nulls
 from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, TOOL_THREAD_PREFIX, ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, unfinished_note
+from hachi.core.agent._unfinished_calls import ChatCalls
 from hachi.core.events import (
     BUDGET_EXCEEDED,
     BUDGET_UNENFORCED,
@@ -49,7 +50,6 @@ from hachi.core.llm import (
     Message,
     ModelCallStoppedError,
     ToolCall,
-    keep_what_arrived,
     pause,
     repair_json,
     repair_text,
@@ -441,6 +441,7 @@ class ExecutionLoop:
         self.on_event = on_event or (lambda *a, **kw: None)
         self.skill_engine = skill_engine
         self.cost_tracker = cost_tracker
+        self._calls = ChatCalls(lambda: self.cost_tracker)
         # Optional ModelRouter. When None, the loop uses llm_client directly (back-compat).
         self.router = router
         # Optional hot-reload store; None disables snapshot polling.
@@ -1103,7 +1104,7 @@ class ExecutionLoop:
                         span("llm.generate", model=_llm_model),
                         stoppable_by(self._cancel_event, self._wall_deadline),
                     ):
-                        response = keep_what_arrived(self._stream_generate, _on_delta, **gen_kwargs)
+                        response = self._calls.ask(self._stream_generate, _on_delta, **gen_kwargs)
                         if response is None:
                             # Defense in depth: a resilient/streaming provider path can
                             # complete with a None value instead of raising when the
@@ -1138,8 +1139,7 @@ class ExecutionLoop:
                 # Account for token usage / estimated cost and surface it live.
                 if self.cost_tracker is not None:
                     model_name = response.model or getattr(self._turn_client, "model", "unknown")
-                    usage = _spend_guard.usage_of(response, gen_kwargs)
-                    self.cost_tracker.record(model_name, usage, feature="chat")
+                    self.cost_tracker.record(model_name, response.usage, feature="chat")
                     self.on_event("usage", self.cost_tracker.snapshot().to_dict())
                     # Per-call cache/cost breakdown (hit-rate + fresh/cached/no-cache
                     # spread) so cache effectiveness is observable per request as well
@@ -1147,7 +1147,7 @@ class ExecutionLoop:
                     try:
                         self.on_event(
                             "cache_metrics",
-                            self.cost_tracker.cache_metrics(model_name, usage),
+                            self.cost_tracker.cache_metrics(model_name, response.usage),
                         )
                     except Exception:
                         pass

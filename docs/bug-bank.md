@@ -5974,8 +5974,8 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: After a Stop or the time limit during an answer, `/spend` and the caps didn't know about that call, although the provider bills it.
   A sub-agent's call that the Stop ended was missing too, and an answer whose connection broke counted as 0 tokens.
 - Root cause: The provider tells what a call used only at the end of the answer, and the loop recorded nothing without it.
-- Fix: `record_cut_call` and `usage_of` estimate the prompt and the text that had arrived.
-  An unfinished tool call and thinking aren't in it, because the loop doesn't get to see them.
+- Fix: The loop counts such a call with an estimate of the prompt and of what had arrived.
+  BB-556 and BB-557 changed how it gets both.
 - Avoid: Each way to leave a paid call must record its cost.
 - Locked by: `test_a_call_that_is_cut_off_is_counted`, `test_a_call_whose_connection_breaks_is_counted`, `test_the_call_of_a_sub_agent_that_a_stop_ends_is_counted`.
 
@@ -5994,3 +5994,39 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `LLMResponse.model` names the fallback model that answered, and the loop records the cost under it.
 - Avoid: Book a cost under the model that answered, not under the one that was asked.
 - Locked by: `test_the_model_that_answered_is_the_one_that_is_paid`.
+
+### BB-555: A stopped call of a fallback model was counted under the first model
+
+- Symptom: After a Stop or a time limit while a fallback model was answering, `/spend` named the model that had failed and used its price.
+  With a free local model in front, a stopped call to a paid model counted as $0.
+  An image that a fallback model had looked at was always counted under the first model.
+- Root cause: The fix for BB-554 covered only replies that arrived in a chat.
+  The code for a stopped call and `DirectSpending` still asked the client for its model, and a chain answers with its first one.
+- Fix: The model comes from the request that was sent, and `CappedClient` records a reply under `LLMResponse.model`.
+- Avoid: When you fix where a cost is booked, look for every place that books one.
+- Locked by: `test_a_stop_while_a_fallback_answers_counts_the_fallback`, `test_a_stop_after_a_fallback_has_answered_counts_what_it_reported`, `test_an_image_counts_under_the_model_that_looked_at_it`, `test_a_call_outside_a_session_costs_what_the_fallback_costs`.
+
+### BB-556: Paid tries without a reply weren't counted, and a call that was never sent was
+
+- Symptom: When the connection broke during the thinking or the arguments of a tool call, three paid tries counted as none.
+  A Stop during the model call of an image tool left no record.
+  A Stop while Hachi was still connecting to the server counted a whole prompt, although nothing was sent.
+- Root cause: The loop and `CappedClient` see only the outcome of a call, not the requests behind it.
+  Retries and fallback models can send several, and some break off before any text.
+- Fix: `ModelHttpClient` logs each request, whether it is out, and what arrived of its answer.
+  `count_unfinished_calls` records each one that the provider bills, except the one that the reply came from.
+  The `trace` extension of httpcore tells when a request is out.
+- Avoid: Count requests where they are sent, not where their result is used.
+- Locked by: `tests/integration/test_unfinished_calls.py`, `test_a_stop_after_the_last_byte_does_not_make_the_request_unsent`.
+
+### BB-557: A stopped call in a long chat counted up to 31 times its cost
+
+- Symptom: After a Stop in a long conversation, `/spend` jumped by much more than a finished call costs, and a cap could end the session too early.
+- Root cause: The record used the estimate that the caps need before a call, which errs high.
+  It counts one token for every 2.5 bytes, and it ignores the provider's cache.
+- Fix: `best_estimate` takes the counts that the server had already sent.
+  Without them, it scales the estimate by what the last finished call to the same model reported.
+  It counts the repeated part as a cache read if that call used the cache less than 5 minutes ago.
+  The estimate before a call is unchanged.
+- Avoid: Don't record a worst case as a cost.
+- Locked by: `test_a_stop_in_a_long_chat_costs_about_what_a_finished_call_does`, `test_what_claude_says_at_the_start_of_an_answer_is_what_counts`, `tests/unit/core/agent/test_unfinished_calls.py`.

@@ -80,6 +80,20 @@ def test_nothing_is_sent_after_a_stop() -> None:
     assert connection.written == b""
 
 
+def test_a_stop_after_the_last_byte_does_not_make_the_request_unsent() -> None:
+    """BB-556: httpcore ends each request with an empty write, and a Stop could end that."""
+    connection = _Connection(silent_reads=0)
+    stream = _open(connection, encrypted=False)
+    stop = threading.Event()
+
+    with stoppable_by(stop):
+        stream.write(b"POST")
+        stop.set()
+        stream.write(b"")
+
+    assert connection.written == b"POST"
+
+
 def test_a_turn_inside_another_ends_with_either_stop() -> None:
     outer = threading.Event()
     outer.set()

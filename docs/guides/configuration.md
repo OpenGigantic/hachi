@@ -270,8 +270,13 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 - The prompt size is an estimate, because only the provider can count tokens exactly.
   Hachi counts one token for every 2.5 bytes of text, which is slightly more than `claude-haiku-5-5` bills for English text and tool definitions.
   Text that is mostly numbers, hashes, or encoded data can use more tokens than the estimate.
-- After a Stop or a time limit in the middle of an answer, the provider doesn't say what the call used, so Hachi counts an estimate.
-  It covers the prompt and the text that had arrived, but not an unfinished tool call or thinking that the model kept to itself, which some providers bill.
+- When a Stop, a time limit, or a broken connection ends a call early, the provider doesn't say what the call used in total, so Hachi counts an estimate.
+  It covers the prompt and what had arrived of the answer: text, visible thinking, and the arguments of a tool call.
+  It doesn't cover thinking that the model kept to itself, which some providers bill.
+  Hachi uses the token counts that the server had already sent, or else those of the last finished call to the same model in this conversation.
+  Without either, it counts one token for every 2.5 bytes at the full price, which can be more than the bill.
+- Each try whose answer had begun counts, also when a retry or a fallback model answers in the end.
+  A try that got no answer counts only if you stopped it, or the time limit did, after the whole request was sent.
 - An answer that Hachi has already paid for is returned even when it reaches a cap.
   The cap then stops the next call.
 - Background calls count toward the daily cap, and Hachi checks the session and daily caps before each one.

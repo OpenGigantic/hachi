@@ -138,10 +138,14 @@ class StoppableStream:
     def write(self, buffer: bytes, timeout: float | None = None) -> None:
         """Write *buffer*, unless a Stop came first.
 
+        httpcore ends a request with an empty write. The request is out by then, so a Stop
+        no longer holds that one back, and the call counts as sent (BB-556).
+
         Raises:
             ModelCallStoppedError: A Stop came first.
         """
-        _raise_if_stopped()
+        if buffer:
+            _raise_if_stopped()
         self._stream.write(buffer, timeout)
 
     def start_tls(self, *args: object, **kwargs: object) -> StoppableStream:
