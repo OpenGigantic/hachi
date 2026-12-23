@@ -3314,7 +3314,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Channel Inbound Channels  Channel  Inbound Post"
+                  "$ref": "#/components/schemas/ChannelInboundResponse"
                 }
               }
             }
@@ -5163,6 +5163,13 @@
             "type": "string",
             "title": "Sender Name",
             "default": ""
+          },
+          "message_id": {
+            "type": "string",
+            "maxLength": 256,
+            "title": "Message Id",
+            "description": "The service's own id for the message, such as Slack's event_id. Hachi runs a message with the same id only once.",
+            "default": ""
           }
         },
         "type": "object",
@@ -5172,6 +5179,37 @@
         ],
         "title": "ChannelInboundRequest",
         "description": "A message that a channel webhook delivers from an external service."
+      },
+      "ChannelInboundResponse": {
+        "properties": {
+          "channel": {
+            "type": "string",
+            "title": "Channel"
+          },
+          "recipient_id": {
+            "type": "string",
+            "title": "Recipient Id"
+          },
+          "reply": {
+            "type": "string",
+            "title": "Reply",
+            "description": "What to send to the sender. Send nothing if it is empty."
+          },
+          "duplicate": {
+            "type": "boolean",
+            "title": "Duplicate",
+            "description": "Whether Hachi had already accepted a message with this id.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "recipient_id",
+          "reply"
+        ],
+        "title": "ChannelInboundResponse",
+        "description": "The answer to an inbound message."
       },
       "ErasedMessages": {
         "properties": {
