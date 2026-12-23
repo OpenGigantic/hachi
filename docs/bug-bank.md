@@ -5211,3 +5211,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   The history takes at most half of it.
 - Avoid: When you test a provider, use its default settings, and look at what the model received.
 - Locked by: `tests/unit/core/llm/test_ollama_context.py`.
+
+### BB-477: The gate never finished when a script ran it in the background
+
+- Symptom: `scripts/preflight.py`, started with `&` in a script, stayed at "pytest (full suite)" without using the processor.
+- Root cause: A shell script lets a command that it starts with `&` ignore Ctrl+C, and Python keeps that setting.
+  `test_ctrl_c_stops_the_wait_at_once` sends itself a Ctrl+C and waits until it arrives.
+- Fix: The test sets Python's own Ctrl+C handler first, and puts the old one back.
+- Avoid: A test that sends a signal sets the handler that it needs.
+- Locked by: `test_ctrl_c_stops_the_wait_at_once`, run with Ctrl+C ignored.

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sys
 import webbrowser
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1022,9 +1024,20 @@ def test_serve_reports_session_activity_and_keeps_log_records_off_the_terminal(
     assert "for the log file" not in result.output + "".join(capfd.readouterr())
 
 
+@pytest.fixture
+def heeds_ctrl_c() -> Iterator[None]:
+    """Make Ctrl+C raise KeyboardInterrupt, also in a test run that a script started with ``&``.
+
+    A shell script lets such a command ignore Ctrl+C, and the test would wait forever (BB-477).
+    """
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
+@pytest.mark.usefixtures("heeds_ctrl_c")
 def test_ctrl_c_stops_the_wait_at_once() -> None:
     """BB-332: a wait on a lock ignores Ctrl+C on Windows until its timeout ends."""
-    import signal
     import threading
     import time
 
