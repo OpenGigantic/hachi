@@ -188,6 +188,7 @@ _CORE_TOOLS = frozenset(
     {
         "run_terminal_command",
         "read_file",
+        "find_files",
         "write_file",
         "search_skills",
         "peek_skill",

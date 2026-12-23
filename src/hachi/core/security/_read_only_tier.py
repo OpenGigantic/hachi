@@ -27,7 +27,7 @@ def _words(text: str) -> frozenset[str]:
 
 _READING_TOOLS = _words(
     # Files. The permission gate allows only commands that read, if the user enabled any.
-    "read_file list_attachments read_attachment run_terminal_command "
+    "read_file find_files list_attachments read_attachment run_terminal_command "
     # The web.
     "web_search extract_url "
     # Skills, roles, setup, and schedules.

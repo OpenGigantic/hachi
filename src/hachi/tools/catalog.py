@@ -10,6 +10,7 @@ from __future__ import annotations
 from hachi.tools.browser_tools import register_browser_tools
 from hachi.tools.config_tools import register_config_tools
 from hachi.tools.delegation_tools import register_delegation_tools
+from hachi.tools.file_search import register_file_search
 from hachi.tools.file_tools import register_file_tools
 from hachi.tools.google_tools import register_google_tools
 from hachi.tools.memory_tools import register_session_tools
@@ -32,6 +33,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         register_fn=lambda d: register_os_tools(
             d.tool_registry, d.gate, checkpoints=d.checkpoint_manager
         ),
+    ),
+    ToolSpec(
+        name="file_search",
+        register_fn=lambda d: register_file_search(d.tool_registry, d.gate),
     ),
     ToolSpec(
         name="og",
