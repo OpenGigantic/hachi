@@ -5972,6 +5972,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: After a Stop or the time limit during an answer, `/spend` and the caps didn't know about that call, although the provider bills it.
 - Root cause: The provider tells what a call used only at the end of the answer, and the loop recorded nothing without it.
 - Fix: `record_cut_call` estimates the prompt and the text that had arrived.
-  It uses the estimate that the caps use, which is slightly high.
+  Thinking that the model hadn't shown isn't in it, because nothing tells Hachi about it.
 - Avoid: Each way to leave a paid call must record its cost.
 - Locked by: `test_a_call_that_is_cut_off_is_counted`.
