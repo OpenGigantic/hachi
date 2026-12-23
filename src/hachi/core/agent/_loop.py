@@ -1016,7 +1016,8 @@ class ExecutionLoop:
                 _clear_fn = getattr(self.memory, "clear_stale_tool_results", None)
                 if callable(_estimate_fn) and callable(_clear_fn):
                     _pre_gen_tokens = _estimate_fn()
-                    if _pre_gen_tokens > _PRE_GEN_TRIM_THRESHOLD:
+                    _scale = getattr(self.memory, "scale_to_budget", int)
+                    if _pre_gen_tokens > _scale(_PRE_GEN_TRIM_THRESHOLD):
                         _extra_cleared = _clear_fn(keep_recent_messages=3, min_chars=200)
                         if _extra_cleared:
                             self.on_event(

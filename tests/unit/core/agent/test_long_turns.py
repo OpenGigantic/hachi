@@ -64,7 +64,7 @@ def _after_a_first_turn(**limits: int) -> MemoryManager:
 def test_each_step_of_a_long_turn_sees_the_request() -> None:
     model = _Reader(parts=30)
 
-    answer = _run(model, _after_a_first_turn())
+    answer = _run(model, _after_a_first_turn(max_active_messages=30))
 
     assert answer == "MARZIPAN"
     assert [step for step, sent in enumerate(model.requests, 1) if REQUEST not in sent] == []
@@ -73,7 +73,7 @@ def test_each_step_of_a_long_turn_sees_the_request() -> None:
 def test_the_last_step_of_a_long_turn_sees_what_each_step_found() -> None:
     model = _Reader(parts=30)
 
-    _run(model, _after_a_first_turn())
+    _run(model, _after_a_first_turn(max_active_messages=30))
 
     last = model.requests[-1]
     assert [part for part in range(1, 31) if str(1000 + part) not in last] == []
@@ -82,7 +82,7 @@ def test_the_last_step_of_a_long_turn_sees_what_each_step_found() -> None:
 def test_the_first_turn_of_a_conversation_keeps_its_first_result() -> None:
     model = _Reader(parts=30)
 
-    _run(model, MemoryManager())
+    _run(model, MemoryManager(max_active_messages=30))
 
     assert "1001" in model.requests[-1]
     assert "unavailable" not in model.requests[-1]

@@ -2750,3 +2750,26 @@ Vectors for them would also need another table, background work, and code that d
 Revisit both if a fixed weight wins on the `heldout` half, which wasn't scored.
 On `dev`, a vector weight of 0.6 for facts lost nothing in the first place of the memory recall benchmark and gained 0.047 on whole exchanges, and 0.3 for past messages gained 0.042.
 Those two weights were picked after seeing these same results, so the gains may be too high.
+
+## The history takes 60,000 tokens when the model accepts them (2026-12-23)
+
+Found.
+The history of a conversation was shortened at 24,000 tokens or 30 messages, for every model.
+A long task reached that after 14 steps (BB-466), although most models accept 128,000 tokens or more.
+Old tool results were already removed at 12,000 tokens.
+
+Decided.
+This replaces the numbers of "Token-based window management".
+The history may take half of the model's context window, and at most 60,000 tokens.
+The model registry knows the window.
+A model that it doesn't know, such as a local one, keeps 24,000 tokens.
+`HACHI_MAX_ACTIVE_TOKENS` still sets another budget.
+The thresholds that remove old tool results grow with the budget: to 30,000 and 40,000 tokens.
+The number of messages is limited to 200 instead of 30.
+A turn may take 50 steps instead of 15, and 100 tool calls instead of 50.
+
+Why.
+With 60,000 tokens the history holds about 30 full tool results, and the whole prompt stays under 100,000 tokens, where Claude Haiku 5.5 costs more.
+A larger history costs more for each step, but the provider reads most of it from its cache at a tenth of the price or half of it.
+A chat without tools seldom gets that long.
+The other limits still end a turn that goes wrong: the caps for cost and tokens, 10 minutes, 100 tool calls, and 3 identical calls in a row.

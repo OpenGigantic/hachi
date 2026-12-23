@@ -295,24 +295,7 @@ _TOOL_RESULT_CLEAR_TOKENS = 12000
 # wording tells the model the output is recoverable by re-running the tool.
 _CLEARED_TOOL_RESULT = _checkpoint.CLEARED_RESULT
 
-# Default token budget for the active conversation history.  Compaction fires when
-# estimated token count exceeds this value *even if* the message count is still under
-# _max_active_messages. This prevents the "few huge messages blow the context window"
-# cliff.
-#
-# Rationale for 24 000:
-#   - Anthropic claude-3-* models have a 200 000-token context window, but we want
-#     *headroom* for system prompt, tool definitions, and the ongoing assistant turn.
-#   - A conservative upper bound for those fixed costs is ~8 000 tokens (large system
-#     prompt + all tool schemas).  Compacting at 24 000 leaves ~168 000 tokens for
-#     the in-flight turn, well under any provider's hard limit.
-#   - 24 000 tokens ≈ ~96 000 characters under the 4 chars/token heuristic.  A
-#     typical large tool output (e.g. a 5 000-line grep result) is ~20 000 chars /
-#     5 000 tokens, so this budget can comfortably hold several such results before
-#     triggering.
-#   - Overridable via the ``max_active_tokens`` constructor arg or the
-#     ``HACHI_MAX_ACTIVE_TOKENS`` environment variable.
-_MAX_ACTIVE_TOKENS: int = 24_000
+_MAX_ACTIVE_TOKENS: int = _history_window.DEFAULT_BUDGET
 
 # The most characters of dropped messages that the model reads to summarize them.
 _TRANSCRIPT_CHARS = 40_000
@@ -344,10 +327,12 @@ class MemoryManager:
 
     def __init__(
         self,
-        max_active_messages: int = 30,
+        max_active_messages: int = 200,
         max_active_tokens: int | None = None,
         job_queue: Any | None = None,
         llm_client: Any | None = None,
+        *,
+        context_window: int | None = None,
     ):
         """Initialize the memory manager.
 
@@ -358,17 +343,17 @@ class MemoryManager:
             max_active_tokens: Estimated-token budget for the active conversation history.
                                Compaction fires when ``estimate_token_count()`` exceeds
                                this value, even if the message count is still under
-                               ``max_active_messages``.  Defaults to the module-level
-                               ``_MAX_ACTIVE_TOKENS`` constant (24 000), overridable via
-                               the ``HACHI_MAX_ACTIVE_TOKENS`` environment variable.
-                               Pass an explicit value to override both the constant and
-                               the environment variable.
+                               ``max_active_messages``.  An explicit value comes before the
+                               ``HACHI_MAX_ACTIVE_TOKENS`` environment variable, and that
+                               before the budget that fits *context_window*.
             job_queue: Optional durable JobQueue for background work.
                        sync_turn() requires a job queue; without one, memory extraction
                        is disabled and a WARNING is logged.
             llm_client: Optional shared LLM client.  When provided,
                         structured summaries reuse this client's already-open HTTP/TLS
                         connection.  Falls back to get_llm_client() when None.
+            context_window: The most tokens that the model accepts, or None if that isn't
+                            known.
             strict_errors: When True (default), memory write errors are surfaced loudly
                            via the job queue failure pipeline instead of being swallowed.
                            Set to False only in tests or debugging scenarios.
@@ -381,12 +366,14 @@ class MemoryManager:
         # Token-based compaction budget.  Resolution order:
         #   1. Explicit constructor arg (highest priority)
         #   2. HACHI_MAX_ACTIVE_TOKENS env var
-        #   3. Module-level _MAX_ACTIVE_TOKENS constant
+        #   3. The budget that fits the model's context window
         if max_active_tokens is not None:
             self._max_active_tokens: int = max_active_tokens
         else:
             env_val = read_env("HACHI_MAX_ACTIVE_TOKENS")
-            self._max_active_tokens = int(env_val) if env_val else _MAX_ACTIVE_TOKENS
+            self._max_active_tokens = (
+                int(env_val) if env_val else _history_window.choose_budget(context_window)
+            )
         self._last_user_query: str = ""
         self._request: Message | None = None  # What the user asked for in the running turn.
         self.job_queue = job_queue
@@ -673,6 +660,10 @@ class MemoryManager:
         others = self.estimate_token_count() - _history_window.count_tokens(request)
         return others > self._max_active_tokens
 
+    def scale_to_budget(self, tokens: int) -> int:
+        """Return a threshold for this history that was chosen for the default budget."""
+        return tokens * self._max_active_tokens // _MAX_ACTIVE_TOKENS
+
     @property
     def _steps_size(self) -> int:
         """The most characters for the list of dropped steps, about an eighth of the budget."""
@@ -764,7 +755,7 @@ class MemoryManager:
             self._sliding_window_compact()
             compacted = True
 
-        if self.estimate_token_count() > _TOOL_RESULT_CLEAR_TOKENS:
+        if self.estimate_token_count() > self.scale_to_budget(_TOOL_RESULT_CLEAR_TOKENS):
             tool_results_cleared = self.clear_stale_tool_results()
 
         history_repaired = self.repair_tool_pairs()

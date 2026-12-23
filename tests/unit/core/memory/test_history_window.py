@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from hachi.core.llm import BaseLLMClient, LLMResponse, Message, TokenUsage
 from hachi.core.memory import MemoryManager
 from hachi.core.security import guard_untrusted
@@ -151,3 +153,33 @@ def test_loading_another_skill_keeps_what_was_said_before() -> None:
 
     assert "My budget is 1,200 euros." in _text(memory)
     assert memory.history[-1].content == "Now write the email."
+
+
+@pytest.mark.parametrize(
+    ("context_window", "budget"),
+    [(None, 24_000), (32_000, 16_000), (128_000, 60_000), (1_000_000, 60_000)],
+)
+def test_the_history_takes_a_part_of_what_the_model_accepts(
+    context_window: int | None, budget: int
+) -> None:
+    memory = MemoryManager(
+        max_active_messages=10_000, llm_client=_Summarizer(), context_window=context_window
+    )
+    longest = 0
+    for turn in range(400):
+        _ask(memory, f"question {turn} " + "word " * 100, "answer " * 100)
+        longest = max(longest, memory.estimate_token_count())
+
+    assert 0.9 * budget < longest < budget + 200  # The newest question isn't counted.
+
+
+def test_old_results_stay_longer_when_the_model_accepts_more() -> None:
+    small, large = MemoryManager(), MemoryManager(context_window=1_000_000)
+    for memory in (small, large):
+        _ask(memory, "Hello")
+        for number in range(10):
+            _use_tool(memory, number, f"room {100 + number} " + "is big " * 1_000)
+        memory.prepare_for_turn()
+
+    assert "room 100" not in _text(small)
+    assert "room 100" in _text(large)

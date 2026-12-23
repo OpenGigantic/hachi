@@ -17,6 +17,25 @@ _FEWEST_KEPT = 2  # A tool call and its result.
 _OPENING = 2  # The first question and its answer often say what the conversation is about.
 
 
+# Without a known context window, such as for a local model.
+DEFAULT_BUDGET = 24_000
+# Room for about 30 full tool results. The whole prompt then stays under 100,000 tokens, where
+# some models cost more.
+_LARGEST_BUDGET = 60_000
+
+
+def choose_budget(context_window: int | None) -> int:
+    """Return the most tokens that the history may take.
+
+    Args:
+        context_window: The most tokens that the model accepts, or None when that isn't known.
+            The other half is for the instructions, the tools, and the answer.
+    """
+    if context_window is None:
+        return DEFAULT_BUDGET
+    return min(context_window // 2, _LARGEST_BUDGET)
+
+
 def count_tokens(messages: Sequence[Message]) -> int:
     """Estimate the tokens that *messages* take."""
     return sum(_count_bytes(message.content) for message in messages) // _BYTES_PER_TOKEN
