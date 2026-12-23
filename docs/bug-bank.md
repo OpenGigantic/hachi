@@ -5560,3 +5560,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The answer says that the file had another encoding before.
 - Avoid: Mention every change to a user's file that nobody asked for.
 - Locked by: `test_a_changed_encoding_is_mentioned`.
+
+### BB-512: A denial made the model give up a task that it could do
+
+- Symptom: "Are there duplicate files in my Downloads?" ended with "python3 is blocked" in 7 of 12 runs of `hachi run`.
+- Root cause: Haiku 5.5 tried inline Python first.
+  Until BB-507, that failed as a wrong command, and the model went on with other tools.
+  Then it got a denial, and it took that for the end of the task.
+- Fix: When nobody can be asked, the denial says which tools and commands work without approval.
+  The request worked in 16 of 16 runs.
+- Avoid: Repeat live tests after a change of a message, because a model reads it as an instruction.
+- Locked by: `test_a_denial_says_what_works_without_a_person`.

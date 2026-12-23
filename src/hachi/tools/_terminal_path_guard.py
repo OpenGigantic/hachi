@@ -251,6 +251,9 @@ def _check_git_operands(
         for before, word in zip(["", *sub_args], sub_args, strict=False)
         if before not in texts and word.partition("=")[0] not in texts
     ]
+    # The path in `HEAD:../a` starts after the colon.
+    named = [word.partition(":")[2] for word in words if ".." in word.partition(":")[2]]
+    words = [*words, *named]
     outputs = [word for word in words if word.startswith("--output=")]
     denied = _check_words(gate, outputs, git_cwd, "write")
     if denied is None and subcommand in {"init", "clone"}:

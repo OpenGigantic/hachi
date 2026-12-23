@@ -987,7 +987,8 @@ class InteractivePermissionGate:
 
         return decision
 
-    def _can_ask(self) -> bool:
+    def can_ask(self) -> bool:
+        """Return whether a person can answer a request now."""
         return self._approval_handler is not None and self._attended()
 
     def preview_path(self, path: str, operation: str) -> PermissionResult:
@@ -996,14 +997,14 @@ class InteractivePermissionGate:
         if result.allowed or result.final:
             return result
         target = _resolve_path(path)
-        if self._can_ask() and (operation, str(target)) in self._allowed_session_paths:
+        if self.can_ask() and (operation, str(target)) in self._allowed_session_paths:
             result = PermissionResult(True, "Allowed for current runtime session.")
         oversized = self._base.size_denial(target) if operation in {"read", "write"} else None
         return oversized or result
 
     def check_path(self, path: str, operation: str) -> PermissionResult:
         result = self.preview_path(path, operation)
-        if result.allowed or result.final or not self._can_ask():
+        if result.allowed or result.final or not self.can_ask():
             return result
         target = str(_resolve_path(path))
         decision = self._request_decision(operation, "filesystem", target, result.reason)
@@ -1031,7 +1032,7 @@ class InteractivePermissionGate:
         hidden = self._base.blocked_pattern_denial(unwrapped(command))
         reasons = [result.reason for result in (verdict, hidden) if result and not result.allowed]
         reason = " ".join(dict.fromkeys([*reasons, *concerns]))
-        if not self._can_ask():
+        if not self.can_ask():
             return PermissionResult(False, reason)
         folder = _resolve_path(cwd or ".")
         denial = self._base.hard_command_denial(command, folder)
@@ -1067,7 +1068,7 @@ class InteractivePermissionGate:
             :class:`PermissionResult` with ``allowed`` and ``reason`` set.
         """
         verdict = self._base.require_action(action, summary, detail)
-        if verdict.allowed or not self._can_ask():
+        if verdict.allowed or not self.can_ask():
             return verdict
         decision = self._request_decision("action", action, summary, detail or summary)
         if decision.action in ("approve", "allow_once"):

@@ -249,7 +249,9 @@ def _unsafe_settings(
     folder: Path, environment: Mapping[str, str], *, as_written: bool
 ) -> str | None:
     """Return which settings of a repository's own config aren't known to be safe."""
-    listing = _git(folder, environment, "config", "--list", "--show-scope", "--name-only", "-z")
+    # An include counts as unsafe itself, so what it includes doesn't have to be read.
+    options = ("--list", "--no-includes", "--show-scope", "--name-only", "-z")
+    listing = _git(folder, environment, "config", *options)
     fields = listing.split("\0") if listing else []
     settings = list(zip(fields[::2], fields[1::2], strict=False))
     if ("command", "core.fsmonitor") not in settings:
@@ -258,18 +260,14 @@ def _unsafe_settings(
             "may be damaged, or Git may be older than 2.31."
         )
     unsafe = dict.fromkeys(
-        key
+        f"'{key}'"
         for scope, key in settings
         if scope in {"local", "worktree"} and not _is_safe_setting(key, as_written=as_written)
     )
     if not unsafe:
         return None
-    # What follows an include can be the text of a file that the agent may not read.
-    keys = list(unsafe)
-    end = next((index for index, key in enumerate(keys) if key.startswith("include")), len(keys))
-    named = ", ".join(f"'{key}'" for key in keys[: end + 1])
     return (
-        f"The Git config of the repository in '{folder}' sets {named}. That isn't "
+        f"The Git config of the repository in '{folder}' sets {', '.join(unsafe)}. That isn't "
         "known to be safe, and Git settings can run arbitrary code."
     )
 
@@ -371,20 +369,16 @@ def _find_risks(
 ) -> list[str]:
     """Return what in the repositories could run a program."""
     risks = [_unsafe_settings(folder, environment, as_written=as_written) for folder in folders]
-    if "commit" in args[:2]:
+    active = dict.fromkeys(name for folder in folders for name in _active_hooks(folder))
+    if as_written and active:
+        risks.append(f"This repository has hooks ({', '.join(active)}) that can run any code.")
+    on_commit = [name for name in active if name in _COMMIT_HOOKS]
+    if on_commit and not as_written and "commit" in args[:2]:
         # A commit without its hooks would skip checks that the repository relies on.
-        active = (
-            [name for name in _active_hooks(folders[0]) if name in _COMMIT_HOOKS] if folders else []
+        risks.append(
+            f"This repository runs hooks on commit ({', '.join(on_commit)}), and a hook can run "
+            "arbitrary code. Commit from your own terminal instead."
         )
-        if active:
-            risks.append(
-                f"This repository runs hooks on commit ({', '.join(active)}), and a hook can run "
-                "arbitrary code. Commit from your own terminal instead."
-            )
-    elif as_written:
-        named = dict.fromkeys(name for folder in folders for name in _active_hooks(folder))
-        if named:
-            risks.append(f"This repository has hooks ({', '.join(named)}) that can run any code.")
     return [risk for risk in risks if risk is not None]
 
 

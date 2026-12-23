@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 
@@ -43,6 +43,7 @@ class _Computer:
         self.desk = home / "Desktop"
         self.asked: list[str] = []
         self.blocked = [home / ".keys"]
+        self.decision: Literal["approve", "deny"] = "approve"
         self.meanwhile: Callable[[], None] | None = None
         for name, text in {
             ".keys/id": KEY,
@@ -69,7 +70,7 @@ class _Computer:
             self.asked.append(request.reason)
             if self.meanwhile is not None:
                 self.meanwhile()
-            return PermissionDecision(action="approve")
+            return PermissionDecision(action=self.decision)
 
         gate = PermissionGate(rules)
         asking = InteractivePermissionGate(gate, approval_handler=_approve) if asks else gate
@@ -355,15 +356,17 @@ def test_a_person_learns_what_the_settings_of_a_repository_would_start(
 
 @NEEDS_GIT
 @NEEDS_LINKS
-def test_a_person_learns_about_the_hooks_of_a_repository(computer: _Computer) -> None:
-    hook = computer.repository() / ".git" / "hooks" / "post-checkout"
-    hook.parent.mkdir(exist_ok=True)
-    hook.write_text("#!/bin/sh\n", encoding="utf-8")
-    hook.chmod(0o755)
+@pytest.mark.parametrize("command", ["git checkout main", "git commit --allow-empty -m x"])
+def test_a_person_learns_about_the_hooks_of_a_repository(computer: _Computer, command: str) -> None:
+    hooks = computer.repository() / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    for name in ("pre-commit", "post-commit", "post-checkout"):
+        (hooks / name).write_text("#!/bin/sh\n", encoding="utf-8")
+        (hooks / name).chmod(0o755)
 
-    computer.run("git checkout main", str(computer.desk / "repo"), asks=True)
+    computer.run(command, str(computer.desk / "repo"), asks=True)
 
-    assert "post-checkout" in computer.asked[0]
+    assert "post-checkout, post-commit, pre-commit" in computer.asked[0]
 
 
 @NEEDS_GIT
@@ -550,3 +553,32 @@ def test_a_blocked_folder_is_known_by_its_place_before_it_exists(tmp_path: Path)
 
     assert not verdict.allowed
     assert verdict.final
+
+
+@pytest.mark.parametrize("command", ["python3 -c 'import os; print(1)'", "shasum note.txt"])
+def test_a_denial_says_what_works_without_a_person(computer: _Computer, command: str) -> None:
+    """Haiku 5.5 took the bare denial for the end of its task in 7 of 12 runs."""
+    assert "find, work without approval" in computer.run(command)
+    assert "find, work without approval" in computer.call("run_shell_script", script="ls | wc")
+    assert "without approval" not in computer.run("cat ../.keys/id")
+
+
+def test_a_person_who_says_no_has_the_last_word(computer: _Computer) -> None:
+    computer.decision = "deny"
+
+    assert "without approval" not in computer.run("shasum note.txt", asks=True)
+
+
+@NEEDS_GIT
+def test_the_path_after_a_colon_is_checked(computer: _Computer) -> None:
+    folder = computer.repository()
+    (folder / "docs").mkdir()
+    (folder / "docs" / "a.md").write_text("alpha", encoding="utf-8")
+    (folder / "b.md").write_text("beta", encoding="utf-8")
+    for arguments in (("add", "."), ("commit", "-qm", "first")):
+        subprocess.run(["git", *arguments], cwd=folder, check=True)
+
+    assert "beta" in computer.run("git show HEAD:../b.md", str(folder / "docs"))
+    for place in (".keys/id", "private/diary.txt"):
+        answer = computer.run(f"git show :../../{place}", str(folder))
+        assert answer.startswith("Permission Denied")
