@@ -118,3 +118,42 @@ def test_a_default_that_the_user_names_stays(decoy: ModelServer, chosen: ModelSe
     configure(chosen, "openai-compatible", "own-model", more='[routing]\ndefault_model = "big"\n')
 
     assert get_routing()["default_model"] == "big"
+
+
+@pytest.mark.parametrize("saved_before", [False, True])
+def test_another_model_is_used_with_routing_too(
+    decoy: ModelServer, chosen: ModelServer, boot: Callable[[], AgentSession], saved_before: bool
+) -> None:
+    """BB-548: the command said that it had set the model, and chats went to the old one."""
+    configure(chosen, "openai-compatible", "model-a", more="[routing]\nauto = true\n")
+    if saved_before:
+        write_global_config(load_effective_config())
+
+    CliRunner().invoke(app, ["config-set", "provider.model", "model-b"])
+    boot().chat("Hello")
+
+    assert [model for model, _key in chosen.chats] == ["model-b"]
+
+
+def test_the_default_that_the_web_form_sends_back_follows_the_provider(
+    decoy: ModelServer, chosen: ModelServer
+) -> None:
+    """BB-548: the form shows the model in use, and saving it made that model the default."""
+    configure(chosen, "openai-compatible", "model-a")
+    set_routing("model-a", {"coding": ["other"]})
+
+    CliRunner().invoke(app, ["config-set", "provider.model", "model-b"])
+
+    assert get_routing()["default_model"] == "model-b"
+
+
+def test_a_default_that_another_setting_names_is_pointed_out(
+    decoy: ModelServer, chosen: ModelServer
+) -> None:
+    """BB-548: without a word, the new model wasn't used."""
+    configure(chosen, "openai-compatible", "own", more='[routing]\ndefault_model = "big"\n')
+
+    said = CliRunner().invoke(app, ["config-set", "provider.model", "new"]).output
+
+    assert "big" in said
+    assert "default_model" in said

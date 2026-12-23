@@ -279,6 +279,22 @@ def _set_switch(cfg: ResolvedConfig, key: str, value: str) -> None:
     setattr(cfg.permissions.ask_before, key.removeprefix(_SWITCHES), value == "true")
 
 
+def _set_model(config: ResolvedConfig, model: str) -> str | None:
+    """Use *model* for chats, and return a notice if the routing settings name another one."""
+    from hachi.gateway.provider_routing import retarget_routing_candidates
+
+    routing = config.routing
+    if routing is not None:
+        retarget_routing_candidates(routing, config.provider.model, model)
+    config.provider.model = model
+    if routing is None or routing.default_model in {None, "", model}:
+        return None
+    return (
+        f"Chats still use {routing.default_model}, because default_model under [routing] in "
+        "settings.toml names it. Remove that line to use the new model."
+    )
+
+
 def config_set(
     key: str = typer.Argument(..., help="Dot-separated key, e.g. provider.model."),
     value: str = typer.Argument(..., help="New value (always stored as a string or parsed)."),
@@ -296,9 +312,10 @@ def config_set(
     """
     canonical = _CONFIG_KEY_ALIASES.get(key, key)
     cfg = _load_or_exit(canonical, value)
+    notice: str | None = None
     try:
         if canonical == "provider.model":
-            cfg.provider.model = value
+            notice = _set_model(cfg, value)
         elif canonical == "provider.base_url":
             cfg.provider.base_url = value
         elif canonical == "permissions.tier":
@@ -322,7 +339,7 @@ def config_set(
         raise typer.Exit(1) from exc
 
     write_global_config(cfg)
-    notice = _save_tier(value) if canonical == "permissions.tier" else None
+    notice = _save_tier(value) if canonical == "permissions.tier" else notice
 
     if as_json:
         print(json.dumps({"key": key, "value": value, "ok": True}))

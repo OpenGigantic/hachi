@@ -5807,7 +5807,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   If a Claude provider was set up too, every chat went to it, and otherwise Hachi warned and used the right model.
   A save wrote the wrong default to `settings.toml` for good.
 - Root cause: The section's default was a fixed model name, and nothing compared it with the provider.
-- Fix: `ResolvedConfig` sets it to the `model` in `[provider]` when the section doesn't name one, and so does `set_routing`.
+- Fix: `RoutingSettings.default_model` is None when the section doesn't name one, and then `RoutingPolicy` uses the `model` in `[provider]`.
 - Avoid: A default that depends on another setting must be worked out where both are known.
 - Locked by: `test_routing_without_a_default_uses_the_model_of_the_provider`, `test_routing_without_a_default_does_not_move_chats_to_another_provider`, `test_a_save_keeps_the_default_of_routing_right`, `test_routing_that_is_saved_without_a_default_uses_the_model_of_the_provider`.
 
@@ -5923,3 +5923,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   `hachi run` says that a command is still running.
 - Avoid: Expect the same signal more than once, and try a real shell in a real window.
 - Locked by: `test_a_second_signal_does_not_cut_the_end_short`, `test_a_running_command_is_named_and_a_later_signal_ends_it_all`.
+
+### BB-548: With `[routing]`, changing the model had no effect
+
+- Symptom: `hachi config-set provider.model` reported success, and chats still went to the old model.
+  Setup and an edit of `[provider]` by hand did the same after any other save.
+- Root cause: BB-536 copied the provider's model into the routing settings when they were loaded.
+  Every save then wrote the copy to `settings.toml`, where it looked like the user's choice.
+- Fix: The routing settings keep "not set" as None, also in a save, and the model is looked up when it's used.
+  The command names a `default_model` that still wins.
+- Avoid: Don't fill in a derived value where settings are loaded, because a save makes it permanent.
+- Locked by: `test_another_model_is_used_with_routing_too`, `test_the_default_that_the_web_form_sends_back_follows_the_provider`, `test_a_default_that_another_setting_names_is_pointed_out`.

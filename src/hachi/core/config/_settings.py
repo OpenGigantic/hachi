@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hachi.core.config._cost_caps import parse_cost_cap, parse_token_cap
 
@@ -352,8 +352,8 @@ class RoutingSettings(BaseModel):
     synthesizes back-compat behavior (single model for every capability).
 
     Attributes:
-        default_model: The fallback / session model id. :class:`ResolvedConfig` sets it to the
-            provider's model when the section doesn't name one.
+        default_model: The fallback / session model id. None follows the provider's model, also
+            after that changes.
         auto: When ``True``, derive smart-default policy from the registry (A1).
         capabilities: Explicit ordered candidate list per capability name.
         model_overrides: Extra :class:`~hachi.core.llm.ModelDescriptor`
@@ -363,7 +363,7 @@ class RoutingSettings(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    default_model: str = DEFAULT_MODEL
+    default_model: str | None = None
     auto: bool = False
     capabilities: dict[str, list[str]] = Field(default_factory=dict)
     model_overrides: list[Any] = Field(default_factory=list)
@@ -518,13 +518,6 @@ class ResolvedConfig(BaseModel):
     # section survives model_dump(). Without this field the section would be silently
     # dropped and TOML-registered MCP servers would never load.
     mcp_servers: dict[str, dict[str, Any]] = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def _route_to_the_provider(self) -> ResolvedConfig:
-        """Use the provider's model when ``[routing]`` names no default (BB-536)."""
-        if self.routing is not None and "default_model" not in self.routing.model_fields_set:
-            self.routing = self.routing.model_copy(update={"default_model": self.provider.model})
-        return self
 
 
 def default_config() -> ResolvedConfig:

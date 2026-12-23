@@ -57,7 +57,7 @@ def test_every_place_uses_the_same_default_model() -> None:
     settings = ResolvedConfig()
 
     assert settings.provider.model == DEFAULT_MODEL
-    assert RoutingSettings().default_model == DEFAULT_MODEL
+    assert RoutingSettings().default_model is None  # The provider's model is used.
     assert default_model_for("anthropic") == DEFAULT_MODEL
 
 
