@@ -31,6 +31,7 @@ from hachi.core.security._command_policy import refuse_command, refuse_repositor
 from hachi.core.security._read_only_tier import is_read_only, refuse_changes, refuse_operation
 from hachi.core.security._shown_path import shown_path
 from hachi.core.security._tier_rules import limit_rules, read_rules, tier_of
+from hachi.core.security._transfer_commands import SAME_COMMAND, transfer_exposure
 
 # ==========================================
 # Data Models (Immutable)
@@ -565,7 +566,7 @@ class PermissionGate:
             return PermissionResult(
                 False,
                 f"'{resolved}' is not in your allowed directories. "
-                "The user can allow its folder with hachi permissions --allow <folder>.",
+                "To allow its folder: hachi permissions --allow <folder>",
                 final=operation == "write" and not self._fs.allow_write,
             )
 
@@ -634,11 +635,12 @@ class PermissionGate:
                 )
         return None
 
-    def check_command(self, command: str) -> PermissionResult:
+    def check_command(self, command: str, cwd: str | None = None) -> PermissionResult:
         """Check if a terminal command is allowed to execute.
 
         Args:
             command: The raw shell command string.
+            cwd: The folder it runs in, which a copy or a move is checked against.
 
         Evaluation order:
             1. Is terminal enabled? → DENY if not.
@@ -720,7 +722,7 @@ class PermissionGate:
         # Allowed commands (executable name match)
         for ac in self._term.allowed_commands:
             expected = ac.lower().strip()
-            if executable_name == expected or executable_stem == expected:
+            if expected in {executable_name, executable_stem, SAME_COMMAND.get(executable_stem)}:
                 # Privileged sub-command guard (runs after allowlist match)
                 arg_tokens = [t.lower() for t in tokens[1:]]
                 if executable_stem == "git" and ("-c" in arg_tokens or "config" in arg_tokens):
@@ -759,13 +761,14 @@ class PermissionGate:
                 # _EXFIL_STEMS is retained because it still carries meaning: for
                 # path-taking commands, bare arguments are presumed to be
                 # filenames even before they exist on disk.
-                blocked_result = self._check_path_args(
-                    tokens[1:], assume_paths=executable_stem in _EXFIL_STEMS
-                )
+                takes_paths = executable_stem in _EXFIL_STEMS | SAME_COMMAND.keys()
+                blocked_result = self._check_path_args(tokens[1:], assume_paths=takes_paths)
                 if blocked_result is not None:
                     return blocked_result
 
-                return self._allow_unless(refuse_command(command), f"Command '{ac}' is allowed.")
+                place = (_resolve_path(cwd or "."), self._fs.blocked_paths)
+                refusal = refuse_command(command) or transfer_exposure(command, *place)
+                return self._allow_unless(refusal, f"Command '{ac}' is allowed.")
 
         return PermissionResult(
             False,
@@ -835,6 +838,17 @@ class PermissionGate:
             return [_HOME / "Desktop", _HOME / "Downloads", _HOME / "Documents"]
         return list(self._fs.allowed_paths)
 
+    def command_folder(self) -> Path:
+        """Return the folder that a command runs in when its call names none.
+
+        That is Hachi's own folder if commands may run there, or else the first allowed folder
+        that exists. People start Hachi in their home folder, which usually isn't allowed (BB-481).
+        """
+        here = Path.cwd()
+        may_stay = self._tier == "unrestricted" or self.check_path(str(here), "list").allowed
+        folders = () if may_stay else self._fs.allowed_paths
+        return next((path for path in folders if path.is_dir()), here)
+
     def get_system_prompt_injection(self) -> str:
         """Returns a system prompt block informing the LLM of its boundaries.
 
@@ -852,6 +866,7 @@ class PermissionGate:
 
         if self._term.enabled:
             lines.append("Terminal: ENABLED (some commands may be restricted)")
+            lines.append(f"Commands run in {self.command_folder()} unless you set cwd")
         else:
             lines.append("Terminal: DISABLED — do NOT use run_terminal_command")
 
@@ -943,6 +958,9 @@ class InteractivePermissionGate:
     def get_allowed_paths(self) -> list[Path]:
         return self._base.get_allowed_paths()
 
+    def command_folder(self) -> Path:
+        return self._base.command_folder()
+
     def get_system_prompt_injection(self) -> str:
         return self._base.get_system_prompt_injection()
 
@@ -1020,7 +1038,7 @@ class InteractivePermissionGate:
             cwd: The folder the command runs in, which the request then names.
             concerns: Why the command's paths need approval, one reason for each.
         """
-        verdict = self._base.check_command(command)
+        verdict = self._base.check_command(command, cwd)
         if verdict.final or (verdict.allowed and not concerns):
             return verdict
         hidden = self._base.blocked_pattern_denial(unwrapped(command))

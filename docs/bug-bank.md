@@ -5259,3 +5259,45 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't shorten the paths with `~` there.
   With a home folder in an unusual place, the model then refused 9 of 10 files in `Documents`.
 - Locked by: `test_the_model_learns_where_the_allowed_folders_are`.
+
+### BB-481: Started in the home folder, Hachi couldn't use the terminal at all
+
+- Symptom: "What's in my Downloads folder?" failed in 3 of 3 tries with `hachi run`, although Downloads was allowed.
+  In the web app, Hachi asked for approval before every `ls`, and up to 7 times to rename three photos.
+- Root cause: A command that names no folder runs in the folder that Hachi was started in.
+  That is usually the home folder, which isn't allowed itself, so the check of the working folder refused every command.
+- Fix: Such a command runs in the first allowed folder, and the system prompt names it.
+  Hachi's own folder is still used when commands may run there.
+  All other checks are the same as for a call that names the folder.
+- Avoid: Test with requests in plain words, from the folder where people start Hachi, and without full paths.
+- Locked by: `tests/unit/tools/test_command_folder.py`.
+
+### BB-482: A move of several files moved only the last one and reported success
+
+- Symptom: `mv a b folder` left `a` where it was, and the answer said that the move worked.
+  A copy or a move replaced an existing file without a word.
+  A copied folder held the text of a file outside the allowed folders if a link in it pointed there.
+  `cp` and `mv` were refused although `copy` and `move`, which do the same, were allowed.
+  `cat ~/file` and `find ~/folder` found nothing.
+- Root cause: Hachi carries out these commands itself, and used only the last two words.
+- Fix: `_copy_or_move.py` handles every file or none, refuses to replace a file unless the command has `-f`, and keeps links as links.
+  Allowing `copy` also allows `cp`, and `move` also allows `mv`.
+  `~` is expanded for every command.
+- Avoid: When Hachi replaces a program, test it with everything that the program accepts, or refuse the rest.
+- Locked by: `tests/unit/tools/test_copying_and_moving.py`.
+
+### BB-483: Hachi asked about a command that it never runs
+
+- Symptom: A person approved `mv a b && mv c d`, and Hachi then refused it, because `run_terminal_command` takes no shell operators.
+- Root cause: The permission check, which asks, ran before the check for operators.
+- Fix: The check for operators comes first.
+- Avoid: Ask a person last, after every check that can refuse without them.
+- Locked by: `test_a_command_that_never_runs_is_not_asked_about`.
+
+### BB-484: `move` and `copy` could create a blocked folder
+
+- Symptom: With the home folder allowed, `move pack/.ssh ~` created `~/.ssh` with the contents of a folder that the user never saw.
+- Root cause: The check for blocked folders that don't exist yet ran only for commands that aren't on the list of allowed ones.
+- Fix: It also runs for `cp`, `copy`, `mv`, and `move`, with the folder that the command runs in.
+- Avoid: A command on the list still needs every check that no approval can lift.
+- Locked by: `test_a_blocked_folder_that_does_not_exist_yet_cannot_be_created`.

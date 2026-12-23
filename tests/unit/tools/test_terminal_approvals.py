@@ -100,6 +100,16 @@ def test_an_approval_does_not_carry_over_to_another_folder(terminal: _Terminal) 
     assert len(terminal.asked) == 2
 
 
+def test_a_command_that_never_runs_is_not_asked_about(terminal: _Terminal) -> None:
+    """BB-483: a person approved `mv a b && mv c d`, and Hachi then refused it."""
+    command = "touch note && touch other"
+
+    result = terminal.call("run_terminal_command", command=command, cwd=str(terminal.allowed))
+
+    assert "Shell operators are not allowed" in result
+    assert terminal.asked == []
+
+
 def test_listing_a_folder_that_contains_a_blocked_one_asks(
     terminal: _Terminal, tmp_path: Path
 ) -> None:
