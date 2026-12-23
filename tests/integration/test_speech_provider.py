@@ -55,7 +55,9 @@ class Network:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         bearer = request.headers.get("Authorization", "").removeprefix("Bearer ")
-        self.sent.append((request.url.host, request.headers.get("xi-api-key") or bearer))
+        # The address can be the one that the name was checked to have, so read the name.
+        host = request.headers["Host"]
+        self.sent.append((host, request.headers.get("xi-api-key") or bearer))
         if request.url.path.endswith("/transcriptions"):
             return httpx.Response(200, json={"text": "The meeting is at noon."})
         return httpx.Response(200, content=b"audio")

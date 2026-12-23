@@ -1617,10 +1617,17 @@ class AgentSession:
         return response  # guaranteed str by the `or ""` normalization above
 
     def _save_last_spend(self) -> None:
-        """Save what a tool spent after the last turn (BB-385)."""
+        """Save what a tool spent after the last turn (BB-385).
+
+        Without new spend nothing is written, because an agent that was replaced still has
+        the totals from before the session's later turns.
+        """
+        tracker = self.loop.cost_tracker
         try:
-            if self.loop.cost_tracker and self._session_store and self._session_id:
-                record_session_spend(self.loop.cost_tracker, self._session_store, self._session_id)
+            if not tracker or not tracker.has_new_spend():
+                return
+            if self._session_store and self._session_id:
+                record_session_spend(tracker, self._session_store, self._session_id)
         except Exception:
             logger.warning("shutdown: failed to save the last spend", exc_info=True)
 

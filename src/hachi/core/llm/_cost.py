@@ -554,6 +554,10 @@ class CostTracker:
             self._cost += cost_usd
             self.spend_scope.recorded_usd += cost_usd  # The daily ledger holds it already.
 
+    def has_new_spend(self) -> bool:
+        """Return whether some of the cost isn't in the daily ledger yet."""
+        return self.snapshot().estimated_cost_usd > self.spend_scope.recorded_usd
+
     def record_voice(self, cost_usd: float) -> None:
         """Add a voice operation, which has a cost but no tokens.
 

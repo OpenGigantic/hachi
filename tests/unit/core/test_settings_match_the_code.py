@@ -43,9 +43,12 @@ class _Recorder(dict[str, Any]):
 
 @pytest.mark.usefixtures("anthropic_test_key")
 @pytest.mark.parametrize("kind", ["anthropic", "openai-compatible", "ollama", "groq"])
-def test_every_provider_setting_that_is_read_can_be_set(kind: str) -> None:
+def test_every_provider_setting_that_is_read_can_be_set(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """BB-377: ``provider.stream_usage`` was read, and dropped from the settings file."""
-    settings = _Recorder(kind=kind, model="m", api_key_env="UNSET_KEY", base_url="http://localhost")
+    monkeypatch.setenv("OWN_KEY", "key")
+    settings = _Recorder(kind=kind, model="m", api_key_env="OWN_KEY", base_url="http://localhost")
 
     create_llm_client(settings)
 
