@@ -151,6 +151,7 @@ def erase_forgotten(stores: Stores, may_erase_in: Callable[[str], bool] | None =
     ]
     for turn in kept:
         turns.forget(turn.session_id, turn.id, erase=True)
+        stores.jobs.forget_session(turn.session_id, turn.id)
     turns.drop_recalled([turn.text for turn in kept])
     turns.overwrite_deleted()
     return len(kept)

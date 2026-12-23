@@ -4308,6 +4308,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Each fact names the messages that taught it, and forgetting it takes them out of every search.
   Messages and answers that hold most of the fact's rare words in one passage are taken out too.
   A turn in which a tool forgot something isn't recalled or read for facts.
+  A file about a person or a project goes with its last fact, and erasing a turn also deletes its jobs, whose results can name what it was about.
 - Avoid: Before you delete something derived, find what it was derived from, and whether anything derives it again.
 - Locked by: `tests/integration/test_forgetting.py`.
 

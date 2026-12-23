@@ -170,7 +170,7 @@ def test_a_fact_forgotten_with_its_messages_leaves_nothing(
 
 
 def test_the_turn_that_forgets_a_fact_does_not_teach_it_again(
-    model: ModelServer, stores: Stores
+    isolated_hachi_home: Path, model: ModelServer, stores: Stores
 ) -> None:
     with run_gateway() as gateway:
         _tell(gateway)
@@ -178,8 +178,11 @@ def test_the_turn_that_forgets_a_fact_does_not_teach_it_again(
         model.calls = [call]
         _tell(gateway, f"Forget that my locker word is {SECRET}.")
         assert any("erase-forgotten" in request["body"] for request in model.requests)
-    assert stores.memory.search(SECRET) == []
-    assert stores.sessions.turns.search(SECRET, limit=5) == []
+        assert stores.memory.search(SECRET) == []
+        assert stores.sessions.turns.search(SECRET, limit=5) == []
+        # The turn itself names the secret, and so does the title of its conversation.
+        assert gateway.http.delete("/memory/forgotten").json() == {"erased": 2}
+    assert _files_with_the_secret(isolated_hachi_home) == []
 
 
 def test_a_message_taken_back_while_the_model_reads_it_teaches_nothing(

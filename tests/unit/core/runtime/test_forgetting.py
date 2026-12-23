@@ -99,6 +99,19 @@ def test_a_fact_keeps_each_message_that_taught_it(stores: Stores) -> None:
     assert [source.text for source in found] == ["I like tea.", "Tea again, please."]
 
 
+def test_the_file_about_a_person_goes_with_its_last_fact(stores: Stores) -> None:
+    said = _say(stores, "Meera is my therapist.")
+    node = MemoryNode(
+        name="therapist", role="person", dense="Meera is the user's therapist.", source=said
+    )
+    MemoryWriter(get_hachi_paths().memory_dir).write_nodes([node], said.session_id)
+    (file,) = (get_hachi_paths().memory_dir / "people").iterdir()
+
+    forget_fact(stores, f"people/{file.stem}:therapist")
+
+    assert not file.exists()
+
+
 def test_a_model_cannot_claim_a_source(stores: Stores) -> None:
     said = _say(stores, "I like tea.")
     claim = f"->[:said_in={said.session_id}/{said.message_id}]"

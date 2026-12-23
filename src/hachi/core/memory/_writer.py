@@ -493,8 +493,8 @@ def _write_file(path: Path, text: str) -> None:
 
 
 def _save_rest(path: Path, text: str) -> None:
-    """Save what is left of a file. A conversation's file goes away with its last node."""
-    if path.parent.name == "journal" and not _NODE_ID_RE.search(text):
+    """Save what is left of a file. One named after what it is about goes with its last node."""
+    if path.parent.name in {"journal", "people", "projects"} and not _NODE_ID_RE.search(text):
         path.unlink()
     else:
         _write_file(path, text)
