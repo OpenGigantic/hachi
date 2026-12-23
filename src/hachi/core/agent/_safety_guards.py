@@ -8,6 +8,7 @@ import json
 import time
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent._tool_time import ToolTime, tool_time
 from hachi.core.llm import stoppable_by
 from hachi.core.security import tool_approvals
 
@@ -51,6 +52,7 @@ def _run_in_turn(
     approvals: TurnApprovals | None,
     changes: MemoryChanges | None,
     stop: threading.Event | None,
+    limit: ToolTime,
     run: Callable[..., ToolOutcome],
     *args: object,
 ) -> ToolOutcome:
@@ -61,7 +63,7 @@ def _run_in_turn(
     """
     from hachi.core.memory import watch_memory
 
-    with tool_approvals(approvals), stoppable_by(stop), watch_memory(changes):
+    with tool_approvals(approvals), stoppable_by(stop), watch_memory(changes), tool_time(limit):
         return run(*args)
 
 
@@ -86,6 +88,7 @@ class TurnToolGuard:
         self._last_signature: tuple[str, str] | None = None
         self._repeat_count = 0
         self._approvals: TurnApprovals | None = None
+        self._limits: dict[concurrent.futures.Future[ToolOutcome], ToolTime] = {}
 
     @classmethod
     def for_loop(cls, loop: _LoopGuardConfig) -> TurnToolGuard:
@@ -105,10 +108,12 @@ class TurnToolGuard:
         return await_tool_future(
             future,
             cancel_event=self._cancel_event,
-            wall_deadline=self._wall_deadline,
-            per_tool_timeout=self._per_tool_timeout,
+            limit=self._limits.get(future) or self._new_limit(),
             approvals=self._approvals,
         )
+
+    def _new_limit(self) -> ToolTime:
+        return ToolTime(self._per_tool_timeout, self._wall_deadline)
 
     def _rejection_reason(self, tool_call: ToolCall) -> str | None:
         if self._max_tool_calls > 0 and self._calls_in_turn >= self._max_tool_calls:
@@ -141,8 +146,8 @@ class TurnToolGuard:
         """Submit allowed tool calls to *pool* and short-circuit guarded ones."""
         from hachi.core.memory import current_changes
 
-        run = functools.partial(
-            _run_in_turn, self._approvals, current_changes(), self._cancel_event, executor
+        in_turn = functools.partial(
+            _run_in_turn, self._approvals, current_changes(), self._cancel_event
         )
         futures: dict[str, concurrent.futures.Future[ToolOutcome]] = {}
         for tool_call in tool_calls:
@@ -150,7 +155,10 @@ class TurnToolGuard:
             if reason is not None:
                 futures[tool_call.id] = _resolved_error_future(reason)
             else:
+                limit = self._new_limit()
+                run = functools.partial(in_turn, limit, executor)
                 futures[tool_call.id] = pool.submit(run, tool_call, otel_ctx, trace_ctx)
+                self._limits[futures[tool_call.id]] = limit
         return futures
 
 
@@ -173,16 +181,16 @@ def await_tool_future(
     future: concurrent.futures.Future[ToolOutcome],
     *,
     cancel_event: threading.Event | None,
-    wall_deadline: float | None,
-    per_tool_timeout: float = DEFAULT_PER_TOOL_TIMEOUT_SECONDS,
+    limit: ToolTime,
     approvals: TurnApprovals | None = None,
 ) -> ToolOutcome:
     """Wait for a submitted tool future with cancellation and timeout enforcement.
 
-    The time a person takes to answer an approval request doesn't count against
-    *per_tool_timeout*, only against *wall_deadline*.
+    The time a person takes to answer an approval request doesn't count against the usual
+    limit, only against the end of the turn.
     """
-    deadline, budget = _compute_deadline(wall_deadline, per_tool_timeout)
+    wall_deadline = limit.turn_ends_at
+    deadline, budget = _compute_deadline(wall_deadline, limit.limit)
     waited_before = approvals.waited_seconds() if approvals is not None else 0.0
     while True:
         if cancel_event is not None and cancel_event.is_set():
@@ -190,7 +198,7 @@ def await_tool_future(
             return ("Error: Tool call cancelled.", True, None)
         slice_timeout = _WAIT_SLICE_SECONDS
         if deadline is not None:
-            extended = deadline
+            extended = max(deadline, limit.needed_until)
             if approvals is not None:
                 extended += approvals.waited_seconds() - waited_before
             if wall_deadline is not None:

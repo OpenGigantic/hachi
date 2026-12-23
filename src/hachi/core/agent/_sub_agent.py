@@ -33,7 +33,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent._delegation_terms import DEFAULT_TIMEOUT_SECONDS, delegation_terms
 from hachi.core.agent._loop import AgentException, ExecutionLoop, ToolRegistry
+from hachi.core.agent._shortened_text import REPORT_ANSWER_CHARS, shorten
 from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, TurnOutcome, turn_outcome
 from hachi.core.config import get_hachi_paths
 from hachi.core.llm import AnthropicClient, BaseLLMClient, Message
@@ -51,7 +53,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_SUB_AGENT_MODEL = "claude-haiku-4-5"
 DEFAULT_MAX_ITERATIONS = 10
-DEFAULT_TIMEOUT_SECONDS = 120.0
+_NO_ANSWER = "The sub-agent ended without an answer."
 ROLES_DIRECTORY_NAME = "roles"
 
 
@@ -75,9 +77,10 @@ class SubAgentStatus(StrEnum):
 
 
 def reports_failure(report: str) -> bool:
-    """Return whether a report from ``to_orchestrator_string`` is about a task that failed."""
+    """Return whether what ``delegate_task`` returned is about a task that failed or never ran."""
     lines = report.splitlines()[:2]
-    return any(line.startswith("Status: ") and line != "Status: success" for line in lines)
+    failed = any(line.startswith("Status: ") and line != "Status: success" for line in lines)
+    return failed or report.startswith("⛔ Delegation aborted")
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,21 +116,24 @@ class SubAgentReport:
     # Continuation request from the sub-agent (never auto-spawned).
     needs: dict[str, Any] | None = None
 
-    def to_orchestrator_string(self) -> str:
+    def to_orchestrator_string(self, answer_chars: int = REPORT_ANSWER_CHARS) -> str:
         """Format the report as a concise string for injection into the orchestrator's context.
 
         This is what the orchestrator's LLM actually sees. It contains everything
         needed to understand the result without any of the intermediate noise.
 
+        Args:
+            answer_chars: How much of the answer to show. A note says how much is missing.
+
         Returns:
-            A compact, structured string (typically 50-200 tokens).
+            A compact, structured string.
         """
         # prose: off
         lines = [
             f"[Sub-Agent Report: {self.role}]",
             f"Status: {self.status.value}",
             f"Task: {self.task[:200]}",
-            f"Result: {self.summary[:1000]}",
+            f"Result: {shorten(self.summary, answer_chars)}",
         ]
         if self.metadata:
             for key, value in self.metadata.items():
@@ -514,10 +520,11 @@ class RoleResolver:
 
 
 def _finished_status(reply: str, steps: int) -> SubAgentStatus:
-    """Return ERROR when a spending cap refused the sub-agent's first call."""
-    if steps == 0 and turn_outcome(reply) is TurnOutcome.SPENDING_LIMIT:
-        return SubAgentStatus.ERROR
-    return SubAgentStatus.SUCCESS
+    """Return ERROR for an empty answer, or when a spending cap refused the first call."""
+    outcome = turn_outcome(reply)
+    refused = steps == 0 and outcome is TurnOutcome.SPENDING_LIMIT
+    failed = refused or outcome is TurnOutcome.EMPTY
+    return SubAgentStatus.ERROR if failed else SubAgentStatus.SUCCESS
 
 
 class SubAgentRuntime:
@@ -785,7 +792,7 @@ class SubAgentRuntime:
 
             return SubAgentReport(
                 status=_finished_status(result, self._count_iterations(memory)),
-                summary=result,
+                summary=result if result.strip() else _NO_ANSWER,
                 role=self._role,
                 task=self._task,
                 iterations=self._count_iterations(memory),
@@ -820,7 +827,7 @@ class SubAgentRuntime:
             )
             return SubAgentReport(
                 status=SubAgentStatus.TIMEOUT,
-                summary=f"Sub-agent timed out after {self._timeout_seconds:.0f} seconds.",
+                summary=f"Sub-agent timed out after {elapsed:.0f} seconds.",
                 role=self._role,
                 task=self._task,
                 duration_seconds=round(elapsed, 2),
@@ -867,6 +874,7 @@ class SubAgentRuntime:
         """
         # Wrap the on_event callback to inject timeout checks
         original_event = self._on_event
+        terms = delegation_terms()
 
         def _timeout_aware_event(*args: Any, **kwargs: Any) -> None:
             elapsed = time.monotonic() - start_time
@@ -875,6 +883,7 @@ class SubAgentRuntime:
                     f"Sub-agent '{self._role}' exceeded timeout: "
                     f"{elapsed:.1f}s > {self._timeout_seconds:.0f}s"
                 )
+            terms.raise_if_given_up(str(args[0]))
             original_event(*args, **kwargs)
 
         loop.on_event = _timeout_aware_event

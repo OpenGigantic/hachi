@@ -18,6 +18,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+# The most characters of a text result that the model gets. The loop cuts off the rest.
+TOOL_RESULT_CHARS = 8_000
+
 
 @dataclass(frozen=True)
 class ToolResultBlocks:

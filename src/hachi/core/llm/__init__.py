@@ -66,7 +66,12 @@ if TYPE_CHECKING:
         record_session_spend,
     )
     from hachi.core.llm._spend_scope import DailyBudget, SpendScope
-    from hachi.core.llm._stop_signal import ModelCallStoppedError, pause, stoppable_by
+    from hachi.core.llm._stop_signal import (
+        ModelCallStoppedError,
+        pause,
+        stop_requested,
+        stoppable_by,
+    )
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
     from hachi.core.llm._well_formed_text import repair_json, repair_text, stream_well_formed
 
@@ -81,6 +86,7 @@ _EXPORTS = {
     "keep_what_arrived": "_broken_reply",
     "ModelCallStoppedError": "_stop_signal",
     "pause": "_stop_signal",
+    "stop_requested": "_stop_signal",
     "stoppable_by": "_stop_signal",
     "AnthropicClient": "_client",
     "BaseLLMClient": "_client",
@@ -171,6 +177,7 @@ __all__ = [
     "repair_text",
     "resolve_available_models",
     "session_background_client",
+    "stop_requested",
     "stoppable_by",
     "stream_well_formed",
     "today_utc_str",

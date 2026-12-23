@@ -4542,3 +4542,86 @@ The agent pays far more attention to a comment beside the function than to a doc
   `attach_file` still checks its path.
 - Avoid: Give a permission check the thing that is accessed, not an id that looks like a path.
 - Locked by: `tests/unit/tools/test_attachment_permissions.py`.
+
+### BB-418: An MCP server that restarted stayed unreachable
+
+- Symptom: After an MCP server with an HTTP address restarted, every call to it failed with a 404 until you opened a new chat.
+  The list of servers still said that it was ready.
+- Root cause: The server gives each client a session id, and a restarted server doesn't know the old one.
+  `HttpTransport` turned the 404 into an ordinary error, stayed "alive", and kept sending the old id.
+- Fix: A 404 to a request with a session id raises `SessionEndedError` and ends the transport.
+  `in_session` starts a new session and sends the request once more, which is safe because the server didn't run it.
+- Avoid: Read what the protocol says about each status, and don't turn all of them into one error text.
+- Locked by: `tests/integration/test_mcp_server_changes.py`.
+
+### BB-419: Hachi never noticed that an MCP server's tools changed
+
+- Symptom: A tool that a server added while a chat was open didn't exist for the model.
+  A tool that it removed was still offered, and calls to it failed.
+- Root cause: The readers dropped every message without an id, so `notifications/tools/list_changed` was lost.
+  A reconnect did fetch the new list, but nothing registered it.
+- Fix: The readers set a flag, and `OfferedTools.follow` fetches and registers the new list after a tool call and at the start of a turn.
+  It uses the code that registers tools at the start, so the names, the untrusted label, and the check for sending are the same.
+- Avoid: When you copy a list from another process, decide how the copy learns about changes.
+- Locked by: `tests/integration/test_mcp_server_changes.py`.
+
+### BB-420: A failed MCP tool looked like a success
+
+- Symptom: A server answered "the record is locked" with `isError`, and the model got that text as the tool's normal result.
+- Root cause: `_call_tool_once` read only the content of the answer.
+- Fix: It raises `ToolFailedError`, so the result reaches the model as an error, with the server's text labeled as untrusted.
+  Such a failure doesn't count against the server's health, because a server that reports it works.
+- Avoid: When you read a reply, look for every field that says how it went.
+- Locked by: `tests/integration/test_mcp_server_changes.py`.
+
+### BB-421: One silent MCP server delayed every start
+
+- Symptom: `hachi run` took 38 seconds with nothing on the screen when a configured server never answered.
+  Two such servers took twice as long.
+- Root cause: `_configure_mcp_servers` started one server after another, and nothing in `hachi run` listened to the events that say so.
+- Fix: The servers start side by side.
+  After 8 seconds, `hachi run` says on stderr which servers it still waits for, and later that it goes on without them.
+- Avoid: When you wait for something outside Hachi, say what you wait for, and don't make independent things wait for each other.
+- Locked by: `tests/unit/gateway/test_mcp_boot.py` and `tests/unit/cli/test_waiting_notice.py`.
+
+### BB-422: A server added in the web UI was missing in open chats and on the command line
+
+- Symptom: With two chats open, only the first got the new server.
+  `hachi mcp list` said that no servers were configured, `hachi mcp remove` didn't find it, and `hachi doctor` didn't count it.
+- Root cause: `register_mcp_server` connected only the first open chat, although each chat has its own connections.
+  The commands read only the skill files, and the web UI writes `settings.toml`.
+- Fix: Every open chat connects, and the answer names the chats that couldn't.
+  Adding a server again ends its old connection first.
+  `configured_servers` in `src/hachi/core/mcp/` lists the servers from both places, and the commands and the agent's `list_mcp_servers` use it.
+- Avoid: When something can be saved in two places, give both a single reader.
+- Locked by: `tests/integration/test_mcp_servers_from_the_web_ui.py`.
+
+### BB-423: The main agent took a cut or missing answer for a whole one
+
+- Symptom: A sub-agent's answer of 3,000 characters reached the main agent as its first 1,000, and nothing said that the rest was missing.
+  An empty answer arrived as "Status: success".
+  Among parallel tasks, one for a role that doesn't exist counted as done.
+- Root cause: `to_orchestrator_string` sliced the answer to keep the main agent's context small.
+  `_finished_status` and `reports_failure` each knew only some of the ways to fail.
+- Fix: A report shows up to 6,000 characters, which fits into the 8,000 that the loop allows for one result.
+  `shorten` adds how many characters are missing.
+  Parallel answers share the 8,000, and the longest are cut first, so their JSON arrives whole.
+  An empty answer and a task that never started are errors.
+- Avoid: When you cut a text that someone will act on, say so in the text.
+- Locked by: `tests/integration/test_delegated_results.py`.
+
+### BB-424: One slow parallel task lost the results of all the others
+
+- Symptom: `delegate_parallel_tasks` with a quick task and one of 130 seconds returned only "Tool execution timed out after 120.0s".
+  With a shorter `timeout_sec`, the slow sub-agent went on after it was reported as timed out, and wrote its file.
+  Tasks that waited for a free place lost that time from their own limit, and those beyond the tenth vanished without a word.
+- Root cause: Three clocks ran without knowing each other: 120 seconds for every tool call, `timeout_sec` for all tasks together, and 120 seconds for each sub-agent.
+  Nothing told a sub-agent that nobody waited for it any more.
+  The worker threads started with an empty context, so a Stop didn't reach them either, and the delegation log didn't know which conversation they belonged to.
+- Fix: The tool asks for the time that it needs with `take_time`, and gets what the turn has left.
+  Each task has its own clock.
+  A task that is given up starts no further model call or tool.
+  The workers run in a copy of the turn's context.
+- Avoid: When a limit surrounds another one, let the inner one end first.
+  A thread that works for a turn needs the turn's context variables.
+- Locked by: `tests/integration/test_delegated_results.py`.

@@ -31,7 +31,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from hachi.core.agent import _safety_guards, _spend_guard
-from hachi.core.agent._tool_results import ToolResultBlocks
+from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, unfinished_note
 from hachi.core.events import (
@@ -75,7 +75,7 @@ _LLM_RETRY_BASE_DELAY = 1.0
 # Tool-output compression: cap text results before they enter history.
 # Large tool outputs (e.g. full file contents, long web pages) are truncated to
 # this limit and suffixed with a char-count note so the model knows data was elided.
-_TOOL_OUTPUT_MAX_CHARS: int = 8_000
+_TOOL_OUTPUT_MAX_CHARS: int = TOOL_RESULT_CHARS
 
 # Pre-generation context trim: if estimated token count is still above this
 # threshold AFTER the standard per-iteration housekeeping (prepare_for_turn), run

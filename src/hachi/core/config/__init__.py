@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from hachi.core.config._loader import (
         load_effective_config,
         read_env,
+        remove_mcp_server_setting,
         set_env,
         set_env_default,
         unset_env,
@@ -96,6 +97,7 @@ _EXPORTS = {
     "install_command": "_installation",
     "load_effective_config": "_loader",
     "read_env": "_loader",
+    "remove_mcp_server_setting": "_loader",
     "set_env": "_loader",
     "set_env_default": "_loader",
     "unset_env": "_loader",
@@ -193,6 +195,7 @@ __all__ = [
     "probe_provider_connection",
     "provider_requires_api_key",
     "read_env",
+    "remove_mcp_server_setting",
     "render_chips_text",
     "resolve_enforced_caps",
     "resolve_provider_model",

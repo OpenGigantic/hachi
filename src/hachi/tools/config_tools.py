@@ -41,6 +41,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from hachi.core.config import load_effective_config
+from hachi.core.mcp import configured_servers
 from hachi.tools._mcp_config_guard import authorize_and_validate_mcp_env
 
 # ---------------------------------------------------------------------------
@@ -375,9 +377,10 @@ def _make_list_mcp_servers() -> Any:
     def list_mcp_servers() -> str:
         """List all configured MCP servers (static declarations).
 
-        Reads ``.og`` nodes with ``role=mcp`` from the skills directory.
-        Returns the name, command, args, and declared env-var keys (not values)
-        for each server.  Tool counts are only available when the session is active.
+        Reads ``.og`` nodes with ``role=mcp`` from the skills directory, and
+        ``[mcp_servers]`` in ``settings.toml``.
+        Returns the name, command, args, address, and declared env-var keys (not
+        values) for each server.  Tool counts are only available when the session is active.
 
         Returns:
             JSON string with a ``servers`` list.
@@ -392,13 +395,15 @@ def _make_list_mcp_servers() -> Any:
 
             servers = [
                 {
-                    "name": n.name,
-                    "command": n.config.get("command", ""),
-                    "args": n.config.get("args", ""),
+                    "name": server.name,
+                    "command": server.command,
+                    "args": server.args,
+                    "url": server.url,
                     # Expose key NAMES only, never values (they might be secrets)
-                    "env_var_keys": [k[4:] for k in n.config if k.startswith("env_")],
+                    "env_var_keys": list(server.env_names),
+                    "enabled": server.enabled,
                 }
-                for n in nodes
+                for server in configured_servers(nodes, load_effective_config().mcp_servers)
             ]
             return json.dumps(
                 {"servers": servers, "count": len(servers)},
