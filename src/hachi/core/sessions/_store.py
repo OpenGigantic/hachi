@@ -23,7 +23,6 @@ from typing import Any
 
 from hachi.core.config import get_hachi_paths
 from hachi.core.sessions import _modality_spend, _open, _session_links, _turn_search
-from hachi.core.sessions._message_turns import MessageTurns
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +162,6 @@ class SessionStore:
         self._migrate_schema()
         self.turns = _turn_search.TurnStore(self._conn, self._lock)
         self.links = _session_links.SessionLinks(self._conn, self._lock)
-        self.message_turns = MessageTurns(self._conn, self._lock)
 
     def _migrate_schema(self) -> None:
         """Apply additive migrations to databases created by older versions.

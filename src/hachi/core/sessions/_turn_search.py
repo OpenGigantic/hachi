@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.security import UNTRUSTED_MARK
 from hachi.core.sessions import _forgotten, _repeats
+from hachi.core.sessions._message_turns import MessageTurns
 from hachi.core.sessions._turn_pieces import add_pieces, create_pieces
 from hachi.core.storage import FTS_TOKENIZER, match_any_word
 
@@ -215,6 +216,7 @@ class TurnStore:
         if not self._is_indexed():
             self._create_index()
         conn.execute(_forgotten.CREATE_TABLE)
+        self.names = MessageTurns(conn, lock)
 
     def _is_indexed(self) -> bool:
         return self._has_table("turn_text") and self._has_table("turn_pieces")

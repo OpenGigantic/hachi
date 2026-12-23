@@ -58,7 +58,7 @@ def log_turn(
     """
     store.log_message(session_id, "user", turn.message)
     store.log_message(session_id, "assistant", turn.answer, model=turn.model or None)
-    store.message_turns.name_newest(session_id, turn.turn_id)
+    store.turns.names.name_newest(session_id, turn.turn_id)
     typed_id = store.turns.record_origin(session_id, surface=turn.surface, tools=turn.tools)
     if typed_id is None:
         return
