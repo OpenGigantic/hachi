@@ -34,6 +34,7 @@ import httpx
 
 from hachi.core.config import read_env
 from hachi.core.llm import Message
+from hachi.core.memory import _checkpoint, _history_window
 from hachi.core.memory._fact_jobs import queue_fact_job
 
 if TYPE_CHECKING:
@@ -292,11 +293,7 @@ _TOOL_RESULT_CLEAR_TOKENS = 12000
 
 # Placeholder swapped in for large, re-fetchable tool outputs in older turns. The
 # wording tells the model the output is recoverable by re-running the tool.
-# prose: off
-_CLEARED_TOOL_RESULT = (
-    "[tool result cleared to reclaim context — re-run the tool if you need this output again]"
-)
-# prose: on
+_CLEARED_TOOL_RESULT = _checkpoint.CLEARED_RESULT
 
 # Default token budget for the active conversation history.  Compaction fires when
 # estimated token count exceeds this value *even if* the message count is still under
@@ -316,6 +313,9 @@ _CLEARED_TOOL_RESULT = (
 #   - Overridable via the ``max_active_tokens`` constructor arg or the
 #     ``HACHI_MAX_ACTIVE_TOKENS`` environment variable.
 _MAX_ACTIVE_TOKENS: int = 24_000
+
+# The most characters of dropped messages that the model reads to summarize them.
+_TRANSCRIPT_CHARS = 40_000
 
 
 class TaskRecord:
@@ -388,6 +388,7 @@ class MemoryManager:
             env_val = read_env("HACHI_MAX_ACTIVE_TOKENS")
             self._max_active_tokens = int(env_val) if env_val else _MAX_ACTIVE_TOKENS
         self._last_user_query: str = ""
+        self._request: Message | None = None  # What the user asked for in the running turn.
         self.job_queue = job_queue
         self.strict_errors: bool = True
         self._memory_writer: Any = None  # MemoryWriter; set by orchestrator for M1 write path
@@ -513,6 +514,7 @@ class MemoryManager:
         """
         if message.role == "user" and isinstance(message.content, str):
             self._last_user_query = message.content
+            self._request = message
 
         # BB-44: hold the lock across the append so a concurrent background
         # compaction (apply_pending_compaction) can never interleave with it.
@@ -522,7 +524,7 @@ class MemoryManager:
         # Token-budget trigger (defense in depth before the message-count trigger).
         # Runs estimate_token_count() only after every message to keep the common path
         # cheap: the estimator is O(N) but N is bounded by _max_active_messages.
-        if self.estimate_token_count() > self._max_active_tokens:
+        if self._is_over_token_budget():
             self._sliding_window_compact()
             return
 
@@ -575,15 +577,8 @@ class MemoryManager:
 
             # Extract old messages and build a compact summary
             old_messages = self._history[:compact_boundary]
-            summary_parts = [f"[Compacted: previous task using skill '{old_skill}']"]
-
-            for msg in old_messages:
-                if isinstance(msg.content, str) and msg.role == "assistant":
-                    truncated = msg.content[:150].strip()
-                    if truncated:
-                        summary_parts.append(f"Agent: {truncated}...")
-
-            compact_text = "\n".join(summary_parts[:8])
+            steps = _checkpoint.list_steps(old_messages, _checkpoint.BRIEF, self._steps_size)
+            compact_text = f"[Compacted: previous task using skill '{old_skill}']\n{steps}"
 
             # Log to task ledger
             self._task_ledger.append(
@@ -598,7 +593,7 @@ class MemoryManager:
             self._history = [
                 Message(
                     role="user",
-                    content=f"[System: Previous task context compacted]\n{compact_text}",
+                    content=f"{_checkpoint.PREVIOUS_TASK_HEADER}\n{compact_text}",
                 ),
                 Message(
                     role="assistant",
@@ -669,19 +664,19 @@ class MemoryManager:
         return "\n".join(lines)
 
     def estimate_token_count(self) -> int:
-        """Rough estimate of current history token usage.
+        """Rough estimate of current history token usage."""
+        return _history_window.count_tokens(self._history)
 
-        Uses the ~4 characters per token heuristic.
-        """
-        total_chars = 0
-        for msg in self._history:
-            if isinstance(msg.content, str):
-                total_chars += len(msg.content)
-            elif isinstance(msg.content, list):
-                for block in msg.content:
-                    if isinstance(block, dict):
-                        total_chars += len(str(block))
-        return total_chars // 4
+    def _is_over_token_budget(self) -> bool:
+        """Return whether the history is too long, apart from the request, which always stays."""
+        request = [self._request] if self._request is not None else []
+        others = self.estimate_token_count() - _history_window.count_tokens(request)
+        return others > self._max_active_tokens
+
+    @property
+    def _steps_size(self) -> int:
+        """The most characters for the list of dropped steps, about an eighth of the budget."""
+        return self._max_active_tokens // 2
 
     def clear_stale_tool_results(self, keep_recent_messages: int = 6, min_chars: int = 600) -> int:
         """Losslessly reclaim context by shrinking large, re-fetchable tool outputs.
@@ -733,6 +728,7 @@ class MemoryManager:
         self._active_skill = None
         self._skill_start_index = 0
         self._last_user_query = ""
+        self._request = None
         self._compaction_in_flight = False
 
     def prepare_for_turn(self) -> IterationState:
@@ -764,7 +760,7 @@ class MemoryManager:
         # Token-budget trigger at turn start.  Catches histories loaded via
         # seed_history() or direct _history manipulation that bypassed add_message().
         # Also fires if the token budget was lowered between turns.
-        if self.estimate_token_count() > self._max_active_tokens:
+        if self._is_over_token_budget():
             self._sliding_window_compact()
             compacted = True
 
@@ -865,165 +861,68 @@ class MemoryManager:
         return len(messages)
 
     def _sliding_window_compact(self) -> None:
-        """Trim oldest messages when history exceeds the message-count or token budget.
+        """Put a checkpoint in the place of the middle of a history that is over a limit.
 
-        Keeps the first 2 messages as anchors and the most recent keep_count messages,
-        where the cut point is adjusted backward via _find_safe_sliding_boundary so
-        that no tool_use/tool_result pair is ever split across the boundary.
+        The first question and its answer stay, the newest messages stay, up to half of the
+        limits, and the request that the agent works on stays wherever it is (BB-466). The cut
+        never separates a tool call from its result.
 
-        Post-compaction token check:
-          After the main compaction, if the retained window is STILL over the token
-          budget (e.g. the recent slice itself contains very large messages), the
-          method compacts again with a smaller keep_count, halving it each pass.  The
-          loop is bounded to ``_MAX_COMPACT_PASSES`` iterations so it cannot spin
-          forever; after the last pass it logs a warning and returns even if still
-          over budget (the caller will retry on the next turn).
-
-        With a job queue, a background job replaces the dropped middle segment with an
-        LLM-generated checkpoint containing Active Task, Completed Actions, Key
-        Decisions, etc.  Without a job queue, the summary is generated synchronously.
+        The checkpoint lists the dropped steps at once. With a job queue, a background job
+        then adds a summary that the model writes. Without one, the summary is written here.
         """
-        _MAX_COMPACT_PASSES = 3  # Bound the post-compaction tightening loop.
-
         over_count = len(self._history) > self._max_active_messages
-        over_tokens = self.estimate_token_count() > self._max_active_tokens
-        if not over_count and not over_tokens:
+        if not over_count and not self._is_over_token_budget():
+            return
+        history = self._history
+        start = _history_window.count_opening(history, self._max_active_tokens)
+        recent = _history_window.count_recent(
+            history, self._max_active_messages, self._max_active_tokens
+        )
+        cut = self._find_safe_sliding_boundary(len(history) - recent)
+        request = [message for message in history[start:cut] if message is self._request]
+        dropped = [message for message in history[start:cut] if message is not self._request]
+        if not dropped:
             return
 
-        # When token-triggered but count is fine, use a tighter keep_count so
-        # we drop enough to actually get under budget.  When count-triggered, use the
-        # standard formula.  The keep_count is halved on each re-pass below.
-        if over_tokens and not over_count:
-            # Drop half the history on token-triggered runs to make a meaningful dent.
-            keep_count = max(4, len(self._history) // 2 - 2)
+        if self.job_queue:
+            self._queue_summary(dropped)
+            summary = _checkpoint.PLACEHOLDER
         else:
-            keep_count = self._max_active_messages - 2
+            summary = self._generate_structured_summary(dropped)
+        steps = _checkpoint.list_steps(dropped, _checkpoint.BRIEF, self._steps_size)
+        checkpoint = Message(role="user", content=_checkpoint.write_checkpoint(summary, steps))
 
-        for _pass in range(_MAX_COMPACT_PASSES):
-            # Candidate cut point: everything from here onward is "recent"
-            candidate_cut = len(self._history) - keep_count
-
-            # Walk the cut point backward to a safe boundary where every tool_use
-            # in the retained window already has a matching tool_result after it.
-            safe_cut = self._find_safe_sliding_boundary(candidate_cut)
-
-            anchor = self._history[:2]
-            # Ensure anchor does not overlap safe_cut
-            safe_cut = max(safe_cut, 2)
-
-            # Nothing to drop: clamping consumed the entire candidate window.
-            # Inserting a checkpoint here would be a no-op at best and could break
-            # tool_use/tool_result pairs whose tool_use sits in anchor[1].
-            if safe_cut >= len(self._history):
-                if _pass == 0:
-                    return  # Nothing to do on first pass.
-                break  # Can't cut further; exit loop.
-
-            # If any tool_use in the anchor has its matching tool_result in the
-            # retained slice, the checkpoint insertion would sit between them and
-            # break the pair, causing an Anthropic 400.  Skip compaction in that case.
-            anchor_tool_use_ids: set[str] = {
-                b["id"]
-                for msg in anchor
-                for b in (msg.content if isinstance(msg.content, list) else [])
-                if isinstance(b, dict) and b.get("type") == "tool_use"
-            }
-            if anchor_tool_use_ids:
-                retained = self._history[safe_cut:]
-                anchor_results_in_retained = any(
-                    isinstance(b, dict)
-                    and b.get("type") == "tool_result"
-                    and b.get("tool_use_id") in anchor_tool_use_ids
-                    for msg in retained
-                    for b in (msg.content if isinstance(msg.content, list) else [])
-                )
-                if anchor_results_in_retained:
-                    if _pass == 0:
-                        return  # Anchor constraint: cannot compact at all.
-                    break  # Cannot tighten further; exit loop.
-
-            dropped_messages = self._history[2:safe_cut]
-            recent = self._history[safe_cut:]
-
-            if self.job_queue:
-                from hachi.jobs.queue import Job, JobStatus
-
-                # Enqueue the structured summary LLM call as a background job
-                # instead of blocking prepare_for_turn().  A lightweight placeholder
-                # checkpoint is inserted immediately so the history stays valid and the
-                # loop continues.  The background job will update the checkpoint text
-                # only when callers explicitly request it via get_pending_summaries();
-                # the placeholder is usually enough for continuity because the
-                # model has seen the full history and carries it in its own context.
-                #
-                # Double-enqueue guard: skip if a compaction job is already in flight.
-                # The context window may grow by up to one additional window-size while
-                # the job is pending. That is acceptable; we never re-enqueue until the job
-                # clears _compaction_in_flight.
-                if not self._compaction_in_flight:
-                    self._compaction_in_flight = True
-                    summary_job = Job(
-                        job_id="",
-                        name="generate_structured_summary",
-                        status=JobStatus.PENDING,
-                        func=self._run_and_clear_summary_job,
-                        args=(dropped_messages,),
-                        job_type="background",
-                    )
-                    try:
-                        self.job_queue.enqueue(summary_job)
-                    except Exception as enqueue_err:
-                        logger.error("Failed to enqueue summary job: %s", enqueue_err)
-                        self._compaction_in_flight = False  # allow retry next window
-                else:
-                    logger.debug(
-                        "Sliding-window compaction: skipping summary enqueue "
-                        "(compaction job already in flight)"
-                    )
-
-                summary = (
-                    "[Context compacted asynchronously. "
-                    "Permanent facts are being flushed to Long-Term Memory in the background.]"
-                )
-            else:
-                # No job queue: generate the summary synchronously as a best-effort
-                # fallback (legacy / test path).
-                summary = self._generate_structured_summary(dropped_messages)
-
-            # prose: off
-            checkpoint = Message(
-                role="user",
-                content=(
-                    f"[CONTEXT CHECKPOINT — REFERENCE ONLY, DO NOT RESPOND TO THIS]\n{summary}"
-                ),
+        with self._history_lock:
+            self._history = [*history[:start], checkpoint, *request, *history[cut:]]
+        self._skill_start_index = min(self._skill_start_index, len(self._history))
+        if self._is_over_token_budget():
+            logger.warning(
+                "The newest messages alone are over the token budget (%d): about %d tokens.",
+                self._max_active_tokens,
+                self.estimate_token_count(),
             )
-            # prose: on
 
-            with self._history_lock:
-                self._history = anchor + [checkpoint] + recent
-            self._skill_start_index = min(self._skill_start_index, len(self._history))
+    def _queue_summary(self, dropped: list[Message]) -> None:
+        """Let a background job summarize *dropped*, unless one is still at work."""
+        from hachi.jobs.queue import Job, JobStatus
 
-            # Post-compaction token check.  If the retained window is still over
-            # budget, halve keep_count and try again (bounded by _MAX_COMPACT_PASSES).
-            if self.estimate_token_count() <= self._max_active_tokens:
-                break  # Under budget; done.
-
-            if _pass < _MAX_COMPACT_PASSES - 1:
-                keep_count = max(4, keep_count // 2)
-                logger.debug(
-                    "Token budget still exceeded after compaction pass %d; "
-                    "retrying with keep_count=%d",
-                    _pass + 1,
-                    keep_count,
-                )
-            else:
-                logger.warning(
-                    "Token budget (%d) still exceeded after %d compaction passes; "
-                    "will retry next turn.  Current estimate: %d tokens.",
-                    self._max_active_tokens,
-                    _MAX_COMPACT_PASSES,
-                    self.estimate_token_count(),
-                )
+        if self._compaction_in_flight:
+            logger.debug("A summary is still being written, so this checkpoint gets none")
+            return
+        self._compaction_in_flight = True
+        summary_job = Job(
+            job_id="",
+            name="generate_structured_summary",
+            status=JobStatus.PENDING,
+            func=self._run_and_clear_summary_job,
+            args=(dropped,),
+            job_type="background",
+        )
+        try:
+            self.job_queue.enqueue(summary_job)
+        except Exception as enqueue_err:
+            logger.error("Failed to enqueue summary job: %s", enqueue_err)
+            self._compaction_in_flight = False  # allow retry next window
 
     def _find_safe_sliding_boundary(self, candidate_cut: int) -> int:
         """Return the latest cut index <= candidate_cut that splits no tool_use/tool_result pair.
@@ -1170,24 +1069,20 @@ class MemoryManager:
 
         Scans ``_history`` under ``_history_lock`` for the single placeholder
         checkpoint identified by ``_COMPACTION_PLACEHOLDER_SENTINEL``.  When found,
-        replaces its ``.content`` in place with the real structured checkpoint text
-        (same ``[CONTEXT CHECKPOINT ...]`` framing as the placeholder).  If the
+        puts the summary in its place in ``.content``. The list of steps stays.  If the
         placeholder is absent (history was re-compacted since the job was enqueued),
         logs at DEBUG and returns without side-effects.
 
         Args:
             summary: The real structured summary string from ``_generate_structured_summary``.
         """
-        # prose: off
-        new_content = f"[CONTEXT CHECKPOINT — REFERENCE ONLY, DO NOT RESPOND TO THIS]\n{summary}"
-        # prose: on
         with self._history_lock:
             for msg in self._history:
                 if (
                     isinstance(msg.content, str)
                     and self._COMPACTION_PLACEHOLDER_SENTINEL in msg.content
                 ):
-                    msg.content = new_content
+                    msg.content = _checkpoint.fill_placeholder(msg.content, summary)
                     logger.debug("Compaction summary applied back to live history checkpoint.")
                     return
         # Placeholder absent: a subsequent compaction replaced the history list.
@@ -1215,32 +1110,7 @@ class MemoryManager:
         Returns:
             A structured summary string.
         """
-        # Serialize messages into a compact transcript
-        lines = []
-        for m in messages:
-            role = m.role.upper()
-            if isinstance(m.content, str):
-                text = m.content[:2000]
-            elif isinstance(m.content, list):
-                # Flatten tool_use/tool_result blocks into readable text
-                parts = []
-                for block in m.content:
-                    if isinstance(block, dict):
-                        if block.get("type") == "tool_use":
-                            parts.append(f"[tool_call: {block.get('name', '?')}]")
-                        elif block.get("type") == "tool_result":
-                            result = str(block.get("content", ""))[:500]
-                            parts.append(f"[tool_result: {result}]")
-                        elif block.get("type") == "text":
-                            parts.append(block.get("text", "")[:1000])
-                text = " | ".join(parts)
-            else:
-                text = str(m.content)[:500]
-            lines.append(f"[{role}]: {text}")
-
-        transcript = "\n\n".join(lines)
-        # Cap total transcript to avoid burning tokens
-        transcript = transcript[:8000]
+        transcript = _checkpoint.list_steps(messages, _checkpoint.FULL, _TRANSCRIPT_CHARS)
 
         # prose: off
         template = (
@@ -1248,7 +1118,7 @@ class MemoryManager:
             "Output ONLY these sections (skip any that have no content):\n\n"
             "## Active Task\n[The user's most recent request — quote verbatim if possible]\n\n"
             "## Completed Actions\n[Numbered list: what was done, which tool was used, "
-            "the outcome]\n\n"
+            "the outcome, with every name, number, and path that later work can need]\n\n"
             "## Active State\n[Working directory, modified files, branch, test status if "
             "mentioned]\n\n"
             "## Key Decisions\n[Technical decisions made and WHY]\n\n"
@@ -1267,7 +1137,7 @@ class MemoryManager:
                 system_prompt=(
                     "You are a context summarization agent. "
                     "Output ONLY the structured summary. Do NOT answer questions. "
-                    "Do NOT add commentary. Be concise — each section max 3 lines."
+                    "Do NOT add commentary. Be concise, but never leave out a result."
                 ),
             )
             # prose: on
