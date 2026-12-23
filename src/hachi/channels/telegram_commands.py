@@ -17,17 +17,19 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from hachi.channels.base import InboundMessage
 from hachi.channels.telegram import raise_for_telegram_status
 from hachi.core.config import get_hachi_paths
 from hachi.og_engine.engine import SkillEngine
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from hachi.channels.base import InboundMessage
 
 logger = logging.getLogger(__name__)
 
@@ -188,14 +190,7 @@ class TelegramCommandRegistry:
                 f"Use your tools to fulfil the request now.]\n"
             )
             # prose: on
-            out.append(
-                InboundMessage(
-                    channel=msg.channel,
-                    sender_id=msg.sender_id,
-                    sender_name=msg.sender_name,
-                    text=note + msg.text,
-                )
-            )
+            out.append(replace(msg, text=note + msg.text))
         return out
 
     def list_commands(self) -> list[dict[str, str]]:

@@ -137,15 +137,27 @@ def _extract_httpx_error_message(response: httpx.Response) -> str:
     return f"AI provider returned HTTP {response.status_code}."
 
 
+def _sdk_error_message(exc: BaseException) -> str:
+    """Return the provider's own words from an Anthropic SDK status error, or nothing."""
+    body = getattr(exc, "body", None)
+    err = body.get("error") if isinstance(body, dict) else None
+    message = err.get("message") if isinstance(err, dict) else None
+    return message if isinstance(message, str) else ""
+
+
+def failed_turn_message(exc: Exception) -> str:
+    """Say why a turn failed, with secrets removed, for a chat that shows only text."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        message = _extract_httpx_error_message(exc.response)
+    else:
+        message = _sdk_error_message(exc) or str(exc) or type(exc).__name__
+    return redact_secrets(message)[0]
+
+
 def _anthropic_error_response(exc: BaseException) -> JSONResponse:
     """Map an Anthropic SDK status error to an actionable gateway error response."""
     status_code = getattr(exc, "status_code", None) or 400
-    message: str | None = None
-    body = getattr(exc, "body", None)
-    if isinstance(body, dict):
-        err = body.get("error")
-        if isinstance(err, dict) and isinstance(err.get("message"), str):
-            message = err["message"]
+    message = _sdk_error_message(exc)
     if not message:
         message = getattr(exc, "message", None) or "AI provider request failed."
     if status_code in _UPSTREAM_TRANSIENT_STATUSES:

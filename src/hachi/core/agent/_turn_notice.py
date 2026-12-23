@@ -51,6 +51,10 @@ class TurnEnding:
     text: str
     notice: str = ""
 
+    def as_one_text(self) -> str:
+        """Return the text and the notice together, for a chat that shows only text."""
+        return "\n\n".join(filter(None, (self.text.strip(), self.notice)))
+
 
 def what_happened(outcome: TurnOutcome) -> str:
     """Say in one sentence how the turn ended, or nothing for a finished turn."""
