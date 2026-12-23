@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import os
-import shlex
 from pathlib import Path
 from typing import Protocol
 
+from hachi.core.security import command_words, path_candidates
+from hachi.tools._copy_or_move import plan_transfers
+from hachi.tools._native_commands import (
+    NativeCommandError,
+    is_native,
+    locate_entry,
+    read_native_call,
+)
+
 _READ_STEMS: frozenset[str] = frozenset({"cat", "type", "head", "tail"})
 _LIST_STEMS: frozenset[str] = frozenset({"ls", "dir", "find", "tree"})
-_MKDIR_STEMS: frozenset[str] = frozenset({"mkdir", "md"})
+_WRITE_STEMS: frozenset[str] = frozenset({"mkdir", "md", "touch"})
+_REMOVE_STEMS: frozenset[str] = frozenset({"rm", "del", "erase", "rmdir", "rd"})
 _COPY_STEMS: frozenset[str] = frozenset({"cp", "copy"})
 _MOVE_STEMS: frozenset[str] = frozenset({"mv", "move", "ren", "rename"})
 _NON_PATH_STEMS: frozenset[str] = frozenset(
@@ -19,7 +28,8 @@ _CODE_EXEC_STEMS: frozenset[str] = frozenset({"python", "python3", "node", "bash
 _FS_CWD_STEMS: frozenset[str] = (
     _READ_STEMS
     | _LIST_STEMS
-    | _MKDIR_STEMS
+    | _WRITE_STEMS
+    | _REMOVE_STEMS
     | _COPY_STEMS
     | _MOVE_STEMS
     | frozenset({"git", "code", "open", "xdg-open", "explorer", "start", "notepad"})
@@ -98,36 +108,29 @@ class PathGate(Protocol):
         ...
 
 
-def _tokenize(command: str) -> list[str]:
-    try:
-        return shlex.split(command.strip(), posix=(os.name != "nt"))
-    except ValueError:
-        return command.strip().split()
+def _path_operands(stem: str, args: list[str]) -> list[str]:
+    """Return the words that *stem* can read as paths, exactly as they are written.
 
-
-def path_operands(stem: str, args: list[str]) -> list[str]:
-    """Return path operand tokens for *stem*, skipping option flags and value args."""
-    skip_next_for = _VALUE_FLAGS.get(stem, frozenset())
+    An option that can hold a path counts as well (BB-488).
+    """
+    if is_native(stem):
+        return list(read_native_call(stem, args).operands)
+    value_flags = _VALUE_FLAGS.get(stem, frozenset())
     paths: list[str] = []
-    skip_next = False
-    for raw in args:
-        tok = raw.strip("\"'")
-        if not tok:
-            continue
-        if skip_next:
-            skip_next = False
-            continue
-        if tok.startswith("-"):
-            if tok in skip_next_for:
-                skip_next = True
-            continue
-        paths.append(tok)
+    is_value = False
+    for index, word in enumerate(args):
+        if is_value:
+            is_value = False
+        elif word == "--":
+            return [*paths, *args[index + 1 :]]
+        else:
+            is_value = word in value_flags
+            paths.extend(path_candidates(word))
     return paths
 
 
 def _resolve_against(token: str, effective_cwd: Path) -> Path:
-    path = Path(token).expanduser()
-    return path.resolve() if path.is_absolute() else (effective_cwd / path).resolve()
+    return (effective_cwd / token).resolve()
 
 
 def _looks_like_path(token: str, effective_cwd: Path) -> bool:
@@ -138,8 +141,8 @@ def _looks_like_path(token: str, effective_cwd: Path) -> bool:
     if "/" in token or "\\" in token:
         return True
     try:
-        return (effective_cwd / token).exists()
-    except OSError:
+        return os.path.lexists(effective_cwd / token)
+    except (OSError, ValueError):
         return False
 
 
@@ -159,9 +162,34 @@ def _check_copy_or_move(
     srcs = [_resolve_against(tok, effective_cwd) for tok in args[:-1]]
     dst = _resolve_against(args[-1], effective_cwd)
     denied = _check_all(gate, [dst], "write")
-    if denied is not None:
+    if denied is None and is_move:
+        return _check_removals(gate, args[:-1], effective_cwd)
+    return denied or _check_all(gate, srcs, "read")
+
+
+def _check_removals(gate: PathGate, args: list[str], effective_cwd: Path) -> str | None:
+    """Check entries that will leave their folder.
+
+    Removing or moving a link changes the folder that the link is in, wherever it points to.
+    """
+    entries = [locate_entry(tok, effective_cwd) for tok in args]
+    folders = [entry.parent for entry in entries if entry.is_symlink()]
+    return _check_all(gate, [*folders, *entries], "delete")
+
+
+def _check_transfers(
+    gate: PathGate, stem: str, words: list[str], effective_cwd: Path
+) -> str | None:
+    """Check the named paths of a copy or a move, and then each entry that it would create."""
+    args = _path_operands(stem, words)
+    denied = _check_copy_or_move(gate, args, effective_cwd, is_move=stem in _MOVE_STEMS)
+    if denied is not None or not is_native(stem):
         return denied
-    return _check_all(gate, srcs, "delete" if is_move else "read")
+    try:
+        transfers = plan_transfers(stem, words, effective_cwd)
+    except NativeCommandError:
+        return None  # Nothing will be copied or moved, and the command's result says why.
+    return _check_all(gate, [transfer.destination for transfer in transfers], "write")
 
 
 def _extract_git_dir_flag(tok: str) -> tuple[str | None, bool]:
@@ -169,12 +197,12 @@ def _extract_git_dir_flag(tok: str) -> tuple[str | None, bool]:
     if tok == "-C":
         return None, True
     if tok.startswith("-C") and len(tok) > 2:
-        return tok[2:].strip("\"'"), False
+        return tok[2:], False
     for prefix in ("--git-dir", "--work-tree", "--exec-path"):
         if tok == prefix:
             return None, True
         if tok.startswith(f"{prefix}="):
-            return tok.split("=", 1)[1].strip("\"'"), False
+            return next(iter(path_candidates(tok)), ""), False
     return None, False
 
 
@@ -206,11 +234,11 @@ def _parse_git_invocation(
     dir_overrides: list[Path] = []
     idx = 0
     while idx < len(args):
-        tok = args[idx].strip("\"'")
+        tok = args[idx]
         inline_val, needs_next = _extract_git_dir_flag(tok)
         if tok == "-C":
             if idx + 1 < len(args):
-                git_cwd = _resolve_against(args[idx + 1].strip("\"'"), git_cwd)
+                git_cwd = _resolve_against(args[idx + 1], git_cwd)
                 dir_overrides.append(git_cwd)
                 idx += 2
                 continue
@@ -221,7 +249,7 @@ def _parse_git_invocation(
             continue
         elif needs_next:
             if idx + 1 < len(args):
-                dir_overrides.append(_resolve_against(args[idx + 1].strip("\"'"), git_cwd))
+                dir_overrides.append(_resolve_against(args[idx + 1], git_cwd))
                 idx += 2
                 continue
         elif inline_val is not None:
@@ -245,8 +273,7 @@ def _extract_git_operands(sub_args: list[str]) -> tuple[list[tuple[str, str]], l
     skip_next = False
     flag_values: list[tuple[str, str]] = []
     positionals: list[str] = []
-    for raw in sub_args:
-        tok = raw.strip("\"'")
+    for tok in sub_args:
         if not tok:
             continue
         if skip_next:
@@ -257,8 +284,7 @@ def _extract_git_operands(sub_args: list[str]) -> tuple[list[tuple[str, str]], l
         if tok.startswith("-"):
             if tok in _GIT_SUBCMD_VALUE_FLAGS:
                 skip_next = True
-            elif "=" in tok:
-                flag_values.append((tok, tok.split("=", 1)[1].strip("\"'")))
+            flag_values.extend((tok, value) for value in path_candidates(tok))
             continue
         positionals.append(tok)
     return flag_values, positionals
@@ -304,8 +330,7 @@ def _check_generic_path_args(
     if stem in _NON_PATH_STEMS:
         return None
     skip_code_arg = False
-    for raw in args:
-        tok = raw.strip("\"'")
+    for tok in args:
         if not tok:
             continue
         if skip_code_arg:
@@ -314,13 +339,10 @@ def _check_generic_path_args(
         if stem in _CODE_EXEC_STEMS and tok in {"-c", "-e", "--eval"}:
             skip_code_arg = True
             continue
-        candidate = tok.split("=", 1)[1].strip("\"'") if tok.startswith("-") and "=" in tok else tok
-        if tok.startswith("-") and "=" not in tok:
-            continue
-        if candidate and _looks_like_path(candidate, effective_cwd):
-            denied = _check_all(gate, [_resolve_against(candidate, effective_cwd)], "read")
-            if denied is not None:
-                return denied
+        named = [word for word in path_candidates(tok) if _looks_like_path(word, effective_cwd)]
+        denied = _check_all(gate, [_resolve_against(word, effective_cwd) for word in named], "read")
+        if denied is not None:
+            return denied
     return None
 
 
@@ -350,15 +372,17 @@ def _check_command_paths(
     if stem == "git":
         return _check_git_paths(gate, argv, effective_cwd)
 
-    args = path_operands(stem, argv[1:])
+    if stem in _COPY_STEMS or stem in _MOVE_STEMS:
+        return _check_transfers(gate, stem, argv[1:], effective_cwd)
+    args = _path_operands(stem, argv[1:])
     if stem in _LIST_STEMS:
         targets = (
             [_resolve_against(tok, effective_cwd) for tok in args] if args else [effective_cwd]
         )
         return _check_all(gate, targets, "list")
-    if stem in _COPY_STEMS or stem in _MOVE_STEMS:
-        return _check_copy_or_move(gate, args, effective_cwd, is_move=stem in _MOVE_STEMS)
-    for stems, op in ((_READ_STEMS, "read"), (_MKDIR_STEMS, "write")):
+    if stem in _REMOVE_STEMS:
+        return _check_removals(gate, args, effective_cwd)
+    for stems, op in ((_READ_STEMS, "read"), (_WRITE_STEMS, "write")):
         if stem in stems:
             return _check_all(gate, [_resolve_against(tok, effective_cwd) for tok in args], op)
     return _check_generic_path_args(gate, stem, argv[1:], effective_cwd)
@@ -376,11 +400,14 @@ def check_terminal_paths(gate: PathGate, command: str, cwd: str) -> str | None:
         A ``"Permission Denied: ..."`` message if any target is disallowed, or
         ``None`` when all checked paths are permitted.
     """
-    argv = _tokenize(command)
-    stem = Path(argv[0].strip("\"'")).stem.lower().removesuffix(".exe") if argv else ""
+    argv = command_words(command) or command.split()
+    stem = Path(argv[0]).stem.lower().removesuffix(".exe") if argv else ""
     effective_cwd, cwd_err = _check_cwd(gate, stem, cwd.strip())
     if cwd_err is not None or effective_cwd is None:
         return cwd_err
     if not argv:
         return None
-    return _check_command_paths(gate, stem, argv, effective_cwd)
+    try:
+        return _check_command_paths(gate, stem, argv, effective_cwd)
+    except NativeCommandError as exc:
+        return f"Error: {exc}"

@@ -11,9 +11,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
-# Two names for the same thing, so allowing one allows the other.
-SAME_COMMAND = {"cp": "copy", "mv": "move"}
-_PROGRAMS = frozenset({*SAME_COMMAND, *SAME_COMMAND.values()})
+# Two names for the same thing, so a rule for one holds for the other.
+SAME_COMMAND = {"cp": "copy", "copy": "cp", "mv": "move", "move": "mv"}
 
 
 def transfer_exposure(command: str, cwd: Path, folders: Iterable[Path]) -> str | None:
@@ -28,4 +27,10 @@ def transfer_exposure(command: str, cwd: Path, folders: Iterable[Path]) -> str |
         folders: The folders the user blocked.
     """
     program, _arguments = split_command(command)
-    return blocked_folder_exposure(command, cwd, folders) if program in _PROGRAMS else None
+    return blocked_folder_exposure(command, cwd, folders) if program in SAME_COMMAND else None
+
+
+def other_name(command: str) -> str:
+    """Return *command* with the other name of its program, or an empty text if it has none."""
+    program, arguments = split_command(command)
+    return " ".join([SAME_COMMAND[program], *arguments]) if program in SAME_COMMAND else ""

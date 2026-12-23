@@ -134,12 +134,12 @@ def test_a_copy_never_writes_through_a_link(files: Path, there: bool) -> None:
         outside.write_text("mine", encoding="utf-8")
     (files / "done" / "a.txt").symlink_to(outside)
 
-    assert "already exists" in _run(files, "cp a.txt done")
-    _run(files, "cp -f a.txt done")
+    for command in ("cp a.txt done", "cp -f a.txt done"):
+        assert "Exit Code: 0" not in _run(files, command)
 
     assert outside.exists() == there
     assert not there or outside.read_text(encoding="utf-8") == "mine"
-    assert (files / "done" / "a.txt").read_text(encoding="utf-8") == "a.txt"
+    assert (files / "done" / "a.txt").is_symlink()
 
 
 @pytest.mark.parametrize("command", ["cat ~/Documents/a.txt", "find ~/Documents -name a.txt"])

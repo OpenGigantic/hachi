@@ -127,7 +127,10 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
         return TerminalVerdict(denied)
     # Check again: during the wait, a path may have become a link to a blocked folder, or the
     # repository or a script may have gained a problem that the person didn't see.
-    denied = check_terminal_paths(_PathReview(gate), command, cwd)
+    second = _PathReview(gate)
+    denied = check_terminal_paths(second, command, cwd)
+    if denied is None and not set(second.concerns) <= set(review.concerns):
+        denied = "Permission Denied: a path changed while the request was waiting."
     current = check_workspace(_PathReview(gate), command, cwd, for_approval=True)
     if denied is None and (current.final or current.reason != workspace.reason):
         denied = _denial(current)

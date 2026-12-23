@@ -15,23 +15,27 @@ Security Invariants:
     5. The gate is immutable after construction; no runtime modification.
 """
 
-import os
-import shlex
 import sys
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
+from itertools import chain
 from pathlib import Path
 from typing import Literal
 
 from hachi.core.config import get_hachi_paths
 from hachi.core.security._ask_before import AskBefore
 from hachi.core.security._blocked_folders import blocked_folder_exposure, is_inside, unwrapped
-from hachi.core.security._command_policy import refuse_command, refuse_repository_write
+from hachi.core.security._command_policy import (
+    command_words,
+    path_candidates,
+    refuse_command,
+    refuse_repository_write,
+)
 from hachi.core.security._read_only_tier import is_read_only, refuse_changes, refuse_operation
 from hachi.core.security._shown_path import shown_path
 from hachi.core.security._tier_rules import limit_rules, read_rules, tier_of
-from hachi.core.security._transfer_commands import SAME_COMMAND, transfer_exposure
+from hachi.core.security._transfer_commands import SAME_COMMAND, other_name, transfer_exposure
 
 # ==========================================
 # Data Models (Immutable)
@@ -324,7 +328,6 @@ def _is_unc(raw: str) -> bool:
 
 def _resolve_path(raw: str) -> Path:
     """Resolve a raw path string to an absolute canonical path."""
-    raw = raw.strip()
     if raw.startswith("~"):
         return Path(raw).expanduser().resolve()
     return Path(raw).resolve()
@@ -462,7 +465,7 @@ class PermissionGate:
     ) -> PermissionResult | None:
         """Scan command argument tokens for filesystem paths that fall inside a blocked_path.
 
-        Tokens that start with ``-`` or ``--`` (flags) are skipped.  For each
+        Flags are skipped, unless they hold a path, as in ``--file=a/b``.  For each
         remaining token that can be resolved as a Path, the canonical form is
         checked against every entry in ``self._fs.blocked_paths``.
 
@@ -479,20 +482,7 @@ class PermissionGate:
             A denied ``PermissionResult`` if any argument resolves inside a
             blocked path, otherwise ``None`` (caller continues as normal).
         """
-        for token in arg_tokens:
-            token = token.strip("\"'")
-            if not token:
-                continue
-            if token.startswith("-"):
-                # `--flag=value` carries its path in the right-hand side.
-                # Skipping every token that starts with "-" would leave
-                # `code --file=~/.ssh/id_rsa` uninspected. Skip bare flags, but
-                # look at the value half when there is one.
-                if "=" not in token:
-                    continue
-                token = token.split("=", 1)[1].strip("\"'")
-                if not token:
-                    continue
+        for token in chain.from_iterable(path_candidates(word) for word in arg_tokens):
             # Tokens with a separator, ``~`` or ``.`` are paths outright.
             # A bare token is also checked when it exists relative to cwd;
             # skipping it would permit `cat id_rsa` whenever cwd is inside a
@@ -663,6 +653,7 @@ class PermissionGate:
         change = refuse_changes(self._tier, command)
         blocked = PermissionResult.refused(change) if change else None
         blocked = blocked or self.blocked_pattern_denial(command)
+        blocked = blocked or self.blocked_pattern_denial(other_name(command))
         if blocked is not None:
             return blocked
 
@@ -670,17 +661,13 @@ class PermissionGate:
         if self._term.allow_all:
             return PermissionResult(True, "Command allowed (unrestricted mode).")
 
-        # Tokenize exactly the way the executor will. `os_tools` runs the
-        # command through shlex.split; plain .split() here would let a quoted
+        # The executor uses the same words. Plain .split() here would let a quoted
         # argument fragment into harmless pieces: with a blocked path containing a
         # space, `code "/…/blocked dir/id_rsa"` would produce the tokens `code`,
         # `"/…/blocked`, `dir/id_rsa"`, none of which resolve inside the blocked
         # directory, and the command would be allowed. Fall back on unbalanced
         # quotes so we still return a verdict instead of raising.
-        try:
-            tokens = shlex.split(command, posix=(os.name != "nt"))
-        except ValueError:
-            tokens = command.strip().split()
+        tokens = command_words(command) or command.strip().split()
         executable = tokens[0] if tokens else ""
         executable_name = Path(executable.strip("\"'")).name.lower()
         executable_stem = Path(executable_name).stem.lower()

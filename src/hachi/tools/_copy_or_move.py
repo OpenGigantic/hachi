@@ -1,87 +1,244 @@
-"""Copy and move files for the commands ``cp``, ``copy``, ``mv``, and ``move``.
+"""Copy, move, and remove files for commands such as ``cp``, ``mv``, and ``rm``.
 
 Hachi does this itself, because Windows has no such programs and because a command must not
-replace a file that nobody mentioned.
+replace a file that nobody mentioned. Each source becomes one new entry in the target folder,
+or gets the target's name. Nothing is written into a folder that exists anywhere else, and a
+folder or a link is never replaced.
 """
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
-from pathlib import Path
+import unicodedata
+import uuid
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from hachi.tools._terminal_path_guard import path_operands
+from hachi.tools._native_commands import (
+    NativeCall,
+    NativeCommandError,
+    locate_entry,
+    read_native_call,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
 
 _MOVES = frozenset({"mv", "move"})
-_FORCE = re.compile(r"-[A-Za-z]*f[A-Za-z]*|--force")
+_ENDS_WITH_A_SEPARATOR = re.compile(r"[/\\]$" if os.name == "nt" else r"/$")
+_NAMES_NO_FILE = re.compile(r"(^|[/\\])\.{1,2}[/\\]*$")
 
 
-def copy_or_move(program: str, arguments: list[str], folder: Path) -> str:
-    """Copy or move files, and return what the command would print.
+@dataclass(frozen=True, slots=True)
+class Transfer:
+    """A file or a folder, and the entry that it becomes."""
 
-    Either every file is copied or moved, or none is.
+    source: Path
+    destination: Path
+
+
+def plan_transfers(program: str, words: Sequence[str], folder: Path) -> list[Transfer]:
+    """Return what a command would copy or move, without changing anything.
 
     Args:
         program: ``cp``, ``copy``, ``mv``, or ``move``.
-        arguments: What follows it. Options other than ``-f`` have no effect.
+        words: What follows it.
         folder: The folder that relative paths start from.
+
+    Raises:
+        NativeCommandError: If the command can't be carried out without losing a file, or
+            isn't clear.
     """
-    paths = [_locate(path, folder) for path in path_operands(program, arguments)]
-    *sources, target = paths or [folder]
-    if not sources:
-        return f"Error: {program} requires source and destination arguments."
-    if len(sources) > 1 and not target.is_dir():
-        return f"Error: '{target}' isn't a folder, so it can't take several files."
+    call = read_native_call(program, words)
+    if len(call.operands) < 2:
+        raise NativeCommandError(f"{program} requires source and destination arguments.")
+    *names, goal = call.operands
     is_move = program in _MOVES
-    # A single folder is copied over a folder that exists, not into it.
-    is_merge = not is_move and len(sources) == 1 and sources[0].is_dir()
-    into = target.is_dir() and not is_merge
-    pairs = [(source, target / source.name if into else target) for source in sources]
-    may_replace = any(_FORCE.fullmatch(argument) for argument in arguments)
-    for source, destination in pairs:
-        if not source.exists():
-            return f"Error: Source '{source}' does not exist."
-        taken = None if may_replace else _first_taken(source, destination, is_move=is_move)
-        if taken is not None:
-            return (
-                f"Error: '{taken}' already exists, so nothing was copied or moved. "
+    target = locate_entry(goal, folder)
+    sources = [_find_source(name, folder, is_move=is_move) for name in names]
+    if is_move and len(sources) == 1 and _is_new_spelling(sources[0], target):
+        return [Transfer(sources[0], target)]
+    if target.is_dir():
+        unnamed = next((name for name in names if _NAMES_NO_FILE.search(name)), None)
+        if unnamed is not None:
+            raise NativeCommandError(f"'{unnamed}' has no name in '{target}'. Name the files.")
+        transfers = [Transfer(source, target.resolve() / source.name) for source in sources]
+    elif len(sources) > 1 or _ENDS_WITH_A_SEPARATOR.search(goal):
+        raise NativeCommandError(f"'{target}' isn't a folder.")
+    else:
+        transfers = [Transfer(sources[0], target)]
+    _check_sources(sources, is_move=is_move)
+    _check_destinations(transfers, may_replace="f" in call.options)
+    return transfers
+
+
+def copy_or_move(program: str, words: Sequence[str], folder: Path) -> str:
+    """Copy or move files, and return what the command would print.
+
+    Every problem that can be seen beforehand stops the command before the first file. If the
+    disk fails later, the error says what was done.
+
+    Raises:
+        NativeCommandError: If nothing or not everything was copied or moved.
+    """
+    is_move = program in _MOVES
+    done: list[str] = []
+    for transfer in plan_transfers(program, words, folder):
+        try:
+            transfer.destination.parent.mkdir(parents=True, exist_ok=True)
+            if is_move:
+                _move(transfer)
+            else:
+                _copy(transfer, follow=True)
+        except OSError as exc:
+            before = f" Done before that:\n{chr(10).join(done)}" if done else ""
+            raise NativeCommandError(f"{_explain(exc)}.{before}") from exc
+        verb = "Moved" if is_move else "Copied"
+        done.append(f"{verb} '{transfer.source}' → '{transfer.destination}'")
+    return "--- STDOUT ---\n" + "\n".join(done) + "\n\nExit Code: 0"
+
+
+def _explain(exc: OSError) -> str:
+    """Return the first problem of a folder's copy, which can hold one for each file."""
+    problems = exc.args[0] if isinstance(exc, shutil.Error) and exc.args else None
+    if isinstance(problems, list) and problems:
+        source, _partial, reason = problems[0]
+        return f"'{source}' and {len(problems) - 1} more can't be copied: {reason}"
+    return str(exc)
+
+
+def remove_entries(program: str, call: NativeCall, folder: Path) -> str:
+    """Remove files, links, and folders, and return what the command would print.
+
+    A link is removed itself, and what it points to stays (BB-490).
+
+    Raises:
+        NativeCommandError: If an operand can't be removed. The operands before it are gone.
+    """
+    if not call.operands:
+        raise NativeCommandError(f"{program} requires at least one argument.")
+    only_folders = program in {"rmdir", "rd"}
+    removed: list[str] = []
+    for word in call.operands:
+        path = locate_entry(word, folder)
+        is_folder = path.is_dir() and not path.is_symlink()
+        if not os.path.lexists(path) or (only_folders and not is_folder):
+            raise NativeCommandError(
+                f"'{path}' isn't a folder." if only_folders else f"'{path}' does not exist."
+            )
+        if is_folder and only_folders and not call.is_recursive:
+            path.rmdir()
+        elif is_folder and not call.is_recursive:
+            raise NativeCommandError(f"'{path}' is a directory (use -r to remove dirs).")
+        else:
+            _remove(path)
+        removed.append(str(path))
+    return f"--- STDOUT ---\nRemoved: {', '.join(removed)}\n\nExit Code: 0"
+
+
+def _find_source(name: str, folder: Path, *, is_move: bool) -> Path:
+    source = locate_entry(name, folder)
+    if is_move and _NAMES_NO_FILE.search(name):
+        raise NativeCommandError(f"'{name}' can't be moved. Name the folder.")
+    # A link that leads nowhere can be moved, but there is nothing to copy.
+    if not (os.path.lexists(source) if is_move else source.exists()):
+        raise NativeCommandError(f"Source '{source}' does not exist.")
+    return source
+
+
+def _fold(name: str) -> str:
+    """Return *name* the way that a file system may compare it."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
+
+
+def _is_new_spelling(source: Path, target: Path) -> bool:
+    """Return whether *target* is another spelling of the name of *source* itself."""
+    return (
+        source.name != target.name
+        and _fold(source.name) == _fold(target.name)
+        and os.path.lexists(target)
+        and os.path.samestat(source.lstat(), target.lstat())
+        and source.parent.samefile(target.parent)
+    )
+
+
+def _is_within(path: Path, folder: Path) -> bool:
+    """Return whether *path* would be somewhere in *folder*, in any spelling."""
+    return any(parent.exists() and parent.samefile(folder) for parent in path.parents)
+
+
+def _check_sources(sources: list[Path], *, is_move: bool) -> None:
+    if not is_move:
+        return
+    for source in sources:
+        around = [other for other in sources if other != source and _is_within(source, other)]
+        if around:
+            raise NativeCommandError(f"'{source}' is in '{around[0]}', which moves as well.")
+
+
+def _check_destinations(transfers: list[Transfer], *, may_replace: bool) -> None:
+    """Raise if one transfer would destroy a file, the result of another, or itself."""
+    names: set[str] = set()
+    for source, destination in ((item.source, item.destination) for item in transfers):
+        if source.is_dir() and _is_within(destination, source):
+            raise NativeCommandError(f"'{source}' can't go into itself.")
+        if _fold(destination.name) in names:
+            raise NativeCommandError(f"Two files would become '{destination}'. Nothing was done.")
+        names.add(_fold(destination.name))
+        if not os.path.lexists(destination):
+            continue
+        if not may_replace:
+            raise NativeCommandError(
+                f"'{destination}' already exists, so nothing was copied or moved. "
                 "Choose another name, or use -f if the user wants to replace it."
             )
-    for source, destination in pairs:
-        _transfer(source, destination, is_move=is_move)
-    verb = "Moved" if is_move else "Copied"
-    done = "\n".join(f"{verb} '{source}' → '{destination}'" for source, destination in pairs)
-    return f"--- STDOUT ---\n{done}\n\nExit Code: 0"
+        if destination.is_symlink() or not destination.is_file() or source.is_dir():
+            raise NativeCommandError(
+                f"'{destination}' already exists. Only a file can replace a file, and a folder "
+                "or a link is never replaced. Choose another name."
+            )
+        if source.exists() and source.samefile(destination):
+            raise NativeCommandError(f"'{source}' and '{destination}' are the same file.")
 
 
-def _locate(path: str, folder: Path) -> Path:
-    """Return the absolute path of a file or link, without following the link itself."""
-    place = folder / Path(path).expanduser()
-    return place.resolve() if place.name in {"", ".."} else place.parent.resolve() / place.name
+def _move(transfer: Transfer) -> None:
+    try:
+        transfer.source.replace(transfer.destination)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        _copy(transfer, follow=False)
+        _remove(transfer.source)
 
 
-def _first_taken(source: Path, destination: Path, *, is_move: bool) -> Path | None:
-    """Return the first file that the transfer would replace."""
-    if source.is_dir() and destination.is_dir() and not is_move:
-        files = (path for path in sorted(source.rglob("*")) if not path.is_dir())
-        targets = (destination / path.relative_to(source) for path in files)
-        return next((path for path in targets if os.path.lexists(path)), None)
-    if not os.path.lexists(destination):
-        return None
-    # Where upper and lower case are the same, a new spelling names the file itself.
-    is_new_spelling = is_move and destination.exists() and destination.samefile(source)
-    return None if is_new_spelling else destination
+def _copy(transfer: Transfer, *, follow: bool) -> None:
+    """Copy under another name first, so that a failure leaves no half of a file or folder.
+
+    Args:
+        transfer: What to copy, and where.
+        follow: Whether a link that the command names is copied as the file it points to.
+            The links in a folder stay links, because they can point to places that the
+            command didn't name.
+    """
+    source, destination = transfer.source, transfer.destination
+    partial = destination.with_name(f".{uuid.uuid4().hex}.partial")
+    try:
+        if source.is_dir() and (follow or not source.is_symlink()):
+            shutil.copytree(source, partial, symlinks=True)
+        else:
+            shutil.copy2(source, partial, follow_symlinks=follow)
+        partial.replace(destination)
+    finally:
+        if os.path.lexists(partial):
+            _remove(partial)
 
 
-def _transfer(source: Path, destination: Path, *, is_move: bool) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if is_move:
-        shutil.move(str(source), str(destination))
-    elif source.is_dir():
-        # A link stays a link, because what it points to can be outside the allowed folders.
-        shutil.copytree(source, destination, symlinks=True, dirs_exist_ok=True)
+def _remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
     else:
-        if destination.is_symlink():
-            destination.unlink()
-        shutil.copy2(source, destination)
+        path.unlink()
