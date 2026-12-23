@@ -76,7 +76,6 @@ _DEFAULT_PRICING = (0.0, 0.0)
 #   eleven_multilingual_v2: $0.30 / 1k chars
 VOICE_PRICING: dict[str, dict[str, float]] = {
     # STT models, keyed by model id prefix, value = { "per_minute": <float> }
-    "whisper-1": {"per_minute": 0.006},
     "whisper": {"per_minute": 0.006},
     "gpt-transcribe": {"per_minute": 0.0045},
     # TTS models, keyed by model id prefix, value = { "per_1k_chars": <float> }
