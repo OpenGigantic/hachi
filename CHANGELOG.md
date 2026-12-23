@@ -8,6 +8,14 @@ Until 1.0, a minor version can include breaking changes.
 
 ### Fixed
 
+- Ctrl+C, `SIGTERM`, or a closing window in the middle of an answer no longer loses the question, the text, the digest, and the cost of the turn.
+  Hachi stops the turn, saves it, and then leaves, most often within a second.
+- `hachi serve` answers a client whose turn it stops, instead of closing the connection with a 500 error.
+- `hachi schedule run-now` and `run-due` end in order on Ctrl+C or `SIGTERM`, keep the run, and exit with status 130.
+- `SIGINT` from another program closes the full-screen chat.
+- The text that had arrived before a spending limit ended an answer stays in the chat.
+- A message after an answer that you stopped before its first word works with providers that don't accept two questions in a row.
+- A list in `[routing.capabilities]` keeps working when one of its models has no key or a broken server address.
 - A model that you set with `hachi config-set provider.model` or in the settings is used for chats, also when a list in `[routing.capabilities]` already names it further down.
 - A list in `[routing.capabilities]` that names a model twice uses its first place, and an empty name no longer sends chats to a model that you never chose.
 - `hachi config-set provider.model` no longer says that a Claude model without a key goes before the model you set.
