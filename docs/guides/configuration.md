@@ -381,7 +381,7 @@ compaction = ["claude-sonnet-5-6"]   # summaries and memory
 | `backoff_base_s` | float | `0.5` | Exponential-backoff base in seconds |
 | `timeout_s` | float | `60.0` | How long to wait for a model's server to start answering, in seconds. Raise it for a local model that loads slowly |
 | `breaker_threshold` | int | `5` | Consecutive failures before circuit breaker opens |
-| `breaker_cooldown_s` | float | `30.0` | Cooldown in seconds before breaker re-closes |
+| `breaker_cooldown_s` | float | `30.0` | How many seconds the breaker stays open, before Hachi tries the provider once more |
 
 ### [events]
 

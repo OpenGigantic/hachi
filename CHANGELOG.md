@@ -24,6 +24,8 @@ Until 1.0, a minor version can include breaking changes.
 - You can go back to version 0.4.0 after an update: its chats no longer stop with an error about the memory index.
 - `hachi config-validate` accepts a server of your own that needs no key, and `hachi doctor` asks for a key when `base_url` is the provider's own address.
 - `hachi doctor` shows the spending caps in force, also the ones from the settings, for a session, a turn, and a day.
+- A chat goes back to the first model of a list after that model's provider works again.
+  Hachi tries it once after `routing.resilience.breaker_cooldown_s`, instead of staying with the fallback for the whole session.
 - Titles, summaries, and facts go to the same provider as chats with the same model.
   A model of DeepSeek, Groq, or Together in `[routing.capabilities]` went to the provider in `[provider]` instead.
 - `/spend` and the spending caps also count a call for a title or for facts whose answer broke off.

@@ -134,7 +134,8 @@ class ProviderHealth:
         recent_error_rate: Fraction of recent calls that failed (0.0–1.0).
         p50_latency_ms: Median latency of successful calls in milliseconds.
         consecutive_failures: Number of failures without a success in between.
-        breaker: Current breaker state.
+        breaker: Breaker state when the snapshot was taken.
+        retry_at: When an open breaker lets a call through again, on the monotonic clock.
     """
 
     provider: str
@@ -143,10 +144,16 @@ class ProviderHealth:
     p50_latency_ms: float = 0.0
     consecutive_failures: int = 0
     breaker: Literal["closed", "open", "half_open"] = "closed"
+    retry_at: float = math.inf
 
     def is_usable(self) -> bool:
-        """Return ``True`` when the provider may be tried."""
-        return self.available and self.breaker != "open"
+        """Return ``True`` when the provider may be tried.
+
+        The router keeps a snapshot until the next call, and no call goes to a provider whose
+        breaker is open. So the snapshot itself knows when the cooldown is over (BB-593).
+        """
+        is_open = self.breaker == "open" and time.monotonic() < self.retry_at
+        return self.available and not is_open
 
 
 # ---------------------------------------------------------------------------
@@ -204,6 +211,7 @@ class HealthRecorder:
     def record_failure(self) -> None:
         """Record a failed call and potentially open the circuit breaker."""
         with self._lock:
+            self._end_cooldown()
             self._outcomes.append(False)
             if len(self._outcomes) > self._WINDOW:
                 self._outcomes.pop(0)
@@ -235,14 +243,7 @@ class HealthRecorder:
     def snapshot(self) -> ProviderHealth:
         """Return the current health snapshot (thread-safe)."""
         with self._lock:
-            # Transition open → half-open after cooldown.
-            if (
-                self._breaker == "open"
-                and time.monotonic() - self._breaker_opened_at >= self._policy.breaker_cooldown_s
-            ):
-                self._breaker = "half_open"
-                logger.info("HealthRecorder[%s]: circuit breaker → HALF-OPEN", self._provider)
-
+            self._end_cooldown()
             n = len(self._outcomes)
             error_rate = sum(1 for ok in self._outcomes if not ok) / n if n > 0 else 0.0
             lats = sorted(self._latencies_ms)
@@ -258,7 +259,15 @@ class HealthRecorder:
                 p50_latency_ms=p50,
                 consecutive_failures=self._consecutive_failures,
                 breaker=self._breaker,
+                retry_at=self._breaker_opened_at + self._policy.breaker_cooldown_s,
             )
+
+    def _end_cooldown(self) -> None:
+        """Let one call through again when the breaker has been open for its cooldown."""
+        waited = time.monotonic() - self._breaker_opened_at
+        if self._breaker == "open" and waited >= self._policy.breaker_cooldown_s:
+            self._breaker = "half_open"
+            logger.info("HealthRecorder[%s]: circuit breaker → HALF-OPEN", self._provider)
 
 
 # ---------------------------------------------------------------------------

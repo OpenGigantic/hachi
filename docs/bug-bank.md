@@ -6270,3 +6270,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `find_serving_provider` takes the registry itself, so no caller can leave the vendor out.
 - Avoid: Let the function that decides where text goes look up what it needs, instead of an optional argument.
 - Locked by: `test_a_background_call_goes_where_a_chat_with_the_same_model_goes`.
+
+### BB-593: A provider that was back wasn't used again in the same session
+
+- Symptom: After five failed calls in a row, chats went to the next model of the list, and stayed there until the session ended, although the first provider worked again.
+  That could cost more, and `hachi config-set` still named the first model.
+- Root cause: The cooldown ended only when somebody asked `HealthRecorder` for its state.
+  The router reads the last snapshot that the recorder sent, and the recorder sends one only after a call, which an open breaker prevents.
+- Fix: A snapshot of an open breaker says when it ends (`retry_at`), and `is_usable` looks at the clock.
+  One failed try after the cooldown opens the breaker again.
+- Avoid: A state that ends after some time must not need an event to end.
+- Locked by: `test_a_provider_that_is_back_is_used_again_in_the_same_session`.
