@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hachi-og"
-version = "0.3.0"
+version = "0.4.0"
 description = "Hachi - The Autonomous Agent Engine powered by ObjectGraph (.og)"
 readme = "README.md"
 requires-python = ">=3.11"

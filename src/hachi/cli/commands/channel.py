@@ -153,6 +153,11 @@ def channel_whatsapp(
         envvar="META_WHATSAPP_VERIFY_TOKEN",
         help="Webhook verify token to configure in Meta App Dashboard.",
     ),
+    allow_unsigned: bool = typer.Option(
+        False,
+        "--allow-unsigned",
+        help="Disable webhook signature verification (unsafe outside local testing).",
+    ),
     allow: str | None = typer.Option(
         None,
         "--allow",
@@ -163,6 +168,11 @@ def channel_whatsapp(
     from hachi.channels import CHANNELS, ChannelRouter, InboundMessage
     from hachi.channels.runner import GatewaySessionRunner
     from hachi.channels.whatsapp import WhatsAppWebhookServer
+    from hachi.core.config import read_env
+
+    app_secret = read_env("META_WHATSAPP_APP_SECRET") or ""
+    twilio_auth_token = read_env("TWILIO_AUTH_TOKEN") or ""
+    webhook_url = (read_env("WHATSAPP_WEBHOOK_URL") or "").strip()
 
     allowlist = {a.strip() for a in allow.split(",") if a.strip()} if allow else set()
     runner = GatewaySessionRunner()
@@ -186,12 +196,26 @@ def channel_whatsapp(
         dispatcher=dispatch,
         allowed_senders=allowlist,
     )
+    server.app_secret = app_secret
+    server.twilio_auth_token = twilio_auth_token
+    server.webhook_url = webhook_url
+    server.allow_unsigned = allow_unsigned
     console.print(
         f"[green]WhatsApp webhook server running[/green] on http://{host}:{port}/\n"
         "Configure your Meta App Dashboard webhook URL to point here (path: /)\n"
         f"  Verify token: [bold]{verify_token or '(none)'}[/bold]\n"
         "Press Ctrl+C to stop."
     )
+    if not allow_unsigned and not (app_secret or twilio_auth_token):
+        console.print(
+            "[yellow]Warning:[/yellow] no META_WHATSAPP_APP_SECRET or TWILIO_AUTH_TOKEN set; "
+            "inbound POSTs will fail closed with 403 until configured."
+        )
+    if not allowlist:
+        console.print(
+            "[yellow]Warning:[/yellow] no --allow list set; "
+            "inbound messages will be dropped until allowed E.164 numbers are configured."
+        )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

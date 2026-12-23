@@ -4,6 +4,52 @@ This file records notable changes to Hachi.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 Until 1.0, a minor version can include breaking changes.
 
+## 0.4.0 - 2026-12-23
+
+### Added
+
+- `hachi memory download-model` downloads the semantic memory embedding model on request and announces its size before starting.
+- `memory.allow_embedding_download = true` lets semantic memory download the model on first use.
+- The `memory` benchmark opts into the model download for its explicit `sqlite` run and prints a notice before starting.
+
+### Changed
+
+- Semantic memory keeps keyword search without downloading the about 90 MB embedding model until you opt in.
+  When the model is missing, memory search logs one warning with the opt-in command and keeps keyword results for that provider.
+- The web UI received a design and accessibility pass.
+  Today's approval decisions reach the gateway.
+  The footer reports a gateway outage instead of saying "connected".
+  Choosing the light theme on a dark OS resets state colors.
+  Tall dialogs and the phone drawer scroll and fit a phone, and backdrop clicks no longer discard a half-filled MCP server form.
+  Switches show focus rings and toggle from their whole row labels, arrow keys move selection with focus, and dialogs and drawers return focus to the control that opened them.
+  The command palette returns focus when it closes, the shell has a skip link, and the phone drawer closes from its button or Escape.
+  Every sidebar link fits an 800px-tall window, and the leash prompt, Work rows, voice status, and reconnecting notice fit a 375px screen.
+  Past sessions open as read-only history without replacing the live transcript, and conversation status, starter buttons, and scroll state match the active session.
+  The pixel dog replaces the geometric mark in the app chrome, and connector and provider logos keep their labels and bounds.
+- Decline all on the leash screen now needs a second click.
+- Today's header says "Hachi is blocked and needs you" while an approval waits, and Today's spend appears in the sidebar budget widget instead of the footer.
+- A 503 the gateway sends itself shows the gateway's message in chat instead of the reconnecting notice.
+- The design system color tokens, component guide, compiled bundle, and manifest match the updated web UI.
+- Gateway stream, session, cleanup, permission, and runtime routes offload blocking SQLite, keyring, TOML, and control-plane work off the event loop, so concurrent sessions stay responsive.
+- The release guide matches the publish workflow, and the backend API gap page is marked historical.
+
+### Fixed
+
+- The first-run key prompt offers every provider that `hachi quickstart` does except a custom endpoint, and points to `hachi quickstart` for the rest.
+- Switching provider from the first-run key prompt configures the provider you pick, even when another provider's key is in the environment.
+- Switching provider from the first-run key prompt drops the previous provider's endpoint, headers, and key reference, so the new key cannot go to the old endpoint.
+- `hachi secrets --set NAME=VALUE` stores the value without prompting or needing a terminal.
+  In a non-interactive session, `hachi secrets --set NAME` explains the inline form instead of failing at a missing prompt.
+- Built-in provider kinds fall back to their default API key environment variable or saved key when `api_key_env` and `api_key_ref` are unset.
+  Custom endpoints still do not receive the key.
+
+### Security
+
+- WhatsApp webhook requests verify Meta and Twilio signatures and fail closed on unsigned requests, empty verification tokens, empty allowlists, and malformed or oversized bodies.
+- Terminal commands check the working directory and every path operand against allowed and blocked paths, including `cwd` overrides, `git` directory flags, and delete subcommands.
+- Provider probes reuse a saved key only for its configured server, and outbound gateway, webhook, REST, and voice requests connect to validated IPs in deterministic order with TLS hostname checks.
+- Documented the accepted Pillow CVE-2026-137940 advisory while no fixed release exists.
+
 ## 0.3.0 - 2026-12-22
 
 ### Added

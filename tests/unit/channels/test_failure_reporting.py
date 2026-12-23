@@ -79,6 +79,8 @@ def test_webhook_logs_a_failed_dispatch_and_delivers_the_rest(
         seen.append(message.text)
 
     server = WhatsAppWebhookServer(host="127.0.0.1", port=0, dispatcher=dispatcher)
+    server.allow_unsigned = True
+    server.allow_all_when_no_allowlist = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

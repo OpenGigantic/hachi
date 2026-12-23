@@ -25,6 +25,7 @@ from hachi.core.security import (
     ValidationResult,
     guard_untrusted,
     outbound_redaction_disabled,
+    pin_url_candidates,
     redact_secrets,
 )
 from hachi.core.security import validate_outbound_url as _net_guard_validate
@@ -190,32 +191,6 @@ def _split_payload(
     return (query or None), (body or None)
 
 
-def _pin_to_resolved_ip(
-    url: str, net_result: ValidationResult | None, headers: Mapping[str, Any]
-) -> tuple[str, Mapping[str, Any], dict[str, str]]:
-    """Return the URL, headers, and request extensions pinned to the IP validated for *url*.
-
-    DNS pinning: the request goes to an IP that validation resolved, instead of
-    letting httpx resolve the hostname again, which closes the DNS-rebinding
-    window. A Host header names the original host for virtual hosting, and the
-    ``sni_hostname`` extension names it for TLS, so the certificate is checked
-    against the host rather than the IP (BB-190).
-    """
-    if net_result is None or not net_result.resolved_ips:
-        return url, headers, {}
-    parsed = urlparse(url)
-    pinned_ip = next(iter(net_result.resolved_ips))
-    # Format IPv6 addresses with brackets as required by RFC 2732.
-    ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
-    # Keep a literal Host header the ::api definition sets; otherwise add one.
-    if "host" not in {k.lower() for k in headers}:
-        headers = {**headers, "Host": parsed.hostname or ""}
-    port = parsed.port
-    netloc = f"{ip_host}:{port}" if port else ip_host
-    extensions = {"sni_hostname": parsed.hostname} if parsed.hostname else {}
-    return parsed._replace(netloc=netloc).geturl(), headers, extensions
-
-
 def _render_response(response: httpx.Response, url: str, fields: str | None) -> str:
     """Turn a successful response into the tool result, wrapped as untrusted data."""
     try:
@@ -280,26 +255,31 @@ class _RestRequest:
 def _send_pinned(
     request: _RestRequest, net_result: ValidationResult | None, fields: str | None
 ) -> str:
-    """Send *request* to the validated IP and return the tool result or the error."""
+    """Send *request* to validated IPs in deterministic order and return the result or error."""
     try:
-        connect_url, headers, extensions = _pin_to_resolved_ip(
-            request.url, net_result, request.headers
-        )
-
+        candidates = pin_url_candidates(request.url, net_result, request.headers)
+        last_exc: httpx.ConnectError | httpx.ConnectTimeout | None = None
         # follow_redirects=False is explicit: a 3xx to an internal host is a
         # classic SSRF bypass of the public-host check. DNS-rebinding
         # TOCTOU is closed by connecting to the pinned IP.
         with httpx.Client(timeout=15.0, follow_redirects=False) as client:
-            response = client.request(
-                method=request.method,
-                url=connect_url,
-                headers=headers,
-                params=request.params,
-                json=request.body,
-                extensions=extensions,
-            )
-            response.raise_for_status()
-            return _render_response(response, request.url, fields)
+            for connect_url, headers, extensions in candidates:
+                try:
+                    response = client.request(
+                        method=request.method,
+                        url=connect_url,
+                        headers=headers,
+                        params=request.params,
+                        json=request.body,
+                        extensions=extensions,
+                    )
+                    response.raise_for_status()
+                    return _render_response(response, request.url, fields)
+                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                    last_exc = exc
+        if last_exc is not None:
+            raise last_exc
+        raise httpx.ConnectError(f"no validated IP candidates for {request.url}")
 
     except httpx.HTTPStatusError as exc:
         return f"HTTP Error {exc.response.status_code}: {exc.response.text}"

@@ -61,4 +61,5 @@ def test_a_pinned_request_keeps_the_port(monkeypatch: pytest.MonkeyPatch) -> Non
     request = _call_pinned_tool(monkeypatch, "https://api.example.com:8443/v1/items")
 
     assert (request.url.host, request.url.port) == (_PUBLIC_IP, 8443)
+    assert request.headers["Host"] == "api.example.com:8443"
     assert request.extensions.get("sni_hostname") == "api.example.com"

@@ -669,10 +669,17 @@ def test_connection_uses_httpx() -> None:
         transport = httpx.MockTransport(lambda _request: httpx.Response(200))
         return real_client(*args, transport=transport, **kwargs)
 
+    from hachi.core.security import ValidationResult
+
     with (
         ctx_load,
         ctx_write,
-        patch("hachi.gateway._net_guard.is_safe_outbound_url", return_value=True),
+        patch(
+            "hachi.gateway.provider_admin.validate_gateway_outbound_url",
+            return_value=ValidationResult(
+                ok=True, reason="ok", resolved_ips=frozenset({"127.0.0.1"})
+            ),
+        ),
         patch("hachi.gateway.provider_admin.httpx.Client", _client),
     ):
         result = test_connection("__primary__")

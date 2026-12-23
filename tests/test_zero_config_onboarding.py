@@ -296,8 +296,10 @@ def test_interactive_setup_skip_returns_false() -> None:
         detect_environment=MagicMock(return_value={"ollama_cli": False}),
     )
     with patch("hachi.cli.first_run.OnboardingService", return_value=mock_svc):
-        # 1=type key, 2=gemini, 3=skip (no ollama)
-        with patch("hachi.cli.first_run.Prompt.ask", return_value="3"):
+        # Skip is the last entry of the menu, however many providers come before it.
+        with patch(
+            "hachi.cli.first_run.Prompt.ask", side_effect=lambda *_a, choices, **_k: choices[-1]
+        ):
             result = _interactive_first_run_setup("ANTHROPIC_API_KEY", "anthropic")
     assert result is False
 
@@ -321,7 +323,7 @@ def test_interactive_setup_switches_to_ollama() -> None:
         apply_setup=MagicMock(),
     )
     with patch("hachi.cli.first_run.OnboardingService", return_value=mock_svc):
-        # 1=type key, 2=ollama, 3=gemini, 4=skip
+        # 1=type key, 2=ollama (offered first), then the other providers, then skip
         with patch("hachi.cli.first_run.Prompt.ask", return_value="2"):
             result = _interactive_first_run_setup("ANTHROPIC_API_KEY", "anthropic")
     assert result is True

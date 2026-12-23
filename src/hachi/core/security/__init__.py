@@ -22,7 +22,13 @@ if TYPE_CHECKING:
     from hachi.core.security._credential_vault import CredentialVault
     from hachi.core.security._dotenv_store import remove_dotenv_value, write_dotenv_value
     from hachi.core.security._memory_guard import scan
-    from hachi.core.security._net_guard import ValidationResult, ip_is_public, validate_outbound_url
+    from hachi.core.security._net_guard import (
+        ValidationResult,
+        ip_is_public,
+        pin_url_candidates,
+        pin_url_to_resolved_ip,
+        validate_outbound_url,
+    )
     from hachi.core.security._permissions import (
         InteractivePermissionGate,
         PermissionDecision,
@@ -97,6 +103,8 @@ _EXPORTS = {
     "scan": "_memory_guard",
     "ValidationResult": "_net_guard",
     "ip_is_public": "_net_guard",
+    "pin_url_candidates": "_net_guard",
+    "pin_url_to_resolved_ip": "_net_guard",
     "validate_outbound_url": "_net_guard",
     "InteractivePermissionGate": "_permissions",
     "PermissionDecision": "_permissions",
@@ -183,6 +191,8 @@ __all__ = [
     "outbound_redaction_disabled",
     "permissions_hint",
     "person_attached",
+    "pin_url_candidates",
+    "pin_url_to_resolved_ip",
     "read_permissions_tier",
     "read_secret_store_backend",
     "redact_outbound",

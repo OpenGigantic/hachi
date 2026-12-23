@@ -9,11 +9,15 @@ use it too.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import http.server
 import json
 import logging
 import urllib.parse
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from hachi.channels.base import ChannelAdapter, InboundMessage, OutboundMessage
@@ -144,6 +148,35 @@ def parse_twilio_webhook(body: bytes) -> list[InboundMessage]:
 # Webhook HTTP server (stdlib only, no external deps)
 # ---------------------------------------------------------------------------
 
+_MAX_WEBHOOK_BODY_BYTES = 1_048_576  # 1 MiB ceiling for inbound webhook payloads
+
+
+def verify_meta_signature(raw_body: bytes, signature_header: str, app_secret: str) -> bool:
+    """Verify Meta's ``X-Hub-Signature-256`` HMAC-SHA256 header against *raw_body*."""
+    if not app_secret or not signature_header or not signature_header.startswith("sha256="):
+        return False
+    provided = signature_header.removeprefix("sha256=").lower()
+    expected = hmac.new(app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+
+
+def verify_twilio_signature(
+    url: str, raw_body: bytes, signature_header: str, auth_token: str
+) -> bool:
+    """Verify Twilio's ``X-Twilio-Signature`` HMAC-SHA1 header for a form POST."""
+    if not auth_token or not signature_header or not url:
+        return False
+    pairs = urllib.parse.parse_qsl(
+        raw_body.decode("utf-8", errors="replace"),
+        keep_blank_values=True,
+    )
+    sorted_pairs = sorted(pairs, key=lambda item: item[0])
+    payload = url + "".join(f"{key}{val}" for key, val in sorted_pairs)
+    digest = hmac.new(auth_token.encode("utf-8"), payload.encode("utf-8"), hashlib.sha1).digest()
+    expected = base64.b64encode(digest).decode("ascii")
+    return hmac.compare_digest(signature_header.encode("utf-8"), expected.encode("utf-8"))
+
+
 # Dispatcher: receives each allowed InboundMessage; its return value is ignored.
 WebhookDispatcher = Callable[[InboundMessage], object]
 
@@ -166,27 +199,72 @@ class _WhatsAppRequestHandler(http.server.BaseHTTPRequestHandler):
         challenge = params.get("hub.challenge", [""])[0]
 
         expected = self.server.verify_token
-        if mode == "subscribe" and (not expected or token == expected):
+        # BB-342: fail closed when no verify_token is configured.
+        if (
+            expected
+            and mode == "subscribe"
+            and hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8"))
+        ):
             self._respond(200, challenge.encode())
         else:
             self._respond(403, b"Forbidden")
 
+    def _read_post_body(self) -> bytes | None:
+        raw_length = self.headers.get("Content-Length", "0")
+        try:
+            length = int(raw_length)
+        except ValueError:
+            self._respond(400, b"Invalid Content-Length")
+            return None
+        if length < 0:
+            self._respond(400, b"Invalid Content-Length")
+            return None
+        if length > self.server.max_body_bytes:
+            self._respond(413, b"Payload Too Large")
+            return None
+        return self.rfile.read(length) if length > 0 else b""
+
+    def _twilio_candidate_urls(self) -> list[str]:
+        if self.server.webhook_url:
+            return [self.server.webhook_url]
+        host_header = self.headers.get("Host")
+        if host_header:
+            return [f"https://{host_header}{self.path}", f"http://{host_header}{self.path}"]
+        return [f"http://127.0.0.1:{self.server.server_address[1]}{self.path}"]
+
+    def _verify_post_signature(self, body: bytes, *, is_twilio: bool) -> bool:
+        if self.server.allow_unsigned:
+            return True
+        if is_twilio:
+            sig = self.headers.get("X-Twilio-Signature", "")
+            return any(
+                verify_twilio_signature(url, body, sig, self.server.twilio_auth_token)
+                for url in self._twilio_candidate_urls()
+            )
+        sig = self.headers.get("X-Hub-Signature-256", "")
+        return verify_meta_signature(body, sig, self.server.app_secret)
+
     def do_POST(self) -> None:
         """Handle inbound message from Meta or Twilio."""
-        length = int(self.headers.get("Content-Length", "0"))
-        body = self.rfile.read(length) if length > 0 else b""
+        body = self._read_post_body()
+        if body is None:
+            return
 
-        content_type = self.headers.get("Content-Type", "")
-        if "application/x-www-form-urlencoded" in content_type:
-            messages = parse_twilio_webhook(body)
-        else:
-            messages = parse_meta_webhook(body)
+        content_type = self.headers.get("Content-Type", "").lower()
+        is_twilio = "application/x-www-form-urlencoded" in content_type
+        if not self._verify_post_signature(body, is_twilio=is_twilio):
+            self._respond(403, b"Forbidden")
+            return
 
+        messages = parse_twilio_webhook(body) if is_twilio else parse_meta_webhook(body)
         allowed = self.server.allowed_senders
         dispatcher = self.server.dispatcher
 
         for msg in messages:
-            if allowed and msg.sender_id not in allowed:
+            if allowed:
+                if msg.sender_id not in allowed:
+                    continue
+            elif not self.server.allow_all_when_no_allowlist:
                 continue
             if dispatcher:
                 try:
@@ -204,20 +282,26 @@ class _WhatsAppRequestHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+@dataclass(frozen=True, slots=True)
+class WhatsAppWebhookSecurity:
+    """Webhook authentication, allowlist, and body-size settings."""
+
+    verify_token: str = ""
+    app_secret: str = ""
+    twilio_auth_token: str = ""
+    webhook_url: str = ""
+    allow_unsigned: bool = False
+    allow_all_when_no_allowlist: bool = False
+    max_body_bytes: int = _MAX_WEBHOOK_BODY_BYTES
+
+
 class WhatsAppWebhookServer(http.server.HTTPServer):
     """Stdlib HTTP server that receives WhatsApp webhook deliveries.
 
-    Inject ``dispatcher`` to handle inbound messages without network calls in tests.
-    ``verify_token`` should match the token configured in the Meta App Dashboard.
-
-    Usage::
-
-        server = WhatsAppWebhookServer(
-            host="0.0.0.0", port=8080,
-            verify_token="my-secret",
-            dispatcher=lambda msg: router.dispatch(msg),
-        )
-        server.serve_forever()
+    Verifies webhook signatures (``X-Hub-Signature-256`` for Meta JSON payloads
+    and ``X-Twilio-Signature`` for Twilio form payloads) and denies unknown
+    senders by default unless ``allow_unsigned=True`` or
+    ``allow_all_when_no_allowlist=True`` is explicitly enabled.
     """
 
     def __init__(
@@ -229,7 +313,39 @@ class WhatsAppWebhookServer(http.server.HTTPServer):
         dispatcher: WebhookDispatcher | None = None,
         allowed_senders: set[str] | None = None,
     ) -> None:
-        self.verify_token = verify_token
+        self.verify_token: str = verify_token
+        self.app_secret: str = ""
+        self.twilio_auth_token: str = ""
+        self.webhook_url: str = ""
+        self.allow_unsigned: bool = False
+        self.allow_all_when_no_allowlist: bool = False
+        self.max_body_bytes: int = _MAX_WEBHOOK_BODY_BYTES
         self.dispatcher = dispatcher
-        self.allowed_senders = allowed_senders or set()
+        self.allowed_senders = set(allowed_senders) if allowed_senders is not None else set()
         super().__init__((host, port), _WhatsAppRequestHandler)
+
+    @classmethod
+    def with_security(
+        cls,
+        *,
+        host: str = "0.0.0.0",  # noqa: S104 - Meta and Twilio must reach the webhook
+        port: int = 8080,
+        security: WhatsAppWebhookSecurity,
+        dispatcher: WebhookDispatcher | None = None,
+        allowed_senders: set[str] | None = None,
+    ) -> WhatsAppWebhookServer:
+        """Construct a server configured with explicit *security* settings."""
+        server = cls(
+            host=host,
+            port=port,
+            verify_token=security.verify_token,
+            dispatcher=dispatcher,
+            allowed_senders=allowed_senders,
+        )
+        server.app_secret = security.app_secret
+        server.twilio_auth_token = security.twilio_auth_token
+        server.webhook_url = security.webhook_url.strip()
+        server.allow_unsigned = security.allow_unsigned
+        server.allow_all_when_no_allowlist = security.allow_all_when_no_allowlist
+        server.max_body_bytes = security.max_body_bytes
+        return server

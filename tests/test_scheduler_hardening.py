@@ -375,12 +375,17 @@ class TestDeliverResult:
             def raise_for_status(self) -> None:
                 pass
 
-        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
-            mock_post.return_value = FakeResponse()
+        with patch("hachi.jobs.scheduler._delivery.httpx.Client") as mock_client_cls:
+            mock_client = mock_client_cls.return_value.__enter__.return_value
+            mock_client.post.return_value = FakeResponse()
             deliver_result(schedule, "The agent did the thing.")
-            mock_post.assert_called_once()
-            call_kwargs = mock_post.call_args
-            assert call_kwargs.args[0] == "https://example.com/hook"
+            mock_client.post.assert_called_once()
+            call_kwargs = mock_client.post.call_args
+            assert call_kwargs.args[0].startswith("https://")
+            assert call_kwargs.args[0].endswith("/hook")
+            assert call_kwargs.kwargs["headers"]["Host"] == "example.com"
+            assert call_kwargs.kwargs["extensions"]["sni_hostname"] == "example.com"
+            assert mock_client_cls.call_args.kwargs["follow_redirects"] is False
             payload = call_kwargs.kwargs["json"]
             assert payload["schedule_id"] == "test-sched-1"
             assert payload["name"] == "my-schedule"
@@ -392,10 +397,13 @@ class TestDeliverResult:
 
         secret_result = "Here is your API key: sk-ant-api03-ThisIsAFakeSecretKey1234567890abcdef"
 
-        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
-            mock_post.return_value = MagicMock(status_code=200, raise_for_status=lambda: None)
+        with patch("hachi.jobs.scheduler._delivery.httpx.Client") as mock_client_cls:
+            mock_client = mock_client_cls.return_value.__enter__.return_value
+            mock_client.post.return_value = MagicMock(
+                status_code=200, raise_for_status=lambda: None
+            )
             deliver_result(schedule, secret_result)
-            payload = mock_post.call_args.kwargs["json"]
+            payload = mock_client.post.call_args.kwargs["json"]
             # The raw secret must not appear in the posted result.
             assert "sk-ant-api03" not in payload["result"], (
                 "Secret was not redacted from webhook payload"
@@ -442,10 +450,13 @@ class TestDeliverResult:
         schedule = self._make_schedule()
         secret_result = "key: sk-ant-api03-FakeSecret1234567890abcdefghij"
 
-        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
-            mock_post.return_value = MagicMock(status_code=200, raise_for_status=lambda: None)
+        with patch("hachi.jobs.scheduler._delivery.httpx.Client") as mock_client_cls:
+            mock_client = mock_client_cls.return_value.__enter__.return_value
+            mock_client.post.return_value = MagicMock(
+                status_code=200, raise_for_status=lambda: None
+            )
             deliver_result(schedule, secret_result)
-            payload = mock_post.call_args.kwargs["json"]
+            payload = mock_client.post.call_args.kwargs["json"]
             # With opt-out, the raw secret must be present.
             assert "sk-ant-api03" in payload["result"]
 

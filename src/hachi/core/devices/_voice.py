@@ -362,9 +362,9 @@ class SpeechToText:
             )
 
         url = f"{self._base_url}/audio/transcriptions"
-        ok, reason = validate_outbound_url(url, allow_private=self._allow_private)
-        if not ok:
-            raise VoiceError(f"blocked transcription endpoint: {reason}")
+        validation = validate_outbound_url(url, allow_private=self._allow_private)
+        if not validation.ok:
+            raise VoiceError(f"blocked transcription endpoint: {validation.reason}")
 
         try:
             raw = path.read_bytes()
@@ -377,7 +377,12 @@ class SpeechToText:
             )
 
         headers = {"Authorization": f"Bearer {self._api_key}"}
-        status, body = self._transcriber(url, raw, path.name, {"model": self._model}, headers)
+        from hachi.core.devices._voice_http import TranscriptionCall, run_transcriber
+
+        call = TranscriptionCall(url, raw, path.name, {"model": self._model}, headers)
+        status, body = run_transcriber(
+            self._transcriber, _default_transcriber, _get_shared_http_client, validation, call
+        )
         if status != 200:
             raise VoiceError(f"transcription API returned HTTP {status}: {body[:200]}")
         try:
@@ -460,9 +465,9 @@ class TextToSpeech:
             )
 
         url = f"{self._base_url}/audio/speech"
-        ok, reason = validate_outbound_url(url, allow_private=self._allow_private)
-        if not ok:
-            raise VoiceError(f"blocked speech endpoint: {reason}")
+        validation = validate_outbound_url(url, allow_private=self._allow_private)
+        if not validation.ok:
+            raise VoiceError(f"blocked speech endpoint: {validation.reason}")
 
         payload: dict[str, object] = {
             "model": self._model,
@@ -471,7 +476,12 @@ class TextToSpeech:
             "response_format": fmt,
         }
         headers = {"Authorization": f"Bearer {self._api_key}"}
-        status, audio = self._synthesizer(url, payload, headers)
+        from hachi.core.devices._voice_http import SynthesisCall, run_synthesizer
+
+        call = SynthesisCall(url, payload, headers)
+        status, audio = run_synthesizer(
+            self._synthesizer, _default_synthesizer, _get_shared_http_client, validation, call
+        )
         if status != 200:
             detail = audio[:200].decode("utf-8", "replace") if audio else ""
             raise VoiceError(f"speech API returned HTTP {status}: {detail}")

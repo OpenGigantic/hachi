@@ -3949,6 +3949,35 @@ for (const logo of logos) {
   Don't show a rule in a UI as a fixed text when it depends on a setting.
 - Locked by: `tests/integration/test_permission_tier_texts.py`, `tests/unit/tui/cockpit/test_permission_tier_display.py`, and the BB-372 tests in `frontend/src`.
 
+### BB-342: `WhatsAppWebhookServer` accepted unsigned POST webhooks and failed open on empty allowlists or verify tokens
+
+- Symptom: Any unauthenticated caller could forge a Meta JSON or Twilio form `POST` with an allowlisted phone number and dispatch agent turns without `X-Hub-Signature-256` or `X-Twilio-Signature`, `do_GET` approved any `hub.verify_token` when `verify_token` was empty, empty `allowed_senders` admitted all callers, non-ASCII signature/token strings raised `TypeError` in `hmac.compare_digest`, and unbounded `Content-Length` values crashed on non-integer headers or risked memory exhaustion.
+- Root cause: `WhatsAppWebhookServer` had no webhook signature verification or body ceiling, `do_GET` treated an empty `verify_token` as wildcard acceptance, `do_POST` only enforced `allowed_senders` when non-empty, and `hmac.compare_digest` was called on raw `str` values.
+- Fix: Added `verify_meta_signature` (`X-Hub-Signature-256`) and `verify_twilio_signature` (`X-Twilio-Signature`) to `src/hachi/channels/whatsapp.py` with fail-closed defaults (`allow_unsigned=False`, `allow_all_when_no_allowlist=False`), UTF-8 byte comparison via `hmac.compare_digest` that rejects empty verify tokens, bounded/validated `Content-Length` reading, and CLI wiring (with empty-allowlist warning) in `src/hachi/cli/commands/channel.py`.
+- Avoid: Always verify webhook signatures and non-empty verification tokens on UTF-8 bytes before parsing payloads, and fail closed when `allowed_senders` is empty unless explicitly opted in.
+- Locked by: `tests/test_whatsapp_webhook_security.py::test_unsigned_meta_post_rejected_with_and_without_secret`, `tests/test_whatsapp_webhook_security.py::test_twilio_signature_enforced_when_form_encoded`, `tests/test_whatsapp_webhook_security.py::test_get_challenge_rejects_empty_verify_token`, `tests/test_whatsapp_webhook_security.py::test_non_ascii_meta_signature_returns_403_instead_of_type_error`, `tests/test_whatsapp_webhook_security.py::test_non_ascii_twilio_signature_returns_403_instead_of_type_error`, and `tests/test_whatsapp_webhook_security.py::test_non_ascii_verify_token_returns_403_instead_of_type_error`.
+
+### BB-343: `probe_provider` leaked saved API keys to arbitrary `base_url`s and outbound callers skipped DNS pinning
+
+- Symptom: Calling `POST /config/providers/probe` (`probe_provider`) with a saved provider's `name` and blank `api_key` sent the saved provider's bearer token to any caller-supplied `base_url`; gateway provider probes, scheduler webhook delivery, and voice STT/TTS HTTP calls also re-resolved hostnames inside `httpx` after DNS validation, leaving a DNS-rebinding TOCTOU window.
+- Root cause: `probe_provider` called `_resolve_saved_key(name)` without checking whether `base_url` matched the saved provider's configured URL, `is_safe_outbound_url` discarded resolved IPs (and dropped malformed-URL error handling), `deliver_result` and `_voice.py` ignored `ValidationResult.resolved_ips`, and `rest_adapter._pin_to_resolved_ip` picked an unordered IP from a `frozenset` without non-default port in `Host`.
+- Fix: Added deterministic `pin_url_candidates` (IPv4 before IPv6, non-default port in `Host`, `sni_hostname` preserved) and `pin_url_to_resolved_ip` in `src/hachi/core/security/_net_guard.py`; reused them across `rest_adapter._send_pinned`, `provider_admin` / `_provider_probe_guard.pinned_get_capped`, `jobs/scheduler/_delivery.py`, and `core/devices/_voice_http.py` with fallback on connect errors; restored malformed-URL handling in `validate_gateway_outbound_url`; and restricted saved-key fallback in `probe_provider` via `saved_provider_if_base_url_matches`.
+- Avoid: Never reuse a saved provider secret when probing a different `base_url`, always catch `ValueError` around URL parsing in URL guards, and pin outbound requests deterministically via `pin_url_candidates` with `Host` (including non-default ports) and `sni_hostname` preserved.
+- Locked by: `tests/test_probe_and_pinning_security.py` and `tests/unit/integrations/test_rest_pinning.py`.
+
+### BB-344: The first-run provider switch ignored the provider you picked
+
+- Symptom: picking Ollama or Gemini in the first-run recovery menu configured a different provider when a key for one was already in the environment.
+  With `GROQ_API_KEY` set, picking Ollama ended on Groq.
+  The menu also offered only those two, so an OpenRouter user had to edit `settings.toml` (#782).
+  The switch also kept the previous provider's `base_url`, `headers`, and `api_key_ref`, so a key for the new provider could go to the old endpoint.
+- Root cause: the switch built the provider with `OnboardingService.best_provider_from_env()`, which returns the first provider in its priority order that has a key, not the one the user chose.
+  The hard-coded fallback ran only when no key was set.
+  `apply_setup` also leaves any provider field the plan doesn't mention untouched, so the stale endpoint, headers, and key reference stayed.
+- Avoid: build the provider from what the user chose, and use `best_provider_from_env()` only to pick a default when nobody chose.
+  When a plan changes the provider kind, have it reset `base_url`, `headers`, `api_key_env`, and `api_key_ref` instead of relying on defaults.
+- Locked by: `tests/unit/cli/test_first_run_provider_menu.py` and `tests/unit/core/test_onboarding_provider_headers.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

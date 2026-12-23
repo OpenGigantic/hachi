@@ -370,6 +370,7 @@ tests/unit/cli/test_first_run_setup.py,Configuration & Onboarding
 tests/unit/channels/test_channel_registry.py,Messaging & Channels
 tests/unit/channels/test_failure_reporting.py,Messaging & Channels
 tests/unit/channels/test_polling.py,Messaging & Channels
+tests/unit/cli/test_first_run_provider_menu.py,Configuration & Onboarding
 tests/unit/cli/test_waiting_notice.py,CLI & Terminal UI
 tests/unit/client/test_gateway_error_parsing.py,API & Gateway
 tests/unit/client/test_gateway_request_failures.py,API & Gateway
@@ -406,6 +407,7 @@ tests/unit/core/test_memory_settings.py,Memory & Context
 tests/unit/core/test_memory_snapshot.py,Memory & Context
 tests/unit/core/test_memory_vectors.py,Memory & Context
 tests/unit/core/test_memory_writer.py,Memory & Context
+tests/unit/core/test_onboarding_provider_headers.py,Configuration & Onboarding
 tests/unit/core/test_package_exports.py,Configuration & Onboarding
 tests/unit/core/test_settings_match_the_code.py,Configuration & Onboarding
 tests/unit/core/test_settings_problems.py,Configuration & Onboarding

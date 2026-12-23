@@ -21,11 +21,12 @@ CGNAT would silently lock out the self-hosted deployments this project targets.
 
 from __future__ import annotations
 
+import ipaddress
 import socket
 from urllib.parse import urlparse
 
 from hachi.core.config import read_env
-from hachi.core.security import ip_is_public
+from hachi.core.security import ValidationResult, ip_is_public
 
 _ALLOWED_SCHEMES = {"http", "https"}
 
@@ -35,80 +36,72 @@ def _env_allow_private() -> bool:
     return (read_env("HACHI_REST_ALLOW_PRIVATE") or "").strip().lower() in {"1", "true", "yes"}
 
 
-def is_safe_outbound_url(
+def _check_resolved_ip(raw_ip: str, *, allow_loopback: bool) -> str | None:
+    """Return a rejection reason if *raw_ip* violates outbound policy, else None."""
+    try:
+        addr = ipaddress.ip_address(raw_ip)
+    except ValueError:
+        return f"invalid resolved address ({raw_ip})"
+    if addr.is_loopback:
+        return None if allow_loopback else f"host resolves to a loopback address ({raw_ip})"
+    if not ip_is_public(raw_ip):
+        return f"host resolves to a non-public address ({raw_ip})"
+    return None
+
+
+def validate_gateway_outbound_url(
     url: str,
     *,
     allow_loopback: bool = False,
     allow_private: bool | None = None,
-) -> bool:
-    """Return *True* when *url* is safe to send an outbound request to.
+) -> ValidationResult:
+    """Validate *url* for gateway outbound requests and return resolved IPs.
 
-    Checks performed:
-    - Scheme must be ``http`` or ``https``.
-    - Host must be present.
-    - Host resolves via DNS and every resolved address passes
-      :func:`hachi.core.security.ip_is_public`, except that loopback is
-      permitted when *allow_loopback* is set and every IP check is skipped when
-      *allow_private* is set.
-
-    Args:
-        url: The URL to validate.
-        allow_loopback: When ``True``, loopback addresses (127.x.x.x, ``::1``,
-            ``localhost``) are permitted. Use for local providers (Ollama).
-        allow_private: When ``True``, skip the public-address requirement
-            entirely. This is the same escape hatch core exposes, for overrides that
-            deliberately target a private or overlay-network host. Defaults to
-            the ``HACHI_REST_ALLOW_PRIVATE`` environment variable.
-
-    Returns:
-        ``True`` when the URL is safe; ``False`` otherwise.
+    Callers should pass the returned :class:`ValidationResult` to
+    :func:`hachi.core.security.pin_url_to_resolved_ip` so the HTTP client
+    connects to a validated IP instead of re-resolving DNS (BB-256).
     """
     if allow_private is None:
         allow_private = _env_allow_private()
 
     try:
         parsed = urlparse(url)
-    except Exception:
-        return False
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        return ValidationResult(ok=False, reason=f"unparseable URL: {exc}")
+    if parsed.scheme.lower() not in _ALLOWED_SCHEMES or not host:
+        return ValidationResult(ok=False, reason="URL must use http or https with a valid host")
 
-    if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
-        return False
-
-    host = parsed.hostname
-    if not host:
-        return False
-
-    # Resolve the hostname to its IP(s).
     try:
-        infos = socket.getaddrinfo(host, parsed.port, proto=socket.IPPROTO_TCP)
-    except (socket.gaierror, OSError):
-        return False
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, OSError) as exc:
+        return ValidationResult(ok=False, reason=f"DNS resolution failed: {exc}")
 
     addresses: set[str] = {str(info[4][0]) for info in infos}
     if not addresses:
-        return False
+        return ValidationResult(ok=False, reason="host did not resolve to any address")
 
-    for raw_ip in addresses:
-        # Explicit operator opt-in: skip every address check, exactly as the
-        # core guard's allow_private does.
-        if allow_private:
-            continue
+    if not allow_private:
+        for raw_ip in addresses:
+            reason = _check_resolved_ip(raw_ip, allow_loopback=allow_loopback)
+            if reason is not None:
+                return ValidationResult(ok=False, reason=reason)
 
-        # Loopback is exempted before the public-address test because 127/8 is
-        # not public. The exemption must come first, and only when asked for.
-        try:
-            import ipaddress
+    return ValidationResult(
+        ok=True,
+        reason="ok",
+        resolved_ips=frozenset() if allow_private else frozenset(addresses),
+    )
 
-            addr = ipaddress.ip_address(raw_ip)
-        except ValueError:
-            return False
 
-        if addr.is_loopback:
-            if not allow_loopback:
-                return False
-            continue  # allowed: skip remaining checks for this address
-
-        if not ip_is_public(raw_ip):
-            return False
-
-    return True
+def is_safe_outbound_url(
+    url: str,
+    *,
+    allow_loopback: bool = False,
+    allow_private: bool | None = None,
+) -> bool:
+    """Return *True* when *url* is safe to send an outbound request to."""
+    return validate_gateway_outbound_url(
+        url, allow_loopback=allow_loopback, allow_private=allow_private
+    ).ok

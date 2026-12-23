@@ -26,7 +26,14 @@ from hachi.core.config import (
     write_global_config,
 )
 from hachi.core.llm import BUNDLED_MODEL_DEFAULTS, Capability, RoutingPolicy
-from hachi.core.security import CredentialVault, create_default_secret_store
+from hachi.core.security import CredentialVault, ValidationResult, create_default_secret_store
+from hachi.gateway._net_guard import validate_gateway_outbound_url
+from hachi.gateway._provider_probe_guard import (
+    PinnedGetConfig,
+    ProbeTarget,
+    pinned_get_capped,
+    resolve_saved_key_for_probe,
+)
 from hachi.gateway.provider_routing import (
     carry_provider_key_fields,
     resolve_updated_model,
@@ -380,17 +387,16 @@ def test_connection(name: str) -> dict[str, Any]:
     kind = str(ps.kind).lower()
     base_url = ps.base_url or ""
 
-    from hachi.gateway._net_guard import is_safe_outbound_url
-
     try:
         if kind == "ollama":
             url = (base_url.rstrip("/") or "http://localhost:11434") + "/api/tags"
-            if not is_safe_outbound_url(url, allow_loopback=True):
+            validation = validate_gateway_outbound_url(url, allow_loopback=True)
+            if not validation.ok:
                 return {
                     "ok": False,
                     "detail": "blocked: base_url resolves to a private or loopback address",
                 }
-            status, _ = _get_capped(url, 5.0, limit=0)
+            status, _ = _get_capped(url, 5.0, limit=0, net_result=validation)
             return {"ok": status == 200, "detail": f"HTTP {status}"}
 
         elif kind == "anthropic":
@@ -410,7 +416,8 @@ def test_connection(name: str) -> dict[str, Any]:
             if not api_key and kind not in {"ollama"}:
                 return {"ok": False, "detail": "no API key configured"}
             endpoint = (base_url.rstrip("/") or "https://api.openai.com/v1") + "/models"
-            if not is_safe_outbound_url(endpoint, allow_loopback=False):
+            validation = validate_gateway_outbound_url(endpoint, allow_loopback=False)
+            if not validation.ok:
                 return {
                     "ok": False,
                     "detail": "blocked: base_url resolves to a private or loopback address",
@@ -419,7 +426,7 @@ def test_connection(name: str) -> dict[str, Any]:
             if api_key:
                 headers["Authorization"] = f"Bearer {api_key}"
             headers.update(ps.headers or {})
-            status, _ = _get_capped(endpoint, 8.0, headers, limit=0)
+            status, _ = _get_capped(endpoint, 8.0, headers, limit=0, net_result=validation)
             return {"ok": status == 200, "detail": f"HTTP {status}"}
 
     except Exception as exc:
@@ -457,11 +464,13 @@ def probe_provider(spec: dict[str, Any]) -> dict[str, Any]:
     name = str(spec.get("name") or "").strip()
     extra_headers = {str(k): str(v) for k, v in (spec.get("headers") or {}).items()}
 
-    # Resolve the key: the raw key wins; otherwise fall back to the saved
-    # provider's stored key so "Test" works during an edit without re-typing it.
-    api_key = raw_key or _resolve_saved_key(name)
-
-    from hachi.gateway._net_guard import is_safe_outbound_url
+    # BB-343: reuse a saved provider's key only when probing its configured base_url.
+    api_key = raw_key or resolve_saved_key_for_probe(
+        ProbeTarget(name=name, kind=kind, base_url=base_url),
+        load_config=load_effective_config,
+        preset_base=_preset_base,
+        resolve_key=_resolve_key,
+    )
 
     def _result(status: int, models: list[str]) -> dict[str, Any]:
         ok = status == 200
@@ -477,13 +486,14 @@ def probe_provider(spec: dict[str, Any]) -> dict[str, Any]:
             if root.endswith("/v1"):
                 root = root[:-3].rstrip("/")
             url = root + "/api/tags"
-            if not is_safe_outbound_url(url, allow_loopback=True):
+            validation = validate_gateway_outbound_url(url, allow_loopback=True)
+            if not validation.ok:
                 return {
                     "ok": False,
                     "detail": "blocked: base_url resolves to a private or loopback address",
                     "models": [],
                 }
-            status, body = _get_capped(url, 6.0)
+            status, body = _get_capped(url, 6.0, net_result=validation)
             return _result(status, _parse_models(kind, body))
 
         if kind == "anthropic":
@@ -501,7 +511,8 @@ def probe_provider(spec: dict[str, Any]) -> dict[str, Any]:
         if not api_key:
             return {"ok": False, "detail": "no API key configured", "models": []}
         endpoint = (base_url.rstrip("/") or _preset_base(kind)) + "/models"
-        if not is_safe_outbound_url(endpoint, allow_loopback=False):
+        validation = validate_gateway_outbound_url(endpoint, allow_loopback=False)
+        if not validation.ok:
             return {
                 "ok": False,
                 "detail": "blocked: base_url resolves to a private or loopback address",
@@ -509,7 +520,7 @@ def probe_provider(spec: dict[str, Any]) -> dict[str, Any]:
             }
         headers: dict[str, str] = {"Authorization": f"Bearer {api_key}"}
         headers.update(extra_headers)
-        status, body = _get_capped(endpoint, 8.0, headers)
+        status, body = _get_capped(endpoint, 8.0, headers, net_result=validation)
         return _result(status, _parse_models(kind, body))
 
     except Exception as exc:
@@ -553,39 +564,17 @@ def _resolve_key_env(env_name: str) -> str | None:
     return read_env(env_name) or None
 
 
-def _resolve_saved_key(name: str) -> str | None:
-    """Resolve the stored API key for an already-saved provider, if any."""
-    if not name:
-        return None
-    config = load_effective_config()
-    if name == "__primary__":
-        ps: ProviderSettings | None = config.provider
-    else:
-        ps = (config.providers or {}).get(name)
-    if ps is None:
-        return None
-    return _resolve_key(ps)
-
-
 def _get_capped(
-    url: str, timeout: float, headers: dict[str, str] | None = None, limit: int = 4_000_000
+    url: str,
+    timeout: float,
+    headers: dict[str, str] | None = None,
+    limit: int = 4_000_000,
+    *,
+    net_result: ValidationResult | None = None,
 ) -> tuple[int, bytes]:
-    """GET *url* and return its status and at most *limit* bytes of its body.
-
-    The body is streamed, so a large response from a user-configured endpoint
-    stops at *limit* instead of filling memory. A limit of 0 reads only the status.
-    """
-    body = bytearray()
-    with (
-        httpx.Client(timeout=timeout, follow_redirects=False) as client,
-        client.stream("GET", url, headers=headers) as response,
-    ):
-        if limit:
-            for chunk in response.iter_bytes():
-                body += chunk
-                if len(body) >= limit:
-                    break
-        return response.status_code, bytes(body[:limit])
+    """GET *url* pinned to validated IPs and return status + at most *limit* bytes."""
+    opts = PinnedGetConfig(timeout=timeout, headers=headers, limit=limit, net_result=net_result)
+    return pinned_get_capped(url, opts, client_cls=httpx.Client)
 
 
 def _parse_models(kind: str, body: bytes) -> list[str]:

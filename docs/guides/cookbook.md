@@ -429,9 +429,10 @@ Hachi can receive and reply to WhatsApp messages via a local webhook server comp
 export META_WHATSAPP_TOKEN=<bearer-token>
 export META_WHATSAPP_PHONE_ID=<phone-number-id>
 export META_WHATSAPP_VERIFY_TOKEN=mysecret   # any string you choose
+export META_WHATSAPP_APP_SECRET=<app-secret> # verifies X-Hub-Signature-256
 
-# 2. Start the webhook server
-hachi channel whatsapp --port 8080 --verify-token "$META_WHATSAPP_VERIFY_TOKEN"
+# 2. Start the webhook server (pass --allow; an empty allowlist drops all messages)
+hachi channel whatsapp --port 8080 --verify-token "$META_WHATSAPP_VERIFY_TOKEN" --allow "+14155551234"
 
 # 3. Expose it publicly (ngrok, Cloudflare Tunnel, etc.)
 ngrok http 8080
@@ -444,10 +445,14 @@ ngrok http 8080
 export TWILIO_ACCOUNT_SID=ACxxx
 export TWILIO_AUTH_TOKEN=<auth-token>
 export TWILIO_WHATSAPP_FROM=whatsapp:+14155238886
+export WHATSAPP_WEBHOOK_URL="https://<your-host>/"
 
-hachi channel whatsapp --port 8080
+hachi channel whatsapp --port 8080 --allow "+14155551234"
 # Point Twilio Sandbox → "When a message comes in" to https://<your-host>/
 ```
+
+For local testing without webhook signatures, pass `--allow-unsigned`.
+Do not use `--allow-unsigned` on a public host.
 
 ### Restrict access
 

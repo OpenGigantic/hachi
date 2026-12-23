@@ -214,6 +214,8 @@ def _start_server(
     verify_token: str = "",
     dispatcher=None,
     allowed_senders=None,
+    allow_unsigned: bool = True,
+    allow_all_when_no_allowlist: bool = True,
 ) -> tuple[WhatsAppWebhookServer, threading.Thread]:
     """Start a server on a free port and return (server, thread)."""
     srv = WhatsAppWebhookServer(
@@ -223,6 +225,8 @@ def _start_server(
         dispatcher=dispatcher,
         allowed_senders=allowed_senders or set(),
     )
+    srv.allow_unsigned = allow_unsigned
+    srv.allow_all_when_no_allowlist = allow_all_when_no_allowlist
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     return srv, t
@@ -271,15 +275,14 @@ class TestWhatsAppWebhookServer:
             srv.shutdown()
 
     def test_meta_verify_challenge_no_token_configured(self) -> None:
-        """When no verify_token is configured, all tokens are accepted."""
+        """When no verify_token is configured, verification fails closed with 403."""
         srv, _ = _start_server(verify_token="")
         try:
-            status, body = _get(
+            status, _ = _get(
                 srv,
                 "/?hub.mode=subscribe&hub.verify_token=anything&hub.challenge=xyz",
             )
-            assert status == 200
-            assert body == "xyz"
+            assert status == 403
         finally:
             srv.shutdown()
 
@@ -333,9 +336,12 @@ class TestWhatsAppWebhookServer:
         finally:
             srv.shutdown()
 
-    def test_empty_allowlist_passes_all(self) -> None:
+    def test_empty_allowlist_passes_all_when_explicitly_opted_in(self) -> None:
         received: list = []
-        srv, _ = _start_server(dispatcher=lambda msg: received.append(msg))
+        srv, _ = _start_server(
+            dispatcher=lambda msg: received.append(msg),
+            allow_all_when_no_allowlist=True,
+        )
         try:
             _post(srv, _meta_payload(sender="+99999"))
             assert len(received) == 1

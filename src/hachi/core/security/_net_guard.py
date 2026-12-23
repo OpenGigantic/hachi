@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
 _ALLOWED_SCHEMES = {"http", "https"}
 
@@ -169,3 +169,62 @@ def validate_outbound_url(url: str, *, allow_private: bool = False) -> Validatio
             )
 
     return ValidationResult(ok=True, reason="ok", resolved_ips=frozenset(addresses))
+
+
+def _sort_resolved_ips(resolved_ips: frozenset[str]) -> list[str]:
+    """Order validated IPs deterministically with IPv4 before IPv6."""
+
+    def _key(raw_ip: str) -> tuple[int, str]:
+        try:
+            addr = ipaddress.ip_address(raw_ip)
+            return (addr.version, str(addr))
+        except ValueError:
+            return (99, raw_ip)
+
+    return sorted(resolved_ips, key=_key)
+
+
+def pin_url_candidates(
+    url: str,
+    net_result: ValidationResult | None,
+    headers: Mapping[str, str] | None = None,
+) -> list[tuple[str, dict[str, str], dict[str, str]]]:
+    """Return deterministic ``(url, headers, extensions)`` targets pinned to validated IPs.
+
+    IPv4 addresses are ordered before IPv6 so dual-stack hosts like ``localhost``
+    do not fluctuate with hash randomization. Sets ``Host`` (including any
+    non-default port) for virtual hosting and ``sni_hostname`` for TLS checks
+    against the original hostname (BB-190, BB-343).
+    """
+    base_headers = dict(headers) if headers else {}
+    if net_result is None or not net_result.resolved_ips:
+        return [(url, base_headers, {})]
+
+    parsed = urlparse(url)
+    hostname = parsed.hostname or ""
+    port = parsed.port
+    default_port = 443 if parsed.scheme.lower() == "https" else 80
+    host_header = f"[{hostname}]" if ":" in hostname else hostname
+    if host_header and port is not None and port != default_port:
+        host_header = f"{host_header}:{port}"
+    has_host = "host" in {k.lower() for k in base_headers}
+    extensions = {"sni_hostname": hostname} if hostname else {}
+
+    candidates: list[tuple[str, dict[str, str], dict[str, str]]] = []
+    for pinned_ip in _sort_resolved_ips(net_result.resolved_ips):
+        ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+        netloc = f"{ip_host}:{port}" if port is not None else ip_host
+        out_headers = dict(base_headers)
+        if not has_host and host_header:
+            out_headers["Host"] = host_header
+        candidates.append((parsed._replace(netloc=netloc).geturl(), out_headers, dict(extensions)))
+    return candidates
+
+
+def pin_url_to_resolved_ip(
+    url: str,
+    net_result: ValidationResult | None,
+    headers: Mapping[str, str] | None = None,
+) -> tuple[str, dict[str, str], dict[str, str]]:
+    """Return the first deterministic ``(url, headers, extensions)`` pinned target."""
+    return pin_url_candidates(url, net_result, headers)[0]

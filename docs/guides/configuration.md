@@ -599,9 +599,11 @@ The server panel and the logs print the base URL only.
 | `META_WHATSAPP_TOKEN` | unset | Meta WhatsApp Business bearer token (`hachi channel whatsapp` inbound + `send_whatsapp_message` outbound). |
 | `META_WHATSAPP_PHONE_ID` | unset | Meta sender phone-number ID (from the Meta App Dashboard). |
 | `META_WHATSAPP_VERIFY_TOKEN` | unset | Webhook verify token to match in the Meta App Dashboard. Used by `hachi channel whatsapp` for the GET verification handshake. |
+| `META_WHATSAPP_APP_SECRET` | unset | Meta App Secret used to verify `X-Hub-Signature-256` on inbound WhatsApp webhook POSTs. Without it (or `--allow-unsigned`), Meta POSTs fail closed with `403`. |
 | `TWILIO_ACCOUNT_SID` | unset | Twilio Account SID (alternative to Meta Cloud API for WhatsApp). |
-| `TWILIO_AUTH_TOKEN` | unset | Twilio Auth Token. |
+| `TWILIO_AUTH_TOKEN` | unset | Twilio Auth Token (also used to verify `X-Twilio-Signature` on inbound webhook POSTs). |
 | `TWILIO_WHATSAPP_FROM` | unset | Twilio WhatsApp sender (e.g. `whatsapp:+14155238886`). |
+| `WHATSAPP_WEBHOOK_URL` | unset | Public callback URL used when verifying Twilio `X-Twilio-Signature` headers behind a reverse proxy or tunnel. |
 | `SLACK_BOT_TOKEN` | unset | Slack bot token for `send_slack_message` (`chat.postMessage`; pass a channel). |
 | `SLACK_WEBHOOK_URL` | unset | Slack incoming-webhook URL (single channel; alternative to a bot token). |
 | `DISCORD_WEBHOOK_URL` | unset | Discord webhook URL for `send_discord_message` (single channel). |

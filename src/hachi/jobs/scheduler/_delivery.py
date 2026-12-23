@@ -7,12 +7,36 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from hachi.core.security import redact_outbound, validate_outbound_url
+from hachi.core.security import pin_url_candidates, redact_outbound, validate_outbound_url
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from hachi.core.security import ValidationResult
     from hachi.jobs.scheduler._schedule import Schedule
 
 logger = logging.getLogger(__name__)
+
+
+def _post_pinned_webhook(
+    url: str, validation: ValidationResult, payload: Mapping[str, object]
+) -> httpx.Response:
+    """POST *payload* to validated IPs in deterministic order."""
+    last_exc: httpx.ConnectError | httpx.ConnectTimeout | None = None
+    with httpx.Client(timeout=10.0, follow_redirects=False) as client:
+        for pinned_url, pinned_headers, pinned_extensions in pin_url_candidates(url, validation):
+            try:
+                return client.post(
+                    pinned_url,
+                    json=payload,
+                    headers=pinned_headers,
+                    extensions=pinned_extensions,
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                last_exc = exc
+    if last_exc is not None:
+        raise last_exc
+    raise httpx.ConnectError(f"no validated IP candidates for {url}")
 
 
 def deliver_result(schedule: Schedule, result: str) -> None:
@@ -95,7 +119,7 @@ def deliver_result(schedule: Schedule, result: str) -> None:
             "result": safe_result,
         }
         try:
-            resp = httpx.post(url, json=payload, timeout=10.0)
+            resp = _post_pinned_webhook(url, validation, payload)
             resp.raise_for_status()
             logger.info(
                 "deliver_result: webhook POST to %s succeeded (status %d) for schedule %s",
