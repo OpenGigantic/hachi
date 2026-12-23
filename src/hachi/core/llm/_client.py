@@ -170,6 +170,10 @@ class BaseLLMClient(abc.ABC):
         """
         pass
 
+    def context_window(self) -> int | None:
+        """Ask the server how many tokens the model accepts. None when it doesn't say."""
+        return None
+
     def generate_stream(
         self,
         messages: list[Message],
@@ -967,8 +971,10 @@ def create_llm_client(
         )
 
     if kind == "ollama":
+        from hachi.core.llm._ollama import OllamaClient
+
         resolved_base = str(base_url or read_env("OLLAMA_HOST") or "http://127.0.0.1:11434/v1")
-        return _openai_client(
+        return OllamaClient(
             extra_headers,
             base_url=resolved_base,
             model=model,

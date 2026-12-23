@@ -5199,3 +5199,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Keep sample data out of every path that a real session can take.
   Test a view against a gateway with an empty home and against one that fails.
 - Locked by: `tests/unit/tui/cockpit/test_real_values.py`, `tests/unit/cli/test_cockpit_demo.py`, and `tests/integration/test_tui_turns.py`.
+
+### BB-476: A local model on Ollama got half of each request
+
+- Symptom: With Ollama's usual settings, Hachi asked a local model the same thing again and again, and gave no answer in 280 seconds.
+- Root cause: Ollama gives a model 4,096 tokens when the computer has less than 24 GiB of video memory.
+  Hachi's instructions and tools take more, so Ollama cut 5,298 tokens to 2,050, and wrote that only to its own log.
+  The OpenAI-compatible interface can't set that length.
+- Fix: `OllamaClient` reads the length that Ollama gives the model.
+  A request that is longer isn't sent, and the message says how to change the length.
+  The history takes at most half of it.
+- Avoid: When you test a provider, use its default settings, and look at what the model received.
+- Locked by: `tests/unit/core/llm/test_ollama_context.py`.

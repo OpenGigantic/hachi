@@ -38,7 +38,7 @@ from hachi.core.memory import _checkpoint, _history_window
 from hachi.core.memory._fact_jobs import queue_fact_job
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from hachi.core.memory._conversation import IterationState
 
@@ -337,7 +337,7 @@ class MemoryManager:
         job_queue: Any | None = None,
         llm_client: Any | None = None,
         *,
-        context_window: int | None = None,
+        context_window: int | Callable[[], int | None] | None = None,
     ):
         """Initialize the memory manager.
 
@@ -357,8 +357,8 @@ class MemoryManager:
             llm_client: Optional shared LLM client.  When provided,
                         structured summaries reuse this client's already-open HTTP/TLS
                         connection.  Falls back to get_llm_client() when None.
-            context_window: The most tokens that the model accepts, or None if that isn't
-                            known.
+            context_window: The most tokens that the model accepts, a function that finds
+                            it out before the first turn, or None if that isn't known.
             strict_errors: When True (default), memory write errors are surfaced loudly
                            via the job queue failure pipeline instead of being swallowed.
                            Set to False only in tests or debugging scenarios.
@@ -372,13 +372,15 @@ class MemoryManager:
         #   1. Explicit constructor arg (highest priority)
         #   2. HACHI_MAX_ACTIVE_TOKENS env var
         #   3. The budget that fits the model's context window
+        self._find_window: Callable[[], int | None] | None = None
         if max_active_tokens is not None:
             self._max_active_tokens: int = max_active_tokens
+        elif env_val := read_env("HACHI_MAX_ACTIVE_TOKENS"):
+            self._max_active_tokens = int(env_val)
         else:
-            env_val = read_env("HACHI_MAX_ACTIVE_TOKENS")
-            self._max_active_tokens = (
-                int(env_val) if env_val else _history_window.choose_budget(context_window)
-            )
+            if callable(context_window):
+                self._find_window, context_window = context_window, None
+            self._max_active_tokens = _history_window.choose_budget(context_window)
         self._last_user_query: str = ""
         self._request: Message | None = None  # What the user asked for in the running turn.
         self._notes_asked = False  # Whether the model was asked to note what it needs.
@@ -781,6 +783,7 @@ class MemoryManager:
         """
         from hachi.core.memory._conversation import IterationState
 
+        self._fit_to_window()
         compacted = False
         old_skill = "unknown"
         tool_results_cleared = 0
@@ -902,9 +905,16 @@ class MemoryManager:
         Args:
             messages: The conversation so far, oldest first.
         """
+        self._fit_to_window()
         self.seed_history(messages)
         self._max_active_messages += len(messages)
         self._max_active_tokens += self.estimate_token_count()
+
+    def _fit_to_window(self) -> None:
+        """Find out how much the model accepts, once, and size the history for it."""
+        if self._find_window is not None:
+            self._max_active_tokens = _history_window.choose_budget(self._find_window())
+            self._find_window = None
 
     def _sliding_window_compact(self) -> None:
         """Put a checkpoint in the place of the middle of a history that is over a limit.

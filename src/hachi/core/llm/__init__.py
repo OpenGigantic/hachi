@@ -2,6 +2,7 @@
 
 Code outside this package imports only the names below. The modules inside are
 private: ``_client`` defines the model client interface and its clients,
+``_ollama`` adds the one that checks a local model's context length,
 ``_unofficial_providers`` adds clients for web-session providers, ``_background``
 builds the client for a call outside a turn, ``_routing`` picks a model for each turn
 by capability and budget, ``_cost`` tracks spend, ``_spend_scope`` holds what a session
