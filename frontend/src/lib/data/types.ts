@@ -406,4 +406,6 @@ export interface PendingAttachment {
   uploading?: boolean;
   /** Set when upload failed; chip shows an error state. */
   error?: string;
+  /** Why Hachi can't read the uploaded file. The message can still be sent. */
+  problem?: string;
 }
