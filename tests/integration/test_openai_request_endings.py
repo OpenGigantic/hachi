@@ -270,3 +270,23 @@ def test_a_full_gateway_answers_with_an_error_to_retry(
 
     assert (response.status_code, response.json()["error"]["code"]) == (503, "too_many_sessions")
     assert "x-should-retry" not in response.headers
+
+
+@_BOTH_MODES
+def test_what_needs_approval_is_refused_at_once(
+    script: _Script, tmp_path: Path, stream: bool
+) -> None:
+    """Nobody can approve an action for an API client, so its turn doesn't wait for anyone."""
+    outside = tmp_path / "outside" / "note.txt"
+    set_tier("guided")
+    script.steps = [_Step(call=_write(outside), finish="tool_calls"), _Step(text="I couldn't.")]
+
+    with run_gateway() as gateway:
+        started_at = time.monotonic()
+        response = _post(gateway, stream)
+
+    assert response.status_code == 200
+    assert "I couldn't." in response.text
+    assert time.monotonic() - started_at < _PATIENCE
+    assert script.asked == 2
+    assert not outside.exists()
