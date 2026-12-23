@@ -6,9 +6,10 @@ private: ``_loop`` runs the model and tool loop and holds the tool registry,
 ended, ``_turn_notice`` says it to a person, ``_prompt_composer`` builds the system
 prompt, ``_tool_results`` shapes tool output for the model, ``_sub_agent`` runs
 delegated tasks, ``_background_calls`` keeps titles, summaries, and memory jobs under
-the spending caps, ``_leases`` keeps parallel delegations off each other's write
-targets, ``_workflow_composer`` turns a request into a skill and schedule for the user
-to approve, and ``_idempotency`` stops a retried request from acting twice.
+the spending caps, ``_direct_calls`` does so for paid calls that tools and routes make,
+``_leases`` keeps parallel delegations off each other's write targets,
+``_workflow_composer`` turns a request into a skill and schedule for the user to approve,
+and ``_idempotency`` stops a retried request from acting twice.
 """
 
 from typing import TYPE_CHECKING
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
         cap_job_client,
         cap_session_client,
     )
+    from hachi.core.agent._direct_calls import DirectSpending, SpeechCall, SpendLimits
     from hachi.core.agent._idempotency import IdempotencyGuard, make_idempotency_key
     from hachi.core.agent._leases import LeaseManager
     from hachi.core.agent._loop import ExecutionLoop, SuspendWorkflow, ToolRegistry
@@ -42,6 +44,9 @@ _EXPORTS = {
     "SpendCapReachedError": "_background_calls",
     "cap_job_client": "_background_calls",
     "cap_session_client": "_background_calls",
+    "DirectSpending": "_direct_calls",
+    "SpeechCall": "_direct_calls",
+    "SpendLimits": "_direct_calls",
     "IdempotencyGuard": "_idempotency",
     "make_idempotency_key": "_idempotency",
     "LeaseManager": "_leases",
@@ -66,11 +71,14 @@ _EXPORTS = {
 
 __all__ = [
     "DEFAULT_SUB_AGENT_MODEL",
+    "DirectSpending",
     "ExecutionLoop",
     "IdempotencyGuard",
     "LeaseManager",
     "RoleResolver",
+    "SpeechCall",
     "SpendCapReachedError",
+    "SpendLimits",
     "SubAgentMemory",
     "SubAgentReport",
     "SubAgentRuntime",

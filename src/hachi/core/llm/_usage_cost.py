@@ -29,3 +29,24 @@ def usage_cost(usage: TokenUsage, pricing: tuple[float, float, float, float] | N
         + usage.cache_creation_tokens * in_price * cache_write_mult
         + usage.output_tokens * out_price
     ) / 1_000_000
+
+
+def read_rates(
+    price: object, prompt_tokens: int, cache_multipliers: tuple[float, float]
+) -> tuple[float, float, float, float]:
+    """Return the (input, output, cache_read_mult, cache_write_mult) of a model's price.
+
+    Args:
+        price: The model's price. Fields that it lacks count as 0, or as the defaults below.
+        prompt_tokens: The size of the prompt. A model can cost more for a large one (BB-367).
+        cache_multipliers: The read and write multipliers of a price without its own.
+    """
+    threshold = getattr(price, "long_prompt_tokens", None)
+    is_long = threshold is not None and prompt_tokens > threshold
+    scale = float(getattr(price, "long_prompt_mult", 1.0)) if is_long else 1.0
+    return (
+        float(getattr(price, "input_per_mtok", 0.0)) * scale,
+        float(getattr(price, "output_per_mtok", 0.0)) * scale,
+        float(getattr(price, "cache_read_mult", cache_multipliers[0])),
+        float(getattr(price, "cache_write_mult", cache_multipliers[1])),
+    )

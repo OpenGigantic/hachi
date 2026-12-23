@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 from typing import TYPE_CHECKING
 
 from hachi.core.llm._cost import today_utc_str
@@ -9,6 +11,8 @@ from hachi.core.llm._cost import today_utc_str
 if TYPE_CHECKING:
     from hachi.core.llm._cost import CostSnapshot, CostTracker
     from hachi.core.sessions import SessionStore
+
+logger = logging.getLogger(__name__)
 
 
 def record_session_spend(
@@ -27,6 +31,7 @@ def record_session_spend(
     Returns:
         The totals that were saved.
     """
+    tracker.spend_scope.session_id = session_id
     spent = tracker.snapshot()
     store.record_session_cost(session_id, spent.total_tokens, spent.estimated_cost_usd)
     tracker.spend_scope.record_new_spend(
@@ -35,3 +40,25 @@ def record_session_spend(
         lambda usd: store.record_daily_cost(today_utc_str(), usd),
     )
     return spent
+
+
+def record_late_spend(tracker: CostTracker) -> None:
+    """Save what a sub-agent spent after its session stopped waiting for it (BB-385).
+
+    The session's turn can be over by then, and the session can have closed its database,
+    so this opens the database again. A session that hasn't finished a turn yet saves the
+    amount itself when the turn ends.
+    """
+    from hachi.core.sessions import SessionStore
+
+    session_id = tracker.spend_scope.session_id
+    if session_id is None:
+        return
+    try:
+        store = SessionStore()
+        try:
+            record_session_spend(tracker, store, session_id)
+        finally:
+            store.shutdown()  # BB-42
+    except sqlite3.Error:
+        logger.warning("Could not save what a sub-agent spent after its turn", exc_info=True)

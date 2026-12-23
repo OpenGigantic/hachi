@@ -21,6 +21,8 @@ if TYPE_CHECKING:
     from hachi.core.llm._answer_wait import limit_first_answer
     from hachi.core.llm._background import (
         BackgroundModelError,
+        ProviderAccess,
+        find_provider_access,
         identify_provider,
         load_background_client,
         session_background_client,
@@ -44,6 +46,7 @@ if TYPE_CHECKING:
         CostTracker,
         clamp_nonnegative_cost_delta,
         known_pricing,
+        known_voice_cost,
         record_background_usage,
         record_voice_usage,
         today_utc_str,
@@ -57,7 +60,7 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.router import ModelRouter, NoRouteError, RouteConstraints
     from hachi.core.llm._routing.snapshot import RoutingSnapshot
     from hachi.core.llm._routing.validate import validate_routing
-    from hachi.core.llm._session_spend import record_session_spend
+    from hachi.core.llm._session_spend import record_late_spend, record_session_spend
     from hachi.core.llm._spend_scope import DailyBudget, SpendScope
     from hachi.core.llm._stop_signal import ModelCallStoppedError, pause, stoppable_by
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
@@ -66,6 +69,8 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "limit_first_answer": "_answer_wait",
     "BackgroundModelError": "_background",
+    "ProviderAccess": "_background",
+    "find_provider_access": "_background",
     "identify_provider": "_background",
     "load_background_client": "_background",
     "session_background_client": "_background",
@@ -88,9 +93,11 @@ _EXPORTS = {
     "CostTracker": "_cost",
     "clamp_nonnegative_cost_delta": "_cost",
     "known_pricing": "_cost",
+    "known_voice_cost": "_cost",
     "record_background_usage": "_cost",
     "record_voice_usage": "_cost",
     "today_utc_str": "_cost",
+    "record_late_spend": "_session_spend",
     "record_session_spend": "_session_spend",
     "DailyBudget": "_spend_scope",
     "SpendScope": "_spend_scope",
@@ -130,6 +137,7 @@ __all__ = [
     "ModelRouter",
     "NoRouteError",
     "OpenAICompatibleClient",
+    "ProviderAccess",
     "ProviderReplyError",
     "RouteConstraints",
     "RoutingPolicy",
@@ -141,13 +149,16 @@ __all__ = [
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
     "create_llm_client",
+    "find_provider_access",
     "identify_provider",
     "keep_what_arrived",
     "known_pricing",
+    "known_voice_cost",
     "limit_first_answer",
     "load_background_client",
     "pause",
     "record_background_usage",
+    "record_late_spend",
     "record_session_spend",
     "record_voice_usage",
     "repair_json",

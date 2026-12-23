@@ -14,15 +14,20 @@ Error contract:
     configured (e.g. no API key).  Routes map this to HTTP 503 with an
     actionable message so the UI can prompt the user to configure the [voice]
     section.
+    :class:`~hachi.core.agent.SpendCapReachedError` is raised instead of sending a
+    request that could cross the daily spending cap.  Routes map it to HTTP 402.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Literal
 
-from hachi.core.config import read_env
+from hachi.core.agent import DirectSpending, SpeechCall
+from hachi.core.devices import estimate_audio_minutes
+from hachi.core.providers import STT_SETUP, TTS_SETUP, SpeechNotConfiguredError
 from hachi.core.providers.speech import build_stt_provider, build_tts_provider
 
 logger = logging.getLogger(__name__)
@@ -67,25 +72,19 @@ def _load_voice_cfg() -> Any | None:
         return None
 
 
+@contextmanager
+def _setup_errors() -> Iterator[None]:
+    """Turn a missing speech server into the error that the routes answer with 503."""
+    try:
+        yield
+    except SpeechNotConfiguredError as exc:
+        raise VoiceConfigError(str(exc)) from exc
+
+
 def _is_voice_configured(voice_cfg: Any | None) -> bool:
-    """Return True when at least one of STT or TTS has a resolvable API key."""
-    if voice_cfg is None:
-        # Fall back: any OPENAI_API_KEY / HACHI_STT_API_KEY / HACHI_TTS_API_KEY is enough.
-        return bool(
-            read_env("OPENAI_API_KEY")
-            or read_env("HACHI_STT_API_KEY")
-            or read_env("HACHI_TTS_API_KEY")
-        )
-    # Check env var indirection fields.
-    for attr in ("stt_api_key_env", "tts_api_key_env", "elevenlabs_api_key_env"):
-        env_name = getattr(voice_cfg, attr, None)
-        if env_name and read_env(env_name):
-            return True
-    return bool(
-        read_env("OPENAI_API_KEY")
-        or read_env("HACHI_STT_API_KEY")
-        or read_env("HACHI_TTS_API_KEY")
-        or read_env("ELEVENLABS_API_KEY")
+    """Return True when the user chose a server for STT or TTS, and its key is set."""
+    return any(
+        build(voice_cfg).capabilities() for build in (build_stt_provider, build_tts_provider)
     )
 
 
@@ -104,28 +103,21 @@ def _record_voice_cost(modality: Literal["stt", "tts"], model: str, units: float
         logger.debug("Voice cost tracking skipped (record_voice_usage not yet available)")
 
 
-def _audio_duration_minutes(audio_bytes: bytes, content_type: str) -> float:
-    """Estimate audio duration in minutes from byte size and content-type.
+def _check_cap(
+    direction: Literal["stt", "tts"], provider: object, requested_model: str, units: float
+) -> str:
+    """Return the model to bill, unless the call could cross the daily spending cap.
 
-    Uses a rough bitrate heuristic, which is accurate enough for cost accounting.
+    The provider knows which model it uses, such as ElevenLabs' own when the settings name
+    none. *requested_model* is for a provider that doesn't say.
+
+    Raises:
+        SpendCapReachedError: If the cap is reached or the call would cross it.
     """
-    size = len(audio_bytes)
-    if not size:
-        return 0.0
-    ct = content_type.lower()
-    # Approximate bitrate (kbps): webm/opus ~32, mp3 ~128, wav ~1411 (16-bit 44.1kHz stereo)
-    if "webm" in ct or "ogg" in ct or "opus" in ct:
-        kbps = 32.0
-    elif "mp3" in ct or "mpeg" in ct:
-        kbps = 128.0
-    elif "wav" in ct or "wave" in ct:
-        kbps = 1411.0
-    elif "flac" in ct:
-        kbps = 800.0
-    else:
-        kbps = 64.0  # conservative default
-    duration_seconds = (size * 8) / (kbps * 1000)
-    return max(duration_seconds / 60.0, 0.0)
+    model = str(getattr(provider, f"{direction}_model", "") or requested_model)
+    server = str(getattr(provider, f"{direction}_url", ""))
+    DirectSpending().check_speech(SpeechCall(direction, model, units, server))
+    return model
 
 
 def transcribe(
@@ -150,14 +142,12 @@ def transcribe(
 
     Raises:
         VoiceConfigError: When STT is not configured (no API key).
+        SpendCapReachedError: If the call could cross the daily spending cap.
     """
     voice_cfg = _load_voice_cfg()
 
     if not _is_voice_configured(voice_cfg):
-        raise VoiceConfigError(
-            "Speech-to-text is not configured. Set OPENAI_API_KEY or add a [voice] section "
-            "to ~/.hachi/settings.toml with stt_api_key_env pointing to your key."
-        )
+        raise VoiceConfigError(STT_SETUP)
 
     # If a model override is requested, temporarily shadow the setting.
     effective_cfg: Any = voice_cfg
@@ -174,10 +164,13 @@ def transcribe(
     # Determine effective STT model name for cost tracking.
     effective_model = model or getattr(voice_cfg, "stt_model", None) or "whisper-1"
 
-    text: str = stt_provider.transcribe(audio_bytes, media_type=content_type)
+    duration_minutes = estimate_audio_minutes(len(audio_bytes), content_type)
+    effective_model = _check_cap("stt", stt_provider, effective_model, duration_minutes)
+
+    with _setup_errors():
+        text: str = stt_provider.transcribe(audio_bytes, media_type=content_type)
 
     # Record cost (fire-and-forget; never blocks or breaks the response).
-    duration_minutes = _audio_duration_minutes(audio_bytes, content_type)
     _record_voice_cost("stt", effective_model, duration_minutes)
 
     result: dict[str, Any] = {"text": text}
@@ -211,21 +204,17 @@ def speak(
 
     Raises:
         VoiceConfigError: When TTS is not configured.
+        SpendCapReachedError: If the call could cross the daily spending cap.
     """
     voice_cfg = _load_voice_cfg()
 
     if not _is_voice_configured(voice_cfg):
-        raise VoiceConfigError(
-            "Text-to-speech is not configured. Set OPENAI_API_KEY or add a [voice] section "
-            "to ~/.hachi/settings.toml with tts_api_key_env pointing to your key."
-        )
+        raise VoiceConfigError(TTS_SETUP)
 
     effective_cfg: Any = voice_cfg
     update_fields: dict[str, Any] = {}
     if model:
         update_fields["tts_model"] = model
-    if provider:
-        update_fields["tts_provider"] = provider
     if update_fields and voice_cfg is not None:
         try:
             effective_cfg = voice_cfg.model_copy(update=update_fields)
@@ -234,10 +223,12 @@ def speak(
     elif update_fields and voice_cfg is None:
         effective_cfg = update_fields
 
-    tts_provider = build_tts_provider(effective_cfg)
+    tts_provider = build_tts_provider(effective_cfg, provider=provider)
     # Determine effective TTS model name for cost tracking.
     effective_model = model or getattr(voice_cfg, "tts_model", None) or "tts-1"
-    audio_bytes: bytes = tts_provider.synthesize(text, voice=voice, fmt=fmt)
+    effective_model = _check_cap("tts", tts_provider, effective_model, len(text))
+    with _setup_errors():
+        audio_bytes: bytes = tts_provider.synthesize(text, voice=voice, fmt=fmt)
 
     # Record cost (fire-and-forget; never blocks or breaks the response).
     _record_voice_cost("tts", effective_model, float(len(text)))
@@ -270,21 +261,17 @@ def speak_stream(
 
     Raises:
         VoiceConfigError: When TTS is not configured.
+        SpendCapReachedError: If the call could cross the daily spending cap.
     """
     voice_cfg = _load_voice_cfg()
 
     if not _is_voice_configured(voice_cfg):
-        raise VoiceConfigError(
-            "Text-to-speech is not configured. Set OPENAI_API_KEY or add a [voice] section "
-            "to ~/.hachi/settings.toml with tts_api_key_env pointing to your key."
-        )
+        raise VoiceConfigError(TTS_SETUP)
 
     effective_cfg: Any = voice_cfg
     update_fields: dict[str, Any] = {}
     if model:
         update_fields["tts_model"] = model
-    if provider:
-        update_fields["tts_provider"] = provider
     if update_fields and voice_cfg is not None:
         try:
             effective_cfg = voice_cfg.model_copy(update=update_fields)
@@ -293,8 +280,9 @@ def speak_stream(
     elif update_fields and voice_cfg is None:
         effective_cfg = update_fields
 
-    tts_provider = build_tts_provider(effective_cfg)
+    tts_provider = build_tts_provider(effective_cfg, provider=provider)
     effective_model = model or getattr(voice_cfg, "tts_model", None) or "tts-1"
+    effective_model = _check_cap("tts", tts_provider, effective_model, len(text))
     media_type = _AUDIO_FORMATS.get(fmt.lower(), "audio/mpeg")
 
     # Try native streaming via the provider's httpx request if supported.
@@ -314,7 +302,8 @@ def speak_stream(
             logger.debug("synthesize_stream failed, falling back to buffered speak")
 
     # Fallback: buffer via speak() and pipe through a generator.
-    audio_bytes = tts_provider.synthesize(text, voice=voice, fmt=fmt)
+    with _setup_errors():
+        audio_bytes = tts_provider.synthesize(text, voice=voice, fmt=fmt)
     _record_voice_cost("tts", effective_model, float(len(text)))
 
     def _buf_stream() -> Iterator[bytes]:

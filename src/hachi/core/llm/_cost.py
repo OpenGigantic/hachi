@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from hachi.core.llm._client import TokenUsage
 from hachi.core.llm._spend_scope import SpendScope
-from hachi.core.llm._usage_cost import prompt_tokens, usage_cost
+from hachi.core.llm._usage_cost import prompt_tokens, read_rates, usage_cost
 
 if TYPE_CHECKING:
     from hachi.core.llm._routing.descriptor import Pricing
@@ -164,6 +164,11 @@ def clamp_nonnegative_cost_delta(delta_usd: float, *, context: str) -> float:
 
 
 def _voice_cost(modality: Literal["stt", "tts"], model: str, units: float) -> float:
+    """Return what a voice operation costs, or 0.0 when its model has no known price."""
+    return known_voice_cost(modality, model, units) or 0.0
+
+
+def known_voice_cost(modality: Literal["stt", "tts"], model: str, units: float) -> float | None:
     """Compute the USD cost for a voice operation without side-effects.
 
     Args:
@@ -172,7 +177,7 @@ def _voice_cost(modality: Literal["stt", "tts"], model: str, units: float) -> fl
         units: Quantity: minutes for STT, character count for TTS.
 
     Returns:
-        Estimated cost in USD (0.0 on pricing miss).
+        Estimated cost in USD, or ``None`` when the model has no known price.
     """
     model_lower = (model or "").lower()
     best_entry: dict[str, float] | None = None
@@ -182,20 +187,19 @@ def _voice_cost(modality: Literal["stt", "tts"], model: str, units: float) -> fl
             best_entry, best_len = entry, len(prefix)
 
     if best_entry is None:
-        return 0.0
-
-    if modality == "stt":
-        rate = best_entry.get("per_minute", 0.0)
-        return units * rate
-    else:  # tts
-        rate = best_entry.get("per_1k_chars", 0.0)
-        return units * rate / 1_000.0
+        return None
+    rate = best_entry.get("per_minute" if modality == "stt" else "per_1k_chars")
+    if rate is None:
+        return None
+    return units * rate if modality == "stt" else units * rate / 1_000.0
 
 
 def record_voice_usage(
     modality: Literal["stt", "tts"],
     model: str,
     units: float,
+    *,
+    tracker: CostTracker | None = None,
 ) -> float:
     """Record a voice operation into the daily spend ledger and return its cost.
 
@@ -209,6 +213,9 @@ def record_voice_usage(
                ``"eleven_turbo_v2_5"``).  Prefix-matched against
                :data:`VOICE_PRICING`.
         units: Quantity for the billing unit (minutes or chars; see *modality*).
+        tracker: The tracker of the session that pays, if one does. The session adds the
+            cost to the day's total when its turn ends, so only the voice breakdown gets
+            it here.
 
     Returns:
         Estimated cost in USD.  Returns ``0.0`` on pricing miss or any error;
@@ -216,6 +223,8 @@ def record_voice_usage(
     """
     try:
         cost = _voice_cost(modality, model, units)
+        if tracker is not None:
+            tracker.record_voice(cost)
         if cost > 0:
             # Record into the same daily ledger used by LLM turns.
             # Import lazily to avoid a circular import at module load time.
@@ -228,7 +237,8 @@ def record_voice_usage(
             # which is atomic (INSERT OR IGNORE + UPDATE).
             shared_store = _get_shared_session_store()
             if shared_store is not None:
-                shared_store.record_daily_cost(date_str, cost)
+                if tracker is None:
+                    shared_store.record_daily_cost(date_str, cost)
                 _rec = getattr(shared_store, "record_daily_modality_cost", None)
                 if callable(_rec):
                     _rec(date_str, "voice", cost)
@@ -240,7 +250,8 @@ def record_voice_usage(
                 # that only implement record_daily_cost still work.
                 fallback_store = SessionStore()
                 try:
-                    fallback_store.record_daily_cost(date_str, cost)
+                    if tracker is None:
+                        fallback_store.record_daily_cost(date_str, cost)
                     _rec = getattr(fallback_store, "record_daily_modality_cost", None)
                     if callable(_rec):
                         _rec(date_str, "voice", cost)
@@ -351,15 +362,7 @@ def known_pricing(
         if not prefixes:
             return None
         price = _BUNDLED_PRICES[max(prefixes, key=len)]
-    threshold = getattr(price, "long_prompt_tokens", None)
-    is_long = threshold is not None and prompt_tokens > threshold
-    scale = float(getattr(price, "long_prompt_mult", 1.0)) if is_long else 1.0
-    return (
-        float(getattr(price, "input_per_mtok", 0.0)) * scale,
-        float(getattr(price, "output_per_mtok", 0.0)) * scale,
-        float(getattr(price, "cache_read_mult", _CACHE_READ_MULTIPLIER)),
-        float(getattr(price, "cache_write_mult", _CACHE_WRITE_MULTIPLIER)),
-    )
+    return read_rates(price, prompt_tokens, (_CACHE_READ_MULTIPLIER, _CACHE_WRITE_MULTIPLIER))
 
 
 @dataclass(frozen=True, slots=True)
@@ -550,6 +553,18 @@ class CostTracker:
             self._carried_tokens += total_tokens
             self._cost += cost_usd
             self.spend_scope.recorded_usd += cost_usd  # The daily ledger holds it already.
+
+    def record_voice(self, cost_usd: float) -> None:
+        """Add a voice operation, which has a cost but no tokens.
+
+        It isn't listed per model, because ``/spend`` shows those models as text.
+        """
+        with self._lock:
+            self._cost += cost_usd
+            self._calls += 1
+            voice = self._by_feature.setdefault("voice", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            voice[4] += cost_usd
+            voice[5] += 1
 
     def cache_metrics(self, model: str, usage: TokenUsage) -> dict[str, float | int | str]:
         """Return one call's cache hit rate and cost breakdown, for observability.

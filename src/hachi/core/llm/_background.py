@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from dataclasses import dataclass, field
 
 from hachi.core.config import ProviderSettings, ResolvedConfig, load_effective_config, read_env
 from hachi.core.errors import HachiError
@@ -18,6 +19,7 @@ from hachi.core.llm._client import (
     _OPENAI_COMPAT_PRESETS,
     AnthropicClient,
     BaseLLMClient,
+    OpenAICompatibleClient,
     create_llm_client,
 )
 from hachi.core.llm._routing import Capability, ConfiguredProvider, find_serving_provider
@@ -45,6 +47,14 @@ _OWN_ADDRESSES = {
     "openai": "https://api.openai.com/v1",
     "openai-compatible": "https://api.openai.com/v1",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderAccess:
+    """A provider's address and key. Without an address, it is the vendor's own."""
+
+    base_url: str | None
+    api_key: str = field(repr=False)
 
 
 class BackgroundModelError(HachiError):
@@ -157,7 +167,31 @@ def _build_named_client(config: ResolvedConfig, capability: Capability) -> BaseL
     return None
 
 
-def _find_provider(config: ResolvedConfig, model: str) -> ProviderSettings | None:
+def find_provider_access(config: ResolvedConfig, model: str, vendor: str) -> ProviderAccess | None:
+    """Return the address and key that chat would use for *model*.
+
+    Args:
+        config: The user's settings.
+        model: The model id, such as ``"whisper-1"``.
+        vendor: Whose model it is, for a model that no provider lists.
+
+    Returns:
+        The access, or None when no configured OpenAI-compatible provider serves the model
+        or that provider has no key.
+    """
+    provider = _find_provider(config, model, vendor)
+    if provider is None or provider.kind == "anthropic":
+        return None
+    client = _build_client(config, provider, model)
+    if not isinstance(client, OpenAICompatibleClient):
+        return None
+    client.close()
+    return ProviderAccess(client.base_url, client.api_key) if client.api_key else None
+
+
+def _find_provider(
+    config: ResolvedConfig, model: str, vendor: str | None = None
+) -> ProviderSettings | None:
     """Return the configured provider that serves *model*, or None."""
     settings = {"provider": config.provider}
     settings.update({f"providers.{name}": entry for name, entry in config.providers.items()})
@@ -165,7 +199,7 @@ def _find_provider(config: ResolvedConfig, model: str) -> ProviderSettings | Non
         ConfiguredProvider(name, entry.kind, (entry.model, *entry.allowed_models))
         for name, entry in settings.items()
     ]
-    serving = find_serving_provider(model, configured)
+    serving = find_serving_provider(model, configured, vendor)
     return settings[serving.name] if serving else None
 
 

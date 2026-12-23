@@ -139,7 +139,7 @@ class _ConnectionAttempt:
                 probe = inputs.probe_fn(
                     kind=self._kind,
                     api_key=self._raw_key,
-                    api_key_env=env_name or None,
+                    api_key_env=None if self._is_custom else env_name or None,
                     base_url=self._base_url,
                 )
 

@@ -77,6 +77,11 @@ class CallEstimate:
     output_tokens: int
     cost_usd: float | None
 
+    @property
+    def has_tokens(self) -> bool:
+        """Whether token limits apply to the call, which they don't for speech."""
+        return self.input_tokens + self.output_tokens > 0
+
 
 @dataclass(frozen=True, slots=True)
 class Refusal:
@@ -245,11 +250,14 @@ def crossed_cap_reason(caps: Iterable[Cap], estimate: CallEstimate) -> str | Non
         if cap.unit == "cost":
             call = estimate.cost_usd
         if call is not None and cap.limit > 0 and cap.spent + call > cap.limit:
+            fix = f"Raise `{cap.setting}`"
+            if estimate.has_tokens:
+                allowed = f"(this call allows {estimate.output_tokens:,})"
+                fix += f" or lower `agent.max_tokens` {allowed}"
             return (
                 f"{cap.period} {cap.unit} cap of {_limit(cap)}: {_amount(cap, cap.spent)} used, "
-                f"and the next call could use up to {_amount(cap, call)}. Raise "
-                f"`{cap.setting}` or lower `agent.max_tokens` (this call allows "
-                f"{estimate.output_tokens:,}), then start a new session."
+                f"and the next call could use up to {_amount(cap, call)}. {fix}, "
+                "then start a new session."
             )
     return None
 
@@ -274,10 +282,13 @@ def unenforced_cap_warning(
     is_capped = any(cap.unit == "cost" and cap.limit > 0 for cap in caps)
     if not is_capped or estimate.cost_usd is not None or is_local_server(base_url):
         return None
-    return (
+    warning = (
         f"Hachi has no price for {model}, so it counts its cost as $0 and your cost cap "
-        "can't stop it. Set `limits.max_session_tokens` or `limits.max_turn_tokens` instead."
+        "can't stop it."
     )
+    if not estimate.has_tokens:
+        return warning
+    return f"{warning} Set `limits.max_session_tokens` or `limits.max_turn_tokens` instead."
 
 
 def is_local_server(base_url: str) -> bool:

@@ -49,6 +49,12 @@ if TYPE_CHECKING:
         save_permission_tier,
     )
     from hachi.core.config._provider_answers import apply_connection_answers, is_same_address
+    from hachi.core.config._provider_keys import (
+        ANTHROPIC_ADDRESS,
+        other_anthropic_address,
+        sendable_key_variable,
+        takes_anthropic_key,
+    )
     from hachi.core.config._settings import (
         EvalReportSettings,
         EventsSettings,
@@ -96,6 +102,10 @@ _EXPORTS = {
     "save_permission_tier": "_permission_tier",
     "apply_connection_answers": "_provider_answers",
     "is_same_address": "_provider_answers",
+    "ANTHROPIC_ADDRESS": "_provider_keys",
+    "other_anthropic_address": "_provider_keys",
+    "sendable_key_variable": "_provider_keys",
+    "takes_anthropic_key": "_provider_keys",
     "OnboardingService": "_onboarding",
     "PROVIDER_KEY_URLS": "_onboarding",
     "ProviderProbeResult": "_onboarding",
@@ -134,6 +144,7 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "ANTHROPIC_ADDRESS",
     "DEFAULT_TIMEZONE",
     "PROVIDER_KEY_URLS",
     "EvalReportSettings",
@@ -170,6 +181,7 @@ __all__ = [
     "load_effective_config",
     "load_saved_settings",
     "looks_like_env_var_name",
+    "other_anthropic_address",
     "parse_cost_cap",
     "permissions_in_force",
     "persist_provider_api_key",
@@ -183,8 +195,10 @@ __all__ = [
     "resolve_timezone_name",
     "resolve_tzinfo",
     "save_permission_tier",
+    "sendable_key_variable",
     "set_env",
     "set_env_default",
+    "takes_anthropic_key",
     "unset_env",
     "validate_config",
     "write_first_permissions",

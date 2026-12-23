@@ -27,6 +27,7 @@ from hachi.core.config import (
 )
 from hachi.core.llm import BUNDLED_MODEL_DEFAULTS, Capability, RoutingPolicy
 from hachi.core.security import CredentialVault, ValidationResult, create_default_secret_store
+from hachi.gateway._anthropic_server import locate_models, read_vendor_key
 from hachi.gateway._net_guard import validate_gateway_outbound_url
 from hachi.gateway._provider_probe_guard import (
     PinnedGetConfig,
@@ -404,10 +405,9 @@ def test_connection(name: str) -> dict[str, Any]:
             api_key = _resolve_key(ps)
             if not api_key:
                 return {"ok": False, "detail": "no API key configured"}
-            url = "https://api.anthropic.com/v1/models"
-            # anthropic.com is a well-known public endpoint, so there is no SSRF risk.
+            url, checked = locate_models(base_url)
             anthropic_headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
-            status, _ = _get_capped(url, 8.0, anthropic_headers, limit=0)
+            status, _ = _get_capped(url, 8.0, anthropic_headers, limit=0, net_result=checked)
             return {"ok": status == 200, "detail": f"HTTP {status}"}
 
         else:
@@ -415,7 +415,7 @@ def test_connection(name: str) -> dict[str, Any]:
             api_key = _resolve_key(ps)
             if not api_key and kind not in {"ollama"}:
                 return {"ok": False, "detail": "no API key configured"}
-            endpoint = (base_url.rstrip("/") or "https://api.openai.com/v1") + "/models"
+            endpoint = (base_url or _preset_base(kind)).rstrip("/") + "/models"
             validation = validate_gateway_outbound_url(endpoint, allow_loopback=False)
             if not validation.ok:
                 return {
@@ -497,13 +497,12 @@ def probe_provider(spec: dict[str, Any]) -> dict[str, Any]:
             return _result(status, _parse_models(kind, body))
 
         if kind == "anthropic":
-            key = api_key or _resolve_key_env("ANTHROPIC_API_KEY")
+            key = api_key or read_vendor_key(base_url)
             if not key:
                 return {"ok": False, "detail": "no API key configured", "models": []}
-            url = "https://api.anthropic.com/v1/models"
-            status, body = _get_capped(
-                url, 8.0, {"x-api-key": key, "anthropic-version": "2023-06-01"}
-            )
+            url, checked = locate_models(base_url)
+            anthropic_headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+            status, body = _get_capped(url, 8.0, anthropic_headers, net_result=checked)
             return _result(status, _parse_models(kind, body))
 
         # OpenAI-compatible family (openai-compatible, openrouter, groq, together,
@@ -557,11 +556,6 @@ def _preset_base(kind: str) -> str:
     if kind in _OPENAI_COMPAT_PRESETS:
         return str(_OPENAI_COMPAT_PRESETS[kind])
     return "https://api.openai.com/v1"
-
-
-def _resolve_key_env(env_name: str) -> str | None:
-    """Read an API key directly from the environment by var name."""
-    return read_env(env_name) or None
 
 
 def _get_capped(

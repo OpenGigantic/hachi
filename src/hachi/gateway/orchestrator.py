@@ -1616,6 +1616,14 @@ class AgentSession:
 
         return response  # guaranteed str by the `or ""` normalization above
 
+    def _save_last_spend(self) -> None:
+        """Save what a tool spent after the last turn (BB-385)."""
+        try:
+            if self.loop.cost_tracker and self._session_store and self._session_id:
+                record_session_spend(self.loop.cost_tracker, self._session_store, self._session_id)
+        except Exception:
+            logger.warning("shutdown: failed to save the last spend", exc_info=True)
+
     def shutdown(self) -> None:
         """Gracefully close all persistent connections, MCP servers, and session store."""
         runner = getattr(self, "_schedule_runner", None)
@@ -1634,6 +1642,7 @@ class AgentSession:
             except Exception:
                 logger.warning("shutdown: failed to capture episodic summary", exc_info=True)
 
+        self._save_last_spend()
         # End the persistent session
         if self._session_store and self._session_id:
             try:

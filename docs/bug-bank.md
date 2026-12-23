@@ -3997,6 +3997,59 @@ for (const logo of logos) {
   When a plan changes the provider kind, have it reset `base_url`, `headers`, `api_key_env`, and `api_key_ref` instead of relying on defaults.
 - Locked by: `tests/unit/cli/test_first_run_provider_menu.py` and `tests/unit/core/test_onboarding_provider_headers.py`.
 
+### BB-382: Speech sent text and recordings to OpenAI because its key was in the environment
+
+- Symptom: With Ollama or Anthropic as the provider and `OPENAI_API_KEY` in the environment, `speak_text`, `transcribe_audio`, `transcribe_and_summarize`, and the web chat's voice sent what you wrote or said to OpenAI.
+  With ElevenLabs as the voice provider, `speak_text` still used OpenAI.
+  With a proxy as the chat provider, speech went around it to `api.openai.com`.
+  A speech address of another company, set without a key, received the OpenAI key.
+- Root cause: Six copies of the key lookup ended with `OPENAI_API_KEY`, whatever the settings said.
+- Fix: `src/hachi/core/providers/_speech_servers.py` chooses the server once, for the tools and the endpoints.
+  A key for speech decides, then the configured OpenAI-compatible provider, which `find_provider_access` finds the way chat does (BB-366).
+  Without either, the answer names the setting that is missing.
+- Avoid: `stt_provider = "openai"` isn't a choice either, because saving any voice setting writes that default.
+  Take a key and its address from the same place.
+- Locked by: `tests/integration/test_speech_provider.py`.
+
+### BB-383: A provider's key and address didn't stay together
+
+- Symptom: With `kind = "anthropic"` and your own server in `base_url`, chat, images, and background calls went to Anthropic instead.
+  Without `ANTHROPIC_API_KEY`, they carried the key of your server.
+  The setup wizard and `hachi doctor --live` sent `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GROQ_API_KEY` to whatever address they checked.
+  The web chat's Test button sent a key typed for another server to Anthropic, and the key for Groq to OpenAI.
+  The key of a second Anthropic account, named in `api_key_env`, was ignored.
+- Root cause: `create_llm_client` dropped `base_url` for Anthropic and preferred `ANTHROPIC_API_KEY` to every other key.
+  Each connection check had its own way to pick a key, and none looked at the address.
+- Fix: `src/hachi/core/config/_provider_keys.py` says which key an address may receive, and chat, setup, `hachi doctor`, and the web test ask it.
+  The vendor's key goes to the vendor, to the server in `ANTHROPIC_BASE_URL`, or to a server that the settings name it for.
+  The web test uses a saved key only when it tests the address that the key was saved for, and connects to the address that it checked, also for Anthropic (BB-343).
+- Avoid: Never choose a key without its address.
+  A setting that a provider can't use must stop with a message, because ignoring an address sends the text somewhere else.
+- Locked by: `tests/integration/test_provider_key_address.py` and `tests/integration/test_provider_test_button.py`.
+
+### BB-384: Speech, images for another model, skill changes, and `retitle` ignored the spending caps
+
+- Symptom: `speak_text`, `transcribe_audio`, `transcribe_and_summarize`, `view_image` through another model, skill changes in the web chat, and `hachi session retitle` were sent after a cap was reached.
+  None of them appeared in `/spend`.
+  The voice routes were counted but not capped, and speech from ElevenLabs was counted at a twentieth of its price.
+- Root cause: The execution loop checks and counts only its own calls, and each of these places calls a provider directly.
+  The voice routes took the model from the settings, which don't name the model that ElevenLabs uses by default.
+- Fix: `DirectSpending` in `src/hachi/core/agent/_direct_calls.py` checks the session, turn, and daily caps before a direct call, and counts it once.
+  Skill changes and `retitle` use `cap_job_client`.
+  Speech without a known price counts as $0, and the log says that a cost cap can't stop it.
+  `retitle` leaves the title as it is when a cap refuses the call.
+- Avoid: Never call a paid service without a cap check before it and a record after it.
+- Locked by: `tests/integration/test_paid_tool_spending.py`.
+
+### BB-385: What a sub-agent spent after its session's last turn was lost
+
+- Symptom: A sub-agent that ran longer than `timeout_sec` kept running after the session's last turn, and its calls never appeared in `/spend` or counted toward the daily cap.
+- Root cause: A session wrote its spend to the daily ledger when a turn ended and when its title was ready, and at no other time.
+- Fix: When a sub-agent that the session stopped waiting for finishes, `record_late_spend` in `src/hachi/core/llm/_session_spend.py` writes what is new, also after the session has closed.
+  A session writes the rest when it ends.
+- Avoid: Work that can outlive a turn must record its own spend when it finishes.
+- Locked by: `tests/integration/test_late_spending.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

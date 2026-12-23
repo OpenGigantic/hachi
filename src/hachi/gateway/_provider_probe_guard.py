@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
+from hachi.core.config import ANTHROPIC_ADDRESS, other_anthropic_address
 from hachi.core.security import ValidationResult, pin_url_candidates
 
 if TYPE_CHECKING:
@@ -38,7 +39,7 @@ def normalized_probe_base_url(kind: str, base_url: str, preset_base: Callable[[s
     """Return a canonical base URL for comparing saved vs probed endpoints."""
     normalized = base_url.strip().rstrip("/")
     if kind == "anthropic":
-        return "https://api.anthropic.com/v1"
+        return other_anthropic_address(base_url) or ANTHROPIC_ADDRESS
     if kind == "ollama":
         root = normalized or "http://localhost:11434"
         return root[:-3].rstrip("/") if root.endswith("/v1") else root

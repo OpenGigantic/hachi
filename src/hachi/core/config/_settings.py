@@ -307,10 +307,8 @@ class EvalReportSettings(BaseModel):
 class VoiceSettings(BaseModel):
     """Optional ``[voice]`` config section for the voice platform.
 
-    Provides STT/TTS configuration with the established HACHI_STT_* / HACHI_TTS_*
-    env-var precedence as the fallback.  All fields are optional; when absent the
-    :class:`~hachi.core.providers.speech.OpenAICompatibleSpeechProvider` reads
-    directly from the env vars (same precedence order, back-compat guaranteed).
+    All fields are optional.  Without a key here, the HACHI_STT_* and HACHI_TTS_* env
+    vars apply, and then the OpenAI-compatible provider that the settings name for chat.
 
     Attributes:
         stt_model: Whisper model name (e.g. ``"whisper-1"``).

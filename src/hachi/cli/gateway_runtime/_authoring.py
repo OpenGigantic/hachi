@@ -123,10 +123,12 @@ class _AuthoringMixin(_RuntimeBase):
 
         Raises:
             GatewayProtocolError: If the target cannot be resolved.
-            GatewayUnavailableError: If no API key / LLM is available.
+            GatewayUnavailableError: If no API key / LLM is available, or the call could
+                cross the daily spending cap.
         """
         import difflib
 
+        from hachi.core.agent import SpendCapReachedError, cap_job_client
         from hachi.core.llm import Message, create_llm_client
         from hachi.gateway.control_plane import GatewayUnavailableError
 
@@ -144,7 +146,13 @@ class _AuthoringMixin(_RuntimeBase):
         }
 
         try:
-            client = create_llm_client(provider_config, secret_store=create_default_secret_store())
+            store = create_default_secret_store()
+            client = cap_job_client(
+                create_llm_client(provider_config, secret_store=store),
+                None,
+                "a skill change",
+                ledger_feature="authoring",
+            )
         except ValueError as exc:
             raise GatewayUnavailableError(
                 f"Cannot generate patch: LLM client unavailable ({exc}). "
@@ -172,14 +180,14 @@ class _AuthoringMixin(_RuntimeBase):
                 messages=[Message(role="user", content=user_msg)],
                 system_prompt=system,
             )
+        except SpendCapReachedError as exc:
+            raise GatewayUnavailableError(f"Cannot generate patch: {exc}") from exc
         except Exception as exc:
             raise GatewayUnavailableError(
                 f"LLM generate call failed: {exc}. Check your API key and model configuration."
             ) from exc
         finally:
-            close = getattr(client, "close", None)
-            if callable(close):
-                close()
+            client.close()
 
         proposed = response.content.strip()
         if not proposed:

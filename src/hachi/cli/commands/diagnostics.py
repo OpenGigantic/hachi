@@ -142,12 +142,23 @@ def doctor(
     live_probe_msg: str | None = None
     live_probe_ok: bool | None = None
     if live:
-        from hachi.core.config import probe_provider_connection
+        from hachi.core.config import (
+            default_api_key_env_for,
+            probe_provider_connection,
+            sendable_key_variable,
+        )
 
+        provider = cfg.provider
         probe = probe_provider_connection(
-            kind=cfg.provider.kind,
-            api_key_env=getattr(cfg.provider, "api_key_env", None),
-            base_url=getattr(cfg.provider, "base_url", None),
+            kind=provider.kind,
+            api_key=store.get(provider.api_key_ref) if provider.api_key_ref else None,
+            api_key_env=sendable_key_variable(
+                default_api_key_env_for(provider.kind),
+                provider.api_key_env,
+                provider.api_key_ref,
+                is_own_address=not provider.base_url,
+            ),
+            base_url=provider.base_url,
         )
         live_probe_ok = probe.ok
         live_probe_msg = probe.message
