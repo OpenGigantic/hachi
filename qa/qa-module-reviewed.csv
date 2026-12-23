@@ -20,6 +20,7 @@ tests/integration/test_settings_file_problems.py,Configuration & Onboarding
 tests/integration/test_shared_memory_provider.py,Memory & Context
 tests/integration/test_silent_model_server.py,LLM & Providers
 tests/integration/test_sqlite_memory_session.py,Memory & Context
+tests/integration/test_stop_during_a_model_wait.py,Agent Orchestration
 tests/integration/test_unusable_spending_caps.py,Configuration & Onboarding
 tests/test_action_approval.py,Routing & Permissions
 tests/test_agent_session_shutdown.py,Core Runtime & Lifecycle
@@ -381,6 +382,7 @@ tests/unit/core/llm/test_background_client.py,LLM & Providers
 tests/unit/core/llm/test_claude_models.py,LLM & Providers
 tests/unit/core/llm/test_serving_provider.py,LLM & Providers
 tests/unit/core/llm/test_spend_scope.py,LLM & Providers
+tests/unit/core/llm/test_stoppable_connections.py,LLM & Providers
 tests/unit/core/llm/test_well_formed_text.py,Agent Orchestration
 tests/unit/core/runtime/test_file_text_extraction.py,Files & Workspace
 tests/unit/core/runtime/test_job_handlers.py,Jobs & Scheduling
@@ -441,6 +443,7 @@ tests/unit/tools/test_guided_command_execution.py,Security & Trust
 tests/unit/tools/test_keyword_memory_tools.py,Memory & Context
 tests/unit/tui/cockpit/test_chat_approval_modal.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_default_view.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_chat_stop.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_chat_unanswered_turn.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_data_dashboard.py,CLI & Terminal UI
 tests/unit/tui/cockpit/test_cockpit_data_fallback.py,CLI & Terminal UI

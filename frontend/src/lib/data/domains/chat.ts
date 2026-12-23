@@ -10,10 +10,6 @@
 //   because store.ts never statically imports chat.ts).
 // ============================================================
 
-import { apiGet, apiSend, USE_MOCKS, isNetworkError, ApiError } from '../client';
-import { streamSSE } from '../sse';
-import { registerLoader } from '../live';
-import { useStore } from '../../store/store';
 import {
   allowAlways,
   approve,
@@ -22,12 +18,17 @@ import {
   loadApprovals,
   openLeash,
 } from '../../../features/approvals/data';
-import { loadDailySpend } from './spend';
-import * as recovery from './chat_recovery';
 import { ensureNotificationPermission, notifyApprovalPending } from '../../notifications';
+import { useStore } from '../../store/store';
+import { ApiError, apiGet, apiSend, isNetworkError, USE_MOCKS } from '../client';
+import { registerLoader } from '../live';
 import type { components } from '../schema';
-import type { Session, ActionCard } from '../types';
+import { streamSSE } from '../sse';
+import type { ActionCard, Session } from '../types';
 import * as budgetNotice from './budget_notice';
+import * as recovery from './chat_recovery';
+import { isFromStoppedTurn, requestStop } from './chat_stop';
+import { loadDailySpend } from './spend';
 
 // ============================================================
 // 1. Module-level session id, persisted to sessionStorage
@@ -581,6 +582,8 @@ function handleSseMessage(eventType: string, payload: Record<string, unknown>): 
     return;
   }
 
+  if (isFromStoppedTurn(eventType, _hachiMsgId)) return;
+
   const store = useStore.getState();
   const isLive = store.dataMode === 'live';
 
@@ -994,20 +997,13 @@ export async function startTaskLive(
 
 /** Live-mode implementation of stopStreaming. */
 export function stopStreamingLive(): void {
-  // Flush any pending delta before aborting so the partial text is preserved
+  // The stream stays open: it reports the end of the turn like that of any other.
   flushDeltaBufferSync();
-  // Fire-and-forget interrupt so the server-side worker thread stops as well as
-  // the SSE coroutine. abortSse() closes the stream first so the server
-  // can see is_disconnected(); the explicit interrupt guarantees the worker stops
-  // even on HTTP/1.1 where disconnect detection may lag.
   if (_liveSessionId) {
-    apiSend<{ interrupted: boolean }>('POST', `/sessions/${_liveSessionId}/interrupt`).catch(
-      () => void 0, // fire-and-forget: never block the UI
+    requestStop(_liveSessionId, _hachiMsgId, (message) =>
+      useStore.getState().showToast(message, 'blocked'),
     );
   }
-  abortSse();
-  _hachiMsgId = null;
-  resetDeltaBuffer();
 }
 
 /** End a turn that failed, and say why in the conversation and in the run. */
@@ -1020,7 +1016,7 @@ function failTurn(hachiMsgId: number, err: unknown): void {
 
 /**
  * Expose the SSE abort so the conversation component can call it on unmount.
- * This is the same as stopStreamingLive but does not reset streaming state
+ * It does not stop the turn, and it does not reset the streaming state
  * (the component is unmounting, so state updates are moot).
  */
 export function abortSseLive(): void {

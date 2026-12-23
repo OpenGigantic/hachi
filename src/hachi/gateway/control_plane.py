@@ -1373,11 +1373,10 @@ class GatewayControlPlane:
         return self._probe_provider(spec)
 
     def interrupt(self, session_id: str) -> dict[str, Any]:
-        """Signal a live session's execution loop to stop at its next iteration boundary.
+        """Stop a live session's turn within about a second.
 
-        Wires the HTTP-level Stop action to ``ExecutionLoop.cancel()`` so that a
-        browser disconnect or explicit Stop button actually stops the worker thread, not
-        just the awaiting coroutine.
+        Wires the HTTP-level Stop action to ``ExecutionLoop.cancel()``, so that Stop ends
+        the turn on its worker thread as well as the awaiting coroutine.
 
         Returns ``{"interrupted": True}`` when the signal was delivered to a live session,
         ``{"interrupted": False}`` when the session is not live (safe, no exception).

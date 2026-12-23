@@ -390,10 +390,10 @@ export interface paths {
          * Interrupt Session
          * @description Cancel the in-progress turn for a live session.
          *
-         *     Delivers a cancellation signal to the session's ``ExecutionLoop`` via
-         *     ``ExecutionLoop.cancel()`` (a thread-safe ``threading.Event``). The current
-         *     LLM chunk and any in-progress tool call finish first; the loop exits cleanly
-         *     at the top of the following iteration, preserving message-history integrity.
+         *     The turn ends within about a second, also while it waits for the model, and keeps
+         *     the text that had arrived. Its message request then returns with the outcome
+         *     ``cancelled``. A tool that is running isn't interrupted, but the turn no longer
+         *     waits for it.
          *
          *     Returns ``{"interrupted": true}`` when the signal was delivered to a live
          *     session, and ``{"interrupted": false}`` when the session is not live or no

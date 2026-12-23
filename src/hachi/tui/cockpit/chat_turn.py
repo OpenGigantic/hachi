@@ -6,6 +6,7 @@ import logging
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Protocol
 
 from hachi.client.gateway import GatewayError
@@ -13,6 +14,7 @@ from hachi.core.events import BUDGET_UNENFORCED
 
 if TYPE_CHECKING:
     from hachi.client.sse import RuntimeEvent
+    from hachi.tui.cockpit.data import CockpitData
     from hachi.tui.cockpit.views.chat import ChatView
 
 log = logging.getLogger(__name__)
@@ -125,6 +127,29 @@ def show_send_error(host: ChatView, exc: GatewayError) -> None:
     host._stop.set()
 
 
+def stop_turn(host: ChatView) -> None:
+    """Stop the running turn in the gateway, which then ends it like any other (BB-375)."""
+    data, session_id = host._data, host._session_id
+    if data is None or session_id is None or not any(m.is_streaming for m in host._messages):
+        host._stop.set()
+        host._finalize_streaming_line()
+        return
+    host.run_worker(partial(_send_stop, host, data, session_id), thread=True, group="stop")
+
+
+def _send_stop(host: ChatView, data: CockpitData, session_id: str) -> None:
+    """Send the Stop on a worker thread, and say so when it didn't work."""
+    try:
+        data.interrupt(session_id)
+    except GatewayError as exc:
+        host.app.call_from_thread(_show_warning, host, f"Could not stop the task: {exc}")
+
+
+def _show_warning(host: ChatView, message: str) -> None:
+    host._messages.append(host._msg("tool", f"⚠ {message}"))
+    host._render_transcript()
+
+
 def _add_paragraph(host: ChatView, text: str) -> None:
     """Add *text* to the reply in progress, or start one with it."""
     host._append_to_streaming_line(f"\n\n{text}" if host._reply_text_seen else text)
@@ -134,5 +159,4 @@ def show_budget_notice(host: ChatView, event: RuntimeEvent) -> None:
     """Warn that a dollar cap can't stop spending on this model, and ignore any other event."""
     message = event.payload.get("message")
     if event.event_type == BUDGET_UNENFORCED and isinstance(message, str) and message:
-        host._messages.append(host._msg("tool", f"⚠ {message}"))
-        host._render_transcript()
+        _show_warning(host, message)

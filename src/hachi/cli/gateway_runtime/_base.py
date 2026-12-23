@@ -423,11 +423,10 @@ class _RuntimeBase:
             self._finish_agent_retirement(session_lock)
 
     def interrupt_session(self, session_id: str) -> dict[str, Any]:
-        """Signal the live session's execution loop to stop at its next iteration.
+        """Stop the live session's turn within about a second.
 
-        Sets the ``threading.Event`` inside ``ExecutionLoop`` so the loop exits
-        cleanly at the top of the next iteration (after the current LLM chunk / tool call
-        finishes).  Thread-safe; safe to call even when no turn is in progress.
+        A wait for the model ends at once, and so does a wait for an approval, which is
+        denied. Thread-safe; safe to call even when no turn is in progress.
 
         Args:
             session_id: The gateway session to interrupt.

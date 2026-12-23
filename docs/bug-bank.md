@@ -3758,6 +3758,22 @@ for (const logo of logos) {
   `followTurn` in the web UI and `follow_events` in `src/hachi/client/sse.py` open the stream again until the turn is over.
 - Avoid: When a function reports a failure in its return value, send it to the clients as a field, and check what a client that only follows the stream sees.
 - Locked by: `tests/unit/gateway/test_unanswered_turn_fields.py`, `tests/unit/tui/cockpit/test_chat_unanswered_turn.py`, `tests/unit/core/agent/test_broken_reply.py`, `frontend/src/lib/data/domains/chat_unansweredTurn.test.ts`.
+### BB-375: Stop did nothing until the current wait ended
+
+- Symptom: After Stop, a turn went on until the model sent something: up to 60 seconds, or 600 once the answer was open.
+  Escape in the TUI only closed the stream there, and the turn went on in the gateway.
+  In the web UI the stopped reply stayed blank, and the next message showed the end of the stopped turn instead of its own answer.
+- Root cause: The loop looked for a Stop only between the parts of an answer, and the thread that reads the connection was blocked.
+  The TUI never called the gateway's interrupt route.
+  The web UI closed the event stream at Stop, so the last events of the stopped turn came with the next one.
+- Fix: `src/hachi/core/llm/_stop_signal.py` wraps the network connections of the model clients, so that each read waits in steps of 0.25 seconds and looks for a Stop between them.
+  It covers a turn's model calls and those of its tools, such as a sub-agent.
+  `ModelCallStoppedError` isn't retried, doesn't count against the provider, and never starts a fallback.
+  The TUI sends the interrupt, and both clients follow the stopped turn to its end and say so when Stop fails.
+- Avoid: Don't close an httpx connection from another thread, because httpcore takes no lock there.
+  Let the thread that waits look for the signal.
+  A stream that carries one turn after another needs a clear start for each turn.
+- Locked by: `tests/integration/test_stop_during_a_model_wait.py`, `tests/unit/core/llm/test_stoppable_connections.py`, `tests/unit/tui/cockpit/test_chat_stop.py`, `frontend/src/lib/data/domains/chat_stop.test.ts`.
 ### BB-377: `hachi session list` crashed on a damaged database, and two settings were dropped
 
 - Symptom: With a damaged `sessions.db`, `hachi session list` and the other commands that read it ended in a traceback.

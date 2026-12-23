@@ -9,8 +9,8 @@ and its sub-agents share to enforce spending caps, ``_cache_observability`` brea
 call's usage into cache and cost figures, ``_answer_wait`` limits how long a client waits
 for its server, ``_provider_reply`` tells a model's reply from a web page, an error, or
 other text, ``_broken_reply`` keeps the part of a reply that arrived before the connection
-broke, and ``_well_formed_text`` keeps text that can't be encoded out of requests and
-replies.
+broke, ``_stop_signal`` lets Stop end a wait for a model, and ``_well_formed_text`` keeps
+text that can't be encoded out of requests and replies.
 """
 
 from typing import TYPE_CHECKING
@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.validate import validate_routing
     from hachi.core.llm._session_spend import record_session_spend
     from hachi.core.llm._spend_scope import DailyBudget, SpendScope
+    from hachi.core.llm._stop_signal import ModelCallStoppedError, pause, stoppable_by
     from hachi.core.llm._tool_call_metadata import tool_use_history_block
     from hachi.core.llm._well_formed_text import repair_json, repair_text, stream_well_formed
 
@@ -69,6 +70,9 @@ _EXPORTS = {
     "load_background_client": "_background",
     "session_background_client": "_background",
     "keep_what_arrived": "_broken_reply",
+    "ModelCallStoppedError": "_stop_signal",
+    "pause": "_stop_signal",
+    "stoppable_by": "_stop_signal",
     "AnthropicClient": "_client",
     "BaseLLMClient": "_client",
     "LLMNotConfiguredError": "_client",
@@ -120,6 +124,7 @@ __all__ = [
     "LLMNotConfiguredError",
     "LLMResponse",
     "Message",
+    "ModelCallStoppedError",
     "ModelDescriptor",
     "ModelRegistry",
     "ModelRouter",
@@ -141,6 +146,7 @@ __all__ = [
     "known_pricing",
     "limit_first_answer",
     "load_background_client",
+    "pause",
     "record_background_usage",
     "record_session_spend",
     "record_voice_usage",
@@ -148,6 +154,7 @@ __all__ = [
     "repair_text",
     "resolve_available_models",
     "session_background_client",
+    "stoppable_by",
     "stream_well_formed",
     "today_utc_str",
     "tool_use_history_block",
