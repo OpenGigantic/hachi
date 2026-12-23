@@ -626,6 +626,70 @@
         ]
       }
     },
+    "/sessions/search": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Search Conversations",
+        "description": "Find the caller's saved conversations that mention a text.",
+        "operationId": "search_conversations_sessions_search_get",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "title": "Query"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 5,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationSearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
     "/sessions": {
       "post": {
         "tags": [
@@ -5172,6 +5236,59 @@
         ],
         "title": "ChannelInboundRequest",
         "description": "A message that a channel webhook delivers from an external service."
+      },
+      "ConversationMatch": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          },
+          "said_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Said At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "excerpt",
+          "said_at"
+        ],
+        "title": "ConversationMatch",
+        "description": "A saved conversation, with a part of a message in it that matches a search."
+      },
+      "ConversationSearchResponse": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationMatch"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "title": "ConversationSearchResponse",
+        "description": "The conversations that a search found."
       },
       "ErasedMessages": {
         "properties": {

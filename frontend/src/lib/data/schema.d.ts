@@ -303,6 +303,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Conversations
+         * @description Find the caller's saved conversations that mention a text.
+         */
+        get: operations["search_conversations_sessions_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions": {
         parameters: {
             query?: never;
@@ -2101,6 +2121,31 @@ export interface components {
             sender_name: string;
         };
         /**
+         * ConversationMatch
+         * @description A saved conversation, with a part of a message in it that matches a search.
+         */
+        ConversationMatch: {
+            /** Session Id */
+            session_id: string;
+            /** Title */
+            title?: string | null;
+            /** Excerpt */
+            excerpt: string;
+            /**
+             * Said At
+             * Format: date-time
+             */
+            said_at: string;
+        };
+        /**
+         * ConversationSearchResponse
+         * @description The conversations that a search found.
+         */
+        ConversationSearchResponse: {
+            /** Results */
+            results: components["schemas"]["ConversationMatch"][];
+        };
+        /**
          * ErasedMessages
          * @description Body of DELETE /memory/forgotten.
          */
@@ -3051,6 +3096,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_conversations_sessions_search_get: {
+        parameters: {
+            query: {
+                query: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSearchResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */

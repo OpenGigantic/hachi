@@ -8,11 +8,14 @@ from typing import TYPE_CHECKING
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.events import EVENTS_PER_RUN, SESSION_CHAT_STARTED, SESSION_PERSISTED
 from hachi.gateway.control_plane import GatewayEvent
+from hachi.gateway.conversation_search import find_conversations
 
 if TYPE_CHECKING:
     from hachi.core.sessions import SavedSession
     from hachi.gateway.control_plane import ConnectRequest
     from hachi.gateway.orchestrator import AgentSession
+    from hachi.gateway.schemas.sessions import ConversationMatch
+    from hachi.gateway.session_view import SessionFilter
 
 
 class _ResumeMixin(_RuntimeBase):
@@ -34,6 +37,16 @@ class _ResumeMixin(_RuntimeBase):
         return self._with_session_store(
             lambda store: store.links.find(session_id), create_if_missing=False
         )
+
+    def search_saved_sessions(
+        self, query: str, limit: int, may_see: SessionFilter
+    ) -> list[ConversationMatch]:
+        """Return the conversations that mention a text."""
+        found = self._with_session_store(
+            lambda store: find_conversations(store, query, limit, may_see),
+            create_if_missing=False,
+        )
+        return found or []
 
     def mark_session_closed(self, saved_id: str) -> bool:
         """Mark a conversation as closed, and return whether it was open."""

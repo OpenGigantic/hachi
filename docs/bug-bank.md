@@ -4486,10 +4486,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   The integrations page spoke of a "Playwright fallback" when web search wasn't set up at all.
   An empty Routines tab said "set up a routine" without a way to do it.
   Before the first conversation, the library said "No skills installed yet", although Hachi brings 65.
+  The search in the command palette said "No matches" for a word from a conversation, because it knew only titles.
 - Root cause: Each page filled a gap in what it knew with a guess: no last use meant long ago, no selection meant the sample's, and a flag for "no search provider" meant that a fallback works.
 - Fix: A skill is stale only 90 days after its last use, and the authoring page selects nothing until it knows the targets.
   `get_spend` answers for the conversation opened last, and the labels say what each amount covers.
   `get_skills` reads the skills itself when no session is open.
+  `GET /sessions/search` finds the caller's conversations by their messages, and the palette lists them.
   The notice says that web search isn't set up, and the Routines tab begins the message that sets up a routine.
 - Avoid: Show an unknown value as unknown, and write a label from what the data covers.
-- Locked by: `frontend/src/lib/data/domains/skills.test.ts`, `frontend/src/features/authoring/Authoring.test.tsx`, `frontend/src/features/settings/components/sections/SpendSection.test.tsx`, `frontend/tests/work-route.test.tsx`, `frontend/tests/integrations-mcp.test.tsx`, `tests/unit/cli/test_library_without_a_session.py`, and `tests/unit/gateway/test_spend_modality.py`.
+- Locked by: `frontend/src/lib/data/domains/skills.test.ts`, `frontend/src/features/authoring/Authoring.test.tsx`, `frontend/src/features/settings/components/sections/SpendSection.test.tsx`, `frontend/tests/work-route.test.tsx`, `frontend/tests/integrations-mcp.test.tsx`, `frontend/src/components/overlays/CommandPalette.interaction.test.tsx`, `tests/integration/test_conversation_search.py`, `tests/unit/cli/test_library_without_a_session.py`, and `tests/unit/gateway/test_spend_modality.py`.
