@@ -27,6 +27,7 @@ Until 1.0, a minor version can include breaking changes.
 - `/spend` and the spending caps also count a call for a title or for facts whose answer broke off.
 - The history of a chat and `/model` in the web chat name the model that answers, also when a list or a fallback chose it.
 - A list in `[routing.capabilities]` keeps working when one of its models has no key or a broken server address.
+  Hachi also starts when such an address is in `[provider]` or belongs to a list for titles or summaries.
 - A model that you set with `hachi config-set provider.model` or in the settings is used for chats, also when a list in `[routing.capabilities]` already names it further down.
 - A list in `[routing.capabilities]` that names a model twice uses its first place, and an empty name no longer sends chats to a model that you never chose.
 - `hachi config-set provider.model` no longer says that a Claude model without a key goes before the model you set.

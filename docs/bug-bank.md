@@ -6246,3 +6246,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: That second lookup runs only for Google's own address.
 - Avoid: A fallback for a key needs the same check of the address as the first lookup (BB-383).
 - Locked by: `test_googles_key_stays_away_from_another_address`, `test_google_gets_its_key_from_either_variable`.
+
+### BB-591: A wrong address for a background model kept Hachi from starting
+
+- Symptom: When `compaction` or `title_generation` in `[routing.capabilities]` named a model whose provider had an address like `http://localhost:PORT`, every start ended with `InvalidURL`.
+  A job for facts skipped them.
+  The same address in `[provider]` with `kind = "anthropic"` also kept Hachi from starting, so nobody could correct it in the web UI.
+- Root cause: `_build_client` in `core/llm/_background.py` and `boot_agent` expected a `ValueError`, and httpx raises its own error for an address that it can't read.
+  The fix for BB-566 covered only the lists that chats use.
+- Fix: Both catch the same errors as the router (`CLIENT_ERRORS`).
+  The next model of the list takes over, or else the user's own model, and the log names the setting and the reason.
+  With a broken address in `[provider]`, Hachi starts, and the first question says what is wrong.
+- Avoid: Catch `CLIENT_ERRORS` wherever a client is built from settings.
+- Locked by: `test_a_broken_address_leaves_the_rest_of_the_list`, `test_a_job_uses_the_users_own_model_when_no_address_in_the_list_works`, `test_hachi_starts_with_a_broken_address_of_its_own_provider`.

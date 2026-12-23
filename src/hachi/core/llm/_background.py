@@ -28,6 +28,7 @@ from hachi.core.llm._routing import (
     RoutingPolicy,
     find_serving_provider,
 )
+from hachi.core.llm._routing.router import CLIENT_ERRORS
 from hachi.core.security import create_default_secret_store
 
 logger = logging.getLogger(__name__)
@@ -159,12 +160,14 @@ def _build_named_client(config: ResolvedConfig, capability: Capability) -> BaseL
         provider = find_provider(config, model)
         try:
             if provider is None:
-                raise BackgroundModelError("no configured provider serves it")
+                raise BackgroundModelError(
+                    "no configured provider serves it. Add the model to allowed_models of its "
+                    "provider under [providers]"
+                )
             return _build_client(config, provider, model)
         except BackgroundModelError as exc:
             logger.warning(
-                "routing.capabilities.%s names %r, which is not usable: %s. Add the model to "
-                "allowed_models of its provider under [providers].",
+                "routing.capabilities.%s names %r, which is not usable: %s",
                 capability.value,
                 model,
                 exc.detail,
@@ -216,7 +219,7 @@ def _build_client(config: ResolvedConfig, provider: ProviderSettings, model: str
             secret_store=create_default_secret_store(),
             max_tokens=min(_MAX_OUTPUT_TOKENS, config.agent.max_tokens),
         )
-    except ValueError as exc:
+    except CLIENT_ERRORS as exc:  # Also for an address that no client accepts (BB-591).
         raise BackgroundModelError(f"the provider {provider.kind!r} is not usable: {exc}") from exc
     if isinstance(client, AnthropicClient):
         client.client = client.client.with_options(timeout=_ANTHROPIC_TIMEOUT_SECONDS)

@@ -64,7 +64,12 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.descriptor import BUNDLED_MODEL_DEFAULTS, ModelDescriptor
     from hachi.core.llm._routing.policy import RoutingPolicy
     from hachi.core.llm._routing.registry import ModelRegistry
-    from hachi.core.llm._routing.router import ModelRouter, NoRouteError, RouteConstraints
+    from hachi.core.llm._routing.router import (
+        CLIENT_ERRORS,
+        ModelRouter,
+        NoRouteError,
+        RouteConstraints,
+    )
     from hachi.core.llm._routing.snapshot import RoutingSnapshot
     from hachi.core.llm._routing.validate import validate_routing
     from hachi.core.llm._session_spend import (
@@ -139,6 +144,7 @@ _EXPORTS = {
     "ModelDescriptor": "_routing.descriptor",
     "RoutingPolicy": "_routing.policy",
     "ModelRegistry": "_routing.registry",
+    "CLIENT_ERRORS": "_routing.router",
     "ModelRouter": "_routing.router",
     "NoRouteError": "_routing.router",
     "RouteConstraints": "_routing.router",
@@ -154,6 +160,7 @@ _EXPORTS = {
 
 __all__ = [
     "BUNDLED_MODEL_DEFAULTS",
+    "CLIENT_ERRORS",
     "_OPENAI_COMPAT_PRESETS",
     "AnthropicClient",
     "BackgroundModelError",

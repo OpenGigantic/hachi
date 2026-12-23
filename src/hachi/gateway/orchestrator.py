@@ -74,6 +74,7 @@ from hachi.core.events import (
     now_iso,
 )
 from hachi.core.llm import (
+    CLIENT_ERRORS,
     BaseLLMClient,
     Capability,
     CostTracker,
@@ -2361,7 +2362,7 @@ def _make_boot_client(
     """
     try:
         return create_llm_client(provider_config, secret_store=secret_store, max_tokens=max_tokens)
-    except ValueError as exc:
+    except CLIENT_ERRORS as exc:
         # Also covers "Unsupported provider kind": a bad config must not make the
         # whole session unopenable; the turn-level error explains it.
         logger.warning(
