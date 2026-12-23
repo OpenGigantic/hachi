@@ -1,6 +1,6 @@
 """Data that version 0.4.0 wrote works in this version, and 0.4.0 can still use it afterward.
 
-``tests/fixtures/data_of_0_4_0`` holds what 0.4.0 left after a chat of two turns on ``gpt-4o``,
+``tests/fixtures/data_of_0_4_0`` holds what 0.4.0 left after a chat of three turns on ``gpt-4o``,
 ``hachi memory add``, ``hachi schedule add``, and an exit before its background jobs ran.
 """
 
@@ -23,7 +23,7 @@ from hachi.gateway.orchestrator import AgentSession
 from tests.integration.model_server import SECRET, ModelServer
 
 _SAMPLE = Path(__file__).parents[1] / "fixtures" / "data_of_0_4_0"
-_CHAT = "b18c8495d5214972"
+_CHAT = "d1a1207ef08b4029"
 
 
 @pytest.fixture(autouse=True)
@@ -67,7 +67,7 @@ def test_facts_schedules_spending_and_settings_are_kept(old_settings: str) -> No
     assert "Morning report" in _hachi("schedule", "list")
     assert "3.0" in _hachi("config-get", "limits.max_session_cost_usd")
     store = SessionStore()
-    assert store.get_daily_spend("2026-12-23") == pytest.approx(0.007)
+    assert store.get_daily_spend("2026-12-23") == pytest.approx(0.0175)
     store.shutdown()
     assert get_hachi_paths().global_config_toml.read_text(encoding="utf-8") == old_settings
 

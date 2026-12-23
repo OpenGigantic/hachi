@@ -8,7 +8,7 @@ CREATE TABLE sessions (
                 total_turns INTEGER DEFAULT 0,
                 title       TEXT
             , total_tokens INTEGER DEFAULT 0, total_cost_usd REAL DEFAULT 0.0, owner_token_hash TEXT);
-INSERT INTO sessions VALUES('b18c8495d5214972','2026-12-23T23:24:57.768281+00:00','2026-12-23T23:24:57.806093+00:00','gpt-4o',2,NULL,2200,0.007,NULL);
+INSERT INTO sessions VALUES('d1a1207ef08b4029','2026-12-23T23:47:26.277384+00:00','2026-12-23T23:47:26.328691+00:00','gpt-4o',3,NULL,5500,0.0175,NULL);
 CREATE TABLE messages (
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id  TEXT NOT NULL,
@@ -19,16 +19,18 @@ CREATE TABLE messages (
                 model       TEXT,
                 FOREIGN KEY (session_id) REFERENCES sessions(id)
             );
-INSERT INTO messages VALUES(1,'b18c8495d5214972','user','The harbor plan starts on Monday.',NULL,'2026-12-23T23:24:57.799786+00:00',NULL);
-INSERT INTO messages VALUES(2,'b18c8495d5214972','assistant','Answer to: "--- CURRENT TIME AND DATE ---\nThe current local time is: T',NULL,'2026-12-23T23:24:57.799863+00:00','gpt-4o');
-INSERT INTO messages VALUES(3,'b18c8495d5214972','user','USE read_file {"path": "plan.txt"} END',NULL,'2026-12-23T23:24:57.804569+00:00',NULL);
-INSERT INTO messages VALUES(4,'b18c8495d5214972','assistant','Answer to: "--- CURRENT TIME AND DATE ---\nThe current local time is: T',NULL,'2026-12-23T23:24:57.804580+00:00','gpt-4o');
+INSERT INTO messages VALUES(1,'d1a1207ef08b4029','user','The harbor plan starts on Monday.',NULL,'2026-12-23T23:47:26.313825+00:00',NULL);
+INSERT INTO messages VALUES(2,'d1a1207ef08b4029','assistant','Answer to: "The harbor plan starts on Monday."',NULL,'2026-12-23T23:47:26.313909+00:00','gpt-4o');
+INSERT INTO messages VALUES(3,'d1a1207ef08b4029','user','USE write_file {"path": "plan.txt", "content": "Paint the harbor wall."} END',NULL,'2026-12-23T23:47:26.321191+00:00',NULL);
+INSERT INTO messages VALUES(4,'d1a1207ef08b4029','assistant','Answer to: "Successfully wrote 22 characters to plan.txt',NULL,'2026-12-23T23:47:26.321203+00:00','gpt-4o');
+INSERT INTO messages VALUES(5,'d1a1207ef08b4029','user','USE read_file {"path": "plan.txt"} END',NULL,'2026-12-23T23:47:26.327264+00:00',NULL);
+INSERT INTO messages VALUES(6,'d1a1207ef08b4029','assistant','Answer to: "Paint the harbor wall."',NULL,'2026-12-23T23:47:26.327273+00:00','gpt-4o');
 CREATE TABLE daily_spend (
                 date        TEXT PRIMARY KEY,
                 total_cost_usd  REAL NOT NULL DEFAULT 0.0,
                 updated_at  REAL NOT NULL
             );
-INSERT INTO daily_spend VALUES('2026-12-23',0.007,1798068297.8046248);
+INSERT INTO daily_spend VALUES('2026-12-23',0.0175,1798069646.3273118);
 CREATE TABLE idempotency_keys (
                 session_id     TEXT NOT NULL,
                 idem_key       TEXT NOT NULL,
@@ -51,8 +53,9 @@ CREATE TABLE interaction_log (
                 rating        TEXT,
                 notes         TEXT
             );
-INSERT INTO interaction_log VALUES('5dc03b7e-9744-4fd0-922d-bcba1683d24e','b18c8495d5214972','677323dd','2026-12-23T23:24:57.799979+00:00','The harbor plan starts on Monday.','Answer to: "--- CURRENT TIME AND DATE ---\nThe current local time is: T','[]','[]','gpt-4o',0.0035,1100,NULL,NULL);
-INSERT INTO interaction_log VALUES('ef8ef6b4-858a-4d27-8a52-7211253210e1','b18c8495d5214972','dd8c40b9','2026-12-23T23:24:57.804645+00:00','USE read_file {"path": "plan.txt"} END','Answer to: "--- CURRENT TIME AND DATE ---\nThe current local time is: T','[]','[]','gpt-4o',0.0035,1100,NULL,NULL);
+INSERT INTO interaction_log VALUES('8ab2370b-8a77-4a9d-a785-5492550677bc','d1a1207ef08b4029','1ca5c53c','2026-12-23T23:47:26.314072+00:00','The harbor plan starts on Monday.','Answer to: "The harbor plan starts on Monday."','[]','[]','gpt-4o',0.0035,1100,NULL,NULL);
+INSERT INTO interaction_log VALUES('747a46c1-0e7a-44d2-a05d-3b5e3facdd0d','d1a1207ef08b4029','f1312c4f','2026-12-23T23:47:26.321273+00:00','USE write_file {"path": "plan.txt", "content": "Paint the harbor wall."} END','Answer to: "Successfully wrote 22 characters to plan.txt','["write_file"]','[]','gpt-4o',0.007000000000000001,2200,NULL,NULL);
+INSERT INTO interaction_log VALUES('b4df18c2-c0ce-404a-a7ae-ecd35d57d2de','d1a1207ef08b4029','2c4106ef','2026-12-23T23:47:26.327330+00:00','USE read_file {"path": "plan.txt"} END','Answer to: "Paint the harbor wall."','["read_file"]','[]','gpt-4o',0.007000000000000001,2200,NULL,NULL);
 CREATE TABLE daily_spend_by_modality (
             date            TEXT NOT NULL,
             modality        TEXT NOT NULL,
