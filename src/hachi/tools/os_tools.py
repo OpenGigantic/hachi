@@ -18,13 +18,14 @@ from typing import Any
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.security import command_words, run_contained
-from hachi.tools._copy_or_move import copy_or_move, remove_entries
 from hachi.tools._file_labels import label_terminal_output
 from hachi.tools._file_reading import READ_FILE_SCHEMA, read_labeled_file, read_text, take_part
+from hachi.tools._folder_commands import format_listing, run_native
 from hachi.tools._native_commands import (
     NativeCommandError,
+    find_mistake,
     is_native,
-    read_native_call,
+    program_name,
     resolve_operand,
 )
 
@@ -54,29 +55,6 @@ def _normalize_user_path(raw_path: str) -> Path:
     return candidate.resolve()
 
 
-def _format_directory_listing(target: Path, max_entries: int = 200) -> str:
-    """Render a small, deterministic directory listing for plain-text tool results."""
-    try:
-        entries = sorted(target.iterdir(), key=lambda item: (not item.is_dir(), item.name.lower()))
-    except Exception as e:
-        return f"Error listing directory '{target}': {str(e)}"
-
-    lines = [f"Directory listing for '{target}':"]
-    if not entries:
-        lines.append("(empty)")
-        return "\n".join(lines)
-
-    for item in entries[:max_entries]:
-        suffix = "/" if item.is_dir() else ""
-        lines.append(f"- {item.name}{suffix}")
-
-    remaining = len(entries) - max_entries
-    if remaining > 0:
-        lines.append(f"... and {remaining} more entries")
-
-    return "\n".join(lines)
-
-
 # ==========================================
 # Raw Tool Implementations (Ungated)
 # ==========================================
@@ -92,7 +70,7 @@ def _raw_read_file(path: str, offset: int | None = None, limit: int | None = Non
         if not target.exists():
             return f"Error: File '{target}' does not exist."
         if target.is_dir():
-            return _format_directory_listing(target)
+            return format_listing(target)
         if not target.is_file():
             return f"Error: '{target}' is not a regular file."
 
@@ -114,16 +92,6 @@ def _raw_write_file(path: str, content: str) -> str:
         return f"Error writing file: {str(e)}"
 
 
-# Hard-block shell chaining/redirection operators since commands run without a shell.
-# Also block ^ (cmd.exe escape/continuation) and % (variable expansion
-# in cmd.exe / PowerShell environment-variable injection e.g. %COMSPEC%).
-_SHELL_OPERATORS = ("&&", "||", "|", ";", "`", "$(", ">", "<", "^", "%")
-_OPERATOR_ERROR = (
-    "Error: Shell operators are not allowed in run_terminal_command. "
-    "Provide a single executable with arguments only."
-)
-
-
 def _raw_run_terminal_command(
     command: str, cwd: str = ".", timeout: int = 120, env: Mapping[str, str] | None = None
 ) -> str:
@@ -133,89 +101,32 @@ def _raw_run_terminal_command(
         if not target_cwd.exists() or not target_cwd.is_dir():
             return f"Error: Working directory '{target_cwd}' is invalid."
 
-        raw = command.strip()
-        if not raw:
-            return "Error: Empty command is not allowed."
-
-        if any(fragment in raw for fragment in _SHELL_OPERATORS):
-            return _OPERATOR_ERROR
-
-        argv = command_words(raw)
-        if not argv:
-            return "Error: Command parsing produced no executable."
-
-        executable = Path(argv[0]).name.lower()
-        # Strip .exe suffix so "mkdir.exe" and "mkdir" both match.
-        executable = executable.removesuffix(".exe")
-        call = read_native_call(executable, argv[1:]) if is_native(executable) else None
+        mistake = find_mistake(command)
+        if mistake is not None:
+            return f"Error: {mistake}"
+        argv = command_words(command)
+        executable = program_name(argv[0])
+        if is_native(executable):
+            return run_native(executable, argv[1:], target_cwd)
 
         if executable in {"pwd", "cd"}:
-            return f"--- STDOUT ---\n{target_cwd}\n\nExit Code: 0"
-
-        if call is not None and executable in {"ls", "dir"}:
-            if call.is_recursive:
-                return f"Error: {executable} shows one folder at a time. Use find for the rest."
-            listings = []
-            for word in call.operands or (".",):
-                target = resolve_operand(word, target_cwd)
-                if not target.exists():
-                    return f"Error: Path '{target}' does not exist."
-                listings.append(
-                    target.name if target.is_file() else _format_directory_listing(target)
+            if executable == "cd" and resolve_operand("/".join(argv[1:]), target_cwd) != target_cwd:
+                return (
+                    "Error: cd changes nothing, because each command starts in its own folder. "
+                    f"Give the folder as cwd instead: {argv[1]}"
                 )
-            return f"--- STDOUT ---\n{chr(10).join(listings)}\n\nExit Code: 0"
-
-        # --- Shell built-ins that have no standalone executable on Windows ---
-        # Implement them natively so the agent doesn't need run_shell_script for basics.
-
-        if call is not None and executable in {"mkdir", "md"}:
-            # mkdir [-p] <dir> [<dir> ...]
-            if not call.operands:
-                return "Error: mkdir requires at least one directory argument."
-            created = []
-            for word in call.operands:
-                target = resolve_operand(word, target_cwd)
-                target.mkdir(parents=True, exist_ok=True)
-                created.append(str(target))
-            return f"--- STDOUT ---\nCreated: {', '.join(created)}\n\nExit Code: 0"
-
-        if call is not None and executable in {"rmdir", "rd", "rm", "del", "erase"}:
-            return remove_entries(executable, call, target_cwd)
-
-        if executable in {"cp", "copy", "mv", "move"}:
-            return copy_or_move(executable, argv[1:], target_cwd)
+            return f"--- STDOUT ---\n{target_cwd}\n\nExit Code: 0"
 
         if executable == "echo":
             text = " ".join(argv[1:])
             return f"--- STDOUT ---\n{text}\n\nExit Code: 0"
 
-        if call is not None and executable == "touch":
-            if not call.operands:
-                return "Error: touch requires a filename."
-            for word in call.operands:
-                p = resolve_operand(word, target_cwd)
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.touch()
-            return f"--- STDOUT ---\nTouched: {', '.join(call.operands)}\n\nExit Code: 0"
-
-        if call is not None and executable in {"cat", "type"}:
-            if not call.operands:
-                return "Error: cat/type requires a filename."
-            parts = []
-            for word in call.operands:
-                p = resolve_operand(word, target_cwd)
-                if not p.exists():
-                    return f"Error: '{p}' does not exist."
-                parts.append(p.read_text(encoding="utf-8", errors="replace"))
-            return f"--- STDOUT ---\n{''.join(parts)}\n\nExit Code: 0"
-
         if executable in {"which", "where"}:
             if len(argv) < 2:
                 return "Error: which/where requires a command name."
-            found = shutil.which(argv[1])
-            if found:
-                return f"--- STDOUT ---\n{found}\n\nExit Code: 0"
-            return f"--- STDERR ---\n{argv[1]}: not found\n\nExit Code: 1"
+            found = [shutil.which(name) or f"{name}: not found" for name in argv[1:]]
+            is_there = all(shutil.which(name) for name in argv[1:])
+            return f"--- STDOUT ---\n{chr(10).join(found)}\n\nExit Code: {0 if is_there else 1}"
 
         result = run_contained(argv, cwd=target_cwd, timeout=timeout, env=env)
         if result.timed_out:
@@ -405,8 +316,9 @@ ROLLBACK_CHANGES_SCHEMA = {
 
 def _command_folder(gate: Any, cwd: str) -> str:
     """Return the folder that a call names, or the gate's folder for commands if it names none."""
-    named = cwd.strip()
-    return str(gate.command_folder() if named in {"", "."} else Path(named).expanduser())
+    folder = gate.command_folder()
+    named = Path(cwd.strip()).expanduser()
+    return str(folder / named if (folder / named).is_dir() else named)
 
 
 def _make_guarded_run_terminal(gate: Any) -> Callable[..., str]:
@@ -415,10 +327,9 @@ def _make_guarded_run_terminal(gate: Any) -> Callable[..., str]:
 
     def guarded_run_terminal(command: str, cwd: str = ".") -> str:
         # Before a person is asked about a command that can't run.
-        if any(fragment in command for fragment in _SHELL_OPERATORS):
-            return _OPERATOR_ERROR
-        if not command.strip() or "\0" in command:
-            return "Error: Give a program and its arguments, without null characters."
+        mistake = find_mistake(command)
+        if mistake is not None:
+            return f"Error: {mistake}"
         cwd = _command_folder(gate, cwd)
         verdict = review_terminal_command(gate, command, cwd)
         if verdict.denial is not None:

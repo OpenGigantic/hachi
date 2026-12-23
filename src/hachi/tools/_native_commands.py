@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hachi.core.errors import HachiError
+from hachi.core.security import command_words
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -40,6 +41,16 @@ _LONG_OPTIONS = {
     "--recursive": "R",
     "--verbose": "v",
 }
+# What only a shell understands. Commands run without one.
+_SHELL_OPERATORS = ("&&", "||", "|", ";", "`", "$(", ">", "<", "^", "%")
+_LONE_AMPERSAND = re.compile(r"(?:^|\s)&(?:\s|$)|&$")
+_QUOTED = re.compile(
+    r""""[^"]*"|'[^']*'""" if os.name == "nt" else r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\""""
+)
+_VARIABLE = re.compile(r"(?:^|[/\\])\$(?:\{[A-Za-z_]\w*\}|[A-Z_][A-Z0-9_]+)")
+_SEPARATORS = ("/", "\\") if os.name == "nt" else "/"
+_BRACES = re.compile(r"\{[^{}]*,[^{}]*\}")
+_NAMES_NO_ENTRY = re.compile(r"(?:^|[/\\])\.{1,2}[/\\]*$")
 # The options of Windows commands, such as `copy /Y`.
 _WINDOWS_OPTIONS = {"/s": "R", "/y": "f", "/q": "v", "/a": "a"}
 
@@ -68,6 +79,39 @@ class NativeCall:
         """Whether the command goes into folders."""
         return bool(self.options & {"r", "R"})
 
+    @property
+    def may_replace(self) -> bool:
+        """Whether the command allows replacing a file. ``-n`` wins over ``-f``."""
+        return "f" in self.options and "n" not in self.options
+
+
+def find_mistake(command: str) -> str | None:
+    """Return why *command* can't run as it is written, or None if it can.
+
+    A sign such as ``;`` is fine inside quotes if Hachi carries the command out itself,
+    because no other program reads it then.
+    """
+    if not command.strip() or "\0" in command:
+        return "Give a program and its arguments, without null characters."
+    words = command_words(command)
+    if not words:
+        return "A quote isn't closed. Put a name with an apostrophe in double quotes."
+    bare = _QUOTED.sub("", command.strip())
+    if "\n" in bare:
+        return "Give one command per call, on one line."
+    text = bare if is_native(program_name(words[0])) else command
+    if _LONE_AMPERSAND.search(bare) or any(sign in text for sign in _SHELL_OPERATORS):
+        return (
+            "Shell operators are not allowed in run_terminal_command. "
+            "Provide a single executable with arguments only."
+        )
+    return None
+
+
+def program_name(word: str) -> str:
+    """Return the name of the program that the first word of a command starts."""
+    return Path(word).name.lower().removesuffix(".exe")
+
 
 def is_native(program: str) -> bool:
     """Return whether Hachi carries out *program* itself and reads its options."""
@@ -78,7 +122,8 @@ def read_native_call(program: str, words: Sequence[str]) -> NativeCall:
     """Sort the words after *program* into options and operands.
 
     Raises:
-        NativeCommandError: If the command has an option that Hachi can't follow.
+        NativeCommandError: If the command has an option that Hachi can't follow, or a word
+            that means something only to a shell.
     """
     operands: list[str] = []
     options: set[str] = set()
@@ -90,7 +135,22 @@ def read_native_call(program: str, words: Sequence[str]) -> NativeCall:
         if letters is None:
             operands.append(word)
         options.update(letters or ())
+    for word in operands:
+        _check_operand(word)
     return NativeCall(tuple(operands), frozenset(options))
+
+
+def _check_operand(word: str) -> None:
+    if not word:
+        raise NativeCommandError("A name in the command is empty.")
+    if _VARIABLE.search(word):
+        raise NativeCommandError(
+            f"No shell runs here, so the variable in '{word}' has no value. Write out the path."
+        )
+    if _BRACES.search(word):
+        raise NativeCommandError(
+            f"No shell runs here, so the braces in '{word}' stay as they are. Write each name."
+        )
 
 
 def _read_option(program: str, word: str) -> str | None:
@@ -120,3 +180,36 @@ def locate_entry(word: str, folder: Path) -> Path:
     """Return the absolute path of a file or a link, without following the link itself."""
     place = folder / word
     return place.resolve() if place.name in {"", ".."} else place.parent.resolve() / place.name
+
+
+def names_no_entry(word: str) -> bool:
+    """Return whether *word* ends with ``.`` or ``..``, and so names a folder only by its place."""
+    return _NAMES_NO_ENTRY.search(word) is not None
+
+
+def find_entry(word: str, folder: Path) -> Path:
+    """Return the path of the file, folder, or link that *word* names.
+
+    Raises:
+        NativeCommandError: If there is none.
+    """
+    path = locate_entry(word, folder)
+    if not os.path.lexists(path):
+        hint = ""
+        if re.search(r"[*?\[]", word):
+            hint = " Hachi doesn't expand wildcards. List the folder, and then write each name."
+        raise NativeCommandError(f"'{path}' does not exist.{hint}")
+    if (word.endswith(_SEPARATORS) or names_no_entry(word)) and not path.is_dir():
+        raise NativeCommandError(f"'{path}' isn't a folder.")
+    return path
+
+
+def new_entry(word: str, folder: Path) -> Path:
+    """Return the path for something new.
+
+    Raises:
+        NativeCommandError: If the name holds a wildcard, which is always a mistake.
+    """
+    if "*" in word:
+        raise NativeCommandError(f"Hachi doesn't expand the wildcard in '{word}'. Write the name.")
+    return locate_entry(word, folder)

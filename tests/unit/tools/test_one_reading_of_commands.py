@@ -474,7 +474,7 @@ def test_a_copy_that_fails_leaves_nothing_behind(
         Path(target).mkdir()
         raise shutil.Error("No space left on device")
 
-    monkeypatch.setattr(_copy_or_move.shutil, "copytree", _full_disk)
+    monkeypatch.setattr(_copy_or_move, "copy_data", _full_disk)
     before = _tree(desk)
 
     answer = _run(home, "cp -R a b t")

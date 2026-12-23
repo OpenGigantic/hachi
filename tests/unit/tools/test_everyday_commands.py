@@ -1,0 +1,361 @@
+"""The commands that Hachi carries out itself, used the way that people and models write them."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from hachi.core.agent import ToolRegistry
+from hachi.core.llm import ToolCall
+from hachi.core.security import (
+    InteractivePermissionGate,
+    PermissionDecision,
+    PermissionGate,
+    generate_permissions_og,
+)
+from hachi.tools import _copy_or_move
+from hachi.tools.os_tools import register_os_tools
+
+ON_A_MAC = pytest.mark.skipif(sys.platform != "darwin", reason="Finder keeps these on a Mac.")
+
+
+@pytest.fixture
+def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An allowed folder with two files and a folder, in a home of its own."""
+    desk = tmp_path / "Desktop"
+    (tmp_path / "Documents").mkdir()
+    (desk / "old").mkdir(parents=True)
+    for name in ("a.txt", "b.txt", "old/c.txt"):
+        (desk / name).write_text(name, encoding="utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    return desk
+
+
+def _run(desk: Path, command: str, cwd: str | None = None) -> str:
+    """Run a command that a person approves if Hachi asks."""
+
+    def _approve(_request: object) -> PermissionDecision:
+        return PermissionDecision(action="approve")
+
+    rules = desk.parent / "device-permissions.og"
+    folders = [str(desk), str(desk.parent / "Documents")]
+    text = generate_permissions_og("guided", custom_paths=folders)
+    rules.write_text(text.replace("allow_delete=false", "allow_delete=true"), encoding="utf-8")
+    registry = ToolRegistry()
+    gate = InteractivePermissionGate(PermissionGate(rules), approval_handler=_approve)
+    register_os_tools(registry, gate)
+    arguments = {"command": command, "cwd": str(desk) if cwd is None else cwd}
+    return str(registry.execute(ToolCall(id="1", name="run_terminal_command", input=arguments)))
+
+
+def _tree(folder: Path) -> set[str]:
+    return {str(path.relative_to(folder)) for path in folder.rglob("*")}
+
+
+@pytest.mark.parametrize("word", ["''", '""', ".", "..", "./", "old/.", "old/..", "../Desktop/."])
+@pytest.mark.parametrize("program", ["rm -r", "rm -rf", "rmdir", "mv", "mv -f"])
+def test_a_word_without_a_name_never_means_a_whole_folder(
+    desk: Path, program: str, word: str
+) -> None:
+    """``rm -r ''`` deleted the folder that the command ran in, with everything in it."""
+    before = _tree(desk.parent)
+    target = " ../Documents" if program.startswith("mv") else ""
+
+    assert _run(desk, f"{program} {word}{target}").startswith("Error")
+
+    assert _tree(desk.parent) - {"device-permissions.og"} == before
+
+
+@pytest.mark.parametrize("command", ["cp -R '' ../Documents", "mkdir ''", "touch ''", "cat ''"])
+def test_an_empty_word_is_an_error(desk: Path, command: str) -> None:
+    before = _tree(desk)
+
+    assert _run(desk, command).startswith("Error")
+
+    assert _tree(desk) == before
+    assert _tree(desk.parent / "Documents") == set()
+
+
+@pytest.mark.parametrize(
+    "command", ["cp -fn a.txt b.txt", "cp -n -f a.txt b.txt", "mv -f -n a.txt b.txt"]
+)
+def test_an_option_that_forbids_replacing_wins(desk: Path, command: str) -> None:
+    assert _run(desk, command).startswith("Error")
+
+    assert (desk / "b.txt").read_text(encoding="utf-8") == "b.txt"
+
+
+def test_a_file_that_appears_during_a_copy_is_kept(
+    desk: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another program saved a file under the same name while Hachi was still copying."""
+    copy = _copy_or_move.copy_data
+
+    def _slow_copy(source: Path, target: Path, *, follow: bool) -> None:
+        copy(source, target, follow=follow)
+        (desk / "old" / "b.txt").write_text("just saved", encoding="utf-8")
+
+    monkeypatch.setattr(_copy_or_move, "copy_data", _slow_copy)
+
+    answer = _run(desk, "cp a.txt b.txt old")
+
+    assert answer.startswith("Error")
+    assert str(desk / "old" / "a.txt") in answer
+    assert (desk / "old" / "b.txt").read_text(encoding="utf-8") == "just saved"
+    assert _tree(desk / "old") == {"a.txt", "b.txt", "c.txt"}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm a.txt missing.txt b.txt",
+        "rm a.txt old",
+        "rm a.txt\nrm b.txt",
+        "mkdir n1\nmkdir n2",
+        "mkdir n1 & mkdir n2",
+        "rmdir missing old",
+    ],
+)
+def test_a_command_with_a_mistake_in_it_changes_nothing(desk: Path, command: str) -> None:
+    before = _tree(desk)
+
+    assert _run(desk, command).startswith("Error")
+
+    assert _tree(desk) == before
+
+
+def test_a_removal_that_stops_halfway_says_what_is_gone(
+    desk: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unlink = Path.unlink
+
+    def _b_is_locked(path: Path, missing_ok: bool = False) -> None:
+        if path.name == "b.txt":
+            raise PermissionError("Operation not permitted")
+        unlink(path, missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _b_is_locked)
+
+    answer = _run(desk, "rm a.txt b.txt")
+
+    assert answer.startswith("Error")
+    assert "Operation not permitted" in answer
+    assert str(desk / "a.txt") in answer
+
+
+def test_a_move_whose_source_stays_says_so(desk: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A move to another disk copied everything, and then a locked file couldn't be deleted."""
+    replace = Path.replace
+
+    def _other_disk(source: Path, target: Path) -> Path:
+        if source.parent != Path(target).parent:
+            raise OSError(18, "Cross-device link")
+        return replace(source, target)
+
+    def _locked(_path: object, **_options: object) -> None:
+        raise PermissionError("Operation not permitted")
+
+    monkeypatch.setattr(Path, "replace", _other_disk)
+    monkeypatch.setattr(shutil, "rmtree", _locked)
+
+    answer = _run(desk, "mv old ../Documents")
+
+    assert answer.startswith("Error")
+    assert "complete copy" in answer
+    assert str(desk.parent / "Documents" / "old") in answer
+    assert (desk.parent / "Documents" / "old" / "c.txt").exists()
+
+
+@ON_A_MAC
+@pytest.mark.parametrize("command", ["cp a.txt new.txt", "cp -R old new.txt", "mv old new.txt"])
+def test_finder_tags_are_copied(desk: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    tag = "com.apple.metadata:_kMDItemUserTags"
+    for name in ("a.txt", "old", "old/c.txt"):
+        subprocess.run(["/usr/bin/xattr", "-w", tag, "Red", desk / name], check=True)
+    replace = Path.replace
+
+    def _other_disk(source: Path, target: Path) -> Path:
+        if not source.name.endswith(".partial"):
+            raise OSError(18, "Cross-device link")
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", _other_disk)
+
+    assert "Exit Code: 0" in _run(desk, command)
+
+    copied = [desk / "new.txt", *(desk / "new.txt").rglob("*")]
+    for path in copied:
+        shown = subprocess.run(["/usr/bin/xattr", "-p", tag, path], capture_output=True, text=True)
+        assert shown.stdout.strip() == "Red", path
+
+
+@ON_A_MAC
+@pytest.mark.parametrize("command", ["cp a.txt new", "cp -R old new"])
+def test_something_locked_is_copied_and_leaves_no_rest(desk: Path, command: str) -> None:
+    os.chflags(desk / "a.txt", stat.UF_IMMUTABLE)
+    os.chflags(desk / "old", stat.UF_IMMUTABLE)
+    try:
+        answer = _run(desk, command)
+    finally:
+        os.chflags(desk / "a.txt", 0)
+        os.chflags(desk / "old", 0)
+
+    assert "Exit Code: 0" in answer
+    assert set(os.listdir(desk)) == {"a.txt", "b.txt", "old", "new"}
+    assert not (desk / "new").stat().st_flags & stat.UF_IMMUTABLE
+
+
+def test_a_replaced_script_can_still_be_run(desk: Path) -> None:
+    (desk / "b.txt").chmod(0o755)
+
+    _run(desk, "cp -f a.txt b.txt")
+
+    assert (desk / "b.txt").read_text(encoding="utf-8") == "a.txt"
+    assert os.name == "nt" or (desk / "b.txt").stat().st_mode & 0o100
+
+
+def test_a_removed_folder_with_a_closed_folder_in_it_is_removed(desk: Path) -> None:
+    assert "Exit Code: 0" in _run(desk, "rm -rf old")
+    assert _tree(desk) == {"a.txt", "b.txt"}
+
+
+@pytest.mark.parametrize(
+    ("command", "made"),
+    [
+        ("mv a.txt $HOME/Documents/a.txt", "Documents/a.txt"),
+        ("cp a.txt ${HOME}/Documents", "Documents/a.txt"),
+        ('mkdir "$HOME/Documents/new"', "Documents/new"),
+    ],
+)
+def test_the_home_variable_means_the_home_folder(desk: Path, command: str, made: str) -> None:
+    """``mv`` moved the file into a new folder named ``$HOME`` on the Desktop."""
+    assert "Exit Code: 0" in _run(desk, command)
+
+    assert (desk.parent / made).exists()
+    assert "$HOME" not in "".join(_tree(desk))
+
+
+@pytest.mark.parametrize(
+    ("command", "hint"),
+    [
+        ("mv a.txt $TARGET/a.txt", "variable"),
+        ("mkdir Photos/{2023,2024}", "brace"),
+        ("ls *.pdf", "wildcard"),
+        ("mv *.jpg old/", "wildcard"),
+        ("rm *.txt", "wildcard"),
+        ("cp a.txt *.bak", "wildcard"),
+        ("mkdir *", "wildcard"),
+        ("cat Mom's list.txt", "quote"),
+    ],
+)
+def test_what_only_a_shell_can_do_is_explained(desk: Path, command: str, hint: str) -> None:
+    before = _tree(desk)
+
+    answer = _run(desk, command)
+
+    assert answer.startswith("Error")
+    assert hint in answer
+    assert _tree(desk) == before
+
+
+@pytest.mark.parametrize("name", ["100% done.txt", "A; B.txt", "a|b.txt", "x^2.txt", "Q&A.txt"])
+def test_quotes_allow_every_sign_in_a_name(desk: Path, name: str) -> None:
+    if os.name == "nt" and "|" in name:
+        pytest.skip("Windows doesn't allow this name.")
+    (desk / name).write_text("x", encoding="utf-8")
+
+    assert "Exit Code: 0" in _run(desk, f'mv "{name}" old')
+
+    assert (desk / "old" / name).exists()
+
+
+def test_a_listing_can_be_sorted_and_shows_sizes_and_dates(desk: Path) -> None:
+    """``ls -lt`` looked like any other listing, so the "newest" file was a wrong one."""
+    (desk / "a.txt").write_text("x" * 5_000, encoding="utf-8")
+    os.utime(desk / "a.txt", (1_000_000_000, 1_000_000_000))
+    os.utime(desk / "b.txt", (1_100_000_000, 1_100_000_000))
+    os.utime(desk / "old", (1_050_000_000, 1_050_000_000))
+
+    def _order(answer: str) -> list[str]:
+        names = sorted(("a.txt", "b.txt", "old"), key=answer.rindex)
+        return names
+
+    assert _order(_run(desk, "ls -t")) == ["b.txt", "old", "a.txt"]
+    assert _order(_run(desk, "ls -ltr")) == ["a.txt", "old", "b.txt"]
+    assert _order(_run(desk, "ls -S"))[0] == "a.txt"
+    shown = _run(desk, "ls -lah")
+    assert "5,000 bytes" in shown
+    assert "2001-09-0" in shown
+
+
+def test_changing_the_folder_says_that_nothing_changed(desk: Path) -> None:
+    """``cd old`` answered with exit code 0, and the next command ran where it always does."""
+    answer = _run(desk, "cd old")
+
+    assert answer.startswith("Error")
+    assert "cwd" in answer
+
+
+def test_a_relative_folder_starts_from_the_default_folder(desk: Path) -> None:
+    assert "c.txt" in _run(desk, "ls", cwd="old")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has no named pipes.")
+def test_a_named_pipe_does_not_make_hachi_wait_forever(desk: Path) -> None:
+    os.mkfifo(desk / "pipe")
+    answers: list[str] = []
+
+    thread = threading.Thread(target=lambda: answers.append(_run(desk, "cat pipe")), daemon=True)
+    thread.start()
+    thread.join(5)
+
+    assert answers
+    assert answers[0].startswith("Error")
+
+
+def test_a_folder_that_exists_is_not_called_new(desk: Path) -> None:
+    answer = _run(desk, "mkdir -p old new")
+
+    assert "Exit Code: 0" in answer
+    assert f"Created: {desk / 'new'}" in answer
+    assert f"Already there: {desk / 'old'}" in answer
+
+
+@pytest.mark.parametrize("command", ["rm a.txt/", "mv -f a.txt b.txt/.", "cat a.txt/"])
+def test_a_file_is_not_taken_for_a_folder(desk: Path, command: str) -> None:
+    before = _tree(desk)
+
+    assert _run(desk, command).startswith("Error")
+
+    assert _tree(desk) == before
+
+
+def test_removing_with_force_accepts_what_is_already_gone(desk: Path) -> None:
+    assert "Exit Code: 0" in _run(desk, "rm -f missing.txt a.txt")
+    assert _tree(desk) == {"b.txt", "old", "old/c.txt"}
+
+
+@pytest.mark.skipif(sys.platform not in {"darwin", "win32"}, reason="Linux tells case apart.")
+@pytest.mark.parametrize("command", ["ls ~/desktop", "cp a.txt ~/documents"])
+def test_an_allowed_folder_is_open_in_every_spelling_of_its_name(desk: Path, command: str) -> None:
+    if not (desk.parent / "desktop").exists():
+        pytest.skip("This disk tells upper and lower case apart.")
+    rules = desk.parent / "device-permissions.og"
+    folders = [str(desk), str(desk.parent / "Documents")]
+    rules.write_text(generate_permissions_og("guided", custom_paths=folders), encoding="utf-8")
+    registry = ToolRegistry()
+    register_os_tools(registry, PermissionGate(rules))
+    arguments = {"command": command, "cwd": str(desk)}
+
+    answer = registry.execute(ToolCall(id="1", name="run_terminal_command", input=arguments))
+
+    assert "Exit Code: 0" in str(answer)

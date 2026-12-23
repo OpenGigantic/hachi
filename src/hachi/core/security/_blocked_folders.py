@@ -48,6 +48,22 @@ def is_inside(path: Path, folder: Path) -> bool:
     return any(_has_identity(part, identity) for part in lineage)
 
 
+def is_same_or_in(path: Path, folder: Path) -> bool:
+    """Return whether *path* is certainly *folder* or something in it.
+
+    Unlike :func:`is_inside`, which closes what looks alike, this opens another spelling only if
+    the disk says that it's the same folder. A Mac can have disks that tell case apart.
+    """
+    resolved, target = path.resolve(), folder.resolve()
+    if resolved.is_relative_to(target):
+        return True
+    try:
+        identity = target.stat()
+    except OSError:
+        return False
+    return any(_has_identity(part, identity) for part in (resolved, *resolved.parents))
+
+
 def _has_identity(path: Path, identity: os.stat_result) -> bool:
     try:
         return os.path.samestat(path.stat(), identity)

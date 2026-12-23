@@ -283,7 +283,7 @@ _CODE_WORKSPACE = ".code-workspace"
 _LINE_NUMBER = re.compile(r"(:\d+){1,2}$")
 
 _GIT_DIRECTORY_NAMES = _words(".git git~1")
-_HOME_FORMS = ("~", "~/", "~\\")
+_HOME_AT_START = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=[/\\]|$)")
 
 
 def _short_option_needs_next(token: str, form: _Form) -> bool | None:
@@ -445,8 +445,9 @@ def command_words(command: str) -> list[str]:
 
 
 def _expand_home(word: str) -> str:
-    """Return *word* with ``~`` replaced by the home folder, which a shell would do."""
-    return f"{Path.home()}{word[1:]}" if word[:2] in _HOME_FORMS else word
+    """Return *word* with ``~`` or ``$HOME`` at its start replaced, which a shell would do."""
+    home = str(Path.home())
+    return _HOME_AT_START.sub(lambda _match: home, word)
 
 
 def path_candidates(word: str) -> list[str]:

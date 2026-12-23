@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Protocol
 
 from hachi.core.security import command_words, path_candidates
@@ -12,6 +12,7 @@ from hachi.tools._native_commands import (
     NativeCommandError,
     is_native,
     locate_entry,
+    program_name,
     read_native_call,
 )
 
@@ -401,7 +402,7 @@ def check_terminal_paths(gate: PathGate, command: str, cwd: str) -> str | None:
         ``None`` when all checked paths are permitted.
     """
     argv = command_words(command) or command.split()
-    stem = Path(argv[0]).stem.lower().removesuffix(".exe") if argv else ""
+    stem = PurePath(program_name(argv[0])).stem if argv else ""
     effective_cwd, cwd_err = _check_cwd(gate, stem, cwd.strip())
     if cwd_err is not None or effective_cwd is None:
         return cwd_err

@@ -5401,3 +5401,44 @@ The agent pays far more attention to a comment beside the function than to a doc
   A file that is mostly something else is still refused, with a reason that people understand.
 - Avoid: Don't show a codec error to a person or a model.
 - Locked by: `tests/unit/tools/test_older_text_files.py`.
+
+### BB-495: `rm -r ''` deleted the whole folder
+
+- Symptom: `rm -r ''` and `rm -r .` deleted the folder that the command ran in, and `mv '' target` moved it.
+  The request for approval showed only the command.
+- Root cause: An empty name, joined to a folder, is the folder itself.
+- Fix: A command with an empty name is refused, and `rm`, `rmdir`, and `mv` refuse `.` and `..` at the end of a name, as the real programs do.
+- Avoid: Check a name before joining it to a folder.
+- Locked by: `test_a_word_without_a_name_never_means_a_whole_folder`.
+
+### BB-496: Copies and moves could lose a file, or parts of it
+
+- Symptom: `cp -fn a b` replaced `b`, although `-n` forbids it.
+  A file that another program saved during a long copy was overwritten.
+  On a Mac, copies and moves to another disk lost Finder tags and resource forks, and locked files couldn't be copied.
+  A move that couldn't delete its source said only "Operation not permitted", although the copy was complete.
+- Root cause: Options that Hachi knew but didn't follow were ignored, targets were checked only once, and Python's `shutil` doesn't copy extended attributes on macOS.
+- Fix: `-n` wins, each target is checked again right before it gets its name, and macOS copies with `/bin/cp -Rp`.
+  The error says what was done and where the copy is.
+- Avoid: Don't accept an option without following it.
+- Locked by: `tests/unit/tools/test_everyday_commands.py`.
+
+### BB-497: Hachi's own commands gave answers that misled the model
+
+- Symptom: `ls -t` wasn't sorted, and showed no dates.
+  `cd folder` succeeded and changed nothing.
+  `mv a.jpg $HOME/Documents` moved the photo into a new folder named `$HOME`.
+  `rm a missing b` said only that `missing` doesn't exist, after deleting `a`.
+  `ls *.pdf` said that the file doesn't exist, and names with `%` or `;` couldn't be used at all.
+- Root cause: The commands accepted what they couldn't do, and stopped halfway without saying what was done.
+- Fix: `_folder_commands.py` checks a command completely before it changes anything, sorts and describes a listing, and explains what only a shell can do.
+- Avoid: A command that can't do what it says must fail with a reason, never succeed with something else.
+- Locked by: `tests/unit/tools/test_everyday_commands.py`.
+
+### BB-498: An allowed folder was closed under another spelling of its name
+
+- Symptom: `ls ~/downloads` was refused on a Mac, where it's the same folder as `~/Downloads`.
+- Root cause: The check compared names.
+- Fix: `is_same_or_in` also asks the disk whether it's the same folder.
+- Avoid: To open something, compare its identity on the disk, never only a name in lower case.
+- Locked by: `test_an_allowed_folder_is_open_in_every_spelling_of_its_name`.

@@ -25,7 +25,12 @@ from typing import Literal
 
 from hachi.core.config import get_hachi_paths
 from hachi.core.security._ask_before import AskBefore
-from hachi.core.security._blocked_folders import blocked_folder_exposure, is_inside, unwrapped
+from hachi.core.security._blocked_folders import (
+    blocked_folder_exposure,
+    is_inside,
+    is_same_or_in,
+    unwrapped,
+)
 from hachi.core.security._command_policy import (
     command_words,
     path_candidates,
@@ -340,15 +345,6 @@ def _parse_csv(raw: str) -> tuple[str, ...]:
     return tuple(item.strip() for item in raw.split(",") if item.strip())
 
 
-def _is_subpath(child: Path, parent: Path) -> bool:
-    """Check if child is equal to or a descendant of parent."""
-    try:
-        child.resolve().relative_to(parent.resolve())
-        return True
-    except ValueError:
-        return False
-
-
 def _get_config(node_map: dict, node_name: str, tier: str) -> dict[str, str]:
     """Get merged config for a permission category.
 
@@ -548,7 +544,7 @@ class PermissionGate:
         path_allowed = self._fs.allow_all
         if not path_allowed:
             for ap in self._fs.allowed_paths:
-                if _is_subpath(resolved, ap):
+                if is_same_or_in(resolved, ap):
                     path_allowed = True
                     break
 
