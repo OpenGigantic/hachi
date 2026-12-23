@@ -137,13 +137,7 @@ class _AuthoringMixin(_RuntimeBase):
 
         # Build provider config from current effective config.
         config = load_effective_config()
-        provider_config = {
-            "kind": str(config.provider.kind),
-            "model": str(config.provider.model),
-            "api_key_ref": getattr(config.provider, "api_key_ref", None),
-            "api_key_env": getattr(config.provider, "api_key_env", None),
-            "base_url": getattr(config.provider, "base_url", None),
-        }
+        provider_config = config.provider.model_dump()
 
         try:
             store = create_default_secret_store()

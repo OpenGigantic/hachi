@@ -546,13 +546,7 @@ def session_retitle(
     client = None
     try:
         provider = load_effective_config().provider
-        provider_config = {
-            "kind": provider.kind,
-            "model": provider.model,
-            "api_key_ref": getattr(provider, "api_key_ref", None),
-            "api_key_env": getattr(provider, "api_key_env", None),
-            "base_url": getattr(provider, "base_url", None),
-        }
+        provider_config = provider.model_dump()
         client = create_llm_client(provider_config, secret_store=create_default_secret_store())
     except Exception as exc:
         console.print(f"[yellow]No model client available ({exc}); using fallback titles.[/yellow]")

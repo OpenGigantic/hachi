@@ -5800,3 +5800,22 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `OfferedTools` labels the text of such an error too.
 - Avoid: Text from outside needs the label on every way to the model, also as an error.
 - Locked by: `test_an_error_of_the_server_is_labeled`.
+
+### BB-536: Routing without a default named a Claude model for every provider
+
+- Symptom: With a `[routing]` section that had no `default_model`, the default was `claude-haiku-5-5`, whatever `[provider]` said.
+  If a Claude provider was set up too, every chat went to it, and otherwise Hachi warned and used the right model.
+  A save wrote the wrong default to `settings.toml` for good.
+- Root cause: The section's default was a fixed model name, and nothing compared it with the provider.
+- Fix: `ResolvedConfig` sets it to the `model` in `[provider]` when the section doesn't name one, and so does `set_routing`.
+- Avoid: A default that depends on another setting must be worked out where both are known.
+- Locked by: `test_routing_without_a_default_uses_the_model_of_the_provider`, `test_routing_without_a_default_does_not_move_chats_to_another_provider`, `test_a_save_keeps_the_default_of_routing_right`, `test_routing_that_is_saved_without_a_default_uses_the_model_of_the_provider`.
+
+### BB-537: Four calls left out the headers of the provider
+
+- Symptom: With a server that needs a header of its own, chats worked, but the list of models stayed empty, and new titles and changes to skills failed.
+- Root cause: Each of these places copied five settings of the provider by hand, and `headers` came later.
+- Fix: They pass the whole provider section, as the chat does.
+- Avoid: Pass a settings object on whole.
+  A copy by hand misses the next setting.
+- Locked by: `test_the_headers_of_the_provider_are_sent`.

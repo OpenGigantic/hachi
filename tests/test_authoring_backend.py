@@ -19,6 +19,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from hachi.core.config import ProviderSettings
 from hachi.gateway.control_plane import (
     GatewayControlPlane,
     GatewayProtocolError,
@@ -97,7 +98,7 @@ class TestAuthoringGenerate:
         monkeypatch.setattr(
             "hachi.cli.gateway_runtime._authoring.load_effective_config",
             lambda: MagicMock(
-                provider=MagicMock(
+                provider=ProviderSettings(
                     kind="anthropic",
                     model="claude-haiku-4-5",
                     api_key_ref=None,
@@ -140,7 +141,7 @@ class TestAuthoringGenerate:
         monkeypatch.setattr(
             "hachi.cli.gateway_runtime._authoring.load_effective_config",
             lambda: MagicMock(
-                provider=MagicMock(
+                provider=ProviderSettings(
                     kind="anthropic",
                     model="claude-haiku-4-5",
                     api_key_ref=None,

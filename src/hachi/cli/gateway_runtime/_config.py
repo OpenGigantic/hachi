@@ -331,13 +331,7 @@ class _ConfigMixin(_RuntimeBase):
         try:
             from hachi.core.llm import create_llm_client, resolve_available_models
 
-            provider_config = {
-                "kind": kind,
-                "model": current,
-                "api_key_ref": getattr(config.provider, "api_key_ref", None),
-                "api_key_env": getattr(config.provider, "api_key_env", None),
-                "base_url": getattr(config.provider, "base_url", None),
-            }
+            provider_config = config.provider.model_dump()
             client = create_llm_client(provider_config, secret_store=create_default_secret_store())
             try:
                 discovered = client.list_models()

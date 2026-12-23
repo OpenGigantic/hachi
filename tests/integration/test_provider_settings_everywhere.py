@@ -1,0 +1,120 @@
+"""Every part of Hachi that calls a model does it with the user's whole provider section."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import pytest
+from typer.testing import CliRunner
+
+from hachi.cli.gateway_runtime import _InProcessGatewayRuntime
+from hachi.cli.main import app
+from hachi.core.config import (
+    get_hachi_paths,
+    load_effective_config,
+    write_global_config,
+)
+from hachi.core.sessions import SessionStore
+from hachi.gateway.control_plane import GatewayUnavailableError
+from hachi.gateway.orchestrator import AgentSession
+from hachi.gateway.provider_admin import get_routing, set_routing
+from tests.integration.model_server import ModelServer, configure
+
+
+def _list_models() -> None:
+    CliRunner().invoke(app, ["models"])
+
+
+def _list_models_for_the_web() -> None:
+    _InProcessGatewayRuntime().list_models()
+
+
+def _write_a_title() -> None:
+    store = SessionStore()
+    session = store.start_session("own-model")
+    store.log_message(session, "user", "When does the billing service deploy?")
+    store.shutdown()
+    result = CliRunner().invoke(app, ["session", "retitle", session])
+    assert result.exit_code == 0, result.output
+
+
+def _change_a_skill() -> None:
+    skills = get_hachi_paths().skills_dir
+    skills.mkdir(parents=True, exist_ok=True)
+    (skills / "greeting.og").write_text("node hello\n  say: hi\n", encoding="utf-8")
+    try:
+        _InProcessGatewayRuntime().authoring_generate("greeting.og", "Say good morning.")
+    except GatewayUnavailableError:
+        pass  # What the model answers doesn't matter here.
+
+
+@pytest.mark.parametrize(
+    "use_the_model", [_list_models, _list_models_for_the_web, _write_a_title, _change_a_skill]
+)
+def test_the_headers_of_the_provider_are_sent(
+    decoy: ModelServer, chosen: ModelServer, use_the_model: Callable[[], None]
+) -> None:
+    """BB-537: a server that needs a header of its own refused these calls."""
+    configure(chosen, "openai-compatible", "own-model")
+
+    use_the_model()
+
+    assert chosen.requests
+    assert {request["tenant"] for request in chosen.requests} == {"ours"}
+    assert decoy.requests == []
+
+
+@pytest.mark.parametrize("routing", ["auto = true", "", 'capabilities = { coding = ["other"] }'])
+def test_routing_without_a_default_uses_the_model_of_the_provider(
+    decoy: ModelServer, chosen: ModelServer, boot: Callable[[], AgentSession], routing: str
+) -> None:
+    """BB-536: the default was a Claude model, which another provider doesn't have."""
+    configure(chosen, "openai-compatible", "own-model", more=f"[routing]\n{routing}\n")
+
+    assert boot().chat("Hello") == "Noted."
+
+    assert get_routing()["default_model"] == "own-model"
+    assert {model for model, _key in chosen.chats} == {"own-model"}
+
+
+def test_routing_without_a_default_does_not_move_chats_to_another_provider(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    start_server: Callable[[], ModelServer],
+    boot: Callable[[], AgentSession],
+) -> None:
+    """BB-536: with a Claude provider set up too, every chat went to it."""
+    second = start_server()
+    claude = f'[providers.claude]\nkind = "anthropic"\nbase_url = "{second.url}"\n'
+    claude += 'api_key_env = "CHOSEN_KEY"\n'
+    configure(chosen, "openai-compatible", "own-model", more=f"[routing]\nauto = true\n{claude}")
+
+    boot().chat("Hello")
+
+    assert (len(chosen.chats), second.chats) == (1, [])
+
+
+def test_a_save_keeps_the_default_of_routing_right(decoy: ModelServer, chosen: ModelServer) -> None:
+    """BB-536: a save writes every setting, so it made the wrong default last."""
+    configure(chosen, "openai-compatible", "own-model", more="[routing]\nauto = true\n")
+
+    write_global_config(load_effective_config())
+
+    assert get_routing()["default_model"] == "own-model"
+
+
+def test_routing_that_is_saved_without_a_default_uses_the_model_of_the_provider(
+    decoy: ModelServer, chosen: ModelServer
+) -> None:
+    """BB-536: the web UI's form can leave the default empty."""
+    configure(chosen, "openai-compatible", "own-model")
+
+    set_routing("", {"coding": ["other"]})
+
+    assert get_routing()["default_model"] == "own-model"
+
+
+def test_a_default_that_the_user_names_stays(decoy: ModelServer, chosen: ModelServer) -> None:
+    configure(chosen, "openai-compatible", "own-model", more='[routing]\ndefault_model = "big"\n')
+
+    assert get_routing()["default_model"] == "big"

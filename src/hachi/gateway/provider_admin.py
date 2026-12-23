@@ -310,7 +310,7 @@ def set_routing(default_model: str, capabilities: dict[str, list[str]]) -> dict[
             filtered[cap_name] = [str(m).strip() for m in models if str(m).strip()]
 
         if config.routing is None:
-            config.routing = RoutingSettings()
+            config.routing = RoutingSettings(default_model=config.provider.model)
 
         config.routing.default_model = str(default_model).strip() or config.routing.default_model
         config.routing.capabilities = filtered

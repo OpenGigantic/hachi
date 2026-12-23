@@ -117,7 +117,13 @@ class ModelHandler(BaseHTTPRequestHandler):
             return
         key = self.headers.get("x-api-key") or self.headers.get("Authorization", "")
         self.server.keep(
-            {"model": "", "key": key.removeprefix("Bearer "), "stream": False, "body": self.path}
+            {
+                "model": "",
+                "key": key.removeprefix("Bearer "),
+                "tenant": self.headers.get("X-Tenant"),
+                "stream": False,
+                "body": self.path,
+            }
         )
         self._send(200, json.dumps({"data": []}))
 

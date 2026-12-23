@@ -115,13 +115,7 @@ def models(
     current = provider.model
     allowed = list(getattr(provider, "allowed_models", []) or [])
 
-    provider_config = {
-        "kind": provider.kind,
-        "model": provider.model,
-        "api_key_ref": getattr(provider, "api_key_ref", None),
-        "api_key_env": getattr(provider, "api_key_env", None),
-        "base_url": getattr(provider, "base_url", None),
-    }
+    provider_config = provider.model_dump()
     # A missing provider credential makes create_llm_client raise
     # (AnthropicClient.__init__ -> "ANTHROPIC_API_KEY must be provided…").
     # "No API key yet" is the expected first-run state, not an error, so degrade

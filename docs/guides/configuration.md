@@ -336,7 +336,7 @@ If there is more, Hachi is told how much is missing, and reads on in the file wi
 
 | Key | Type | Default | Effect |
 |-----|------|---------|--------|
-| `default_model` | str | `"claude-haiku-5-5"` | Fallback model id |
+| `default_model` | str | the `model` in `[provider]` | Fallback model id |
 | `auto` | bool | `false` | Derive smart-default routing from the model registry |
 | `capabilities` | dict[str, list[str]] | `{}` | Ordered candidate model-id lists per capability |
 | `model_overrides` | list | `[]` | Extra ModelDescriptor dicts (highest registry precedence) |
