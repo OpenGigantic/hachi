@@ -86,7 +86,8 @@ hachi run --once "What files changed in the last git commit?"
 It's useful in shell scripts and CI.
 
 Only the reply goes to stdout.
-Errors, warnings, and the next step to take go to stderr.
+Errors and the next step to take go to stderr.
+Hachi's log records go to `gateway.log` in the state folder, which `hachi config --paths` shows.
 When a reply is cut off or breaks off, stdout has the part that arrived, with a note at the end that says so.
 The exit status says whether the task was finished:
 
@@ -414,7 +415,7 @@ hachi daemon install --host 0.0.0.0 --port 8888
 ```
 
 Logs go to `{state_dir}/gateway.log`.
-Find the path with `hachi doctor --json | jq -r '.state_dir'`.
+Find the path with `hachi config --paths`.
 
 Platforms: macOS (launchd) · Linux (systemd --user) · Windows (Task Scheduler).
 

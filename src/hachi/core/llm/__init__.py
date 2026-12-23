@@ -51,7 +51,7 @@ if TYPE_CHECKING:
         record_voice_usage,
         today_utc_str,
     )
-    from hachi.core.llm._provider_reply import ProviderReplyError
+    from hachi.core.llm._provider_reply import ProviderReplyError, server_of
     from hachi.core.llm._routing.capability import Capability
     from hachi.core.llm._routing.classifier import classify_turn_capability
     from hachi.core.llm._routing.descriptor import BUNDLED_MODEL_DEFAULTS, ModelDescriptor
@@ -108,6 +108,7 @@ _EXPORTS = {
     "SpendScope": "_spend_scope",
     "tool_use_history_block": "_tool_call_metadata",
     "ProviderReplyError": "_provider_reply",
+    "server_of": "_provider_reply",
     "Capability": "_routing.capability",
     "classify_turn_capability": "_routing.classifier",
     "BUNDLED_MODEL_DEFAULTS": "_routing.descriptor",
@@ -170,6 +171,7 @@ __all__ = [
     "repair_json",
     "repair_text",
     "resolve_available_models",
+    "server_of",
     "session_background_client",
     "stoppable_by",
     "stream_well_formed",

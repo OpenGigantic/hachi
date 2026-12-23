@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import typer
 from rich.console import Console
 from rich.panel import Panel
+from rich.text import Text
 
 from hachi.core.config import load_effective_config, read_env
 from hachi.core.security import create_default_secret_store
@@ -219,7 +220,7 @@ def secrets(
 
     if check:
         console.print(
-            Panel(json.dumps(store.healthcheck(), indent=2), title="Secret backend health")
+            Panel(Text(json.dumps(store.healthcheck(), indent=2)), title="Secret backend health")
         )
         return
 
@@ -247,14 +248,10 @@ def secrets(
                 raise typer.Exit(1)
         else:
             if not sys.stdin.isatty():
-                console.print(
-                    "[red]--set needs NAME=VALUE when stdin is not a terminal.[/red]"
-                )
+                console.print("[red]--set needs NAME=VALUE when stdin is not a terminal.[/red]")
                 console.print(f"Run: hachi secrets --set {name}=<your-key>")
                 raise typer.Exit(1)
-            value = typer.prompt(
-                f"Value for '{name}'", hide_input=True, confirmation_prompt=True
-            )
+            value = typer.prompt(f"Value for '{name}'", hide_input=True, confirmation_prompt=True)
             if not value:
                 console.print("[red]No value provided. The secret was not saved.[/red]")
                 raise typer.Exit(1)
@@ -264,7 +261,7 @@ def secrets(
 
     if list_only:
         rows = store.list_metadata()
-        console.print(Panel(json.dumps(rows, indent=2), title="Secret Metadata"))
+        console.print(Panel(Text(json.dumps(rows, indent=2)), title="Secret Metadata"))
         return
 
     console.print("Use --list, --delete <name>, --set <key>, or --check")

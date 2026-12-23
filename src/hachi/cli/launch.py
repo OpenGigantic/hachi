@@ -9,6 +9,7 @@ from typing import Any
 import typer
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.rule import Rule
@@ -21,13 +22,18 @@ from hachi.cli.first_run import (
     _pre_flight_check,
     _run_first_launch_setup,
 )
-from hachi.cli.gateway_server import _resolve_gateway_auth_token, _start_gateway_server
+from hachi.cli.gateway_server import (
+    _resolve_gateway_auth_token,
+    _start_gateway_server,
+    _start_log_file,
+)
 from hachi.cli.run_status import TOOLS_RAN, RunStatus, explain, run_status
 from hachi.cli.waiting_notice import WaitingNotice
 from hachi.core.agent import TurnOutcome, read_ending, turn_outcome
 from hachi.core.config import permissions_in_force
 from hachi.core.sessions import SessionStore
 from hachi.core.storage import is_damage
+from hachi.gateway.errors import explain_failed_call
 from hachi.gateway.orchestrator import AgentSession, boot_agent
 from hachi.gateway.workspace import ensure_device_permissions, ensure_workspace
 
@@ -105,7 +111,7 @@ def _render_event(event_type: str, data: dict[str, Any]) -> None:
         idx = data.get("index", "?")
         total = data.get("total", "?")
         message = data.get("message", "Booting")
-        console.print(f"[dim]Boot {idx}/{total}: {message}[/dim]")
+        console.print(f"[dim]Boot {idx}/{total}: {escape(str(message))}[/dim]")
 
     elif event_type == "boot.complete":
         console.print("[green]Runtime boot complete.[/green]")
@@ -127,6 +133,7 @@ def _render_event(event_type: str, data: dict[str, Any]) -> None:
 
 def _run_repl() -> None:
     """Start the compatibility Rich REPL agent session."""
+    _start_log_file()
     ensure_workspace()
     _apply_quick_setup_if_needed()
     stop_if_database_damaged()
@@ -139,7 +146,7 @@ def _run_repl() -> None:
     try:
         agent: AgentSession = boot_agent(on_event=_render_event)
     except Exception as e:
-        console.print(f"\n[bold red]Failed to boot agent:[/] {e}")
+        console.print(f"\n[bold red]Failed to boot agent:[/] {escape(str(e))}")
         console.print(
             "[yellow]Hint: Make sure your ANTHROPIC_API_KEY environment variable is set.[/yellow]"
         )
@@ -184,7 +191,7 @@ def _run_repl() -> None:
             agent.shutdown()
             break
         except Exception as e:
-            console.print(f"\n[bold red]Error:[/] {e}")
+            console.print(f"\n[bold red]Error:[/] {escape(explain_failed_call(e))}")
 
 
 def _resolve_resume_target(*, resume: bool, continue_latest: bool) -> str | None:
@@ -298,7 +305,7 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
             resume_session_id=resume_session_id,
         )
     except OSError as exc:
-        console.print(f"[bold red]Failed to start the gateway:[/] {exc}")
+        console.print(f"[bold red]Failed to start the gateway:[/] {escape(str(exc))}")
         raise typer.Exit(1) from exc
 
     try:
@@ -315,17 +322,21 @@ def _run_once(prompt: str) -> None:
     Powers ``hachi run --once`` (and the bare positional ``hachi run "<task>"``):
     boots an agent, runs one :meth:`AgentSession.chat` turn, writes ONLY the reply
     to stdout so it pipes byte-clean into scripts and CI, then exits with a
-    :class:`RunStatus`. Everything else, errors included, goes to stderr.
+    :class:`RunStatus`. What the user must know, errors included, goes to stderr, and
+    Hachi's log records go to its log file.
     """
+    _start_log_file()
     _load_usable_settings(errors)
+    if notice := permissions_in_force().notice:
+        _say_notice(notice)
     stop_if_database_damaged()
-    with WaitingNotice(_say_notice) as notice:
-        agent = _boot_for_one_task(notice)
+    with WaitingNotice(_say_notice) as waiting:
+        agent = _boot_for_one_task(waiting)
         try:
             response = agent.chat(prompt)
             tools_ran = bool(agent.loop.last_tool_calls)
         except Exception as exc:  # noqa: BLE001 - a turn failure is a clean exit 1
-            _say_error("Error:", str(exc) or type(exc).__name__)
+            _say_error("Error:", explain_failed_call(exc))
             if agent.loop.last_tool_calls:
                 _say_notice(TOOLS_RAN)
             raise typer.Exit(RunStatus.FAILED) from None
@@ -355,10 +366,10 @@ def _say_notice(line: str) -> None:
     errors.print(Text(line, style="yellow"), soft_wrap=True)
 
 
-def _boot_for_one_task(notice: WaitingNotice) -> AgentSession:
+def _boot_for_one_task(waiting: WaitingNotice) -> AgentSession:
     """Boot the agent for one task, or say why it can't start and exit."""
     try:
-        return boot_agent(on_event=notice.on_event)
+        return boot_agent(on_event=waiting.on_event)
     except Exception as exc:  # noqa: BLE001 - any boot failure is a clean exit 1
         if is_damage(exc):
             stop_if_database_damaged(thorough=True)

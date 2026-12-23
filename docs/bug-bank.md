@@ -4395,3 +4395,18 @@ The agent pays far more attention to a comment beside the function than to a doc
   Every other one is saved, and the last screen says "Not checked".
 - Avoid: "Couldn't check" and "is wrong" are different answers, so handle them separately.
 - Locked by: `tests/unit/cli/test_unchecked_key.py`.
+
+### BB-445: A wrong key, a missing key, or no network was explained in Hachi's own terms
+
+- Symptom: `hachi run "<task>"` printed `Error code: 401 - {'type': 'error', ...}` for a wrong key and `Connection error.` without a network.
+  Without a key, six lines from Hachi's log came first.
+  With an Anthropic model and no network, the web chat got "Internal server error".
+  `hachi doctor` told the user to run `pip install 'hachi-og'`, without the `[memory]` that makes the command useful.
+- Root cause: `hachi run` printed the exception as it was, and only the gateway translated some of them.
+  Nothing configured logging for `hachi run`, so Python printed every warning to the terminal.
+  Rich reads `[memory]` in a string as a style and removes it.
+- Fix: `explain_failed_call` in `gateway/errors.py` says in one sentence what failed and which command to run, for the CLI and the gateway.
+  `hachi run` sends its log records to the log file, and prints the permission tier notice itself.
+  The reports print JSON as `Text`, and escape text that comes from settings or errors.
+- Avoid: Text that Hachi didn't write goes through `rich.markup.escape` or `Text` before Rich prints it.
+- Locked by: `tests/integration/test_failed_model_calls.py` and `tests/unit/cli/test_bracketed_text.py`.

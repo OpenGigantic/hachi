@@ -713,7 +713,7 @@ hachi daemon uninstall
 | Linux | systemd user service (`systemctl --user enable --now`) | `~/.config/systemd/user/hachi.service` |
 | Windows | Task Scheduler (`schtasks /sc ONLOGON`) | Task name: `Hachi Gateway` |
 
-The daemon writes stdout/stderr to `{state_dir}/gateway.log` (run `hachi doctor --json | jq .state_dir` to find the path).
+The daemon writes stdout/stderr to `{state_dir}/gateway.log` (run `hachi config --paths` to find the path).
 
 ### Schedule runner
 

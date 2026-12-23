@@ -181,10 +181,10 @@ def doctor(
     )
     summary_lines = [
         f"{'[green]✓[/green]' if provider_ok else '[red]✗[/red]'} Provider: "
-        f"[bold]{cfg.provider.kind}[/bold] ({cfg.provider.model}): "
-        f"{'key ready' if provider_ok else provider_msg}",
+        f"[bold]{cfg.provider.kind}[/bold] ({escape(cfg.provider.model)}): "
+        f"{'key ready' if provider_ok else escape(provider_msg)}",
         f"{'[green]✓[/green]' if paths.global_config_toml.exists() else '[yellow]![/yellow]'} "
-        f"Config: {paths.global_config_toml}",
+        f"Config: {escape(str(paths.global_config_toml))}",
         f"{'[green]✓[/green]' if not checks['onboarding_needs_setup'] else '[yellow]![/yellow]'} "
         f"Permissions tier: [bold]{permissions.tier}[/bold]",
         f"[cyan]•[/cyan] Skills: {skills_health}",
@@ -193,7 +193,7 @@ def doctor(
         summary_lines.append(f"[yellow]![/yellow] {escape(permissions.notice)}")
     if live_probe_msg is not None:
         mark = "[green]✓[/green]" if live_probe_ok else "[red]✗[/red]"
-        summary_lines.append(f"{mark} Live probe: {live_probe_msg}")
+        summary_lines.append(f"{mark} Live probe: {escape(live_probe_msg)}")
     if needs_attention:
         summary_lines.append(
             "\n[yellow]Action needed:[/yellow] run [bold]hachi quickstart[/bold] "
@@ -207,7 +207,9 @@ def doctor(
             border_style="yellow" if needs_attention else "green",
         )
     )
-    console.print(Panel(json.dumps(checks, indent=2), title="Hachi Doctor", border_style="green"))
+    console.print(
+        Panel(Text(json.dumps(checks, indent=2)), title="Hachi Doctor", border_style="green")
+    )
 
     _report_databases(damaged, fix=fix)
     if fix and needs_attention:
@@ -522,20 +524,18 @@ def security_audit(
     else:
         # Human-friendly format with rich rendering
         border = "red" if high_count > 0 else "yellow" if medium_count > 0 else "green"
+        report = {
+            "status": result["status"],
+            "high": high_count,
+            "medium": medium_count,
+            "low": low_count,
+            "total": total_count,
+            "findings": findings,
+            **({"tree_scan": tree_scan_stats} if tree_scan_stats is not None else {}),
+        }
         console.print(
             Panel(
-                json.dumps(
-                    {
-                        "status": result["status"],
-                        "high": high_count,
-                        "medium": medium_count,
-                        "low": low_count,
-                        "total": total_count,
-                        "findings": findings,
-                        **({"tree_scan": tree_scan_stats} if tree_scan_stats is not None else {}),
-                    },
-                    indent=2,
-                ),
+                Text(json.dumps(report, indent=2)),
                 title="Hachi Security Audit",
                 border_style=border,
             )

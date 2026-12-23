@@ -8,6 +8,7 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 console = Console()
 
@@ -125,7 +126,8 @@ def skill_list() -> None:
     for item in sorted(skills, key=lambda s: s["name"]):
         keywords = item.get("keywords", "")
         console.print(
-            f"[bold]{item['name']}[/bold] [dim][{item.get('role', 'skill')}][/dim]  {keywords}"
+            f"[bold]{item['name']}[/bold] "
+            f"[dim]{escape('[' + item.get('role', 'skill') + ']')}[/dim]  {keywords}"
         )
     console.print(f"\n[bold]{len(skills)} skill(s) loaded.[/bold]")
 

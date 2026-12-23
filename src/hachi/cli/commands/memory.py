@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from hachi.core.errors import HachiError
 
@@ -85,7 +86,7 @@ def memory_download_model() -> None:
     try:
         download_minilm(model_dir)
     except EmbeddingError as exc:
-        console.print(f"[red]Couldn't download the embedding model:[/red] {exc}")
+        console.print(f"[red]Couldn't download the embedding model:[/red] {escape(str(exc))}")
         raise typer.Exit(1) from exc
     console.print("[green]Embedding model ready.[/green]")
 
@@ -146,7 +147,7 @@ def memory_add(
         else:
             fact_id = memory.save_profile_fact(_PROFILES[to], text, cat)
     except (HachiError, OSError) as exc:
-        console.print(f"[red]Couldn't save the fact:[/red] {exc}")
+        console.print(f"[red]Couldn't save the fact:[/red] {escape(str(exc))}")
         raise typer.Exit(1) from exc
 
     if as_json:
@@ -284,7 +285,7 @@ def memory_import(
     try:
         conversations, detected_format = parse_file(path, format=format)
     except (ValueError, json.JSONDecodeError) as exc:
-        console.print(f"[red]Parse error:[/red] {exc}")
+        console.print(f"[red]Parse error:[/red] {escape(str(exc))}")
         raise typer.Exit(1) from exc
 
     if dry_run:

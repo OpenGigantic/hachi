@@ -9,6 +9,7 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
+from rich.text import Text
 
 from hachi.core.config import (
     InvalidCostCapError,
@@ -65,7 +66,9 @@ def config(
 ) -> None:
     """Show the effective resolved configuration."""
     cfg = _load_or_exit().model_dump(mode="python", exclude_none=True)
-    console.print(Panel(json.dumps(cfg, indent=2), title="Effective Config", border_style="cyan"))
+    console.print(
+        Panel(Text(json.dumps(cfg, indent=2)), title="Effective Config", border_style="cyan")
+    )
 
     if show_paths:
         p = get_hachi_paths()
@@ -78,7 +81,9 @@ def config(
         }
         console.print(
             Panel(
-                json.dumps(path_payload, indent=2), title="Canonical Paths", border_style="magenta"
+                Text(json.dumps(path_payload, indent=2)),
+                title="Canonical Paths",
+                border_style="magenta",
             )
         )
 
@@ -291,7 +296,7 @@ def config_set(
             )
             raise typer.Exit(1)
     except (ValueError, TypeError) as exc:
-        console.print(f"[red]Invalid value for {key}:[/red] {exc}")
+        console.print(f"[red]Invalid value for {key}:[/red] {escape(str(exc))}")
         raise typer.Exit(1) from exc
 
     write_global_config(cfg)

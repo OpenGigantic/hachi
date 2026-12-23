@@ -10,7 +10,7 @@ import httpx
 from fastapi.responses import JSONResponse
 
 from hachi.core.config import SettingsFileError
-from hachi.core.llm import LLMNotConfiguredError, ProviderReplyError
+from hachi.core.llm import LLMNotConfiguredError, ProviderReplyError, server_of
 from hachi.core.security import redact_secrets
 from hachi.gateway.schemas.errors import ErrorResponse
 
@@ -103,6 +103,8 @@ async def http_exception_handler(_request: Request, exc: StarletteHTTPException)
     )
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_KEY_REFUSED_STATUSES = frozenset({401, 403})
 _UPSTREAM_TRANSIENT_STATUSES: frozenset[int] = frozenset({500, 502, 503, 504, 529})
 _CLIENT_FORWARDED_STATUSES: frozenset[int] = frozenset({400, 401, 403, 404, 409, 422, 429})
 
@@ -155,7 +157,54 @@ def _anthropic_error_response(exc: BaseException) -> JSONResponse:
             message=f"AI provider temporarily unavailable: {message}",
         )
     client_status = status_code if status_code in _CLIENT_FORWARDED_STATUSES else 400
-    return _failed_turn_response(status_code=client_status, code="provider_error", message=message)
+    return _failed_turn_response(
+        status_code=client_status, code="provider_error", message=explain_failed_call(exc)
+    )
+
+
+def explain_failed_call(exc: BaseException) -> str:
+    """Say in one sentence why a call to the model failed, and what to do next if Hachi knows."""
+    # Both HTTP errors and the Anthropic SDK's own carry the request and the response.
+    response, request = getattr(exc, "response", None), _find_request(exc)
+    if isinstance(response, httpx.Response):
+        reason = _extract_httpx_error_message(response)
+        status = response.status_code
+        if status in _KEY_REFUSED_STATUSES:
+            return (
+                f"The model provider refused the API key (status {status}: {reason}). "
+                "Run hachi quickstart to enter another one."
+            )
+        return f"The model provider answered with status {status}: {reason}"
+    if request is None:
+        return str(exc).strip() or type(exc).__name__
+    # The SDK says only "Connection error.", and its cause says what happened.
+    reason = str(exc.__cause__ or exc).strip() or type(exc.__cause__ or exc).__name__
+    server = server_of(request.url)
+    if request.url.host in _LOOPBACK_HOSTS:
+        return (
+            f"The model server at {server} doesn't answer ({reason}). "
+            "Start it, or run hachi quickstart to choose another provider."
+        )
+    return (
+        f"Hachi can't reach {server} ({reason}). "
+        "Check your network, then run hachi doctor --live to test the connection."
+    )
+
+
+def _find_request(exc: BaseException) -> httpx.Request | None:
+    """Return the request that failed, or None when *exc* isn't about a request."""
+    try:
+        request = getattr(exc, "request", None)
+    except RuntimeError:  # httpx raises it when nobody attached the request.
+        return None
+    return request if isinstance(request, httpx.Request) else None
+
+
+def _unreachable_response(exc: Exception) -> JSONResponse:
+    """Answer a request whose model call never got an answer."""
+    return _failed_turn_response(
+        status_code=503, code="provider_unavailable", message=explain_failed_call(exc)
+    )
 
 
 def register_provider_error_handlers(app: FastAPI) -> None:
@@ -173,6 +222,12 @@ def register_provider_error_handlers(app: FastAPI) -> None:
         ) -> JSONResponse:
             return _anthropic_error_response(exc)
 
+        @app.exception_handler(anthropic.APIConnectionError)
+        async def _anthropic_connection_error_handler(
+            _request: Request, exc: anthropic.APIConnectionError
+        ) -> JSONResponse:
+            return _unreachable_response(exc)
+
     @app.exception_handler(LLMNotConfiguredError)
     async def _llm_not_configured_handler(
         _request: Request, exc: LLMNotConfiguredError
@@ -180,7 +235,7 @@ def register_provider_error_handlers(app: FastAPI) -> None:
         return _failed_turn_response(
             status_code=503,
             code="provider_not_configured",
-            message=str(exc) or "No LLM provider is configured.",
+            message=str(exc),
         )
 
     @app.exception_handler(ProviderReplyError)
@@ -207,16 +262,11 @@ def register_provider_error_handlers(app: FastAPI) -> None:
         return _failed_turn_response(
             status_code=client_status,
             code="provider_error",
-            message=message,
+            message=explain_failed_call(exc),
         )
 
     @app.exception_handler(httpx.RequestError)
     async def _httpx_request_error_handler(
         _request: Request, exc: httpx.RequestError
     ) -> JSONResponse:
-        detail = str(exc).strip() or type(exc).__name__
-        return _failed_turn_response(
-            status_code=503,
-            code="provider_unavailable",
-            message=f"AI provider unreachable: {detail}",
-        )
+        return _unreachable_response(exc)
