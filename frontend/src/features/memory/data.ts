@@ -5,7 +5,7 @@ import type { components } from '../../lib/data/schema';
 import { useStore } from '../../lib/store/store';
 
 /** A message that taught Hachi a fact. */
-export type FactSource = components['schemas']['FactSourceItem'];
+export type FactSource = components['schemas']['SourceMessageItem'];
 
 // The schema doesn't describe this answer. `ok` is false when nothing was deleted.
 interface ForgetAnswer {
@@ -20,7 +20,7 @@ function factPath(factId: string): string {
 /** Return the messages that a fact came from, oldest first, or none if that isn't known. */
 export async function loadFactSources(factId: string): Promise<FactSource[]> {
   if (USE_MOCKS) return [];
-  const { items } = await apiGet<components['schemas']['FactSourceList']>(
+  const { items } = await apiGet<components['schemas']['SourceMessageList']>(
     `${factPath(factId)}/sources`,
   );
   return items;
