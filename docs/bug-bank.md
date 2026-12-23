@@ -5571,3 +5571,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   The request worked in 16 of 16 runs.
 - Avoid: Repeat live tests after a change of a message, because a model reads it as an instruction.
 - Locked by: `test_a_denial_says_what_works_without_a_person`.
+
+### BB-513: An approved script in quotes could create a blocked folder
+
+- Symptom: After an approval, `bash -c` with a script that goes up one folder could create a blocked folder that didn't exist yet.
+- Root cause: The text check left out the word `..` inside quotes.
+  It mattered only since BB-507 allowed signs in quotes.
+- Fix: `blocked_folder_exposure` resolves `..` wherever it stands.
+- Avoid: Run the whole attack list again after every change that lets more commands through.
+- Locked by: `test_a_script_in_quotes_can_not_go_up_to_a_blocked_folder`.

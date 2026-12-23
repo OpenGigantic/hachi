@@ -165,7 +165,10 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
     expanded = _HOME_VARIABLES.sub("~", command)
     arguments = command_words(expanded) or expanded.split()
     words = [word for word in _WORD_BREAKS.split(expanded) if word.strip("/.")]
-    named = _resolved([*arguments, *words], cwd)
+    # An argument with a space in it can be a script of its own, as after `bash -c`.
+    scripts = [argument for argument in arguments if re.search(r"\s", argument)]
+    upward = [word for text in scripts for word in _WORD_BREAKS.split(text) if ".." in word]
+    named = _resolved([*arguments, *words, *upward], cwd)
     containers = [] if _lists_one_folder(arguments) else named
     text = _fold(expanded)
     for folder in folders:

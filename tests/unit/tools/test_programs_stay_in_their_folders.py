@@ -582,3 +582,17 @@ def test_the_path_after_a_colon_is_checked(computer: _Computer) -> None:
     for place in (".keys/id", "private/diary.txt"):
         answer = computer.run(f"git show :../../{place}", str(folder))
         assert answer.startswith("Permission Denied")
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="Bash isn't installed.")
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_a_script_in_quotes_can_not_go_up_to_a_blocked_folder(
+    computer: _Computer, quote: str
+) -> None:
+    shutil.rmtree(computer.home / ".keys")
+
+    answer = computer.run(f"bash -c {quote}cd .. && mkdir .keys{quote}", asks=True)
+
+    assert not (computer.home / ".keys").exists()
+    assert "blocked directory" in answer
+    assert "hi" in computer.run(f"bash -c {quote}echo hi ...{quote}", asks=True)
