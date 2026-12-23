@@ -13,8 +13,10 @@ says long-term memory isn't available.
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from hachi.tools._session_search import search_past_sessions
 from hachi.tools.keyword_memory_tools import use_keyword_memory
 
 if TYPE_CHECKING:
@@ -261,46 +263,37 @@ def register_session_tools(registry: ToolRegistry, session_store: SessionStore) 
         registry: The tool registry to register into.
         session_store: A SessionStore instance for cross-session search.
     """
-
-    def search_sessions(query: str, limit: int = 10) -> str:
-        """Search across all past session transcripts."""
-        try:
-            results = session_store.search_sessions(query, limit)
-            if not results:
-                return f"No past sessions found matching: '{query}'"
-
-            lines = [f"Found {len(results)} match(es) across past sessions:"]
-            for r in results:
-                lines.append(
-                    f"- [{r['session_date'][:10]}] [{r['role']}] "
-                    f"(session {r['session_id']}): {r['snippet']}"
-                )
-            return "\n".join(lines)
-        except Exception as e:
-            return f"Session search failed: {str(e)}"
-
     registry.register(
         {
             "name": "core_search_sessions",
             "description": (
-                "Search across ALL past conversation sessions. Use this to recall what "
-                "was discussed in previous sessions, find past decisions, or locate "
-                "information the user shared days or weeks ago."
+                "Search ALL past conversations by words, by date, or both. Use this to recall "
+                "what was discussed in previous sessions, find past decisions, or locate "
+                "information the user shared days or weeks ago. For a question about a time, "
+                "such as 'what did we talk about last week', give since and until and leave "
+                "out the query."
             ),
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "The keyword or phrase to search for across past sessions.",
+                        "description": "Words to look for. The best matches come first.",
+                    },
+                    "since": {
+                        "type": "string",
+                        "description": "First day to search, as YYYY-MM-DD.",
+                    },
+                    "until": {
+                        "type": "string",
+                        "description": "Last day to search, included, as YYYY-MM-DD.",
                     },
                     "limit": {
                         "type": "integer",
                         "description": "Maximum number of results (default 10).",
                     },
                 },
-                "required": ["query"],
             },
         },
-        search_sessions,
+        partial(search_past_sessions, session_store),
     )

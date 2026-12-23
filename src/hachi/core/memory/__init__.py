@@ -44,6 +44,7 @@ from hachi.core.memory._importer import ImportResult, ingest, parse_file
 from hachi.core.memory._in_memory_provider import InMemoryProvider
 from hachi.core.memory._index import MemoryIndex, rrf_merge
 from hachi.core.memory._llm_client import get_llm_client
+from hachi.core.memory._own_text import is_own_text
 from hachi.core.memory._profiles import (
     LIMIT_REACHED,
     PROFILE_CATEGORIES,
@@ -120,6 +121,7 @@ __all__ = [
     "file_snapshot",
     "get_llm_client",
     "ingest",
+    "is_own_text",
     "message_texts",
     "open_memory",
     "parse_file",

@@ -84,11 +84,57 @@ WITH hits AS (
 FROM hits JOIN messages AS m ON m.id = hits.id JOIN turn_origin AS o ON o.message_id = hits.id
 ORDER BY hits.rank
 """  # noqa: S608 (constants of this program)
+_MATCH_IN_PERIOD = f"""
+WITH hits AS (
+    SELECT turn_text.rowid AS id, turn_text.rank AS rank
+    FROM turn_text JOIN messages AS said ON said.id = turn_text.rowid
+    WHERE turn_text MATCH ? AND said.timestamp >= ? AND said.timestamp < ?
+    ORDER BY turn_text.rank LIMIT ?
+)
+{_TURN}
+FROM hits JOIN messages AS m ON m.id = hits.id JOIN turn_origin AS o ON o.message_id = hits.id
+ORDER BY hits.rank
+"""  # noqa: S608 (constants of this program)
+_HOLDING_TEXT = f"""
+{_TURN}
+FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
+WHERE instr(lower(m.content), lower(?)) > 0 AND m.timestamp >= ? AND m.timestamp < ?
+ORDER BY m.id DESC LIMIT ?
+"""  # noqa: S608 (constants of this program)
+# Every n-th message, so a long period is covered from its start to its end.
+_USERS_IN_PERIOD = f"""
+WITH said AS (
+    SELECT id, row_number() OVER (ORDER BY id) - 1 AS place, count(*) OVER () AS total
+    FROM messages WHERE role = 'user' AND timestamp >= ?2 AND timestamp < ?3
+)
+{_TURN}, said.total
+FROM said JOIN messages AS m ON m.id = said.id JOIN turn_origin AS o ON o.message_id = said.id
+WHERE said.place % ((said.total + ?1 - 1) / ?1) = 0 ORDER BY m.id
+"""  # noqa: S608 (constants of this program)
 _NEWEST_OF_SESSION = f"""
 {_TURN}
 FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
 WHERE o.session_id = ? ORDER BY o.message_id DESC LIMIT ?
 """  # noqa: S608 (constants of this program)
+
+
+@dataclass(frozen=True, slots=True)
+class Period:
+    """The time to search in. A side without a time is open.
+
+    Attributes:
+        since: The first moment.
+        until: The first moment after it.
+    """
+
+    since: datetime.datetime | None = None
+    until: datetime.datetime | None = None
+
+    def _bounds(self) -> tuple[str, str]:
+        """Return the two sides as ``messages.timestamp`` writes a time."""
+        since = "" if self.since is None else self.since.astimezone(datetime.UTC).isoformat()
+        until = "~" if self.until is None else self.until.astimezone(datetime.UTC).isoformat()
+        return since, until
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,12 +232,13 @@ class TurnStore:
             ).fetchone()
         return typed is not None and bool(typed[0])
 
-    def search(self, query: str, limit: int) -> list[Turn]:
+    def search(self, query: str, limit: int, period: Period | None = None) -> list[Turn]:
         """Find the messages that share the most, and the rarest, words with *query*.
 
         Args:
             query: The text to search for.
             limit: The most messages to return.
+            period: Find only what was said in it.
 
         Returns:
             The messages, best match first.
@@ -199,9 +246,33 @@ class TurnStore:
         expression = match_any_word(query)
         if not expression:
             return []
+        if period is None:
+            return self._read(_SEARCH, (expression, limit))
+        return self._read(_MATCH_IN_PERIOD, (expression, *period._bounds(), limit))
+
+    def find_text(self, text: str, limit: int, period: Period) -> list[Turn]:
+        """Find the messages that hold *text* letter for letter, newest first.
+
+        This finds a part of a word, and words of a language written without spaces.
+
+        Args:
+            text: The text, in any case.
+            limit: The most messages to return.
+            period: Find only what was said in it.
+        """
+        return self._read(_HOLDING_TEXT, (text, *period._bounds(), limit))
+
+    def read_period(self, period: Period, limit: int) -> tuple[list[Turn], int]:
+        """Return what users wrote in a period, oldest first, and how many messages that was.
+
+        Args:
+            period: The period.
+            limit: The most messages to return. When there are more, they are spread over it.
+        """
+        since, until = period._bounds()
         with self._lock:
-            rows = self._conn.execute(_SEARCH, (expression, limit)).fetchall()
-        return [_read_turn(row) for row in rows]
+            rows = self._conn.execute(_USERS_IN_PERIOD, (limit, since, until)).fetchall()
+        return [_read_turn(row) for row in rows], rows[0][-1] if rows else 0
 
     def read_newest(self, session_id: str, limit: int) -> list[Turn]:
         """Return a session's newest messages, newest first.
@@ -210,8 +281,11 @@ class TurnStore:
             session_id: The session.
             limit: The most messages to return.
         """
+        return self._read(_NEWEST_OF_SESSION, (session_id, limit))
+
+    def _read(self, query: str, values: tuple[str | int, ...]) -> list[Turn]:
         with self._lock:
-            rows = self._conn.execute(_NEWEST_OF_SESSION, (session_id, limit)).fetchall()
+            rows = self._conn.execute(query, values).fetchall()
         return [_read_turn(row) for row in rows]
 
 
