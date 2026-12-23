@@ -104,7 +104,7 @@ class DirectSpending:
         """Refuse a speech call that could cross a cap, before it is sent.
 
         Speech without a known price counts as $0, as a model call does, so a cost cap can't
-        stop it. The log says so once per session.
+        stop it. The log says so once per session, and for each call outside a session.
 
         Raises:
             SpendCapReachedError: If a cap is reached or the call would cross one.

@@ -327,6 +327,24 @@ def test_a_new_title_counts(decoy: ModelServer, chosen: ModelServer) -> None:
     assert _spent_today() == pytest.approx(PRICE_OF_A_CALL)
 
 
+@pytest.mark.parametrize("limit", ["max_session_cost_usd = 1.0", "max_session_tokens = 90000"])
+def test_a_session_that_used_up_its_own_cap_still_gets_a_title(
+    decoy: ModelServer, chosen: ModelServer, limit: str
+) -> None:
+    """The caps of a session end with it, and a new title isn't part of the conversation."""
+    configure(chosen, *PRICED, more=f"[limits]\n{limit}\n")
+    session_id = _saved_session()
+    store = SessionStore()
+    store.record_session_cost(session_id, 90_000, 1.0)
+    store.shutdown()
+
+    result = CliRunner().invoke(app, ["session", "retitle", session_id])
+
+    assert result.exit_code == 0
+    assert len(chosen.requests) == 1
+    assert _title(session_id) == "A short text"
+
+
 @pytest.mark.parametrize("title", ["Baking bread", ""])
 def test_no_title_is_generated_past_the_daily_cap(
     decoy: ModelServer, chosen: ModelServer, title: str

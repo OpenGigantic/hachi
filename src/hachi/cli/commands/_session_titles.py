@@ -97,7 +97,8 @@ def _generate_title(store: SessionStore, session_id: str, client: BaseLLMClient 
         return ""
     if client is None:
         return generate_title(first["user"], first["assistant"])
-    capped = cap_job_client(client, session_id, "a session title", ledger_feature="titling")
+    # Only the daily cap applies: the session's own caps were for its conversation.
+    capped = cap_job_client(client, None, "a session title", ledger_feature="titling")
     title = generate_title(first["user"], first["assistant"], llm_client=capped)
     if capped.refusal is not None:  # generate_title answers with a fallback instead
         raise SpendCapReachedError(capped.refusal)
