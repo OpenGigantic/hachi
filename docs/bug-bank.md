@@ -3815,6 +3815,16 @@ for (const logo of logos) {
   Never escape or change the text inside the label, because the agent copies it to edit the file.
 - Locked by: `tests/unit/tools/test_file_content_labels.py`, `tests/unit/tools/test_code_and_image_labels.py`, `tests/integration/test_integration_result_labels.py`.
 
+### BB-390: Switching the provider at first start moved people out of the sandbox
+
+- Symptom: Someone who had chosen the sandbox tier, started Hachi without a key, and picked another provider in the menu ran in the guided tier from then on, without a notice.
+- Root cause: `_switch_provider` in `src/hachi/cli/first_run.py` put `permission_tier: guided` in the setup plan, and a plan's tier replaces the saved one.
+- Fix: The plan names only the provider.
+  `apply_setup` keeps a saved tier and writes the guided one when no permissions file exists.
+- Avoid: A step that changes one setting must not carry a value for another one.
+  Leave a setting out of the plan unless the user chose it in that step.
+- Locked by: `tests/unit/cli/test_first_run_provider_menu.py`.
+
 ### BB-371: Choosing a permission tier threw away the user's own rules
 
 - Symptom: After `hachi permissions --tier`, the web settings page, or setup changed the tier, folders the user had blocked were reachable again, and their allowed folders, commands, and comments were gone.

@@ -205,8 +205,7 @@ def _switch_provider(service: OnboardingService, spec: ProviderSpec) -> bool:
         _save_key(spec.kind, env_name, key)
         provider["api_key_env"] = env_name
 
-    plan = service.build_tier_plan("lightning", {"provider": provider, "permission_tier": "guided"})
-    service.apply_setup(plan)
+    service.apply_setup(service.build_tier_plan("lightning", {"provider": provider}))
     console.print(f"[green]✓[/green] Switched to [bold]{spec.kind}[/bold].")
     return True
 
