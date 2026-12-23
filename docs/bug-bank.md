@@ -4387,3 +4387,33 @@ The agent pays far more attention to a comment beside the function than to a doc
   `configured_servers` in `src/hachi/core/mcp/` lists the servers from both places, and the commands and the agent's `list_mcp_servers` use it.
 - Avoid: When something can be saved in two places, give both a single reader.
 - Locked by: `tests/integration/test_mcp_servers_from_the_web_ui.py`.
+
+### BB-423: The main agent took a cut or missing answer for a whole one
+
+- Symptom: A sub-agent's answer of 3,000 characters reached the main agent as its first 1,000, and nothing said that the rest was missing.
+  An empty answer arrived as "Status: success".
+  Among parallel tasks, one for a role that doesn't exist counted as done.
+- Root cause: `to_orchestrator_string` sliced the answer to keep the main agent's context small.
+  `_finished_status` and `reports_failure` each knew only some of the ways to fail.
+- Fix: A report shows up to 6,000 characters, which fits into the 8,000 that the loop allows for one result.
+  `shorten` adds how many characters are missing.
+  Parallel answers share the 8,000, and the longest are cut first, so their JSON arrives whole.
+  An empty answer and a task that never started are errors.
+- Avoid: When you cut a text that someone will act on, say so in the text.
+- Locked by: `tests/integration/test_delegated_results.py`.
+
+### BB-424: One slow parallel task lost the results of all the others
+
+- Symptom: `delegate_parallel_tasks` with a quick task and one of 130 seconds returned only "Tool execution timed out after 120.0s".
+  With a shorter `timeout_sec`, the slow sub-agent went on after it was reported as timed out, and wrote its file.
+  Tasks that waited for a free place lost that time from their own limit, and those beyond the tenth vanished without a word.
+- Root cause: Three clocks ran without knowing each other: 120 seconds for every tool call, `timeout_sec` for all tasks together, and 120 seconds for each sub-agent.
+  Nothing told a sub-agent that nobody waited for it any more.
+  The worker threads started with an empty context, so a Stop didn't reach them either, and the delegation log didn't know which conversation they belonged to.
+- Fix: The tool asks for the time that it needs with `take_time`, and gets what the turn has left.
+  Each task has its own clock.
+  A task that is given up starts no further model call or tool.
+  The workers run in a copy of the turn's context.
+- Avoid: When a limit surrounds another one, let the inner one end first.
+  A thread that works for a turn needs the turn's context variables.
+- Locked by: `tests/integration/test_delegated_results.py`.

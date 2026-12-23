@@ -149,7 +149,14 @@ Any other unanswered call is never sent again (BB-120).
 ## Sub-agent delegation (`src/hachi/core/agent/_sub_agent.py`)
 
 `delegate_task(role="...", task="...")` creates a scoped `ToolRegistry`, loads the matching `brain-<role>.og` via `RoleResolver`, and runs a child `ExecutionLoop` in isolation.
-Results return via `delegation_log` in `MemoryVault`.
+The report is the tool's result, and the delegation log keeps a copy.
+An empty answer counts as an error, and a long one is cut with a note that says how much is missing (`_shortened_text.py`).
+
+`delegate_parallel_tasks` runs its tasks through `src/hachi/tools/_parallel_delegation.py`, three at a time.
+It keeps an eye on the time itself, so it asks for more than the 120 seconds that a tool call normally gets, with `take_time` from `_tool_time.py`.
+It gets at most what the turn has left, minus some time for the model to use the results.
+A task that runs out of time is given up through its `DelegationTerms`: its sub-agent finishes the model call that is under way, so that its cost is counted, and then starts no other call and no tool.
+A tool that is already running isn't interrupted.
 
 `RoleResolver` looks up role files in order:
 

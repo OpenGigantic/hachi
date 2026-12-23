@@ -25,8 +25,6 @@ Security:
 import json
 import logging
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
-from concurrent.futures import wait as futures_wait
 from typing import Any
 
 from hachi.core.agent import (
@@ -35,14 +33,14 @@ from hachi.core.agent import (
     SubAgentRuntime,
     SubAgentStatus,
     ToolRegistry,
-    reports_failure,
+    delegation_terms,
 )
-from hachi.core.llm import record_late_spend
 from hachi.core.memory import Delegation, FactSource, MemoryProvider
 from hachi.core.obs.trace import current as current_trace
 from hachi.core.security import PermissionGate
 from hachi.jobs import Job, JobStatus
 from hachi.og_engine.parser import parse_og_file
+from hachi.tools._parallel_delegation import render_results, run_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -586,6 +584,7 @@ def _make_delegate_task(
                 tool_registry=scoped_registry,
                 llm_client=sub_agent_llm,
                 model=model or None,
+                timeout_seconds=delegation_terms().seconds,
                 on_event=on_event,
                 cost_tracker=cost_tracker,
                 max_cost_usd=max_cost_usd,
@@ -613,7 +612,7 @@ def _make_delegate_task(
             _enqueue_delegation_persistence(job_queue, memory, report)
 
             # Return the compact orchestrator string (not raw JSON)
-            return report.to_orchestrator_string()
+            return report.to_orchestrator_string(delegation_terms().answer_chars)
 
         except FileNotFoundError as exc:
             # Role .og file not found: return a helpful error
@@ -715,7 +714,8 @@ def _make_delegate_parallel_tasks(
         Args:
             tasks: List of ``{"role": "...", "task": "...", "context": "..."}``
                    dicts, at most 10 items.
-            timeout_sec: Per-task timeout in seconds (default 300).
+            timeout_sec: Seconds for each task, counted from its own start (default 300).
+                         The time that is left in the turn limits all of them.
 
         Returns:
             JSON string with ``results`` list (one entry per task), each with
@@ -733,82 +733,14 @@ def _make_delegate_parallel_tasks(
                 {"count": len(items), "roles": [t.get("role", "?") for t in items]},
             )
 
-        results: list[dict[str, Any]] = [{}] * len(items)
-        futures: list[Future[str]] = []
-
-        pool = ThreadPoolExecutor(
-            max_workers=min(_PARALLEL_MAX_WORKERS, len(items)),
-            thread_name_prefix="hachi-subagent",
-        )
-        try:
-            for idx, task_spec in enumerate(items):
-                role = str(task_spec.get("role", "researcher"))
-                task = str(task_spec.get("task", ""))
-                context = str(task_spec.get("context", ""))
-                fut: Future[str] = pool.submit(_single, role, task, context)
-                # Attach metadata to retrieve later
-                fut._hachi_idx = idx  # type: ignore[attr-defined]
-                fut._hachi_role = role  # type: ignore[attr-defined]
-                fut._hachi_task = task  # type: ignore[attr-defined]
-                futures.append(fut)
-
-            done, timed_out = futures_wait(futures, timeout=timeout_sec)
-        finally:
-            # Never wait for timed-out worker threads; otherwise timeout_sec is defeated.
-            pool.shutdown(wait=False, cancel_futures=True)
-
-        for fut in futures:
-            idx = fut._hachi_idx  # type: ignore[attr-defined]
-            role = fut._hachi_role  # type: ignore[attr-defined]
-            task = fut._hachi_task  # type: ignore[attr-defined]
-            if fut in done:
-                exc = fut.exception()
-                if exc is not None:
-                    results[idx] = {
-                        "index": idx,
-                        "role": role,
-                        "task": task[:100],
-                        "status": "error",
-                        "output": f"Sub-agent error: {exc}",
-                    }
-                else:
-                    results[idx] = {
-                        "index": idx,
-                        "role": role,
-                        "task": task[:100],
-                        "status": "error" if reports_failure(fut.result()) else "ok",
-                        "output": fut.result(),
-                    }
-            else:
-                # Timed out: cancel the future (best-effort)
-                fut.cancel()
-                if cost_tracker is not None:
-                    fut.add_done_callback(lambda _: record_late_spend(cost_tracker))
-                results[idx] = {
-                    "index": idx,
-                    "role": role,
-                    "task": task[:100],
-                    "status": "timeout",
-                    "output": (
-                        f"Sub-agent did not complete within {timeout_sec}s. "
-                        "Consider breaking the task into smaller steps."
-                    ),
-                }
-
-        ok_count = sum(1 for r in results if r.get("status") == "ok")
+        results = run_tasks(_single, items, timeout_sec, _PARALLEL_MAX_WORKERS, cost_tracker)
         if on_event:
+            ok_count = sum(result.status == "ok" for result in results)
             on_event(
                 "delegation_parallel_complete",
                 {"total": len(items), "ok": ok_count},
             )
-
-        return json.dumps(
-            {
-                "results": results,
-                "summary": f"{ok_count}/{len(items)} tasks completed successfully.",
-            },
-            indent=2,
-        )
+        return render_results(results, left_out=len(tasks) - len(items))
 
     return delegate_parallel_tasks
 

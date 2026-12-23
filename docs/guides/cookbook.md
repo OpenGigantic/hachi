@@ -360,8 +360,15 @@ Sub-agents run in isolation with their own tool registry and a specialized brain
   and caches responses for 60 seconds
 ```
 
-Results come back to the main session via `delegation_log`.
-The main context stays clean: the sub-agent's tool calls don't pollute your history.
+The main agent gets the sub-agent's answer, and the sub-agent's tool calls stay out of your history.
+An answer can have about 1,000 words (6,000 characters).
+If it is longer, the main agent sees how many characters are missing, and can delegate a narrower task to get them.
+
+The main agent can also delegate up to ten tasks at once, of which three run at the same time.
+Their answers share about 8,000 characters, so ask for short answers when you delegate many tasks.
+Each task gets 300 seconds unless the main agent sets another limit, and all of them have to end before the turn does.
+When a task takes too long, the others still return their results, and the sub-agent stops at its next step.
+What it did until then stays, such as the files that it wrote.
 
 Available built-in roles (add more by creating `brain-<role>.og` skills):
 

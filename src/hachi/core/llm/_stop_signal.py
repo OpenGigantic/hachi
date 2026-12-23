@@ -53,6 +53,11 @@ def stoppable_by(stop: threading.Event | None) -> Iterator[None]:
         _stops.reset(token)
 
 
+def stop_requested() -> bool:
+    """Return whether a person stopped the turn that this thread works for."""
+    return any(stop.is_set() for stop in _stops.get())
+
+
 def pause(seconds: float) -> None:
     """Wait for *seconds* before a model call is repeated.
 
@@ -78,7 +83,7 @@ def make_stoppable(client: httpx.Client) -> None:
 
 
 def _raise_if_stopped() -> None:
-    if any(stop.is_set() for stop in _stops.get()):
+    if stop_requested():
         raise ModelCallStoppedError
 
 
