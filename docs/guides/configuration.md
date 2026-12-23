@@ -189,9 +189,9 @@ A request that nobody answers within 3 minutes is denied.
 
 A command that matches `blocked_commands`, such as `rm -rf`, is never run without asking, and the request names the pattern.
 
-No approval opens a blocked folder that the command names, or lifts the size limit, `allow_write=false`, or a disabled terminal.
-Hachi recognizes a blocked folder from the text of the command.
-What a program does after you approve it is up to that program: a script can put the name together from parts, and `grep -r` goes through every folder below the working folder, blocked ones included.
+No approval lifts the size limit, `allow_write=false`, or a disabled terminal.
+If Hachi recognizes a blocked folder in the text of a command, it refuses the command for good, and no approval changes that.
+It doesn't recognize every spelling, and what a program does after you approve it is up to that program: a script can put the name together from parts, and `grep -r` goes through every folder below the working folder, blocked ones included.
 So read a request before you allow it, and be careful if the working folder contains a blocked one.
 The same goes for a program that you add to `allowed_commands`, because Hachi then runs it without asking.
 If you block a folder inside an allowed one, `find` and `tree` don't run on the allowed folder, and Hachi searches it with its own file search, which leaves the blocked folder out.
