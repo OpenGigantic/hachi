@@ -34,6 +34,7 @@ if TYPE_CHECKING:
         SubAgentReport,
         SubAgentRuntime,
         SubAgentStatus,
+        reports_failure,
     )
     from hachi.core.agent._tool_results import ToolResultBlocks
     from hachi.core.agent._turn_context import TurnContext
@@ -60,6 +61,7 @@ _EXPORTS = {
     "SubAgentReport": "_sub_agent",
     "SubAgentRuntime": "_sub_agent",
     "SubAgentStatus": "_sub_agent",
+    "reports_failure": "_sub_agent",
     "ToolResultBlocks": "_tool_results",
     "TurnContext": "_turn_context",
     "TurnEnding": "_turn_notice",
@@ -94,6 +96,7 @@ __all__ = [
     "cap_session_client",
     "make_idempotency_key",
     "read_ending",
+    "reports_failure",
     "turn_outcome",
     "what_happened",
 ]

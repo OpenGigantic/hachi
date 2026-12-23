@@ -35,6 +35,7 @@ from hachi.core.agent import (
     SubAgentRuntime,
     SubAgentStatus,
     ToolRegistry,
+    reports_failure,
 )
 from hachi.core.llm import record_late_spend
 from hachi.core.memory import Delegation, MemoryProvider
@@ -774,7 +775,7 @@ def _make_delegate_parallel_tasks(
                         "index": idx,
                         "role": role,
                         "task": task[:100],
-                        "status": "ok",
+                        "status": "error" if reports_failure(fut.result()) else "ok",
                         "output": fut.result(),
                     }
             else:

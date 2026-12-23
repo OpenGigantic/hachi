@@ -4166,3 +4166,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When you replace an object that holds state, list what it holds and test each part after the change, also with a turn running.
   Check both sides of a conversation, because a test that counts only the user's messages passes without the replies.
 - Locked by: `tests/integration/test_provider_change.py` and `tests/unit/core/sessions/test_session_links.py`.
+
+### BB-398: A sub-agent that a spending cap refused reported success
+
+- Symptom: With the daily cap used up, `delegate_task` returned "Status: success" with the refusal as its result, and `delegate_parallel_tasks` counted it as done.
+  The refusal was saved to memory as the result of the task.
+- Root cause: The sub-agent took every reply of its loop as a finished task, and `delegate_parallel_tasks` wrote `ok` for every report that arrived.
+- Fix: A sub-agent whose first call was refused reports an error, and `delegate_parallel_tasks` reads the status from each report.
+  One that a cap stopped after some calls still reports success, with the reason in its text.
+- Avoid: When a loop ends with a message instead of an exception, check `turn_outcome` before you call the work done.
+- Locked by: `tests/integration/test_refused_sub_agent.py`.
