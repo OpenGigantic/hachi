@@ -85,7 +85,9 @@ def build_job_context(
             client = get_llm_client(str(payload.get("provider_id", "")))
             if client is not None:
                 purpose = "saving facts to memory"
-                ctx.llm_client = cap_job_client(client, session_id or "", purpose)
+                ctx.llm_client = cap_job_client(
+                    client, session_id or "", purpose, ledger_feature="extraction"
+                )
         except Exception:
             logger.warning("build_job_context: LLM client not available", exc_info=True)
 

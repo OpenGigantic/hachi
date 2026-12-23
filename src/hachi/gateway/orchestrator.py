@@ -31,6 +31,7 @@ from hachi.core.agent import (
     TurnContext,
     build_stable_base,
     cap_session_client,
+    cap_title_client,
     read_ending,
 )
 from hachi.core.config import (
@@ -3032,7 +3033,7 @@ def boot_agent(
     session._sub_agent_client = sub_agent_client  # closed on shutdown alongside the main client
     title_client = session_background_client(settings, Capability.TITLE_GENERATION, client)
     caps = (max_session_tokens, max_session_cost_usd)
-    session._title_client = cap_session_client(title_client, cost_tracker, caps, "a session title")
+    session._title_client = cap_title_client(title_client, cost_tracker, caps)
     memory._llm_client = cap_session_client(
         summary_client, cost_tracker, caps, "a conversation summary", ledger_feature="compaction"
     )

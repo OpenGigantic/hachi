@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         SpendCapReachedError,
         cap_job_client,
         cap_session_client,
+        cap_title_client,
     )
     from hachi.core.agent._delegation_terms import (
         DelegationTerms,
@@ -59,6 +60,7 @@ _EXPORTS = {
     "SpendCapReachedError": "_background_calls",
     "cap_job_client": "_background_calls",
     "cap_session_client": "_background_calls",
+    "cap_title_client": "_background_calls",
     "DelegationTerms": "_delegation_terms",
     "delegate_on": "_delegation_terms",
     "delegation_terms": "_delegation_terms",
@@ -119,6 +121,7 @@ __all__ = [
     "build_stable_base",
     "cap_job_client",
     "cap_session_client",
+    "cap_title_client",
     "delegate_on",
     "delegation_terms",
     "fit_in_json",

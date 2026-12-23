@@ -6134,3 +6134,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   `/model` asks `chat_model`.
 - Avoid: Take a fact about a turn from the turn, not from the settings.
 - Locked by: `test_the_history_and_the_model_command_name_the_model_that_answers`.
+
+### BB-569: A title or a fact that broke off was paid for and not counted
+
+- Symptom: When the connection broke during the answer to a call for a title or for facts, `/spend` and the caps left that call out.
+  The job for facts tries again several times, so each of those tries was missing.
+- Root cause: These two calls are counted by the code that reads the reply, and there was no reply to read.
+- Fix: The client that keeps these calls under the caps (`CappedClient`) counts them all, and the code that reads the reply leaves it to that client.
+- Avoid: Count a call where it's sent, not where its reply is read.
+- Locked by: `test_a_title_whose_answer_breaks_off_is_counted`, `test_facts_whose_answer_breaks_off_are_counted`.

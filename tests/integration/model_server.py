@@ -38,6 +38,8 @@ class ModelServer(ThreadingHTTPServer):
         self.refuses_tools = False
         self.fails_extraction = False
         self.missing_models: set[str] = set()
+        # A text whose requests get only the first half of an answer.
+        self.cuts_off = ""
         self.answer = "Noted."
         self.title = "A short text"
         self.facts = NODES
@@ -99,7 +101,13 @@ class ModelHandler(BaseHTTPRequestHandler):
                 "body": body,
             }
         )
-        if extracts and self.server.fails_extraction:
+        if self.server.cuts_off and self.server.cuts_off in body:
+            answer = self._openai_reply(request, extracts).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer[: len(answer) // 2])
+        elif extracts and self.server.fails_extraction:
             self._send(500, json.dumps({"error": {"message": "The server is overloaded."}}))
         elif request["model"] in self.server.missing_models:
             self._send(404, json.dumps({"error": {"message": "There is no such model."}}))

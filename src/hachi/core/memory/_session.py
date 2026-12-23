@@ -171,7 +171,10 @@ def _record_extraction_spend(llm_client: Any, response: Any) -> None:
     """Record a fact-extraction LLM call's spend in the durable daily ledger.
 
     Background extraction then counts toward /spend and the daily cap (BB-31).
+    A client that counts its calls has done it already (BB-569).
     """
+    if getattr(llm_client, "counts_spending", False) is True:
+        return
     try:
         from hachi.core.llm import record_background_usage
 
