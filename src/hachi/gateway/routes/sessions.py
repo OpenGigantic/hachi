@@ -25,6 +25,7 @@ from hachi.gateway.schemas.sessions import (
     SessionMessageResponse,
 )
 from hachi.gateway.session_stream import StreamWindow, session_event_stream
+from hachi.gateway.session_view import SessionView
 from hachi.gateway.shared_services import resolve_session_store
 from hachi.gateway.slash_commands import handle_slash_command
 
@@ -168,8 +169,9 @@ def _add_session_routes(
         caller_hash = _require_auth(request)
 
         def _read_state() -> object:
-            _check_session_ownership(session_id, caller_hash)
-            return control_plane.session_state(session_id)
+            target = SessionView(control_plane, session_id, caller_hash).target()
+            _check_session_ownership(target, caller_hash)
+            return control_plane.session_state(target)
 
         return await anyio.to_thread.run_sync(_read_state)
 
@@ -200,7 +202,10 @@ def _add_message_routes(
     def _run_turn(
         session_id: str, payload: SessionMessageRequest, request: Request
     ) -> dict[str, Any]:
-        _check_session_ownership(session_id, _require_auth(request))
+        caller_hash = _require_auth(request)
+        sessions = control_plane.saved_sessions
+        target = sessions.message_target(session_id, caller_hash) if sessions else session_id
+        _check_session_ownership(target, caller_hash)
         # Ingress idempotency: a duplicate POST (client retry, reconnect, or
         # double-click) carrying the same key replays the prior turn's
         # response instead of re-running the whole turn (no double spend, no duplicate
@@ -208,19 +213,22 @@ def _add_message_routes(
         idem_key = (request.headers.get("Idempotency-Key") or payload.idempotency_key or "").strip()
         store = resolve_session_store() if idem_key else None
         if store is not None:
-            prior: dict[str, Any] | None = store.get_idempotent_response(session_id, idem_key)
+            prior: dict[str, Any] | None = store.get_idempotent_response(target, idem_key)
             if prior is not None:
                 return prior
         # Intercept slash commands before the LLM.
         slash_result: dict[str, Any] | None = handle_slash_command(control_plane, payload.prompt)
         if slash_result is not None:
             return slash_result
+        if sessions is not None:
+            sessions.resume(target, caller_hash)
         augmented = _build_augmented_prompt(payload.prompt, payload.attachment_ids)
         with person_attached():
-            result = control_plane.send_message(session_id=session_id, prompt=augmented)
+            result = control_plane.send_message(session_id=target, prompt=augmented)
+        result["session_id"] = session_id
         # Persist only on success (send_message raises on failure → left retryable).
         if store is not None:
-            store.save_idempotent_response(session_id, idem_key, result)
+            store.save_idempotent_response(target, idem_key, result)
         return result
 
 
@@ -237,8 +245,9 @@ def _add_control_routes(
         caller_hash = _require_auth(request)
 
         def _close() -> dict[str, Any]:
-            _check_session_ownership(session_id, caller_hash)
-            return control_plane.close_session(session_id)
+            view = SessionView(control_plane, session_id, caller_hash)
+            _check_session_ownership(view.target(), caller_hash)
+            return view.close()
 
         return await anyio.to_thread.run_sync(_close)
 
@@ -260,8 +269,13 @@ def _add_control_routes(
         in-process runtime is attached. It never returns a 5xx.
         """
         caller_hash = _require_auth(request)
-        await anyio.to_thread.run_sync(_check_session_ownership, session_id, caller_hash)
-        return control_plane.interrupt(session_id)
+
+        def _find_session() -> str:
+            target = SessionView(control_plane, session_id, caller_hash).target()
+            _check_session_ownership(target, caller_hash)
+            return target
+
+        return control_plane.interrupt(await anyio.to_thread.run_sync(_find_session))
 
     # POST /sessions/cleanup-empty
     # Deletes session rows that have no messages (ghost sessions accumulated before
@@ -315,15 +329,13 @@ def _persist_always_allow_rule(
 
 
 def _preflight_session_stream(
-    control_plane: GatewayControlPlane,
+    view: SessionView,
     _check_session_ownership: Callable[[str, str | None], None],
-    session_id: str,
-    caller_hash: str | None,
     after: int,
 ) -> None:
     """Verify ownership and validate stream readability off the event loop."""
-    _check_session_ownership(session_id, caller_hash)
-    control_plane.read_session_events(session_id=session_id, after=after, limit=1)
+    _check_session_ownership(view.target(), view.caller_hash)
+    view.read_events(after, 1)
 
 
 def _add_history_routes(
@@ -368,11 +380,9 @@ def _add_history_routes(
         # B5: session_transcript and cold ownership hydration hit SQLite, so
         # offload to a worker thread so SSE keepalives stay responsive.
         def _fetch_transcript() -> dict[str, object] | None:
-            _check_session_ownership(session_id, caller_hash)
-            transcript: dict[str, object] | None = control_plane.session_transcript(
-                session_id=session_id, limit=limit
-            )
-            return transcript
+            view = SessionView(control_plane, session_id, caller_hash)
+            _check_session_ownership(view.target(), caller_hash)
+            return view.transcript(limit)
 
         result = await anyio.to_thread.run_sync(_fetch_transcript)
         if result is None:
@@ -418,10 +428,9 @@ def _add_history_routes(
         # B5: thread the whole call so ownership hydration and history synthesis
         # stay off the event loop.
         def _read_events() -> dict[str, Any]:
-            _check_session_ownership(session_id, caller_hash)
-            return control_plane.read_session_events(
-                session_id=session_id, after=after, limit=limit
-            )
+            view = SessionView(control_plane, session_id, caller_hash)
+            _check_session_ownership(view.target(), caller_hash)
+            return view.read_events(after, limit)
 
         return await anyio.to_thread.run_sync(_read_events)
 
@@ -442,20 +451,16 @@ def _add_history_routes(
         # C1 + ADR-0007: offload ownership hydration and stream preflight together
         # so SQLite history reads never block the event loop before streaming starts.
         caller_hash = _require_auth(request)
+        view = SessionView(control_plane, session_id, caller_hash)
         await anyio.to_thread.run_sync(
-            _preflight_session_stream,
-            control_plane,
-            _check_session_ownership,
-            session_id,
-            caller_hash,
-            after,
+            _preflight_session_stream, view, _check_session_ownership, after
         )
 
         window = StreamWindow(
             after=after, poll_interval=poll_interval, max_idle_cycles=max_idle_cycles
         )
         return StreamingResponse(
-            session_event_stream(control_plane, request, session_id, window),
+            session_event_stream(control_plane, request, session_id, window, view),
             media_type="text/event-stream",
             headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
         )

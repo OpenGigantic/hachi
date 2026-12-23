@@ -1,4 +1,4 @@
-"""Fixtures for tests that check which model provider received the user's text."""
+"""Fixtures for the integration tests: fake model servers, and a gateway that uses one."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from hachi.gateway.orchestrator import AgentSession, boot_agent
+from tests.integration.gateway_restarts import World, run_world
 from tests.integration.model_server import DECOY_KEYS, OWN_KEY, ModelServer
 
 
@@ -71,3 +72,10 @@ def boot() -> Iterator[Callable[[], AgentSession]]:
     yield _boot
     for session in sessions:
         session.shutdown()
+
+
+@pytest.fixture
+def world(isolated_hachi_home: Path) -> Iterator[World]:
+    """A temporary Hachi home whose settings use a fake model."""
+    with run_world() as running:
+        yield running

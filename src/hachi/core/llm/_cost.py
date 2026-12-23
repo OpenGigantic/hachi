@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from hachi.core.llm._client import TokenUsage
 from hachi.core.llm._spend_scope import SpendScope
+from hachi.core.llm._usage_cost import prompt_tokens, usage_cost
 
 if TYPE_CHECKING:
     from hachi.core.llm._routing.descriptor import Pricing
@@ -293,7 +294,7 @@ def record_background_usage(
         Estimated USD cost recorded (``0.0`` on a pricing miss or any error).
     """
     try:
-        cost = _usage_cost(usage, known_pricing(model, prompt_tokens=_prompt_tokens(usage)))
+        cost = usage_cost(usage, known_pricing(model, prompt_tokens=prompt_tokens(usage)))
         if cost <= 0:
             return 0.0
 
@@ -323,28 +324,6 @@ def record_background_usage(
     except Exception as exc:
         logger.warning("record_background_usage: failed for %s: %s", model, exc)
         return 0.0
-
-
-def _prompt_tokens(usage: TokenUsage) -> int:
-    return usage.input_tokens + usage.cache_read_tokens + usage.cache_creation_tokens
-
-
-def _usage_cost(usage: TokenUsage, pricing: tuple[float, float, float, float] | None) -> float:
-    """Return the USD cost of one call, or 0.0 when its model has no known price.
-
-    The input counters don't overlap: ``input_tokens`` is what the cache didn't hold, so
-    each counter is priced at its own rate. The cache multipliers are per-model, because
-    providers differ (Anthropic reads at about 0.1x, OpenAI at about 0.5x).
-    """
-    if pricing is None:
-        return 0.0
-    in_price, out_price, cache_read_mult, cache_write_mult = pricing
-    return (
-        usage.input_tokens * in_price
-        + usage.cache_read_tokens * in_price * cache_read_mult
-        + usage.cache_creation_tokens * in_price * cache_write_mult
-        + usage.output_tokens * out_price
-    ) / 1_000_000
 
 
 def pricing_for(model: str) -> tuple[float, float]:
@@ -483,6 +462,7 @@ class CostTracker:
         self._cache_creation = 0
         self._cost = 0.0
         self._calls = 0
+        self._carried_tokens = 0  # Used before this process resumed the session.
         self._registry = registry
         # What this session's loop shares with its sub-agents' loops about its caps.
         self.spend_scope = SpendScope(registry)
@@ -503,7 +483,7 @@ class CostTracker:
         module constants when no registry/descriptor pricing is available.
         """
         unpriced = (*_DEFAULT_PRICING, _CACHE_READ_MULTIPLIER, _CACHE_WRITE_MULTIPLIER)
-        return known_pricing(model, self._registry, _prompt_tokens(usage)) or unpriced
+        return known_pricing(model, self._registry, prompt_tokens(usage)) or unpriced
 
     def _provider_for_model(self, model: str) -> str:
         """Return the provider name for *model*, or ``""`` when unknown."""
@@ -529,7 +509,7 @@ class CostTracker:
                      e.g. ``"chat"``, ``"titling"``, ``"extraction"``, ``"compaction"``.
                      Unlabelled calls are bucketed under ``"unattributed"``.
         """
-        cost = _usage_cost(usage, self._resolve_pricing(model, usage))
+        cost = usage_cost(usage, self._resolve_pricing(model, usage))
 
         _feature = feature or "unattributed"
 
@@ -559,6 +539,18 @@ class CostTracker:
             facc[4] += cost
             facc[5] += 1
 
+    def carry_over(self, total_tokens: int, cost_usd: float) -> None:
+        """Count what a saved session used before, so its caps don't start again at zero.
+
+        Args:
+            total_tokens: The tokens it used. Their split by kind wasn't saved.
+            cost_usd: What they cost.
+        """
+        with self._lock:
+            self._carried_tokens += total_tokens
+            self._cost += cost_usd
+            self.spend_scope.recorded_usd += cost_usd  # The daily ledger holds it already.
+
     def cache_metrics(self, model: str, usage: TokenUsage) -> dict[str, float | int | str]:
         """Return one call's cache hit rate and cost breakdown, for observability.
 
@@ -584,12 +576,13 @@ class CostTracker:
 
     def snapshot(self) -> CostSnapshot:
         with self._lock:
+            new_tokens = self._input + self._output + self._cache_read + self._cache_creation
             return CostSnapshot(
                 input_tokens=self._input,
                 output_tokens=self._output,
                 cache_read_tokens=self._cache_read,
                 cache_creation_tokens=self._cache_creation,
-                total_tokens=self._input + self._output + self._cache_read + self._cache_creation,
+                total_tokens=self._carried_tokens + new_tokens,
                 estimated_cost_usd=self._cost,
                 call_count=self._calls,
             )

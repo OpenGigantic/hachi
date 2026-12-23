@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -90,6 +91,7 @@ class _RuntimeBase:
         # _chat_locks is guarded by _agents_lock for creation/deletion.
         self._chat_locks: dict[str, threading.Lock] = {}
         self._session_lifecycle_tokens: dict[str, object] = {}
+        self._resuming: dict[str, Future[AgentSession | None]] = {}  # Same guard.
         self._retiring_agents: dict[object, list[tuple[AgentSession, str, str]]] = {}
         # Set by _start_gateway_server so the first session boot resumes it.
         self._pending_resume_session_id: str | None = None
@@ -347,12 +349,11 @@ class _RuntimeBase:
         _shutdown_agent(agent, session_id, "stale session rehydration")
         return None
 
-    def _reload_agents(self, *, keep_conversation: bool = False) -> None:
+    def _reload_agents(self) -> None:
         """Reboot cached agents so provider changes apply to live sessions.
 
-        Replacements keep each session's chat lock, so queued turns use the
-        current agent. Failed boots leave the current agent in place. With
-        *keep_conversation*, a new agent knows what was said in its session.
+        Replacements keep each session's conversation and chat lock, so queued turns
+        use the current agent. Failed boots leave the current agent in place.
         """
         with self._agents_lock:
             sessions = list(self._agents.items())
@@ -373,7 +374,7 @@ class _RuntimeBase:
                 )
                 continue
 
-            carry_session(old, fresh, conversation=keep_conversation)
+            carry_session(old, fresh)
             with self._agents_lock:
                 replaced = self._agents.get(session_id) is old
                 if replaced:
@@ -502,11 +503,10 @@ class _RuntimeBase:
 
     def delete_session_record(self, session_id: str) -> bool:
         """Permanently delete a persisted session from the store. True if it existed."""
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return False
-        return bool(agent.delete_session(session_id))
+        deleted = self._with_session_store(
+            lambda s: s.delete_session(session_id), create_if_missing=False
+        )
+        return bool(deleted)
 
     def runtime_events(self, session_id: str | None, limit: int) -> list[dict[str, Any]]:
         if session_id:

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.config import get_hachi_paths
-from hachi.core.sessions import _modality_spend, _open, _turn_search
+from hachi.core.sessions import _modality_spend, _open, _session_links, _turn_search
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +161,7 @@ class SessionStore:
         _modality_spend.ensure_modality_spend_table(self._conn)
         self._migrate_schema()
         self.turns = _turn_search.TurnStore(self._conn, self._lock)
+        self.links = _session_links.SessionLinks(self._conn, self._lock)
 
     def _migrate_schema(self) -> None:
         """Apply additive migrations to databases created by older versions.
@@ -297,11 +298,14 @@ class SessionStore:
         """Mark a session as ended and record the final turn count.
 
         Flushes any pending message writes first so the turn count is accurate.
+        A session that another agent carries on is still open, so it isn't marked.
 
         Args:
             session_id: The session to close.
         """
         self.flush_sync()
+        if self.links.is_carried_on(session_id):
+            return
         now = datetime.datetime.now(datetime.UTC).isoformat()
 
         with self._lock:

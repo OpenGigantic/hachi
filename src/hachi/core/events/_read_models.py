@@ -10,6 +10,9 @@ from typing import Any
 from hachi.core.events._taxonomy import RuntimeEvent
 from hachi.core.security import redact_secrets
 
+#: How many event numbers each run of a session has to itself. No run gets near it.
+EVENTS_PER_RUN = 10_000_000
+
 
 def _looks_like_error(text: str) -> bool:
     """Heuristic: does a tool-result preview describe a failure?"""
@@ -236,6 +239,21 @@ class RuntimeReadModelStore:
         # numbers that paging clients poll against.
         self._sequence = 0
         self._activity = _IDLE_ACTIVITY
+
+    def start_run(self, run: int) -> None:
+        """Number this run's events above those of every earlier run of the session.
+
+        A client pages through events with the last number it saw, also after a restart
+        (BB-353). The events recorded so far are renumbered, so call this before a client
+        can read them.
+
+        Args:
+            run: Which run of the session this is, starting at 1.
+        """
+        first = run * EVENTS_PER_RUN
+        with self._lock:
+            self._events = [replace(e, sequence=first + e.sequence) for e in self._events]
+            self._sequence += first
 
     def append_event(self, event: RuntimeEvent) -> None:
         with self._lock:

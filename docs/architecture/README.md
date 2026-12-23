@@ -94,7 +94,7 @@ Three-layer split:
 | Layer | Location | Purpose |
 |-------|----------|---------|
 | Active context | In-memory message history | Managed per-turn by `MemoryManager`; compacted asynchronously via the jobs queue |
-| SessionStore | `state_dir/sessions.db` (SQLite) | Per-session transcript; every turn appended |
+| SessionStore | `state_dir/sessions.db` (SQLite) | Per-session transcript; every turn appended, also after a restart |
 | Long-term memory | `.og` files in `data_dir/memory/`, indexed in `state_dir/memory_index.db` | Long-lived facts: the user's profile, the agent's directives, workspace facts, and past-session episodes ([memory guide](../guides/memory.md)) |
 
 Memory writes go through the jobs queue (`src/hachi/jobs/queue/`), never inline during the turn.
@@ -156,6 +156,7 @@ FastAPI control plane exposing:
 
 - `POST /sessions`: create a session (lazy-boots the agent)
 - `POST /sessions/{id}/messages`: send a message; returns JSON.
+  After a restart, the owner's first message to a saved session starts its agent again.
   `outcome` says how the turn ended, and `notice` says why when there is no answer from the model.
   Show `notice` instead of `response` when it is there.
   The `session.chat.completed` event has both fields too.

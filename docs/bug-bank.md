@@ -3993,6 +3993,19 @@ When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking t
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
 -->
 
+### BB-353: A restart of the gateway ended every conversation for its clients
+
+- Symptom: After a restart, a message sent to a session's id got `unknown_session`, and one sent to the id from the session list got `session_expired`.
+  The web UI said "Session refreshed" and went on in a new conversation without the history.
+- Root cause: The gateway kept the ids it gave to clients in memory only.
+  The conversation was saved under another id, and nothing on disk linked the two.
+- Fix: `src/hachi/core/sessions/_session_links.py` saves the client's id with the conversation.
+  The first message after a restart starts an agent in `src/hachi/gateway/saved_sessions.py` that carries on in the same row, with its cost, title, owner, and surface.
+  Only the saved owner can do that, and everyone else gets the answer for an unknown id.
+- Avoid: An id that you give to a client has to work after a restart, so save it with what it names.
+  Test a restart with a second gateway in the same home, not with the one that still has the session in memory.
+- Locked by: `tests/integration/test_session_resume.py`, `tests/integration/test_session_resume_access.py`, and `tests/unit/core/sessions/test_session_links.py`.
+
 ### BB-361: "Always allow" in the web chat saved a rule that nothing reads
 
 - Symptom: The chat's "Always allow" wrote an `always_allow` entry to `settings.toml` and promised never to ask again, but Hachi asked again in the next session.
@@ -4068,3 +4081,26 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When a limit protects the prompt, apply it where the prompt is built, not where a fact is saved.
   Test a limit with everything that writes to the same place, in the order in which it happens.
 - Locked by: `tests/unit/core/test_memory_profiles.py`.
+### BB-378: The web UI kept asking to send a message that had been answered
+
+- Symptom: When a saved session couldn't take a message, the web UI sent the message again in a new one.
+  The reply came, but the chat kept the notice that asks you to send your message again, with a "Retry" button.
+- Root cause: `Conversation.tsx` built its message list again only when a message was added or while one was streaming, and this reply arrives in one piece in a message that is already there.
+  `retriedPromptMessages` also left that message marked as failed.
+- Fix: The list follows the text of its last message, streaming or not, and the reply clears the failed mark.
+- Avoid: When you list what a memoized value depends on, include every way its data changes, not only the common one.
+- Locked by: `frontend/tests/expired-session-reply.test.tsx`.
+
+### BB-379: A provider change emptied every live conversation
+
+- Symptom: After you changed the provider in the settings, the next message of an open conversation was answered without its history.
+  The session list showed the conversation as ended and a new one without an owner next to it.
+  A client that followed the events by number saw no more of them.
+- Root cause: The change starts a new agent for each live session, and `_reload_agents` started it without the session's saved conversation.
+  `carry_session` could hand over the messages, but it kept only those stored as plain text, and Hachi's replies are stored as lists of blocks.
+- Fix: A new agent for a live session carries on in the same row, like one after a restart (BB-353), and every reload uses `carry_session`.
+  It hands over the replies too, and again before the new agent's first turn, because the old agent can still be answering during the change.
+  `end_session` leaves a row alone that a later agent carries on.
+- Avoid: When you replace an object that holds state, list what it holds and test each part after the change, also with a turn running.
+  Check both sides of a conversation, because a test that counts only the user's messages passes without the replies.
+- Locked by: `tests/integration/test_provider_change.py` and `tests/unit/core/sessions/test_session_links.py`.

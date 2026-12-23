@@ -272,7 +272,7 @@ class _ConfigMixin(_RuntimeBase):
                 raise GatewayProtocolError(f"the permission tier can't be saved: {exc}") from exc
             _show_tier_in_force(saved)
             # An open session has the old tier's gate and tools.
-            self._reload_agents(keep_conversation=True)
+            self._reload_agents()
         return saved
 
     def update_memory(self, payload: dict[str, Any]) -> dict[str, Any]:

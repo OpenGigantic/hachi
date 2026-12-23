@@ -1,0 +1,220 @@
+"""The link between a gateway session and the conversation it is saved as.
+
+A gateway session has an id of its own, which its clients use. ``sessions.db`` keeps that
+id next to the conversation, so a gateway that restarts can carry on where a client left
+off (BB-353).
+"""
+
+from __future__ import annotations
+
+import datetime
+import sqlite3
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import threading
+
+_COLUMNS = {
+    "gateway_session_id": "TEXT",
+    "closed_at": "TEXT",
+    "runs": "INTEGER NOT NULL DEFAULT 0",
+    "surface": "TEXT",
+}
+_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_sessions_gateway_session_id ON sessions(gateway_session_id)"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SavedSession:
+    """A saved conversation, and who may carry it on.
+
+    Attributes:
+        saved_id: The conversation's id in ``sessions.db``.
+        gateway_id: The id that gateway clients use for it. A conversation from before
+            the link was kept has none, so this is its saved id.
+        owner_token_hash: The digest of the token that created it, or None if none was saved.
+        is_closed: Whether a client closed it, which is final.
+    """
+
+    saved_id: str
+    gateway_id: str
+    owner_token_hash: str | None
+    is_closed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ReopenedSession:
+    """What an agent needs to know to carry on a saved conversation.
+
+    Attributes:
+        run: How many agents have run this conversation, including the new one.
+        total_tokens: The tokens it has used so far.
+        total_cost_usd: What it has cost so far.
+        has_title: Whether it has a title already.
+        surface: Where its messages are sent from, such as ``web``. It is ``api`` when that
+            wasn't saved, so nobody's text passes for what the user typed.
+    """
+
+    run: int
+    total_tokens: int
+    total_cost_usd: float
+    has_title: bool
+    surface: str
+
+
+class SessionLinks:
+    """Which gateway session each saved conversation belongs to."""
+
+    def __init__(self, conn: sqlite3.Connection, lock: threading.Lock) -> None:
+        """Use an open ``sessions.db``, and add the link's columns if it has none.
+
+        Args:
+            conn: The session store's connection, with its tables created.
+            lock: The lock that guards the connection.
+        """
+        self._conn = conn
+        self._lock = lock
+        self._runs: dict[str, int] = {}  # The run that this store's agent started, by saved id.
+        if self._missing_columns():
+            self._add_columns()
+
+    def _missing_columns(self) -> list[str]:
+        found = {row[1] for row in self._conn.execute("PRAGMA table_info(sessions)")}
+        return [name for name in _COLUMNS if name not in found]
+
+    def _add_columns(self) -> None:
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for name in self._missing_columns():  # Another process may have added them.
+                conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {_COLUMNS[name]}")
+            conn.execute(_INDEX)
+            conn.commit()
+        except sqlite3.Error:
+            conn.rollback()
+            raise
+
+    def link(self, saved_id: str, gateway_id: str) -> int:
+        """Save which gateway session a new conversation belongs to, and return its run, 1.
+
+        Args:
+            saved_id: The conversation, which has just started.
+            gateway_id: The gateway session. It moves here if it had another conversation.
+        """
+        with self._lock:
+            self._conn.execute(
+                "UPDATE sessions SET gateway_session_id = NULL WHERE gateway_session_id = ?",
+                (gateway_id,),
+            )
+            self._conn.execute(
+                "UPDATE sessions SET gateway_session_id = ?, runs = 1 WHERE id = ?",
+                (gateway_id, saved_id),
+            )
+            self._conn.commit()
+            self._runs[saved_id] = 1
+        return 1
+
+    def save_surface(self, gateway_id: str, surface: str) -> None:
+        """Save where the messages of a gateway session are sent from.
+
+        Args:
+            gateway_id: The gateway session.
+            surface: What its client said when it opened the session, such as ``web``.
+        """
+        with self._lock:
+            self._conn.execute(
+                "UPDATE sessions SET surface = ? WHERE gateway_session_id = ?",
+                (surface, gateway_id),
+            )
+            self._conn.commit()
+
+    def find(self, session_id: str) -> SavedSession | None:
+        """Return the saved conversation that *session_id* names, or None.
+
+        Args:
+            session_id: A saved id or a gateway session's id.
+        """
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, COALESCE(gateway_session_id, id), owner_token_hash, closed_at"
+                " FROM sessions WHERE id = ? OR gateway_session_id = ? LIMIT 1",
+                (session_id, session_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return SavedSession(str(row[0]), str(row[1]), row[2], row[3] is not None)
+
+    def reopen(self, saved_id: str, gateway_id: str, model: str) -> ReopenedSession | None:
+        """Start another run of a conversation, for an agent that carries it on.
+
+        Args:
+            saved_id: The conversation.
+            gateway_id: The gateway session the agent serves.
+            model: The model the agent uses.
+
+        Returns:
+            Where the conversation stands, or None when it isn't this gateway session's,
+            so the agent needs a conversation of its own.
+        """
+        with self._lock:
+            updated = self._conn.execute(
+                "UPDATE sessions SET runs = runs + 1, ended_at = NULL, model = ?"
+                " WHERE id = ? AND COALESCE(gateway_session_id, id) = ?",
+                (model, saved_id, gateway_id),
+            )
+            reopened = self._read_locked(saved_id) if updated.rowcount else None
+            self._conn.commit()
+            if reopened is not None:
+                self._runs[saved_id] = reopened.run
+        return reopened
+
+    def read(self, saved_id: str) -> ReopenedSession | None:
+        """Return where a conversation stands now, or None if it was deleted.
+
+        Args:
+            saved_id: The conversation.
+        """
+        with self._lock:
+            return self._read_locked(saved_id)
+
+    def _read_locked(self, saved_id: str) -> ReopenedSession | None:
+        row = self._conn.execute(
+            "SELECT runs, COALESCE(total_tokens, 0), COALESCE(total_cost_usd, 0), title,"
+            " COALESCE(surface, 'api') FROM sessions WHERE id = ?",
+            (saved_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        run, total_tokens, total_cost_usd, title, surface = row
+        return ReopenedSession(run, total_tokens, total_cost_usd, bool(title), surface)
+
+    def is_carried_on(self, saved_id: str) -> bool:
+        """Return whether another agent has carried on a conversation of this store's agent.
+
+        The conversation hasn't ended then, although this store's agent has (BB-379).
+
+        Args:
+            saved_id: The conversation.
+        """
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT runs FROM sessions WHERE id = ?", (saved_id,)
+            ).fetchone()
+            return row is not None and row[0] > self._runs.get(saved_id, row[0])
+
+    def close(self, saved_id: str) -> bool:
+        """Mark a conversation as closed by its client, and return whether it was open.
+
+        Args:
+            saved_id: The conversation. Its history stays readable.
+        """
+        now = datetime.datetime.now(datetime.UTC).isoformat()
+        with self._lock:
+            updated = self._conn.execute(
+                "UPDATE sessions SET closed_at = ? WHERE id = ? AND closed_at IS NULL",
+                (now, saved_id),
+            )
+            self._conn.commit()
+        return updated.rowcount > 0
