@@ -110,19 +110,9 @@ class _SkillsMixin(_RuntimeBase):
             return cached
         try:
             from hachi.core.config import get_hachi_paths
-            from hachi.og_engine.engine import SkillEngine
+            from hachi.gateway.skill_library import load_skill_library
 
-            engine = SkillEngine(agent_role="orchestrator")
-            skills_dir = get_hachi_paths().skills_dir
-            try:
-                engine.load_directory(skills_dir)
-            except OSError:
-                logging.getLogger(__name__).debug(
-                    "standalone OG engine: workspace load skipped", exc_info=True
-                )
-            default_skills_dir = Path(__file__).parents[2] / "default_skills"
-            if default_skills_dir.exists():
-                engine.load_defaults(default_skills_dir, overrides_dir=skills_dir)
+            engine = load_skill_library(get_hachi_paths().skills_dir)
             self._og_engine_cache = engine
             return engine
         except Exception:

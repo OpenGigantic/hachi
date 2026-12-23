@@ -4433,3 +4433,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   The memory commands print whole ids, a removal of something unknown exits with 1, and `config-set` and `config-get` know the switches.
 - Avoid: Test a command with the output of the command that comes before it, not with a value that the test made up.
 - Locked by: `tests/unit/cli/test_schedule_names.py`, `tests/unit/cli/test_ask_before_settings.py`, `tests/test_memory_cli_crud.py`, and `tests/test_cli_creds_and_og.py`.
+
+### BB-448: `hachi skill list` found no skills while the web library showed 65
+
+- Symptom: On a new computer, `hachi skill list`, `show`, `search`, and the other lookups found nothing, or left out the skills of optional packs.
+- Root cause: They read only the user's skills folder, which is empty until a session or the setup fills it.
+  Sessions and the web library also load the skills that Hachi brings along, each with its own copy of that code.
+- Fix: `load_skill_library` in `gateway/skill_library.py` loads both, and sessions, the web library, and the commands that look up a skill call it.
+  `hachi skill graph`, `viz`, and `report` still cover only the user's folder.
+- Avoid: Two views of the same thing load it with the same function.
+- Locked by: `tests/unit/cli/test_skill_library_commands.py`.
