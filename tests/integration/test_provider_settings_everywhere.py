@@ -279,3 +279,17 @@ def test_a_model_without_a_key_is_not_named_as_the_one_in_use(
 
     assert [model for model, _key in chosen.chats] == ["new"]
     assert "[routing]" not in said
+
+
+def test_a_model_can_be_set_when_the_address_of_another_provider_is_broken(
+    decoy: ModelServer, chosen: ModelServer
+) -> None:
+    """BB-559: no client can be built for this address, and the command asks which model is used."""
+    claude = '[providers.claude]\nkind = "anthropic"\napi_key_env = "CHOSEN_KEY"\n'
+    claude += 'base_url = "http://\\u0001"\n'
+    default = '[routing]\ndefault_model = "claude-haiku-5-5"\n'
+    configure(chosen, "openai-compatible", "own", more=default + claude)
+
+    result = CliRunner().invoke(app, ["config-set", "provider.model", "new"])
+
+    assert (result.exit_code, load_effective_config().provider.model) == (0, "new")

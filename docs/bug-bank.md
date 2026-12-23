@@ -6012,4 +6012,4 @@ The agent pays far more attention to a comment beside the function than to a doc
   `chat_model` repeated the rules of the router and left out that a client can't be built without a key.
 - Fix: `RoutingPolicy.candidates` leaves out empty names, also for background calls, and `chat_model` asks a real `ModelRouter`.
 - Avoid: Ask the code that decides instead of writing its rules down a second time.
-- Locked by: `test_the_first_name_in_a_saved_list_is_used`, `test_an_empty_name_for_background_calls_is_ignored`, `test_an_empty_name_before_the_pricier_model_does_not_hide_it`, `test_a_model_without_a_key_is_not_named_as_the_one_in_use`.
+- Locked by: `test_the_first_name_in_a_saved_list_is_used`, `test_an_empty_name_for_background_calls_is_ignored`, `test_an_empty_name_before_the_pricier_model_does_not_hide_it`, `test_a_model_without_a_key_is_not_named_as_the_one_in_use`, `test_a_model_can_be_set_when_the_address_of_another_provider_is_broken`.
