@@ -6058,13 +6058,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   Ctrl+Q and Ctrl+C on the keyboard of the full-screen chat weren't affected.
 - Root cause: The signal raised `KeyboardInterrupt` inside the turn, which is saved only at its end.
   In a service, `AgentSession.shutdown` closed the store before it stopped the turn in the other thread.
+  A service with several sessions would have waited for one turn after another.
 - Fix: A signal during a turn calls `AgentSession.end_turns`, which stops the turn like a Stop does, and Hachi leaves once the turn is saved.
   `shutdown` does the same and waits up to 12 seconds for the turn before it closes anything.
   Tools and sub-agents in other threads see that flag too.
+  A service sets the flag in all its sessions before it waits for the first one.
 - Avoid: Don't raise an exception into a turn to end it.
   Stop it, let it save what it has, and then leave.
   A SIGKILL, a second signal after 3 seconds, or a turn that takes longer than 12 seconds to end still loses it.
-- Locked by: `test_a_single_task_that_is_stopped_keeps_what_it_has`, `test_a_chat_that_is_stopped_during_an_answer_keeps_what_it_has`, `test_a_service_that_is_stopped_during_an_answer_keeps_what_it_has`, `test_a_stop_during_a_command_keeps_the_question_and_what_it_cost`.
+- Locked by: `test_a_single_task_that_is_stopped_keeps_what_it_has`, `test_a_chat_that_is_stopped_during_an_answer_keeps_what_it_has`, `test_a_service_that_is_stopped_during_an_answer_keeps_what_it_has`, `test_a_stop_during_a_command_keeps_the_question_and_what_it_cost`, `test_a_shutdown_stops_every_turn_before_it_waits_for_one`.
 
 ### BB-561: A scheduled run on the command line had no orderly end
 
@@ -6111,3 +6113,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   A note without a text doesn't count as a step of a sub-agent.
 - Avoid: What runs after a Stop or a limit must not call the model.
 - Locked by: `test_a_stop_before_any_text_leaves_no_two_questions_in_a_row`, `test_a_stop_does_not_pay_for_a_summary_of_a_long_history`.
+
+### BB-566: One model without a key made chats ignore the whole list
+
+- Symptom: With a list such as `reasoning = ["claude-haiku-5-5", "big"]` and no key for Claude, chats used neither `big` nor any other model of the list, but the default model.
+  It was the same when the model without a key was the second or third one, and with a server address that no client accepts.
+  An image or a summary lost its list the same way.
+- Root cause: `ModelRouter` built the clients of the first three models together, and one error ended the whole selection.
+- Fix: The router leaves out a model that can't have a client, says so in the log, and gives its place to the next one.
+  Only a list without any usable model leads to the default model.
+- Avoid: When a list exists so that one entry can stand in for another, handle the failure of each entry on its own.
+- Locked by: `test_a_list_works_without_the_model_that_has_no_key`, `TestModelsWithoutAClient` in `tests/test_routing_router.py`.

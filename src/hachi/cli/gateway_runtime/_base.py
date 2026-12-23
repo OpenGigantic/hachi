@@ -529,4 +529,6 @@ class _RuntimeBase:
             agents = list(self._agents.values())
             self._agents.clear()
         for agent in agents:
+            agent.end_turns()  # All of them first, so that the waits don't add up (BB-560).
+        for agent in agents:
             _shutdown_agent(agent, None, "runtime shutdown")

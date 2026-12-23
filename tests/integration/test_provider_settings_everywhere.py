@@ -258,8 +258,7 @@ def test_the_first_name_in_a_saved_list_is_used(
     "routing",
     [
         'default_model = "claude-haiku-5-5"',
-        'capabilities.reasoning = ["claude-haiku-5-5", "big"]',
-        'capabilities.reasoning = ["big", "claude-haiku-5-5"]',
+        'capabilities.reasoning = ["claude-haiku-5-5"]',
     ],
 )
 def test_a_model_without_a_key_is_not_named_as_the_one_in_use(
@@ -279,6 +278,31 @@ def test_a_model_without_a_key_is_not_named_as_the_one_in_use(
 
     assert [model for model, _key in chosen.chats] == ["new"]
     assert "[routing]" not in said
+
+
+@pytest.mark.parametrize(
+    "access", ["", 'base_url = "http://\\u0001"\napi_key_env = "CHOSEN_KEY"\n']
+)
+@pytest.mark.parametrize("listed", [["claude-haiku-5-5", "big"], ["big", "claude-haiku-5-5"]])
+def test_a_list_works_without_the_model_that_has_no_key(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Callable[[], AgentSession],
+    monkeypatch: pytest.MonkeyPatch,
+    listed: list[str],
+    access: str,
+) -> None:
+    """BB-566: one model without a key or with a broken address made chats ignore the list."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    routing = f"[routing]\ncapabilities.reasoning = {json.dumps(listed)}\n"
+    claude = f'[providers.claude]\nkind = "anthropic"\n{access}'
+    configure(chosen, "openai-compatible", "own", more=routing + claude)
+
+    said = CliRunner().invoke(app, ["config-set", "provider.model", "new"]).output
+    boot().chat("Hello")
+
+    assert [model for model, _key in chosen.chats] == ["big"]
+    assert "[routing]" in said and "big" in said
 
 
 def test_a_model_can_be_set_when_the_address_of_another_provider_is_broken(

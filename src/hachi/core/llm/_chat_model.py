@@ -5,8 +5,6 @@ from __future__ import annotations
 from contextlib import suppress
 from typing import TYPE_CHECKING
 
-import httpx
-
 from hachi.core.llm._routing import (
     Capability,
     ModelRegistry,
@@ -14,15 +12,13 @@ from hachi.core.llm._routing import (
     NoRouteError,
     RoutingPolicy,
 )
+from hachi.core.llm._routing.router import CLIENT_ERRORS
 from hachi.core.providers import ProviderRegistry
 from hachi.core.resilience import RetryPolicy
 from hachi.core.security import create_default_secret_store
 
 if TYPE_CHECKING:
     from hachi.core.config import ResolvedConfig
-
-# Without a key, or with a broken address, no client can be built for a model.
-_NOT_USABLE = (NoRouteError, ValueError, httpx.InvalidURL)
 
 
 def chat_model(config: ResolvedConfig) -> str:
@@ -37,9 +33,9 @@ def chat_model(config: ResolvedConfig) -> str:
     models = ModelRegistry.build(config, providers)
     policy = RoutingPolicy.from_config(config).derive_auto_policy(models)
     router = ModelRouter(models, policy, providers, RetryPolicy.from_config(config))
-    with suppress(*_NOT_USABLE):
+    with suppress(NoRouteError):
         return router.select(Capability.REASONING).descriptor.id
-    with suppress(*_NOT_USABLE):
+    with suppress(NoRouteError, *CLIENT_ERRORS):
         router.default_client()
         return policy.default_model
     return config.provider.model
