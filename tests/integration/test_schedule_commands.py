@@ -1,17 +1,21 @@
-"""`hachi schedule run-due` and `run-now`, with a real agent and a fake model."""
+"""Schedules outside the gateway: `hachi schedule` and the plain REPL, with a fake model."""
 
 from __future__ import annotations
 
 import json
+import threading
+import time
 from datetime import UTC, datetime, timedelta
+from functools import partialmethod
 from pathlib import Path
 
+import pytest
 from click.testing import Result
 from typer.testing import CliRunner
 
 from hachi.cli.main import app
 from hachi.core.config import get_hachi_paths
-from hachi.jobs.scheduler import Schedule, Scheduler, ScheduleStore
+from hachi.jobs.scheduler import Schedule, Scheduler, ScheduleRunner, ScheduleStore
 from tests.integration.gateway_restarts import World, set_tier, sql
 
 
@@ -92,3 +96,26 @@ def test_run_now_leaves_a_run_in_progress_alone(world: World) -> None:
     assert "running already" in ran.output
     assert world.model.requests == []
     gateway.mark_fired(schedule, datetime.now(UTC))
+
+
+def test_the_plain_repl_runs_the_schedules_until_it_ends(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It has no gateway, so it looks for due schedules itself."""
+    often = partialmethod(ScheduleRunner.__init__, tick_interval_seconds=0.05)
+    monkeypatch.setattr(ScheduleRunner, "__init__", often)
+    schedule = _add("weather", "Look at the sky.")
+
+    def _exit_after_the_run(_question: str) -> str:
+        deadline = time.monotonic() + 20
+        while not _scheduler().list_schedules()[0].run_count and time.monotonic() < deadline:
+            threading.Event().wait(0.02)
+        return "exit"
+
+    monkeypatch.setattr("hachi.cli.launch.Prompt.ask", _exit_after_the_run)
+    ended = CliRunner().invoke(app, ["run", "--repl"])
+
+    assert ended.exit_code == 0, ended.output
+    [run] = _scheduler().runs(schedule.schedule_id)
+    assert run.outcome == "completed"
+    assert not any(thread.name == "schedule-runner" for thread in threading.enumerate())

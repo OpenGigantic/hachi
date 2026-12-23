@@ -219,6 +219,8 @@ def test_a_failed_run_is_recorded_with_its_error(world: World) -> None:
     assert run["outcome"] == "failed"
     assert run["detail"]
     assert (failed["label"], failed["error"]) == ("report", run["detail"])
+    assert run["session_id"] == sql("SELECT id FROM sessions")[0][0]
+    assert run["cost_usd"] == 0
 
 
 def test_a_run_that_reaches_a_cap_is_not_completed(world: World) -> None:

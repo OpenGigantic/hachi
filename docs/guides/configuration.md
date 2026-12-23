@@ -723,6 +723,7 @@ The `--repl` session runs them too.
 One run goes on at a time, and Hachi looks for due schedules every 30 seconds.
 
 Each run gets an agent of its own, which starts without the history of any chat or earlier run.
+Like a new chat, it can still recall [what Hachi remembers](memory.md) about the task.
 The messages of all runs of a schedule are saved in one conversation, which has the schedule's name.
 "Run now" in the web UI is an exception: while a chat is open, it runs in the chat that was opened first.
 

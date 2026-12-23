@@ -270,7 +270,10 @@ def _print_problem(schedule: Schedule, result: RunResult) -> None:
 
 def _print_run(run: ScheduleRun) -> None:
     """Print one of a schedule's last runs, and the conversation that holds it."""
-    console.print(f"  {run.started_at}: {_ENDINGS[run.outcome]}. {escape(run.detail)}")
+    ending = (
+        f"{_ENDINGS[run.outcome]}. {escape(run.detail)}" if run.detail else _ENDINGS[run.outcome]
+    )
+    console.print(f"  {run.started_at}: {ending}")
     if run.session_id is not None:
         console.print(f"    [dim]Conversation: {run.session_id}[/dim]")
 

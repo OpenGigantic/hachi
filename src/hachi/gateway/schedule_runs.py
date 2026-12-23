@@ -81,9 +81,15 @@ def _find_conversation(gateway_id: str) -> str | None:
 
 
 def send_task(agent: AgentSession, schedule: Schedule) -> RunResult:
-    """Send the schedule's task to *agent*, deliver the reply, and return how it went."""
+    """Send the schedule's task to *agent*, deliver the reply, and return how it went.
+
+    A turn that raised has failed, and its result still names the conversation and the cost.
+    """
     started_at, spent_before = now_iso(), _cost(agent)
-    reply = agent.chat(schedule.task, surface=SCHEDULE_SURFACE)
+    try:
+        reply = agent.chat(schedule.task, surface=SCHEDULE_SURFACE)
+    except Exception as exc:  # A boundary: the turn can fail in any way.
+        return _failure(schedule, exc, agent._session_id, _cost(agent) - spent_before)
     deliver_result(schedule, reply)
     return read_result(agent, reply, started_at=started_at, spent_before=spent_before)
 
@@ -107,6 +113,15 @@ def read_result(
     if outcome is RunOutcome.COMPLETED and (refusals := _refusals(agent, started_at)):
         outcome, detail = RunOutcome.REFUSED, " ".join(refusals)
     return RunResult(outcome, detail, agent._session_id, _cost(agent) - spent_before)
+
+
+def _failure(
+    schedule: Schedule, error: Exception, session_id: str | None = None, cost: float | None = None
+) -> RunResult:
+    """Log what a run raised, from the ``except`` block that caught it, and return its result."""
+    logger.exception("Schedule fire error for '%s'", schedule.name)
+    reason = redact_secrets(str(error) or type(error).__name__)[0]
+    return RunResult(RunOutcome.FAILED, reason, session_id, cost)
 
 
 def _cost(agent: AgentSession) -> float:
@@ -151,9 +166,7 @@ def announced_run(schedule: Schedule, emit: Emit, run: Callable[[], RunResult]) 
     except RunNotStartedError:
         raise
     except Exception as exc:  # A boundary: one failed run must not stop the other schedules.
-        logger.exception("Schedule fire error for '%s'", schedule.name)
-        reason = redact_secrets(str(exc) or type(exc).__name__)[0]
-        result = RunResult(RunOutcome.FAILED, reason)
+        result = _failure(schedule, exc)
     if result.outcome in _NOT_FAILED:
         emit(JOB_COMPLETED, job)
         return result
