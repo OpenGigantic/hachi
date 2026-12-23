@@ -21,18 +21,18 @@ from hachi.tui.cockpit.views.skills import SkillsView
 from hachi.tui.cockpit.views.tasks import TasksView
 
 VIEW_REGISTRY: dict[str, type[CockpitView]] = {
-    "chat": ChatView,
-    "dashboard": DashboardView,
-    "agents": AgentsView,
-    "tasks": TasksView,
-    "approvals": ApprovalsView,
-    "governance": GovernanceView,
-    "memory": MemoryView,
-    "skills": SkillsView,
-    "audit": AuditView,
-    "resources": ResourcesView,
+    "chat":        ChatView,
+    "dashboard":   DashboardView,
+    "agents":      AgentsView,
+    "tasks":       TasksView,
+    "approvals":   ApprovalsView,
+    "governance":  GovernanceView,
+    "memory":      MemoryView,
+    "skills":      SkillsView,
+    "audit":       AuditView,
+    "resources":   ResourcesView,
     "connections": ConnectionsView,
-    "settings": SettingsView,
+    "settings":    SettingsView,
 }
 
 __all__ = [
