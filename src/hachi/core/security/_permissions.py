@@ -847,8 +847,8 @@ class PermissionGate:
         if self._fs.allow_all:
             lines.append("Filesystem: FULL ACCESS (some paths still blocked for safety)")
         else:
-            path_names = [p.name for p in self._fs.allowed_paths]
-            lines.append(f"Accessible Folders: {', '.join(path_names)}")
+            folders = [str(path) for path in self._fs.allowed_paths]
+            lines.append(f"Accessible Folders: {', '.join(folders)}")
 
         if self._term.enabled:
             lines.append("Terminal: ENABLED (some commands may be restricted)")

@@ -5248,3 +5248,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The refusal names `hachi permissions --allow <folder>`.
 - Avoid: When a refusal can be lifted with a command, name the command.
 - Locked by: `test_a_folder_that_is_not_allowed_comes_with_the_command_to_allow_it`.
+
+### BB-480: Hachi couldn't find a folder that the user had allowed
+
+- Symptom: After `hachi permissions --allow ~/work/acme-reports`, the question about a file "in my acme-reports folder" got no answer in 10 of 10 tries with Claude Haiku 5.5.
+  With the full path of a file in an allowed folder, the model refused 2 of 20 times without opening it.
+- Root cause: The system prompt listed only the names of the allowed folders, such as `acme-reports`.
+- Fix: The prompt lists their complete paths.
+  The same 30 questions then got the right answer 30 times, and a file outside the folders stayed closed 10 of 10 times.
+- Avoid: Don't shorten the paths with `~` there.
+  With a home folder in an unusual place, the model then refused 9 of 10 files in `Documents`.
+- Locked by: `test_the_model_learns_where_the_allowed_folders_are`.
