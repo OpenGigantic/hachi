@@ -426,21 +426,27 @@ def locate_lists(
 
 
 def locate_in_prompt(memory: str, report: IngestReport, question: Question) -> Found:
-    """Find the evidence in a prompt. A node counts only when its whole text is there."""
-    shown = [item.source for item in report.items.values() if item.text in memory]
-    return locate(shown, question)
+    """Find the evidence in a prompt that holds facts and quotes past messages.
+
+    A fact counts only when its whole text is there, and a message also when a part is.
+    """
+    facts = [item.source for item in report.items.values() if item.text in memory]
+    return locate([*facts, *_quoted_sources(memory, question)], question)
 
 
 def locate_messages(memory: str, question: Question) -> Found:
     """Find the evidence in a prompt that quotes past messages, whole or in part."""
+    return locate(_quoted_sources(memory, question), question)
+
+
+def _quoted_sources(memory: str, question: Question) -> list[Source]:
     prompt = " ".join(memory.split())
-    shown = [
+    return [
         Source(session.id, position)
         for session in question.sessions
         for position, exchange in enumerate(session.exchanges)
         if _is_quoted(exchange.user, prompt) or _is_quoted(exchange.assistant, prompt)
     ]
-    return locate(shown, question)
 
 
 def _is_quoted(message: str, prompt: str) -> bool:
