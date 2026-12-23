@@ -54,7 +54,7 @@ if TYPE_CHECKING:
         read_permissions_tier,
         set_permissions_tier,
     )
-    from hachi.core.security._process_containment import run_contained
+    from hachi.core.security._process_containment import commands_end_when, run_contained
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
     from hachi.core.security._read_only_tier import ToolAccess, is_read_only
     from hachi.core.security._repository_exposure import (
@@ -140,6 +140,7 @@ _EXPORTS = {
     "TierChange": "_permissions_file",
     "read_permissions_tier": "_permissions_file",
     "set_permissions_tier": "_permissions_file",
+    "commands_end_when": "_process_containment",
     "run_contained": "_process_containment",
     "OutboundRateLimiter": "_rate_limit",
     "RateLimiter": "_rate_limit",
@@ -208,6 +209,7 @@ __all__ = [
     "blocked_folder_in",
     "build_session_permissions",
     "command_words",
+    "commands_end_when",
     "container_backend_available",
     "create_default_secret_store",
     "create_sandbox_backend",

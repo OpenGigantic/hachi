@@ -65,8 +65,8 @@ The bottom line shows the keys that work in the view you're in.
 Outside the chat, `?` shows all of them.
 In the chat, press `Esc` first.
 
-When you quit during a task, Hachi stops the task first.
-A command that already runs isn't cut off: Hachi closes when it has finished.
+When you quit during a task, Hachi stops the task first, and a command that is running for it.
+`Esc`, the Stop button, and `Ctrl+C` in `hachi run` end a running command too.
 
 Resume a previous session:
 

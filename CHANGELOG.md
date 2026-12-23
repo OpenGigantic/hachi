@@ -10,6 +10,9 @@ Until 1.0, a minor version can include breaking changes.
 
 - Ctrl+C, `SIGTERM`, or a closing window in the middle of an answer no longer loses the question, the text, the digest, and the cost of the turn.
   Hachi stops the turn, saves it, and then leaves, most often within a second.
+- Stop, Ctrl+C, and the end of the turn's time also end a command that is running, with everything it started.
+  Before, the command ran on for up to two minutes.
+- A time limit of more than two minutes for commands in the permissions has an effect.
 - `hachi serve` answers a client whose turn it stops, instead of closing the connection with a 500 error.
 - `hachi schedule run-now` and `run-due` end in order on Ctrl+C or `SIGTERM`, keep the run, and exit with status 130.
 - `SIGINT` from another program closes the full-screen chat.

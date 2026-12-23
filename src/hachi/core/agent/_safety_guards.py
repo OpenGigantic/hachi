@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent._tool_time import ToolTime, tool_time
 from hachi.core.llm import current_stops, stop_requested, stoppable_by
-from hachi.core.security import tool_approvals
+from hachi.core.security import commands_end_when, tool_approvals
 
 if TYPE_CHECKING:
     import threading
@@ -72,12 +72,19 @@ def _run_in_turn(
 ) -> ToolOutcome:
     """Run a tool on a worker thread, where it can ask for approval if the turn can.
 
-    A Stop of the turn also ends the tool's own model calls, such as a sub-agent's. What
-    the tool changes in the memory is noted in *changes*.
+    Once the turn is stopped, or waits no longer for this call, the tool's own model calls,
+    such as a sub-agent's, end too, and so do its commands. What the tool changes in the
+    memory is noted in *changes*.
     """
     from hachi.core.memory import watch_memory
 
-    with tool_approvals(approvals), stoppable_by(*stops), watch_memory(changes), tool_time(limit):
+    with (
+        tool_approvals(approvals),
+        stoppable_by(*stops, limit.given_up),
+        commands_end_when(stop_requested),
+        watch_memory(changes),
+        tool_time(limit),
+    ):
         return run(*args)
 
 
@@ -234,6 +241,7 @@ def await_tool_future(
     waited_before = approvals.waited_seconds() if approvals is not None else 0.0
     while True:
         if _is_stopped(cancel_event):
+            limit.given_up.set()
             future.cancel()
             return ("Error: Tool call cancelled.", True, None)
         slice_timeout = _WAIT_SLICE_SECONDS
@@ -245,6 +253,7 @@ def await_tool_future(
                 extended = min(extended, wall_deadline)
             remaining = extended - time.monotonic()
             if remaining <= 0:
+                limit.given_up.set()
                 future.cancel()
                 return (
                     f"Error: Tool execution timed out after {budget:.1f}s.",

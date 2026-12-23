@@ -6238,3 +6238,24 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `hachi doctor` shows all five caps from `resolve_enforced_caps`, which the agent uses too.
 - Avoid: Show a setting through the function that the runtime uses to read it.
 - Locked by: `test_doctor_shows_the_caps_in_force`.
+
+### BB-640: A stopped turn left its command running
+
+- Symptom: After Stop, the end of the turn's time, or Ctrl+C, the chat said that the turn was cancelled.
+  A command that the agent had started kept running, for up to two minutes, also after Hachi had closed.
+- Root cause: The turn only stopped waiting for the tool.
+  `run_contained` knew no other end than its own timeout.
+- Fix: A turn that gives up a tool call says so in `ToolTime.given_up`.
+  `run_contained` looks for that every 0.1 seconds and then ends the command with everything it started.
+  The model calls of that tool, such as a sub-agent's, end too.
+- Avoid: When a turn stops waiting for something, end the thing itself too.
+- Locked by: `test_a_stop_ends_the_command_too`, `test_the_end_of_the_turns_time_ends_the_command_too`.
+
+### BB-641: A longer time limit for commands had no effect
+
+- Symptom: With `timeout=600` for the terminal in the permissions, a command that took longer than two minutes was reported as timed out.
+  It kept running, and its output was lost.
+- Root cause: The limit that applies to every tool is 120 seconds, and the command tools didn't ask for more.
+- Fix: `run_terminal_command` and `run_shell_script` ask for their time with `take_time`, as delegated tasks do.
+- Avoid: A tool with its own time limit asks for that time with `take_time`.
+- Locked by: `test_a_command_may_take_longer_than_other_tools`.
