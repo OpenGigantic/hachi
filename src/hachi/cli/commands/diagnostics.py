@@ -152,11 +152,12 @@ def doctor(
         probe = probe_provider_connection(
             kind=provider.kind,
             api_key=store.get(provider.api_key_ref) if provider.api_key_ref else None,
+            # The check adds the vendor's own variable when it calls the vendor's address.
             api_key_env=sendable_key_variable(
                 default_api_key_env_for(provider.kind),
                 provider.api_key_env,
                 provider.api_key_ref,
-                is_own_address=not provider.base_url,
+                is_own_address=False,
             ),
             base_url=provider.base_url,
         )

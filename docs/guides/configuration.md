@@ -501,7 +501,8 @@ This is the closest Windows equivalent of the `export VAR=...` pattern used in U
 | `ANTHROPIC_API_KEY` | unset | API key for the `anthropic` provider. |
 | `OPENAI_API_KEY` | unset | API key for the `openai-compatible` provider. |
 | `OPENROUTER_API_KEY` | unset | API key for the `openrouter` provider (200+ models). |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Base URL for `openai-compatible`. |
+| `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Server for the `anthropic` provider, for chats and for connection checks. |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Base URL for `openai-compatible`, for chats and for connection checks. |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434/v1` | Endpoint for the local `ollama` provider. |
 | `GEMINI_API_KEY` | unset | Free API key for the `gemini` provider (get one at https://aistudio.google.com/). |
 | `GOOGLE_AI_API_KEY` | unset | Alias for `GEMINI_API_KEY` (checked if the primary is unset). |

@@ -211,3 +211,37 @@ def test_the_web_test_calls_the_address_in_the_settings(decoy: ModelServer) -> N
 
     assert [request["body"] for request in decoy.requests] == ["93.184.216.34:443"] * 2
     assert unnamed["detail"] == "no API key configured"
+
+
+@pytest.mark.parametrize(
+    ("kind", "address", "key"),
+    [
+        pytest.param("anthropic", "", "key-of-another-provider", id="anthropic"),
+        # Chats use the server in ANTHROPIC_BASE_URL also when the settings name Anthropic's own.
+        pytest.param(
+            "anthropic", "https://api.anthropic.com/v1", "key-of-another-provider", id="named"
+        ),
+        # OPENAI_API_KEY belongs to OpenAI, so chats don't send it to another server (BB-334).
+        pytest.param("openai-compatible", "", "", id="openai-compatible"),
+    ],
+)
+def test_doctor_checks_the_server_that_chats_use(
+    decoy: ModelServer, boot: Boot, kind: str, address: str, key: str
+) -> None:
+    """BB-446: behind a company's gateway, doctor said that a key which works is wrong."""
+    _save(_provider(kind, address))
+
+    result = CliRunner().invoke(app, ["doctor", "--live", "--json"])
+    boot().chat(SECRET)
+
+    assert json.loads(result.output)["provider_live_probe"]["ok"]
+    assert decoy.requests[0]["body"] == "/v1/models"
+    assert {request["key"] for request in decoy.requests} == {key}
+
+
+def test_setup_checks_the_server_that_chats_use(decoy: ModelServer) -> None:
+    """BB-446: setup refused a good key, because it asked Anthropic about it."""
+    probe = probe_provider_connection(kind="anthropic", api_key="typed-key")
+
+    assert probe.ok
+    assert [(r["body"], r["key"]) for r in decoy.requests] == [("/v1/models", "typed-key")]

@@ -4410,3 +4410,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   The reports print JSON as `Text`, and escape text that comes from settings or errors.
 - Avoid: Text that Hachi didn't write goes through `rich.markup.escape` or `Text` before Rich prints it.
 - Locked by: `tests/integration/test_failed_model_calls.py` and `tests/unit/cli/test_bracketed_text.py`.
+
+### BB-446: The setup and `hachi doctor --live` said that a good key was rejected
+
+- Symptom: With `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` set to a company's own server, chats worked.
+  The setup and `hachi doctor --live` asked the vendor about that server's key, and the vendor rejected it.
+- Root cause: Chats read the address from the environment when the settings name none, and `locate_server` in `core/config/_provider_keys.py` didn't.
+- Fix: `locate_server` uses the same address as chats, so the key goes where a chat sends it.
+  `OPENAI_API_KEY` still goes only to OpenAI, or to a server that the settings name it for.
+- Avoid: A connection check that works out its own address tests another connection than the one that people use.
+- Locked by: `tests/integration/test_provider_key_address.py`.
