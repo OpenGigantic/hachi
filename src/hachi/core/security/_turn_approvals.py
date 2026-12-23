@@ -166,8 +166,12 @@ class SessionApprover:
             approvals.end()
 
 
-class _SwitchGate(InteractivePermissionGate):
-    """Ask only because of a switch, so what the tier or a rule denies stays denied."""
+class SwitchGate(InteractivePermissionGate):
+    """Decide by the rules alone, and ask only about what a switch covers.
+
+    The unrestricted tier gets this gate, so a switch that is on can't change the verdict on
+    anything else.
+    """
 
     def preview_path(self, path: str, operation: str) -> PermissionResult:
         """Return the verdict on *path*, which no approval changes."""
@@ -176,9 +180,10 @@ class _SwitchGate(InteractivePermissionGate):
     def check_command(
         self, command: str, cwd: str | None = None, concerns: Sequence[str] = ()
     ) -> PermissionResult:
-        """Check a command, and ask only if there are *concerns* about an allowed one."""
-        verdict = self._base.check_command(command)
-        return super().check_command(command, cwd, concerns) if verdict.allowed else verdict
+        """Return the verdict of the rules, or ask about *concerns* if there are any."""
+        if concerns:
+            return super().check_command(command, cwd, concerns)
+        return self._base.check_command(command)
 
 
 def turn_approvals(
@@ -214,6 +219,6 @@ def build_session_permissions(
         return gate, PolicyApprover(gate.tier, switches)
     registry_approver = RegistryApprover(get_approval_registry(), emit, timeout, session_id)
     approver = SessionApprover(registry_approver, gate.tier, switches)
-    asking_gate = InteractivePermissionGate if gate.tier == "guided" else _SwitchGate
+    asking_gate = InteractivePermissionGate if gate.tier == "guided" else SwitchGate
     # The registry approver announces each request, so the gate gets no emitter of its own.
     return asking_gate(gate, approver.decide, attended=approver.can_ask), approver

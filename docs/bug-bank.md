@@ -3953,6 +3953,7 @@ for (const logo of logos) {
 - Fix: `AskBefore` in `src/hachi/core/security/_ask_before.py` holds the switches, and the permission gate carries them.
   The terminal tools, `ToolAccess`, and the session's approver ask it in every tier, and refuse when nobody can answer.
   A tool that isn't on a list of local tools counts as sending.
+  `SwitchGate` leaves everything that no switch covers to the rules of the unrestricted tier.
   Changing a switch reloads open sessions, and the texts in the UIs and the guides say what a switch covers and that turning one off doesn't loosen the tier.
   `spend_over_threshold` still does nothing, because a task always stops at its cost cap.
 - Avoid: Before you add a switch, write the test that turns it on and sees the action stop.

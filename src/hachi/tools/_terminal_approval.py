@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from hachi.core.security import AskBefore, InteractivePermissionGate, PermissionResult
+from hachi.core.security import AskBefore, InteractivePermissionGate, PermissionResult, SwitchGate
 from hachi.tools._terminal_path_guard import check_terminal_paths
 from hachi.tools._terminal_workspace_guard import (
     WorkspaceGate,
@@ -59,6 +59,19 @@ def _switch_result(gate: TerminalGate, command: str, cwd: str) -> PermissionResu
     return PermissionResult(concern is None, concern or "")
 
 
+def _denial_by_rules(gate: TerminalGate, command: str, cwd: str) -> str | None:
+    """Return why the rules refuse *command*, without asking anyone."""
+    denied = _denial(gate.check_command(command)) or check_terminal_paths(gate, command, cwd)
+    return denied or _denial(check_workspace(gate, command, cwd))
+
+
+def _ask_about(switch: PermissionResult, gate: TerminalGate, text: str, cwd: str) -> str | None:
+    """Ask about what a switch covers in *text*, and return a denial unless it is approved."""
+    if switch.allowed or not isinstance(gate, SwitchGate):
+        return _denial(switch)
+    return _denial(gate.check_command(text, cwd, [switch.reason]))
+
+
 def _changed_since(
     before: PermissionResult, gate: TerminalGate, command: str, cwd: str
 ) -> str | None:
@@ -94,10 +107,12 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
         command: The command line.
         cwd: The folder the command runs in.
     """
-    if not isinstance(gate, InteractivePermissionGate):
-        denied = _denial(gate.check_command(command)) or check_terminal_paths(gate, command, cwd)
-        denied = denied or _denial(check_workspace(gate, command, cwd))
-        denied = denied or _denial(_switch_result(gate, command, cwd))
+    switch = _switch_result(gate, command, cwd)
+    if not isinstance(gate, InteractivePermissionGate) or isinstance(gate, SwitchGate):
+        denied = _denial_by_rules(gate, command, cwd)
+        if denied is None and not switch.allowed:
+            denied = _ask_about(switch, gate, command, cwd) or _denial_by_rules(gate, command, cwd)
+        denied = denied or _changed_since(switch, gate, command, cwd)
         return TerminalVerdict(denied, None if denied else command_environment(gate, command))
     review = _PathReview(gate)
     denied = check_terminal_paths(review, command, cwd)
@@ -106,7 +121,6 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
     workspace = check_workspace(review, command, cwd, for_approval=True)
     if workspace.final:
         return TerminalVerdict(_denial(workspace))
-    switch = _switch_result(gate, command, cwd)
     reasons = [*review.concerns, *(item.reason for item in (workspace, switch) if not item.allowed)]
     denied = _denial(gate.check_command(command, cwd, list(dict.fromkeys(reasons))))
     if denied is not None:
@@ -133,8 +147,10 @@ def shell_script_denial(gate: TerminalGate, shell: str, script: str, cwd: str) -
         cwd: The folder the script runs in.
     """
     switch = _switch_result(gate, script, cwd)
-    if not isinstance(gate, InteractivePermissionGate):
-        return _denial(gate.check_command(shell)) or _denial(switch)
-    concerns = [] if switch.allowed else [switch.reason]
-    denied = _denial(gate.check_command(f"{shell}\n{script}", cwd, concerns))
+    text = f"{shell}\n{script}"
+    if isinstance(gate, InteractivePermissionGate) and not isinstance(gate, SwitchGate):
+        concerns = [] if switch.allowed else [switch.reason]
+        denied = _denial(gate.check_command(text, cwd, concerns))
+    else:
+        denied = _denial(gate.check_command(shell)) or _ask_about(switch, gate, text, cwd)
     return denied or _changed_since(switch, gate, script, cwd)

@@ -64,6 +64,13 @@ cat notes.txt | sh
 cmd /c del a
 Remove-Item a
 osascript -e 'tell application "Finder" to delete file "a"'
+sudo -u bob rm a
+env A=1 /usr/bin/rm a
+echo $(rm a)
+git commit -m "$(rm a)"
+echo a | xargs rm
+echo done; rm a
+rg --pre rm a
 """.strip().splitlines()
 
 _SEND_COMMANDS = r"""
@@ -111,6 +118,16 @@ git status
 git pull
 git commit -m 'clean up and push later'
 git log --grep push
+git commit -m 'fix the mail parser; remove trash and ssh'
+git -C repo commit -m 'rm'
+git tag -a v1 -m 'rm'
+grep -r ssh .
+rg "rm" src
+echo 'done; rm a'
+ls trash
+mkdir -p mail
+pytest tests/ssh
+vim src/mail
 git branch -D old
 curl https://example.com
 curl -fsSL https://example.com -o a

@@ -66,6 +66,7 @@ if TYPE_CHECKING:
     from hachi.core.security._tier_descriptions import TIER_DESCRIPTIONS, TierDescription
     from hachi.core.security._turn_approvals import (
         APPROVAL_TIMEOUT_SECONDS,
+        SwitchGate,
         TurnApprovals,
         build_session_permissions,
         person_attached,
@@ -134,6 +135,7 @@ _EXPORTS = {
     "create_default_secret_store": "_secret_store",
     "read_secret_store_backend": "_secret_store",
     "APPROVAL_TIMEOUT_SECONDS": "_turn_approvals",
+    "SwitchGate": "_turn_approvals",
     "TurnApprovals": "_turn_approvals",
     "build_session_permissions": "_turn_approvals",
     "person_attached": "_turn_approvals",
@@ -167,6 +169,7 @@ __all__ = [
     "SandboxBackend",
     "SecretStore",
     "SecretStoreTimeoutError",
+    "SwitchGate",
     "TierChange",
     "TierDescription",
     "ToolAccess",

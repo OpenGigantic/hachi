@@ -459,6 +459,32 @@ def test_a_blocked_folder_stays_closed_without_a_question(
     assert chat.asked == []
 
 
+@pytest.mark.parametrize("answer", [None, "deny"])
+@pytest.mark.parametrize("on", [True, False])
+def test_a_switch_changes_nothing_about_what_it_does_not_cover(
+    open_chat: OpenChat, on: bool, answer: str | None
+) -> None:
+    """The unrestricted tier refuses "format" as a command, and not as a word in a script."""
+    chat = open_chat("unrestricted", delete_files=on, network_egress=on)
+
+    in_script = chat.call("run_shell_script", {"script": "echo format"}, answer=answer)
+    as_command = chat.call("run_terminal_command", {"command": "format x"}, answer=answer)
+
+    assert "Exit Code: 0" in in_script
+    assert _REFUSED in as_command
+    assert chat.asked == []
+
+
+def test_a_script_that_deletes_asks_even_if_it_has_a_blocked_word(open_chat: OpenChat) -> None:
+    chat = open_chat("unrestricted", delete_files=True)
+
+    chat.call("run_shell_script", {"script": "echo format\nrm victim.txt"}, answer="allow_once")
+
+    assert not chat.victim.exists()
+    [request] = chat.asked
+    assert "deletes files" in request["reason"]
+
+
 def test_a_script_that_changes_while_the_request_waits_does_not_run(
     open_chat: OpenChat, monkeypatch: pytest.MonkeyPatch
 ) -> None:

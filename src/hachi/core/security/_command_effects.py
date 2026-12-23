@@ -13,8 +13,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
-from hachi.core.security._blocked_folders import unwrapped
-
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
 
@@ -119,6 +117,18 @@ _SENDS = _Effect(
 
 # Git sub-commands that take free text, such as a message, which can hold any word.
 _GIT_TEXT = _words("commit grep log merge notes show stash tag")
+# A command with one of these programs has only text and paths in it, and no other program.
+_TAKES_ONLY_TEXT = re.compile(
+    r"(?!.*(\$\(|`|[<>]\())"
+    r"(echo|printf|cat|ls|head|tail|less|wc|grep|egrep|rg(?!.*\s--pre)|which|cd|mkdir|touch|cp|mv|diff"
+    r"|git(\s+-C\s+\S+|\s+--[\w-]+)*\s+(commit|log|grep|show|tag|merge|notes|stash))(\s|$)",
+    re.DOTALL,
+)
+# The parts of a script between the operators that start another command, outside quotes.
+_COMMAND = re.compile(r"(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\n;&|'\"\\])+", re.DOTALL)
+_WORD_BREAKS = re.compile(r"[\s\"'`;&|()<>{},=:]+")
+# The path of an installed program, which counts anywhere in a command.
+_PROGRAM_PATH = re.compile(r"(^|[/\\])s?bin[/\\][^/\\]+$|\.exe$", re.IGNORECASE)
 _CURL_DATA = re.compile(r"-[A-Za-z#]*[dFTK].*|--(data|form|json|config|url-query)[\w-]*(=.*)?")
 _WEB_CHANGE = re.compile(r"(-X|--?request|--?method)[\s=]*[\"']?(POST|PUT|PATCH|DELETE)", re.I)
 _POWERSHELL_WEB = _words("invoke-webrequest invoke-restmethod iwr irm")
@@ -185,7 +195,7 @@ def _pattern_sign(effect: _Effect, text: _Text) -> str | None:
 
 def _word_sign(effect: _Effect, text: _Text) -> str | None:
     for command in _commands(text):
-        names = _names(command)
+        names = [] if _TAKES_ONLY_TEXT.match(command) else _names(command)
         for index, name in enumerate(names):
             if name in effect.programs or name in effect.options:
                 return name
@@ -198,7 +208,7 @@ def _word_sign(effect: _Effect, text: _Text) -> str | None:
 def _commands(text: _Text) -> list[str]:
     """Return the commands in a shell's text, or those that a program starts."""
     if text.is_shell:
-        return re.split(r"[\n;&|]+", text.content.replace("\\\n", " "))
+        return [match[0].strip() for match in _COMMAND.finditer(text.content)]
     if _STARTS_COMMANDS.search(text.content) is None:
         return []
     # A program names a command in quoted text, such as `["rm", path]`.
@@ -231,13 +241,16 @@ def _names(text: str) -> list[str]:
     """Return every word of *text* as a program or an option would be spelled."""
     # A shell drops these inside a word, so r\m and r''m run rm.
     joined = re.sub(r"\\(?=\w)|(?<=\w)(''|\"\")(?=\w)", "", text)
-    words = unwrapped(re.sub(r"\$IFS|\$\{IFS\}", " ", joined)).split()
-    return [_program(word) for word in words]
+    words = _WORD_BREAKS.split(re.sub(r"\$IFS|\$\{IFS\}|\\\n", " ", joined))
+    named = [word for word in words if word]
+    return [
+        _program(word) if index == 0 or _PROGRAM_PATH.search(word) else word.lower()
+        for index, word in enumerate(named)
+    ]
 
 
 def _program(word: str) -> str:
-    name = PurePath(word).name if "/" in word or "\\" in word else word
-    return name.lower().removesuffix(".exe").removesuffix(".cmd")
+    return (PurePath(word).name or word).lower().removesuffix(".exe").removesuffix(".cmd")
 
 
 def _texts(command: _Text, cwd: Path) -> Iterator[_Text]:
