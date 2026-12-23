@@ -56,6 +56,25 @@ it('keeps an available tab selected after you turn off operator view on Activity
   expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('work-tab-active');
 });
 
+describe('Work: an empty Routines tab (BB-451)', () => {
+  function showNoRoutines(composer: string) {
+    const loaded = { ...useStore.getState().loaded, work: true };
+    useStore.setState({ workFilter: 'routines', routines: [], loaded, composer });
+    render(<Work />);
+    fireEvent.click(screen.getByRole('button', { name: 'set up a routine' }));
+  }
+
+  it('starts the message that sets up a routine, for you to finish', () => {
+    showNoRoutines('');
+    expect(useStore.getState().composer).toBe('Every weekday at 8:00, ');
+  });
+
+  it('keeps a message that you have begun', () => {
+    showNoRoutines('Half a thought');
+    expect(useStore.getState().composer).toBe('Half a thought');
+  });
+});
+
 describe('Work: Spend tab text (BB-276, BB-286)', () => {
   function showSpend() {
     useStore.setState({ workFilter: 'spend', spendTurns, spendTidies, spendModels });

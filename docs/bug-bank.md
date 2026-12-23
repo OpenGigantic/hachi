@@ -4477,3 +4477,19 @@ The agent pays far more attention to a comment beside the function than to a doc
   Audit entries carry a time and the id of the request, and the page fills "Past decisions" from them.
 - Avoid: Don't pick one session to answer a question about all of them, and check the owner wherever a route reads a session.
 - Locked by: `tests/integration/test_reports_of_every_session.py`, `frontend/src/features/approvals/Approvals.test.tsx`, and `tests/test_client_models.py::TestAuditEntryFromApi`.
+
+### BB-451: Web pages said things that nothing had confirmed
+
+- Symptom: After an installation, the library flagged every skill as "not used in 90 days" and offered to remove it.
+  The authoring page asked the gateway for `deep_research.og`, which only exists in the sample data.
+  The spend settings showed the oldest open conversation as "Per model (today)", and today's total as "All time".
+  The integrations page spoke of a "Playwright fallback" when web search wasn't set up at all.
+  An empty Routines tab said "set up a routine" without a way to do it.
+  Before the first conversation, the library said "No skills installed yet", although Hachi brings 65.
+- Root cause: Each page filled a gap in what it knew with a guess: no last use meant long ago, no selection meant the sample's, and a flag for "no search provider" meant that a fallback works.
+- Fix: A skill is stale only 90 days after its last use, and the authoring page selects nothing until it knows the targets.
+  `get_spend` answers for the conversation opened last, and the labels say what each amount covers.
+  `get_skills` reads the skills itself when no session is open.
+  The notice says that web search isn't set up, and the Routines tab begins the message that sets up a routine.
+- Avoid: Show an unknown value as unknown, and write a label from what the data covers.
+- Locked by: `frontend/src/lib/data/domains/skills.test.ts`, `frontend/src/features/authoring/Authoring.test.tsx`, `frontend/src/features/settings/components/sections/SpendSection.test.tsx`, `frontend/tests/work-route.test.tsx`, `frontend/tests/integrations-mcp.test.tsx`, `tests/unit/cli/test_library_without_a_session.py`, and `tests/unit/gateway/test_spend_modality.py`.

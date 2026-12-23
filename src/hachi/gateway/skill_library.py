@@ -5,11 +5,26 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from hachi.core.events import SkillSnapshot
 from hachi.og_engine.engine import SkillEngine
 
 logger = logging.getLogger(__name__)
 
 _BUNDLED_SKILLS = Path(__file__).parent.parent / "default_skills"
+
+
+def list_skills(engine: SkillEngine, limit: int = 100) -> tuple[SkillSnapshot, ...]:
+    """Return the skills of a library with how often each was used, most used first."""
+    return tuple(
+        SkillSnapshot(
+            name=str(row.get("name", "")),
+            role=str(row.get("role", "")),
+            keyword_count=int(row.get("keyword_count", 0) or 0),
+            use_count=int(row.get("use_count", 0) or 0),
+            last_used=row.get("last_used"),
+        )
+        for row in engine.get_skill_inventory()[:limit]
+    )
 
 
 def load_skill_library(skills_dir: Path) -> SkillEngine:

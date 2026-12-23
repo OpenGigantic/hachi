@@ -52,17 +52,14 @@ function humanizeLastUsed(isoDate: string | null | undefined): string {
   }
 }
 
-/** True when last_used is null OR more than 30 days ago. */
+const STALE_MS = 90 * 24 * 60 * 60 * 1000;
+
+/**
+ * True when the skill was last used more than 90 days ago. Nothing says when a skill that
+ * was never used arrived, so it can be new and isn't stale.
+ */
 function isStale(isoDate: string | null | undefined): boolean {
-  if (!isoDate) return true;
-  try {
-    const d = new Date(isoDate);
-    if (isNaN(d.getTime())) return true;
-    const diffMs = Date.now() - d.getTime();
-    return diffMs > 30 * 24 * 60 * 60 * 1000;
-  } catch {
-    return true;
-  }
+  return Date.now() - Date.parse(isoDate ?? '') > STALE_MS;
 }
 
 /** Remove duplicate skills by name, keeping the first occurrence (highest use_count when pre-sorted). */

@@ -120,6 +120,7 @@ from hachi.gateway._running_turns import report_failure, start_turn
 from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway._turn_log import FinishedTurn, log_turn
 from hachi.gateway.shared_services import ProcessSharedServices
+from hachi.gateway.skill_library import list_skills
 from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.workspace import (
     get_skills_dir,
@@ -635,17 +636,7 @@ class AgentSession:
         often each has been used, and when. Sorted by use_count desc (most-used
         first) by the engine.
         """
-        rows = self.skill_engine.get_skill_inventory()[:limit]
-        return tuple(
-            SkillSnapshot(
-                name=str(row.get("name", "")),
-                role=str(row.get("role", "")),
-                keyword_count=int(row.get("keyword_count", 0) or 0),
-                use_count=int(row.get("use_count", 0) or 0),
-                last_used=row.get("last_used"),
-            )
-            for row in rows
-        )
+        return list_skills(self.skill_engine, limit)
 
     def snapshot_gardener_diffs(self) -> list[dict]:
         """Return pending memory-diff proposals from the last gardener run.

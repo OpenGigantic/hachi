@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -105,3 +106,12 @@ def test_get_spend_without_agent_includes_voice_modality(tmp_path) -> None:
         assert result["modalities"] == {"voice": 0.008}
     finally:
         store.shutdown()
+
+
+def test_get_spend_reports_the_latest_session(isolated_hachi_home: Path) -> None:
+    """BB-451: without a session id it was the oldest open session."""
+    runtime = _DummyRuntime(agent=_make_agent(text_cost=0.01))
+    runtime._agents["sess-2"] = _make_agent(text_cost=0.04)
+
+    assert runtime.get_spend()["session"]["cost_usd"] == 0.04
+    assert runtime.get_spend("sess-1")["session"]["cost_usd"] == 0.01

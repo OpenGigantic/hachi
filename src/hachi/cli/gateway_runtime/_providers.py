@@ -64,13 +64,13 @@ class _ProvidersMixin(_RuntimeBase):
         runtime event payload today. The ``inT`` field is always 0 and ``out``
         carries the full token delta. Update when the event payload is enriched.
         """
-        # Pick the agent: prefer explicit session_id, fall back to most-recent.
+        # Pick the agent: prefer explicit session_id, fall back to the last one opened.
         with self._agents_lock:
             agent: AgentSession | None
             if session_id and session_id in self._agents:
                 agent = self._agents[session_id]
             else:
-                agent = next(iter(self._agents.values()), None)
+                agent = next(reversed(self._agents.values()), None)
 
         if agent is None:
             return _empty_spend_payload()

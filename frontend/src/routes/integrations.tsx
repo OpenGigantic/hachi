@@ -2092,8 +2092,7 @@ function Integrations() {
               role="status"
             >
               <Icon name="alert" size={15} style={{ flexShrink: 0 }} />
-              Using Playwright fallback because Tavily is not reachable. Configure Tavily below to
-              restore full web search.
+              Web search isn't set up. Connect Tavily below so that Hachi can search the web.
             </div>
           )}
 

@@ -716,6 +716,15 @@ function WorkDetail({
   );
 }
 
+const linkStyle = {
+  border: 'none',
+  background: 'transparent',
+  color: 'var(--hachi-trust)',
+  font: '500 14px var(--font-body)',
+  cursor: 'pointer',
+  padding: 0,
+};
+
 // ---- Spend lens ---------------------------------------------
 function SpendLens() {
   const spendTurns = useStore((s) => s.spendTurns);
@@ -1634,6 +1643,13 @@ export function Work() {
     navigate({ to: '/conversation' });
   };
 
+  // Hachi sets up a routine when you ask for one, so begin the message and keep a draft.
+  const goRoutine = () => {
+    const { composer, setComposer } = useStore.getState();
+    if (!composer.trim()) setComposer('Every weekday at 8:00, ');
+    goChat();
+  };
+
   // build tab definitions
   const tabsDef: { k: string; label: string }[] = [
     { k: 'active', label: 'Active' },
@@ -1996,20 +2012,14 @@ export function Work() {
                 }}
               >
                 Nothing here yet.{' '}
-                <button
-                  onClick={goChat}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: 'var(--hachi-trust)',
-                    font: '500 14px var(--font-body)',
-                    cursor: 'pointer',
-                    padding: 0,
-                  }}
-                >
+                <button type="button" onClick={goChat} style={linkStyle}>
                   Start a task
                 </button>{' '}
-                or set up a routine.
+                or{' '}
+                <button type="button" onClick={goRoutine} style={linkStyle}>
+                  set up a routine
+                </button>
+                .
               </div>
             ) : null}
           </div>

@@ -64,10 +64,7 @@ interface GatewayIntegrationStatus {
   credential_fields?: CredentialFieldSpec[];
   /** Where the credential was loaded from (C-CREDSOURCE). */
   source?: 'vault' | 'env' | null;
-  /**
-   * When true, web search is falling back to Playwright because Tavily is
-   * not configured or unreachable (C-SEARCHFALLBACK).
-   */
+  /** True on Tavily when no provider for web search is set up (C-SEARCHFALLBACK). */
   fallback_active?: boolean;
 }
 
@@ -145,10 +142,7 @@ export interface IntegrationExtended extends Integration {
    * null = not yet configured.
    */
   source?: 'vault' | 'env' | null;
-  /**
-   * When true, this integration (Tavily/web-search) is falling back to
-   * Playwright because Tavily is not reachable (C-SEARCHFALLBACK).
-   */
+  /** True on Tavily when no provider for web search is set up (C-SEARCHFALLBACK). */
   fallback_active?: boolean;
 }
 
