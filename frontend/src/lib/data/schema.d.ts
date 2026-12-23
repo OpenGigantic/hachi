@@ -1828,11 +1828,11 @@ export interface paths {
         put?: never;
         /**
          * Upload a file attachment
-         * @description Ingest a multipart file upload into the managed attachment store.
+         * @description Store an uploaded file and read its text.
          *
-         *     Validates type and size BEFORE storage.  Returns :class:`FileMeta` JSON.
-         *     A ``file.uploaded`` event is emitted after storage so the reactive
-         *     extract-and-index pipeline fires asynchronously via the JobRegistry.
+         *     Its name decides its type. The ``media_type`` parameter and the type of the form
+         *     field count only when the name doesn't tell. If Hachi can't read the file's text,
+         *     ``problem`` says why and what to do about it.
          */
         post: operations["upload_file_files_post"];
         delete?: never;
@@ -2134,6 +2134,53 @@ export interface components {
         ErasedMessages: {
             /** Erased */
             erased: number;
+        };
+        /**
+         * FileMeta
+         * @description Metadata record for a managed file attachment.
+         *
+         *     ``file_id`` is the SHA-256 hex-digest of the raw file bytes, so identical
+         *     content deduplicates automatically.
+         */
+        FileMeta: {
+            /**
+             * File Id
+             * @description SHA-256 hex-digest of the raw bytes.
+             */
+            file_id: string;
+            /**
+             * Name
+             * @description Original filename supplied by the caller.
+             */
+            name: string;
+            /**
+             * Media Type
+             * @description MIME type (e.g. 'text/plain', 'application/pdf').
+             */
+            media_type: string;
+            /**
+             * Size
+             * @description File size in bytes.
+             */
+            size: number;
+            /**
+             * Status
+             * @default received
+             * @enum {string}
+             */
+            status: "received" | "validated" | "stored" | "extracted" | "indexed" | "quarantined" | "failed";
+            /** Created At */
+            created_at?: string;
+            /**
+             * Extracted Text Ref
+             * @description Path to the extracted-text sidecar, relative to blobs_dir.
+             */
+            extracted_text_ref?: string | null;
+            /**
+             * Problem
+             * @description Why Hachi can't read the file's text, and what to do about it.
+             */
+            problem?: string | null;
         };
         /**
          * GatewayEventPayload
@@ -6054,7 +6101,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FileMeta"][];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -6087,7 +6134,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FileMeta"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -6125,7 +6172,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FileMeta"];
                 };
             };
             /** @description Missing or invalid bearer token */

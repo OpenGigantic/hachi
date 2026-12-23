@@ -72,6 +72,31 @@ describe('ConversationComposer: attachments', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('says why Hachi cannot read a file and still lets you send it (BB-453)', async () => {
+    files.uploadFile.mockResolvedValue('sha-pdf');
+    files.getFileMeta.mockResolvedValue({
+      name: 'lease.pdf',
+      media_type: 'application/pdf',
+      size: 42,
+      problem:
+        "Hachi can't read PDF files yet. Run `uv tool install 'hachi-og[files]'` and restart Hachi.",
+    });
+    const input = renderComposer();
+    await act(async () => choose(input, [new File(['%PDF'], 'lease.pdf')]));
+
+    expect(screen.getByRole('status').textContent).toContain("Hachi can't read PDF files yet.");
+    expect(screen.getByText("uv tool install 'hachi-og[files]'").tagName).toBe('CODE');
+    expect(screen.getByText("Hachi can't read this")).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send message' })).toHaveProperty('disabled', false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove lease.pdf' }));
+    expect(screen.queryByText(/restart Hachi/)).toBeNull();
+  });
+
+  it('lets you pick a file of any type (BB-453)', () => {
+    expect(renderComposer().accept).toBe('');
+  });
+
   it('shows the chip while uploading, then the stored file', async () => {
     let finish: (id: string) => void = () => {};
     files.uploadFile.mockReturnValue(new Promise((resolve) => (finish = resolve)));

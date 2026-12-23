@@ -8,6 +8,7 @@ import { memo, useEffect, useRef } from 'react';
 import { useStore } from '../../../../lib/store/store';
 import { Icon } from '../../../../components/icons/Icon';
 import { AttachmentChip } from './AttachmentChip';
+import { AttachmentProblems } from './AttachmentProblems';
 import { PushToTalkRow } from './PushToTalkRow';
 import { SlashMenu } from './SlashMenu';
 import { useAttachmentUpload } from './useAttachmentUpload';
@@ -116,6 +117,7 @@ export const ConversationComposer = memo(function ConversationComposer({
             ))}
           </div>
         )}
+        <AttachmentProblems attachments={pendingAttachments} />
 
         {/* Talk-to-Hachi voice menu */}
         {voice.voiceMenuOpen && <VoiceMenu menuRef={voice.voiceMenuRef} onPick={voice.pickVoice} />}
@@ -125,7 +127,6 @@ export const ConversationComposer = memo(function ConversationComposer({
           ref={fileInputRef}
           type="file"
           multiple
-          accept="image/*,text/*,application/json,application/pdf,.md,.csv,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java"
           className={styles.fileInput}
           onChange={handleFileChange}
         />

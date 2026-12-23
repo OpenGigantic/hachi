@@ -19,7 +19,8 @@ from typing import Any
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.security import run_contained
-from hachi.tools._file_labels import label_terminal_output, read_labeled_file
+from hachi.tools._file_labels import label_terminal_output
+from hachi.tools._file_reading import READ_FILE_SCHEMA, read_labeled_file, read_text, take_part
 
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
 
@@ -78,7 +79,7 @@ def _format_directory_listing(target: Path, max_entries: int = 200) -> str:
 # unrestricted access (e.g., reading config files during startup).
 
 
-def _raw_read_file(path: str) -> str:
+def _raw_read_file(path: str, offset: int | None = None, limit: int | None = None) -> str:
     """Read the contents of a local file."""
     try:
         target = _normalize_user_path(path)
@@ -89,8 +90,7 @@ def _raw_read_file(path: str) -> str:
         if not target.is_file():
             return f"Error: '{target}' is not a regular file."
 
-        with open(target, encoding="utf-8") as f:
-            return f.read()
+        return take_part(read_text(target), offset, limit)
     except Exception as e:
         return f"Error reading file: {str(e)}"
 
@@ -364,7 +364,7 @@ def _raw_run_shell_script(script: str, cwd: str = ".", timeout: int = 120) -> st
 def _make_guarded_read_file(gate: Any):
     """Create a permission-gated read_file tool."""
 
-    def guarded_read_file(path: str) -> str:
+    def guarded_read_file(path: str, offset: int | None = None, limit: int | None = None) -> str:
         normalized = _normalize_user_path(path)
         result = gate.check_path(str(normalized), "read")
         if not result.allowed:
@@ -394,7 +394,7 @@ def _make_guarded_read_file(gate: Any):
             )
 
         if target.is_file():
-            return read_labeled_file(target)
+            return read_labeled_file(target, offset, limit)
         return _raw_read_file(str(normalized))
 
     return guarded_read_file
@@ -504,21 +504,6 @@ def _make_guarded_run_shell_script(gate: Any):
 # ==========================================
 # JSON Schemas
 # ==========================================
-
-READ_FILE_SCHEMA = {
-    "name": "read_file",
-    "description": "Read the contents of a local file from the system.",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "path": {
-                "type": "string",
-                "description": "The absolute or relative path to the file to read.",
-            }
-        },
-        "required": ["path"],
-    },
-}
 
 WRITE_FILE_SCHEMA = {
     "name": "write_file",

@@ -24,6 +24,7 @@ from hachi.core.config import (
 )
 from hachi.core.memory import describe_backend
 from hachi.core.security import PermissionGate, create_default_secret_store
+from hachi.core.storage import describe_readable_files
 from hachi.gateway.workspace import get_permissions_file
 
 console = Console()
@@ -136,6 +137,7 @@ def doctor(
         "onboarding_needs_setup": needs_setup,
         "secret_backend": store.healthcheck(),
         "memory_backend": describe_backend(cfg.memory),
+        "readable_files": describe_readable_files(),
         "environment_detection": service.detect_environment(),
         "damaged_databases": [str(db.path) for db in damaged],
     }
@@ -188,6 +190,7 @@ def doctor(
         f"{'[green]✓[/green]' if not checks['onboarding_needs_setup'] else '[yellow]![/yellow]'} "
         f"Permissions tier: [bold]{permissions.tier}[/bold]",
         f"[cyan]•[/cyan] Skills: {skills_health}",
+        f"[cyan]•[/cyan] Readable files: {escape(str(checks['readable_files']))}",
     ]
     if permissions.notice:
         summary_lines.append(f"[yellow]![/yellow] {escape(permissions.notice)}")
@@ -207,7 +210,9 @@ def doctor(
             border_style="yellow" if needs_attention else "green",
         )
     )
-    console.print(Panel(json.dumps(checks, indent=2), title="Hachi Doctor", border_style="green"))
+    console.print(
+        Panel(escape(json.dumps(checks, indent=2)), title="Hachi Doctor", border_style="green")
+    )
 
     _report_databases(damaged, fix=fix)
     if fix and needs_attention:

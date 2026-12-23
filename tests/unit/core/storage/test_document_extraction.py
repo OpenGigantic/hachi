@@ -86,3 +86,20 @@ def test_xlsx_cells_are_extracted_by_sheet() -> None:
     text = _extract(buffer.getvalue(), _XLSX)
 
     assert text.splitlines() == ["# Sheet: Costs", "item\tprice", "disk\t90"]
+
+
+def test_docx_tables_are_extracted_where_they_stand() -> None:
+    """BB-458: only the paragraphs were read, so a table's content was lost."""
+    docx = pytest.importorskip("docx")
+    document = docx.Document()
+    document.add_paragraph("Costs")
+    table = document.add_table(rows=2, cols=2)
+    for cell, text in zip(table._cells, ["item", "price", "disk", "90"], strict=True):
+        cell.text = text
+    document.add_paragraph("Approved")
+    buffer = io.BytesIO()
+    document.save(buffer)
+
+    text = _extract(buffer.getvalue(), _DOCX)
+
+    assert text.splitlines() == ["Costs", "item\tprice", "disk\t90", "Approved"]

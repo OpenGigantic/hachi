@@ -18,6 +18,7 @@ from hachi.core.errors import HachiError
 
 if TYPE_CHECKING:
     from hachi.core.events import EventBus
+    from hachi.core.storage import FileMeta
 
 logger = logging.getLogger(__name__)
 
@@ -312,9 +313,10 @@ def handle_auto_extract(
 
     Runs the ContentExtractor pipeline on the uploaded file:
       1. Resolve FileMetaStore + LocalStorageProvider from paths.
-      2. Find the first ContentExtractor that supports the file's media_type.
-      3. Extract text, guard_untrusted-wrap it, store as a sidecar (.txt) blob.
-      4. Update FileMeta status → ``extracted`` (or ``stored`` on degradation).
+      2. Extract the text, guard_untrusted-wrap it, store as a sidecar (.txt) blob.
+      3. Update FileMeta status → ``extracted``. A file without readable text stays
+         ``stored``, and a damaged one becomes ``failed``; both get a ``problem``.
+      4. Leave a picture as it is, because the model looks at it with ``view_image``.
       5. Publish ``file.extracted`` on *event_bus*, which ``boot_agent`` binds to the
          session's bus when it registers the handler (BB-158).
 
@@ -344,33 +346,33 @@ def handle_auto_extract(
         from hachi.core.llm import repair_text
         from hachi.core.security import guard_untrusted
         from hachi.core.storage import (
+            DamagedFileError,
             FileMetaStore,
             LocalStorageProvider,
-            _build_extractor_chain,
-            find_extractor,
+            UnreadableFileError,
+            extract_text,
+            is_picture,
         )
 
         paths = get_hachi_paths()
         meta_store = FileMetaStore(paths.files_db)
         storage = LocalStorageProvider(paths.blobs_dir)
-        chain = _build_extractor_chain()
-        extractor = find_extractor(chain, media_type)
+        if is_picture(media_type):
+            return f"skipped: the model looks at a picture itself: {file_id}"
 
-        if extractor is None:
-            logger.info(
-                "handle_auto_extract: no extractor for media_type=%r (file_id=%r) "
-                "; file stays at 'stored'",
-                media_type,
-                file_id,
-            )
+        try:
+            with storage.open(file_id) as blob_stream:
+                raw_text = repair_text(extract_text(blob_stream, media_type))
+        except DamagedFileError:
+            raise
+        except UnreadableFileError as exc:
+            logger.info("handle_auto_extract: no text in file_id=%r: %s", file_id, exc)
+            meta_store.update_status(file_id, "stored", problem=str(exc))
             return f"degraded:no_extractor:{file_id}"
 
-        # Open the blob for extraction.
-        with storage.open(file_id) as blob_stream:
-            raw_text = repair_text(extractor.extract(blob_stream, media_type))
-
         # Wrap extracted text with guard_untrusted before it can reach the model.
-        guarded_text, flagged = guard_untrusted(raw_text, source=f"file:{name or file_id}")
+        source = " ".join(f"file:{name or file_id}".split())
+        guarded_text, flagged = guard_untrusted(raw_text, source=source)
         if flagged:
             logger.warning(
                 "handle_auto_extract: guard_untrusted flagged possible injection in %r",
@@ -401,12 +403,30 @@ def handle_auto_extract(
         # Mark as failed in the meta store (best-effort).
         try:
             from hachi.core.config import get_hachi_paths
-            from hachi.core.storage import FileMetaStore
+            from hachi.core.storage import FileMetaStore, UnreadableFileError
 
-            FileMetaStore(get_hachi_paths().files_db).update_status(file_id, "failed")
+            known = isinstance(exc, UnreadableFileError)
+            problem = str(exc) if known else "Hachi couldn't read this file."
+            store = FileMetaStore(get_hachi_paths().files_db)
+            store.update_status(file_id, "failed", problem=problem)
         except Exception:
             pass
         return f"error:{file_id}:{exc}"
+
+
+def extract_now(meta: FileMeta) -> FileMeta:
+    """Read the text of a stored file at once, and return its updated record.
+
+    Args:
+        meta: The record that storing the file returned.
+    """
+    from hachi.core.config import get_hachi_paths
+    from hachi.core.storage import FileMetaStore
+
+    if meta.status == "quarantined":
+        return meta
+    handle_auto_extract(event_name="file.uploaded", event_payload=meta.model_dump())
+    return FileMetaStore(get_hachi_paths().files_db).get(meta.file_id) or meta
 
 
 def _emit_file_extracted(

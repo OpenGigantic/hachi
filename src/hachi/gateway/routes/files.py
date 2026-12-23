@@ -5,8 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+import anyio
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile, params
 from fastapi.responses import FileResponse
+
+from hachi.core.runtime.job_handlers import extract_now
+from hachi.core.storage import FileMeta, FileMetaStore, FilePipeline, resolve_media_type
 
 
 # Max upload size guard: read from [files] settings, fallback 50 MB.
@@ -28,15 +32,10 @@ def _files_allowed_types() -> set[str]:
         return set()
 
 
-def _get_file_pipeline() -> Any:
+def _get_file_pipeline() -> FilePipeline:
     """Build a FilePipeline from paths (one per request; lightweight)."""
     from hachi.core.config import get_hachi_paths
-    from hachi.core.storage import (
-        FileMetaStore,
-        FilePipeline,
-        LocalStorageProvider,
-        NoOpScanner,
-    )
+    from hachi.core.storage import LocalStorageProvider, NoOpScanner
 
     paths = get_hachi_paths()
     meta_store = FileMetaStore(paths.files_db)
@@ -50,9 +49,8 @@ def _get_file_pipeline() -> Any:
     )
 
 
-def _get_file_meta_store() -> Any:
+def _get_file_meta_store() -> FileMetaStore:
     from hachi.core.config import get_hachi_paths
-    from hachi.core.storage import FileMetaStore
 
     return FileMetaStore(get_hachi_paths().files_db)
 
@@ -61,23 +59,6 @@ def _reject_path_traversal(file_id: str) -> None:
     """Raise 400 if *file_id* contains path traversal sequences."""
     if "/" in file_id or "\\" in file_id or ".." in file_id or not file_id:
         raise HTTPException(status_code=400, detail="Invalid file_id")
-
-
-def _trigger_extraction_inline(file_id: str, name: str, media_type: str) -> None:
-    """Best-effort inline extraction when the durable path is unavailable."""
-    try:
-        from hachi.core.runtime.job_handlers import handle_auto_extract
-
-        handle_auto_extract(
-            event_name="file.uploaded",
-            event_payload={
-                "file_id": file_id,
-                "name": name,
-                "media_type": media_type,
-            },
-        )
-    except Exception:
-        pass  # Non-fatal; file stays at 'stored' until a job worker picks it up.
 
 
 def build_files_router(protected_dependencies: Sequence[params.Depends]) -> APIRouter:
@@ -101,19 +82,18 @@ def _add_upload_routes(files_router: APIRouter) -> None:
     @files_router.post("", summary="Upload a file attachment")
     async def upload_file(
         file: UploadFile = File(...),  # noqa: B008
-        media_type_override: str | None = Query(default=None, alias="media_type"),
-    ) -> Any:
-        """Ingest a multipart file upload into the managed attachment store.
+        claimed_type: str | None = Query(default=None, alias="media_type"),
+    ) -> FileMeta:
+        """Store an uploaded file and read its text.
 
-        Validates type and size BEFORE storage.  Returns :class:`FileMeta` JSON.
-        A ``file.uploaded`` event is emitted after storage so the reactive
-        extract-and-index pipeline fires asynchronously via the JobRegistry.
+        Its name decides its type. The ``media_type`` parameter and the type of the form
+        field count only when the name doesn't tell. If Hachi can't read the file's text,
+        ``problem`` says why and what to do about it.
         """
         if file.filename is None:
             raise HTTPException(status_code=400, detail="Filename is required")
 
-        # Infer MIME type: explicit override → content_type header → extension.
-        effective_type = media_type_override or file.content_type or "application/octet-stream"
+        media_type = resolve_media_type(file.filename, claimed_type or file.content_type or "")
 
         # Fast-path size check when Starlette already knows the spooled upload size.
         max_bytes = _files_max_bytes()
@@ -130,7 +110,7 @@ def _add_upload_routes(files_router: APIRouter) -> None:
             pipeline = _get_file_pipeline()
             meta = pipeline.ingest(
                 name=file.filename,
-                media_type=effective_type,
+                media_type=media_type,
                 data=file.file,
             )
         except FileTooLargeError as exc:
@@ -140,32 +120,28 @@ def _add_upload_routes(files_router: APIRouter) -> None:
         finally:
             await file.close()
 
-        # Trigger extraction synchronously as a best-effort inline step when
-        # the durable-handler path is not configured (e.g. during tests).
-        # In production (durable_handlers=true) the EventBus subscription does this.
-        _trigger_extraction_inline(meta.file_id, meta.name, meta.media_type)
-
-        return meta.model_dump()
+        # A long document takes seconds to read.
+        return await anyio.to_thread.run_sync(extract_now, meta)
 
 
 def _add_read_routes(files_router: APIRouter) -> None:
     """Add the routes that list files and read one's metadata or content."""
 
     @files_router.get("", summary="List all file attachments")
-    async def list_files() -> Any:
+    async def list_files() -> list[FileMeta]:
         """Return all stored file metadata records, newest first."""
         store = _get_file_meta_store()
-        return [m.model_dump() for m in store.list_all()]
+        return store.list_all()
 
     @files_router.get("/{file_id}", summary="Get file metadata")
-    async def get_file_meta(file_id: str) -> Any:
+    async def get_file_meta(file_id: str) -> FileMeta:
         """Return the :class:`FileMeta` record for a single *file_id*."""
         _reject_path_traversal(file_id)
         store = _get_file_meta_store()
         meta = store.get(file_id)
         if meta is None:
             raise HTTPException(status_code=404, detail=f"File {file_id!r} not found")
-        return meta.model_dump()
+        return meta
 
     @files_router.get("/{file_id}/content", summary="Stream raw file content")
     async def get_file_content(file_id: str) -> Any:

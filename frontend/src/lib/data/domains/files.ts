@@ -4,27 +4,18 @@
 // ============================================================
 
 import { API_BASE, USE_MOCKS, apiGet, authHeaders } from '../client';
+import type { components } from '../schema';
 import type { PendingAttachment } from '../types';
 
-export interface GatewayFileMeta {
-  file_id: string;
-  name: string;
-  media_type: string;
-  size: number;
-  status: string;
-  created_at: string;
-  extracted_text_ref?: string | null;
-}
+type GatewayFileMeta = components['schemas']['FileMeta'];
 
 /**
  * Upload a single File to the gateway. Returns the server-assigned file_id.
  *
  * @param file        - The File object to upload.
  * @param knownType   - MIME type already determined client-side (e.g. from
- *                      makeOptimisticAttachment). Passed as ?media_type= so
- *                      the server does not have to rely solely on the
- *                      multipart Content-Type header, which some browsers omit
- *                      for uncommon formats (HEIC, AVIF, BMP, etc.).
+ *                      makeOptimisticAttachment). Passed as ?media_type= for a
+ *                      file whose name doesn't tell the server its type.
  */
 export async function uploadFile(file: File, knownType?: string): Promise<string> {
   if (USE_MOCKS) {

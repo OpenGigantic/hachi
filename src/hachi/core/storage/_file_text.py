@@ -1,0 +1,210 @@
+"""Read the text of a file, or say why it has none that Hachi can read.
+
+Attachments and the ``read_file`` tool both read documents here, so the person and the
+model are given the same reason, with what to do about it.
+"""
+
+from __future__ import annotations
+
+import codecs
+import logging
+from types import MappingProxyType
+from typing import TYPE_CHECKING
+
+from hachi.core.config import install_command
+from hachi.core.errors import HachiError
+from hachi.core.storage._files import TextExtractor, _build_extractor_chain, find_extractor
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Mapping
+    from typing import IO
+
+    from docx.document import Document
+
+logger = logging.getLogger(__name__)
+
+_UNKNOWN_TYPE = "application/octet-stream"
+_PDF = "application/pdf"
+_WORD = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_EXCEL = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+_DOCUMENTS: Mapping[str, str] = MappingProxyType(
+    {
+        _PDF: "PDF",
+        _WORD: "Word",
+        "application/msword": "Word",
+        _EXCEL: "Excel",
+        "application/vnd.ms-excel": "Excel",
+    }
+)
+# The formats that the view_image tool can show to a model.
+_PICTURES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+
+_TYPE_BY_SUFFIX: Mapping[str, str] = MappingProxyType(
+    {
+        ".txt": "text/plain",
+        ".log": "text/plain",
+        ".md": "text/markdown",
+        ".csv": "text/csv",
+        ".json": "application/json",
+        ".yaml": "application/x-yaml",
+        ".yml": "application/x-yaml",
+        ".toml": "application/toml",
+        ".py": "text/x-python",
+        ".js": "text/x-javascript",
+        ".jsx": "text/x-javascript",
+        ".ts": "text/x-typescript",
+        ".tsx": "text/x-typescript",
+        ".java": "text/x-java-source",
+        ".c": "text/x-c",
+        ".cpp": "text/x-c++",
+        ".rs": "text/x-rust",
+        ".go": "text/x-go",
+        ".rb": "text/x-ruby",
+        ".sh": "text/x-shellscript",
+        ".html": "text/html",
+        ".htm": "text/html",
+        ".pdf": _PDF,
+        ".docx": _WORD,
+        ".doc": "application/msword",
+        ".xlsx": _EXCEL,
+        ".xls": "application/vnd.ms-excel",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+    }
+)
+
+_HEAD_BYTES = 8_192
+# How an Office file from before 2007 starts, and any Office file with a password.
+_OLD_OFFICE_MARK = bytes.fromhex("D0CF11E0A1B11AE1")
+# Text in an old encoding has some bytes that aren't UTF-8. In other files, most aren't.
+_MAX_UNDECODABLE_SHARE = 0.3
+_UTF_16_MARKS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+
+
+class UnreadableFileError(HachiError):
+    """A file has no text that Hachi can read. The message says why and what to do."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason, code="storage.unreadable_file", http_status=422)
+
+
+class DamagedFileError(UnreadableFileError):
+    """A document is of a kind that Hachi reads, but its parser couldn't open it."""
+
+
+def resolve_media_type(name: str, claimed: str = "") -> str:
+    """Return the media type of a file, by its name if the name tells it.
+
+    Args:
+        name: The file's name.
+        claimed: The type that a browser or another client gave. Browsers call a ``.ts``
+            file a video, and don't know a ``.log`` file.
+    """
+    _, dot, suffix = name.rpartition(".")
+    known = _TYPE_BY_SUFFIX.get(f"{dot}{suffix}".lower())
+    return known or claimed.partition(";")[0].strip().lower() or _UNKNOWN_TYPE
+
+
+def is_document(media_type: str) -> bool:
+    """Return whether a file of this type needs a parser to become text."""
+    return media_type in _DOCUMENTS
+
+
+def is_picture(media_type: str) -> bool:
+    """Return whether the model can look at a file of this type with ``view_image``."""
+    return media_type in _PICTURES
+
+
+def describe_readable_files() -> str:
+    """Say which documents Hachi can read, and how to add the others, for ``hachi doctor``."""
+    chain = _build_extractor_chain()
+    kinds = [_PDF, _WORD, _EXCEL]
+    readable = [_DOCUMENTS[kind] for kind in kinds if find_extractor(chain, kind)]
+    missing = [_DOCUMENTS[kind] for kind in kinds if not find_extractor(chain, kind)]
+    can_read = ", ".join(["text", *readable])
+    if not missing:
+        return can_read
+    return f"{can_read}; for {', '.join(missing)} run: {install_command('files')}"
+
+
+def extract_text(data: IO[bytes], media_type: str) -> str:
+    """Return the text of a file.
+
+    A file of an unknown type is read if its content is text.
+
+    Args:
+        data: The file, open for reading at its start.
+        media_type: Its type, from :func:`resolve_media_type`.
+
+    Raises:
+        UnreadableFileError: If the file has no text that Hachi can read.
+        DamagedFileError: If the document can't be opened.
+    """
+    head = data.read(_HEAD_BYTES)
+    data.seek(0)
+    if not head:
+        raise UnreadableFileError("This file is empty.")
+    if is_document(media_type):
+        text = _read_document(data, media_type, head)
+    elif head.startswith(_UTF_16_MARKS):
+        text = data.read().decode("utf-16", errors="replace")
+    elif _is_text(head):
+        text = TextExtractor().extract(data, media_type)
+    else:
+        raise UnreadableFileError(
+            "Hachi can't read this kind of file. It reads text, PDF, Word, and Excel files, "
+            "and PNG, JPEG, GIF, and WebP pictures."
+        )
+    if not text.strip():
+        raise UnreadableFileError(
+            "This file has no text. If it's a scan, attach its pages as PNG or JPEG pictures."
+        )
+    return text
+
+
+def read_word_text(document: Document) -> str:
+    """Return the text of a Word document, with each row of a table on its own line."""
+    return "\n".join(_read_blocks(document))
+
+
+def _read_blocks(document: Document) -> Iterator[str]:
+    from docx.table import Table
+
+    for block in document.iter_inner_content():
+        if isinstance(block, Table):
+            for row in block.rows:
+                yield "\t".join(cell.text for cell in row.cells)
+        else:
+            yield block.text
+
+
+def _is_text(head: bytes) -> bool:
+    undecodable = head.decode("utf-8", errors="replace").count("\ufffd")
+    return b"\0" not in head and undecodable <= len(head) * _MAX_UNDECODABLE_SHARE
+
+
+def _read_document(data: IO[bytes], media_type: str, head: bytes) -> str:
+    kind = _DOCUMENTS[media_type]
+    if head.startswith(_OLD_OFFICE_MARK):
+        raise UnreadableFileError(
+            f"This {kind} file is in an old format or has a password. "
+            "Save a copy as .docx or .xlsx without a password."
+        )
+    extractor = find_extractor(_build_extractor_chain(), media_type)
+    if extractor is None:
+        raise UnreadableFileError(
+            f"Hachi can't read {kind} files yet. "
+            f"Run `{install_command('files')}` and restart Hachi."
+        )
+    try:
+        return extractor.extract(data, media_type)
+    except Exception as exc:  # Boundary: a parser raises errors of any type for a bad file.
+        logger.info("Could not read a %s file", kind, exc_info=True)
+        # pypdf is optional, so its error can't be imported to compare with.
+        if type(exc).__name__ == "FileNotDecryptedError":
+            raise DamagedFileError("This PDF has a password. Save a copy without one.") from exc
+        raise DamagedFileError(f"This {kind} file is damaged or incomplete.") from exc

@@ -266,12 +266,12 @@ class TestExtractedText:
     def test_a_long_attachment_in_a_message_keeps_its_end_marker(
         self, isolated_hachi_home: Path
     ) -> None:
-        file_id = self._attach(isolated_hachi_home, "0123456789" * 1_000)
+        file_id = self._attach(isolated_hachi_home, "0123456789" * 4_000)
 
         prompt = _build_augmented_prompt("Summarize this.", [file_id])
 
         label = _labeled(prompt)
-        assert label["content"] == ("0123456789" * 1_000)[:4096]
+        assert label["content"] == ("0123456789" * 4_000)[:32000]
 
     @pytest.mark.parametrize("tool", ["transcribe_audio", "transcribe_and_summarize"])
     def test_a_transcript_is_labeled(self, guided: _Guided, tool: str) -> None:

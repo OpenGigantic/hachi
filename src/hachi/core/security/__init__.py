@@ -82,6 +82,7 @@ if TYPE_CHECKING:
     from hachi.core.security._untrusted_content import (
         UNTRUSTED_MARK,
         guard_untrusted,
+        take_guarded_part,
         truncate_guarded,
     )
 
@@ -151,6 +152,7 @@ _EXPORTS = {
     "turn_approvals": "_turn_approvals",
     "UNTRUSTED_MARK": "_untrusted_content",
     "guard_untrusted": "_untrusted_content",
+    "take_guarded_part": "_untrusted_content",
     "truncate_guarded": "_untrusted_content",
 }
 
@@ -216,6 +218,7 @@ __all__ = [
     "set_permissions_tier",
     "set_secret_with_timeout",
     "split_command",
+    "take_guarded_part",
     "tool_approvals",
     "truncate_guarded",
     "turn_approvals",

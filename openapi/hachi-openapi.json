@@ -4507,7 +4507,7 @@
           "files"
         ],
         "summary": "Upload a file attachment",
-        "description": "Ingest a multipart file upload into the managed attachment store.\n\nValidates type and size BEFORE storage.  Returns :class:`FileMeta` JSON.\nA ``file.uploaded`` event is emitted after storage so the reactive\nextract-and-index pipeline fires asynchronously via the JobRegistry.",
+        "description": "Store an uploaded file and read its text.\n\nIts name decides its type. The ``media_type`` parameter and the type of the form\nfield count only when the name doesn't tell. If Hachi can't read the file's text,\n``problem`` says why and what to do about it.",
         "operationId": "upload_file_files_post",
         "parameters": [
           {
@@ -4543,7 +4543,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Upload File Files Post"
+                  "$ref": "#/components/schemas/FileMeta"
                 }
               }
             }
@@ -4581,6 +4581,10 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FileMeta"
+                  },
                   "title": "Response List Files Files Get"
                 }
               }
@@ -4622,7 +4626,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Get File Meta Files  File Id  Get"
+                  "$ref": "#/components/schemas/FileMeta"
                 }
               }
             }
@@ -5224,6 +5228,81 @@
         ],
         "title": "ErasedMessages",
         "description": "Body of DELETE /memory/forgotten."
+      },
+      "FileMeta": {
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "title": "File Id",
+            "description": "SHA-256 hex-digest of the raw bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Original filename supplied by the caller."
+          },
+          "media_type": {
+            "type": "string",
+            "title": "Media Type",
+            "description": "MIME type (e.g. 'text/plain', 'application/pdf')."
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "description": "File size in bytes."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "received",
+              "validated",
+              "stored",
+              "extracted",
+              "indexed",
+              "quarantined",
+              "failed"
+            ],
+            "title": "Status",
+            "default": "received"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "extracted_text_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted Text Ref",
+            "description": "Path to the extracted-text sidecar, relative to blobs_dir."
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Why Hachi can't read the file's text, and what to do about it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "file_id",
+          "name",
+          "media_type",
+          "size"
+        ],
+        "title": "FileMeta",
+        "description": "Metadata record for a managed file attachment.\n\n``file_id`` is the SHA-256 hex-digest of the raw file bytes, so identical\ncontent deduplicates automatically."
       },
       "GatewayEventPayload": {
         "properties": {
