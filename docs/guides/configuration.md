@@ -596,9 +596,16 @@ They are interpreted in the resolved zone and sent with that offset attached, so
 | `HACHI_MAX_TURN_COST_USD` | `0` (off) | Refuse a model call that could take the turn's estimated spend past this (USD). |
 | `HACHI_MAX_TURN_TOKENS` | `0` (off) | Refuse a model call that could take the turn's total tokens past this. |
 | `HACHI_MAX_DAILY_COST_USD` | `0` (off) | Refuse a model call that could take today's estimated spend (UTC) past this (USD). |
-| `HACHI_CHANNEL_RATE_LIMIT` | `30` | Max channel-webhook messages per sender per minute. |
+| `HACHI_CHANNEL_RATE_LIMIT` | `30` | Max channel-webhook messages per minute, for each channel and client address. |
 | `HACHI_OPENAI_RATE_LIMIT` | `60` | Max `/v1/chat/completions` requests per minute. |
 | `HACHI_CHANNEL_ALLOWLIST` | unset | Comma list of `sender` or `channel:sender` allowed to use the webhook. |
+
+The webhook is `POST /channels/{channel}/inbound`, and your own code or an automation service calls it with the gateway's token.
+Hachi trusts that caller to name the channel and the sender correctly.
+Send the service's own id of the message as `message_id`, such as Slack's `event_id`.
+Hachi then runs the message once, also when the service delivers it again or Hachi restarts.
+The answer to a repeated delivery has `duplicate` set to `true`, and an empty `reply` means that there is nothing to send.
+A turn can take minutes, and Slack waits only 3 seconds, so confirm the event to Slack before you call Hachi.
 
 Budget caps can also be set in `settings.toml`, which wins over a variable:
 

@@ -461,6 +461,19 @@ Do not use `--allow-unsigned` on a public host.
 hachi channel whatsapp --allow "+447911123456,+14155238886"
 ```
 
+You can write the numbers with or without the plus sign.
+
+### What to expect in the chat
+
+This is the same for `hachi channel telegram`.
+
+- Hachi answers up to four people at the same time, and the messages of one person in order.
+- A long answer arrives as several messages.
+- Hachi reads only text.
+  It answers a photo, a voice message, or an edited message with a note that says so.
+- If Hachi stops while it works on a message, it doesn't run that message again.
+  At the next start it tells the sender that the request was interrupted, and that part of it may be done.
+
 ## Voice: transcribe and speak
 
 ### Transcribe audio

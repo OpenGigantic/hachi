@@ -4334,3 +4334,72 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Test what people install, which isn't what the lock file says.
   Give a dependency an upper bound when you pass it objects of another library, or use its private parts.
 - Locked by: `scripts/smoke_installed.py`, in `ci.yml` and `release.yml`.
+
+### BB-425: Long answers were cut on WhatsApp and Discord
+
+- Symptom: Of an answer with 9,000 characters, WhatsApp showed 4,096 and Discord 2,000.
+  Nothing said that the rest was missing.
+  Twilio refuses a text over 1,600 characters, so those answers didn't arrive at all.
+- Root cause: The WhatsApp and Discord senders cut a text to the limit of the service.
+  Only the Telegram adapter split it.
+- Fix: `split_text` in `src/hachi/integrations/messaging/chat_text.py` splits at a paragraph, a line, or a word, and every channel uses it with its own limit.
+- Avoid: A function that shortens what a person reads must say so, or not shorten it.
+  Look up the limit of each service, and count the way it counts.
+- Locked by: `tests/unit/channels/test_answers_in_each_channel.py` and `tests/unit/integrations/messaging/test_chat_text.py`.
+
+### BB-426: A message that was delivered twice was answered twice
+
+- Symptom: WhatsApp got its confirmation only after the turn, which can take minutes, so it delivered the message again, and Hachi ran it again.
+- Root cause: The webhook ran the turn before it answered the request.
+  Nothing kept the id of a message.
+- Fix: `ChannelTurns` (`src/hachi/channels/turns.py`) records the id in `MessageInbox` and hands the turn to its own threads, so the webhook answers at once.
+  The inbox is a database, so it also knows the id after a restart.
+  The generic webhook takes an optional `message_id` for the same purpose.
+- Avoid: Every service that calls a webhook repeats a delivery at some point.
+  Confirm first, and record the id before the work starts.
+- Locked by: `tests/integration/test_chat_channels.py`, `tests/unit/integrations/messaging/test_inbox.py`, and `tests/unit/gateway/test_inbound_messages.py`.
+
+### BB-427: One person's long turn held up everybody else
+
+- Symptom: On Telegram, a second person waited 12 seconds for a turn of 12 seconds that somebody else had started.
+- Root cause: `run_polling` ran each turn in the loop that fetches the messages.
+- Fix: `ChannelTurns` runs up to four turns at the same time, and those of one sender in order.
+  `GatewaySessionRunner` starts a new session outside its lock.
+- Avoid: Don't do slow work in a loop that receives.
+- Locked by: `tests/integration/test_chat_channels.py` and `tests/unit/channels/test_turns.py`.
+
+### BB-428: A restart repeated the last request
+
+- Symptom: When the Telegram bot was killed during a turn, it ran the same message again after the restart, with every action that the first run had already done.
+- Root cause: Telegram delivers a message until the next poll confirms it, and the next poll came after the turn.
+- Fix: A message is recorded before its turn starts, and is never run again.
+  At the next start, `ChannelTurns` tells the sender that the request was interrupted, and that part of it may be done.
+- Avoid: A turn can send, pay, or delete, so running it twice is worse than not finishing it.
+  Record that something starts before it starts.
+- Locked by: `tests/integration/test_chat_channels.py` and `tests/unit/channels/test_turns.py`.
+
+### BB-429: Chat answers were empty, or showed internal text
+
+- Symptom: An empty answer of the model was sent as an empty message, which the services refuse, so the sender saw nothing.
+  At a spending limit the sender read `[BUDGET LIMIT REACHED]`, and after a failed model call a Python dictionary.
+  Bold text and headings arrived with their Markdown symbols.
+- Root cause: `ChannelRouter` and the generic webhook sent the reply of the loop as it was.
+- Fix: They send `TurnEnding.as_one_text()`, and `failed_turn_message` picks the provider's own words from an error.
+  `parse_markdown` reads the answer, and each channel shows bold, italic, code, and links its own way.
+- Avoid: Every place that shows a reply reads it with `read_ending` first.
+- Locked by: `tests/integration/test_chat_channels.py`, `tests/unit/gateway/test_inbound_messages.py`, and `tests/unit/channels/test_answers_in_each_channel.py`.
+
+### BB-430: Some messages got no answer
+
+- Symptom: A photo, a voice message, or a sticker got no answer.
+  On Telegram, an edited message ran as a new request.
+  A message with `[/b]` in it got no answer either.
+  With `--allow "+14155551234"`, as the guide says, Hachi ignored every WhatsApp message from that number.
+- Root cause: The parsers skipped whatever has no text, and read an edit like a new message.
+  The commands printed the sender's text as console markup, which fails on an unknown closing tag.
+  Meta sends a number without the plus sign, and the allowlist compared the exact text.
+- Fix: The parsers return a notice for such a message, which `ChannelTurns` sends instead of starting a turn.
+  The commands escape what they print, and allow a number with and without the plus sign.
+- Avoid: When you skip something that a person sent, tell them.
+  Escape text from outside before it goes to a Rich console.
+- Locked by: `tests/integration/test_chat_channels.py`.
