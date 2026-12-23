@@ -276,9 +276,10 @@ def _update(kind: str, **content: Any) -> dict[str, Any]:
         (_update("message", voice={}), "the voice message."),
         (_update("message", animation={}, document={}), "the animation."),
         (_update("message", sticker={}), "the sticker."),
+        (_update("message", dice={"emoji": "🎲", "value": 4}), "the animated emoji."),
         (_update("edited_message", text="hello"), "You edited a message."),
     ],
-    ids=["photo", "voice", "animation", "sticker", "edit"],
+    ids=["photo", "voice", "animation", "sticker", "dice", "edit"],
 )
 def test_a_sender_is_told_what_hachi_did_not_read(
     service: _Service, monkeypatch: pytest.MonkeyPatch, update: dict[str, Any], answer: str

@@ -55,7 +55,6 @@ _ENTITY_TYPES: Mapping[Style, str] = {
     "link": "text_link",
 }
 
-
 # What a message can hold instead of text, and how to name it to its sender.
 _UNREADABLE = {
     "photo": "the photo",
@@ -70,6 +69,8 @@ _UNREADABLE = {
     "contact": "the contact",
     "poll": "the poll",
     "checklist": "the checklist",
+    "dice": "the animated emoji",
+    "paid_media": "the paid photo or video",
     "story": "the story",
 }
 
