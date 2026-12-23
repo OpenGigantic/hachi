@@ -121,15 +121,16 @@ What you make Hachi forget is overwritten in Hachi's own files on this computer,
   The fact goes with its older versions, and so do the jobs that hold it.
   Hachi also stops using the messages that taught it: no recall or search finds them, and the digest of their conversation is written again without them.
   You can still read them in the conversation.
-- Erase those messages: run `hachi memory erase-forgotten`, or add `--erase` to `hachi memory forget`.
+- Erase those messages: turn on the option when you delete the fact on the Memory screen, run `hachi memory erase-forgotten`, or add `--erase` to `hachi memory forget`.
   This replaces their text, and that of the answers to them, with a note that it was erased.
   Only a person can do this, not the agent.
 - Delete a conversation: use the web UI, `hachi session delete <id>`, or `hachi session clean`.
   Its messages go, with its digest, its jobs, its paused runs, and the tasks it gave to sub-agents.
-  The facts that Hachi learned from it stay, unless you add `--with-facts`.
+  The facts that Hachi learned from it stay, unless you turn on the option in the web UI or add `--with-facts`.
   A fact that another conversation taught too always stays.
 
-`GET /memory/facts/{id}/sources` returns the messages that taught a fact, and `GET /sessions/{id}/facts` the facts that only one conversation taught.
+To see which messages taught a fact, choose "Why Hachi knows this" on the Memory screen.
+`GET /memory/facts/{id}/sources` returns them, and `GET /sessions/{id}/facts` the facts that only one conversation taught.
 Facts saved by an older version name only their conversation, so their messages aren't known.
 
 Forgetting can't reach copies outside those files: backups, the `.damaged-*` copies of a broken database, logs, files and schedules that Hachi wrote for you, and what the model provider or a chat app received.

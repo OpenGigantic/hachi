@@ -917,8 +917,11 @@ class SessionStore:
             True if a session with that ID existed and was deleted; False otherwise.
         """
         with self._lock:
+            # A turn that ends after its session was deleted is logged all the same (BB-471).
+            self._conn.execute("DELETE FROM interaction_log WHERE session_id = ?", (session_id,))
             cur = self._conn.execute("SELECT id FROM sessions WHERE id = ?", (session_id,))
             if cur.fetchone() is None:
+                self._conn.commit()
                 return False
             self._conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
             self._conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))

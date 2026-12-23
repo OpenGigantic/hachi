@@ -1480,40 +1480,9 @@ export async function switchSessionLive(sessionId: string): Promise<void> {
   useStore.getState().hydrate({ messages: reconstructed });
 }
 
-/**
- * Delete a session via DELETE /sessions/{id} and refresh recent sessions.
- * If the deleted session is currently active, clear the in-memory live pointer.
- */
-export async function deleteSessionLive(sessionId: string): Promise<boolean> {
-  if (USE_MOCKS) return false;
-
-  const encoded = encodeURIComponent(sessionId);
-  try {
-    await apiSend<unknown>('DELETE', `/sessions/${encoded}`);
-  } catch {
-    return false;
-  }
-
-  if (_liveSessionId === sessionId) {
-    abortSse();
-    resetDeltaBuffer();
-    _liveSessionId = null;
-    persistSessionId(null); // FIX 2
-    _cursor = 0;
-    _hachiMsgId = null;
-    _textLineActive = false;
-    _lastKnownCumCost = 0;
-    _costCumAtTurnStart = 0;
-    _spentAtTurnStart = 0;
-    useStore.getState().hydrate({
-      messages: [],
-      streaming: false,
-      inContext: null,
-    });
-  }
-
-  await loadSessions();
-  return true;
+/** Return the id that messages go to, a gateway id or a saved one, or null before the first. */
+export function readLiveSessionId(): string | null {
+  return _liveSessionId;
 }
 
 /**

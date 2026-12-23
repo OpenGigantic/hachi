@@ -10,6 +10,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from hachi.cli.gateway_runtime._conversation import carry_session
+from hachi.cli.gateway_runtime._deleted_session import forget_late_writes
 from hachi.cli.gateway_runtime._ownership import run_with_session_store
 from hachi.core.config import get_hachi_paths
 from hachi.core.runtime.forgetting import forget_conversations, open_stores
@@ -130,6 +131,7 @@ class _RuntimeBase:
         with self._agents_lock:
             pending = self._retiring_agents.pop(session_lock, [])
         self._shutdown_retired_agents(pending)
+        forget_late_writes((agent, session_id) for agent, session_id, _reason in pending)
 
     @staticmethod
     def _shutdown_retired_agents(

@@ -16,12 +16,12 @@ import {
   recallMemory,
   addFact as addFactRemote,
   saveFact as saveFactRemote,
-  delFact as delFactRemote,
 } from '../lib/data/domains/memory';
 import { Icon } from '../components/icons/Icon';
 import { HachiMascot } from '../components/brand/HachiMascot';
 import { Button } from '../components/ui/Button';
-import { ConfirmButton } from '../components/ui/ConfirmButton';
+import { FactOrigin } from '../features/memory/components/FactOrigin';
+import { ForgetFactDialog } from '../features/memory/components/ForgetFactDialog';
 import styles from '../features/memory/Memory.module.css';
 import type {
   MemGroup,
@@ -69,7 +69,10 @@ function GhostIconBtn({
         background: 'transparent',
         color: 'var(--hachi-muted)',
         cursor: 'pointer',
-        display: 'inline-flex',
+        display: 'inline-grid',
+        placeItems: 'center',
+        minWidth: 'var(--space-5)',
+        minHeight: 'var(--space-5)',
         padding: '4px',
         borderRadius: '6px',
         transition: 'background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease)',
@@ -172,16 +175,17 @@ function FactCard({
               >
                 <Icon name="pencil" size={15} />
               </GhostIconBtn>
-              <ConfirmButton
-                label="Delete"
-                confirmLabel="Delete?"
-                onConfirm={onDelete}
-                tone="danger"
-                icon="trash"
-                ariaLabel="Delete fact"
-              />
+              <GhostIconBtn
+                onClick={onDelete}
+                hoverBg="var(--hachi-danger-tint)"
+                hoverColor="var(--hachi-danger-fg)"
+                aria-label="Delete fact"
+              >
+                <Icon name="trash" size={15} />
+              </GhostIconBtn>
             </div>
           </div>
+          <FactOrigin fact={fact} />
         </>
       ) : (
         <>
@@ -325,7 +329,6 @@ function Memory() {
   const editingText = useStore((s) => s.editingText);
 
   const startEditFact = useStore((s) => s.startEditFact);
-  const delFact = useStore((s) => s.delFact);
   const setEditText = useStore((s) => s.setEditText);
   const cancelEdit = useStore((s) => s.cancelEdit);
   const saveFact = useStore((s) => s.saveFact);
@@ -350,6 +353,8 @@ function Memory() {
   // Sub-view tabs: "Recall" vs "Audit and history"
   const [activeTab, setActiveTab] = useState<MemTab>('recall');
 
+  const [forgetting, setForgetting] = useState<{ fact: Fact; groupId: string } | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const addFactInputRef = useRef<HTMLTextAreaElement>(null);
 
   // --- inline add-fact form state ---
@@ -421,6 +426,8 @@ function Memory() {
         }}
       >
         <h1
+          ref={titleRef}
+          tabIndex={-1}
           style={{
             margin: 0,
             fontFamily: 'var(--font-display)',
@@ -904,25 +911,7 @@ function Memory() {
                         editingFactId={editingFactId}
                         editingText={editingText}
                         onEdit={() => startEditFact(fact.id)}
-                        onDelete={() => {
-                          const factText = fact.text;
-                          const groupId = g.id;
-                          // 1. Optimistic: remove from store immediately
-                          delFact(groupId, fact.id);
-                          // 2. Network delete
-                          void delFactRemote(groupId, fact.id).catch((err: unknown) => {
-                            const msg =
-                              err instanceof Error ? err.message : 'Failed to delete fact';
-                            showToast(msg, 'blocked');
-                          });
-                          // 3. Undo toast: re-adds the fact content to recover from deletion
-                          showToast('Fact forgotten', 'success', {
-                            label: 'Undo',
-                            onAction: () => {
-                              void addFactRemote(groupId, factText);
-                            },
-                          });
-                        }}
+                        onDelete={() => setForgetting({ fact, groupId: g.id })}
                         onSetEditText={setEditText}
                         onCancelEdit={cancelEdit}
                         onSave={async () => {
@@ -1234,6 +1223,13 @@ function Memory() {
           )}
         </div>
       </div>
+      {forgetting && (
+        <ForgetFactDialog
+          {...forgetting}
+          onForgotten={() => titleRef.current?.focus()}
+          onClose={() => setForgetting(null)}
+        />
+      )}
     </div>
   );
 }

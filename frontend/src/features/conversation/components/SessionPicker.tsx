@@ -3,7 +3,6 @@
 
 import { type RefObject, useEffect, useRef } from 'react';
 import { Icon } from '../../../components/icons/Icon';
-import { ConfirmButton } from '../../../components/ui/ConfirmButton';
 import type { Session } from '../../../lib/data/types';
 import styles from './SessionPicker.module.css';
 
@@ -13,7 +12,8 @@ interface SessionPickerProps {
   activeId: string | null;
   onSwitch: (id: string) => void;
   onNew: () => void;
-  onDelete: (id: string) => void;
+  /** Asks for confirmation, so it doesn't delete right away. */
+  onDelete: (session: Session) => void;
   onCleanupEmpty: () => void;
   onClose: () => void;
 }
@@ -132,15 +132,18 @@ export function SessionPicker({
                   </div>
                 </div>
               </button>
-              <ConfirmButton
-                label="Delete"
-                confirmLabel="Delete?"
-                onConfirm={() => onDelete(s.id)}
-                tone="danger"
-                icon="trash"
-                ariaLabel={`Delete ${s.title}`}
-                style={{ flexShrink: 0 }}
-              />
+              <button
+                type="button"
+                className={styles.deleteButton}
+                aria-label={`Delete ${s.title}`}
+                onClick={() => {
+                  onClose();
+                  triggerRef.current?.focus();
+                  onDelete(s);
+                }}
+              >
+                <Icon name="trash" size={15} />
+              </button>
             </div>
           );
         })}

@@ -15,18 +15,18 @@ import { useTaskStartBlocker } from '../../lib/hooks/useTaskStarter';
 import { Icon } from '../../components/icons/Icon';
 import { HachiMascot } from '../../components/brand/HachiMascot';
 import { LeashPrompt } from '../../components/brand/LeashPrompt';
-import type { Integration } from '../../lib/data/types';
+import type { Integration, Session } from '../../lib/data/types';
 // Side-effect import: registers the "chat" loader with bootstrapLiveData()
 // and makes loadSessions available for the per-route refresh below.
 import {
   loadSessions,
   loadConversationHistory,
   abortSseLive,
-  deleteSessionLive,
   cleanupEmptySessionsLive,
 } from '../../lib/data/domains/chat';
 import ContinuousVoice from './components/ContinuousVoice';
 import { getVoiceConfig } from '../../lib/data/domains/voice';
+import { DeleteConversationDialog } from './components/DeleteConversationDialog';
 import { SessionPicker } from './components/SessionPicker';
 import { MessageItem } from './components/MessageItem';
 import { StarterButton } from './components/StarterButton';
@@ -94,6 +94,7 @@ export function Conversation() {
   // M8: session picker open state
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerButton = useRef<HTMLButtonElement>(null);
+  const [deleting, setDeleting] = useState<Session | null>(null);
 
   // Continuous-voice overlay state
   const [continuousOpen, setContinuousOpen] = useState(false);
@@ -247,19 +248,12 @@ export function Conversation() {
     (s) => !s.requiresIntegration || connectedIntegrationNames.has(s.requiresIntegration),
   );
 
-  const handleDeleteSession = (sessionId: string) => {
+  const handleDeleteSession = (session: Session) => {
     if (dataMode !== 'live') {
       showToast('Session deletion is available in live mode only', 'blocked');
       return;
     }
-    void (async () => {
-      const ok = await deleteSessionLive(sessionId);
-      if (ok) {
-        showToast('Session deleted', 'success');
-      } else {
-        showToast('Could not delete session. Please try again', 'blocked');
-      }
-    })();
+    setDeleting(session);
   };
 
   // FIX 3: clean up 0-message sessions via backend route
@@ -445,6 +439,16 @@ export function Conversation() {
           onOpenSessionsPicker={() => setPickerOpen(true)}
           onStartContinuous={() => setContinuousOpen(true)}
           gatewayReady={gatewayVoiceReady ?? false}
+        />
+      )}
+
+      {deleting && (
+        <DeleteConversationDialog
+          session={deleting}
+          onDeleted={() => {
+            if (deleting.id === sessionParam) void navigate({ to: '/conversation', replace: true });
+          }}
+          onClose={() => setDeleting(null)}
         />
       )}
 

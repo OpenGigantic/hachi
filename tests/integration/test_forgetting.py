@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -191,6 +192,29 @@ def test_the_answer_kept_for_a_repeated_request_goes_with_the_conversation(
         saved = str(gateway.runtime._agents[session_id]._session_id)
         gateway.http.delete(f"/sessions/{saved}", params={"with_facts": True})
         assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+def test_a_conversation_deleted_while_hachi_answers_leaves_nothing(
+    isolated_hachi_home: Path, model: ModelServer
+) -> None:
+    """BB-471: The end of the turn wrote the message and the answer down again."""
+    with run_gateway() as gateway:
+        session_id = gateway.open_session()
+        saved = str(gateway.runtime._agents[session_id]._session_id)
+
+        def _delete_the_conversation() -> None:
+            while SECRET not in str(gateway.events(session_id)[-1]["payload"]):
+                time.sleep(0.01)
+            gateway.http.delete(f"/sessions/{saved}").raise_for_status()
+
+        model.during_answer = _delete_the_conversation
+        gateway.http.post(
+            f"/sessions/{session_id}/messages",
+            json={"prompt": MESSAGE, "idempotency_key": "once"},
+        ).raise_for_status()
+        _finish_jobs()
+        assert _files_with_the_secret(isolated_hachi_home) == []
+    assert _files_with_the_secret(isolated_hachi_home) == []
 
 
 def test_the_command_line_forgets_and_erases(
