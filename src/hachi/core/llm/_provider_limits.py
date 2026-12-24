@@ -5,6 +5,10 @@ from __future__ import annotations
 import math
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 # The statuses with which a provider says that it is too busy to answer.
 _BUSY_STATUSES = frozenset({503, 529})
@@ -49,6 +53,17 @@ def is_limited_for_a_time(exc: Exception) -> bool:
     if status == 429:
         return is_rate_limit(exc)
     return status in _BUSY_STATUSES or (status is not None and read_retry_after(exc) is not None)
+
+
+def worth_waiting_for(errors: Sequence[Exception]) -> Exception:
+    """Return the error that tells the caller of a fallback chain what to do.
+
+    A model that is only limited for a time answers later, whatever is wrong with the others.
+    """
+    limited = [error for error in errors if is_limited_for_a_time(error)]
+    if not limited:
+        return errors[-1]
+    return min(limited, key=lambda error: read_retry_after(error) or 0.0)
 
 
 def give_up(exc: Exception) -> None:

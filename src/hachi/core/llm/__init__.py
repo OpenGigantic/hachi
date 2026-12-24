@@ -65,12 +65,18 @@ if TYPE_CHECKING:
         record_voice_usage,
         today_utc_str,
     )
+    from hachi.core.llm._pictures import (
+        PictureRefusedError,
+        pictures_are_required,
+        require_pictures,
+    )
     from hachi.core.llm._provider_limits import (
         give_up,
         is_limited_for_a_time,
         is_rate_limit,
         read_retry_after,
         was_given_up,
+        worth_waiting_for,
     )
     from hachi.core.llm._provider_reply import (
         ProviderReplyError,
@@ -116,11 +122,15 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "limit_first_answer": "_answer_wait",
     "leave_waits_to_caller": "_answer_wait",
+    "PictureRefusedError": "_pictures",
+    "pictures_are_required": "_pictures",
+    "require_pictures": "_pictures",
     "give_up": "_provider_limits",
     "is_limited_for_a_time": "_provider_limits",
     "is_rate_limit": "_provider_limits",
     "read_retry_after": "_provider_limits",
     "was_given_up": "_provider_limits",
+    "worth_waiting_for": "_provider_limits",
     "BackgroundModelError": "_background",
     "ProviderAccess": "_background",
     "find_provider_access": "_background",
@@ -219,6 +229,7 @@ __all__ = [
     "ModelRouter",
     "NoRouteError",
     "OpenAICompatibleClient",
+    "PictureRefusedError",
     "ProviderAccess",
     "ProviderReplyError",
     "RouteConstraints",
@@ -255,6 +266,7 @@ __all__ = [
     "load_background_client",
     "log_requests",
     "pause",
+    "pictures_are_required",
     "prompt_tokens",
     "reached_token_limit",
     "read_retry_after",
@@ -265,6 +277,7 @@ __all__ = [
     "record_voice_usage",
     "repair_json",
     "repair_text",
+    "require_pictures",
     "resolve_available_models",
     "save_each_call",
     "seconds_left",
@@ -281,6 +294,7 @@ __all__ = [
     "validate_routing",
     "was_declined",
     "was_given_up",
+    "worth_waiting_for",
 ]
 
 if not TYPE_CHECKING:

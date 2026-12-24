@@ -70,12 +70,15 @@ class PictureRefusedError(ProviderReplyError):
 
 
 @contextmanager
-def require_pictures() -> Iterator[None]:
+def require_pictures(*, required: bool = True) -> Iterator[None]:
     """Raise ``PictureRefusedError`` inside this block instead of leaving a picture out.
 
     The caller can then ask another model, which may take the picture.
+
+    Args:
+        required: Whether this block requires them. An outer block still does without it.
     """
-    token = _required.set(True)
+    token = _required.set(required or _required.get())
     try:
         yield
     finally:

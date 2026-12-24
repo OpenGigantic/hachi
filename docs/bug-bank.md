@@ -8400,3 +8400,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   A server that is down gets one more call for a message than without pictures.
 - Avoid: Count the calls of a retry inside a retry.
 - Locked by: `test_a_refused_picture_is_not_sent_again_to_a_busy_provider` and `test_a_server_that_is_down_gets_one_more_call_at_most_for_each_message`.
+
+### BB-808: A second model that reads pictures wasn't asked when the first one refused
+
+- Symptom: With a fallback model, or a second model in `[routing.capabilities].vision`, a picture that the first model refused was never shown to the second.
+  The first one answered without it, and `view_image` returned "I can't see any picture." as the analysis.
+  Why the provider refused the picture reached nobody.
+- Root cause: `PictureMemory` works inside each client, so `ResilientClient` saw an answer and no failure.
+- Fix: Inside `require_pictures`, a client raises `PictureRefusedError` with the provider's reason instead of leaving a picture out.
+  `ResilientClient` asks all its models that way first, and only then one that refused the picture answers without it.
+  A model that is known to refuse a picture isn't sent it again, and a refusal doesn't count against its provider.
+  `view_image` never takes an answer without the image.
+- Avoid: When a layer turns a failure into a poorer answer, let the layer above say whether it has something better.
+- Locked by: `tests/integration/test_pictures_and_fallbacks.py`.
