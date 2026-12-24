@@ -49,6 +49,16 @@ def server_of(url: httpx.URL | str) -> str:
     return f"{parsed.scheme}://{parsed.netloc.decode('ascii')}"
 
 
+def explain_address_mistake(exc: BaseException) -> str:
+    """Return what to correct in the address that *exc* complains about, or "" if it doesn't."""
+    if not isinstance(exc, (httpx.InvalidURL, httpx.UnsupportedProtocol)):
+        return ""
+    return (
+        f"The address of your model provider has a mistake ({str(exc).rstrip('.')}). Correct "
+        "`base_url` in settings.toml. It needs an address such as http://127.0.0.1:8000/v1"
+    )
+
+
 def is_web_page(response: httpx.Response) -> bool:
     """Return whether *response* is a successful answer that holds a web page."""
     return response.is_success and "text/html" in response.headers.get("content-type", "").lower()

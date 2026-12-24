@@ -56,7 +56,11 @@ if TYPE_CHECKING:
         record_voice_usage,
         today_utc_str,
     )
-    from hachi.core.llm._provider_reply import ProviderReplyError, server_of
+    from hachi.core.llm._provider_reply import (
+        ProviderReplyError,
+        explain_address_mistake,
+        server_of,
+    )
     from hachi.core.llm._provider_rules import advise_on_refusal
     from hachi.core.llm._request_log import LoggedRequest, has_logged_requests, log_requests
     from hachi.core.llm._routing.capability import Capability
@@ -133,6 +137,7 @@ _EXPORTS = {
     "SpendScope": "_spend_scope",
     "tool_use_history_block": "_tool_call_metadata",
     "ProviderReplyError": "_provider_reply",
+    "explain_address_mistake": "_provider_reply",
     "server_of": "_provider_reply",
     "advise_on_refusal": "_provider_rules",
     "LoggedRequest": "_request_log",
@@ -194,6 +199,7 @@ __all__ = [
     "classify_turn_capability",
     "create_llm_client",
     "current_stops",
+    "explain_address_mistake",
     "find_provider_access",
     "has_logged_requests",
     "identify_provider",

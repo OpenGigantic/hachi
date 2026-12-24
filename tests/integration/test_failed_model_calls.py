@@ -109,6 +109,38 @@ def test_a_server_that_does_not_run_is_named(
 
 
 @KINDS
+@pytest.mark.parametrize("address", ["127.0.0.1:9", "http://127.0.0.1:x", "http://[::1"])
+def test_an_address_with_a_mistake_is_explained(
+    use_provider: Callable[[str, str], None], kind: str, address: str
+) -> None:
+    """BB-599: the error was "Invalid port: 'x'" or "Hachi can't reach ://"."""
+    use_provider(kind, address)
+
+    result = CliRunner().invoke(app, ["run", "do it"])
+
+    assert result.exit_code == 1
+    assert len(result.stderr.splitlines()) == 1
+    assert "`base_url`" in result.stderr
+    assert "such as http://127.0.0.1:8000/v1" in result.stderr
+
+
+def test_the_gateway_explains_an_address_with_a_mistake() -> None:
+    """BB-599: the web chat got status 500 and no reason."""
+    api = FastAPI()
+    register_provider_error_handlers(api)
+
+    @api.post("/turn")
+    def turn() -> None:
+        httpx.post("http://127.0.0.1:x")
+
+    response = TestClient(api).post("/turn")
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "provider_not_configured"
+    assert "`base_url`" in response.json()["message"]
+
+
+@KINDS
 def test_the_web_chat_and_the_tui_get_the_same_sentence(
     use_provider: Callable[[str, str], None], refusing_server: str, kind: str
 ) -> None:

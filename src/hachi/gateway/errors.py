@@ -14,6 +14,7 @@ from hachi.core.llm import (
     LLMNotConfiguredError,
     ProviderReplyError,
     advise_on_refusal,
+    explain_address_mistake,
     server_of,
 )
 from hachi.core.security import redact_secrets
@@ -196,9 +197,17 @@ def explain_failed_call(exc: BaseException) -> str:
             return reason
         advice = advise_on_refusal(status, reason)
         return f"The model provider answered with status {status}: {reason} {advice}".rstrip()
+    # The SDK says only "Connection error.", and its cause says what happened.
+    mistake = explain_address_mistake(exc.__cause__ or exc) or explain_address_mistake(exc)
+    if mistake:
+        return f"{mistake}."
     if request is None:
         return str(exc).strip() or type(exc).__name__
-    # The SDK says only "Connection error.", and its cause says what happened.
+    return _explain_silence(exc, request)
+
+
+def _explain_silence(exc: BaseException, request: httpx.Request) -> str:
+    """Say that nothing answered *request*, and what to check."""
     reason = str(exc.__cause__ or exc).strip() or type(exc.__cause__ or exc).__name__
     server = server_of(request.url)
     if request.url.host in _LOOPBACK_HOSTS:
@@ -257,6 +266,12 @@ def register_provider_error_handlers(app: FastAPI) -> None:
             status_code=503,
             code="provider_not_configured",
             message=str(exc),
+        )
+
+    @app.exception_handler(httpx.InvalidURL)
+    async def _invalid_address_handler(_request: Request, exc: httpx.InvalidURL) -> JSONResponse:
+        return _failed_turn_response(
+            status_code=503, code="provider_not_configured", message=failed_turn_message(exc)
         )
 
     @app.exception_handler(ProviderReplyError)

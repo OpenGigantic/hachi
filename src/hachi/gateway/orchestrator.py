@@ -83,6 +83,7 @@ from hachi.core.llm import (
     UnconfiguredLLMClient,
     clamp_nonnegative_cost_delta,
     create_llm_client,
+    explain_address_mistake,
     identify_provider,
     record_last_spend,
     record_session_spend,
@@ -2373,7 +2374,7 @@ def _make_boot_client(
             provider_config.get("model", "?"),
             exc,
         )
-        return UnconfiguredLLMClient(str(exc))
+        return UnconfiguredLLMClient(explain_address_mistake(exc) or str(exc))
 
 
 def boot_agent(

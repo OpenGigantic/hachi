@@ -6335,3 +6335,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   What an entry leaves out stays as it was, and a mistake is named in a warning and skips only its own entry.
 - Avoid: Test a setting from the settings file to what it changes for the person, not with objects that the file can't hold.
 - Locked by: `tests/integration/test_model_overrides.py`.
+
+### BB-599: A mistake in the provider's address was explained as something else
+
+- Symptom: With `127.0.0.1:9/v1` in `base_url`, Hachi said "Hachi can't reach ://" and to check the network.
+  A wrong port gave only "Invalid port: 'x'", and the gateway answered with status 500.
+- Root cause: The explanation took every failed request for a server that doesn't answer, and `httpx.InvalidURL` isn't a request error.
+- Fix: `explain_address_mistake` names `base_url` and shows how an address looks, in the terminal, the web chat, and at the start.
+- Avoid: An error that the user's own setting causes names that setting.
+- Locked by: `test_an_address_with_a_mistake_is_explained`, `test_the_gateway_explains_an_address_with_a_mistake`.
