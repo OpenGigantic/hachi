@@ -26,6 +26,7 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi doctor` shows the spending caps in force, also the ones from the settings, for a session, a turn, and a day.
 - A model call that Hachi gives up after `routing.resilience.timeout_s` counts toward your spending, because the provider can bill it.
 - The estimated cost of a stopped call is closer to the bill when the tools or the recalled memory changed just before, or when earlier answers were stopped too.
+- Titles, summaries, and facts use the next model of their list when the first one fails.
 - A chat goes back to the first model of a list after that model's provider works again.
   Hachi tries it once after `routing.resilience.breaker_cooldown_s`, instead of staying with the fallback for the whole session.
 - Titles, summaries, and facts go to the same provider as chats with the same model.

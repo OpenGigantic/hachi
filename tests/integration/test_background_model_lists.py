@@ -9,7 +9,8 @@ from collections.abc import Callable
 import pytest
 
 from hachi.core.config import get_hachi_paths
-from hachi.core.llm import LLMNotConfiguredError
+from hachi.core.llm import Capability, LLMNotConfiguredError, Message, load_background_client
+from hachi.core.resilience import ResilientClient
 from hachi.core.runtime.job_handlers import handle_extract_fact
 from hachi.gateway.orchestrator import AgentSession
 from tests.integration.model_server import EXCHANGE, SECRET, ModelServer, configure
@@ -46,6 +47,39 @@ def test_a_broken_address_leaves_the_rest_of_the_list(
     [warning, *_] = [r.getMessage() for r in caplog.records if "compaction" in r.getMessage()]
     assert "claude-haiku-5-5" in warning
     assert "allowed_models" not in warning  # That isn't what is wrong.
+
+
+@pytest.mark.parametrize("address", ["nobody listens", "it doesn't have the model"])
+def test_the_next_model_of_the_list_takes_over_when_the_first_one_fails(
+    decoy: ModelServer, chosen: ModelServer, boot: Boot, address: str
+) -> None:
+    """BB-597: chats went on to the next model, and titles, summaries, and facts were lost."""
+    decoy.missing_models = {"claude-haiku-5-5"}
+    url = decoy.url if address != "nobody listens" else "http://127.0.0.1:1"
+    claude = f'[providers.claude]\nkind = "anthropic"\nbase_url = "{url}"\n'
+    more = _lists(["claude-haiku-5-5", "small"], f'{claude}api_key_env = "CHOSEN_KEY"\n')
+    configure(chosen, "openai-compatible", "own", more=more)
+
+    boot().chat("Hello")
+
+    assert chosen.wait_for("short, specific title")["model"] == "small"
+    assert handle_extract_fact(session_id="s1", text=EXCHANGE) == "extracted_typed:1"
+
+
+def test_a_job_closes_the_connections_to_each_model_of_its_list(chosen: ModelServer) -> None:
+    more = 'allowed_models = ["small"]\n'
+    configure(chosen, "openai-compatible", "own", more=_lists(["own", "small"]))
+    settings = get_hachi_paths().global_config_toml
+    text = settings.read_text(encoding="utf-8").replace("[memory]", f"{more}[memory]", 1)
+    settings.write_text(text, encoding="utf-8")
+    client = load_background_client(Capability.COMPACTION)
+
+    assert isinstance(client, ResilientClient)
+    client.close()
+
+    with pytest.raises(RuntimeError, match="closed"):
+        client.generate([Message(role="user", content="Hello")])
+    assert chosen.requests == []
 
 
 def test_a_job_uses_the_users_own_model_when_no_address_in_the_list_works(

@@ -519,6 +519,13 @@ class ResilientClient(BaseLLMClient):
                 return response
             raise
 
+    def close(self) -> None:
+        """Close the connections of each client in the chain that holds any."""
+        for client in (self._inner, *(client for client, _recorder in self._fallbacks)):
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
+
     def list_models(self) -> list[str]:
         """Delegate to the inner client (no retry needed for model listing)."""
         try:

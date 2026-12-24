@@ -368,7 +368,9 @@ compaction = ["claude-sonnet-5-6"]   # summaries and memory
 ```
 
 - If another provider serves the model, set that provider up under `[providers.<name>]`, with the model as its `model` or in its `allowed_models`.
-- Hachi warns about a model that no configured provider serves, and uses the default instead.
+- If a list names several models, Hachi asks the next one when a call to the one before it fails.
+- Hachi warns about a model that no configured provider serves, and leaves it out.
+  If no model of the list is left, it uses the default.
 - `default_model` and `auto` don't change these calls.
 - If `allowed_models` in `[provider]` is set and leaves out `claude-haiku-5-5`, Anthropic calls use your own model.
 - Saving facts needs a model that supports tool calls.

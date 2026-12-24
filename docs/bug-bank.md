@@ -6313,3 +6313,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The branch for the wait limit sets `was_stopped` too.
 - Avoid: What a provider bills depends on what it received, not on who stopped waiting.
 - Locked by: `test_a_call_that_reaches_the_wait_limit_counts_like_a_stopped_one`.
+
+### BB-597: Titles, summaries, and facts stopped when the first model of their list failed
+
+- Symptom: With `compaction = ["claude-haiku-5-5", "small"]`, nothing was saved to memory while Anthropic couldn't be reached.
+  Chats went on with the next model of their list in the same situation.
+- Root cause: `_build_named_client` returned a client for the first model that could be set up.
+  Whether a model answers shows only when it is asked.
+- Fix: The usable models of a list form a `ResilientClient`, as they do for chats, with one try for each.
+  `ResilientClient.close` closes the clients of the whole chain.
+- Avoid: A list of models needs the same meaning wherever the settings accept one.
+- Locked by: `test_the_next_model_of_the_list_takes_over_when_the_first_one_fails`, `test_a_job_closes_the_connections_to_each_model_of_its_list`.
