@@ -17,6 +17,7 @@ from hachi.gateway.spend_caps import find_caps_in_force
 
 if TYPE_CHECKING:
     from hachi.gateway.orchestrator import AgentSession
+    from hachi.gateway.routing_store import RoutingConfigStore
 
 _logger = logging.getLogger(__name__)
 
@@ -48,6 +49,36 @@ def _build_modalities(text_cost: float) -> dict[str, float]:
     if voice_cost > 0:
         modalities["voice"] = voice_cost
     return modalities
+
+
+def _publish_saved_routing(store: RoutingConfigStore) -> None:
+    """Give the open chats the routing that is saved now.
+
+    Another save can change the provider while this one builds the routing. It must not
+    come after that save with the older provider, so it publishes until nothing changed.
+    """
+    from hachi.core.config import load_effective_config
+    from hachi.core.llm import ModelRegistry, RoutingPolicy, RoutingSnapshot
+    from hachi.core.resilience import RetryPolicy
+    from hachi.core.security import create_default_secret_store
+
+    published: ResolvedConfig | None = None
+    while (config := load_effective_config()) != published:
+        providers = ProviderRegistry.from_config(config, create_default_secret_store())
+        registry = ModelRegistry.build(config, providers)
+        policy = RoutingPolicy.from_config(config)
+        if policy.auto:
+            policy = policy.derive_auto_policy(registry)
+        store.apply(
+            RoutingSnapshot(
+                registry=registry,
+                policy=policy,
+                resilience=RetryPolicy.from_config(config),
+                version=store.version + 1,
+                source="ui",
+            )
+        )
+        published = config
 
 
 class _ProvidersMixin(_RuntimeBase):
@@ -339,19 +370,6 @@ class _ProvidersMixin(_RuntimeBase):
 
         return _get_routing()
 
-    def _provider_registry_for_routing(self, config: ResolvedConfig) -> ProviderRegistry:
-        """Return the ProviderRegistry that a fresh routing snapshot should use."""
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        registry: ProviderRegistry | None = (
-            getattr(agent, "_provider_registry", None) if agent is not None else None
-        )
-        if registry is not None:
-            return registry
-        from hachi.core.security import create_default_secret_store
-
-        return ProviderRegistry.from_config(config, create_default_secret_store())
-
     def set_routing(self, default_model: str, capabilities: dict[str, Any]) -> dict[str, Any]:
         """Persist the routing matrix (PUT /config/routing).
 
@@ -372,9 +390,6 @@ class _ProvidersMixin(_RuntimeBase):
         Returns:
             New routing snapshot.
         """
-        from hachi.core.config import load_effective_config
-        from hachi.core.llm import ModelRegistry, RoutingPolicy, RoutingSnapshot
-        from hachi.core.resilience import RetryPolicy
         from hachi.gateway.provider_admin import set_routing as _set_routing
         from hachi.gateway.shared_services import ProcessSharedServices
 
@@ -386,21 +401,7 @@ class _ProvidersMixin(_RuntimeBase):
             shared = ProcessSharedServices.instance()
             store = getattr(shared, "routing_store", None) if shared is not None else None
             if store is not None:
-                fresh_cfg = load_effective_config()
-                fresh_providers = self._provider_registry_for_routing(fresh_cfg)
-                fresh_registry = ModelRegistry.build(fresh_cfg, fresh_providers)
-                fresh_policy = RoutingPolicy.from_config(fresh_cfg)
-                if fresh_policy.auto:
-                    fresh_policy = fresh_policy.derive_auto_policy(fresh_registry)
-                fresh_resilience = RetryPolicy.from_config(fresh_cfg)
-                snap = RoutingSnapshot(
-                    registry=fresh_registry,
-                    policy=fresh_policy,
-                    resilience=fresh_resilience,
-                    version=store.version + 1,
-                    source="ui",
-                )
-                store.apply(snap)
+                _publish_saved_routing(store)
                 _logger.info(
                     "set_routing: published snapshot v%d (default=%s); "
                     "sessions will adopt at next turn boundary",

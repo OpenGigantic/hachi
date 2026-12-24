@@ -2527,7 +2527,9 @@ def boot_agent(
         },
     )
 
-    # 1. Load Local Configuration and Brain
+    # 1. Load Local Configuration and Brain. The version comes first, so the session also
+    # adopts a routing that is saved while it starts.
+    routing_version = ProcessSharedServices.routing_version()
     config = load_config()
     brain_prompt = load_brain()
 
@@ -2620,8 +2622,6 @@ def boot_agent(
     # 2. Initialize the Skill Engine (the .og brain).
     # Reuse the process-level singleton (shared across sessions) if available,
     # to avoid re-indexing all .og files on every session boot.
-    from hachi.gateway.shared_services import ProcessSharedServices
-
     _shared = ProcessSharedServices.get_or_create(config, str(get_hachi_paths().data_dir))
     _shared.bind_job_queue(job_queue)
     # Publish the EventBus on the shared singleton so resume.py and the
@@ -2753,14 +2753,12 @@ def boot_agent(
             max_tokens=max_tokens,  # BB-117
         )
 
-        # Ensure RoutingConfigStore exists on the shared singleton and holds
-        # the boot snapshot so sessions can adopt future hot-reload updates at turn
-        # boundaries without a restart.
-        if getattr(_shared, "routing_store", None) is None:
+        # Give the shared RoutingConfigStore the boot snapshot, which a rollback of the
+        # first saved routing restores.
+        _routing_store = getattr(_shared, "routing_store", None)
+        if _routing_store is not None and _routing_store.current_snapshot is None:
             from hachi.core.llm import RoutingSnapshot
-            from hachi.gateway.routing_store import RoutingConfigStore
 
-            _rcs = RoutingConfigStore()
             _boot_snap = RoutingSnapshot(
                 registry=_model_registry,
                 policy=_routing_policy,
@@ -2768,8 +2766,7 @@ def boot_agent(
                 version=0,
                 source="boot",
             )
-            _rcs.init(_boot_snap)
-            _shared.routing_store = _rcs
+            _routing_store.init(_boot_snap)
 
         logger.info(
             "Routing boot: %d models registered; default=%s; auto=%s",
@@ -3033,6 +3030,8 @@ def boot_agent(
         router=_model_router,
         routing_store=getattr(_shared, "routing_store", None),
     )
+
+    loop._applied_routing_version = routing_version
 
     # BB-32: if live MCP servers were present at boot, persist "mcp" as an
     # always-on group so MCP tools are visible to the LLM every turn without

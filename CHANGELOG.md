@@ -28,6 +28,8 @@ Until 1.0, a minor version can include breaking changes.
 - A message after an answer that you stopped before its first word works with providers that don't accept two questions in a row.
   It also works after a call that failed and after an empty answer.
 - `hachi quickstart` and the agent's own settings tool change the model that chats use, also after you picked one in the web UI.
+- After you change or remove a provider in the web UI, chats no longer go to the old server, or ask for its model, because you had saved the routing page before.
+- Saving a setting no longer moves chats to Claude when `[provider]` names no `kind` and the environment names your server.
 - `hachi quickstart --base-url` works with `openai-compatible` and `ollama` too, and isn't ignored any more.
 - The last extra provider can be removed in the web UI, and chats no longer go to a removed provider.
 - The key and the headers of a provider stay with its server: an address that you set with `hachi config-set` or `hachi quickstart` doesn't get them, and saving the provider in the web UI keeps their values.

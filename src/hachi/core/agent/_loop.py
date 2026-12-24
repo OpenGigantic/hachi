@@ -446,7 +446,8 @@ class ExecutionLoop:
         self.router = router
         # Optional hot-reload store; None disables snapshot polling.
         self.routing_store = routing_store
-        # Version of the last routing snapshot adopted; 0 = boot state.
+        # Version of the last routing snapshot adopted; 0 = none. The boot raises it to the
+        # version from before it read the settings, or an older routing would replace them.
         self._applied_routing_version: int = 0
         # Per-turn LLM client: resolved at run() start via router.select() when a router
         # is present; falls back to llm_client for back-compat when router is None.

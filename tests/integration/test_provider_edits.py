@@ -61,6 +61,74 @@ def test_chats_follow_a_new_model_of_another_provider(
     assert routing.capabilities["coding"] == ["bigger", "typed-by-hand"]
 
 
+def _lists(gateway: Gateway) -> dict[str, list[str]]:
+    rows = gateway.http.get("/config/routing").json()["capabilities"]
+    return {row["name"]: row["models"] for row in rows}
+
+
+def _save_routing(gateway: Gateway, **lists: list[str]) -> None:
+    answer = gateway.http.put(
+        "/config/routing", json={"default_model": "mine", "capabilities": lists}
+    )
+    assert answer.status_code == 200, answer.text
+
+
+def test_chats_leave_the_server_that_the_routing_page_had_chosen(
+    chosen: ModelServer, start_server: Callable[[], ModelServer]
+) -> None:
+    """BB-652: every chat went on to the old server until the gateway started again."""
+    cloud, local = start_server(), start_server()
+    configure(chosen, "openai-compatible", "mine", more=_second(cloud))
+
+    with run_gateway() as gateway:
+        open_chat = gateway.open_session()
+        _save_routing(gateway, reasoning=["big"], coding=["big"])
+        gateway.say(open_chat, "Hello")
+        asked_before = len(cloud.chats)
+        _edit(gateway, PRIMARY, kind="ollama", model="llama", base_url=local.url)
+        assert _lists(gateway)["reasoning"] == ["llama"]
+        gateway.say(open_chat, "Private")
+        gateway.say(gateway.open_session(), "Private too")
+
+    assert asked_before == 1
+    assert len(cloud.chats) == asked_before
+    assert [model for model, _key in local.chats] == ["llama", "llama"]
+
+
+def test_a_removed_provider_is_not_asked_through_the_routing_page(
+    chosen: ModelServer, start_server: Callable[[], ModelServer]
+) -> None:
+    """BB-652: the first provider was asked for the model of the removed one."""
+    configure(chosen, "openai-compatible", "mine", more=_second(start_server()))
+
+    with run_gateway() as gateway:
+        gateway.open_session()
+        _save_routing(gateway, reasoning=["big", "mine"])
+        assert gateway.http.delete("/config/providers/second").status_code == 200
+        gateway.say(gateway.open_session(), "Hello")
+
+    assert [model for model, _key in chosen.chats] == ["mine"]
+
+
+def test_routing_reaches_the_chats_from_before_a_new_memory_backend(
+    chosen: ModelServer, start_server: Callable[[], ModelServer]
+) -> None:
+    """BB-652: each memory backend had its own copy of the routing."""
+    second = start_server()
+    configure(chosen, "openai-compatible", "mine", more=_second(second))
+
+    with run_gateway() as gateway:
+        open_chat = gateway.open_session()
+        settings = get_hachi_paths().global_config_toml
+        text = settings.read_text(encoding="utf-8")
+        settings.write_text(text.replace("fts5_only", "in_memory"), encoding="utf-8")
+        gateway.open_session()
+        _save_routing(gateway, reasoning=["big"])
+        gateway.say(open_chat, "Hello")
+
+    assert [model for model, _key in second.chats] == ["big"]
+
+
 def test_the_lists_forget_a_model_that_is_no_longer_allowed(
     chosen: ModelServer, start_server: Callable[[], ModelServer]
 ) -> None:

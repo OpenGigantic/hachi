@@ -10,6 +10,7 @@ Shared across all sessions (one per process):
   - MCPManager: manages MCP subprocess servers; sessions share the pool.
   - The memory provider over the memory/*.og files, with its embedding model.
   - MemoryIndex: FTS5 index over memory/*.og files.
+  - RoutingConfigStore: the newest saved routing, the same one for every config.
 
 Per-session only:
   - ExecutionLoop, MemoryManager, ConversationMemory, CostTracker, session state.
@@ -37,6 +38,8 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+
+from hachi.gateway.routing_store import RoutingConfigStore
 
 if TYPE_CHECKING:
     from hachi.core.config import MemorySettings
@@ -131,8 +134,8 @@ class ProcessSharedServices:
 
     # Process-level WaitConditionRegistry (None when durable_handlers off).
     wait_registry: Any = field(default=None)  # WaitConditionRegistry | None
-    # Hot-reload routing store (None until first session boots with routing).
-    routing_store: Any = field(default=None)  # RoutingConfigStore | None
+    # Set by get_or_create. Every instance has the same one, so a save reaches each session.
+    routing_store: RoutingConfigStore | None = field(default=None)
     # ProviderRegistry published at boot and on live search reload, so the
     # search-fallback status reflects the active registry (BB-233).
     provider_registry: Any = field(default=None)  # ProviderRegistry | None
@@ -161,6 +164,13 @@ class ProcessSharedServices:
             # Return the most recently created instance (last insertion in dict order,
             # Python 3.7+ guaranteed).
             return next(reversed(_INSTANCES.values()))
+
+    @classmethod
+    def routing_version(cls) -> int:
+        """Return the version of the newest routing that a save published, or 0."""
+        shared = cls.instance()
+        store = getattr(shared, "routing_store", None)
+        return store.version if store is not None else 0
 
     @classmethod
     def get_or_create(
@@ -221,6 +231,8 @@ class ProcessSharedServices:
                     )
 
             new_instance = cls._init(config, brain_dir, fingerprint=fp)
+            former = next(reversed(_INSTANCES.values()), None)
+            new_instance.routing_store = former.routing_store if former else RoutingConfigStore()
             _INSTANCES[fp] = new_instance
 
         return new_instance

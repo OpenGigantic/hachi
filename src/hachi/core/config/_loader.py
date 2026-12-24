@@ -413,6 +413,9 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
     is_provider_set = "provider" in config.model_fields_set or config.provider.model_fields_set
     if not is_provider_set and "provider" not in doc:
         payload.pop("provider")
+    elif "kind" not in config.provider.model_fields_set:
+        # Without a kind in the file, the environment names the provider (BB-653).
+        del payload["provider"]["kind"]
     # Don't write an empty providers table: it's the default and would clutter the file.
     # Drop the saved table too, or the last provider could never be removed (BB-575).
     if not payload.get("providers"):

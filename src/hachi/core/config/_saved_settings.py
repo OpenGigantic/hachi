@@ -105,16 +105,19 @@ def edit_settings_document(paths: HachiPaths | None = None) -> Iterator[tomlkit.
 
 
 def use_provider_in_force(config: ResolvedConfig) -> None:
-    """Fill in the provider that chats use now, if none is saved.
+    """Fill in the provider that chats use now, if the file doesn't name its kind.
 
     Call this before you change one field of the provider. Without it, a model for the
-    provider in the environment would be saved for the default provider.
+    provider in the environment would be saved without that provider.
 
     Args:
         config: The saved settings that you are changing.
     """
-    if not config.provider.model_fields_set:
-        config.provider = ProviderSettings.model_validate(detect_provider())
+    if "kind" in config.provider.model_fields_set:
+        return
+    saved = config.provider.model_dump(exclude_unset=True)
+    in_force = {"kind": config.provider.kind, **saved, **detect_provider()}
+    config.provider = ProviderSettings.model_validate(in_force)
 
 
 def write_tier_setting(tier: str, paths: HachiPaths) -> None:

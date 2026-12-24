@@ -6895,3 +6895,33 @@ The agent pays far more attention to a comment beside the function than to a doc
   A skill edit needs a whole answer (`is_whole`), and an empty or declined summary gives the usual line about compacted context.
 - Avoid: Before you store or apply what a model wrote, check that it wrote it to the end.
 - Locked by: `tests/integration/test_answers_without_room.py`, `test_a_file_that_the_model_did_not_finish_is_not_offered`, and `test_a_summary_that_the_model_did_not_write_leaves_no_blank`.
+
+### BB-652: Chats went on to the server that you had just replaced
+
+- Symptom: You saved the routing page once with a cloud model, and later changed the provider to a server of your own.
+  The settings showed only your server, but open and new chats went on to the cloud until the gateway started again.
+  After you removed a provider, your own server was asked for its model.
+- Root cause: A save of the routing page publishes the routing to open chats, and each new or rebuilt chat adopted the published one, also when its own settings were newer.
+  Each memory backend also had its own copy, so chats that were open before a change of the backend missed a later save.
+- Fix: A chat adopts only a routing that was published after it read its settings (`ProcessSharedServices.routing_version`), and the whole process has one `RoutingConfigStore`.
+  A save publishes again when another save changed the settings meanwhile.
+- Avoid: When something can reach a chat in two ways, let the newer one win, and test the two in both orders.
+- Locked by: `test_chats_leave_the_server_that_the_routing_page_had_chosen`, `test_a_removed_provider_is_not_asked_through_the_routing_page`, and `test_routing_reaches_the_chats_from_before_a_new_memory_backend`.
+
+### BB-653: Saving a spending cap moved chats to another provider
+
+- Symptom: `settings.toml` had a `[provider]` table without `kind`, and `OPENAI_BASE_URL` or `OLLAMA_HOST` named the server.
+  After you saved any setting, chats went to Claude instead of that server.
+- Root cause: `write_global_config` left out the provider only if the file had no provider table at all.
+  Otherwise it also wrote the default kind, and a kind in the file goes before the environment.
+- Fix: `write_global_config` leaves out a kind that nobody chose, and `use_provider_in_force` fills in the provider of the environment for every table without a kind.
+- Avoid: Before you write settings back, leave out each value that only a default filled in.
+- Locked by: `test_a_save_does_not_move_chats_away_from_the_server_in_the_environment` and `test_a_model_is_saved_with_the_provider_that_it_is_for`.
+
+### BB-654: The plain terminal chat printed markers instead of an explanation
+
+- Symptom: `hachi run --repl` printed `[INCOMPLETE]`, `[CANCELLED]`, or `[BUDGET LIMIT REACHED]` where the other chats say what happened and what to do.
+- Root cause: The loop of the plain chat printed the reply of the engine as it was.
+- Fix: It prints `read_ending(response).as_one_text()`, like every other chat.
+- Avoid: Never show the reply of the engine without `read_ending`.
+- Locked by: `test_the_plain_terminal_chat_says_what_to_do`.
