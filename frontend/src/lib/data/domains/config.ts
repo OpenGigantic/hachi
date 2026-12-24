@@ -169,6 +169,20 @@ export function settingsRefusal(err: unknown): string | null {
   return isRefusal ? err.message : null;
 }
 
+/**
+ * Say why a change of what Hachi may do failed.
+ *
+ * The gateway also answers with an error when the change is saved but an open chat didn't take
+ * it over (BB-758). So its own words are shown, and the page reads again what is saved.
+ */
+async function reportAccessFailure(err: unknown, otherwise: string): Promise<void> {
+  const code = err instanceof Error && 'code' in err ? err.code : undefined;
+  const isAnswer = typeof code === 'string' && code !== 'network_error';
+  const message = isAnswer && err instanceof Error ? err.message : otherwise;
+  useStore.getState().showToast(message, 'blocked');
+  if (code === 'service_unavailable') await loadConfig();
+}
+
 async function _loadConfigImpl(): Promise<void> {
   if (USE_MOCKS) {
     // In mock mode, fixtures are already seeded, so just mark config as loaded.
@@ -283,8 +297,7 @@ export async function setSafetyLive(level: SafetyLevel): Promise<void> {
     }
   } catch (err) {
     useStore.getState().setSafety(previous);
-    const message = settingsRefusal(err) ?? 'Permissions not saved. Check that Hachi is running.';
-    useStore.getState().showToast(message, 'blocked');
+    await reportAccessFailure(err, 'Permissions not saved. Check that Hachi is running.');
   }
 }
 
@@ -398,7 +411,7 @@ export async function validateProvider(
  * In mock mode, delegates directly to the store action (no network call).
  */
 export async function addFolderLive(path: string): Promise<void> {
-  const { addFolderWithPath, showToast } = useStore.getState();
+  const { addFolderWithPath } = useStore.getState();
   if (USE_MOCKS) {
     addFolderWithPath(path);
     return;
@@ -408,8 +421,8 @@ export async function addFolderLive(path: string): Promise<void> {
     addFolderWithPath(path);
     showGranted(answer?.granted);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Failed to add folder. Try again.';
-    showToast(msg, 'blocked');
+    const message = err instanceof Error ? err.message : 'Failed to add folder. Try again.';
+    await reportAccessFailure(err, message);
   }
 }
 
@@ -419,7 +432,7 @@ export async function addFolderLive(path: string): Promise<void> {
  * In mock mode, delegates directly to the store action (no network call).
  */
 export async function addCommandLive(command: string): Promise<void> {
-  const { addCommandWithText, showToast } = useStore.getState();
+  const { addCommandWithText } = useStore.getState();
   if (USE_MOCKS) {
     addCommandWithText(command);
     return;
@@ -431,8 +444,8 @@ export async function addCommandLive(command: string): Promise<void> {
     addCommandWithText(command);
     showGranted(answer?.granted);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Failed to add command. Try again.';
-    showToast(msg, 'blocked');
+    const message = err instanceof Error ? err.message : 'Failed to add command. Try again.';
+    await reportAccessFailure(err, message);
   }
 }
 
@@ -452,8 +465,8 @@ export async function removeFolderLive(path: string): Promise<void> {
     if (answer?.modified === false) showToast('That folder was not on the list.', 'blocked');
     else removeFolder(path);
     showGranted(answer?.granted);
-  } catch {
-    showToast('Could not update permissions. Nothing was changed.', 'blocked');
+  } catch (err: unknown) {
+    await reportAccessFailure(err, 'Could not update permissions. Check that Hachi is running.');
   }
 }
 
@@ -462,7 +475,7 @@ export async function removeFolderLive(path: string): Promise<void> {
  * Only removes from the UI list on 2xx; shows an error toast on failure.
  */
 export async function removeCommandLive(command: string): Promise<void> {
-  const { removeCommand, showToast } = useStore.getState();
+  const { removeCommand } = useStore.getState();
   if (USE_MOCKS) {
     removeCommand(command);
     return;
@@ -473,8 +486,8 @@ export async function removeCommandLive(command: string): Promise<void> {
     });
     removeCommand(command);
     showGranted(answer?.granted);
-  } catch {
-    showToast('Could not update permissions. Nothing was changed.', 'blocked');
+  } catch (err: unknown) {
+    await reportAccessFailure(err, 'Could not update permissions. Check that Hachi is running.');
   }
 }
 

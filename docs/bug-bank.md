@@ -7938,6 +7938,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Canceling something has to stop its work, not only its record.
 - Locked by: `test_canceling_a_task_stops_its_turn`, `test_canceling_a_task_that_waits_leaves_the_answer_in_progress`, and `work.test.ts`.
 
+### BB-758: The web UI said that a saved change of the permissions wasn't saved
+
+- Symptom: You chose a stricter tier, or removed a folder or a command, while an open chat couldn't restart.
+  The page said "Permissions not saved" or "Nothing was changed", and showed the old state.
+  The change was saved, and that one chat could still do what was allowed before.
+- Root cause: BB-738 made the gateway answer with an error that explains this, but the page replaced each error with a sentence of its own.
+- Fix: The page shows what the gateway says, and reads again what is saved.
+- Avoid: Don't turn the error of a change into "nothing changed", because only the side that made the change knows that.
+- Locked by: `config.test.ts`.
+
 ### BB-760: A timed task whose wake was lost waited forever
 
 - Symptom: A task waited until 17:00, and nothing happened at 17:00 or after a restart.
