@@ -130,6 +130,7 @@ def mcp_add(
         )
         raise typer.Exit(1)
 
+    is_off = _load_usable_settings(errors).mcp_servers.get(name, {}).get("enabled") is False
     og_text = _MCP_OG_TEMPLATE.format(name=name, package=package)
 
     env_lines: list[str] = []
@@ -148,10 +149,17 @@ def mcp_add(
         print(json.dumps({"name": name, "file": str(dest), "package": package}, indent=2))
         return
 
+    next_step = (
+        '[yellow]It is turned off in your settings.[/yellow] Remove "enabled = false" from '
+        f"{escape(f'[mcp_servers.{name}]')} in {get_hachi_paths().global_config_toml}, or turn "
+        "it on in the web UI."
+        if is_off
+        else "Restart the agent to activate this MCP server."
+    )
     console.print(
         f"[green]Created[/green] [cyan]{dest.name}[/cyan]\n"
         f"Package: {package}\n"
-        f"Restart the agent to activate this MCP server.\n"
+        f"{next_step}\n"
         f"[dim]Edit {dest} to add env vars or change the command.[/dim]"
     )
 
@@ -186,8 +194,10 @@ def mcp_remove(
             console.print("[dim]Aborted.[/dim]")
             raise typer.Exit(0)
 
+    # The switch of a server with a file of its own has no use without the file.
+    was_own = target.exists()
     target.unlink(missing_ok=True)
-    remove_mcp_server_setting(name, get_hachi_paths())
+    remove_mcp_server_setting(name, get_hachi_paths(), with_switch=was_own)
     console.print(
         f"[green]Removed[/green] {name} from {' and '.join(places)}\n"
         "[dim]Chats that are open keep it until you restart Hachi.[/dim]"

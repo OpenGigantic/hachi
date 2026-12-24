@@ -40,6 +40,9 @@ Until 1.0, a minor version can include breaking changes.
   Before, `hachi setup --permission-tier sandbox` could replace a server of your own with Anthropic.
 - While `settings.toml` can't be read, Hachi calls no model, and says which line is wrong.
   Before, new chats in a running gateway, schedules, and channels went to the default provider, without your spending caps.
+- `hachi permissions` applies `--tier`, `--allow`, and `--block` together, and exits with status 1 when a folder isn't saved.
+  Stopping `hachi permissions --reset` halfway keeps your rules.
+- `hachi mcp add` says when the server is turned off, and `hachi mcp remove` no longer leaves it turned off for later.
 
 ## 0.4.0 - 2026-12-23
 

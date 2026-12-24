@@ -6283,3 +6283,25 @@ The agent pays far more attention to a comment beside the function than to a doc
   Every place that builds a model client or reads the caps uses it.
 - Avoid: Read the settings with `load_usable_config` before you call a model or spend money.
 - Locked by: `tests/integration/test_broken_settings_file.py`.
+
+### BB-606: `hachi permissions` ignored options and deleted rules early
+
+- Symptom: `hachi permissions --allow A --block B` saved only the first folder and said nothing about the block.
+  `--reset` deleted the file with its blocked folders before the first question, so stopping there lost them.
+  `--block` without a permissions file printed a warning and exited with status 0.
+- Root cause: Each option returned from the command after its own work, and the failures only printed a line.
+- Fix: The command applies the tier, then the allowed folder, then the blocked one, and refuses `--reset` together with them.
+  The wizard replaces the file after the last answer, and a folder that isn't saved ends in status 1.
+- Avoid: Apply every option a person gave, or refuse the command.
+  Delete the old state only when the new one is ready.
+- Locked by: `tests/unit/cli/test_permissions_command.py`.
+
+### BB-607: `hachi mcp add` called a server active that stayed off
+
+- Symptom: A server that was turned off, removed, and added again stayed off, and the command said that a restart activates it.
+- Root cause: `hachi mcp remove` left the server's `enabled = false` table in `settings.toml`, and `hachi mcp add` didn't look for one.
+- Fix: Removing a server that has a file of its own removes its table too.
+  Adding a server that is turned off says so, and how to turn it on.
+  A table that turns a bundled server off still stays.
+- Avoid: Before a command promises what the next start does, check the settings that decide it.
+- Locked by: `tests/unit/cli/test_disabled_mcp_server.py`.

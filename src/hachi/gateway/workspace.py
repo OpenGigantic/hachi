@@ -280,7 +280,7 @@ TIER_INFO = {
 }
 
 
-def run_permissions_wizard(console: Console) -> str:
+def run_permissions_wizard(console: Console, *, from_scratch: bool = False) -> str:
     """Interactive first-run wizard that generates device-permissions.og.
 
     Presents the user with 3 tier choices, optionally asks for custom paths
@@ -288,6 +288,8 @@ def run_permissions_wizard(console: Console) -> str:
 
     Args:
         console: A rich.console.Console instance for rendering.
+        from_scratch: Whether to drop the folders and rules of the current file. It stays
+            as it is until the last question is answered.
 
     Returns:
         The tier that was selected ('sandbox', 'guided', 'unrestricted').
@@ -366,7 +368,10 @@ def run_permissions_wizard(console: Console) -> str:
         if path_input.strip().lower() != "default":
             custom_paths = [p.strip() for p in path_input.split(",") if p.strip()]
 
-    save_permission_tier(tier, custom_paths, permissions_file=get_permissions_file())
+    permissions_file = get_permissions_file()
+    if from_scratch:
+        permissions_file.unlink(missing_ok=True)
+    save_permission_tier(tier, custom_paths, permissions_file=permissions_file)
 
     # Confirmation
     info = TIER_INFO[tier]

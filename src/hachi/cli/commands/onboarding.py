@@ -196,30 +196,29 @@ def permissions(
 
     Without flags, shows the current permission configuration.
     Use --reset to re-run the wizard, --tier to switch tiers,
-    or --allow/--block to add paths.
+    or --allow/--block to add paths. These three can be used together.
     """
     permissions_file = get_permissions_file()
 
-    # --reset: Re-run the wizard
     if reset:
-        if permissions_file.exists():
-            permissions_file.unlink()
-        run_permissions_wizard(console)
+        if tier or allow or block:
+            console.print(
+                "[red]--reset asks for the tier and the folders itself.[/red] "
+                "Run it without other options."
+            )
+            raise typer.Exit(2)
+        run_permissions_wizard(console, from_scratch=True)
         return
 
-    # --tier: Quick tier switch
+    # The tier comes first, because it can create the file and change its folders.
     if tier:
         _set_tier(permissions_file, tier)
-        return
-
-    # --allow: Add a path to allowed_paths
     if allow:
         _modify_permissions_path(permissions_file, "allowed_paths", allow, "add", console)
-        return
-
-    # --block: Add a path to blocked_paths
     if block:
         _modify_permissions_path(permissions_file, "blocked_paths", block, "add", console)
+    if tier or allow or block:
+        show_current_permissions(console)
         return
 
     # No flags: Show current permissions
@@ -254,7 +253,6 @@ def _set_tier(permissions_file: Path, tier: str) -> None:
             "[yellow]Hachi couldn't read the old permissions file, so it wrote a new one.[/] "
             f"Your blocked folders are in it, and the old file is at {change.backup}."
         )
-    show_current_permissions(console)
 
 
 def _modify_permissions_path(
@@ -275,12 +273,15 @@ def _modify_permissions_path(
         path: The path string to add.
         action: 'add' (future: 'remove').
         console: Rich console for output.
+
+    Raises:
+        typer.Exit: If the path can't be saved.
     """
     if not permissions_file.exists():
         console.print(
             "[yellow]No permissions file found. Run 'hachi permissions --reset' first.[/yellow]"
         )
-        return
+        raise typer.Exit(1)
 
     # Read current file content
     with open(permissions_file, encoding="utf-8") as f:
@@ -309,13 +310,12 @@ def _modify_permissions_path(
         console.print(
             f"[red]Could not find '{field}' in the permissions file. Re-run with --reset.[/red]"
         )
-        return
+        raise typer.Exit(1)
 
     with open(permissions_file, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
     console.print(f"[bold green]Added[/] '{resolved}' to {field}.")
-    show_current_permissions(console)
 
 
 def reauth() -> None:
