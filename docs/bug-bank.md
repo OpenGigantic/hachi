@@ -3692,13 +3692,6 @@ for (const logo of logos) {
 - Avoid: always pair process-wide runner start flags with a shutdown release/handoff path, stopping the departing thread before acquiring the handoff lock.
 - Locked by: `tests/test_agent_session_shutdown.py::TestScheduleRunnerHandoff`.
 
-### BB-356: Terminal and shell tools leaked host secrets, bypassed script guards, and allowlisted npm/npx in guided tier
-
-- Symptom: `run_terminal_command` and `run_shell_script` inherited the full parent `os.environ` (exposing API keys, `HACHI_GATEWAY_TOKEN`, and `HACHI_SECRET_PASSPHRASE` to any executed command), `run_shell_script` skipped `cwd` path checks and `TerminalRules.blocked_commands`, and `_SAFE_COMMANDS` allowlisted `npm` and `npx` in `guided` tier so `npx -y` or `npm run` could execute arbitrary code without approval.
-- Root cause: `src/hachi/tools/os_tools.py` called `run_contained` with `env=None`, `_make_guarded_run_shell_script` checked only the shell executable name, and `src/hachi/core/security/_permissions.py` included `npm` and `npx` in `_SAFE_COMMANDS`.
-- Fix: Added `build_terminal_env` (allowlist via `read_env`) and `check_shell_script` (`cwd` + multi-line/continuation `blocked_commands` validation) in `src/hachi/tools/_terminal_path_guard.py`, wired both into `src/hachi/tools/os_tools.py`, exposed `blocked_commands` on `PermissionGate` and `InteractivePermissionGate`, and removed `npm` and `npx` from `_SAFE_COMMANDS`.
-- Avoid: Always pass an allowlisted `env` to `run_contained`, validate both `cwd` and script body against `blocked_commands` before running shell scripts, and keep package-runner executables (`npm`, `npx`) out of default `guided`-tier allowlists.
-- Locked by: `tests/test_terminal_env_and_shell_guard.py`.
 ### BB-355: Reopening a chat put file contents in the message bubble
 
 - Symptom: after a reload, your message showed text from the attached file and lost its attachment chip.
@@ -3707,6 +3700,14 @@ for (const logo of logos) {
 - Fix: read file headers at the gateway's paragraph boundary and keep the filenames in upload order.
 - Avoid: test replay with the file and image formats that the gateway writes.
 - Locked by: `frontend/src/lib/data/domains/chat.test.ts`.
+
+### BB-356: Terminal and shell tools leaked host secrets, bypassed script guards, and allowlisted npm/npx in guided tier
+
+- Symptom: `run_terminal_command` and `run_shell_script` inherited the full parent `os.environ` (exposing API keys, `HACHI_GATEWAY_TOKEN`, and `HACHI_SECRET_PASSPHRASE` to any executed command), `run_shell_script` skipped `cwd` path checks and `TerminalRules.blocked_commands`, and `_SAFE_COMMANDS` allowlisted `npm` and `npx` in `guided` tier so `npx -y` or `npm run` could execute arbitrary code without approval.
+- Root cause: `src/hachi/tools/os_tools.py` called `run_contained` with `env=None`, `_make_guarded_run_shell_script` checked only the shell executable name, and `src/hachi/core/security/_permissions.py` included `npm` and `npx` in `_SAFE_COMMANDS`.
+- Fix: Added `build_terminal_env` (allowlist via `read_env`) and `check_shell_script` (`cwd` + multi-line/continuation `blocked_commands` validation) in `src/hachi/tools/_terminal_path_guard.py`, wired both into `src/hachi/tools/os_tools.py`, exposed `blocked_commands` on `PermissionGate` and `InteractivePermissionGate`, and removed `npm` and `npx` from `_SAFE_COMMANDS`.
+- Avoid: Always pass an allowlisted `env` to `run_contained`, validate both `cwd` and script body against `blocked_commands` before running shell scripts, and keep package-runner executables (`npm`, `npx`) out of default `guided`-tier allowlists.
+- Locked by: `tests/test_terminal_env_and_shell_guard.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
