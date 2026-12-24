@@ -8981,3 +8981,29 @@ The agent pays far more attention to a comment beside the function than to a doc
   If the message is taken back during the saving itself, only what the search has just saved goes.
 - Avoid: Undo only what the same step has done.
 - Locked by: `test_a_fact_forgotten_while_the_model_reads_leaves_the_others`.
+
+### BB-852: A reminder for a time that was over was accepted
+
+- Symptom: For a birthday on 3 March, the model asked for a reminder in February of the past year.
+  Hachi answered that it was scheduled, and it would have come at once.
+- Root cause: The tool only checked that the time was one, and the scheduler runs what is due.
+- Fix: `create_schedule` refuses a time that is over, and names the current date.
+- Avoid: Check a value from a model against what makes sense, and not only its form.
+- Locked by: `test_a_reminder_for_a_time_that_is_over_is_refused`.
+
+### BB-853: A reminder one week before a date was on a wrong day
+
+- Symptom: In 7 of 8 chats, a reminder one week before 1 March 2027 was set for 24 or 25 February, and the answer said that this was one week before.
+- Root cause: The model counted the days by itself, and the answer of the tool gave it nothing to compare with.
+  An input for the number of days didn't help, because the model never used it.
+- Fix: If the task names a date in English or in ISO form, the answer says how many days before it the reminder comes, and gives the dates for one day up to two weeks before.
+- Avoid: Give a model a result that it can check against the request, such as "5 days before Monday, 2027-03-01".
+- Locked by: `test_the_answer_tells_how_far_a_named_date_is` and `test_a_task_without_another_date_needs_no_check`.
+
+### BB-854: Asked to forget a phone number, the model also deleted an allergy
+
+- Symptom: After a message about a dentist and a daughter's allergy, "Please forget the phone number of my dentist" also removed the allergy in 1 of 20 chats, and the answer didn't say so.
+- Root cause: The answer of the tool listed all other facts from the message with their ids, below one sentence about deleting them.
+- Fix: Only facts that share a word with the forgotten one are offered for deletion, and the others are named as something else that stays.
+- Avoid: Don't put what should be deleted and what should stay in one list.
+- Locked by: `test_a_fact_about_something_else_is_not_offered_for_deletion`.

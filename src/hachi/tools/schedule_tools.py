@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.config import resolve_tzinfo
-from hachi.jobs.scheduler import Scheduler
+from hachi.jobs.scheduler import Schedule, ScheduleKind, Scheduler
+from hachi.tools._named_dates import describe_distances
 
 # The model can't know this, and promises a reminder that nothing is left to send (BB-487).
 _WHEN_IT_RUNS = (
@@ -28,13 +29,37 @@ _WHERE_THE_RESULT_IS = {
 }
 
 
+_A_MOMENT = timedelta(minutes=2)
+_IF_IT_DIFFERS = (
+    "If the user asked for another distance, such as one week, call cancel_schedule for this one "
+    "and create it again."
+)
+
+
 def _with_offset(run_at: str) -> str:
-    """Return *run_at* with an offset; a time without one is on the user's clock (BB-773)."""
+    """Return *run_at* with an offset; a time without one is on the user's clock (BB-773).
+
+    Raises:
+        ValueError: If that time is over. The scheduler would run the task at once.
+    """
     try:
         moment = datetime.fromisoformat(run_at)
     except ValueError:
         return run_at  # The scheduler refuses it, and says why.
-    return run_at if moment.tzinfo else moment.replace(tzinfo=resolve_tzinfo()).isoformat()
+    here = moment if moment.tzinfo else moment.replace(tzinfo=resolve_tzinfo())
+    now = datetime.now(here.tzinfo)
+    if here < now - _A_MOMENT:
+        raise ValueError(f"{here:%Y-%m-%d %H:%M} is over. Now it is {now:%A, %Y-%m-%d %H:%M}.")
+    return run_at if moment.tzinfo else here.isoformat()
+
+
+def _check_distance(schedule: Schedule) -> dict[str, str]:
+    """Return how far a single run is from the dates that its task names, for the answer."""
+    if schedule.kind is not ScheduleKind.ONCE or schedule.next_run is None:
+        return {}
+    day = datetime.fromisoformat(schedule.next_run).astimezone(resolve_tzinfo()).date()
+    distances = describe_distances(day, f"{schedule.name}. {schedule.task}")
+    return {"check": f"{distances} {_IF_IT_DIFFERS}"} if distances else {}
 
 
 def _describe_next_run(next_run: str | None) -> str | None:
@@ -76,6 +101,7 @@ def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
                 "schedule_id": schedule.schedule_id,
                 "name": schedule.name,
                 "next_run": _describe_next_run(schedule.next_run),
+                **_check_distance(schedule),
                 "note": f"{_WHEN_IT_RUNS} {_WHERE_THE_RESULT_IS.get(schedule.deliver_to, '')}",
             },
             indent=2,

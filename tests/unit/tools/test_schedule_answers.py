@@ -96,3 +96,53 @@ def test_the_list_shows_when_each_schedule_runs_on_the_clock_of_the_user(
     [shown] = json.loads(_call(scheduler, "list_schedules"))
 
     assert shown["next_run"] == "Monday, 2099-01-05 13:30 (UTC+05:30)"
+
+
+def test_a_reminder_for_a_time_that_is_over_is_refused(scheduler: Scheduler) -> None:
+    """BB-852: a birthday in March of the past year came at once, and in March nothing did."""
+    over = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    asked = {"name": "birthday", "task": "Say it.", "kind": "once", "run_at": over}
+
+    answer = json.loads(_call(scheduler, "create_schedule", **asked))
+
+    assert answer["status"] == "error"
+    assert "is over. Now it is" in answer["reason"]
+    assert scheduler.list_schedules() == []
+
+
+@pytest.mark.parametrize(
+    ("task", "distance"),
+    [
+        ("Their visa ends on 1 March {year}.", "This is 5 days before Tuesday, {year}-03-01."),
+        ("The visa ends on March 1st, {year}, in Goa.", "5 days before Tuesday, {year}-03-01."),
+        (
+            "Visa: {year}-03-01.",
+            "one week before is {year}-02-22, two weeks before is {year}-02-15",
+        ),
+        ("The birthday is on Mar 3.", "7 days before Thursday, {year}-03-03."),
+        ("Ask how 23 February went.", "1 day after Wednesday, {year}-02-23."),
+        ("Due 25 February, the visa on 1 March.", "1 day before Friday, {year}-02-25. This is 5"),
+    ],
+)
+def test_the_answer_tells_how_far_a_named_date_is(
+    scheduler: Scheduler, task: str, distance: str
+) -> None:
+    """BB-853: "one week before 1 March" was 24 or 25 February in 7 of 8 chats."""
+    year = 2050
+    asked = {"name": "visa", "task": task.format(year=year), "kind": "once"}
+
+    text = _call(scheduler, "create_schedule", **asked, run_at=f"{year}-02-24T09:00:00")
+
+    answer = json.loads(text)
+    assert distance.format(year=year) in answer["check"]
+    assert "cancel_schedule" in answer["check"]
+
+
+@pytest.mark.parametrize(
+    "task",
+    ["Drink water.", "It is on 24 February.", "Call 555-0142, room 30, February.", "31 April"],
+)
+def test_a_task_without_another_date_needs_no_check(scheduler: Scheduler, task: str) -> None:
+    asked = {"name": "note", "task": task, "kind": "once", "run_at": "2050-02-24T09:00:00"}
+
+    assert "check" not in json.loads(_call(scheduler, "create_schedule", **asked))

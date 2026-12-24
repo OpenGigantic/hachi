@@ -265,6 +265,7 @@ Until 1.0, a minor version can include breaking changes.
 - Hachi no longer remembers a reminder as a habit of yours, so canceling or moving it in a later chat changes the reminder itself.
 - When you ask Hachi to forget something, a second copy of it goes too, and Hachi looks at everything else from the same message, so the next chat doesn't know it any more.
 - Forgetting one thing no longer also removes other facts from the same message, for example an allergy that you mentioned beside a phone number.
+- A reminder such as "one week before 1 March" comes on the right day more often, because Hachi tells the model how far apart the two dates are, and it refuses a time that is over.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
