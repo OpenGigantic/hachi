@@ -119,3 +119,65 @@ def test_a_look_that_takes_too_long_is_no_answer(ask: Ask, monkeypatch: pytest.M
     answer = ask(_BANK, f"{endless} SELECT fee + x, amount + x FROM n, data WHERE type = 'credit'")
 
     assert "took longer than 0.3 seconds" in answer
+
+
+_WITHOUT = "REPLACE(amount, ',', '')"
+
+
+@pytest.mark.parametrize(
+    ("sql", "advice"),
+    [
+        ("SELECT day FROM data ORDER BY amount DESC LIMIT 1", "ORDER BY compares the texts"),
+        ("SELECT day, amount AS a FROM data ORDER BY type, a", "ORDER BY compares the texts"),
+        (
+            "SELECT day, ROW_NUMBER() OVER (ORDER BY amount ROWS 1 PRECEDING) FROM data",
+            "ORDER BY compares the texts",
+        ),
+        ("SELECT day FROM data WHERE amount > 1000", "The comparison with a number compares"),
+        ("SELECT day FROM data WHERE amount <= '1000.50'", "The comparison with a number"),
+        ("SELECT day FROM data WHERE amount BETWEEN 600 AND 1500", "The comparison with a number"),
+        ("SELECT SUM(CASE WHEN amount > 1000 THEN 1 END) FROM data", "The comparison with a"),
+        (
+            f"SELECT day FROM (SELECT day, {_WITHOUT} AS a FROM data) WHERE a > 1000",
+            "The comparison with a number",
+        ),
+        ("SELECT day, TRIM(amount) - TRIM(fee) FROM data", "doesn't read the amount '1,200.50'"),
+        ("SELECT day FROM data ORDER BY (amount) * 1", "doesn't read the amount '1,200.50'"),
+        (f"SELECT day FROM data WHERE {_WITHOUT} > 1000", "CAST(REPLACE(...) AS INTEGER)"),
+        ("SELECT day FROM data WHERE substr(type, 1, 1) = 4", "CAST(substr(...) AS INTEGER)"),
+    ],
+)
+def test_amounts_in_the_order_of_their_letters_are_refused(ask: Ask, sql: str, advice: str) -> None:
+    """BB-858: '950' was above '1,200', and each text is above each number."""
+    assert advice in ask(_BANK, sql)
+
+
+@pytest.mark.parametrize(
+    ("table", "sql", "answer"),
+    [
+        (_BANK, "SELECT day FROM data WHERE type = 'credit' ORDER BY amount DESC", "3 / 1"),
+        (_BANK, f"SELECT day FROM data ORDER BY CAST({_WITHOUT} AS REAL) DESC LIMIT 1", "4"),
+        (_BANK, f"SELECT day FROM data WHERE {_WITHOUT} + 0 > 1500", "4"),
+        (_BANK, f"SELECT day FROM data WHERE 0 + {_WITHOUT} > 1500", "4"),
+        (_BANK, "SELECT day FROM data WHERE type = 'credit' AND amount > 600", "3"),
+        (_BANK, "SELECT day FROM data ORDER BY day DESC LIMIT 1", "4"),
+        (_BANK, "SELECT day FROM data WHERE LENGTH(amount) > 6 AND amount <> 5", "2 / 4"),
+        (_BANK, "SELECT day FROM data WHERE CAST(substr(day, 1, 1) AS INTEGER) = 4", "4"),
+        (_NORTH, "SELECT item FROM data ORDER BY CAST(price AS TEXT) DESC LIMIT 1", "a"),
+        ("who,phone\na,0170 1234\nb,0151 765432\n", "SELECT who FROM data ORDER BY phone", "b / a"),
+        (
+            "who,zip\na,01067\nb,10115\nc,80331\n",
+            "SELECT who FROM data WHERE zip >= '10000' AND zip < '20000'",
+            "b",
+        ),
+    ],
+)
+def test_a_right_order_is_kept(ask: Ask, table: str, sql: str, answer: str) -> None:
+    assert ask(table, sql) == answer
+
+
+def test_a_comparison_does_not_hide_the_amounts_behind_it(ask: Ask) -> None:
+    """The look at a value must leave it a text, or no row passes the comparison."""
+    table = 'price,fee\n900 €,"1,200.00"\n950 €,"2,400.00"\n'
+
+    assert "Remove the separators" in ask(table, "SELECT SUM(fee) FROM data WHERE price < 990")

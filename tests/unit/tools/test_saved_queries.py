@@ -461,7 +461,7 @@ def test_a_saved_comparison_with_a_text_is_mentioned(desk: _Desk) -> None:
     source = desk.put("a.csv", 'id,amount,note\n1,"1,200",7\n2,900,x\n3,50,y\n')
     target = desk.folder / "big.csv"
 
-    answer = desk.save(source, "SELECT * FROM data WHERE amount > 100", target)
+    answer = desk.save(source, "SELECT * FROM data WHERE amount = 900", target)
 
     assert "amount (text, because only 2 of 3 are numbers)" in answer
     assert "note (" not in answer

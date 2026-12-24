@@ -50,8 +50,8 @@ _MIXED_KINDS = (
     "Use {conversion} for this column in each SELECT."
 )
 _PART_IS_TEXT = (
-    "split_part gives a text, and a text is never the same as a number. Compare "
-    "CAST(split_part(...) AS INTEGER) instead."
+    "{function} gives a text, and a text is never the same as a number. Compare "
+    "CAST({function}(...) AS INTEGER) instead, or AS REAL for decimals."
 )
 _IN_QUOTES = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\""
 _NOT_CODE = re.compile(rf"{_IN_QUOTES}|--[^\n]*|/\*.*?\*/", re.DOTALL)
@@ -59,7 +59,10 @@ _GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
 _UNION = re.compile(r"\b(?:union|except|intersect)\b", re.IGNORECASE)
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _COMPARES_A_PART = re.compile(
-    r"\bsplit_part\s*\([^()]*\)\s*(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]",
+    r"(?<![-+*/%])(?<![-+*/%] )\b"
+    r"(split_part|substr|substring|strftime|date|time|datetime|l?trim|rtrim|replace|lower|upper)"
+    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+    r"\s*(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]",
     re.IGNORECASE,
 )
 _COUNTS = re.compile(r"\bcount\s*\(", re.IGNORECASE)
@@ -208,8 +211,8 @@ def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     A note beside a wrong answer isn't enough, because a model goes on with the answer.
     """
     code = _NOT_NAMES.sub("''", finding.sql)
-    if _COMPARES_A_PART.search(code):
-        return _PART_IS_TEXT
+    if part := _COMPARES_A_PART.search(code):
+        return _PART_IS_TEXT.replace("{function}", part[1])
     columns = [column for table in finding.used_tables for column in table.columns]
     if mistake := find_wrong_amounts(db, finding.sql, columns):
         return mistake

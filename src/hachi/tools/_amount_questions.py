@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from hachi.tools._file_table import THOUSANDS, is_amount, read_unit
@@ -28,19 +28,36 @@ _CONVERT = (
 )
 _MISREAD = "SQLite doesn't read the amount {amount!r} as a number. "
 _SORTED_WRONG = (
-    "{function}(...) compares the texts here letter by letter, so '950' is above '1 200'. "
-    "For codes such as phone numbers, use {function}(CAST(... AS TEXT)). For amounts: "
+    "{function} compares the texts here letter by letter, so '950' is above '1 200'. "
+    "For codes such as phone numbers, use CAST(... AS TEXT) there. For amounts: "
 )
+_ORDER_BY = "ORDER BY"
+_LIMIT = "The comparison with a number"
+_LITERAL = r"'[^']*'|[-+]?[0-9]+(?:\.[0-9]+)?"
+_LIMITS = re.compile(
+    rf"\s*(?:[<>]=?\s*({_LITERAL})|(?:not\s+)?between\s+({_LITERAL})\s+and\s+({_LITERAL}))"
+    r"(?![\w.])(?!\s*[-+*/%|(])",
+    re.IGNORECASE,
+)
+_NO_TEXT = "number"  # The shape of a limit that SQLite doesn't turn into a text.
 _ADDS = frozenset({"sum", "avg", "total", "abs", "round"})
 _SORTS = frozenset({"min", "max"})
 # What is in the brackets behind these words is used like the brackets.
-_PASSES_ON = frozenset({"coalesce", "ifnull", "iif", "then", "else", "distinct", "case"})
+_PASSES_ON = frozenset(
+    {"coalesce", "ifnull", "iif", "then", "else", "distinct", "case", "trim", "ltrim", "rtrim"}
+)
+_NO_FUNCTIONS = frozenset(
+    {"select", "by", "where", "and", "or", "on", "having", "when", "between", "not"}
+)
 _CALCULATES = frozenset("+-*/%")
+_NEXT_SELECT = frozenset({"union", "except", "intersect"})
+_AFTER_THE_ORDER = frozenset({"limit", "offset", "rows", "range", "groups"})
 _COMPARES = frozenset("=<>!") | {"is", "in", "between", "like", "glob", "not"}
 _NUMBER_KINDS = re.compile(r"int|real|num|dec|float|double", re.IGNORECASE)
 _READ_AS_IT_IS = re.compile(r"[-+]?(?P<number>[0-9]+(?:\.[0-9]+)?)\s*[^-0-9.,'()]*")
 _SIDES = frozenset({"CR", "DR"})  # They say whether the amount was paid or received.
 _CODE = re.compile(r"\+?0[0-9].*|\+[0-9][0-9\s()]{8,}|[0-9]+(?:\.[0-9]+){3}")
+_AFTER_THE_NUMBER = re.compile(r"[^0-9)]+$")
 _DECIMALS = re.compile(r"[.,](?![0-9]{3}(?![0-9]))[0-9]+(?=[^0-9]*$)")
 
 Use = Literal["", "number", "sorted"]
@@ -54,13 +71,15 @@ class _Place:
         start: Where the name begins.
         end: Where it ends.
         name: The column, in lower case.
-        function: The function around it that sorts, or empty if it calculates.
+        function: What sorts or compares it, such as ``MAX(...)``, or empty if it calculates.
+        limits: How the numbers are written that it is compared with.
     """
 
     start: int
     end: int
     name: str
     function: str
+    limits: frozenset[str] = frozenset()
 
 
 @dataclass(slots=True)
@@ -69,13 +88,15 @@ class _Bracket:
 
     Attributes:
         use: Whether they become numbers, are sorted, or neither.
-        function: The function that sorts them.
+        function: What sorts them, such as ``MAX(...)`` and ``ORDER BY``.
         is_condition: Whether a condition is being read, whose values go nowhere.
+        is_compound: Whether they belong to a UNION. Its order can only name its columns.
     """
 
     use: Use = ""
     function: str = ""
     is_condition: bool = False
+    is_compound: bool = False
 
 
 def find_wrong_amounts(db: sqlite3.Connection, sql: str, columns: Sequence[Column]) -> str:
@@ -96,66 +117,120 @@ def find_wrong_amounts(db: sqlite3.Connection, sql: str, columns: Sequence[Colum
     given = {column.name.lower() for column in columns}
     wanted = {column.name.lower() for column in texts}
     sorted_ones = {column.name.lower() for column in texts if column.has_mostly_amounts}
+    calculated = set()
     for name, meaning in read_new_names(sql).items():
         if name not in given and (not meaning.column or meaning.column in wanted):
             wanted.add(name)
             sorted_ones |= {name} if meaning.column in sorted_ones else set()
+            calculated |= set() if meaning.column else {name}
     places = [
         place
-        for place in _find_places(sql, wanted)
-        if not place.function or place.name in sorted_ones
+        for place in _find_places(sql, wanted, calculated)
+        if not place.function or place.name in sorted_ones or _NO_TEXT in place.limits
     ]
     return _look_at_values(db, sql, places) if places else ""
 
 
-def _find_places(sql: str, names: Collection[str]) -> Iterator[_Place]:
-    """Yield each place where *sql* calculates with a column, or looks for its largest value."""
+def _find_places(sql: str, names: Collection[str], calculated: Collection[str]) -> Iterator[_Place]:
+    """Yield each place where *sql* calculates with a column, or goes by its order.
+
+    Args:
+        sql: The question.
+        names: The columns to look for, also under a new name, in lower case.
+        calculated: Those that aren't a column of a file.
+    """
     words = [found for found in WORD.finditer(sql) if not found[0].startswith(("--", "/*"))]
     texts = ["", *(found[0].lower() for found in words), ""]
     brackets = [_Bracket()]
     for number, found in enumerate(words, 1):
         word, bracket = texts[number], brackets[-1]
         if word == "(":
-            brackets.append(_open_bracket(texts[number - 1 :], bracket))
+            brackets.append(_open_bracket(texts, number, bracket))
         elif word == ")" and len(brackets) > 1:
             brackets.pop()
-        elif word == "select":
-            brackets[-1] = _Bracket()
-        elif word in ("case", "when", "then", "else", "end", ","):
-            bracket.is_condition = word in ("case", "when")
         elif (name := word.strip('"`[]')) in names and texts[number + 1] not in ("(", "."):
             first = number
             while texts[first - 1] == ".":
                 first -= 2
-            use = _find_use(texts[first - 1], texts[number + 1], bracket)
+            start, use = (
+                words[first - 1].start(),
+                _find_use(texts[first - 1], texts[number + 1], bracket),
+            )
             if use:
                 function = bracket.function if use == "sorted" else ""
-                yield _Place(words[first - 1].start(), found.end(), name, function)
+                yield _Place(start, found.end(), name, function)
+            elif limits := _read_limits(sql, found.end(), is_text=name not in calculated):
+                yield _Place(start, found.end(), name, _LIMIT, limits)
+        else:
+            brackets[-1] = _go_on(word, bracket)
 
 
-def _makes_a_number(words: Sequence[str]) -> bool:
-    """Return whether *words* begin with a function that takes numbers, or with a CAST to one."""
-    if words[0] != "cast":
-        return words[0] in _ADDS
+def _go_on(word: str, bracket: _Bracket) -> _Bracket:
+    """Return what the values behind *word* are for, in the same bracket."""
+    if word in ("case", "when", "then", "else", "end", ","):
+        return replace(bracket, is_condition=word in ("case", "when"))
+    if word == "select" or (word in _AFTER_THE_ORDER and bracket.function == _ORDER_BY):
+        return _Bracket(is_compound=bracket.is_compound)
+    if word in _NEXT_SELECT:
+        return _Bracket(is_compound=True)
+    if word == "order" and not bracket.is_compound:
+        return _Bracket("sorted", _ORDER_BY)
+    return bracket
+
+
+def _read_limits(sql: str, start: int, *, is_text: bool) -> frozenset[str]:
+    """Return how the numbers are written that the value before *start* is compared with.
+
+    Beside a column with texts, SQLite turns a number into a text. Beside a calculated text it
+    doesn't, and then each text is above each number.
+    """
+    found = _LIMITS.match(sql, start)
+    limits = [limit for limit in found.groups() if limit] if found else []
+    if not all(is_amount(limit.strip("'")) for limit in limits):
+        return frozenset()
+    return frozenset(
+        _read_shape(limit.strip("'")) if is_text or limit[0] == "'" else _NO_TEXT
+        for limit in limits
+    )
+
+
+def _makes_a_number(words: Sequence[str], start: int) -> bool:
+    """Return whether the bracket at *start* is that of a function that takes numbers.
+
+    A CAST to a number is one too.
+    """
+    if words[start - 1] != "cast":
+        return words[start - 1] in _ADDS
+    as_what = _find_in_bracket(words, start, "as")
+    return bool(as_what and _NUMBER_KINDS.match(words[as_what + 1]))
+
+
+def _find_in_bracket(words: Sequence[str], start: int, wanted: str) -> int:
+    """Return the place of a word in the bracket at *start*, but not in those within, or 0."""
     depth = 0
-    for place, word in enumerate(words):
-        depth += (word == "(") - (word == ")")
-        if word == "as" and depth == 1:
-            return bool(_NUMBER_KINDS.match(words[place + 1]))
-    return False
+    for place in range(start, len(words)):
+        if words[place] == wanted and depth == 1:
+            return place
+        depth += (words[place] == "(") - (words[place] == ")")
+    return 0
 
 
-def _open_bracket(words: Sequence[str], around: _Bracket) -> _Bracket:
-    """Return what the values in a bracket are for, by the word before it and those behind."""
-    word = words[0]
-    if _makes_a_number(words):
+def _open_bracket(words: Sequence[str], start: int, around: _Bracket) -> _Bracket:
+    """Return what the values in the bracket at *start* are for, by the words around it."""
+    word = words[start - 1]
+    if _makes_a_number(words, start):
         return _Bracket("number")
     if word in _SORTS:
-        return _Bracket("sorted", word.upper())
-    passes_on = word in _PASSES_ON or not (word[:1].isalnum() or word[:1] in '"_`[')
-    if passes_on and not around.is_condition:
-        return _Bracket(around.use, around.function, is_condition=word == "iif")
-    return _Bracket()
+        return _Bracket("sorted", f"{word.upper()}(...)")
+    is_name = word not in _NO_FUNCTIONS and (word[:1].isalnum() or word[:1] in ('"', "_", "`", "["))
+    if word not in _PASSES_ON and is_name:
+        return _Bracket()
+    beside = {words[start - 1 - is_name], *words[_find_in_bracket(words, start, ")") + 1 :][:1]}
+    if beside & _CALCULATES:
+        return _Bracket("number", is_condition=word == "iif")
+    if around.is_condition:
+        return _Bracket()
+    return _Bracket(around.use, around.function, is_condition=word == "iif")
 
 
 def _find_use(before: str, after: str, bracket: _Bracket) -> Use:
@@ -199,8 +274,12 @@ class _Look:
     def finish(self, places: Sequence[_Place]) -> str:
         """Return what to change, after the question has read all values."""
         for number, shapes in self.shapes.items():
-            if len(shapes) > 1 and number not in self.codes and not self.mistake:
-                reason = _SORTED_WRONG.replace("{function}", places[number].function)
+            place = places[number]
+            is_wrong = len(shapes) > 1 and number not in self.codes
+            if place.limits:  # A unit behind the number doesn't change the order.
+                is_wrong = {_AFTER_THE_NUMBER.sub("", shape) for shape in shapes} != place.limits
+            if is_wrong and not self.mistake:
+                reason = _SORTED_WRONG.replace("{function}", place.function)
                 self.mistake = _advise(reason, max(shapes, key=len))
         return self.mistake
 
@@ -210,9 +289,13 @@ def _look_at_values(db: sqlite3.Connection, sql: str, places: Sequence[_Place]) 
     db.create_function("look_at_number", 1, look.at_number)
     db.create_function("look_at_sorted", 2, look.at_sorted)
     for number, place in reversed(list(enumerate(places))):
-        start = f"look_at_sorted({number}, " if place.function else "look_at_number("
         value = sql[place.start : place.end]
-        sql = f"{sql[: place.start]}{start}{value}){sql[place.end :]}"
+        look_at = (
+            f"look_at_sorted({number}, {value})" if place.function else f"look_at_number({value})"
+        )
+        if place.limits and _NO_TEXT not in place.limits:
+            look_at = f"CAST({look_at} AS TEXT)"  # So that the number beside it becomes one too.
+        sql = f"{sql[: place.start]}{look_at}{sql[place.end :]}"
     try:
         for _row in db.execute(sql):
             pass

@@ -9034,3 +9034,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   A number of days that counts from today is accepted too.
 - Avoid: Where two inputs of a tool contradict each other, refuse the call, because a remark in a good answer is easy to overlook.
 - Locked by: `test_a_reminder_that_contradicts_its_task_is_refused` and `test_another_time_span_in_the_task_contradicts_nothing`.
+
+### BB-858: The most expensive item was the cheapest
+
+- Symptom: In a table with the prices 950, 1,200 and 12,500, `ORDER BY price DESC LIMIT 1` gave 950, and `price > 1000` kept it.
+  Of 716 recorded questions, 295 sort their rows.
+- Root cause: BB-850 looked at sums and at `MAX`, but amounts for people are texts in an order and in a comparison too.
+  A calculated text, such as `REPLACE(price, ',', '')`, is above each number.
+- Fix: `query_file` refuses an order or a comparison with a number if the amounts in it aren't all written in the same way.
+  It also refuses to compare the text of a function such as `substr` with a number.
+- Avoid: Check all the ways in which a question can use a value, and not only the one from the report.
+  Count wrong answers and needless refusals with generated questions.
+- Locked by: `test_amounts_in_the_order_of_their_letters_are_refused`, `test_a_right_order_is_kept`, and `test_a_comparison_does_not_hide_the_amounts_behind_it`.
