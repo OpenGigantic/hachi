@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from hachi.core.agent import ToolRegistry
+from hachi.core.config import resolve_tzinfo
 from hachi.core.llm import ToolCall
 from hachi.jobs.scheduler import Scheduler, ScheduleStore
 from hachi.tools.schedule_tools import register_schedule_tools
@@ -200,7 +201,7 @@ def test_a_day_that_the_user_named_is_kept(scheduler: Scheduler, task: str) -> N
     [(1, "The visa ends on"), (3, "The user asked for this in 3 days. It ends on")],
 )
 def test_a_day_that_counts_from_today_is_kept(scheduler: Scheduler, days: int, said: str) -> None:
-    now = datetime.now().astimezone()
+    now = datetime.now(resolve_tzinfo())  # A time in UTC is refused, and CI has that clock.
     task = f"{said} {(now + timedelta(days=days + 12)).date()}."
     asked = {"name": "visa", "task": task, "kind": "once"}
 

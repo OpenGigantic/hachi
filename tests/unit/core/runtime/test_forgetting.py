@@ -770,3 +770,7 @@ def test_a_message_taken_back_during_the_save_takes_only_its_own_facts(stores: S
     assert SECRET not in _profile()
     assert "loves tea" in _profile()
     assert "plays chess" in _profile()
+    forgotten = forget_fact(stores, "profile:tea")  # It has the message as a source too.
+    assert forgotten is not None
+    assert "loves tea" not in _profile()
+    assert "plays chess" in _profile()
