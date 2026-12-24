@@ -2693,7 +2693,7 @@
           "config"
         ],
         "summary": "Post Provider",
-        "description": "Add a new named provider.",
+        "description": "Add a new named provider. Answers 409 if the name is taken.",
         "operationId": "post_provider_config_providers_post",
         "requestBody": {
           "content": {

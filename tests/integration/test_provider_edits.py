@@ -129,3 +129,22 @@ def test_an_edit_keeps_that_a_server_reports_no_tokens(chosen: ModelServer, name
     moved = config.provider if name == PRIMARY else config.providers["second"]
     assert (kept.model, kept.stream_usage) == ("newer", False)
     assert moved.stream_usage is True
+
+
+@pytest.mark.parametrize("name", ["second", PRIMARY])
+def test_an_added_provider_never_replaces_one(
+    chosen: ModelServer, start_server: Callable[[], ModelServer], name: str
+) -> None:
+    """BB-635: "Add provider" with a name that exists overwrote that provider."""
+    configure(chosen, "openai-compatible", "mine", more=_second(start_server()))
+    form = {"name": name, "kind": "groq", "model": "other", "api_key": "typed"}
+
+    with run_gateway() as gateway:
+        refused = gateway.http.post("/config/providers", json=form)
+        added = gateway.http.post("/config/providers", json=form | {"name": "third"})
+
+    assert (refused.status_code, refused.json()["code"]) == (409, "provider_exists")
+    assert "already a provider" in refused.json()["message"]
+    assert added.status_code == 200, added.text
+    assert load_effective_config().providers["second"].model == "big"
+    assert load_effective_config().provider.model == "mine"

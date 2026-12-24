@@ -578,6 +578,7 @@ export default function ProviderSettings() {
         <AddProviderDialog
           isEditing={dialog.mode === 'edit'}
           initial={dialog.mode === 'edit' ? providerToInitial(dialog.provider) : undefined}
+          takenNames={providers.map((p) => p.name)}
           onSave={handleSaveProvider}
           onClose={() => setDialog(null)}
         />

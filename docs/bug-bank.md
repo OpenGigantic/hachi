@@ -6374,3 +6374,32 @@ The agent pays far more attention to a comment beside the function than to a doc
   `revoke` removes each part of such an item, so entries from before can go.
 - Avoid: Before you write a value into a line format, check that reading it gives the same value back.
 - Locked by: `tests/integration/test_granted_access.py`.
+
+### BB-633: A command said that a key was saved, and chats used another one
+
+- Symptom: After you typed a key for a provider in the web UI, `hachi set OPENAI_API_KEY=...` and `hachi secrets --set` answered "Saved", and chats went on with the key from the web UI.
+- Root cause: The web UI saves a key under a name for that provider, and `api_key_ref` in the settings points to it.
+  Such a key belongs to its server, so it goes before the usual name (BB-334, BB-383), and the commands didn't say so.
+- Fix: The order stays.
+  Both commands name each provider that uses another key, and the command that replaces that key.
+- Avoid: "Saved" must mean that the value is used.
+  If something else goes first, say what and how to change it.
+- Locked by: `tests/integration/test_saved_key_in_use.py`.
+
+### BB-634: A deleted search key was still used in an open chat
+
+- Symptom: After you deleted or replaced the Tavily key, a chat that had searched before went on with the old key until it was closed.
+- Root cause: `TavilySearchProvider` kept the client that it had built with the first key.
+  A new key replaced the provider in one open chat only, and a deletion in none.
+- Fix: Each search reads the saved key, and builds a new client when it has changed.
+- Avoid: When you keep a client, keep the key that it was built with, and compare it before each use.
+- Locked by: `tests/unit/core/providers/test_tavily_key.py`.
+
+### BB-635: "Add provider" replaced a provider with the same name
+
+- Symptom: Adding a second provider of the same service in the web UI replaced the first one without a word, because the form suggests the service's name.
+- Root cause: `POST /config/providers` saved over an entry with that name, as `PUT` does.
+- Fix: `POST` answers 409 with the reason when the name is taken, also for the main provider, and the form shows it.
+  The form suggests a free name, such as `groq-2`.
+- Avoid: A route that adds something must refuse a name that exists.
+- Locked by: `tests/integration/test_provider_edits.py`, `AddProviderDialog.test.tsx`.

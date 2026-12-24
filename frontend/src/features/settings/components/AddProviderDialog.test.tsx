@@ -155,3 +155,41 @@ describe('Provider dialog keeps what belongs to a server with that server (BB-62
     expect(screen.getByLabelText('Base URL')).toBeTruthy();
   });
 });
+
+describe('AddProviderDialog names (BB-635)', () => {
+  it('suggests a name that no provider has', () => {
+    render(
+      <AddProviderDialog
+        isEditing={false}
+        takenNames={['__primary__', 'anthropic', 'groq', 'groq-2']}
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const name = screen.getByRole('textbox', { name: 'Name' });
+    expect(name).toHaveProperty('value', 'anthropic-2');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Groq' }));
+    expect(name).toHaveProperty('value', 'groq-3');
+
+    fireEvent.click(screen.getByRole('button', { name: 'DeepSeek' }));
+    expect(name).toHaveProperty('value', 'deepseek');
+  });
+
+  it('stays open with the reason when the name is taken', async () => {
+    const reason = 'There is already a provider named groq. Choose another name, or edit it.';
+    const onClose = vi.fn();
+    render(
+      <AddProviderDialog
+        isEditing={false}
+        onSave={vi.fn(() => Promise.reject(new Error(reason)))}
+        onClose={onClose}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Groq' }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Add|Save)/ }));
+
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

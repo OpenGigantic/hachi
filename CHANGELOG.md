@@ -49,6 +49,9 @@ Until 1.0, a minor version can include breaking changes.
 - The Permissions page shows the folders and commands that Hachi may use, also after a reload, and says when all of them are allowed.
 - A folder or command from the safety level's defaults can be removed in the web UI.
 - A folder or command with a comma in its name is refused in the web UI, because it would allow each part, and one from before can be removed.
+- `hachi set` and `hachi secrets --set` say when a provider uses another key than the one you saved, and how to replace that one.
+- A Tavily key that you delete or replace is no longer used in open chats.
+- "Add provider" in the web UI suggests a free name, and refuses one that is taken instead of replacing that provider.
 
 ## 0.4.0 - 2026-12-23
 

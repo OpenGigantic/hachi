@@ -9,6 +9,7 @@ import anyio
 from fastapi import APIRouter, HTTPException, params
 
 from hachi.gateway.control_plane import GatewayControlPlane
+from hachi.gateway.errors import error_response
 from hachi.gateway.masked_settings import hide_secrets
 from hachi.gateway.schemas.config import (
     AllowedCommandRequest,
@@ -120,7 +121,7 @@ def _add_named_provider_routes(config: APIRouter, control_plane: GatewayControlP
 
     @config.post("/providers")
     async def post_provider(payload: ProviderUpsertRequest) -> Any:
-        """Add a new named provider."""
+        """Add a new named provider. Answers 409 if the name is taken."""
         name = (payload.name or "").strip()
         if not name:
             raise HTTPException(status_code=422, detail="name is required")
@@ -128,6 +129,10 @@ def _add_named_provider_routes(config: APIRouter, control_plane: GatewayControlP
 
         if not _re.match(r"^[A-Za-z0-9_-]+$", name):
             raise HTTPException(status_code=422, detail="invalid provider name")
+        saved = await anyio.to_thread.run_sync(control_plane.list_providers)
+        if name in {entry["name"] for entry in saved["providers"]}:
+            message = f"There is already a provider named {name}. Choose another name, or edit it."
+            return error_response(409, "provider_exists", message)
         spec = payload.model_dump(mode="python", exclude={"name"}, exclude_none=True)
         return await anyio.to_thread.run_sync(
             lambda: control_plane.add_or_update_provider(name, spec)

@@ -5,6 +5,10 @@ from __future__ import annotations
 import typer
 from rich.console import Console
 
+from hachi.cli.commands._provider_key_names import (
+    is_named_by_a_provider,
+    print_other_keys,
+)
 from hachi.core.config import read_env
 from hachi.core.security import CredentialVault
 
@@ -89,6 +93,7 @@ def cred_set(
 
     vault = _get_vault()
     table = Table(show_header=False, box=None, padding=(0, 1))
+    saved: list[str] = []
 
     for pair in pairs:
         if "=" not in pair:
@@ -106,13 +111,16 @@ def cred_set(
             console.print("[red]Error:[/red] Empty key in argument. Provide KEY=value.")
             raise typer.Exit(1)
 
-        if key not in KNOWN_CREDENTIAL_KEYS:
+        if key not in KNOWN_CREDENTIAL_KEYS and not is_named_by_a_provider(key):
             console.print(f"[yellow]Warning:[/yellow] unknown key {key!r}. Storing it anyway.")
 
         vault.set_token(key, value)
         table.add_row("[green]Saved:[/green]", f"[cyan]{key}[/cyan]")
+        saved.append(key)
 
     console.print(table)
+    for key in saved:
+        print_other_keys(console, key)
 
 
 # -- hachi get KEY ------------------------------------------------------------

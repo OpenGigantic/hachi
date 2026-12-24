@@ -1033,7 +1033,7 @@ export interface paths {
         put?: never;
         /**
          * Post Provider
-         * @description Add a new named provider.
+         * @description Add a new named provider. Answers 409 if the name is taken.
          */
         post: operations["post_provider_config_providers_post"];
         delete?: never;

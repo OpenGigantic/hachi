@@ -112,6 +112,13 @@ function kindOf(value: string): ProviderKind {
   return PROVIDER_KINDS.find((k) => k.value === value) ?? PROVIDER_KINDS[0];
 }
 
+/** The service's name, with a number when a provider has it already. */
+function suggestName(kind: string, takenNames: string[]): string {
+  let name = kind;
+  for (let n = 2; takenNames.includes(name); n += 1) name = `${kind}-${n}`;
+  return name;
+}
+
 interface HeaderRow {
   id: string;
   key: string;
@@ -130,17 +137,19 @@ export interface ProviderFormInitial {
 export function AddProviderDialog({
   isEditing,
   initial,
+  takenNames = [],
   onSave,
   onClose,
 }: {
   isEditing: boolean;
   initial?: ProviderFormInitial;
+  takenNames?: string[];
   onSave: (name: string, spec: ProviderSpec) => Promise<void>;
   onClose: () => void;
 }) {
   const headerIdRef = useRef(0);
 
-  const [name, setName] = useState(initial?.name ?? 'anthropic');
+  const [name, setName] = useState(initial?.name ?? suggestName('anthropic', takenNames));
   const [kind, setKind] = useState(initial?.kind ?? 'anthropic');
   const [model, setModel] = useState(initial?.model ?? '');
   const [baseUrl, setBaseUrl] = useState(initial?.base_url ?? '');
@@ -174,7 +183,7 @@ export function AddProviderDialog({
       setHeaders(saved?.headers ?? []);
       setApiKey('');
     }
-    if (nameAuto) setName(value);
+    if (nameAuto) setName(suggestName(value, takenNames));
     // Target changed, so any earlier probe result no longer applies.
     setModels([]);
     setProbeResult(null);

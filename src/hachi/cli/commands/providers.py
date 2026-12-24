@@ -10,6 +10,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
+from hachi.cli.commands._provider_key_names import print_other_keys
 from hachi.core.config import load_effective_config, read_env
 from hachi.core.security import create_default_secret_store
 
@@ -261,6 +262,7 @@ def secrets(
                 raise typer.Exit(1)
         store.set(name, value, metadata={"name": name, "labels": {"source": "cli"}})
         console.print(f"[green]Saved[/green] secret: [cyan]{name}[/cyan]")
+        print_other_keys(console, name)
         return
 
     if list_only:
