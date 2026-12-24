@@ -13,6 +13,7 @@ from hachi.core.runtime.resume import HonestResumeError
 from hachi.gateway.control_plane import GatewayEvent, GatewayUnavailableError
 from hachi.gateway.conversation_search import find_conversations
 from hachi.gateway.saved_sessions import NoPlaceError
+from hachi.jobs.queue import report_start
 from hachi.jobs.scheduler import RunNotStartedError
 
 if TYPE_CHECKING:
@@ -54,6 +55,7 @@ def continue_task(
             with runtime.gate.message():
                 return runtime._schedules.continue_run(scheduled, prompt)
         with open_chat(session_id) as gateway_id:
+            report_start()
             return runtime.chat(gateway_id, prompt)
     except (NoPlaceError, RunNotStartedError) as exc:
         raise HonestResumeError(str(exc), _SECONDS_BETWEEN_LOOKS) from exc

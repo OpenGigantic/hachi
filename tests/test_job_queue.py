@@ -9,7 +9,7 @@ import pytest
 
 from hachi.core.events import RuntimeEvent, RuntimeReadModelStore, now_iso
 from hachi.jobs import InMemoryJobQueue, Job, JobQueue, JobStatus, JobWorker, SQLiteJobQueue
-from hachi.jobs.queue import JobPostponedError, JobRegistry
+from hachi.jobs.queue import JobPostponedError, JobRegistry, report_start
 
 
 def _event_sink(read_models: RuntimeReadModelStore):
@@ -222,12 +222,14 @@ def test_a_job_that_can_not_run_yet_is_never_given_up(tmp_path: Path, is_durable
 def test_a_job_that_waits_for_its_turn_is_not_listed_as_running() -> None:
     """BB-730: each look for a place was an event, and they pushed out those of the chat."""
     queue, read_models = InMemoryJobQueue(), RuntimeReadModelStore()
-    running = []
+    looks, running = [], []
 
     def _wait_for_a_place() -> None:
-        running.append(len(read_models.active_jobs()))
-        if len(running) < 5:
+        looks.append(1)
+        if len(looks) < 5:
             raise JobPostponedError("There is no place", delay_seconds=0)
+        report_start()
+        running.extend(read_models.active_jobs())
 
     registry = JobRegistry()
     registry.register("wait", _wait_for_a_place)
@@ -240,7 +242,8 @@ def test_a_job_that_waits_for_its_turn_is_not_listed_as_running() -> None:
         pass
 
     names = [event.name for event in read_models.runtime_events()]
-    assert names == ["job.started", "job.retry", "job.completed"]
+    assert names == ["job.started", "job.retry", "job.started", "job.completed"]
+    assert len(running) == 1
     assert read_models.active_jobs() == ()
 
 

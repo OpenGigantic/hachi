@@ -155,11 +155,17 @@ class MemoryProvider(ABC):
         """
         return FactHistory((), ()) if self.delete(fact_id) else None
 
-    def read_facts_of(self, session_id: str, *, with_ended: bool = False) -> dict[str, str]:  # noqa: ARG002 (a default; a backend that keeps sources overrides it)
-        """Return the facts that only one conversation taught, by id.
+    # A default, so ARG002 doesn't apply: a backend that keeps sources overrides it.
+    def read_facts_of(
+        self,
+        session_ids: Collection[str],  # noqa: ARG002
+        *,
+        with_ended: bool = False,  # noqa: ARG002
+    ) -> dict[str, str]:
+        """Return the facts that only some conversations taught, by id.
 
         Args:
-            session_id: The conversation, by its id in the session store.
+            session_ids: The conversations, by their ids in the session store.
             with_ended: Also return those that a newer version replaced.
         """
         return {}

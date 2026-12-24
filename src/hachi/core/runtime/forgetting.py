@@ -185,9 +185,9 @@ def forget_conversations(
 
 def forget_taught_facts(stores: Stores, session_id: str) -> int:
     """Forget the facts that only one conversation taught, and return how many there were."""
-    texts = _read_taught_facts(stores, session_id)
+    taught = stores.memory.read_facts_of([session_id], with_ended=True)
     forgotten = stores.memory.forget_sessions([session_id], with_facts=True)
-    stores.sessions.turns.drop_recalled(texts)
+    stores.sessions.turns.drop_recalled(list(taught.values()))
     stores.sessions.turns.overwrite_deleted()
     return forgotten
 
@@ -212,29 +212,26 @@ def forget_conversations_before(stores: Stores, cutoff_iso: str) -> int:
 
 def _forget_recalled(stores: Stores, session_ids: Collection[str], *, with_facts: bool) -> None:
     """Take what other conversations recalled from these out of the log, before their end."""
-    turns = stores.sessions.turns
-    texts = []
-    if digests := turns.read_logged_digests():
-        said = [line for session_id in session_ids for line in _digest_lines(stores, session_id)]
-        texts = [digest for digest in digests if any(line in digest for line in said)]
+    texts = _find_digests(stores, session_ids)
     if with_facts:
-        texts += [text for one in session_ids for text in _read_taught_facts(stores, one)]
-    turns.drop_recalled(texts)
+        texts += stores.memory.read_facts_of(session_ids, with_ended=True).values()
+    stores.sessions.turns.drop_recalled(texts)
 
 
-def _digest_lines(stores: Stores, session_id: str) -> list[str]:
-    """Return how the digest of a conversation repeats each message of the user."""
-    said = {row["user_input"] for row in stores.sessions.get_interactions(session_id, limit=-1)}
-    digests = [build_episode_summary([{"user_input": text}]) for text in said if text]
-    return [digest.partition("\n")[2] for digest in digests]
+def _find_digests(stores: Stores, session_ids: Collection[str]) -> list[str]:
+    """Return the logged digests that repeat a message of these conversations."""
+    logged = stores.sessions.turns.read_logged_digests()
+    if not logged:
+        return []
+    openings = stores.sessions.turns.read_openings(session_ids)
+    digests = [build_episode_summary([{"user_input": text}]) for text in openings]
+    said = {message for digest in digests for message in _read_messages(digest)}
+    return [digest for digest in logged if not said.isdisjoint(_read_messages(digest))]
 
 
-def _read_taught_facts(stores: Stores, session_id: str) -> list[str]:
-    """Return the texts of the facts that only one conversation taught, with older versions."""
-    facts = stores.memory.read_facts_of(session_id, with_ended=True)
-    histories = [stores.memory.read_fact(fact_id) for fact_id in facts]
-    older = [text for history in histories if history for text in history.texts]
-    return list(dict.fromkeys([*facts.values(), *older]))
+def _read_messages(digest: str) -> list[str]:
+    """Return the messages of the user in a digest, each as short as it is there."""
+    return [turn.partition("\n  Agent: ")[0] for turn in digest.split("\n- User: ")[1:]]
 
 
 def _forget_leftovers(stores: Stores, session_ids: Collection[str], *, with_facts: bool) -> None:

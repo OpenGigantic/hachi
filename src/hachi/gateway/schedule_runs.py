@@ -88,6 +88,8 @@ def _find_conversation(gateway_id: str) -> str | None:
     store = SessionStore()
     try:
         saved = store.links.find(gateway_id)
+        if saved is not None:  # Without this mark, a run counts what the others cost.
+            store.links.save_surface(gateway_id, SCHEDULE_SURFACE)
     finally:
         store.shutdown()
     return None if saved is None or saved.is_closed else saved.saved_id
@@ -174,6 +176,7 @@ def announced_run(schedule: Schedule, emit: Emit, run: Callable[[], RunResult]) 
     try:
         result = run()
     except RunNotStartedError:
+        emit(JOB_COMPLETED, job)  # Otherwise it stays in the list of active jobs.
         raise
     except Exception as exc:  # A boundary: one failed run must not stop the other schedules.
         result = _failure(schedule, exc)

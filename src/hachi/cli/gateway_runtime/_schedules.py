@@ -50,8 +50,12 @@ class _SchedulesMixin(_ReportsMixin):
         self._schedules.stop_turn(session_id, for_good=True)
         return super().delete_session_record(session_id)
 
+    def note_job(self, name: str, payload: dict[str, Any]) -> None:
+        """List a job of the gateway's own worker, which runs without an open chat."""
+        self._schedules.note_job(name, payload)
+
     def active_jobs(self, may_see: SessionFilter) -> list[dict[str, Any]]:
-        """Return the jobs in progress, scheduled runs first. Every caller sees those."""
+        """Return the jobs in progress, first those of no chat. Every caller sees those."""
         scheduled = [asdict(job) for job in self._schedules.active_jobs()]
         return [*scheduled, *super().active_jobs(may_see)]
 

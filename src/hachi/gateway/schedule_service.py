@@ -24,6 +24,7 @@ from hachi.gateway.schedule_runs import (
     send_task,
 )
 from hachi.gateway.shared_services import ProcessSharedServices
+from hachi.jobs.queue import report_start
 from hachi.jobs.scheduler import (
     RunNotStartedError,
     Scheduler,
@@ -183,6 +184,7 @@ class ScheduleService:
             return None
         try:
             with self._in_progress(schedule, agent):
+                report_start()
                 restore_run(agent, run)
                 try:
                     reply = agent.chat(prompt, surface=SCHEDULE_SURFACE)
@@ -214,15 +216,24 @@ class ScheduleService:
         return True
 
     def active_jobs(self) -> tuple[JobSnapshot, ...]:
-        """Return the run in progress, if there is one."""
+        """Return the run in progress, and the job of the gateway's own worker."""
         return self._jobs.active_jobs()
 
     def failed_jobs(self, limit: int) -> tuple[JobFailureSnapshot, ...]:
-        """Return the last runs that didn't complete."""
+        """Return the last runs, and jobs of the gateway's own worker, that didn't complete."""
         return self._jobs.failed_jobs(limit=limit)
 
-    def _emit(self, name: str, payload: dict[str, Any]) -> None:
+    def note_job(self, name: str, payload: dict[str, Any]) -> None:
+        """List a job of the gateway's own worker with the runs, because no chat lists it.
+
+        Args:
+            name: The event of the job, such as ``job.started``.
+            payload: What the event says.
+        """
         self._jobs.append_event(RuntimeEvent(name=name, payload=payload, timestamp=now_iso()))
+
+    def _emit(self, name: str, payload: dict[str, Any]) -> None:
+        self.note_job(name, payload)
         if self._on_event is not None:
             self._on_event(name, payload)
 
@@ -263,15 +274,17 @@ class ScheduleService:
         """
         before = ProcessSharedServices.instance()
         event_bus = before.event_bus if before is not None else None
-        settings = self._settings_number()  # Before the agent reads them.
-        agent = boot_for_run(schedule, self._boot, self._on_event)
-        while (saved := self._settings_number()) != settings:
-            _shut_down(agent)
-            settings = saved
+        try:
+            settings = self._settings_number()  # Before the agent reads them.
             agent = boot_for_run(schedule, self._boot, self._on_event)
-        shared = ProcessSharedServices.instance()
-        if shared is not None:
-            shared.event_bus = event_bus
+            while (saved := self._settings_number()) != settings:
+                _shut_down(agent)
+                settings = saved
+                agent = boot_for_run(schedule, self._boot, self._on_event)
+        finally:
+            shared = ProcessSharedServices.instance()
+            if shared is not None:
+                shared.event_bus = event_bus
         return agent
 
     def _cancel_run(self, schedule_id: str) -> None:

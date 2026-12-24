@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from hachi.core.config import get_hachi_paths
+from hachi.gateway.orchestrator import AgentSession
 from hachi.jobs.scheduler import Schedule, Scheduler, ScheduleRunner, ScheduleStore
 from tests.integration.gateway_restarts import COST_OF_A_TURN, Gateway, World, sql
 from tests.integration.test_woken_tasks import (
@@ -25,6 +26,7 @@ from tests.integration.test_woken_tasks import (
     read_file,
     read_run,
     serve,
+    suspend,
     wait_for,
     wait_for_status,
 )
@@ -294,6 +296,65 @@ def test_a_scheduled_run_waits_for_the_woken_run_in_progress(
     assert tokens == 3 * 2 * world.model.tokens
 
 
+@pytest.mark.parametrize("kind", ["chat", "schedule"])
+def test_a_woken_task_that_had_to_wait_for_a_place_is_listed_while_it_runs(
+    world: World, gateway: Gateway, kind: str
+) -> None:
+    """BB-730: the list was empty until its end."""
+    if kind == "schedule":
+        task = _run(gateway, _add(_suspend_call()))
+        busy = _add("Write the report")
+        world.model.hold = first = threading.Event()
+        asked = len(world.model.requests)
+        gateway.runtime.run_schedule_now(busy.schedule_id)
+        wait_for(lambda: len(world.model.requests) > asked, "the other run asks")
+    else:
+        task = suspend(gateway, gateway.open_session())
+        gateway.plane._max_active_sessions = 1
+        world.model.hold = first = threading.Event()
+        asked = len(world.model.requests)
+        busy_chat = gateway.open_session()  # The chat of the task rests for it.
+        # This chat rests for the task later. So the gateway's own worker has to do the task.
+        gateway.runtime._agents[busy_chat]._resident_worker.stop()
+        answer = threading.Thread(target=gateway.say, args=(busy_chat, "hello"))
+        answer.start()
+        wait_for(lambda: len(world.model.requests) > asked, "the other chat asks")
+    _wake(gateway, task, "approved")
+    wait_for(lambda: job_statuses() == ["pending"], "the task waits for a place")
+    wait_for(lambda: _listed_tasks(gateway) == [], "the task isn't listed while it waits")
+
+    world.model.hold = threading.Event()  # The task waits for the model at this one.
+    first.set()
+    wait_for(lambda: len(world.model.requests) > asked + 1, "the task asks")
+    try:
+        wait_for(lambda: _listed_tasks(gateway) == ["running"], "the task is listed")
+    finally:
+        world.model.hold.set()
+    wait_for_status(gateway, task, "completed")
+    wait_for(lambda: _listed_tasks(gateway) == [], "the list is empty")
+
+
+def _listed_tasks(gateway: Gateway) -> list[str]:
+    jobs = gateway.http.get("/jobs/active").json()
+    return [job["status"] for job in jobs if job["label"].startswith("wake:")]
+
+
+@pytest.mark.parametrize("surface", [None, "web"])
+def test_the_costs_add_up_when_the_conversation_is_not_marked_as_a_schedules(
+    world: World, gateway: Gateway, surface: str | None
+) -> None:
+    """The mark is saved after the first start, so a kill at that moment leaves none."""
+    schedule = _add(_suspend_call())
+    first, second = _run(gateway, schedule), _run(gateway, schedule)
+    for task in (first, second):
+        sql("UPDATE sessions SET surface = ?", surface)
+        _wake(gateway, task, "approved")
+        wait_for_status(gateway, task, "completed")
+        wait_for(lambda: _is_idle(gateway), "the run ends")
+
+    _check_that_each_call_is_counted_once(world, gateway)
+
+
 def test_the_answer_after_the_wake_goes_where_the_schedule_sends_it(
     world: World, gateway: Gateway, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -387,6 +448,26 @@ def test_a_run_of_a_deleted_schedule_does_not_go_on(world: World, gateway: Gatew
 
     assert "schedule was deleted" in read_run(gateway, task)["detail"]
     assert len(world.model.requests) == 1
+
+
+def test_a_schedule_deleted_while_its_run_starts_is_not_listed_as_running(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It stayed in the list until Hachi restarted."""
+    schedule = _add("Write the report")
+    service = gateway.runtime._schedules
+    boot = service._boot
+
+    def _delete_and_boot(*args: Any, **kwargs: Any) -> AgentSession:
+        gateway.http.delete(f"/schedules/{schedule.schedule_id}").raise_for_status()
+        return boot(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_boot", _delete_and_boot)
+    gateway.runtime.run_schedule_now(schedule.schedule_id)
+
+    wait_for(lambda: gateway.runtime.list_schedules() == [], "the schedule is deleted")
+    wait_for(lambda: _is_idle(gateway), "the run ends")
+    wait_for(lambda: gateway.http.get("/jobs/active").json() == [], "the list is empty")
 
 
 def test_deleting_the_schedule_stops_its_woken_run(world: World, gateway: Gateway) -> None:

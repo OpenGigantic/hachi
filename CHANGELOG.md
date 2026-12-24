@@ -168,15 +168,18 @@ Until 1.0, a minor version can include breaking changes.
 - A chat that you open while many others work always belongs to you.
   Sometimes it answered every message with `unknown_session`.
 - Deleting a conversation also removes its summary from the logs of chats that recalled it.
+  Chats go on without a pause while `hachi session clean` deletes many conversations.
 - The Review page says how many earlier messages and chats an answer recalled, instead of showing their ids.
 - The session spending cap counts everything that a scheduled run did before it waited, instead of starting again at each wake.
 - A scheduled run that a stop, a cap, or a failed call cut off knows at its next attempt what it had already done.
 - Deleting a conversation with its facts also removes them from the logs of chats that recalled them.
-- A task that waits for a free place is no longer listed as running.
+- A task that waits for a free place is no longer listed as running, and a resumed task is listed while it runs.
+- A schedule that you delete while its run starts, and a background job that Hachi gave up, no longer look as if they were still running.
 - A conversation that you delete during `hachi schedule run-now` or `run-due` stays deleted.
 - A chat saves its messages again after another program has locked the database for a while.
 - A running gateway shows the restored chats after `hachi restore`.
 - A stricter tier also applies to a scheduled run that is just starting, and Hachi says so when an open chat couldn't take it over.
+  The same holds for a folder or a command that you remove, and saving the change again reaches that chat.
 - The cleanup of empty chats no longer deletes one that is open.
 - A chat that is opening gets a tool server that you add, turn off, or delete at that moment.
 - `hachi run --resume` keeps the conversation when a setting is saved at the same time.

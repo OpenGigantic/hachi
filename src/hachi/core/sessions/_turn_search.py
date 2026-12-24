@@ -353,6 +353,11 @@ class TurnStore:
         with self._lock:
             return _forgotten.read_logged_digests(self._conn)
 
+    def read_openings(self, session_ids: Collection[str]) -> set[str]:
+        """Return how each message of the user in some conversations begins."""
+        with self._lock:
+            return _forgotten.read_openings(self._conn, session_ids)
+
     def overwrite_deleted(self) -> None:
         """Take deleted text out of the database's write-ahead log too.
 

@@ -106,17 +106,32 @@ def test_a_client_that_follows_a_resting_chat_misses_nothing() -> None:
     assert started == ["again"]
 
 
-def test_the_cleanup_of_empty_chats_spares_an_open_one(world: World) -> None:
+@pytest.mark.usefixtures("few_places")
+@pytest.mark.parametrize("rests", [False, True])
+def test_the_cleanup_of_empty_chats_spares_an_open_one(world: World, *, rests: bool) -> None:
     """BB-735: none of its later answers could be saved."""
     with run_gateway() as gateway:
         chat = gateway.open_session()
+        if rests:
+            gateway.open_chats(_PLACES)
+            assert chat not in gateway.runtime._agents
         gateway.http.delete(f"/sessions/{gateway.open_session()}").raise_for_status()
 
         assert gateway.http.post("/sessions/cleanup-empty").json() == {"removed": 1}
 
         assert gateway.say(chat, "hello") == "RESULT hello"
-        assert sql("SELECT content FROM messages WHERE role = 'user'") == [("hello",)]
+        assert ("hello",) in sql("SELECT content FROM messages WHERE role = 'user'")
     assert world.model.user_texts() == ["hello"]
+
+
+def test_the_cleanup_of_empty_chats_removes_what_a_killed_gateway_left(world: World) -> None:
+    with run_gateway() as gateway:
+        gateway.open_session()
+    # A gateway that is killed leaves its empty chats open.
+    sql("UPDATE sessions SET started_at = '2026-01-01T00:00:00+00:00', closed_at = NULL")
+    with run_gateway() as gateway:
+        assert gateway.http.post("/sessions/cleanup-empty").json() == {"removed": 1}
+    assert sql("SELECT * FROM sessions") == []
 
 
 @pytest.mark.usefixtures("few_places")

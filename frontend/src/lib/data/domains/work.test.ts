@@ -218,6 +218,32 @@ describe('loadWork: run budgets (BB-349)', () => {
   });
 });
 
+describe('loadWork: a task that was woken (BB-742)', () => {
+  it('shows the task once, although its wake is a job too', async () => {
+    const updated_at = '2026-12-24T09:00:00Z';
+    apiGetMock.mockImplementation((path: string) => {
+      if (path === '/jobs/active') {
+        return Promise.resolve([
+          { job_id: 'j1', kind: 'generic', label: 'wake:7f98ead7', status: 'running' },
+          { job_id: 'j2', kind: 'generic', label: 'wake:00000000', status: 'running' },
+        ]);
+      }
+      if (path === '/runs') {
+        const run_id = '7f98ead7-1111-4222-8333-444455556666';
+        return Promise.resolve({
+          runs: [{ run_id, session_id: 's1', status: 'running', updated_at }],
+        });
+      }
+      return Promise.resolve(path === '/schedules' ? { schedules: [] } : []);
+    });
+
+    await loadWork();
+
+    // The run of the second wake isn't in the list, so its job is the only sign of it.
+    expect(useStore.getState().runs.map((r) => r.title)).toEqual(['wake:00000000', 'Run 7f98ead7']);
+  });
+});
+
 describe('loadWork: the last runs of a routine (BB-410)', () => {
   it('says why a run did not complete, and leaves out the one that goes on', async () => {
     const run = { started_at: '2026-07-04T09:00:00Z', detail: '', cost_usd: 0.02 };
