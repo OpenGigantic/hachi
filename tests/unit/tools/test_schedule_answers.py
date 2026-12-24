@@ -80,32 +80,6 @@ def test_a_single_time_without_an_offset_is_on_the_clock_of_the_user(
     assert datetime.fromisoformat(schedule.next_run) == datetime.fromisoformat(in_utc)
 
 
-@pytest.mark.parametrize(
-    ("days", "expected"),
-    [
-        (14, "Sunday, 2099-03-01 09:00 (UTC+05:30)"),
-        ("14", "Sunday, 2099-03-01 09:00 (UTC+05:30)"),
-        (0, "Sunday, 2099-03-15 09:00 (UTC+05:30)"),
-    ],
-)
-def test_a_reminder_can_be_some_days_before_a_date(
-    scheduler: Scheduler, days: object, expected: str
-) -> None:
-    """BB-833: for "two weeks before 14 March", the model chose 1 March or 28 March."""
-    asked = {"name": "gift", "task": "Say it.", "kind": "once", "run_at": "2099-03-15T09:00:00"}
-
-    answer = json.loads(_call(scheduler, "create_schedule", **asked, days_before=days))
-
-    assert answer["next_run"] == expected
-
-
-def test_days_before_that_are_not_a_number_are_refused(scheduler: Scheduler) -> None:
-    asked = {"name": "gift", "task": "Say it.", "kind": "once", "run_at": "2099-03-15T09:00:00"}
-
-    assert "days_before" in _call(scheduler, "create_schedule", **asked, days_before="two weeks")
-    assert scheduler.list_schedules() == []
-
-
 def test_a_time_that_is_not_one_is_refused(scheduler: Scheduler) -> None:
     asked = {"name": "call", "task": "Say it.", "kind": "once", "run_at": "tomorrow at 8"}
 

@@ -10,8 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from datetime import datetime, timedelta
-from typing import TypedDict, Unpack
+from datetime import datetime
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.config import resolve_tzinfo
@@ -29,30 +28,13 @@ _WHERE_THE_RESULT_IS = {
 }
 
 
-class _When(TypedDict, total=False):
-    """The inputs of ``create_schedule`` that say when it runs."""
-
-    cron: str | None
-    interval_seconds: int | None
-    run_at: str | None
-    days_before: object
-
-
-def _find_moment(run_at: str, days_before: object) -> str:
-    """Return the time *days_before* the date in *run_at*, with an offset.
-
-    A time without an offset is on the user's clock (BB-773).
-
-    Raises:
-        ValueError: If *days_before* isn't a number of days, which a model can send as text.
-    """
-    if not str(days_before).isdecimal():
-        raise ValueError("days_before is a number of days, such as 14 for two weeks.")
+def _with_offset(run_at: str) -> str:
+    """Return *run_at* with an offset; a time without one is on the user's clock (BB-773)."""
     try:
-        moment = datetime.fromisoformat(run_at) - timedelta(days=int(str(days_before)))
-    except (ValueError, OverflowError):
+        moment = datetime.fromisoformat(run_at)
+    except ValueError:
         return run_at  # The scheduler refuses it, and says why.
-    return (moment if moment.tzinfo else moment.replace(tzinfo=resolve_tzinfo())).isoformat()
+    return run_at if moment.tzinfo else moment.replace(tzinfo=resolve_tzinfo()).isoformat()
 
 
 def _describe_next_run(next_run: str | None) -> str | None:
@@ -68,19 +50,20 @@ def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
         name: str,
         task: str,
         kind: str,
+        cron: str | None = None,
+        interval_seconds: int | None = None,
+        run_at: str | None = None,
         deliver_to: str = "chat",
         webhook_url: str | None = None,
-        **when: Unpack[_When],
     ) -> str:
-        run_at = when.get("run_at")
         try:
             schedule = scheduler.add(
                 name=name,
                 task=task,
                 kind=kind,
-                cron=when.get("cron"),
-                interval_seconds=when.get("interval_seconds"),
-                run_at=_find_moment(run_at, when.get("days_before", 0)) if run_at else run_at,
+                cron=cron,
+                interval_seconds=interval_seconds,
+                run_at=_with_offset(run_at) if run_at else run_at,
                 timezone="local",
                 deliver_to=deliver_to,
                 webhook_url=webhook_url,
@@ -165,13 +148,6 @@ SCHEDULE_TASK_SCHEMA = {
             "run_at": {
                 "type": "string",
                 "description": "ISO datetime for a one-shot run (kind='once').",
-            },
-            "days_before": {
-                "type": "integer",
-                "description": (
-                    "For a time before a date, such as two weeks before a birthday: give the "
-                    "date itself in run_at and 14 here. Don't work out the day yourself."
-                ),
             },
             "deliver_to": {
                 "type": "string",
