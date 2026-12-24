@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
 from typing import Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
@@ -20,9 +21,13 @@ from hachi.core.config import (
     save_permission_tier,
     write_global_config,
 )
-from hachi.core.security import create_default_secret_store
+from hachi.core.security import create_default_secret_store, describe_access
 from hachi.gateway.control_plane import GatewayProtocolError
-from hachi.gateway.provider_routing import sync_routing_after_provider_switch
+from hachi.gateway.provider_routing import (
+    refuse_old_address,
+    sync_routing_after_provider_switch,
+)
+from hachi.gateway.spend_caps import find_caps_in_force
 from hachi.gateway.workspace import get_permissions_file
 
 _logger = logging.getLogger(__name__)
@@ -44,10 +49,12 @@ def _set_switches(config: ResolvedConfig, switches: dict[str, object]) -> None:
 
 
 def _show_tier_in_force(config: dict[str, Any]) -> None:
-    """Put the tier that new sessions get into a config response, and why it differs."""
+    """Put the tier and the access that new sessions get into a config response."""
     permissions = permissions_in_force(get_permissions_file())
     config.setdefault("permissions", {}).update(
-        tier=permissions.tier, tier_notice=permissions.notice
+        tier=permissions.tier,
+        tier_notice=permissions.notice,
+        granted=asdict(describe_access(permissions.gate)),
     )
 
 
@@ -115,12 +122,12 @@ class _ConfigMixin(_RuntimeBase):
                     entry["secret_ref"] = "***"
 
         # Ensure GET /config always includes a ``limits`` block with the frontend-facing
-        # keys ``per_task_cap_usd`` / ``daily_cap_usd`` so caps saved via PUT /config/limits
-        # round-trip on reload.
+        # keys ``per_task_cap_usd`` / ``daily_cap_usd``, with the caps in force (BB-630).
         # Internally: max_turn_cost_usd = per-task cap, max_daily_cost_usd = daily cap.
         limits_block = raw.setdefault("limits", {})
-        limits_block["per_task_cap_usd"] = getattr(config.limits, "max_turn_cost_usd", None)
-        limits_block["daily_cap_usd"] = getattr(config.limits, "max_daily_cost_usd", None)
+        caps = find_caps_in_force(config.limits).limits
+        limits_block["per_task_cap_usd"] = caps.max_turn_cost_usd
+        limits_block["daily_cap_usd"] = caps.max_daily_cost_usd
         _show_tier_in_force(raw)
         return raw
 
@@ -136,6 +143,9 @@ class _ConfigMixin(_RuntimeBase):
         model = provider.get("model")
         api_key = provider.get("api_key")
         api_key_ref = provider.get("api_key_ref")
+        refuse_old_address(
+            config.provider, str(kind or current_provider_kind), provider.get("base_url")
+        )
 
         if kind is not None:
             from typing import get_args
@@ -367,9 +377,15 @@ class _ConfigMixin(_RuntimeBase):
     def setup_state(self) -> dict[str, Any]:
         service = OnboardingService()
         state = service.resume_state()
+        needs_provider, needs_key = service.needs_setup(), service.needs_provider_key()
+        saved = load_effective_config().provider
         return {
             "state": state.model_dump(mode="python", exclude_none=True),
-            "needs_setup": service.needs_setup() or service.needs_provider_key(),
+            "needs_setup": needs_provider or needs_key,
+            # None while setup still has to pick one. The wizard replaces no other provider.
+            "provider": None
+            if needs_provider
+            else {"kind": saved.kind, "model": saved.model, "needs_key": needs_key},
             "environment": service.detect_environment(),
         }
 

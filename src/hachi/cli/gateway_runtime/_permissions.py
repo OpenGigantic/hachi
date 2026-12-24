@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
@@ -9,8 +12,10 @@ from hachi.core.config import (
     InvalidCostCapError,
     load_effective_config,
     parse_cost_cap,
+    permissions_in_force,
     write_global_config,
 )
+from hachi.core.security import GrantError, GrantKind, describe_access, grant, revoke
 from hachi.gateway.control_plane import GatewayProtocolError
 from hachi.gateway.workspace import get_permissions_file
 from hachi.tools.keyword_memory_tools import save_fact
@@ -29,6 +34,13 @@ def _read_cap(payload: dict[str, Any], field: str) -> float | None:
         return parse_cost_cap(value, field)
     except InvalidCostCapError as exc:
         raise GatewayProtocolError(str(exc)) from exc
+
+
+def _require_text(value: str, field: str) -> str:
+    text = value.strip()
+    if not text:
+        raise GatewayProtocolError(f"{field} cannot be empty")
+    return text
 
 
 class _PermissionsMixin(_RuntimeBase):
@@ -108,142 +120,49 @@ class _PermissionsMixin(_RuntimeBase):
         return config.model_dump(mode="python", exclude_none=True)
 
     def add_allowed_folder(self, folder_path: str) -> dict[str, Any]:
-        """Append a folder path to device-permissions.og allowed_paths.
-
-        Mutates the on-disk device-permissions.og file using the same approach
-        as the ``hachi permissions --allow`` CLI command.
+        """Allow a folder in device-permissions.og.
 
         Args:
-            folder_path: The path to add. Will be expanded and resolved.
+            folder_path: The path to add. It is expanded and resolved.
 
         Returns:
-            Dict with ok=True and the resolved path.
+            Dict in the shape of ``AllowedFolderResponse``.
         """
-        from pathlib import Path as _Path
-
-        path = folder_path.strip()
-        if not path:
-            raise GatewayProtocolError("path cannot be empty")
-
-        permissions_file = get_permissions_file()
-        if not permissions_file.exists():
-            raise GatewayProtocolError("device-permissions.og not found. Run `hachi setup` first.")
-
-        resolved = str(_Path(path).expanduser().resolve())
-        content = permissions_file.read_text(encoding="utf-8")
-        lines = content.splitlines()
-        modified = False
-        for i, line in enumerate(lines):
-            if line.strip().startswith("allowed_paths="):
-                current_value = line.split("=", 1)[1].strip()
-                existing = [t.strip() for t in current_value.split(",") if t.strip()]
-                if resolved not in existing:
-                    existing.append(resolved)
-                    lines[i] = f"allowed_paths={', '.join(existing)}"
-                    modified = True
-                break
-
-        if modified:
-            permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        return {"ok": True, "path": resolved, "modified": modified}
+        path = _require_text(folder_path, "path")
+        return {"path": str(Path(path).expanduser().resolve())} | self._change_access(
+            grant, "folder", path
+        )
 
     def add_allowed_command(self, command: str) -> dict[str, Any]:
-        """Append a command to device-permissions.og allowed_commands.
-
-        Mutates the on-disk device-permissions.og file.
-
-        Args:
-            command: The command name to add.
-
-        Returns:
-            Dict with ok=True and the command.
-        """
-        cmd = command.strip()
-        if not cmd:
-            raise GatewayProtocolError("command cannot be empty")
-
-        permissions_file = get_permissions_file()
-        if not permissions_file.exists():
-            raise GatewayProtocolError("device-permissions.og not found. Run `hachi setup` first.")
-
-        content = permissions_file.read_text(encoding="utf-8")
-        lines = content.splitlines()
-        modified = False
-        for i, line in enumerate(lines):
-            if line.strip().startswith("allowed_commands="):
-                current_value = line.split("=", 1)[1].strip()
-                existing = [t.strip() for t in current_value.split(",") if t.strip()]
-                if cmd not in existing:
-                    existing.append(cmd)
-                    lines[i] = f"allowed_commands={', '.join(existing)}"
-                    modified = True
-                break
-
-        if modified:
-            permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        return {"ok": True, "command": cmd, "modified": modified}
+        """Allow a command in device-permissions.og."""
+        name = _require_text(command, "command")
+        return {"command": name} | self._change_access(grant, "command", name)
 
     def remove_allowed_folder(self, folder_path: str) -> dict[str, Any]:
-        """Remove a folder path from device-permissions.og allowed_paths."""
-        from pathlib import Path as _Path
-
-        path = folder_path.strip()
-        if not path:
-            raise GatewayProtocolError("path cannot be empty")
-
-        permissions_file = get_permissions_file()
-        if not permissions_file.exists():
-            raise GatewayProtocolError("device-permissions.og not found. Run `hachi setup` first.")
-
-        resolved = str(_Path(path).expanduser().resolve())
-        content = permissions_file.read_text(encoding="utf-8")
-        lines = content.splitlines()
-        modified = False
-        for i, line in enumerate(lines):
-            if line.strip().startswith("allowed_paths="):
-                current_value = line.split("=", 1)[1].strip()
-                existing = [t.strip() for t in current_value.split(",") if t.strip()]
-                # Accept both the raw path and the resolved path for removal.
-                filtered = [p for p in existing if p != path and p != resolved]
-                if len(filtered) != len(existing):
-                    lines[i] = f"allowed_paths={', '.join(filtered)}"
-                    modified = True
-                break
-
-        if modified:
-            permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        return {"ok": True, "path": path, "modified": modified}
+        """Remove a folder from the allowed ones in device-permissions.og."""
+        path = _require_text(folder_path, "path")
+        return {"path": path} | self._change_access(revoke, "folder", path)
 
     def remove_allowed_command(self, command: str) -> dict[str, Any]:
-        """Remove a command from device-permissions.og allowed_commands."""
-        cmd = command.strip()
-        if not cmd:
-            raise GatewayProtocolError("command cannot be empty")
+        """Remove a command from the allowed ones in device-permissions.og."""
+        name = _require_text(command, "command")
+        return {"command": name} | self._change_access(revoke, "command", name)
 
+    def _change_access(
+        self, change: Callable[[Path, GrantKind, str], bool], kind: GrantKind, item: str
+    ) -> dict[str, Any]:
+        """Apply a change of the granted folders or commands, also to the open chats."""
         permissions_file = get_permissions_file()
         if not permissions_file.exists():
             raise GatewayProtocolError("device-permissions.og not found. Run `hachi setup` first.")
-
-        content = permissions_file.read_text(encoding="utf-8")
-        lines = content.splitlines()
-        modified = False
-        for i, line in enumerate(lines):
-            if line.strip().startswith("allowed_commands="):
-                current_value = line.split("=", 1)[1].strip()
-                existing = [t.strip() for t in current_value.split(",") if t.strip()]
-                filtered = [c for c in existing if c != cmd]
-                if len(filtered) != len(existing):
-                    lines[i] = f"allowed_commands={', '.join(filtered)}"
-                    modified = True
-                break
-
-        if modified:
-            permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        return {"ok": True, "command": cmd, "modified": modified}
+        try:
+            is_modified = change(permissions_file, kind, item)
+        except GrantError as exc:
+            raise GatewayProtocolError(str(exc)) from exc
+        if is_modified:
+            self._reload_agents()  # An open chat has the rules from when it started.
+        granted = describe_access(permissions_in_force(permissions_file).gate)
+        return {"ok": True, "modified": is_modified, "granted": asdict(granted)}
 
     def add_always_allow(self, session_id: str, request: str, action: str) -> dict[str, Any]:
         """Persist a standing always-allow rule to the global config.

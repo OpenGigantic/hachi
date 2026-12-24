@@ -406,6 +406,9 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
     channels = payload.get("channels") or {}
     if not channels.get("telegram", {}).get("allowlist") and "channels" not in doc:
         payload.pop("channels", None)
+    # A default model in the file would count more than HACHI_STT_MODEL (BB-624).
+    if config.voice is not None:
+        payload["voice"] = config.voice.model_dump(exclude_none=True, exclude_unset=True)
     # Same for limits: only persist once a cap is actually set, else it's an empty table.
     # Drop the saved table too, or the last cap could never be cleared (BB-329).
     if not payload.get("limits"):

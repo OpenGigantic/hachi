@@ -62,6 +62,30 @@ Until 1.0, a minor version can include breaking changes.
 - Tries that broke off during the model's thinking or a tool call's arguments count toward the spend and the caps, and so does an image tool's model call that you stop.
 - Stopping while Hachi is still connecting to the model's server no longer counts a call.
 - A stopped call in a long conversation counts about what the provider bills, instead of up to 31 times as much.
+- When you switch a provider to another service in the web UI, the new key no longer goes to the old service's server.
+  The address, key, headers, and allowed models start fresh.
+- Running the setup wizard in the web UI again keeps your provider, its address, and its model, unless you enter a Claude key.
+- A folder or command that you add or remove under Permissions in the web UI also counts in open chats, after the reply that is running.
+- The Voice page shows the saved speech addresses, the names of their keys, and the servers that get your recordings and text.
+  You can clear each field.
+- When you change a speech address, Hachi doesn't send the old address's key to the new one.
+- Saving a setting doesn't turn off `HACHI_STT_MODEL`, `HACHI_TTS_MODEL`, or `HACHI_TTS_VOICE`.
+- When you change the model of an additional provider in the web UI, the tasks that used the old model use the new one.
+- An edit of a provider in the web UI keeps `stream_usage`, the retry settings, and the model overrides.
+- Saving the routing in the web UI changes only the tasks that you changed, and doesn't bring back a removed provider's model.
+- The gateway no longer answers with the values of provider headers when you save a setting, or with the header and environment values of MCP servers.
+- The Spend page shows every cap in force, names the environment variable that sets one, and says that an open conversation keeps its caps.
+- The Permissions page shows the folders and commands that Hachi may use, also after a reload, and says when all of them are allowed.
+- A folder or command from the safety level's defaults can be removed in the web UI.
+- A folder or command with a comma in its name is refused in the web UI, because it would allow each part, and one from before can be removed.
+- `hachi set` and `hachi secrets --set` say when a provider uses another key than the one you saved, and how to replace that one.
+- A Tavily key that you delete or replace is no longer used in open chats.
+- "Add provider" in the web UI suggests a free name, and refuses one that is taken instead of replacing that provider.
+- The setup wizard in the web UI checks a Claude key with the provider, and says when it was refused or couldn't be checked.
+- The setup wizard in the web UI stays open with your answers and the reason when the setup couldn't be saved, instead of saying "All set".
+- The settings no longer say that a higher setup tier unlocks memory, integrations, or advanced controls.
+- A tool server that you turned off, removed, and added again in the web UI is on after the next start.
+- When `settings.toml` can't be read, the settings in the web UI say so and why, instead of showing a provider and caps that aren't yours.
 
 ## 0.4.0 - 2026-12-23
 

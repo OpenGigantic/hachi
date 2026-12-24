@@ -8,37 +8,16 @@
 // (Vite proxy in dev, VITE_HACHI_GATEWAY_URL in prod).
 // ============================================================
 
-import { API_BASE, authHeaders, ApiError } from '../client';
+import { API_BASE, apiGet, apiSend, authHeaders, ApiError } from '../client';
+import type { components } from '../schema';
 
 // ---- Types ----
 
-export interface VoiceConfig {
-  stt_provider: string;
-  tts_provider: string;
-  tts_voice: string;
-  stt_model: string | null;
-  tts_model: string | null;
-  elevenlabs_voice_id: string | null;
-  available: {
-    tts_providers: string[];
-    voices: string[];
-  };
-  configured: boolean;
-}
+/** The voice settings. They name the variables that hold the keys, and never show a key. */
+export type VoiceConfig = components['schemas']['VoiceConfigResponse'];
 
-export interface VoiceConfigPatch {
-  stt_provider?: string;
-  tts_provider?: string;
-  tts_voice?: string;
-  stt_model?: string;
-  tts_model?: string;
-  stt_base_url?: string;
-  tts_base_url?: string;
-  stt_api_key_env?: string;
-  tts_api_key_env?: string;
-  elevenlabs_api_key_env?: string;
-  elevenlabs_voice_id?: string;
-}
+/** The voice settings to change. Null clears one. */
+export type VoiceConfigPatch = components['schemas']['VoiceConfigBody'];
 
 export interface TranscribeResult {
   text: string;
@@ -294,19 +273,7 @@ function _tryStreamViaMediaSource(res: Response, contentType: string): string | 
  * @throws ApiError on network/gateway errors.
  */
 export async function getVoiceConfig(): Promise<VoiceConfig> {
-  const url = `${API_BASE}/voice/config`;
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: 'GET',
-      headers: authHeaders(),
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Network error';
-    throw new ApiError(msg, 0, 'network_error');
-  }
-  if (!res.ok) throw new ApiError(`GET /voice/config → ${res.status}`, res.status);
-  return res.json() as Promise<VoiceConfig>;
+  return apiGet<VoiceConfig>('/voice/config');
 }
 
 /**
@@ -317,20 +284,7 @@ export async function getVoiceConfig(): Promise<VoiceConfig> {
  * @throws ApiError on network/gateway errors.
  */
 export async function setVoiceConfig(patch: VoiceConfigPatch): Promise<VoiceConfig> {
-  const url = `${API_BASE}/voice/config`;
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: 'PUT',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(patch),
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Network error';
-    throw new ApiError(msg, 0, 'network_error');
-  }
-  if (!res.ok) throw new ApiError(`PUT /voice/config → ${res.status}`, res.status);
-  return res.json() as Promise<VoiceConfig>;
+  return apiSend<VoiceConfig>('PUT', '/voice/config', patch);
 }
 
 // ---- Helpers ----

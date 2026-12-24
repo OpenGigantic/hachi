@@ -6,12 +6,17 @@ from collections.abc import Sequence
 from typing import Any
 
 import anyio
-from fastapi import APIRouter, HTTPException, params
+from fastapi import APIRouter, Depends, HTTPException, params
 
 from hachi.gateway.control_plane import GatewayControlPlane
+from hachi.gateway.errors import error_response
+from hachi.gateway.masked_settings import hide_secrets
+from hachi.gateway.readable_settings import require_readable_settings
 from hachi.gateway.schemas.config import (
     AllowedCommandRequest,
+    AllowedCommandResponse,
     AllowedFolderRequest,
+    AllowedFolderResponse,
     LimitsRequest,
     MemoryRequest,
     PermissionsRequest,
@@ -25,7 +30,10 @@ def build_config_router(
     control_plane: GatewayControlPlane, protected_dependencies: Sequence[params.Depends]
 ) -> APIRouter:
     """Build the config router, with its handlers bound to what create_gateway_app passes in."""
-    config = APIRouter(prefix="/config", tags=["config"], dependencies=protected_dependencies)
+    # A change starts the open chats again, so without its settings a chat would move to the
+    # default provider (BB-639).
+    readable = [*protected_dependencies, Depends(require_readable_settings)]
+    config = APIRouter(prefix="/config", tags=["config"], dependencies=readable)
     _add_settings_routes(config, control_plane)
     _add_permission_list_routes(config, control_plane)
     _add_named_provider_routes(config, control_plane)
@@ -39,12 +47,13 @@ def _add_settings_routes(config: APIRouter, control_plane: GatewayControlPlane) 
 
     @config.get("")
     async def get_config() -> Any:
-        return control_plane.get_config()
+        return hide_secrets(control_plane.get_config())
 
     @config.put("/provider")
     async def put_provider(payload: ProviderRequest) -> Any:
         provider = payload.model_dump(mode="python")
-        return await anyio.to_thread.run_sync(control_plane.update_provider, provider)
+        saved = await anyio.to_thread.run_sync(control_plane.update_provider, provider)
+        return hide_secrets(saved)
 
     @config.post("/provider/validate")
     async def post_provider_validate(payload: ProviderRequest) -> Any:
@@ -53,11 +62,12 @@ def _add_settings_routes(config: APIRouter, control_plane: GatewayControlPlane) 
     @config.put("/permissions")
     async def put_permissions(payload: PermissionsRequest) -> Any:
         permissions = payload.model_dump(mode="python")
-        return await anyio.to_thread.run_sync(control_plane.update_permissions, permissions)
+        saved = await anyio.to_thread.run_sync(control_plane.update_permissions, permissions)
+        return hide_secrets(saved)
 
     @config.put("/memory")
     async def put_memory(payload: MemoryRequest) -> Any:
-        return control_plane.update_memory(payload.model_dump(mode="python"))
+        return hide_secrets(control_plane.update_memory(payload.model_dump(mode="python")))
 
     # PUT /config/limits (spend caps)
     @config.put("/limits")
@@ -66,26 +76,30 @@ def _add_settings_routes(config: APIRouter, control_plane: GatewayControlPlane) 
 
         Body: ``{"per_task_cap_usd": 1.0, "daily_cap_usd": 5.0}``
         """
-        return control_plane.update_limits(payload.model_dump(mode="python"))
+        return hide_secrets(control_plane.update_limits(payload.model_dump(mode="python")))
 
 
 def _add_permission_list_routes(config: APIRouter, control_plane: GatewayControlPlane) -> None:
     """Add the routes that add and remove allowed folders and commands."""
 
     # POST /config/permissions/folders (add allowed folder)
-    @config.post("/permissions/folders")
+    @config.post("/permissions/folders", response_model=AllowedFolderResponse)
     async def post_allowed_folder(payload: AllowedFolderRequest) -> Any:
         """Append a folder path to the allowed_paths list and persist to device-permissions.og."""
-        return control_plane.add_allowed_folder(payload.path)
+        return await anyio.to_thread.run_sync(
+            lambda: control_plane.add_allowed_folder(payload.path)
+        )
 
     # POST /config/permissions/commands (add allowed command)
-    @config.post("/permissions/commands")
+    @config.post("/permissions/commands", response_model=AllowedCommandResponse)
     async def post_allowed_command(payload: AllowedCommandRequest) -> Any:
         """Append a command to the allowed_commands list and persist to device-permissions.og."""
-        return control_plane.add_allowed_command(payload.command)
+        return await anyio.to_thread.run_sync(
+            lambda: control_plane.add_allowed_command(payload.command)
+        )
 
     # DELETE /config/permissions/folders (remove allowed folder)
-    @config.delete("/permissions/folders")
+    @config.delete("/permissions/folders", response_model=AllowedFolderResponse)
     async def delete_allowed_folder(payload: AllowedFolderRequest) -> Any:
         """Remove a folder path from the allowed_paths list and persist to device-permissions.og."""
         return await anyio.to_thread.run_sync(
@@ -93,7 +107,7 @@ def _add_permission_list_routes(config: APIRouter, control_plane: GatewayControl
         )
 
     # DELETE /config/permissions/commands (remove allowed command)
-    @config.delete("/permissions/commands")
+    @config.delete("/permissions/commands", response_model=AllowedCommandResponse)
     async def delete_allowed_command(payload: AllowedCommandRequest) -> Any:
         """Remove a command from the allowed_commands list and persist to device-permissions.og."""
         return await anyio.to_thread.run_sync(
@@ -111,7 +125,7 @@ def _add_named_provider_routes(config: APIRouter, control_plane: GatewayControlP
 
     @config.post("/providers")
     async def post_provider(payload: ProviderUpsertRequest) -> Any:
-        """Add a new named provider."""
+        """Add a new named provider. Answers 409 if the name is taken."""
         name = (payload.name or "").strip()
         if not name:
             raise HTTPException(status_code=422, detail="name is required")
@@ -119,6 +133,10 @@ def _add_named_provider_routes(config: APIRouter, control_plane: GatewayControlP
 
         if not _re.match(r"^[A-Za-z0-9_-]+$", name):
             raise HTTPException(status_code=422, detail="invalid provider name")
+        saved = await anyio.to_thread.run_sync(control_plane.list_providers)
+        if name in {entry["name"] for entry in saved["providers"]}:
+            message = f"There is already a provider named {name}. Choose another name, or edit it."
+            return error_response(409, "provider_exists", message)
         spec = payload.model_dump(mode="python", exclude={"name"}, exclude_none=True)
         return await anyio.to_thread.run_sync(
             lambda: control_plane.add_or_update_provider(name, spec)

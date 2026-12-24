@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from hachi.core.config import LimitsSettings
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.fastapi_app import create_gateway_app
 
@@ -48,10 +49,7 @@ class _FakeResolvedConfig:
     """Minimal ResolvedConfig double used to test get_config() mapping."""
 
     def __init__(self, per_task: float | None = None, daily: float | None = None) -> None:
-        self.limits = SimpleNamespace(
-            max_turn_cost_usd=per_task,
-            max_daily_cost_usd=daily,
-        )
+        self.limits = LimitsSettings(max_turn_cost_usd=per_task, max_daily_cost_usd=daily)
         self.provider = SimpleNamespace(
             kind="anthropic",
             model="claude-haiku-4-5",

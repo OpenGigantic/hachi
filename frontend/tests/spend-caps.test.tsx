@@ -47,6 +47,9 @@ vi.mock('../src/lib/data/client', async (original) => ({
         daily_cap_usd: gateway.dailyCap,
         task_cap_usd: gateway.taskCap,
         date: '2026-12-23',
+        caps: { max_turn_cost_usd: gateway.taskCap, max_daily_cost_usd: gateway.dailyCap },
+        cap_variables: {},
+        caps_notice: null,
       };
     }
     return path === '/spend' ? {} : [];

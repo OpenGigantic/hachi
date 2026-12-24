@@ -3,13 +3,17 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { probeProvider } from '../data';
 import { AddProviderDialog } from './AddProviderDialog';
 
 vi.mock('../data', () => ({
   probeProvider: vi.fn(() => Promise.resolve({ ok: false, detail: '', models: [] })),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 describe('Provider dialog controls (BB-289)', () => {
   it('distinguishes removing a header from closing the dialog', () => {
@@ -80,5 +84,112 @@ describe('AddProviderDialog edit mode: provider kind and model switching', () =>
       '__primary__',
       expect.objectContaining({ kind: 'anthropic', model: 'claude-haiku-4-5' }),
     );
+  });
+});
+
+describe('Provider dialog keeps what belongs to a server with that server (BB-620)', () => {
+  const ownServer = {
+    name: '__primary__',
+    kind: 'openai-compatible',
+    model: 'mine',
+    base_url: 'http://127.0.0.1:1234/v1',
+    allowed_models_raw: 'mine, other',
+    headers: [{ id: 'saved', key: 'X-Tenant', value: '***' }],
+  };
+  const fresh = { base_url: null, headers: {}, api_key: 'groq-key' };
+
+  function edit(initial: typeof ownServer, onSave = vi.fn(() => Promise.resolve())) {
+    render(<AddProviderDialog isEditing initial={initial} onSave={onSave} onClose={() => {}} />);
+    return onSave;
+  }
+  const typeKey = (value: string) =>
+    fireEvent.change(screen.getByLabelText(/^API key/), { target: { value } });
+
+  it('tests and saves another service without the old address, headers, or model list', async () => {
+    const onSave = edit(ownServer);
+    typeKey('key-for-my-server');
+    fireEvent.click(screen.getByRole('button', { name: 'Groq' }));
+    expect(screen.getByLabelText(/^API key/)).toHaveProperty('value', '');
+    typeKey('groq-key');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+    await waitFor(() => expect(probeProvider).toHaveBeenCalledTimes(1));
+    expect(probeProvider).toHaveBeenCalledWith(expect.objectContaining({ kind: 'groq', ...fresh }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith(
+      '__primary__',
+      expect.objectContaining({ kind: 'groq', allowed_models: [], ...fresh }),
+    );
+  });
+
+  it('offers the usual address of a local service, not the one of the old server', () => {
+    edit(ownServer);
+    fireEvent.click(screen.getByRole('button', { name: 'Ollama (local)' }));
+    expect(screen.getByLabelText('Base URL')).toHaveProperty('value', 'http://localhost:11434');
+  });
+
+  it('brings the saved values back when the person returns to the saved service', async () => {
+    const onSave = edit(ownServer);
+    fireEvent.click(screen.getByRole('button', { name: 'Groq' }));
+    fireEvent.click(screen.getByRole('button', { name: 'OpenAI / compatible' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith('__primary__', {
+      kind: 'openai-compatible',
+      model: 'mine',
+      base_url: 'http://127.0.0.1:1234/v1',
+      allowed_models: ['mine', 'other'],
+      headers: { 'X-Tenant': '***' },
+      api_key: undefined,
+    });
+  });
+
+  it('shows a saved address of a service that usually has its own', () => {
+    edit({ ...ownServer, kind: 'groq' });
+    const address = screen.getByLabelText('Base URL');
+    expect(address).toHaveProperty('value', 'http://127.0.0.1:1234/v1');
+    fireEvent.change(address, { target: { value: '' } });
+    expect(screen.getByLabelText('Base URL')).toBeTruthy();
+  });
+});
+
+describe('AddProviderDialog names (BB-635)', () => {
+  it('suggests a name that no provider has', () => {
+    render(
+      <AddProviderDialog
+        isEditing={false}
+        takenNames={['__primary__', 'anthropic', 'groq', 'groq-2']}
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const name = screen.getByRole('textbox', { name: 'Name' });
+    expect(name).toHaveProperty('value', 'anthropic-2');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Groq' }));
+    expect(name).toHaveProperty('value', 'groq-3');
+
+    fireEvent.click(screen.getByRole('button', { name: 'DeepSeek' }));
+    expect(name).toHaveProperty('value', 'deepseek');
+  });
+
+  it('stays open with the reason when the name is taken', async () => {
+    const reason = 'There is already a provider named groq. Choose another name, or edit it.';
+    const onClose = vi.fn();
+    render(
+      <AddProviderDialog
+        isEditing={false}
+        onSave={vi.fn(() => Promise.reject(new Error(reason)))}
+        onClose={onClose}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Groq' }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Add|Save)/ }));
+
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

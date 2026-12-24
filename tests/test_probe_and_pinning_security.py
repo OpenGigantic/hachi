@@ -325,3 +325,22 @@ def test_voice_stt_and_tts_pin_resolved_ip_and_sni(tmp_path) -> None:
     ]
     assert all(r.headers["host"] == "voice.example.com" for r in seen)
     assert all(r.extensions.get("sni_hostname") == "voice.example.com" for r in seen)
+
+
+@pytest.mark.parametrize(("status", "ok"), [(200, True), (401, False), (403, False)])
+def test_probe_names_the_status_of_a_refused_key(status: int, ok: bool) -> None:
+    """BB-636: the setup wizard reads from this text whether the key was refused."""
+    with (
+        patch.object(provider_admin, "load_effective_config", return_value=ResolvedConfig()),
+        patch(
+            "hachi.gateway._net_guard.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+        ),
+        patch.object(provider_admin, "_get_capped", return_value=(status, b'{"data": []}')) as ask,
+    ):
+        answer = provider_admin.probe_provider({"kind": "anthropic", "api_key": "typed"})
+
+    assert ask.call_args.args[0] == "https://api.anthropic.com/v1/models"
+    assert ask.call_args.args[2]["x-api-key"] == "typed"
+    assert answer["ok"] is ok
+    assert ok or answer["detail"] == f"HTTP {status}"

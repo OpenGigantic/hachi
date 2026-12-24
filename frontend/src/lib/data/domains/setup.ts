@@ -16,6 +16,7 @@ import { apiGet, apiSend, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { dedupe } from '../dedupe';
 import { useStore } from '../../store/store';
+import { settingsRefusal } from './config';
 import type { SafetyLevel } from '../types';
 
 // ---- gateway shapes (mirror Python dataclasses exactly) ----
@@ -32,6 +33,8 @@ interface GatewayOnboardingState {
 interface GatewaySetupResponse {
   state: GatewayOnboardingState;
   needs_setup: boolean;
+  /** The provider that is already set up, or null while setup still has to pick one. */
+  provider: { kind: string; model: string; needs_key: boolean } | null;
   environment: {
     anthropic_env?: boolean;
     openai_env?: boolean;
@@ -56,6 +59,12 @@ interface GatewayApplyResponse {
     show_advanced: boolean;
   };
   state: GatewayOnboardingState;
+}
+
+/** What POST /config/providers/probe answers. A refusal is `HTTP <status>` in `detail`. */
+interface ProbeAnswer {
+  ok: boolean;
+  detail: string;
 }
 
 // ---- plan schema for POST /setup/apply ----
@@ -86,26 +95,32 @@ interface WizardAnswers {
   channel: boolean;
 }
 
+/**
+ * Build the provider answer, or undefined to keep the provider that is set up.
+ *
+ * Claude is the only provider that the wizard offers, and typing its key is how a person
+ * chooses it. The key goes to Anthropic's own address (null), never to the saved server,
+ * and a saved Claude model stays.
+ *
+ * The gateway stores the raw `api_key` in the OS secret store and the process
+ * environment, and writes only the variable's name to the settings file.
+ */
+function buildProviderAnswer(key: string): Record<string, string | null> | undefined {
+  const saved = useStore.getState().setup.savedProvider;
+  const rawKey = key.trim();
+  if (saved && !rawKey) return undefined;
+  return {
+    kind: 'anthropic',
+    ...(saved?.kind === 'anthropic' ? {} : { model: 'claude-haiku-5-5' }),
+    base_url: null,
+    api_key_env: 'ANTHROPIC_API_KEY',
+    ...(rawKey ? { api_key: rawKey } : {}),
+  };
+}
+
 function buildApplyPlan(answers: WizardAnswers): Record<string, unknown> {
   const permissionTier = safetyToPermissionTier(answers.safety);
-
-  // Provider block: always anthropic (the only provider the wizard exposes).
-  // api_key_env is the conventional env-var name the gateway resolves the key
-  // from; the raw key itself is sent separately as `api_key` (below).
-  const provider: Record<string, string> = {
-    kind: 'anthropic',
-    model: 'claude-haiku-5-5',
-    api_key_env: 'ANTHROPIC_API_KEY',
-  };
-  // If the user typed a non-empty key, send the RAW secret as `api_key`. The
-  // gateway persists it to the OS secret store + process env under
-  // ANTHROPIC_API_KEY and records only the env-var name in config, so the raw key
-  // never lands in a config file. (Sending it as `api_key_ref` was the old bug:
-  // that field is a reference *name*, not a secret, so the key was dropped.)
-  const rawKey = answers.key.trim();
-  if (rawKey) {
-    provider.api_key = rawKey;
-  }
+  const provider = buildProviderAnswer(answers.key);
 
   // Integrations block: only include google if the user connected it.
   // "channel" (Slack/WhatsApp) has no capability id in the gateway config.
@@ -119,7 +134,7 @@ function buildApplyPlan(answers: WizardAnswers): Record<string, unknown> {
     tier: 'lightning',
     steps: ['welcome', 'provider', 'safety', 'finish'],
     answers: {
-      provider,
+      ...(provider ? { provider } : {}),
       permission_tier: permissionTier,
       ...(Object.keys(integrations).length > 0 ? { integrations } : {}),
     },
@@ -180,13 +195,20 @@ async function _loadSetupImpl(): Promise<void> {
       ? (rawTier as (typeof WIZARD_TIERS)[number])
       : 'lightning';
 
-    // Determine if an API key is already set in the environment.
-    const keyAlreadySet = Boolean(raw.environment?.anthropic_env);
+    // The saved provider decides whether a key is needed. A Claude key in the environment
+    // counts only while no provider is set up.
+    const saved = raw.provider;
+    const keyAlreadySet = saved ? !saved.needs_key : Boolean(raw.environment?.anthropic_env);
 
     store.hydrate({
       setup: {
         ...currentSetup,
         keyAlreadySet,
+        savedProvider: saved && {
+          kind: saved.kind,
+          model: saved.model,
+          needsKey: saved.needs_key,
+        },
         tier: selectedTier,
       },
     });
@@ -239,12 +261,10 @@ export type KeyValidationResult =
 /**
  * Validate an Anthropic API key:
  *   1. Client-side format check (prefix + length).
- *   2. If format passes, POST to /config/provider/validate for a real round-trip.
+ *   2. If the format passes, the gateway lists the models with this key, without saving it.
  *
- * The gateway endpoint (POST /config/provider/validate) is implemented server-side
- * in src/hachi/gateway/fastapi_app.py (post_provider_validate → control_plane.validate_provider).
- * It may return HTTP 503 if the validate_provider handler was not injected at gateway
- * startup, in which case we surface a network-error rather than claiming the key is valid.
+ * Only a refusal by the server counts as invalid. Any other failure, such as no network,
+ * leaves the key unchecked, and the person decides whether to go on with it (BB-444).
  *
  * In mock mode: returns "valid" immediately (format check only, same behavior as before).
  *
@@ -261,38 +281,27 @@ export async function validateKey(key: string): Promise<KeyValidationResult> {
     return { status: 'valid' };
   }
 
+  let detail: string;
   try {
-    // POST /config/provider/validate: body mirrors ProviderRequest schema.
-    // We send only `api_key`; the gateway inspects it without persisting.
-    await apiSend<unknown>('POST', '/config/provider/validate', {
-      provider: {
-        kind: 'anthropic',
-        api_key: key.trim(),
-      },
+    const answer = await apiSend<ProbeAnswer>('POST', '/config/providers/probe', {
+      kind: 'anthropic',
+      api_key: key.trim(),
     });
-    return { status: 'valid' };
+    if (answer.ok) return { status: 'valid' };
+    detail = answer.detail;
   } catch (err: unknown) {
-    // Distinguish a clear 401/400 "key rejected" from a 503/network failure.
-    // apiSend throws an Error whose message contains the HTTP status text.
-    const msg = err instanceof Error ? err.message : String(err);
-    const lower = msg.toLowerCase();
-    if (
-      lower.includes('401') ||
-      lower.includes('unauthorized') ||
-      lower.includes('invalid') ||
-      lower.includes('forbidden')
-    ) {
-      return {
-        status: 'invalid',
-        message: 'The gateway rejected this key. Double-check it and try again.',
-      };
-    }
-    // 503 means the validate handler wasn't wired at startup; still show the issue clearly.
+    detail = err instanceof Error ? err.message : String(err);
+  }
+  if (/^HTTP 40[13]$/.test(detail)) {
     return {
-      status: 'network-error',
-      message: 'Could not reach the gateway to validate (format check passed).',
+      status: 'invalid',
+      message: 'The server refused this key. Double-check it and try again.',
     };
   }
+  return {
+    status: 'network-error',
+    message: `Hachi couldn't check this key (${detail}). You can go on with it anyway.`,
+  };
 }
 
 // ---- mutation wrapper ----
@@ -300,29 +309,24 @@ export async function validateKey(key: string): Promise<KeyValidationResult> {
 /**
  * POST /setup/apply: call on the final wizard step (Finish).
  *
- * In mock mode: short-circuits immediately (returns a mock-ok result).
+ * In mock mode: short-circuits immediately.
  * In live mode: builds the plan from wizard answers and posts it.
  *
- * Errors are caught and surfaced via setReconnecting(true); they do NOT
- * throw so the wizard's optimistic close flow still runs.
- *
- * Returns the gateway response (or null on error / mock).
+ * Returns whether the setup was saved. If it wasn't, a toast says why, and the
+ * wizard stays open with the answers.
  */
-export async function applySetup(answers: WizardAnswers): Promise<GatewayApplyResponse | null> {
-  if (USE_MOCKS) {
-    // Short-circuit: let the optimistic store flow handle everything.
-    return null;
-  }
+export async function applySetup(answers: WizardAnswers): Promise<boolean> {
+  if (USE_MOCKS) return true;
 
   const plan = buildApplyPlan(answers);
 
   try {
-    const result = await apiSend<GatewayApplyResponse>('POST', '/setup/apply', { plan });
-    return result;
-  } catch {
-    // Non-fatal: the wizard already optimistically updated the store.
-    // Network errors surface the reconnecting banner via client.ts callback.
-    return null;
+    await apiSend<GatewayApplyResponse>('POST', '/setup/apply', { plan });
+    return true;
+  } catch (err: unknown) {
+    const reason = 'Setup was not saved. Check that Hachi is running, and try again.';
+    useStore.getState().showToast(settingsRefusal(err) ?? reason, 'blocked');
+    return false;
   }
 }
 

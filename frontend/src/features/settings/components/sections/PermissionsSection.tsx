@@ -7,7 +7,8 @@ import { useState, useEffect, useRef } from 'react';
 import { useStore } from '../../../../lib/store/store';
 import { Icon } from '../../../../components/icons/Icon';
 import { Switch } from '../../../../components/ui/Switch';
-import type { SafetyLevel } from '../../../../lib/data/types';
+import { USE_MOCKS } from '../../../../lib/data/client';
+import type { GrantedAccess, SafetyLevel } from '../../../../lib/data/types';
 import { SAFETY_LEVELS } from '../../../../lib/ui/safetyLevels';
 import {
   setSafetyLive,
@@ -106,6 +107,16 @@ function AddChipButton({ label, onClick }: { label: string; onClick: () => void 
   );
 }
 
+/** What a list can't show: that everything or nothing is allowed, or that it isn't loaded. */
+function describeReach(granted: GrantedAccess | undefined, kind: 'folder' | 'command') {
+  if (!granted) return 'Not loaded.';
+  if (kind === 'command' && !granted.runs_commands) {
+    return "Hachi can't run commands at this safety level.";
+  }
+  const isEverything = kind === 'folder' ? granted.all_folders : granted.all_commands;
+  return isEverything ? `Every ${kind}, except the blocked ones.` : null;
+}
+
 export default function PermissionsSection() {
   const configLoaded = useStore((s) => s.configLoaded);
   const safety = useStore((s) => s.safety);
@@ -113,6 +124,7 @@ export default function PermissionsSection() {
   const askRules = useStore((s) => s.askRules);
   const allowedFolders = useStore((s) => s.allowedFolders);
   const allowedCommands = useStore((s) => s.allowedCommands);
+  const grantedAccess = useStore((s) => s.grantedAccess);
   const opTools = useStore((s) => s.opTools);
   const operator = useStore((s) => s.operator);
   // Use Live functions so removals are persisted to the gateway (T2 / BB-78).
@@ -142,6 +154,8 @@ export default function PermissionsSection() {
   }
 
   const effectiveSafety = pendingSafety ?? safety;
+  const folderReach = USE_MOCKS ? null : describeReach(grantedAccess, 'folder');
+  const commandReach = USE_MOCKS ? null : describeReach(grantedAccess, 'command');
 
   return (
     <div className={styles.section}>
@@ -334,7 +348,7 @@ export default function PermissionsSection() {
             <span className={styles.operatorBadge}>operator</span>
           </div>
           <div className={styles.reachSubtitle}>
-            The exact reach you've granted Hachi. Narrow it any time.
+            What Hachi may use without asking. A change also counts in open chats.
           </div>
 
           <div className={styles.folderLabel}>Folders Hachi may use</div>
@@ -342,7 +356,9 @@ export default function PermissionsSection() {
             {allowedFolders.map((folder) => (
               <Chip key={folder} value={folder} onRemove={(f) => void removeFolderLive(f)} />
             ))}
-            {addingFolder ? (
+            {folderReach ? (
+              <span className={styles.reachNote}>{folderReach}</span>
+            ) : addingFolder ? (
               <InlineInput
                 placeholder="~/path/to/folder"
                 onConfirm={handleAddFolder}
@@ -358,7 +374,9 @@ export default function PermissionsSection() {
             {allowedCommands.map((cmd) => (
               <Chip key={cmd} value={cmd} onRemove={(c) => void removeCommandLive(c)} />
             ))}
-            {addingCommand ? (
+            {commandReach ? (
+              <span className={styles.reachNote}>{commandReach}</span>
+            ) : addingCommand ? (
               <InlineInput
                 placeholder="command name"
                 onConfirm={handleAddCommand}

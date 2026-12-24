@@ -9,6 +9,7 @@ import { useStore } from '../../lib/store/store';
 import { HachiMark } from '../brand/HachiMark';
 import { Icon } from '../icons/Icon';
 import { ConnectorLogo } from '../icons/ConnectorLogo';
+import { SavedProviderNote } from './SavedProviderNote';
 import { Switch } from '../ui/Switch';
 import {
   loadSetup,
@@ -52,6 +53,7 @@ export function SetupWizard() {
   const toggleSetupRoutine = useStore((s) => s.toggleSetupRoutine);
   const setSetupField = useStore((s) => s.setSetupField);
 
+  const [isSaving, setIsSaving] = useState(false);
   // Transient validation state: local only, not in store.
   const [keyValidation, setKeyValidation] = useState<KeyValidationResult>({ status: 'idle' });
   // Track which key value was last validated so we can reset to idle on change.
@@ -96,6 +98,7 @@ export function SetupWizard() {
     if (!key) return; // nothing to validate yet
     setKeyValidation({ status: 'checking' });
     const result = await validateKey(key);
+    if (useStore.getState().setup.key.trim() !== key) return; // It checked an older text.
     lastValidatedKey.current = setup.key;
     setKeyValidation(result);
   }, [setup.key]);
@@ -129,9 +132,11 @@ export function SetupWizard() {
             : 'var(--hachi-line)',
       );
 
-  // A key is "ok" when the user already has one configured server-side, or
-  // when they typed a new key and it passed validation this session.
-  const keyOk = setup.keyAlreadySet || keyValidation.status === 'valid';
+  // A typed key must have been checked, or at least not refused when the check failed.
+  // Without one, the key that is configured server-side counts.
+  const keyOk = setup.key.trim()
+    ? keyValidation.status === 'valid' || keyValidation.status === 'network-error'
+    : setup.keyAlreadySet;
 
   const nextLabel = isEditProvider
     ? 'Save'
@@ -147,19 +152,25 @@ export function SetupWizard() {
   const showSetUpLater = !isEditProvider && step === KEY_STEP;
   const canBack = !isEditProvider && step > 0;
 
-  // On the final step, also fire the live gateway apply call (additive to the
-  // existing optimistic store flow in setupNext which closes the wizard).
-  const handleNext = () => {
+  // The final step saves the answers, and closes the wizard only when that worked.
+  const handleNext = async () => {
     if (!isEditProvider && step >= 4) {
-      // Fire-and-forget: errors are handled inside applySetup (setReconnecting).
-      void applySetup({
+      setIsSaving(true);
+      const isSaved = await applySetup({
         key: setup.key,
         safety: setup.safety,
         routine: setup.routine,
         google: setup.google,
         channel: setup.channel,
       });
+      setIsSaving(false);
+      if (!isSaved) return;
     }
+    setupNext();
+  };
+
+  const handleSkip = () => {
+    if (step === KEY_STEP) handleKeyChange(''); // A skipped key must not be saved at the end.
     setupNext();
   };
 
@@ -284,10 +295,10 @@ export function SetupWizard() {
           {canBack && <GhostBtn onClick={setupBack}>Back</GhostBtn>}
           <div style={{ flex: 1 }} />
           {showSetUpLater && <GhostBtn onClick={closeSetup}>Set up later</GhostBtn>}
-          {showSkip && <GhostBtn onClick={setupNext}>Skip</GhostBtn>}
+          {showSkip && <GhostBtn onClick={handleSkip}>Skip</GhostBtn>}
           <PrimaryBtn
-            onClick={handleNext}
-            disabled={!isEditProvider && step === KEY_STEP && !keyOk}
+            onClick={() => void handleNext()}
+            disabled={isSaving || (!isEditProvider && step === KEY_STEP && !keyOk)}
           >
             {nextLabel}
           </PrimaryBtn>
@@ -350,6 +361,7 @@ function Step1({
   keyAlreadySet: boolean;
 }) {
   const isChecking = keyValidation.status === 'checking';
+  const savedProvider = useStore((s) => s.setup.savedProvider);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -373,13 +385,16 @@ function Step1({
             fontSize: 14,
           }}
         >
-          Anthropic · Claude
+          {savedProvider && !setupKey
+            ? `${savedProvider.kind} · ${savedProvider.model}`
+            : 'Anthropic · Claude'}
         </div>
       </div>
       <div>
         <div style={{ fontSize: 13, color: 'var(--hachi-muted)', marginBottom: 6 }}>API key</div>
         {/* Show a "key already configured" indicator when the env boolean is true and user hasn't started typing */}
-        {keyAlreadySet && !setupKey && (
+        {savedProvider && !setupKey && <SavedProviderNote needsKey={savedProvider.needsKey} />}
+        {keyAlreadySet && !savedProvider && !setupKey && (
           <div
             style={{
               display: 'flex',
@@ -406,9 +421,11 @@ function Step1({
             onBlur={onValidate}
             type="password"
             placeholder={
-              keyAlreadySet
-                ? 'Enter a new key to replace the existing one'
-                : 'Paste your API key here'
+              savedProvider
+                ? 'Enter a Claude key to use Anthropic'
+                : keyAlreadySet
+                  ? 'Enter a new key to replace the existing one'
+                  : 'Paste your API key here'
             }
             disabled={isChecking}
             style={{

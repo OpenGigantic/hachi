@@ -2487,7 +2487,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Post Allowed Folder Config Permissions Folders Post"
+                  "$ref": "#/components/schemas/AllowedFolderResponse"
                 }
               }
             }
@@ -2535,7 +2535,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Delete Allowed Folder Config Permissions Folders Delete"
+                  "$ref": "#/components/schemas/AllowedFolderResponse"
                 }
               }
             }
@@ -2585,7 +2585,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Post Allowed Command Config Permissions Commands Post"
+                  "$ref": "#/components/schemas/AllowedCommandResponse"
                 }
               }
             }
@@ -2633,7 +2633,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Delete Allowed Command Config Permissions Commands Delete"
+                  "$ref": "#/components/schemas/AllowedCommandResponse"
                 }
               }
             }
@@ -2693,7 +2693,7 @@
           "config"
         ],
         "summary": "Post Provider",
-        "description": "Add a new named provider.",
+        "description": "Add a new named provider. Answers 409 if the name is taken.",
         "operationId": "post_provider_config_providers_post",
         "requestBody": {
           "content": {
@@ -4318,7 +4318,7 @@
           "spend"
         ],
         "summary": "Get Spend Daily",
-        "description": "Return today's accumulated spend from the daily ledger plus configured caps.",
+        "description": "Return today's accumulated spend from the daily ledger plus the caps in force.",
         "operationId": "get_spend_daily_spend_daily_get",
         "responses": {
           "200": {
@@ -4326,7 +4326,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Get Spend Daily Spend Daily Get"
+                  "$ref": "#/components/schemas/DailySpendResponse"
                 }
               }
             }
@@ -4881,7 +4881,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Route Voice Config Voice Config Get"
+                  "$ref": "#/components/schemas/VoiceConfigResponse"
                 }
               }
             }
@@ -4907,9 +4907,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "type": "object",
-                "title": "Patch"
+                "$ref": "#/components/schemas/VoiceConfigBody"
               }
             }
           },
@@ -4921,7 +4919,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Route Voice Set Config Voice Config Put"
+                  "$ref": "#/components/schemas/VoiceConfigResponse"
                 }
               }
             }
@@ -5095,6 +5093,40 @@
         "title": "AllowedCommandRequest",
         "description": "Body for POST /config/permissions/commands (G1-T3)."
       },
+      "AllowedCommandResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "modified": {
+            "type": "boolean",
+            "title": "Modified"
+          },
+          "granted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GrantedAccessResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "command",
+          "modified"
+        ],
+        "title": "AllowedCommandResponse",
+        "description": "The command that was added or removed, and what is granted after that."
+      },
       "AllowedFolderRequest": {
         "properties": {
           "path": {
@@ -5108,6 +5140,40 @@
         ],
         "title": "AllowedFolderRequest",
         "description": "Body for POST /config/permissions/folders (G1-T3)."
+      },
+      "AllowedFolderResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "modified": {
+            "type": "boolean",
+            "title": "Modified"
+          },
+          "granted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GrantedAccessResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "path",
+          "modified"
+        ],
+        "title": "AllowedFolderResponse",
+        "description": "The folder that was added or removed, and what is granted after that."
       },
       "AlwaysAllowRequest": {
         "properties": {
@@ -5174,6 +5240,35 @@
         ],
         "title": "AuthoringSourceSaveRequest",
         "description": "Body for POST /authoring/targets/{name}/source (CONTRACT-AUTHORING-SAVE)."
+      },
+      "AvailableVoicesResponse": {
+        "properties": {
+          "tts_providers": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "elevenlabs"
+              ]
+            },
+            "type": "array",
+            "title": "Tts Providers"
+          },
+          "voices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Voices"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tts_providers",
+          "voices"
+        ],
+        "title": "AvailableVoicesResponse",
+        "description": "What the Voice page offers to choose from."
       },
       "Body_route_voice_transcribe_voice_transcribe_post": {
         "properties": {
@@ -5332,6 +5427,73 @@
         "title": "ConversationSearchResponse",
         "description": "The conversations that a search found."
       },
+      "DailySpendResponse": {
+        "properties": {
+          "spent_usd": {
+            "type": "number",
+            "title": "Spent Usd"
+          },
+          "daily_cap_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Cap Usd"
+          },
+          "task_cap_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Cap Usd"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "caps": {
+            "$ref": "#/components/schemas/LimitsSettings"
+          },
+          "cap_variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Cap Variables"
+          },
+          "caps_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caps Notice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "spent_usd",
+          "daily_cap_usd",
+          "task_cap_usd",
+          "date",
+          "caps",
+          "cap_variables",
+          "caps_notice"
+        ],
+        "title": "DailySpendResponse",
+        "description": "Today's spending and the caps in force for new conversations.\n\nAttributes:\n    spent_usd: What Hachi spent today, by the local date.\n    daily_cap_usd: The cap for one day, or None without one.\n    task_cap_usd: The cap for one task, or None without one.\n    date: Today's date in ISO format.\n    caps: Every cap in force, by its name in ``[limits]``.\n    cap_variables: The environment variable behind each cap that the settings don't have.\n    caps_notice: Why a variable can't be used, or None."
+      },
       "ErasedMessages": {
         "properties": {
           "erased": {
@@ -5461,6 +5623,46 @@
         ],
         "title": "GatewayEventPayload",
         "description": "One event from a session's event stream."
+      },
+      "GrantedAccessResponse": {
+        "properties": {
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Folders"
+          },
+          "commands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Commands"
+          },
+          "all_folders": {
+            "type": "boolean",
+            "title": "All Folders"
+          },
+          "all_commands": {
+            "type": "boolean",
+            "title": "All Commands"
+          },
+          "runs_commands": {
+            "type": "boolean",
+            "title": "Runs Commands"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folders",
+          "commands",
+          "all_folders",
+          "all_commands",
+          "runs_commands"
+        ],
+        "title": "GrantedAccessResponse",
+        "description": "What Hachi may use without asking, at the safety level in force.\n\nAttributes:\n    folders: The allowed folders. Empty when *all_folders* is true.\n    commands: The allowed commands. Empty when *all_commands* is true.\n    all_folders: Whether every folder is allowed that isn't blocked.\n    all_commands: Whether every command is allowed that isn't blocked.\n    runs_commands: Whether Hachi may run commands at all."
       },
       "HTTPValidationError": {
         "properties": {
@@ -5675,6 +5877,68 @@
         "type": "object",
         "title": "LimitsRequest",
         "description": "Body for PUT /config/limits (G1-T3)."
+      },
+      "LimitsSettings": {
+        "properties": {
+          "max_daily_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Daily Cost Usd"
+          },
+          "max_session_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Session Cost Usd"
+          },
+          "max_session_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Session Tokens"
+          },
+          "max_turn_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turn Cost Usd"
+          },
+          "max_turn_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turn Tokens"
+          }
+        },
+        "type": "object",
+        "title": "LimitsSettings",
+        "description": "Per-session / per-turn / per-day safety caps (None = unlimited).\n\nMirrors the optional ``[limits]`` TOML section that the gateway orchestrator\nreads and the execution loop enforces, so a cap set via\n``hachi config-set session_cost_cap_usd`` is actually honored at runtime\n(rather than written to a key nothing reads).\n\nField semantics:\n    max_daily_cost_usd:   Rolling calendar-day total spend cap (local date).\n                          Exposed to the frontend as ``daily_cap_usd``.\n    max_session_cost_usd: Per-individual-session cumulative cap.\n    max_turn_cost_usd:    Per-turn cap (frontend: ``per_task_cap_usd``).\n    max_session_tokens:   Per-session token limit.\n    max_turn_tokens:      Per-turn token limit."
       },
       "McpRegisterRequest": {
         "properties": {
@@ -6512,6 +6776,297 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VoiceConfigBody": {
+        "properties": {
+          "stt_provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "openai"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Provider"
+          },
+          "stt_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Model"
+          },
+          "stt_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Base Url"
+          },
+          "stt_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Api Key Env"
+          },
+          "tts_provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "openai",
+                  "elevenlabs"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Provider"
+          },
+          "tts_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Model"
+          },
+          "tts_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Base Url"
+          },
+          "tts_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Api Key Env"
+          },
+          "tts_voice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Voice"
+          },
+          "elevenlabs_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Api Key Env"
+          },
+          "elevenlabs_voice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Voice Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "VoiceConfigBody",
+        "description": "Body for PUT /voice/config.\n\nOnly the fields that are sent change. Null or an empty text clears one."
+      },
+      "VoiceConfigResponse": {
+        "properties": {
+          "stt_provider": {
+            "type": "string",
+            "title": "Stt Provider"
+          },
+          "stt_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Model"
+          },
+          "stt_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Base Url"
+          },
+          "stt_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Api Key Env"
+          },
+          "stt_server": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Server"
+          },
+          "tts_provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "elevenlabs"
+            ],
+            "title": "Tts Provider"
+          },
+          "tts_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Model"
+          },
+          "tts_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Base Url"
+          },
+          "tts_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Api Key Env"
+          },
+          "tts_server": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Server"
+          },
+          "tts_voice": {
+            "type": "string",
+            "title": "Tts Voice"
+          },
+          "elevenlabs_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Api Key Env"
+          },
+          "elevenlabs_voice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Voice Id"
+          },
+          "available": {
+            "$ref": "#/components/schemas/AvailableVoicesResponse"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stt_provider",
+          "stt_model",
+          "stt_base_url",
+          "stt_api_key_env",
+          "stt_server",
+          "tts_provider",
+          "tts_model",
+          "tts_base_url",
+          "tts_api_key_env",
+          "tts_server",
+          "tts_voice",
+          "elevenlabs_api_key_env",
+          "elevenlabs_voice_id",
+          "available",
+          "configured"
+        ],
+        "title": "VoiceConfigResponse",
+        "description": "The voice settings, with the names of the variables for keys and never a key.\n\nA name that is really a key shows as ``***``.\n\nAttributes:\n    tts_voice: The voice in force, saved or not.\n    stt_server: The address that recordings go to, or None when speech input is off.\n    tts_server: The address that text for speech goes to, or None when there is none.\n    configured: Whether speech works in at least one direction."
       },
       "VoiceSpeakBody": {
         "properties": {

@@ -59,7 +59,7 @@ def build_speech_to_text(config: ResolvedConfig) -> SpeechToText:
     model = _saved(voice, "stt_model") or read_env("HACHI_STT_MODEL")
     choice = _SpeechChoice(
         key_name=voice.stt_api_key_env,
-        key=read_env("HACHI_STT_API_KEY"),
+        key=_read_speech_key("HACHI_STT", voice.stt_base_url),
         address=voice.stt_base_url or read_env("HACHI_STT_BASE_URL"),
     )
     server = _choose_server(choice, model or voice.stt_model, config)
@@ -85,7 +85,9 @@ def build_text_to_speech(config: ResolvedConfig, provider: str | None = None) ->
     choice = _SpeechChoice(
         key_name=voice.tts_api_key_env,
         # This key belongs to the saved provider, which can be ElevenLabs.
-        key=read_env("HACHI_TTS_API_KEY") if voice.tts_provider == "openai" else None,
+        key=_read_speech_key("HACHI_TTS", voice.tts_base_url)
+        if voice.tts_provider == "openai"
+        else None,
         address=voice.tts_base_url or read_env("HACHI_TTS_BASE_URL"),
     )
     server = _choose_server(choice, model or voice.tts_model, config)
@@ -100,6 +102,21 @@ def build_text_to_speech(config: ResolvedConfig, provider: str | None = None) ->
 def _saved(voice: VoiceSettings, field: str) -> str | None:
     """Return a setting that the user saved, or None when it only has its default."""
     return getattr(voice, field) if field in voice.model_fields_set else None
+
+
+def _read_speech_key(prefix: str, saved_address: str | None) -> str | None:
+    """Return the key that Hachi reads only for speech, unless it belongs to another server.
+
+    With an address next to it in the environment, it goes only there (BB-623).
+
+    Args:
+        prefix: How the variables for the direction start, such as ``HACHI_STT``.
+        saved_address: The address that the user saved for the direction, if any.
+    """
+    address = read_env(f"{prefix}_BASE_URL")
+    if saved_address and address and saved_address.rstrip("/") != address.rstrip("/"):
+        return None
+    return read_env(f"{prefix}_API_KEY")
 
 
 def _choose_server(

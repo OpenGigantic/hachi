@@ -15,12 +15,12 @@ import { isNetworkError } from '../../../lib/data/client';
 import { useStore } from '../../../lib/store/store';
 import {
   addProvider,
-  type CapabilityRow,
   getProviders,
   getRouting,
   listAllModels,
   type ProviderEntry,
   type ProviderSpec,
+  type RoutingResponse,
   removeProvider,
   setRouting,
   testConnection,
@@ -34,6 +34,7 @@ import {
 } from './AddProviderDialog';
 import styles from './ProviderSettings.module.css';
 import { Banner, PanelHeader } from './panel';
+import { applyRoutingChanges, type CapabilityModels, modelsByCapability } from './routingChanges';
 import panelStyles from './panel.module.css';
 
 const NO_KEY_KINDS = new Set(['ollama']);
@@ -282,15 +283,13 @@ function RoutingPanel({
   allModels,
   onSave,
 }: {
-  routing: { default_model: string; capabilities: CapabilityRow[] };
+  routing: RoutingResponse;
   allModels: Record<string, string[]>;
-  onSave: (defaultModel: string, caps: Record<string, string[]>) => Promise<void>;
+  onSave: (defaultModel: string, caps: CapabilityModels) => Promise<RoutingResponse>;
 }) {
   const defaultModelId = useId();
   const [defaultModel, setDefaultModel] = useState(routing.default_model);
-  const [caps, setCaps] = useState<Record<string, string[]>>(
-    Object.fromEntries(routing.capabilities.map((r) => [r.name, r.models])),
-  );
+  const [caps, setCaps] = useState<CapabilityModels>(() => modelsByCapability(routing));
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
 
@@ -315,7 +314,9 @@ function RoutingPanel({
     setSaving(true);
     setToast(null);
     try {
-      await onSave(defaultModel, caps);
+      const saved = await onSave(defaultModel, caps);
+      setDefaultModel(saved.default_model);
+      setCaps(modelsByCapability(saved));
       setToast({ msg: 'Routing saved', type: 'success' });
     } catch (e: unknown) {
       setToast({ msg: e instanceof Error ? e.message : 'Save failed', type: 'error' });
@@ -427,10 +428,7 @@ type DialogState = { mode: 'add' } | { mode: 'edit'; provider: ProviderEntry } |
 export default function ProviderSettings() {
   const showToast = useStore((s) => s.showToast);
   const [providers, setProviders] = useState<ProviderEntry[]>([]);
-  const [routing, setRoutingState] = useState<{
-    default_model: string;
-    capabilities: CapabilityRow[];
-  } | null>(null);
+  const [routing, setRoutingState] = useState<RoutingResponse | null>(null);
   const [allModels, setAllModels] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -483,12 +481,17 @@ export default function ProviderSettings() {
       showToast('Provider removed', 'success');
     } catch (e: unknown) {
       showToast(e instanceof Error ? e.message : 'Remove failed', 'blocked');
+      return;
     }
+    void load(); // The gateway also took its models out of the routing.
   }
 
-  async function handleSaveRouting(defaultModel: string, caps: Record<string, string[]>) {
-    const resp = await setRouting(defaultModel, caps);
-    setRoutingState(resp);
+  async function handleSaveRouting(defaultModel: string, models: CapabilityModels) {
+    const current = await getRouting();
+    const wanted = applyRoutingChanges(routing ?? current, { defaultModel, models }, current);
+    const saved = await setRouting(wanted.defaultModel, wanted.models);
+    setRoutingState(saved);
+    return saved;
   }
 
   function providerToInitial(p: ProviderEntry): ProviderFormInitial {
@@ -575,6 +578,7 @@ export default function ProviderSettings() {
         <AddProviderDialog
           isEditing={dialog.mode === 'edit'}
           initial={dialog.mode === 'edit' ? providerToInitial(dialog.provider) : undefined}
+          takenNames={providers.map((p) => p.name)}
           onSave={handleSaveProvider}
           onClose={() => setDialog(null)}
         />

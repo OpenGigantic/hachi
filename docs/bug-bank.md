@@ -6539,3 +6539,210 @@ The agent pays far more attention to a comment beside the function than to a doc
   A conversation that is opened again gets the same notes.
 - Avoid: Keep a rule about the history where messages enter it, not at each place that can break it.
 - Locked by: `tests/integration/test_unanswered_questions.py`.
+### BB-620: A new provider's key went to the old provider's server
+
+- Symptom: In the settings page, you edited a provider at your own server, picked Groq, OpenRouter, DeepSeek, or Anthropic, and typed its key.
+  "Test connection" and every chat then sent that key and the messages to your own server.
+- Root cause: The form hides the address for these providers, but still sent the old one, and `add_or_update_provider`, `probe_provider`, and `update_provider` accepted it.
+- Fix: Another service starts with its own address and with no key, headers, or allowed models, and the form shows a saved address for every service.
+  The gateway refuses the address of the provider that is being replaced, unless the new kind lets the person enter an address.
+- Avoid: Don't send a value that the form doesn't show, and don't drop an address without a word, because the key may be meant for that address.
+- Locked by: `test_another_kind_does_not_take_over_the_old_address`, `test_a_new_key_is_not_tested_at_the_old_address`, `AddProviderDialog.test.tsx`.
+
+### BB-621: Running the setup wizard again replaced the provider with Anthropic
+
+- Symptom: You chatted with your own server and ran the setup wizard in the web UI again to change the safety level.
+  After that, every chat went to Anthropic with the default Claude model, or failed because there was no key.
+  With a server that needs no key, the wizard didn't let you pass its key step at all.
+- Root cause: `buildApplyPlan` put Anthropic into every plan, whatever the person did, and `GET /setup` didn't say which provider is set up.
+- Fix: `GET /setup` names the saved provider and says whether its key is missing.
+  The wizard shows it, and sends a provider only when somebody types a Claude key or nothing is set up yet.
+  A Claude key goes to Anthropic's own address and leaves a saved Claude model as it is.
+- Avoid: Send only what the person answered, and leave the rest out of the plan (compare BB-347 and BB-369).
+- Locked by: `setup.test.ts`, `SetupWizard.test.tsx`, `test_setup_without_a_provider_answer_keeps_the_saved_one`.
+
+### BB-622: A folder that was removed in the settings stayed readable in open chats
+
+- Symptom: You removed a folder under Permissions in the web UI, and a chat that was already open still read its files and sent them to the model without asking.
+  A folder or command that you added didn't count in open chats either.
+- Root cause: An agent reads the permissions file when it starts.
+  A tier change starts the agents of open chats again, and the four routes for folders and commands only wrote the file.
+- Fix: These routes call `_reload_agents` too, so the change counts after the reply that is running, and the chat keeps its history.
+- Avoid: Whoever writes the permissions file in a running gateway also calls `_reload_agents`.
+- Locked by: `test_a_change_counts_in_a_chat_that_is_already_open`.
+
+### BB-623: A new speech address got the key of the old one
+
+- Symptom: Someone changed the TTS base URL on the Voice page, and Hachi sent their text to the new server with the key for the old one.
+  The page couldn't show or clear a saved address or key name, and its fields stayed empty.
+- Root cause: The gateway merged each field of the page into the settings by itself.
+  `GET /voice/config` left out the addresses and key names, so the page skipped empty fields when it saved.
+- Fix: `set_voice_config` clears the key name when the address changes and the request doesn't name a key.
+  The answer has the addresses, the key names, and the server that each direction uses, and null or an empty text clears a field.
+  `HACHI_STT_API_KEY` and `HACHI_TTS_API_KEY` stay with the address next to them in the environment.
+- Avoid: Save an address and the name of its key as a pair, for speech as for chat (BB-335).
+- Locked by: `tests/integration/test_speech_settings.py` and `VoiceSettings.test.tsx`.
+
+### BB-624: Saving any setting turned off `HACHI_STT_MODEL` and `HACHI_TTS_MODEL`
+
+- Symptom: With the speech models in the environment and a `[voice]` table in the settings, a save of the spending caps made speech use `whisper-1` and `tts-1`.
+- Root cause: `write_global_config` wrote every field of `[voice]`, also the defaults that nobody chose, and a saved model counts more than a variable.
+  The Voice page also sent the defaults that it had loaded.
+- Fix: The writer leaves out the voice fields that aren't set, and the page sends only what the person changed.
+- Avoid: Don't write a default to the settings file when something else can set the same value.
+- Locked by: `test_a_save_of_something_else_keeps_what_the_environment_sets`.
+
+### BB-625: A wrong value for a voice setting was saved and broke the settings file
+
+- Symptom: `PUT /voice/config` with a number as `stt_model` answered 500, and after that Hachi couldn't read its settings.
+- Root cause: The route took any JSON object, and `model_copy` doesn't check values.
+- Fix: The route reads a `VoiceConfigBody`, which refuses wrong types and unknown fields with 422.
+  A value that the voice settings can't use, such as a key in the place of a variable's name, gets 400.
+- Avoid: Give each route that saves something a Pydantic body.
+- Locked by: `test_a_wrong_value_is_refused_and_not_saved`.
+
+### BB-626: Chats kept asking for a model that a provider no longer had
+
+- Symptom: You changed the model of a second provider in the web UI, and the lists in `[routing]` still named the old one.
+  Chats then sent the old model's name to the main provider, which doesn't have it.
+- Root cause: Only an edit of the main provider and a removal touched the lists.
+- Fix: `sync_routing_for_provider_update` also handles named providers.
+  The new model takes the place of the old one, and a model that no provider has any more leaves the lists.
+- Avoid: Every change of what a provider offers goes through `provider_routing.py`.
+- Locked by: `test_chats_follow_a_new_model_of_another_provider`, `test_the_lists_forget_a_model_that_is_no_longer_allowed`.
+
+### BB-627: An edit of a provider reset settings that the form doesn't show
+
+- Symptom: After a change to another kind of provider, the retry settings and the model overrides in `[routing]` were back at their defaults.
+  After any edit, `stream_usage = false` was gone, and a server that rejects that option refused every chat.
+- Root cause: The gateway built new `RoutingSettings` and `ProviderSettings` objects from the form and put them in place of the saved ones.
+- Fix: The routing keeps its object, and only its models change.
+  `merge_provider_form` carries `stream_usage` over when the server is the same.
+- Avoid: Change the fields that a form has, and keep the rest of the saved object.
+- Locked by: `test_another_kind_keeps_the_retry_settings_and_model_overrides`, `test_an_edit_keeps_that_a_server_reports_no_tokens`.
+
+### BB-628: Saving the routing brought back models that were gone
+
+- Symptom: You removed a provider and then saved the routing on the same page, and the next chat asked for the removed provider's model.
+  If the model changed in another window or on the command line, a save on a page that was still open put the old one back.
+- Root cause: The page sent every task's model as it had loaded it, and it didn't load the routing again after a removal.
+- Fix: The page loads its data again after a removal.
+  Before a save, it gets the current routing and puts only the person's changes on top (`applyRoutingChanges`).
+- Avoid: A page that sends a whole table must compare it with what it loaded.
+- Locked by: `ProviderSettings.test.tsx`.
+
+### BB-629: Saving any setting answered with the passwords in the settings file
+
+- Symptom: `PUT /config/limits`, `/config/memory`, `/config/permissions`, and `/config/provider` answered with the value of every provider header, which can be a password.
+  `GET /config` hid those (BB-57), and still showed the header and environment values of MCP servers.
+- Root cause: Each handler dumped the whole settings by itself, and only the one for GET masked the provider tables.
+- Fix: The `/config` routes pass every answer through `hide_secrets`, which keeps the names and hides the values.
+- Avoid: Hide secrets where answers leave the gateway, not in each handler.
+- Locked by: `tests/integration/test_settings_answers.py`.
+
+### BB-630: A cap from the environment stopped chats while the web UI showed none
+
+- Symptom: With `HACHI_MAX_DAILY_COST_USD` set, the Spend page said "No cap", and chats stopped at that cap.
+  After you entered a cap there and removed it again, the page reported success, and the cap from the environment stayed in force.
+  The page also didn't say that an open conversation keeps its caps.
+- Root cause: `GET /config` and `GET /spend/daily` answered with the caps from the settings file only.
+- Fix: Both use `find_caps_in_force`, which applies the rule that conversations use (`resolve_enforced_caps`).
+  `GET /spend/daily` also has the other caps, the variable behind each one, and what is wrong with a variable that can't be used.
+  The page shows all of that, and offers "Remove" only for a cap in the settings.
+- Avoid: Show a limit through the function that enforces it, as for `hachi doctor` (BB-579).
+- Locked by: `tests/integration/test_caps_in_force.py`, `SpendSection.test.tsx`.
+
+### BB-631: The permission settings showed no folders and commands after a reload
+
+- Symptom: "Folders Hachi may use" and "Commands allowed" were empty until you added something, although Hachi could use several folders and commands.
+  You couldn't see or remove those, and the page looked the same when everything was allowed.
+  Removing a folder that came from the safety level's defaults answered that it was removed, and Hachi could still use it.
+- Root cause: The gateway had no answer that named the granted items, and the page started with two empty lists.
+  The four routes edited the line in the permissions file by hand, so they didn't know the defaults that count when the file has no such line.
+- Fix: `permissions.granted` in the `/config` answers comes from the gate that enforces it (`describe_access`), and so does the answer of each change.
+  `grant` and `revoke` read the items in force, with the defaults, and save the new list as the user's own rule (BB-371).
+  The page shows them, and says when every folder or command is allowed or when Hachi runs no commands.
+- Avoid: Show what is allowed through the gate that decides it, and never show a list that wasn't loaded as an empty one.
+- Locked by: `tests/integration/test_granted_access.py`, `config.test.ts`, `PermissionsSection.test.tsx`.
+
+### BB-632: A folder with a comma in its name allowed two other folders
+
+- Symptom: Adding `/data/plans, 2026` under Permissions allowed `/data/plans` and a folder `2026`, and removing it again changed nothing.
+  A command with a line break could write another rule into the permissions file.
+- Root cause: The permissions file separates its entries with commas and lines, and the routes wrote what they got without a check.
+- Fix: `grant` refuses an item with a comma or a line break, and `*`, with a reason that the page shows.
+  `revoke` removes each part of such an item, so entries from before can go.
+- Avoid: Before you write a value into a line format, check that reading it gives the same value back.
+- Locked by: `tests/integration/test_granted_access.py`.
+
+### BB-633: A command said that a key was saved, and chats used another one
+
+- Symptom: After you typed a key for a provider in the web UI, `hachi set OPENAI_API_KEY=...` and `hachi secrets --set` answered "Saved", and chats went on with the key from the web UI.
+- Root cause: The web UI saves a key under a name for that provider, and `api_key_ref` in the settings points to it.
+  Such a key belongs to its server, so it goes before the usual name (BB-334, BB-383), and the commands didn't say so.
+- Fix: The order stays.
+  Both commands name each provider that uses another key, and the command that replaces that key.
+- Avoid: "Saved" must mean that the value is used.
+  If something else goes first, say what and how to change it.
+- Locked by: `tests/integration/test_saved_key_in_use.py`.
+
+### BB-634: A deleted search key was still used in an open chat
+
+- Symptom: After you deleted or replaced the Tavily key, a chat that had searched before went on with the old key until it was closed.
+- Root cause: `TavilySearchProvider` kept the client that it had built with the first key.
+  A new key replaced the provider in one open chat only, and a deletion in none.
+- Fix: Each search reads the saved key, and builds a new client when it has changed.
+- Avoid: When you keep a client, keep the key that it was built with, and compare it before each use.
+- Locked by: `tests/unit/core/providers/test_tavily_key.py`.
+
+### BB-635: "Add provider" replaced a provider with the same name
+
+- Symptom: Adding a second provider of the same service in the web UI replaced the first one without a word, because the form suggests the service's name.
+- Root cause: `POST /config/providers` saved over an entry with that name, as `PUT` does.
+- Fix: `POST` answers 409 with the reason when the name is taken, also for the main provider, and the form shows it.
+  The form suggests a free name, such as `groq-2`.
+- Avoid: A route that adds something must refuse a name that exists.
+- Locked by: `tests/integration/test_provider_edits.py`, `AddProviderDialog.test.tsx`.
+
+### BB-636: The setup wizard called a refused key valid, and an unsaved setup done
+
+- Symptom: The wizard in the web UI said that the gateway confirmed the key for any text in the shape of a Claude key.
+  At the end it said "All set", also when the gateway had saved nothing.
+  With a provider already set up, you could go on with a key that the wizard had refused.
+- Root cause: The wizard asked `/config/provider/validate`, which checks the form of the settings and never calls the provider, and it ignored `ok: false` in the answer.
+  It sent the answers without waiting for the result, and `applySetup` dropped the error.
+- Fix: `validateKey` uses the route behind "Test connection", which calls the provider.
+  A refused key stops there, and a key that couldn't be checked says so and may pass (BB-444).
+  "Skip" forgets a typed key.
+  "Finish" waits, and the wizard stays open with your answers and the reason when nothing was saved.
+- Avoid: Say "valid" or "saved" only after an answer that says so.
+  Read `ok` in the body, not only the status.
+- Locked by: `setup.test.ts`, `SetupWizard.test.tsx`, `tests/test_probe_and_pinning_security.py::test_probe_names_the_status_of_a_refused_key`.
+
+### BB-637: The setup tier claimed to unlock memory
+
+- Symptom: The settings said that higher setup tiers unlock memory, integrations, and advanced controls.
+  Changing the tier changed none of them.
+- Root cause: The tier only records which steps the setup covers, and memory is on in every tier.
+- Fix: The text says that.
+- Avoid: Before a text says what a setting does, find the code that reads it.
+- Locked by: `GeneralSection.test.tsx`.
+
+### BB-638: A tool server that you removed and added again stayed off
+
+- Symptom: After you turned off a tool server with a skill file of its own, removed it in the web UI, and added it again, it worked until the next start and was off from then on.
+- Root cause: The switch is in `settings.toml`, and `delete_mcp_server` keeps a table that holds only a switch, because it keeps a built-in server away.
+  For a server whose own file is deleted, nothing is left to keep away, and a new registration keeps the switch (BB-19).
+- Fix: Deleting the server's own skill file removes the switch too.
+- Avoid: When you delete a thing, delete the settings that name it, unless they are what keeps it deleted.
+- Locked by: `tests/test_mcp_lifecycle.py::TestRuntimeDelete::test_a_server_that_was_off_is_on_when_it_is_added_again`.
+
+### BB-639: The settings showed a provider that nobody chose while the file was broken
+
+- Symptom: With a typo in `settings.toml`, the web UI showed Claude and no spending caps, and a save ended in "An unexpected error occurred".
+- Root cause: `load_effective_config` goes on with the defaults when the file can't be parsed, and the routes for the settings, the caps, and the voice answered with those.
+- Fix: These routes depend on `require_readable_settings`, so they answer `invalid_settings` with the file and the reason (BB-373).
+  The page shows that instead of the section, with a button to try again.
+  The routes for allowed folders and commands refuse too, because a change there starts the open chats again, and without the file these moved to another provider.
+- Avoid: Never show a default as if it were the user's setting, and never start a chat again from settings that can't be read.
+- Locked by: `tests/integration/test_unreadable_settings_pages.py`, `Settings.test.tsx`, `config.unusableSettings.test.ts`.
