@@ -6285,3 +6285,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The text says to start Hachi again.
 - Avoid: A message from shared code names no command that the person may not have used.
 - Locked by: `test_a_missing_key_does_not_name_another_command`.
+
+### BB-645: Tests could call real servers without anyone noticing
+
+- Symptom: A new test sent a message to a real model provider, and it passed.
+  Five Telegram tests called Telegram's server on every run, and a webhook test called `example.com`, because its stand-in replaced the wrong function.
+  About 40 tests failed on a computer without a network, because they looked up real names.
+- Root cause: Each test had to think of its own stand-in, and Hachi handles a server that refuses or doesn't answer.
+- Fix: `tests/network.py` resolves every other computer's name to one public address and refuses to connect to it.
+  A test that tries fails, also when Hachi handles the error.
+  Programs that a test starts aren't covered.
+- Avoid: Make the test suite refuse what no test may do, instead of asking each test to remember it.
+- Locked by: `tests/unit/test_network_guard.py`.
