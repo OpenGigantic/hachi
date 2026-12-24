@@ -325,7 +325,10 @@ def unenforced_cap_warning(
     )
     if not estimate.has_tokens:
         return warning
-    return f"{warning} Set `limits.max_session_tokens` or `limits.max_turn_tokens` instead."
+    return (
+        f"{warning} Give the model a price under `routing.model_overrides`, or set "
+        "`limits.max_session_tokens` or `limits.max_turn_tokens`."
+    )
 
 
 def is_local_server(base_url: str) -> bool:

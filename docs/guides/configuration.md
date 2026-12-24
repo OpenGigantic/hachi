@@ -348,13 +348,26 @@ If there is more, Hachi is told how much is missing, and reads on in the file wi
 | `default_model` | str | the `model` in `[provider]` | Fallback model id |
 | `auto` | bool | `false` | Derive smart-default routing from the model registry |
 | `capabilities` | dict[str, list[str]] | `{}` | Ordered candidate model-id lists per capability |
-| `model_overrides` | list | `[]` | Extra ModelDescriptor dicts (highest registry precedence) |
+| `model_overrides` | list of tables | `[]` | What Hachi should know about a model, such as its price (see below) |
 
 A model goes to the provider that lists it, as its `model` or in its `allowed_models`.
 A model that no provider lists goes to your first provider of that vendor's kind, such as `anthropic` for a `claude-` model.
 If a list in `capabilities` names a model twice, its first place counts, and an empty name is ignored.
 Hachi warns about a model that none of your providers serves, and answers with the model in `[provider]` instead.
 An image needs a model that reads images from one of your providers; without one, `view_image` says what to set.
+
+Hachi counts a model whose price it doesn't know as $0, so a cost cap can't stop it.
+Give such a model a price under `[[routing.model_overrides]]`, in dollars per million tokens:
+
+```toml
+[[routing.model_overrides]]
+id = "my-model"
+input_per_mtok = 0.5
+output_per_mtok = 2.0
+```
+
+You can also set `context_window`, `max_output`, `supports_tools`, `cache_read_mult`, and `capabilities`, and add one table for each model.
+What you leave out stays as Hachi knows it.
 
 Hachi also calls a model in the background, to title a session, to summarize a long conversation, and to save facts to memory.
 These calls use the provider in `[provider]`, whatever other API keys are in the environment.

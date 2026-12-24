@@ -6324,3 +6324,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   `ResilientClient.close` closes the clients of the whole chain.
 - Avoid: A list of models needs the same meaning wherever the settings accept one.
 - Locked by: `test_the_next_model_of_the_list_takes_over_when_the_first_one_fails`, `test_a_job_closes_the_connections_to_each_model_of_its_list`.
+
+### BB-598: A price that people gave a model had no effect
+
+- Symptom: `routing.model_overrides` did nothing, although the guide lists it.
+  A model that Hachi doesn't know kept counting as $0, so a cost cap couldn't stop it.
+- Root cause: The registry expected finished model descriptions, and the settings hold tables.
+  The error was logged at debug level and dropped every entry.
+- Fix: `read_overrides` reads the tables, with the same keys as `model-registry.json`.
+  What an entry leaves out stays as it was, and a mistake is named in a warning and skips only its own entry.
+- Avoid: Test a setting from the settings file to what it changes for the person, not with objects that the file can't hold.
+- Locked by: `tests/integration/test_model_overrides.py`.

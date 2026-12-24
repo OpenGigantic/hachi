@@ -356,8 +356,8 @@ class RoutingSettings(BaseModel):
             after that changes.
         auto: When ``True``, derive smart-default policy from the registry (A1).
         capabilities: Explicit ordered candidate list per capability name.
-        model_overrides: Extra :class:`~hachi.core.llm.ModelDescriptor`
-            dicts to register (highest precedence in the registry).
+        model_overrides: What Hachi should know about a model, such as its price, as in an
+            entry of ``model-registry.json``. A key that is left out keeps its value.
         resilience: Retry / circuit-breaker settings.
     """
 
