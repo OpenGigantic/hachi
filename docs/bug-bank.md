@@ -8681,3 +8681,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   If no model takes the picture, the first one still streams its answer.
 - Avoid: Don't store a guess in the same place as a proof, and give each guess an end.
 - Locked by: `test_a_model_is_back_with_the_next_message_after_another_error`, `test_a_model_that_is_back_sees_the_picture_when_the_other_one_fails`, and `test_a_message_that_replaces_another_one_is_a_new_message`.
+
+### BB-822: A limit per day hid a short failure of the other model
+
+- Symptom: One model had a limit with a wait of an hour, and the other one answered once with status 500, 502, or 504.
+  The turn ended with the limit after one call to each model, although the second one was back at once.
+- Root cause: `worth_waiting_for` took any limit before any other failure, also one that nobody waits for.
+- Fix: A limit that Hachi can wait for still comes first, then a failure that is often over soon, and only then a longer limit.
+- Avoid: When a rule picks an error by its kind, check what the caller does with it.
+  The caller gave up here, because the wait was too long.
+- Locked by: `test_a_long_limit_of_one_model_does_not_hide_a_short_failure_of_the_other`.

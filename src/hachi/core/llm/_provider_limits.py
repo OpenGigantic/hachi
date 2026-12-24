@@ -95,11 +95,15 @@ def worth_waiting_for(errors: Sequence[Exception]) -> Exception:
     """Return the error that tells the caller of a fallback chain what to do.
 
     A model that is only limited or unwell for a time answers later, whatever is wrong with
-    the others (BB-811).
+    the others (BB-811). A limit that lasts too long to wait for comes after that, so it
+    doesn't hide a failure that is often over soon (BB-822).
     """
-    if limited := [error for error in errors if is_limited_for_a_time(error)]:
-        return min(limited, key=lambda error: read_wait(error) or 0.0)
-    return next((error for error in reversed(errors) if may_pass(error)), errors[-1])
+    limited = [error for error in errors if is_limited_for_a_time(error)]
+    limited.sort(key=lambda error: read_wait(error) or 0.0)
+    if limited and read_wait(limited[0]) != math.inf:
+        return limited[0]
+    passing = (error for error in reversed(errors) if error not in limited and may_pass(error))
+    return next(passing, limited[0] if limited else errors[-1])
 
 
 def give_up(exc: Exception) -> None:

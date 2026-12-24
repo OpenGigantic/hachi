@@ -241,6 +241,21 @@ def test_a_bad_key_of_the_second_model_does_not_hide_a_short_failure(
     assert _loop(_chain(_openai(first), _openai(second))).run() == "Noted."
 
 
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+@pytest.mark.parametrize("is_limited_first", [True, False])
+def test_a_long_limit_of_one_model_does_not_hide_a_short_failure_of_the_other(
+    servers: list[ModelServer], is_limited_first: bool, status: int
+) -> None:
+    """BB-822: the turn ended with the limit, after one call to each model."""
+    limited, unwell = servers if is_limited_first else reversed(servers)
+    _refuse(limited, 429, _LIMITED, retry_after="3600")
+    failure = status, {}, _OVERLOADED
+    unwell.scripted = lambda request: failure if len(unwell.requests) == 1 else None
+
+    assert _loop(_chain(*map(_openai, servers))).run() in {unwell.answer, unwell.title}
+    assert len(unwell.requests) == 2
+
+
 def test_a_wait_that_cannot_fit_names_the_limit(servers: list[ModelServer]) -> None:
     """BB-788: the turn waited its last seconds, and said only that its time was up."""
     _refuse(servers[0], 429, _LIMITED, retry_after="30")
