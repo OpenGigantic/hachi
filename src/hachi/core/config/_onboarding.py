@@ -27,7 +27,7 @@ from hachi.core.config._paths import (
     ensure_directories,
     get_hachi_paths,
 )
-from hachi.core.config._permission_tier import save_permission_tier
+from hachi.core.config._permission_tier import read_folder_answer, save_permission_tier
 from hachi.core.config._provider_answers import apply_connection_answers
 from hachi.core.config._provider_keys import locate_server, sendable_key_variable
 from hachi.core.config._saved_settings import edit_saved_settings, use_provider_in_force
@@ -860,6 +860,7 @@ class OnboardingService:
 
     def apply_setup(self, plan_payload: dict[str, Any]) -> SetupPlan:
         plan = SetupPlan.model_validate(plan_payload)
+        custom_paths = read_folder_answer(plan.answers.get("allowed_paths"))
         with edit_saved_settings(self.paths) as config:
             # A plan without a provider keeps the saved one.
             provider = plan.answers.get("provider")
@@ -926,12 +927,6 @@ class OnboardingService:
                         config.provider.api_key_env = env_name
 
             safety_tier = plan.answers.get("permission_tier")
-            allowed_paths_raw = plan.answers.get("allowed_paths")
-            custom_paths: list[str] | None = None
-            if isinstance(allowed_paths_raw, list):
-                cleaned_paths = [str(p).strip() for p in allowed_paths_raw if str(p).strip()]
-                custom_paths = cleaned_paths or None
-
             if safety_tier is not None:
                 normalized_tier = str(safety_tier).strip()
                 if normalized_tier not in _PERMISSION_TIERS:

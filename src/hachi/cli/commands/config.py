@@ -368,11 +368,12 @@ def config_set(
             edit_saved_settings(get_hachi_paths(), replacing=new) as cfg,
         ):
             notice = _change_setting(cfg, canonical, value)
+        if canonical == "permissions.tier":
+            with _exit_at_unusable_settings():
+                notice = _save_tier(value)
     except (ValueError, TypeError) as exc:
         console.print(f"[red]Invalid value for {key}:[/red] {escape(str(exc))}")
         raise typer.Exit(1) from exc
-
-    notice = _save_tier(value) if canonical == "permissions.tier" else notice
 
     if as_json:
         noted = {"notice": notice} if notice else {}

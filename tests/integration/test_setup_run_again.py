@@ -131,3 +131,12 @@ def test_a_tier_for_one_run_is_not_saved(
 
     assert _saved("permissions")["tier"] == "unrestricted"
     assert get_hachi_paths().permissions_file.read_text(encoding="utf-8") == rules
+
+
+@pytest.mark.parametrize(
+    ("command", "tier"), [(("setup",), "lightning"), (("setup", "--tier", "enhanced"), "enhanced")]
+)
+def test_setup_names_the_tier_in_force(command: tuple[str, ...], tier: str) -> None:
+    """BB-666: without --tier, setup said "Tier: None"."""
+    assert f"Tier: {tier} " in _run(*command)
+    assert f"Tier: {tier} " in _run("setup")

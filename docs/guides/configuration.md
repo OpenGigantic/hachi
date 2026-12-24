@@ -179,6 +179,13 @@ Rules you didn't change get the new tier's defaults.
 A folder that was blocked stays blocked in every tier, so after a change to `"unrestricted"` you may want to edit `blocked_paths`.
 To start again with a new file, run `hachi permissions --reset`.
 
+The file keeps each list on one line, separated by commas.
+Hachi refuses to allow or block a folder whose name has a comma, a line break, or a space at one of its ends, because the file would name another folder then.
+To block such a folder, block the one that contains it.
+
+Hachi can run with a settings folder that it can't write to, such as a read-only mount, once the folder has all of its files.
+A command or a page that has to save something there says that it can't.
+
 In the `"guided"` tier, the web UI and the terminal UI ask you before Hachi runs a command that isn't on the allowed list, uses a path outside the allowed folders, deletes a file, or does something like sending an email.
 They also ask about a command on the allowed list when this form of it isn't known to be safe.
 For example, `git status`, `git commit`, and `npm ls` run right away, but Hachi asks about `npm run`, `npx`, `pip download`, `git clone`, `git push`, and `find -delete`, because they can run arbitrary code, delete files, or send data out.

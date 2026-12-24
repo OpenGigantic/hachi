@@ -22,7 +22,7 @@ from hachi.core.config import (
     save_permission_tier,
     use_provider_in_force,
 )
-from hachi.core.security import create_default_secret_store, describe_access
+from hachi.core.security import GrantError, create_default_secret_store, describe_access
 from hachi.gateway.control_plane import GatewayProtocolError
 from hachi.gateway.provider_routing import (
     refuse_old_address,
@@ -282,7 +282,7 @@ class _ConfigMixin(_RuntimeBase):
         if tier:
             try:
                 save_permission_tier(tier, permissions_file=get_permissions_file())
-            except (OSError, SettingsFileError) as exc:
+            except (GrantError, OSError, SettingsFileError) as exc:
                 raise GatewayProtocolError(f"the permission tier can't be saved: {exc}") from exc
             _show_tier_in_force(saved)
         if tier or ask_before:

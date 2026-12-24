@@ -34,11 +34,9 @@ if TYPE_CHECKING:
     )
     from hachi.core.security._granted_access import (
         GrantedAccess,
-        GrantError,
         GrantKind,
         describe_access,
         grant,
-        require_one_item,
         revoke,
     )
     from hachi.core.security._memory_guard import scan
@@ -59,9 +57,13 @@ if TYPE_CHECKING:
         permissions_hint,
     )
     from hachi.core.security._permissions_file import (
+        GrantError,
         TierChange,
+        lock_permissions,
         read_permissions_tier,
+        require_one_item,
         set_permissions_tier,
+        write_permissions,
     )
     from hachi.core.security._process_containment import commands_end_when, run_contained
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
@@ -146,16 +148,18 @@ _EXPORTS = {
     "is_harmless_git_command": "_repository_exposure",
     "TIER_DESCRIPTIONS": "_tier_descriptions",
     "TierDescription": "_tier_descriptions",
-    "GrantError": "_granted_access",
     "GrantKind": "_granted_access",
     "GrantedAccess": "_granted_access",
     "describe_access": "_granted_access",
     "grant": "_granted_access",
-    "require_one_item": "_granted_access",
     "revoke": "_granted_access",
+    "GrantError": "_permissions_file",
     "TierChange": "_permissions_file",
+    "lock_permissions": "_permissions_file",
     "read_permissions_tier": "_permissions_file",
+    "require_one_item": "_permissions_file",
     "set_permissions_tier": "_permissions_file",
+    "write_permissions": "_permissions_file",
     "commands_end_when": "_process_containment",
     "run_contained": "_process_containment",
     "OutboundRateLimiter": "_rate_limit",
@@ -241,6 +245,7 @@ __all__ = [
     "is_harmless_git_command",
     "is_read_only",
     "load_allowlist",
+    "lock_permissions",
     "outbound_redaction_disabled",
     "path_candidates",
     "permissions_hint",
@@ -273,6 +278,7 @@ __all__ = [
     "turn_approvals",
     "validate_outbound_url",
     "write_dotenv_value",
+    "write_permissions",
 ]
 
 if not TYPE_CHECKING:
