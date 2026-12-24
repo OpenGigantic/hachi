@@ -1528,6 +1528,7 @@ class AgentSession:
                     memory_dir=getattr(self.memory, "memory_dir", None)
                     or get_hachi_paths().memory_dir,
                     existing_recall=recall_block,
+                    own_session=self._session_id,
                 )
                 if _graph_section:
                     recall_block += _graph_section

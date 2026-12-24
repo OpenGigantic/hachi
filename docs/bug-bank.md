@@ -7448,3 +7448,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   Without a session id, `/spend` still reports the chat that was opened last.
 - Avoid: A question about one chat is never answered with another one.
 - Locked by: `test_a_resting_chat_reports_what_it_has_cost`.
+
+### BB-713: A chat still found its own summary, as related memory
+
+- Symptom: After a rest or a restart, the model of a chat got the summary of the same chat under "Related memory (graph)".
+- Root cause: BB-686 left the digest out of the search for past conversations.
+  The recall that follows the links between memories reads the same files, and didn't know which chat asks.
+- Fix: That recall also leaves out the digest of the conversation that asks.
+- Avoid: Look for every reader of the same files when you fix one of them.
+- Locked by: `test_a_chat_that_goes_on_does_not_find_its_digest_as_related_memory`.
