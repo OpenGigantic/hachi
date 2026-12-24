@@ -76,6 +76,7 @@ if TYPE_CHECKING:
         is_rate_limit,
         read_retry_after,
         was_given_up,
+        were_tries_left,
         worth_waiting_for,
     )
     from hachi.core.llm._provider_reply import (
@@ -130,6 +131,7 @@ _EXPORTS = {
     "is_rate_limit": "_provider_limits",
     "read_retry_after": "_provider_limits",
     "was_given_up": "_provider_limits",
+    "were_tries_left": "_provider_limits",
     "worth_waiting_for": "_provider_limits",
     "BackgroundModelError": "_background",
     "ProviderAccess": "_background",
@@ -294,6 +296,7 @@ __all__ = [
     "validate_routing",
     "was_declined",
     "was_given_up",
+    "were_tries_left",
     "worth_waiting_for",
 ]
 

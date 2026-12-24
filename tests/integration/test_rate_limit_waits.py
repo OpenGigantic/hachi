@@ -1,7 +1,8 @@
-"""BB-786 to BB-788: how long a turn waits for a busy provider, and what it says after."""
+"""BB-786 to BB-788, and BB-809: how long a turn waits for a busy provider."""
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from collections.abc import Iterator
@@ -13,6 +14,7 @@ import pytest
 from hachi.core.agent import ExecutionLoop, SubAgentMemory, ToolRegistry
 from hachi.core.llm import AnthropicClient, BaseLLMClient, OpenAICompatibleClient
 from hachi.core.resilience import HealthRecorder, ResilientClient, RetryPolicy
+from hachi.gateway.errors import explain_failed_call
 from tests.integration.model_server import ModelServer
 
 _OVERLOADED = '{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}'
@@ -202,3 +204,54 @@ def test_a_wait_that_cannot_fit_names_the_limit(servers: list[ModelServer]) -> N
     with pytest.raises(httpx.HTTPStatusError, match="429"):
         _loop(_openai(servers[0]), wall_seconds=5).run()
     assert time.monotonic() - started < 3
+
+
+def _event(name: str, **data: object) -> str:
+    return f"event: {name}\ndata: {json.dumps({'type': name, **data})}\n\n"
+
+
+def _fail_in_the_stream(server: ModelServer, kind: str, *, after: str = "") -> None:
+    """Open an answer of Claude, and then send an error of this *kind*, *after* some text."""
+    usage = {"input_tokens": 1, "output_tokens": 1}
+    message = {"id": "m", "type": "message", "role": "assistant", "content": [], "usage": usage}
+    text = {"type": "text_delta", "text": after}
+    started = _event("message_start", message=message) + _event("ping")
+    block = _event("content_block_start", index=0, content_block={"type": "text", "text": ""})
+    said = block + _event("content_block_delta", index=0, delta=text) if after else ""
+    error = _event("error", error={"type": kind, "message": "Not now"})
+    server.raw = (200, {"Content-Type": "text/event-stream"}, started + said + error)
+
+
+@pytest.mark.parametrize(
+    ("kind", "status", "tries"),
+    [("overloaded_error", 529, 9), ("api_error", 500, 9), ("rate_limit_error", 429, 4)],
+)
+def test_an_error_in_the_stream_of_claude_is_repeated_like_its_status(
+    servers: list[ModelServer], slept: list[float], kind: str, status: int, tries: int
+) -> None:
+    """BB-809: the stream had opened with the status 200, and the turn ended at once."""
+    body = json.dumps({"type": "error", "error": {"type": kind, "message": "Not now"}})
+    _fail_in_the_stream(servers[0], kind)
+    _refuse(servers[1], status, body)
+
+    for server in servers:
+        with pytest.raises(anthropic.APIStatusError) as failure:
+            _loop(_claude(server)).run()
+        assert failure.value.status_code == status
+        assert "Not now" in explain_failed_call(failure.value)
+
+    assert [len(server.requests) for server in servers] == [tries, tries]
+
+
+def test_an_overload_in_the_stream_of_claude_is_outlasted(servers: list[ModelServer]) -> None:
+    _fail_in_the_stream(servers[0], "overloaded_error")
+    _recover(servers[0], 0.3)
+
+    assert _loop(_claude(servers[0])).run() == "Noted."
+
+
+def test_nothing_is_repeated_after_text_has_arrived(servers: list[ModelServer]) -> None:
+    _fail_in_the_stream(servers[0], "overloaded_error", after="It is")
+
+    assert _loop(_claude(servers[0])).run().count("It is") == 1
+    assert len(servers[0].requests) == 1

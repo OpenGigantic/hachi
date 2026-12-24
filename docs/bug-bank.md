@@ -8413,3 +8413,17 @@ The agent pays far more attention to a comment beside the function than to a doc
   `view_image` never takes an answer without the image.
 - Avoid: When a layer turns a failure into a poorer answer, let the layer above say whether it has something better.
 - Locked by: `tests/integration/test_pictures_and_fallbacks.py`.
+
+### BB-809: An error inside Claude's stream ended the turn at once
+
+- Symptom: When Claude's server opened its answer and then sent an `overloaded_error`, the turn failed after one call.
+  The same error with its status 529 gets 9 tries.
+  An `invalid_request_error` about a picture ended each turn too, instead of leaving the picture out.
+- Root cause: The Anthropic SDK raises an error event with the status of the stream, which is 200, and never repeats it.
+  Each rule about failures reads the status.
+- Fix: `give_errors_their_status` raises such an error with the status that Anthropic documents for its type.
+  The loop also makes the tries that the SDK makes for a real status.
+  Nothing is repeated once text has arrived.
+- Avoid: The status of a stream says only that it opened.
+  Read the type of an error that arrives inside it.
+- Locked by: `test_an_error_in_the_stream_of_claude_is_repeated_like_its_status`, `test_nothing_is_repeated_after_text_has_arrived`, and `test_an_error_in_the_stream_of_claude_can_refuse_a_picture`.

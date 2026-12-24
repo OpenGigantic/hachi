@@ -4,14 +4,20 @@ from __future__ import annotations
 
 from typing import Any
 
-from hachi.core.llm import give_up, is_rate_limit, read_retry_after, seconds_left
+from hachi.core.llm import (
+    give_up,
+    is_rate_limit,
+    read_retry_after,
+    seconds_left,
+    were_tries_left,
+)
 
 # The waits between the tries, in units of the first one. Providers count requests per
 # minute, so the waits after a rate limit last a minute together.
 _USUAL_WAITS = (1.0, 2.0)
 _RATE_LIMIT_WAITS = (5.0, 15.0, 40.0)
-# For a server that names a wait with another status, such as an overloaded one. The
-# Anthropic SDK doesn't wait for it by itself then, so these are as many tries as both made.
+# For another status, such as the one of an overloaded server, when the Anthropic SDK doesn't
+# repeat the call by itself. These are as many tries as both make together.
 _BUSY_WAITS = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0)
 # After a longer wait, the person is no longer there. A limit per day asks for hours.
 _LONGEST_WAIT_SECONDS = 60.0
@@ -56,7 +62,7 @@ def _choose_wait(exc: Exception, attempt: int, first_wait: float, waited: float)
             return None
         waits = _RATE_LIMIT_WAITS
     else:
-        waits = _USUAL_WAITS if asked is None else _BUSY_WAITS
+        waits = _BUSY_WAITS if were_tries_left(exc) else _USUAL_WAITS
         # An overloaded server is often back much sooner than such a header says.
         if asked is not None and asked > _LONGEST_WAIT_SECONDS:
             asked = 0.0

@@ -260,3 +260,14 @@ def test_a_server_that_is_down_gets_one_more_call_at_most_for_each_message(
     with pytest.raises(Exception, match="500"):
         _loop(_openai(chosen), pictures=2).run()
     assert _pictures(chosen) == [2, 2, 0, 2]
+
+
+def test_an_error_in_the_stream_of_claude_can_refuse_a_picture(chosen: ModelServer) -> None:
+    """BB-809: such an error has the status 200, so it didn't count as a refusal."""
+    error = {"type": "invalid_request_error", "message": "Could not process image"}
+    event = f"event: error\ndata: {json.dumps({'type': 'error', 'error': error})}\n\n"
+    chosen.scripted = lambda request: (200, _EVENTS, event) if _count(request) else None
+
+    assert _loop(_claude(chosen), pictures=1).run() == "Noted."
+    assert _pictures(chosen) == [1, 0]
+    assert "The reason: Could not process image" in chosen.requests[-1]["body"]

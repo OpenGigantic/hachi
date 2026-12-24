@@ -480,7 +480,8 @@ class AnthropicClient(BaseLLMClient):
 
         def _send(shown: list[Message]) -> Generator[str, None, LLMResponse]:
             kwargs = self._build_kwargs(shown, system_prompt, tools, dynamic_system)
-            with self.client.messages.stream(**kwargs) as stream:
+            reported = _provider_reply.give_errors_their_status()
+            with reported, self.client.messages.stream(**kwargs) as stream:
                 yield from stream.text_stream
                 final_msg = _provider_reply.read_whole_message(stream, self.client.base_url)
             return self._parse_message(final_msg)

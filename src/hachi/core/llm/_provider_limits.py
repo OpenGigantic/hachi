@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 _BUSY_STATUSES = frozenset({503, 529})
 # The mark on an error after which Hachi doesn't repeat the call any more.
 _GIVEN_UP = "hachi_gave_up"
+# The mark on an error that the Anthropic SDK would have repeated by itself, but didn't.
+_LEFT_TO_CALLER = "hachi_left_to_caller"
 
 
 def read_status(exc: Exception) -> int | None:
@@ -75,6 +77,19 @@ def give_up(exc: Exception) -> None:
 def was_given_up(exc: BaseException) -> bool:
     """Return whether Hachi stopped waiting for the provider that *exc* came from."""
     return getattr(exc, _GIVEN_UP, False)
+
+
+def leave_tries_to_caller(exc: Exception) -> None:
+    """Mark *exc* when the SDK's own tries are missing, so the caller makes them too."""
+    setattr(exc, _LEFT_TO_CALLER, True)
+
+
+def were_tries_left(exc: Exception) -> bool:
+    """Return whether the caller makes the tries of the SDK too.
+
+    The SDK doesn't repeat a call whose error names a wait, because Hachi waits by itself.
+    """
+    return getattr(exc, _LEFT_TO_CALLER, False) or read_retry_after(exc) is not None
 
 
 def _read_number(value: object) -> float | None:
