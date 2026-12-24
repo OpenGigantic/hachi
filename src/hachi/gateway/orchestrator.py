@@ -1438,7 +1438,7 @@ class AgentSession:
                 # resume_cursor=0: a warm wake resumes the still-live in-memory session.
                 # Precise cursor + cold-start replay are the separate deferred resume work.
                 resume_cursor=0,
-                payload=wait_payload(self, suspend.reason),
+                payload=wait_payload(self, turn_id, suspend.reason),
                 updated_at=now,
             )
             RunStateStore().upsert(run)

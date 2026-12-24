@@ -7858,3 +7858,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   The Work page leaves out the job of a woken task only if the task has a row of its own there.
 - Avoid: Canceling something has to stop its work, not only its record.
 - Locked by: `test_canceling_a_task_stops_its_turn`, `test_canceling_a_task_that_waits_leaves_the_answer_in_progress`, and `work.test.ts`.
+
+### BB-760: A timed task whose wake was lost waited forever
+
+- Symptom: A task waited until 17:00, and nothing happened at 17:00 or after a restart.
+  This happened when Hachi was killed, or the disk was full, between saving the task and saving its wake.
+- Root cause: The task and its wake are in two databases, so one can be saved without the other.
+  Nothing looked for a task without a wake.
+  The recovery at the start of a chat is off by default (`[jobs] durable_handlers`), and it queues nothing either.
+- Fix: Each start of the gateway queues the wake of a timed task that has none.
+  It leaves out a task that was cut off, and one from version 0.4.0, which never woke a task.
+- Avoid: When two databases have to agree, let the start of Hachi repair what a crash left between the two writes.
+- Locked by: `test_a_task_that_lost_its_job_goes_on_after_the_next_start`, `test_a_start_leaves_one_job_for_each_task`, and `test_a_start_does_not_begin_a_task_that_nobody_expects`.

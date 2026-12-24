@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -13,6 +14,7 @@ import pytest
 
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, set_active_runtime
 from hachi.cli.gateway_server import _start_gateway_server
+from hachi.core.config import get_hachi_paths
 from hachi.core.runtime.state import RunStatus
 from hachi.core.runtime.store import RunStateStore
 from hachi.jobs import SQLiteJobQueue
@@ -91,6 +93,51 @@ def test_a_deleted_chat_leaves_no_job_for_its_time(world: World, gateway: Gatewa
     queue.shutdown()
 
 
+def test_a_task_that_lost_its_job_goes_on_after_the_next_start(world: World) -> None:
+    """BB-760: it waited forever, for example after a kill just before the job was saved."""
+    with run_gateway() as gateway, _no_room_for("wakes"):
+        _suspend_for(gateway, gateway.open_session(), seconds=1.5)
+    assert _status() == RunStatus.WAITING
+
+    with _start_hachi():
+        _wait_until_done()
+
+    assert len(world.model.requests) == 2
+
+
+@pytest.mark.usefixtures("world")
+def test_a_start_leaves_one_job_for_each_task() -> None:
+    with run_gateway() as gateway:
+        _suspend_for(gateway, gateway.open_session(), seconds=3_600)
+        with _no_room_for("wakes"):
+            _suspend_for(gateway, gateway.open_session(), seconds=3_600)
+
+    for _ in range(2):
+        with _start_hachi():
+            pass
+
+    queue = SQLiteJobQueue(recover=False)
+    assert len(_wake_jobs(queue)) == len(set(_wake_jobs(queue))) == 2
+    queue.shutdown()
+
+
+@pytest.mark.parametrize("why", ["cut off", "saved by 0.4.0"])
+def test_a_start_does_not_begin_a_task_that_nobody_expects(world: World, why: str) -> None:
+    """An attempt that was cut off is never repeated by itself, and 0.4.0 never woke a task."""
+    with run_gateway() as gateway, _no_room_for("wakes"):
+        _suspend_for(gateway, gateway.open_session(), seconds=1)
+    change = {"cut off": "detail = 'It was stopped.'", "saved by 0.4.0": "payload = '{}'"}[why]
+    with closing(sqlite3.connect(get_hachi_paths().data_dir / "runs.db")) as runs:
+        runs.execute(f"UPDATE runs SET {change}")  # noqa: S608 (one of the two texts above)
+        runs.commit()
+
+    with _start_hachi():
+        threading.Event().wait(2)
+
+    assert _status() == RunStatus.WAITING
+    assert len(world.model.requests) == 1
+
+
 def test_the_model_learns_that_a_time_is_unusable(world: World, gateway: Gateway) -> None:
     session = gateway.open_session()
 
@@ -107,6 +154,27 @@ def _suspend_for(gateway: Gateway, session: str, seconds: float) -> datetime:
     at = datetime.now().astimezone() + timedelta(seconds=seconds)
     gateway.call_tool(session, "core_suspend_workflow", **_wait_until(at))
     return at
+
+
+@contextmanager
+def _no_room_for(rows: str) -> Iterator[None]:
+    """Refuse every new run, or every new job that wakes one, as a full disk does."""
+    RunStateStore().close()  # So that both tables are there.
+    SQLiteJobQueue(recover=False).shutdown()
+    paths = get_hachi_paths()
+    database, place = {
+        "runs": (paths.data_dir / "runs.db", "runs"),
+        "wakes": (paths.state_dir / "jobs.db", "jobs WHEN new.handler_name = 'resume_run'"),
+    }[rows]
+    refusal = "BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute(f"CREATE TRIGGER full BEFORE INSERT ON {place} {refusal}")
+        conn.commit()
+        try:
+            yield
+        finally:
+            conn.execute("DROP TRIGGER full")
+            conn.commit()
 
 
 def _wait_until(at: datetime) -> dict[str, str]:

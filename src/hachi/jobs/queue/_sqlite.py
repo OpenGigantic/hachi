@@ -436,6 +436,14 @@ class SQLiteJobQueue(JobQueue):
                 ).fetchall()
         return [self._row_to_job(r) for r in rows]
 
+    def find_unfinished(self, handler_name: str) -> list[Job]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE handler_name = ? AND status IN ('pending', 'running')",
+                (handler_name,),
+            ).fetchall()
+        return [self._row_to_job(r) for r in rows]
+
     def get_failed_jobs(self, limit: int = 20) -> list[Job]:
         with self._conn() as conn:
             rows = conn.execute(
