@@ -8427,3 +8427,26 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: The status of a stream says only that it opened.
   Read the type of an error that arrives inside it.
 - Locked by: `test_an_error_in_the_stream_of_claude_is_repeated_like_its_status`, `test_nothing_is_repeated_after_text_has_arrived`, and `test_an_error_in_the_stream_of_claude_can_refuse_a_picture`.
+
+### BB-810: Calls without a chance of an answer were repeated
+
+- Symptom: An account without credit was tried 9 times when the answer had `Retry-After`, and 3 times without it.
+  After Hachi had given up on a 503 or 529 without that header, an OpenAI client of `/v1/chat/completions` started all the tries again, twice.
+- Root cause: `plan_retry` took a 429 with `insufficient_quota` for an overloaded server as soon as it named a wait.
+  `give_up` marked only errors that named a wait, although Hachi waits for the others too.
+- Fix: `read_wait` ignores the header of an account without credit, unless it asks for more than a minute, which ends the tries.
+  `give_up` marks each error of a busy provider.
+- Avoid: A status that stands for two causes needs a check of the cause wherever it's read.
+- Locked by: `test_no_wait_helps_an_account_without_credit` and `test_a_client_does_not_repeat_by_itself_a_wait_that_hachi_gave_up`.
+
+### BB-811: A second model ended a wait that would have worked
+
+- Symptom: The first model was overloaded and asked for 120 seconds, the second was limited for 90, and the turn failed at once.
+  With one status 500, 502, or 504 from the first model and a bad key for the second, the turn ended with "401 Unauthorized".
+  Without the second model, both turns were answered.
+- Root cause: `ResilientClient` compared the raw headers, but the loop ignores a long wait that comes with another status than 429.
+  Without a limit, it raised the last error, whatever the first one was.
+- Fix: `read_wait` holds the rule about long waits for both.
+  `worth_waiting_for` prefers the error of a failure that may pass, by the rule of the loop, `may_pass`.
+- Avoid: When one part chooses what another part acts on, both have to use the same rule.
+- Locked by: `test_a_long_limit_of_the_second_model_does_not_end_the_wait_for_the_first` and `test_a_bad_key_of_the_second_model_does_not_hide_a_short_failure`.

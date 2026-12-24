@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import anthropic
 import httpx
@@ -19,6 +19,7 @@ from tests.integration.model_server import ModelServer
 
 _OVERLOADED = '{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}'
 _LIMITED = '{"error": {"message": "Rate limit exceeded", "code": "rate_limit_exceeded"}}'
+_NO_CREDIT = '{"error": {"message": "No credit left", "code": "insufficient_quota"}}'
 _BAD_KEY = '{"error": {"message": "Invalid key"}}'
 
 
@@ -194,6 +195,50 @@ def test_the_turn_waits_for_a_limited_second_model(servers: list[ModelServer]) -
 
     # A fallback is asked for its answer in one piece, which this server titles.
     assert _loop(_chain(_openai(first), _openai(second), policy)).run() == second.title
+
+
+@pytest.mark.parametrize("build", [_claude, _openai])
+@pytest.mark.parametrize(("asked", "tries"), [("1", 3), ("20", 3), ("86400", 1)])
+def test_no_wait_helps_an_account_without_credit(
+    servers: list[ModelServer],
+    slept: list[float],
+    build: Callable[[ModelServer], BaseLLMClient],
+    asked: str,
+    tries: int,
+) -> None:
+    """BB-810: it was tried 9 times, like an overloaded server."""
+    _refuse(servers[0], 429, _NO_CREDIT, retry_after=asked)
+
+    with pytest.raises((anthropic.APIStatusError, httpx.HTTPStatusError)):
+        _loop(build(servers[0])).run()
+
+    assert len(servers[0].requests) == tries
+    assert sum(slept) < 1
+
+
+def test_a_long_limit_of_the_second_model_does_not_end_the_wait_for_the_first(
+    servers: list[ModelServer],
+) -> None:
+    """BB-811: an overloaded server is often back much sooner than it says."""
+    first, second = servers
+    _refuse(first, 529, _OVERLOADED, retry_after="120")
+    _recover(first, 0.2)
+    _refuse(second, 429, _LIMITED, retry_after="90")
+
+    assert _loop(_chain(_claude(first), _openai(second))).run() == "Noted."
+
+
+@pytest.mark.parametrize("status", [500, 502, 504])
+def test_a_bad_key_of_the_second_model_does_not_hide_a_short_failure(
+    servers: list[ModelServer], status: int
+) -> None:
+    """BB-811: the turn ended with the 401 of the second model."""
+    first, second = servers
+    failure = status, {}, _OVERLOADED
+    first.scripted = lambda request: failure if len(first.requests) == 1 else None
+    _refuse(second, 401, _BAD_KEY)
+
+    assert _loop(_chain(_openai(first), _openai(second))).run() == "Noted."
 
 
 def test_a_wait_that_cannot_fit_names_the_limit(servers: list[ModelServer]) -> None:

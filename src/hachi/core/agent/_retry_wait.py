@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from hachi.core.llm import (
     give_up,
     is_rate_limit,
-    read_retry_after,
+    read_wait,
     seconds_left,
     were_tries_left,
 )
@@ -19,8 +20,6 @@ _RATE_LIMIT_WAITS = (5.0, 15.0, 40.0)
 # For another status, such as the one of an overloaded server, when the Anthropic SDK doesn't
 # repeat the call by itself. These are as many tries as both make together.
 _BUSY_WAITS = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0)
-# After a longer wait, the person is no longer there. A limit per day asks for hours.
-_LONGEST_WAIT_SECONDS = 60.0
 # The most that the waits of one call take together, with room for what a provider rounds up.
 _ALL_WAITS_SECONDS = 65.0
 
@@ -55,18 +54,11 @@ def describe_retry(exc: Exception, attempt: int, wait: float) -> dict[str, Any]:
 
 
 def _choose_wait(exc: Exception, attempt: int, first_wait: float, waited: float) -> float | None:
-    asked = read_retry_after(exc)
-    waits: tuple[float, ...]
+    asked = read_wait(exc)
+    waits: tuple[float, ...] = _BUSY_WAITS if were_tries_left(exc) else _USUAL_WAITS
     if is_rate_limit(exc):
-        if (asked or 0.0) > _LONGEST_WAIT_SECONDS:
-            return None
         waits = _RATE_LIMIT_WAITS
-    else:
-        waits = _BUSY_WAITS if were_tries_left(exc) else _USUAL_WAITS
-        # An overloaded server is often back much sooner than such a header says.
-        if asked is not None and asked > _LONGEST_WAIT_SECONDS:
-            asked = 0.0
-    if attempt > len(waits):
+    if attempt > len(waits) or asked == math.inf:
         return None
     if asked is not None and attempt == 1:
         return max(asked, first_wait)

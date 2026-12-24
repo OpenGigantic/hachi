@@ -176,7 +176,7 @@ def test_a_client_does_not_repeat_by_itself_what_used_a_tool(
     assert response.headers["x-should-retry"] == "false"
 
 
-@pytest.mark.parametrize(("status", "retry_after"), [(429, ""), (503, "0.01")])
+@pytest.mark.parametrize(("status", "retry_after"), [(429, ""), (503, "0.01"), (503, "")])
 @_BOTH_MODES
 def test_a_client_does_not_repeat_by_itself_a_wait_that_hachi_gave_up(
     script: _Script,
