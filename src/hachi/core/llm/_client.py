@@ -762,23 +762,14 @@ class OpenAICompatibleClient(BaseLLMClient):
         tc_acc: dict[int, dict[str, Any]] = {}
         final_usage: TokenUsage = TokenUsage()
         final_stop_reason: str | None = None
-        check = _provider_reply.StreamedReplyCheck(self.base_url)
+        reply = _provider_reply.StreamedReply(self.base_url)
 
         with self._http.stream(
             "POST", f"{self.base_url}/chat/completions", headers=headers, json=payload
         ) as resp:
             if blocked := _provider_reply.read_filter_reason(resp):
                 return LLMResponse(stop_reason="content_filter", refusal=blocked)
-            for line in resp.iter_lines():
-                if not check.is_event(line):
-                    continue
-                data_str = line[5:]
-                if data_str.strip() == "[DONE]":
-                    break
-                data = check.read_part(data_str)
-                if data is None:
-                    continue
-
+            for data in reply.read_parts(resp.iter_lines()):
                 # Token usage sometimes arrives in the final chunk
                 if "usage" in data and data["usage"]:
                     final_usage = self._usage_from_openai(data["usage"])
@@ -800,7 +791,6 @@ class OpenAICompatibleClient(BaseLLMClient):
                 # Tool-call fragments (BB-241: preserve extra_content across deltas)
                 for tc_delta in delta.get("tool_calls", []) or []:
                     _tc_meta.merge_stream_tool_call_delta(tc_acc, tc_delta)
-            check.finish()
 
         # Reconstruct full tool calls. BB-54: truncated/malformed argument JSON
         # (e.g. a max_tokens cutoff mid-tool-call) must NOT silently become

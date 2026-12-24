@@ -16,7 +16,7 @@ import httpx
 from hachi.core.errors import HachiError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
     from anthropic import MessageStream
     from anthropic.types import Message
@@ -122,16 +122,41 @@ def unreadable_message(server: str) -> str:
     return f"{server} sent a reply that Hachi can't read. {_CHECK_ADDRESS}."
 
 
-class StreamedReplyCheck:
-    """Checks that a streamed answer is a model's reply and not some other text."""
+class StreamedReply:
+    """Reads a streamed answer, and checks that it is a model's reply and not some other text."""
 
     def __init__(self, base_url: str) -> None:
+        """Start before the first line of the answer.
+
+        Args:
+            base_url: The address that the request went to, for the errors.
+        """
         self._base_url = base_url
         self._has_part = False
         self._has_ended = False
         self._other_lines: list[str] = []
 
-    def is_event(self, line: str) -> bool:
+    def read_parts(self, lines: Iterable[str]) -> Iterator[dict[str, Any]]:
+        """Yield each decoded part of the answer.
+
+        Args:
+            lines: The lines of the answer, as they arrive.
+
+        Raises:
+            ProviderReplyError: A part describes a failure, the server sent something else than
+                a streamed reply, or it closed the connection before the reply had ended.
+        """
+        for line in lines:
+            if not self._is_event(line):
+                continue
+            if line[5:].strip() == "[DONE]":
+                break
+            part = self._read_part(line[5:])
+            if part is not None:
+                yield part
+        self._finish()
+
+    def _is_event(self, line: str) -> bool:
         """Return whether *line* carries a part of the answer or the end mark."""
         if line.startswith("data:"):
             self._has_ended = self._has_ended or line[5:].strip() == "[DONE]"
@@ -141,12 +166,8 @@ class StreamedReplyCheck:
             self._other_lines.append(line)
         return False
 
-    def read_part(self, text: str) -> dict[str, Any] | None:
-        """Return one decoded part, or None when *text* isn't a JSON object.
-
-        Raises:
-            ProviderReplyError: The part describes a failure.
-        """
+    def _read_part(self, text: str) -> dict[str, Any] | None:
+        """Return one decoded part, or None when *text* isn't a JSON object."""
         try:
             part = json.loads(text)
         except json.JSONDecodeError:
@@ -160,13 +181,8 @@ class StreamedReplyCheck:
             self._has_ended = True
         return part
 
-    def finish(self) -> None:
-        """Check the whole answer once it has ended. An empty one passes.
-
-        Raises:
-            ProviderReplyError: The server sent something else than a streamed reply, or
-                closed the connection before the reply had ended.
-        """
+    def _finish(self) -> None:
+        """Check the whole answer once it has ended. An empty one passes."""
         if self._other_lines and not self._has_part:
             raise _unreadable(self._base_url, "\n".join(self._other_lines))
         if self._has_part and not self._has_ended:
