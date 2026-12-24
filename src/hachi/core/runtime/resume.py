@@ -19,18 +19,22 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import threading
+    from collections.abc import Mapping
 
 logger = logging.getLogger(__name__)
 
 
 class _LiveAgent(Protocol):
-    def chat(self, prompt: str) -> str: ...
+    def chat(self, user_input: str) -> str: ...
 
 
 class _LiveRuntime(Protocol):
-    _agents_lock: threading.Lock
-    _agents: dict[str, _LiveAgent]
-    _chat_locks: dict[str, threading.Lock]
+    @property
+    def _agents_lock(self) -> threading.Lock: ...
+    @property
+    def _agents(self) -> Mapping[str, _LiveAgent]: ...
+    @property
+    def _chat_locks(self) -> Mapping[str, threading.Lock]: ...
 
 
 class HonestResumeError(Exception):
@@ -156,7 +160,7 @@ def _do_resume(session_id: str, context: dict[str, Any], cursor: int) -> str:
 
     # --- Hot path: session is already live (keyed by gateway id or store _session_id) ---
     live_key, agent_session, session_lock = _lookup_live_session(runtime, session_id)
-    if agent_session is not None:
+    if agent_session is not None and live_key is not None:
         logger.info(
             "_do_resume: hot path; session %r is live (key=%r), injecting turn",
             session_id,
