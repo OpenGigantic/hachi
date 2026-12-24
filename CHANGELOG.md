@@ -45,6 +45,7 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi mcp add` says when the server is turned off, and `hachi mcp remove` no longer leaves it turned off for later.
 - The guide no longer says that Hachi reads a `.hachi/settings.toml` in a project folder, or that `memory.enable_session_history = false` stops it from saving conversations.
   Neither ever had an effect, and the agent and the terminal UI no longer offer the second one.
+- Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
 
 ## 0.4.0 - 2026-12-23
 

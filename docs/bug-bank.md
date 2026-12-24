@@ -6327,3 +6327,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   The agent isn't offered the key and gets that answer if it sets it anyway, and the terminal UI doesn't show it.
 - Avoid: Offer a switch only when code reads it, above all one for privacy.
 - Locked by: `tests/unit/tools/test_history_setting_has_no_effect.py`.
+
+### BB-610: Commands saved values that could not work
+
+- Symptom: `hachi config-set` said "Set" for an empty model, `max_tokens 0`, and an address such as `not a url`, and the next chat failed.
+  `hachi schedule add --deliver-to webhok`, or `webhook` without an address, was accepted, and each run dropped its result.
+  `hachi secrets --set A=1 --delete B` ignored the `--set`, `hachi set KEY=` said "Saved", `hachi setup --tier bogus` was saved as `lightning`, and `--permission-tier bogus` ended in a traceback.
+- Root cause: Each command took the text as it was, and only the code that used the value later could tell that it was wrong.
+- Fix: `config-set` checks the model, the token limit, and the address, which it reads as setup does.
+  `Scheduler.add` refuses a delivery that would drop the result, also when the agent makes the schedule, and `hachi schedule add` refuses a `--webhook-url` that has no use.
+  The setup tiers are choices of the options, and the two commands for secrets refuse what they would ignore.
+  Nothing is saved when a value is refused.
+- Avoid: Check a value where it enters, and refuse an option that you would ignore.
+- Locked by: `tests/unit/cli/test_refused_values.py`.

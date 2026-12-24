@@ -21,9 +21,9 @@ from hachi.cli.wizard._providers import (
     PROVIDER_CATALOG,
     _build_provider_options,
     _configured_provider_for_quickstart,
-    _normalize_base_url,
     _prompt_custom_endpoint,
     _provider_label,
+    normalize_base_url,
 )
 from hachi.cli.wizard._screen import _SetupScreen
 from hachi.core.config import (
@@ -325,7 +325,7 @@ def _choose_provider(
 
     # "Custom / self-hosted" is collected here, then folded into the ordinary
     # openai-compatible flow so the rest of setup is identical.
-    custom_base_url = _normalize_base_url(base_url) if base_url else None
+    custom_base_url = normalize_base_url(base_url) if base_url else None
     if chosen_kind == CUSTOM_ENDPOINT_KIND:
         custom_base_url, model = _resolve_custom_endpoint(inputs, base_url)
         chosen_kind = "openai-compatible"
@@ -370,7 +370,7 @@ def _provider_at_an_address(kind: str) -> str:
 def _resolve_custom_endpoint(inputs: _SetupInputs, base_url: str | None) -> tuple[str, str | None]:
     """Take the custom endpoint from --base-url, or ask for it."""
     if base_url:
-        return _normalize_base_url(base_url), (inputs.model or "").strip() or None
+        return normalize_base_url(base_url), (inputs.model or "").strip() or None
     if inputs.yes:
         raise ValueError(
             "The custom provider needs an endpoint. Pass --base-url, e.g. "

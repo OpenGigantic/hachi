@@ -19,7 +19,9 @@ from hachi.cli.launch import _launch_assistant
 from hachi.core.config import (
     DEFAULT_MODEL,
     OnboardingService,
+    PermissionTier,
     SettingsFileError,
+    SetupTier,
     find_chosen_provider,
     find_ready_provider,
     get_hachi_paths,
@@ -37,6 +39,19 @@ from hachi.gateway.workspace import (
 )
 
 console = Console()
+
+_SETUP_TIER_OPTION = typer.Option(
+    None,
+    "--tier",
+    case_sensitive=False,
+    help="Setup tier. Default: the tier you have, or lightning.",
+)
+_PERMISSION_TIER_OPTION = typer.Option(
+    None,
+    "--permission-tier",
+    case_sensitive=False,
+    help="Permission tier. Default: the tier you have, or guided.",
+)
 
 
 def onboard() -> None:
@@ -337,18 +352,8 @@ def reauth() -> None:
 
 
 def setup(
-    tier: str | None = typer.Option(
-        None,
-        "--tier",
-        help="Setup tier: lightning, recommended, enhanced, power. Default: the tier you have, "
-        "or lightning.",
-    ),
-    permission_tier: str | None = typer.Option(
-        None,
-        "--permission-tier",
-        help="Permission tier: sandbox, guided, unrestricted. Default: the tier you have, "
-        "or guided.",
-    ),
+    tier: SetupTier | None = _SETUP_TIER_OPTION,
+    permission_tier: PermissionTier | None = _PERMISSION_TIER_OPTION,
 ) -> None:
     """Run or resume setup without launching a session.
 
@@ -357,7 +362,7 @@ def setup(
     ensure_workspace()
 
     service = OnboardingService()
-    tier = tier or service.resume_state().selected_tier or "lightning"
+    chosen_tier = tier or service.resume_state().selected_tier or "lightning"
     answers: dict[str, object] = {}
     if find_chosen_provider(service) is None:
         answers["provider"] = find_ready_provider(service) or {
@@ -367,7 +372,7 @@ def setup(
         }
     if permission_tier is not None:
         answers["permission_tier"] = permission_tier
-    service.apply_setup(service.build_tier_plan(tier, answers))
+    service.apply_setup(service.build_tier_plan(chosen_tier, answers))
     permissions = permissions_in_force()
     provider = load_effective_config().provider
 

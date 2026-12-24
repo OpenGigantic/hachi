@@ -225,21 +225,20 @@ def test_windows_arrow_menu_reads_console_keys_and_selects_option(
 
 def test_normalize_base_url_accepts_http_and_bare_hosts() -> None:
     assert (
-        wizard_providers._normalize_base_url("http://127.0.0.1:1234/v1")
+        wizard_providers.normalize_base_url("http://127.0.0.1:1234/v1")
         == "http://127.0.0.1:1234/v1"
     )
     assert (
-        wizard_providers._normalize_base_url("https://llm.internal/v1/")
-        == "https://llm.internal/v1"
+        wizard_providers.normalize_base_url("https://llm.internal/v1/") == "https://llm.internal/v1"
     )
     # A bare host:port is what people paste; default it to http for local use.
-    assert wizard_providers._normalize_base_url("127.0.0.1:11434/v1") == "http://127.0.0.1:11434/v1"
+    assert wizard_providers.normalize_base_url("127.0.0.1:11434/v1") == "http://127.0.0.1:11434/v1"
 
 
 @pytest.mark.parametrize("bad", ["file:///etc/passwd", "ftp://example.com/v1", "gopher://x", ""])
 def test_normalize_base_url_rejects_non_http_schemes(bad: str) -> None:
     with pytest.raises(ValueError):
-        wizard_providers._normalize_base_url(bad)
+        wizard_providers.normalize_base_url(bad)
 
 
 def test_custom_provider_entry_is_in_step_one() -> None:

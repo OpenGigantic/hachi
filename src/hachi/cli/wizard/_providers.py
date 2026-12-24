@@ -169,7 +169,7 @@ def _provider_label(kind: str, *, is_custom: bool = False) -> str:
     return next((spec.label for spec in PROVIDER_CATALOG if spec.kind == kind), kind)
 
 
-def _normalize_base_url(raw: str) -> str:
+def normalize_base_url(raw: str) -> str:
     """Validate a user-supplied endpoint URL, defaulting a bare host to http.
 
     Only http(s) are accepted. The endpoint is called with the user's credentials
@@ -188,7 +188,7 @@ def _normalize_base_url(raw: str) -> str:
             f"Unsupported scheme '{parsed.scheme}'. Use http:// for a local service "
             "or https:// for a remote one."
         )
-    if not parsed.netloc:
+    if not parsed.hostname or " " in parsed.netloc:
         raise ValueError("The base URL needs a host, e.g. http://127.0.0.1:1234/v1")
     return value.rstrip("/")
 
@@ -204,7 +204,7 @@ def _prompt_custom_endpoint(console: Console) -> tuple[str, str]:
             console=console,
         ).strip()
         try:
-            base_url = _normalize_base_url(raw)
+            base_url = normalize_base_url(raw)
         except ValueError as exc:
             console.print(f"  [yellow]{exc}[/yellow]")
             continue

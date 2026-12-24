@@ -280,6 +280,13 @@ def _parse_tier(value: str) -> PermissionTier:
     return cast("PermissionTier", value)
 
 
+def _parse_token_limit(value: str) -> int:
+    limit = int(value)
+    if limit < 1:
+        raise ValueError("a reply needs at least 1 token")
+    return limit
+
+
 def _set_switch(cfg: ResolvedConfig, key: str, value: str) -> None:
     """Turn the "Ask before…" switch that *key* names on or off."""
     if value not in ("true", "false"):
@@ -288,7 +295,14 @@ def _set_switch(cfg: ResolvedConfig, key: str, value: str) -> None:
 
 
 def _set_address(provider: ProviderSettings, base_url: str) -> str | None:
-    """Change the address of *provider*, and say so if that drops its key or headers."""
+    """Change the address of *provider*, and say so if that drops its key or headers.
+
+    An empty address stands for the provider's own.
+    """
+    from hachi.cli.wizard import normalize_base_url
+
+    if base_url.strip():
+        base_url = normalize_base_url(base_url)
     before = provider.model_copy()
     apply_connection_answers(provider, {"base_url": base_url}, kind_changed=False)
     credentials = [(p.api_key_env, p.api_key_ref, p.headers) for p in (before, provider)]
@@ -307,13 +321,15 @@ def _change_setting(cfg: ResolvedConfig, key: str, value: str) -> str | None:
     if key == "provider.model":
         from hachi.core.llm import set_chat_model
 
-        return set_chat_model(cfg, value)
+        if not value.strip():
+            raise ValueError("a model needs a name")
+        return set_chat_model(cfg, value.strip())
     if key == "provider.base_url":
         return _set_address(cfg.provider, value)
     if key == "permissions.tier":
         cfg.permissions.tier = _parse_tier(value)
     elif key == "agent.max_tokens":
-        cfg.agent.max_tokens = int(value)
+        cfg.agent.max_tokens = _parse_token_limit(value)
     elif key == "limits.max_session_cost_usd":
         cfg.limits.max_session_cost_usd = parse_cost_cap(value, key)
     elif key in _switch_keys(cfg):
