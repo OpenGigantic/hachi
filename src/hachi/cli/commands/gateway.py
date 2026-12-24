@@ -26,6 +26,7 @@ from hachi.cli.gateway_server import (
     _resolve_gateway_auth_token,
     _run_gateway_http_server,
     _start_log_file,
+    _start_wake_worker,
     _wait_for_gateway_readiness,
     _wait_until_interrupted,
 )
@@ -92,8 +93,9 @@ def _start_serve_gateway(
     # Publish the active runtime so resume.py can rehydrate cold-start sessions.
     set_active_runtime(runtime)
 
+    plane = _build_gateway_control_plane(runtime=runtime, support=runtime)
     server = GatewayHTTPServer(
-        _build_gateway_control_plane(runtime=runtime, support=runtime),
+        plane,
         host=host,
         port=port,
         auth_token=auth_token,
@@ -109,6 +111,7 @@ def _start_serve_gateway(
         set_active_runtime(None)
         raise
     runtime.start_schedules()
+    _start_wake_worker(plane)
     return server, base_url, runtime, auth_token
 
 

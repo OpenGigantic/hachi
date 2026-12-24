@@ -9,8 +9,12 @@ from __future__ import annotations
 
 import datetime
 import sqlite3
+from contextlib import ExitStack
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+from hachi.core.storage import LiveMarks
 
 if TYPE_CHECKING:
     import threading
@@ -21,6 +25,7 @@ _COLUMNS = {
     "runs": "INTEGER NOT NULL DEFAULT 0",
     "surface": "TEXT",
 }
+_FILE = "SELECT file FROM pragma_database_list WHERE name = 'main'"
 _INDEX = (
     "CREATE INDEX IF NOT EXISTS idx_sessions_gateway_session_id ON sessions(gateway_session_id)"
 )
@@ -77,6 +82,8 @@ class SessionLinks:
         self._conn = conn
         self._lock = lock
         self._runs: dict[str, int] = {}  # The run that this store's agent started, by saved id.
+        self._open = LiveMarks(Path(f"{self._conn.execute(_FILE).fetchone()[0]}.open"))
+        self._held = ExitStack()
         if self._missing_columns():
             self._add_columns()
 
@@ -201,6 +208,32 @@ class SessionLinks:
             return None
         run, total_tokens, total_cost_usd, title, surface = row
         return ReopenedSession(run, total_tokens, total_cost_usd, bool(title), surface)
+
+    def hold(self, saved_id: str, run: int) -> None:
+        """Show other processes that this store's agent has a conversation open.
+
+        That lasts until :meth:`release`, or until the process ends.
+
+        Args:
+            saved_id: The conversation.
+            run: The agent's run, or 0 for an agent without a gateway session. The agent
+                with the newest one is who has the conversation open.
+        """
+        self._held.enter_context(self._open.hold(saved_id, run))
+
+    def release(self) -> None:
+        """End what :meth:`hold` began."""
+        self._held.close()
+
+    def is_open_elsewhere(self, session_id: str, least_run: int = 0) -> bool:
+        """Return whether the agent that has a conversation open is another process's.
+
+        Args:
+            session_id: The conversation, by its saved id or its gateway session's id.
+            least_run: 1 to count only agents that serve a gateway session.
+        """
+        saved = self.find(session_id)
+        return saved is not None and self._open.is_held_elsewhere(saved.saved_id, least_run)
 
     def is_carried_on(self, saved_id: str) -> bool:
         """Return whether another agent has carried on a conversation of this store's agent.

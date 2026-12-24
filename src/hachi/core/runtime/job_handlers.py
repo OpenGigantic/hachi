@@ -464,6 +464,7 @@ def _emit_file_extracted(
 def handle_resume_run(
     run_id: str = "",
     result: dict[str, Any] | None = None,
+    retry_of: str = "",
     **_kwargs: Any,
 ) -> str:
     """Durable handler to resume a WAITING run.
@@ -478,7 +479,7 @@ def handle_resume_run(
     try:
         from hachi.core.runtime.resume import resume_run
 
-        resume_run(run_id, result)
+        resume_run(run_id, result, *filter(None, [retry_of]))
         return f"resumed:{run_id}"
     except Exception as exc:
         logger.error("handle_resume_run: failed to resume %r: %s", run_id, exc)

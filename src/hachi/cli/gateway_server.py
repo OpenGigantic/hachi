@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     from hachi.jobs.queue import JobQueue, ResidentWorkerThread
 
 console = Console()
+logger = logging.getLogger(__name__)
 
 #: How long one readiness request may take before the probe retries, in seconds.
 _READINESS_REQUEST_TIMEOUT_SECONDS = 2.0
@@ -404,8 +406,9 @@ def _start_gateway_server(
     if runtime is not None:
         set_active_runtime(runtime)
 
+    plane = _build_gateway_control_plane(runtime=runtime, support=support)
     server = GatewayHTTPServer(
-        _build_gateway_control_plane(runtime=runtime, support=support),
+        plane,
         host=host,
         port=port,
         auth_token=auth_token,
@@ -418,8 +421,17 @@ def _start_gateway_server(
         raise
     if runtime is not None:
         runtime.start_schedules()
+        _start_wake_worker(plane)
 
     return server, f"http://{host}:{bound_port}", runtime
+
+
+def _start_wake_worker(plane: GatewayControlPlane) -> None:
+    """Start the wake queue's worker, because no chat may be open when a task's time comes."""
+    try:
+        plane.resolve_wake_queue()
+    except (sqlite3.Error, OSError):  # Hachi starts without it.
+        logger.warning("Could not start the worker for tasks that wait", exc_info=True)
 
 
 def _bind_runtime_wake_queue(cp: GatewayControlPlane, runtime: _InProcessGatewayRuntime) -> None:

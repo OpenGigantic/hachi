@@ -1,4 +1,4 @@
-"""Workflow Management Tools
+"""Workflow management tools.
 
 Provides tools for the agent to manage long-running, multi-step workflows.
 The suspend tool signals the ExecutionLoop to end the current turn; the
@@ -8,6 +8,7 @@ gateway layer persists RunState and arms the WaitConditionRegistry.
 from __future__ import annotations
 
 from hachi.core.agent import SuspendWorkflow, ToolRegistry
+from hachi.core.runtime.wake_times import read_wake_time
 
 
 def register_workflow_tools(registry: ToolRegistry) -> None:
@@ -23,7 +24,14 @@ def register_workflow_tools(registry: ToolRegistry) -> None:
         The loop catches SuspendWorkflow, ends the turn cleanly, and the gateway
         layer persists RunState(WAITING) + arms the WaitConditionRegistry so the
         run can be resumed when the wait condition is satisfied.
+
+        A wait for a time that can't be used is refused, so that the model can correct it.
         """
+        if wait_kind == "time":
+            try:
+                wait_key = read_wake_time(wait_key).isoformat()
+            except ValueError as exc:
+                return f"The workflow was not suspended: {exc}"
         raise SuspendWorkflow(
             reason=reason,
             wait_kind=wait_kind,

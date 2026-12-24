@@ -2,11 +2,11 @@
 
 Code outside this package imports only the names below. The modules inside are
 private: ``_atomic_io`` writes files so a crash never leaves half of one,
-``_file_lock`` serializes writers across processes, ``_checkpoints`` keeps the
-copies that undo restores, ``_migrations`` upgrades SQLite schemas,
-``_damaged_databases`` finds a damaged one and moves it aside, ``_full_text`` sets how
-SQLite searches text, ``_files`` stores and scans uploaded files, and ``_file_text`` reads
-their text.
+``_file_lock`` serializes writers across processes, ``_live_marks`` shows them what a
+running process holds, ``_checkpoints`` keeps the copies that undo restores,
+``_migrations`` upgrades SQLite schemas, ``_damaged_databases`` finds a damaged one and
+moves it aside, ``_full_text`` sets how SQLite searches text, ``_files`` stores and scans
+uploaded files, and ``_file_text`` reads their text.
 """
 
 from typing import TYPE_CHECKING
@@ -63,6 +63,7 @@ if TYPE_CHECKING:
         split_unspaced,
         split_unspaced_words,
     )
+    from hachi.core.storage._live_marks import LiveMarks
     from hachi.core.storage._migrations import apply_migrations
 
 _EXPORTS = {
@@ -107,6 +108,7 @@ _EXPORTS = {
     "read_words": "_full_text",
     "split_unspaced": "_full_text",
     "split_unspaced_words": "_full_text",
+    "LiveMarks": "_live_marks",
     "apply_migrations": "_migrations",
 }
 
@@ -120,6 +122,7 @@ __all__ = [
     "FileMetaStore",
     "FilePipeline",
     "FileTooLargeError",
+    "LiveMarks",
     "LocalStorageProvider",
     "NoOpScanner",
     "NotWritableError",

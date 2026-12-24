@@ -144,6 +144,16 @@ Until 1.0, a minor version can include breaking changes.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
+- Saving a setting or closing the chat while a resumed task runs no longer leaves the old tool servers running, and a closed chat gets its digest.
+- A resumed task that something cut off, such as a stop, a spending cap, a failed model call, or a crash, waits again, and the web UI says why.
+  You can wake it once more, and the model then checks what is already done.
+  Before, such a task stayed `running` for good, or counted as completed or failed, and couldn't be woken again.
+- A task that waits in a chat you closed can't be woken any more: the wake is refused with a reason and the task is cancelled, instead of running where nobody can read it.
+- Deleting a chat while its resumed task runs deletes that task too, with the reason that the model gave for it.
+- With two Hachi open on one computer, such as `hachi serve` and the terminal chat, the one that has the chat open carries on its resumed task.
+  Before, the other one could do it, so the chat didn't know about it, or `hachi run --repl` could make the wake have no effect.
+- A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
+  Before, it waited until you woke it.
 
 ## 0.4.0 - 2026-12-23
 

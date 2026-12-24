@@ -64,6 +64,16 @@ class TurnEnding:
     text: str
     notice: str = ""
 
+    @property
+    def cause(self) -> str:
+        """Why the turn didn't finish its task, without what a chat should reply.
+
+        It is empty for a finished turn. Only the notice of a spending limit names a setting,
+        so that one is the cause as it is.
+        """
+        names_setting = self.outcome is TurnOutcome.SPENDING_LIMIT
+        return self.notice if names_setting else what_happened(self.outcome)
+
     def as_one_text(self) -> str:
         """Return the text and the notice together, for a chat that shows only text."""
         return "\n\n".join(filter(None, (self.text.strip(), self.notice)))

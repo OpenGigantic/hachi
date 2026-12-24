@@ -1681,6 +1681,7 @@ export function Work() {
           budget: r.budget,
           spent: r.spent,
           meta: r.meta,
+          result: r.problem,
         }),
       );
     }
@@ -1783,6 +1784,7 @@ export function Work() {
         return;
       }
       showToast('Run is not in a waiting state, so it cannot wake', 'blocked');
+      void loadWork();
     })();
   };
 

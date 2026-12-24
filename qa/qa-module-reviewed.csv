@@ -625,3 +625,8 @@ tests/unit/tools/test_reading_long_files.py,Files & Workspace
 tests/unit/tools/test_schedule_answers.py,Jobs & Scheduling
 tests/unit/tools/test_session_search_tool.py,Search & Retrieval
 tests/unit/tools/test_terminal_approvals.py,Security & Trust
+tests/integration/test_wakes_in_two_processes.py,Jobs & Scheduling
+tests/integration/test_woken_tasks.py,Jobs & Scheduling
+tests/unit/core/storage/test_live_marks.py,Persistence & Data Integrity
+tests/integration/test_timed_waits.py,Jobs & Scheduling
+tests/unit/core/runtime/test_wake_times.py,Jobs & Scheduling

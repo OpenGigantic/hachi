@@ -1819,12 +1819,26 @@ export interface paths {
          * Wake a WAITING run
          * @description Wake a WAITING run by resolving its wait condition.
          *
+         *     The run goes on in its own conversation, with ``result`` as what it waited for, and
+         *     is ``completed`` when that turn has finished. If something cuts the turn off, such as
+         *     a stop, a spending limit, a failed model call, or a crash, the run is ``waiting``
+         *     again and its ``detail`` says why. Hachi doesn't repeat it by itself, because the
+         *     turn can have done a part of the task. Wake the run once more to go on: the model
+         *     is then told to check what is already done.
+         *
          *     Enqueues a durable ``resume_run`` job on the process-level job queue
          *     (ADR-0004) when wired, falling back to inline execution in bare
          *     control-plane test harnesses.
          *
+         *     A run that waits for a time needs no wake: it goes on then, or at the next start of
+         *     Hachi if that is later.
+         *
+         *     If several Hachi share a home, the one that has the chat open carries on the task.
+         *     If none has, any of them does it that serves chats.
+         *
          *     Returns ``{"status": "waking", "run_id": "..."}``. If the run is not WAITING,
-         *     returns 409.
+         *     returns 409. Closing a chat is final, so the wake of a task in a closed chat gets a
+         *     409 too, and cancels the run.
          */
         post: operations["post_run_wake_runs__run_id__wake_post"];
         delete?: never;

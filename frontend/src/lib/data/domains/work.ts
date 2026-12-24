@@ -82,6 +82,7 @@ interface GatewayRunStateView {
   wait_key?: string | null;
   wait_timeout_at?: string | null;
   resume_cursor?: number;
+  detail?: string;
   updated_at: string;
 }
 
@@ -278,6 +279,7 @@ function adaptDurableRun(raw: GatewayRunStateView): Run | null {
     meta: `durable/${raw.status}`,
     owner: raw.wait_kind ?? 'runtime',
     when,
+    problem: raw.detail || undefined,
   };
 }
 
@@ -302,7 +304,7 @@ function adaptDurableFailure(raw: GatewayRunStateView): FailedTask | null {
     status: raw.status,
     when,
     cost: 0,
-    error: raw.status === 'cancelled' ? 'Run cancelled' : 'Durable run failed',
+    error: raw.detail || (raw.status === 'cancelled' ? 'Run cancelled' : 'Durable run failed'),
     owner: raw.wait_kind ?? 'runtime',
     waitingOn: raw.wait_key ?? undefined,
   };
