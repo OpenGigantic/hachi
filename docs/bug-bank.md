@@ -8407,7 +8407,8 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: `ls *.pdf | wc -l` was refused with advice on how to write a PDF, and `npm test` with advice on how to calculate over a file.
 - Root cause: The advice from BB-791 depended on the word "pdf" alone, and every other command got the advice about `query_file`.
-- Fix: `suggest_file_tool` looks at the program: one that lists files gets `find_files`, one that works on text gets `query_file`, and others get no advice.
+- Fix: `suggest_file_tool` looks at the program that a command starts with: one that lists files gets `find_files`, one that works on text gets `query_file`, and others get no advice.
+  A program behind a pipe, such as in `docker ps | grep web`, doesn't count.
 - Avoid: Give advice only for the task that you recognize.
 - Locked by: `test_advice_fits_the_refused_command`.
 
@@ -8430,6 +8431,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   If only the gateway's answer got lost, the page said that a chat couldn't restart.
   Reject while Apply still ran said "Nothing was written", although the file had the change.
   After a restart, a line with a form feed came back as two lines.
+  After Reject, the page still called the change applied, and its Revert button had nothing to revert.
 - Root cause: After BB-781, any text other than the patch's counted as the old one, and any error as a chat that couldn't restart.
   The page didn't wait for an apply that was still running.
   The gateway split lines at more characters than a line feed, and the patch didn't show which one it was.
@@ -8503,3 +8505,33 @@ The agent pays far more attention to a comment beside the function than to a doc
   A `UNION` of `*` over files with their columns in another order is refused, because it would put names below prices.
 - Avoid: When advice after a refusal names a tool, try that tool on the refused job.
 - Locked by: `test_questions_about_several_files.py`.
+
+### BB-817: Changing one value of a table rewrote the others
+
+- Symptom: `CASE WHEN id = 1 THEN 1.75 ELSE price END AS price`, saved over the file, also turned `2.00` into `2` and `n/a` into nothing, and cut long decimals.
+  `SELECT * FROM data AS t` did the same to a column called `t`.
+  Whole lines that were chosen with the help of `data` were saved with quotes around each line.
+  A CSV file with more than 500 columns was saved as a table of numbered lines.
+- Root cause: After BB-796, a column that a question calculates was written new in every row.
+  Regular expressions found the new names, and they took the name of a table or the word after a bracket for one.
+  A question that read a table too was never seen as one for lines.
+- Fix: `read_new_names` reads the things that a `SELECT` asks for, and tells a calculation from a choice such as `CASE` or `COALESCE`.
+  A row is looked up by all its values first, then by the unchanged ones, then value by value.
+  A file that can't be read as a table says so.
+- Avoid: Don't read SQL with one regular expression, and test names that are also words of the language.
+- Locked by: `test_a_changed_value_leaves_the_others_as_they_are`, `test_a_column_can_be_called_like_a_word_of_the_question`, `test_whole_lines_can_be_chosen_by_a_column`, `test_a_file_that_is_no_table_is_not_saved_as_one`.
+
+### BB-818: Regular commas, first rows of amounts, and app versions were still misread
+
+- Symptom: `1,5;2,5` was divided at the commas, and so was a tab-separated file with `1,200` in every row.
+  A table without names lost its first row if that had `1,200` or a time in it.
+  3.1 and 3.10 counted as one in a column called `app_version`.
+  `passed / total` answered 0 without a word about whole numbers, because the note looked for "total".
+  A filter on amounts such as `1,200` compared letters, and the answer about the saved file didn't say so.
+- Root cause: The checks of BB-797 and BB-799 compared the number of cells before the order of the separators, took any text above numbers for a name, and searched names and comments for words of the language.
+- Fix: The first separator that divides every row is right.
+  An amount in the first row means that it holds values.
+  A version is a word in the name, also after an underscore, if the values have decimals.
+  Names, texts, and comments are taken out before a question is checked, and a saved answer names the texts that it compared.
+- Avoid: Try a rule about files on files where the exception is in every row.
+- Locked by: `test_regular_commas_in_the_cells_do_not_divide_them`, `test_a_first_row_of_values_is_not_taken_for_names`, `test_versions_are_counted_apart`, `test_only_a_division_is_a_division`, `test_a_saved_comparison_with_a_text_is_mentioned`.
