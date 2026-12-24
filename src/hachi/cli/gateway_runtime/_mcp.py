@@ -247,7 +247,7 @@ class _MCPMixin(_RuntimeBase):
         # Apply live to every agent (tools appear/disappear without a restart).
         applied_live = False
         with self._agents_lock:
-            agents = list(self._agents.values())
+            agents = self._every_agent()
         for agent in agents:
             if hasattr(agent, "set_mcp_tools_active"):
                 try:
@@ -287,7 +287,7 @@ class _MCPMixin(_RuntimeBase):
         # 1. Tear down the live connection + tools so the inventory drops it now.
         removed_live = False
         with self._agents_lock:
-            agents = list(self._agents.values())
+            agents = self._every_agent()
         for agent in agents:
             if hasattr(agent, "remove_mcp_server_live"):
                 try:

@@ -219,8 +219,8 @@ class ResidentWorkerThread:
     """Daemon thread that continuously drains a JobQueue via a JobWorker.
 
     Start once at agent boot; ``AgentSession._drain_job_queue()`` becomes a
-    no-op while this thread is running. On shutdown, ``stop()`` signals the
-    thread to exit and joins it with a short timeout.
+    no-op while this thread is running. On shutdown, ``request_stop()`` lets it take
+    no further job, and ``stop()`` also waits a short time for the one that runs.
 
     When the queue is idle (``execute_one`` returns False), the thread also runs
     a periodic retention sweep every ``retention.sweep_interval_seconds`` seconds
@@ -245,6 +245,7 @@ class ResidentWorkerThread:
         self._retention = retention or RetentionSettings()
         self._last_sweep: float = 0.0  # initialized in _run so first idle fires the sweep
         self._stop_event = threading.Event()
+        self._stop_requested_at: float | None = None
         self._thread = threading.Thread(
             target=self._run,
             daemon=True,
@@ -255,9 +256,25 @@ class ResidentWorkerThread:
         self._thread.start()
         logger.debug("ResidentWorkerThread started")
 
+    def request_stop(self) -> None:
+        """Take no further job, without waiting. The jobs that are left stay in the queue.
+
+        A signal handler can call this, because it takes no lock that a job can hold.
+        """
+        if self._stop_requested_at is None:
+            self._stop_requested_at = time.monotonic()
+            self._stop_event.set()
+
     def stop(self, timeout: float = 2.0) -> None:
-        self._stop_event.set()
-        self._thread.join(timeout=timeout)
+        """Take no further job, and wait for the one that runs.
+
+        Args:
+            timeout: How long to wait at most, counted from the first request to stop. So
+                threads that were all asked before share the time (BB-584).
+        """
+        self.request_stop()
+        asked_at = self._stop_requested_at or time.monotonic()
+        self._thread.join(timeout=max(0.0, asked_at + timeout - time.monotonic()))
         logger.debug("ResidentWorkerThread stopped (alive=%s)", self._thread.is_alive())
 
     @property
@@ -266,6 +283,8 @@ class ResidentWorkerThread:
 
     def _run(self) -> None:
         self._last_sweep = time.monotonic()
+        # An agent that started too late for a Hachi that stops ends in this time (BB-583).
+        self._stop_event.wait(self._poll_interval)
         while not self._stop_event.is_set():
             try:
                 ran = self._worker.execute_one()

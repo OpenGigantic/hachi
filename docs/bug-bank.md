@@ -6420,3 +6420,112 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The first session of a process saves the missing digests of the 20 newest conversations that never ended.
 - Avoid: Work that happens at the end needs a catch-up at the next start, because the end can fail to come.
 - Locked by: `tests/integration/test_digests_after_a_kill.py`.
+### BB-580: A saved setting hid the turn that ran from everything that ends or follows a session
+
+- Symptom: After a provider or a permission setting was saved during an answer, Stop and closing the session didn't reach that answer.
+  It ran to its end, with every model call.
+  When the gateway stopped, the answer, its question, and its cost were lost.
+  A web page got nothing more of the answer, and the session's cost stayed at its old value until the next message.
+- Root cause: The save starts a new agent for each session, and the old one finishes its turn (BB-220).
+  `interrupt_session`, `close_connection`, and `shutdown` looked only at the new agents, and each agent had an event log of its own.
+- Fix: They reach every agent of the session, the retired ones too, and a replacement and a retirement are one step.
+  The new agent goes on in the event log of the old one, and gets the turn and its cost as soon as the turn ends.
+  Turning an MCP server off or removing it reaches the retired agents too.
+- Avoid: Use `_agents_of` or `_every_agent` for what has to reach a running turn.
+  `_agents` has only the agents for the next one.
+- Locked by: `tests/integration/test_endings_after_a_settings_change.py`.
+
+### BB-581: An OpenAI client got a 400 when the gateway stopped its request
+
+- Symptom: When the gateway stopped during a chat completion, the client got a 400 with `Unknown session_id`, which blames the request, instead of the 503 with the code `cancelled`.
+- Root cause: The shutdown removes the request's agent first, and the endpoint still read the turn's events from it.
+  That raised the error for a session that never existed, before the endpoint looked at the turn's outcome.
+- Fix: A stopping runtime says that it is stopping when it has no agent for an id, and the endpoint takes that for the end of the events.
+- Avoid: Don't use the error for an unknown id when the runtime has thrown the agent away itself.
+- Locked by: `test_an_openai_client_learns_that_its_request_was_stopped`.
+
+### BB-582: A stopping gateway started new sessions and paid answers
+
+- Symptom: While `hachi serve` ended its sessions, which can take seconds, a new session or an OpenAI request got a new agent and a paid answer, and a long answer was cut off with a 500 error.
+  A message to an open session got a 400 with `Unknown session_id`.
+  So did a message that waited for the answer before it, and it wasn't saved.
+- Root cause: The runtime had no state for stopping.
+  It emptied its list of agents, and then took new ones, which nobody shut down.
+- Fix: `TurnGate` closes before the first turn is stopped.
+  After that, a new session or message gets a 503 with the code `service_unavailable`, also when its agent was still starting.
+  The shutdown then waits until every message that came in before has its answer.
+- Avoid: Close the entrance before you empty the room.
+- Locked by: `tests/integration/test_requests_while_the_gateway_stops.py`.
+
+### BB-583: Paid calls started after the signal to stop
+
+- Symptom: `hachi serve` with several sessions made up to five more model calls after `SIGTERM`, one for the facts in each message whose answer it had just stopped.
+  It then ended before most of them had an answer, so the next start paid for them again.
+- Root cause: The sessions end one after the other, and each one stopped its worker only at its turn.
+  All workers share one queue, so those of the other sessions took the new jobs.
+- Fix: `AgentSession.end_turns` also calls `ResidentWorkerThread.request_stop`, and the shutdown tells every session, scheduled run, and wake worker first.
+  The jobs stay in the queue, and the first session or scheduled run of the next start runs them.
+  A Stop from a person ends only the turn, so its facts are still saved at once.
+- Avoid: Stop everything that takes from a shared queue before you put the last jobs into it.
+- Locked by: `test_no_search_for_facts_starts_after_the_stop`, `test_a_turn_that_a_person_stops_still_gives_its_facts`.
+
+### BB-584: Each session with a background call made the stop two seconds longer
+
+- Symptom: With six sessions whose search for facts was in progress, `hachi serve` needed 12.7 seconds to stop.
+  Docker kills after 10 seconds, so the last sessions got no digest and no end.
+- Root cause: `ResidentWorkerThread.stop` waited up to two seconds for each session, one after the other.
+- Fix: Its time counts from the first request to stop, which all sessions get together.
+  The wait for the last turn of a session and for a scheduled run counts from there too.
+- Avoid: Give waits that follow each other one deadline, and start it when the signal comes.
+- Locked by: `test_sessions_with_background_calls_share_one_deadline`.
+
+### BB-585: A sub-agent that did nothing before a spending limit reported success
+
+- Symptom: When a spending limit stopped a sub-agent after its first reply, and that reply had a sentence before its tool call, the report said `success` with one iteration, although no tool had run.
+  Without the sentence, it said `error`.
+- Root cause: The status counted the messages of the model.
+  Since BB-564, a reply that a limit cuts short stays in the history with its text, so it counted as a step.
+- Fix: `count_whole_steps` leaves out a step that ends with the note about the spending limit.
+- Avoid: Decide whether work was done from what ran, not from whether the model wrote something.
+- Locked by: `test_a_sub_agent_whose_first_tool_never_ran_reports_an_error`.
+
+### BB-586: What a stopped sub-agent's call cost was lost
+
+- Symptom: After a stop while a sub-agent of `delegate_task` waited for its model, the session and the day had only the main agent's calls in four of five runs.
+- Root cause: The turn ends at once, and the sub-agent notes its call up to 0.25 seconds later.
+  Only `delegate_parallel_tasks` saved what came in after that.
+- Fix: `TurnToolGuard` saves the late spending of any tool that its turn stopped waiting for.
+  Python waits for the tool's thread before the process ends.
+- Avoid: Whoever gives up on a tool saves what that tool still spends.
+- Locked by: `test_the_call_of_a_sub_agent_that_a_stop_ended_counts`.
+
+### BB-587: A stopping chat bot didn't stop the first turn of a sender
+
+- Symptom: A signal in the first tenth of a second after somebody's first message let `hachi channel` run for 10 more seconds, and it paid for an answer.
+- Root cause: `GatewaySessionRunner.interrupt` canceled the turns that ran at that moment.
+  An agent that was still starting wasn't in its list yet, and the start of a turn clears an earlier cancel.
+- Fix: `interrupt` ends the turns of every agent for good, and an agent that has just started looks whether the bot stops.
+- Avoid: `loop.cancel()` stops one turn.
+  When the program ends, use `end_turns`, and reach what starts after it too.
+- Locked by: `tests/integration/test_channel_stops.py`.
+
+### BB-588: A signal just after a turn failed was forgotten
+
+- Symptom: When the model's call failed and SIGTERM came a moment later, `hachi run --repl` showed the error and waited for the next message.
+  `hachi schedule run-due` started the next schedule and ended with status 0, and `run-now` and a single task ended as failed instead of interrupted.
+- Root cause: The callers of `finish_first` looked at `is_requested` only after a block that gave a result.
+  When the block raised, the error skipped that check, and the signal had been used up.
+- Fix: The chat and the single task use `finish_turn_first`, which raises `KeyboardInterrupt` after a signal in either case.
+  The schedule commands pass their own `PendingStop`, so they record the failed run and then stop.
+- Avoid: Code that goes on after an error must check for a stop on the error path too.
+- Locked by: `tests/integration/test_stop_after_a_failed_turn.py`.
+
+### BB-589: Closing the full-screen chat during an answer could still start a paid call
+
+- Symptom: After Ctrl+Q, SIGINT, or SIGTERM during an answer, a search for facts or a title sometimes began while the app closed, and Hachi then waited 2 more seconds for it.
+- Root cause: The app stopped the turn as Escape does, which leaves the session open and lets its facts be saved.
+  The gateway in the same process heard of the end only after the app had closed, and a worker looks for jobs every half second.
+- Fix: The app calls `when_leaving` first, and the launcher passes the gateway's `begin_shutdown`.
+  The job stays in the queue for the next start (BB-583).
+- Avoid: An app that ends its own gateway tells it so before it stops anything.
+- Locked by: `test_leaving_the_full_screen_chat_starts_no_search_for_facts`.

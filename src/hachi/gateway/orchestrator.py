@@ -17,6 +17,7 @@ import importlib.util
 import logging
 import os
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
@@ -168,7 +169,7 @@ from hachi.tools.search_tools import register_search_tools_for
 logger = logging.getLogger(__name__)
 
 # A stopped turn that is still connecting to its model ends after up to 10 seconds.
-_LAST_TURN_SECONDS = 12.0
+LAST_TURN_SECONDS = 12.0
 
 
 @dataclass(slots=True)
@@ -424,6 +425,7 @@ class AgentSession:
     # The memory backend: it searches, and builds each turn's long-term memory block.
     _memory_provider: MemoryProvider | None = None
     surface: str = "cli"  # Where the session's messages are typed.
+    _ending_since: float | None = None  # When the session was first told to end.
 
     def __init__(
         self,
@@ -1046,8 +1048,12 @@ class AgentSession:
         self._resident_worker = worker
 
     def _drain_job_queue(self) -> None:
-        """Drain the queue synchronously as a fallback; no-op while the resident worker runs."""
-        if self._resident_worker and self._resident_worker.is_running:
+        """Drain the queue synchronously as a fallback; no-op while the resident worker runs.
+
+        A session that ends leaves its jobs in the queue for the next start (BB-583).
+        """
+        worker = self._resident_worker
+        if worker and (worker.is_running or self._is_ending.is_set()):
             return
         if not self._job_worker:
             return
@@ -1275,14 +1281,24 @@ class AgentSession:
     def end_turns(self) -> None:
         """Stop the running turn and any later one, because the session is about to end.
 
-        The turn is saved with what it has, most often within a second. A signal handler can
-        call this, because it takes no lock that the turn can hold.
+        The turn is saved with what it has, most often within a second. No background job
+        starts any more either. A signal handler can call this, because it takes no lock that
+        the turn can hold.
         """
+        if self._ending_since is None:
+            self._ending_since = time.monotonic()
         self._is_ending.set()
+        if self._resident_worker is not None:
+            self._resident_worker.request_stop()
 
     def _wait_for_last_turn(self) -> None:
-        """Let a turn that runs in another thread save what it has, before the store closes."""
-        if self._chat_lock.acquire(timeout=_LAST_TURN_SECONDS):
+        """Let a turn that runs in another thread save what it has, before the store closes.
+
+        The time counts from the request to end, so that sessions that end together share it.
+        """
+        begun = self._ending_since or time.monotonic()
+        left = max(0.0, begun + LAST_TURN_SECONDS - time.monotonic())
+        if self._chat_lock.acquire(timeout=left):
             self._chat_lock.release()
         else:
             logger.warning("shutdown: the last turn didn't end in time, so it isn't saved")
@@ -1679,9 +1695,10 @@ class AgentSession:
 
         self._record_last_spend()
         # End the persistent session
+        has_ended = True
         if self._session_store and self._session_id:
             try:
-                self._session_store.end_session(self._session_id)
+                has_ended = self._session_store.end_session(self._session_id)
                 self._session_store.shutdown()
             except Exception:
                 # Log session store shutdown errors instead of swallowing them.
@@ -1730,15 +1747,20 @@ class AgentSession:
                 logger.warning("shutdown: failed to close browser controller", exc_info=True)
 
         self.integrations.shutdown()
-        self._emit_event(MCP_SHUTDOWN, {"server_count": self.mcp_manager.server_count})
+        server_count = self.mcp_manager.server_count
         self.mcp_manager.shutdown()
-        self._emit_event(
-            SESSION_SHUTDOWN,
-            {
-                "session_id": self._session_id,
-                "timestamp": now_iso(),
-            },
-        )
+        self._report_shutdown(server_count, has_ended=has_ended)
+
+    def _report_shutdown(self, server_count: int, *, has_ended: bool) -> None:
+        """Emit the last events of the session, unless another agent carries it on.
+
+        That agent writes to the same event log (BB-580).
+        """
+        if has_ended:
+            self._emit_event(MCP_SHUTDOWN, {"server_count": server_count})
+            self._emit_event(
+                SESSION_SHUTDOWN, {"session_id": self._session_id, "timestamp": now_iso()}
+            )
 
 
 # ==========================================

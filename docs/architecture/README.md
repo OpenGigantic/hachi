@@ -178,7 +178,8 @@ The TUI and gateway consume these via `RuntimeReadModels`, so there is no direct
 
 FastAPI control plane exposing:
 
-- `POST /sessions`: create a session (lazy-boots the agent)
+- `POST /sessions`: create a session (lazy-boots the agent).
+  While the gateway stops, it answers this and every new message with a 503, `service_unavailable`, and starts nothing.
 - `POST /sessions/{id}/messages`: send a message; returns JSON.
   After a restart, the owner's first message to a saved session starts its agent again.
   `outcome` says how the turn ended, and `notice` says why when there is no answer from the model.
@@ -193,6 +194,8 @@ FastAPI control plane exposing:
   Give each event to the message of its turn, not to the message on the screen.
   A turn goes on when its readers leave, so a client can come back to it.
   The events of the running turn are kept until it ends, up to 20,000, so a client that comes back gets the answer from its start.
+  A settings change starts a new agent for each session, which goes on in the same event log.
+  The turn that runs ends in the old agent.
   A failed turn isn't saved: the history has it only until another turn is saved or the gateway stops.
 - `GET  /health`: liveness probe
 - `POST /v1/chat/completions`: chat completions for OpenAI clients.

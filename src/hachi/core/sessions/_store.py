@@ -294,7 +294,7 @@ class SessionStore:
             ).fetchall()
         return {str(row["id"]): str(row["owner_token_hash"]) for row in rows}
 
-    def end_session(self, session_id: str) -> None:
+    def end_session(self, session_id: str) -> bool:
         """Mark a session as ended and record the final turn count.
 
         Flushes any pending message writes first so the turn count is accurate.
@@ -302,10 +302,13 @@ class SessionStore:
 
         Args:
             session_id: The session to close.
+
+        Returns:
+            Whether the session has ended.
         """
         self.flush_sync()
         if self.links.is_carried_on(session_id):
-            return
+            return False
         now = datetime.datetime.now(datetime.UTC).isoformat()
 
         with self._lock:
@@ -323,6 +326,7 @@ class SessionStore:
             self._conn.commit()
 
         logger.debug("Session ended: %s (%d turns)", session_id, turns)
+        return True
 
     def set_session_title(self, session_id: str, title: str) -> None:
         """Set (or overwrite) the human-readable title for a session.

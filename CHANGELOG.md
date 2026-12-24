@@ -15,8 +15,15 @@ Until 1.0, a minor version can include breaking changes.
   Before, the command ran on for up to two minutes.
 - A time limit of more than two minutes for commands in the permissions has an effect.
 - `hachi serve` answers a client whose turn it stops, instead of closing the connection with a 500 error.
+  An OpenAI client gets a 503 with the code `cancelled`, and a message that was still waiting is saved too.
+- While `hachi serve` stops, it refuses new sessions and messages with a 503, and no longer starts a paid answer that it can't finish.
+- A stop, and closing the full-screen chat, start no further paid call in the background: the search for facts in your last messages waits for the next start.
+- `hachi serve` stops in about 2 seconds when many sessions still have work in the background, instead of 2 seconds for each, so Docker no longer kills it.
+- `hachi channel` stops in about a second too when the first message of a chat has just arrived, and doesn't pay for an answer that it can't send.
 - `hachi schedule run-now` and `run-due` end in order on Ctrl+C or `SIGTERM`, keep the run, and exit with status 130.
+- A stop that comes just as an answer fails ends `hachi run`, `hachi run --repl`, and `hachi schedule run-due` too, instead of being forgotten.
 - `SIGINT` from another program closes the full-screen chat.
+- Saving a provider or permission setting during an answer no longer hides that answer: Stop, closing the chat, and leaving Hachi reach it, and the web UI shows the rest of it.
 - The text that had arrived before a spending limit ended an answer stays in the chat.
 - A message after an answer that you stopped before its first word works with providers that don't accept two questions in a row.
 - `hachi quickstart` and the agent's own settings tool change the model that chats use, also after you picked one in the web UI.
@@ -42,6 +49,8 @@ Until 1.0, a minor version can include breaking changes.
 - When Hachi refuses an action in Telegram or another chat app because nobody can approve it there, it says where you can.
 - A conversation that you reload or resume shows again which tools each answer used, in the web chat and the terminal UI.
   `hachi session show --json` lists them too.
+- Stopping an answer while a sub-agent waits for its model counts what that call cost.
+- A sub-agent that reached a spending limit before its first tool ran reports an error, also when it had written a sentence before.
 - The history of a chat and `/model` in the web chat name the model that answers, also when a list or a fallback chose it.
 - A list in `[routing.capabilities]` keeps working when one of its models has no key or a broken server address.
   Hachi also starts when such an address is in `[provider]` or belongs to a list for titles or summaries.

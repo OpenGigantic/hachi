@@ -41,6 +41,7 @@ class Model:
     fails: bool = False
     hold: threading.Event | None = None  # It answers a chat when this is set.
     preamble: tuple[str, ...] = ()  # It sends these pieces before it waits and answers.
+    tokens: int = 1_000  # What it reports for each request, and again for each answer.
 
     def user_texts(self) -> list[str]:
         """Return the text of each user message in the last request."""
@@ -55,8 +56,6 @@ class Model:
 
 
 def _model_server(model: Model) -> ThreadingHTTPServer:
-    usage = {"prompt_tokens": 1_000, "completion_tokens": 1_000}
-
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -80,6 +79,7 @@ def _model_server(model: Model) -> ThreadingHTTPServer:
                     self.wfile.flush()
                 if model.hold is not None:
                     assert model.hold.wait(timeout=20)
+                usage = {"prompt_tokens": model.tokens, "completion_tokens": model.tokens}
                 chunks = [{"choices": [{"delta": delta}]}, {"choices": [], "usage": usage}]
                 lines = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
                 payload = lines + "data: [DONE]\n\n"

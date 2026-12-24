@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, replace
+from operator import attrgetter
 from typing import TYPE_CHECKING
 
 from hachi.core.llm import Message
 from hachi.gateway._session_conversation import count_other_turns
 
 if TYPE_CHECKING:
+    from hachi.core.events import SessionStateSnapshot
     from hachi.gateway.orchestrator import AgentSession
+
+logger = logging.getLogger(__name__)
 
 
 def carry_session(old: AgentSession, fresh: AgentSession) -> None:
@@ -31,6 +36,50 @@ def carry_session(old: AgentSession, fresh: AgentSession) -> None:
     fresh.before_first_turn = _Takeover(old, fresh)
 
 
+def share_events(old: AgentSession, fresh: AgentSession) -> None:
+    """Let *fresh* continue the event log of *old*, because the log belongs to the session.
+
+    A client follows the session, not an agent. The turn that still runs in *old* goes on in
+    the same log, with the numbers that the client expects (BB-580).
+    """
+    fresh._read_models.continue_in(old._read_models)
+    fresh._read_models = old._read_models
+
+
+def catch_up(fresh: AgentSession) -> None:
+    """Give *fresh* the turn that has just ended in the agent that it replaces.
+
+    Its first turn does this again. Until then the session would report neither the turn nor
+    what it cost.
+
+    Args:
+        fresh: The session's agent, which has not run a turn yet.
+    """
+    if isinstance(fresh.before_first_turn, _Takeover):
+        try:
+            fresh.before_first_turn.catch_up()
+        except Exception:  # The turn has its answer, which a failed report must not replace.
+            logger.exception("A replaced agent's last turn isn't in its session's report")
+
+
+def session_state_of(agent: AgentSession, agents: list[AgentSession]) -> SessionStateSnapshot:
+    """Return what a session does, with what it has cost so far.
+
+    Each agent counts from what the session had cost when that agent started, so the one that
+    answers has the highest total.
+
+    Args:
+        agent: The session's agent.
+        agents: The same one, and those that it replaces and that can still answer.
+    """
+    state = agent.snapshot_session_state()
+    states = [state, *(each.snapshot_session_state() for each in agents if each is not agent)]
+    spent = max(states, key=attrgetter("estimated_cost_usd"))
+    return replace(
+        state, total_tokens=spent.total_tokens, estimated_cost_usd=spent.estimated_cost_usd
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _Takeover:
     """What an agent does before its first turn in a session that another agent had."""
@@ -39,9 +88,12 @@ class _Takeover:
     fresh: AgentSession
 
     def __call__(self) -> None:
+        self.catch_up()
+        self.fresh.before_first_turn = None
+
+    def catch_up(self) -> None:
         count_other_turns(self.fresh)
         _hand_over(self.old, self.fresh)
-        self.fresh.before_first_turn = None
 
 
 def _hand_over(old: AgentSession, fresh: AgentSession) -> None:

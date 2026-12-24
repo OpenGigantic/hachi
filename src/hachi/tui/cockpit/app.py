@@ -27,6 +27,7 @@ import signal
 import sys
 import threading
 import time
+from typing import TYPE_CHECKING
 
 from textual.app import App
 
@@ -34,6 +35,9 @@ from hachi.tui.cockpit.data import CockpitData
 from hachi.tui.cockpit.screen import CockpitScreen
 from hachi.tui.cockpit.views.chat import ChatView
 from hachi.tui.theme import HACHI_THEME
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # A second Ctrl+C within this time closes the app.
 _CTRL_C_SECONDS = 3.0
@@ -158,6 +162,7 @@ class CockpitApp(App[None]):
         base_url: str | None = None,
         token: str | None = None,
         resume_session_id: str | None = None,
+        when_leaving: Callable[[], None] = lambda: None,
     ) -> None:
         """Create the CockpitApp.
 
@@ -165,6 +170,8 @@ class CockpitApp(App[None]):
             base_url: Gateway base URL. If None, runs in offline/placeholder mode.
             token: Optional bearer token for the gateway.
             resume_session_id: The saved conversation to show and carry on, if any.
+            when_leaving: Called as soon as the app is about to close, before it stops the
+                running turn. A gateway that ends with the app can start nothing new from then.
         """
         super().__init__()
 
@@ -185,6 +192,7 @@ class CockpitApp(App[None]):
         self._resume_session_id = resume_session_id
         self._ctrl_c_at = -math.inf
         self._leaves_when_ready = False
+        self._when_leaving = when_leaving
 
     async def on_mount(self) -> None:
         """Register the hachi theme, push the cockpit screen, and load a saved conversation."""
@@ -219,6 +227,7 @@ class CockpitApp(App[None]):
         self._start_leaving()
 
     def _start_leaving(self) -> None:
+        self._when_leaving()
         self.run_worker(self._leave(), group="quit", exclusive=True)
 
     async def _leave(self) -> None:

@@ -422,8 +422,11 @@ def _start_gateway_server(
     return server, f"http://{host}:{bound_port}", runtime
 
 
-def _bind_runtime_wake_queue(cp: GatewayControlPlane) -> None:
-    """Wire a lazy wake JobQueue + resident worker onto *cp* for while no session is live."""
+def _bind_runtime_wake_queue(cp: GatewayControlPlane, runtime: _InProcessGatewayRuntime) -> None:
+    """Wire a lazy wake JobQueue + resident worker onto *cp* for while no session is live.
+
+    The worker takes no job any more once *runtime* begins to stop.
+    """
     holder: list[tuple[JobQueue, ResidentWorkerThread]] = []
     holder_lock = threading.Lock()
 
@@ -440,6 +443,7 @@ def _bind_runtime_wake_queue(cp: GatewayControlPlane) -> None:
             if not holder:
                 queue = SQLiteJobQueue()
                 worker = ResidentWorkerThread(JobWorker(queue, registry=build_job_registry()))
+                runtime.gate.when_closed(worker.request_stop)
                 worker.start()
                 holder.append((queue, worker))
             return holder[0][0]
@@ -563,5 +567,5 @@ def _build_gateway_control_plane(
                 bulk_reader=runtime.get_all_session_owners,
             )
         )
-        _bind_runtime_wake_queue(cp)
+        _bind_runtime_wake_queue(cp, support)
     return cp
