@@ -30,15 +30,6 @@ def few_places(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HACHI_GATEWAY_MAX_SESSIONS", str(_PLACES))
 
 
-def _open_chats(gateway: Gateway, count: int) -> list[str]:
-    """Open chats one after the other, each with a message of its own, and return their ids."""
-    chats = []
-    for number in range(count):
-        chats.append(gateway.open_session())
-        gateway.say(chats[-1], f"message {number}")
-    return chats
-
-
 def _wait_for_requests(world: World, count: int) -> None:
     """Wait until the model has got that many messages in all."""
     for _attempt in range(1_000):
@@ -51,7 +42,7 @@ def _wait_for_requests(world: World, count: int) -> None:
 @pytest.mark.usefixtures("few_places")
 def test_a_full_gateway_opens_a_new_chat_and_carries_on_the_old_ones(world: World) -> None:
     with run_gateway() as gateway:
-        chats = _open_chats(gateway, 2 * _PLACES)
+        chats = gateway.open_chats(2 * _PLACES)
 
         for number, chat in enumerate(chats):
             gateway.say(chat, "again")
@@ -63,7 +54,7 @@ def test_a_full_gateway_opens_a_new_chat_and_carries_on_the_old_ones(world: Worl
 @pytest.mark.usefixtures("world", "few_places")
 def test_the_chat_that_was_quiet_the_longest_rests() -> None:
     with run_gateway() as gateway:
-        first, second, third = _open_chats(gateway, _PLACES)
+        first, second, third = gateway.open_chats(_PLACES)
         gateway.say(first, "again")
         fourth = gateway.open_session()
 
@@ -95,9 +86,9 @@ def test_a_chat_that_answers_does_not_rest(world: World) -> None:
 def test_a_client_that_follows_a_resting_chat_misses_nothing() -> None:
     """It keeps its place in the events, whoever sends the next message."""
     with run_gateway() as gateway:
-        chat = _open_chats(gateway, 1)[0]
+        chat = gateway.open_chats(1)[0]
         seen = gateway.events(chat)[-1]["sequence"]
-        _open_chats(gateway, _PLACES)
+        gateway.open_chats(_PLACES)
         assert chat not in gateway.runtime._agents
         assert gateway.events(chat, after=seen) == []
 
@@ -114,7 +105,7 @@ def test_a_client_that_follows_a_resting_chat_misses_nothing() -> None:
 def test_a_chat_without_a_message_yet_can_rest_too(world: World) -> None:
     with run_gateway() as gateway:
         unused = gateway.open_session()
-        _open_chats(gateway, _PLACES)
+        gateway.open_chats(_PLACES)
         assert unused not in gateway.runtime._agents
 
         gateway.say(unused, "hello")
@@ -126,7 +117,7 @@ def test_a_chat_without_a_message_yet_can_rest_too(world: World) -> None:
 def test_a_sender_in_a_channel_keeps_the_conversation(world: World) -> None:
     with run_gateway() as gateway:
         gateway.plane.complete_chat("my name is Ada", session_key="telegram:1")
-        _open_chats(gateway, _PLACES)
+        gateway.open_chats(_PLACES)
 
         gateway.plane.complete_chat("what is my name?", session_key="telegram:1")
 
@@ -136,7 +127,7 @@ def test_a_sender_in_a_channel_keeps_the_conversation(world: World) -> None:
 @pytest.mark.usefixtures("world", "few_places")
 def test_a_resting_chat_still_belongs_to_its_owner() -> None:
     with run_gateway() as gateway:
-        chat = _open_chats(gateway, _PLACES + 1)[0]
+        chat = gateway.open_chats(_PLACES + 1)[0]
 
         stranger = gateway.http.post(
             f"/sessions/{chat}/messages",
@@ -154,7 +145,7 @@ def test_a_chat_that_waits_for_approval_does_not_rest() -> None:
         chat = gateway.open_session()
         asking = pool.submit(gateway.call_tool, chat, "read_file", path="/etc/hosts")
         request = wait_for_request(gateway)
-        _open_chats(gateway, _PLACES + 1)
+        gateway.open_chats(_PLACES + 1)
 
         gateway.http.post(f"/approvals/{request}", json={"action": "deny"}).raise_for_status()
 
@@ -165,7 +156,7 @@ def test_a_chat_that_waits_for_approval_does_not_rest() -> None:
 def test_most_quiet_chats_rest_long_before_the_gateway_is_full() -> None:
     """Each one that is awake has a thread and five files, and macOS allows 256 files."""
     with run_gateway() as gateway:
-        chats = _open_chats(gateway, 25)
+        chats = gateway.open_chats(25)
 
         assert set(gateway.runtime._agents) == set(chats[-20:])
 
@@ -174,7 +165,7 @@ def test_most_quiet_chats_rest_long_before_the_gateway_is_full() -> None:
 def test_the_gateway_stays_ready_when_its_newest_chat_is_closed() -> None:
     """Its worker thread ended with it, and the health check took that for a crash (BB-703)."""
     with run_gateway() as gateway:
-        _older, newest = _open_chats(gateway, 2)
+        _older, newest = gateway.open_chats(2)
         gateway.http.delete(f"/sessions/{newest}").raise_for_status()
 
         readiness = gateway.http.get("/readiness").json()
@@ -212,5 +203,5 @@ def test_the_agents_of_closed_chats_do_not_pile_up_in_memory() -> None:
 
 
 def _open_and_close(gateway: Gateway, count: int) -> None:
-    for chat in _open_chats(gateway, count):
+    for chat in gateway.open_chats(count):
         gateway.http.delete(f"/sessions/{chat}").raise_for_status()

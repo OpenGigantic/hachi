@@ -213,7 +213,7 @@ def test_reload_agents_returns_promptly_and_defers_old_agent_shutdown() -> None:
     _register(runtime, "reload-A", old_agent)
     old_session_lock = runtime._chat_locks["reload-A"]
 
-    def _boot_fresh(_session_id: str) -> MagicMock:
+    def _boot_fresh(_session_id: str, _saved_id: str) -> MagicMock:
         fresh_agent_booted.set()
         return fresh_agent
 

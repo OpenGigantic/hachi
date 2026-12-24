@@ -7391,3 +7391,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   An error of Hachi's files or databases is answered with 507 and the cause, without the path.
 - Avoid: When something isn't saved, tell the person in the same place where they would look for it.
 - Locked by: `tests/integration/test_full_disk.py`.
+
+### BB-709: A saved setting could replace a chat's conversation with an empty one
+
+- Symptom: You saved a setting while a chat that had rested was opening again.
+  The chat answered once more, and after its next rest it knew nothing of what was said before.
+  Of two settings that were saved at the same moment, an open chat could keep the old value of one.
+- Root cause: The reload worked through a list of the open chats that it had made at its start.
+  For a chat that wasn't open any more it started an agent without the saved conversation, and that agent took over the chat's id.
+  Two reloads ran at the same time, and the one that finished second threw its agents away.
+- Fix: The reload skips a chat whose agent has changed, names the saved conversation when it starts an agent, and waits for another reload to end.
+- Avoid: Check again before you act on a list that was made before a slow step.
+- Locked by: `tests/integration/test_reload_races.py`.
