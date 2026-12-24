@@ -8394,3 +8394,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: It reads the store that the key was last saved in, so the command says that the keychain can't be used.
 - Avoid: When a read finds nothing, check every kind of store before you say that nothing is there.
 - Locked by: `test_a_key_in_a_locked_keychain_isnt_called_unset`.
+
+### BB-803: The note after unset blamed the shell for a line in a file
+
+- Symptom: `hachi unset` said that the variable was "still set in the current shell session" when it came from Hachi's own `.env`, so a new shell couldn't help.
+- Root cause: Hachi loads its `.env` and the one of the current folder into its environment when it starts, and the note looked only at the environment.
+- Fix: The note compares the value with both files.
+  It says nothing about a line that was just removed, and it names the `.env` file of the folder.
+- Avoid: Before you tell a person where a variable comes from, check the files that Hachi loads.
+- Locked by: `test_a_line_that_was_removed_isnt_called_a_variable_of_the_shell`, `test_a_line_in_the_env_file_of_the_folder_is_named_as_that`.

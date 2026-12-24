@@ -313,6 +313,25 @@ def test_a_rejected_key_stays_in_no_store_that_hachi_can_open(last: str) -> None
     assert NAME not in [row.get("name") for row in create_default_secret_store().list_metadata()]
 
 
+@pytest.mark.parametrize("in_use", ["dotenv", "keyring"])
+def test_a_line_that_was_removed_isnt_called_a_variable_of_the_shell(
+    monkeypatch: pytest.MonkeyPatch, in_use: str
+) -> None:
+    """BB-803: Hachi loads its own .env when it starts, so a new shell changes nothing."""
+    with in_env_file():
+        save(OLD)
+    if in_use == "keyring":
+        save(NEW)
+    monkeypatch.setenv(NAME, OLD)  # What the start of Hachi makes of the line.
+
+    with with_env("HACHI_SECRET_STORE", in_use):
+        result = run("unset", NAME)
+
+    assert result.exit_code == 0, result.output
+    assert OLD not in env_file().read_text(encoding="utf-8")
+    assert "shell" not in result.output
+
+
 @pytest.mark.parametrize("command", DELETES)
 def test_a_line_that_a_person_typed_with_spaces_goes_too(command: list[str]) -> None:
     """BB-800: Hachi loads such a line when it starts, so a delete has to find it."""
@@ -323,6 +342,36 @@ def test_a_line_that_a_person_typed_with_spaces_goes_too(command: list[str]) -> 
 
     assert result.exit_code == 0, result.output
     assert env_file().read_text(encoding="utf-8") == f"OTHER = kept\n# {NAME}=\n"
+
+
+def test_a_variable_of_the_shell_is_still_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    with in_env_file():
+        save(OLD)
+        monkeypatch.setenv(NAME, "sk-made-up-shell")
+        result = run("unset", NAME)
+
+    assert result.exit_code == 0, result.output
+    assert "is still set in the current shell session" in shown(result)
+
+
+@pytest.mark.parametrize("is_saved", [True, False])
+def test_a_line_in_the_env_file_of_the_folder_is_named_as_that(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, is_saved: bool
+) -> None:
+    """BB-803: Hachi also loads the .env file of the folder that it starts in."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(f"{NAME}=sk-made-up-project\n", encoding="utf-8")
+    monkeypatch.chdir(project)
+    monkeypatch.setenv(NAME, "sk-made-up-project")
+    if is_saved:
+        save(OLD)
+
+    result = run("unset", NAME)
+
+    assert result.exit_code == (0 if is_saved else 1), result.output
+    assert "shell" not in result.output
+    assert str(project / ".env") in result.output.replace("\n", "")
 
 
 def test_a_key_in_a_locked_keychain_isnt_called_unset() -> None:
