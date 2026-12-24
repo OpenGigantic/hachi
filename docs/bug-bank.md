@@ -8469,3 +8469,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   An OpenAI vision model that is limited is now waited for in the same way.
 - Avoid: Look for every caller when you bound a wait, not only the one from the report.
 - Locked by: `test_view_image_waits_about_a_minute_for_a_limited_model` and `test_view_image_outlasts_a_short_limit`.
+
+### BB-814: A rule without dates in TZ gave a zone without summer time
+
+- Symptom: With `TZ=CET-1CEST` or `TZ=GMT0BST`, Hachi took the zone Africa/Algiers or Africa/Abidjan, which differs from the clock of the computer on 238 of 366 days.
+- Root cause: For such a rule, the C library uses the dates of the USA, and no zone in Europe has those.
+  Without a zone that fits all year, the first one with today's offset was taken (BB-790).
+- Fix: `_offset_matched_timezone` takes the zone that differs from the clock on the fewest days, which are 21 for both rules.
+  For `AEST-10AEDT`, it still finds no zone with summer time, because the dates of the USA are in the winter of Australia.
+- Avoid: When nothing fits exactly, take what is closest, and not the first that fits in one respect.
+- Locked by: `test_a_rule_without_dates_gets_a_zone_with_summer_time`.
