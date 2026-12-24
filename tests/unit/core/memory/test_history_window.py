@@ -31,10 +31,13 @@ def _ask(memory: MemoryManager, question: str, answer: str = "Noted.") -> None:
     memory.add_message(Message(role="assistant", content=answer))
 
 
-def _use_tool(memory: MemoryManager, number: int, result: str | list[dict[str, Any]]) -> None:
+def _use_tool(
+    memory: MemoryManager, number: int, result: str | list[dict[str, Any]], remark: str = ""
+) -> None:
     call = {"type": "tool_use", "id": f"c{number}", "name": "look", "input": {"at": number}}
     found = {"type": "tool_result", "tool_use_id": f"c{number}", "content": result}
-    memory.add_message(Message(role="assistant", content=[call]))
+    said = [{"type": "text", "text": remark}] if remark else []
+    memory.add_message(Message(role="assistant", content=[*said, call]))
     memory.add_message(Message(role="user", content=[found]))
 
 
@@ -275,6 +278,23 @@ def test_noted_steps_leave_with_their_calls() -> None:
     assert 'look({"at": 1})' in left
     assert "wall" not in left
     assert memory.estimate_token_count() < 1_000
+
+
+def test_the_steps_stay_until_the_model_has_answered_with_notes() -> None:
+    """BB-841: after an answer that never came, its remark before that counted as the notes."""
+    memory = MemoryManager()
+    memory.add_message(Message(role="user", content="Add up the numbers in the rooms."))
+    for number in range(1, 40):
+        _use_tool(memory, number, "wall " * 700 + f"room {100 + number}", "I look at the next.")
+        memory.prepare_for_turn()
+        if "Write down now" in str(memory.history[-1].content):
+            break
+    before = _text(memory)
+
+    memory.prepare_for_turn()  # Another try of the same step.
+
+    assert _text(memory) == before
+    assert "room 101" in before
 
 
 def test_the_notes_survive_when_the_conversation_is_shortened_later() -> None:

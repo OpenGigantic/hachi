@@ -8866,3 +8866,31 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: For a deletion, the refusal says that `replace_all` deletes all of `old_text`.
 - Avoid: A refusal that can be wrong has to name the way for the right case.
 - Locked by: `test_a_block_can_go_after_a_failed_try`.
+
+### BB-841: A second try could lose the results that the model was working on
+
+- Symptom: In a long turn, the second try after too much thinking (BB-831) could come without the earlier results and pictures, and it told the model that they were recorded.
+- Root cause: The memory had just asked for notes about these results, and the second try ran its housekeeping again.
+  It took the remark from the step before for the notes, because the empty answer isn't in the history.
+- Fix: As long as the newest message holds the request for notes, the memory takes nothing out.
+  The note for the model speaks of one of its tries, because it stays for the rest of the turn.
+- Avoid: Anything that runs before a model call has to give the same result if the call is repeated.
+- Locked by: `test_the_steps_stay_until_the_model_has_answered_with_notes`.
+
+### BB-842: A good picture was called refused, with the reason of another file
+
+- Symptom: When the model looked at several pictures at once and the provider refused one of them, `view_image` could say the same about a good one.
+- Root cause: The memory for the pictures of a model kept one refusal for all requests, and it didn't say which pictures it is about.
+  Between the start of a request and its check, another thread could set it.
+- Fix: A refusal keeps the pictures of its request, and only counts for a chat that has all of them.
+- Avoid: What several threads share has to say what it is about.
+- Locked by: `test_a_refusal_is_only_about_the_pictures_of_its_request`.
+
+### BB-843: A model without credit hid the limit of the other one
+
+- Symptom: The first model had reached its limit for the day, and the second one had no credit.
+  The turn asked both three times, and then it only spoke of the credit.
+- Root cause: After BB-822, each error that often passes came before a long limit, and missing credit has the same status as a limit.
+- Fix: Missing credit doesn't count as a failure that passes.
+- Avoid: Tell missing credit apart wherever a status 429 is judged.
+- Locked by: `test_a_model_without_credit_does_not_hide_a_long_limit`.

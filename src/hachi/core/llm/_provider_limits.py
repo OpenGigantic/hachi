@@ -96,13 +96,15 @@ def worth_waiting_for(errors: Sequence[Exception]) -> Exception:
 
     A model that is only limited or unwell for a time answers later, whatever is wrong with
     the others (BB-811). A limit that lasts too long to wait for comes after that, so it
-    doesn't hide a failure that is often over soon (BB-822).
+    doesn't hide a failure that is often over soon (BB-822). An account without credit isn't
+    such a failure (BB-843).
     """
     limited = [error for error in errors if is_limited_for_a_time(error)]
     limited.sort(key=lambda error: read_wait(error) or 0.0)
     if limited and read_wait(limited[0]) != math.inf:
         return limited[0]
-    passing = (error for error in reversed(errors) if error not in limited and may_pass(error))
+    others = [error for error in reversed(errors) if error not in limited]
+    passing = (error for error in others if may_pass(error) and read_status(error) != 429)
     return next(passing, limited[0] if limited else errors[-1])
 
 

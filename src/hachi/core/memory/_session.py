@@ -778,6 +778,8 @@ class MemoryManager:
             The number of results that were removed or shortened.
         """
         newest = self._history[-1]
+        if _checkpoint.asks_for_notes(newest):
+            return 0  # The model gets another try, and hasn't written them yet (BB-841).
         is_in_task = _checkpoint.has_tool_result(newest)
         if self._notes_asked and is_in_task and _checkpoint.has_text(self._history[-2]):
             before = len(self._history)

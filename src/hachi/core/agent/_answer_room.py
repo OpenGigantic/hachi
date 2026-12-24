@@ -13,9 +13,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _NOTE = (
-    "Your last try ended without an answer, because your thinking left no room for one. Think "
-    "only briefly now. Don't write out rows, lists, or files while you think: call a tool that "
-    "does the work, or write them straight into the answer."
+    "One of your tries in this turn ended without an answer, because your thinking left no room "
+    "for one. Think only briefly now. Don't write out rows, lists, or files while you think: call "
+    "a tool that does the work, or write them straight into the answer."
 )
 
 

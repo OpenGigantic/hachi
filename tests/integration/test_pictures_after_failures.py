@@ -15,6 +15,7 @@ from hachi.core.llm import (
     BaseLLMClient,
     Message,
     OpenAICompatibleClient,
+    PictureRefusedError,
     require_pictures,
 )
 from hachi.gateway.orchestrator import AgentSession
@@ -195,6 +196,21 @@ def test_a_picture_of_a_new_call_is_sent_even_if_it_was_refused_before(
         client.generate([_result("AAAA")])
 
     assert [_count(request) for request in chosen.requests] == [1, 0, 1]
+
+
+def test_a_refusal_is_only_about_the_pictures_of_its_request(chosen: ModelServer) -> None:
+    """BB-842: of several pictures that were looked at once, a good one was called refused."""
+    client = _openai(chosen)
+    question, good = Message(role="user", content="Look."), _result("AAAA")
+    client.generate([question, good])
+    chosen.scripted = lambda request: _error(400) if "BBBB" in str(request["body"]) else None
+
+    with require_pictures():
+        with pytest.raises(PictureRefusedError):
+            client.generate([question, _result("BBBB")])
+        client.generate([question, good])
+
+    assert [_count(request) for request in chosen.requests] == [1, 1, 1]
 
 
 def test_a_sub_agent_does_not_bring_refused_pictures_back(chosen: ModelServer) -> None:
