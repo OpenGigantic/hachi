@@ -15,7 +15,7 @@ from hachi.core.config import (
     default_config,
     ensure_directories,
     get_hachi_paths,
-    load_effective_config,
+    load_usable_config,
     lock_settings,
     permissions_in_force,
     save_permission_tier,
@@ -160,12 +160,13 @@ def ensure_workspace() -> None:
 
 
 def load_config() -> dict[str, Any]:
-    """Load the effective Hachi configuration.
+    """Load the settings for a new session, with the defaults for what no source sets.
 
-    Falls back to defaults if not found.
+    Raises:
+        SettingsFileError: If Hachi can't use the settings file.
     """
     ensure_workspace()
-    return load_effective_config().model_dump(mode="python", exclude_none=True)
+    return load_usable_config().model_dump(mode="python", exclude_none=True)
 
 
 def install_optional_skill_pack(pack_id: str) -> list[Path]:

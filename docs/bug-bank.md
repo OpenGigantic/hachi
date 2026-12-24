@@ -6273,3 +6273,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   A default provider that a person chose stays chosen when a later setup names the tier `lightning`.
 - Avoid: Put into a setup plan only what the person named, also when the value looks the same.
 - Locked by: `test_a_provider_that_nobody_named_stays_as_it_is`, `test_a_model_that_was_named_goes_to_the_same_server`, `test_keeping_the_provider_in_the_menu_keeps_all_of_it`, `test_a_chosen_default_is_still_chosen_after_setup_ran_again`, `test_a_tier_for_one_run_is_not_saved`.
+
+### BB-605: A typo in the settings file sent chats to another company
+
+- Symptom: After a typo in any section of `settings.toml`, a new chat in a running gateway, a schedule, a channel, `hachi session retitle`, a background job, and the web UI's skill editor used Anthropic's model.
+  With an Anthropic key in the environment, private text went there, and without the spending caps in the file.
+- Root cause: `load_effective_config` goes on with the defaults when the file can't be parsed, and only `hachi` and `hachi run` checked the file first.
+- Fix: `load_usable_config` raises a `SettingsFileError` for such a file.
+  Every place that builds a model client or reads the caps uses it.
+- Avoid: Read the settings with `load_usable_config` before you call a model or spend money.
+- Locked by: `tests/integration/test_broken_settings_file.py`.

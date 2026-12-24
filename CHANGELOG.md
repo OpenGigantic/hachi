@@ -38,6 +38,8 @@ Until 1.0, a minor version can include breaking changes.
   Saving another setting no longer writes them into `settings.toml`.
 - `hachi setup` and `hachi quickstart --yes` keep the provider you chose, with its model, address, key, and headers.
   Before, `hachi setup --permission-tier sandbox` could replace a server of your own with Anthropic.
+- While `settings.toml` can't be read, Hachi calls no model, and says which line is wrong.
+  Before, new chats in a running gateway, schedules, and channels went to the default provider, without your spending caps.
 
 ## 0.4.0 - 2026-12-23
 

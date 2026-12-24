@@ -2856,3 +2856,23 @@ Why.
 ADR-0006 keeps other providers on the chat completions interface.
 OpenAI's other interface, Responses, would allow tools together with reasoning, and needs its own client.
 DeepSeek without thinking works as `deepseek-chat` did.
+
+## A settings file that can't be read stops every model call (2026-12-24)
+
+Found.
+Issue 7 decided that Hachi warns about a malformed `settings.toml` and goes on with the defaults.
+The defaults name Anthropic and no spending caps.
+A typo in any section therefore sent the next chat to another company if its key was in the environment, and without the caps (BB-605).
+
+Decided.
+The decision of Issue 7 stays for commands that only show or check something.
+Nothing that calls a model starts while the file can't be read: no chat in a terminal, a new session in the gateway, a channel, or a schedule, and no background job, title, or skill change.
+Each says which file and line is wrong, and names `hachi config-validate`.
+The gateway reports that it isn't ready.
+A session that is already open keeps the settings it started with, so its chat goes on.
+Code that calls a model or spends money reads its settings with `load_usable_config`, and `load_effective_config` stays for the rest.
+
+Why.
+Hachi can't know which provider the person chose, or what they allow it to spend, while the file can't be read.
+Not answering costs a minute, and a private text sent to the wrong company can't be taken back.
+A value of the wrong kind stopped these calls before this decision (BB-373), so both kinds of mistakes now act the same.

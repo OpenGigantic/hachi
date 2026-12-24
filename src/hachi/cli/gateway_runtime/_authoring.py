@@ -8,7 +8,7 @@ from typing import Any
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.config import (
     get_hachi_paths,
-    load_effective_config,
+    load_usable_config,
 )
 from hachi.core.security import create_default_secret_store
 from hachi.gateway.control_plane import GatewayProtocolError
@@ -136,7 +136,7 @@ class _AuthoringMixin(_RuntimeBase):
         original = file_path.read_text(encoding="utf-8")
 
         # Build provider config from current effective config.
-        config = load_effective_config()
+        config = load_usable_config()
         provider_config = config.provider.model_dump()
 
         try:

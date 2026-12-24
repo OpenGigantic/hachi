@@ -96,7 +96,7 @@ class TestAuthoringGenerate:
         target = "hachi.core.llm._client.create_llm_client"
         monkeypatch.setattr(target, lambda *a, **kw: fake_client)
         monkeypatch.setattr(
-            "hachi.cli.gateway_runtime._authoring.load_effective_config",
+            "hachi.cli.gateway_runtime._authoring.load_usable_config",
             lambda: MagicMock(
                 provider=ProviderSettings(
                     kind="anthropic",
@@ -139,7 +139,7 @@ class TestAuthoringGenerate:
         # the function, so patching the private module reaches it.
         monkeypatch.setattr("hachi.core.llm._client.create_llm_client", _bad_client)
         monkeypatch.setattr(
-            "hachi.cli.gateway_runtime._authoring.load_effective_config",
+            "hachi.cli.gateway_runtime._authoring.load_usable_config",
             lambda: MagicMock(
                 provider=ProviderSettings(
                     kind="anthropic",

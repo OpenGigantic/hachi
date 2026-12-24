@@ -20,7 +20,7 @@ from hachi.cli.stop_signals import finish_first, ignore_repeats, stop_as_with_ct
 from hachi.core.config import (
     default_api_key_env_for,
     get_hachi_paths,
-    load_effective_config,
+    load_usable_config,
     read_env,
     set_env_default,
 )
@@ -82,7 +82,7 @@ def _gateway_readiness_probe() -> tuple[bool, list[str], dict[str, str]]:
 
     # --- 3. Provider API key resolvable (no live API call) ---
     try:
-        cfg = load_effective_config()
+        cfg = load_usable_config()
         kind = (getattr(cfg.provider, "kind", None) or "anthropic").strip().lower()
         _keyless = {"ollama"}
         if kind in _keyless:

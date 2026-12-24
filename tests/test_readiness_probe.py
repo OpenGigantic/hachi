@@ -71,7 +71,7 @@ def test_probe_ready_when_all_checks_pass(monkeypatch: pytest.MonkeyPatch, tmp_p
     fake_cfg = _make_fake_config()
 
     monkeypatch.setattr("hachi.cli.gateway_server.get_hachi_paths", lambda: paths)
-    monkeypatch.setattr("hachi.cli.gateway_server.load_effective_config", lambda: fake_cfg)
+    monkeypatch.setattr("hachi.cli.gateway_server.load_usable_config", lambda: fake_cfg)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key-123")
     # Reset worker slot so the worker check is "not started" (not a blocker).
     monkeypatch.setattr("hachi.cli.gateway_runtime._base._GATEWAY_RESIDENT_WORKER", None)
@@ -97,7 +97,7 @@ def test_probe_not_ready_when_config_missing(
     fake_cfg = _make_fake_config()
 
     monkeypatch.setattr("hachi.cli.gateway_server.get_hachi_paths", lambda: paths)
-    monkeypatch.setattr("hachi.cli.gateway_server.load_effective_config", lambda: fake_cfg)
+    monkeypatch.setattr("hachi.cli.gateway_server.load_usable_config", lambda: fake_cfg)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key-123")
     monkeypatch.setattr("hachi.cli.gateway_runtime._base._GATEWAY_RESIDENT_WORKER", None)
 
@@ -118,7 +118,7 @@ def test_probe_not_ready_when_permissions_missing(
     fake_cfg = _make_fake_config()
 
     monkeypatch.setattr("hachi.cli.gateway_server.get_hachi_paths", lambda: paths)
-    monkeypatch.setattr("hachi.cli.gateway_server.load_effective_config", lambda: fake_cfg)
+    monkeypatch.setattr("hachi.cli.gateway_server.load_usable_config", lambda: fake_cfg)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key-123")
     monkeypatch.setattr("hachi.cli.gateway_runtime._base._GATEWAY_RESIDENT_WORKER", None)
 
@@ -139,7 +139,7 @@ def test_probe_not_ready_when_api_key_absent(
     fake_cfg = _make_fake_config(kind="anthropic", api_key_env="ANTHROPIC_API_KEY")
 
     monkeypatch.setattr("hachi.cli.gateway_server.get_hachi_paths", lambda: paths)
-    monkeypatch.setattr("hachi.cli.gateway_server.load_effective_config", lambda: fake_cfg)
+    monkeypatch.setattr("hachi.cli.gateway_server.load_usable_config", lambda: fake_cfg)
     # No env key
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     # Secret store also returns nothing
@@ -163,7 +163,7 @@ def test_probe_ready_for_keyless_provider(monkeypatch: pytest.MonkeyPatch, tmp_p
     fake_cfg = _make_fake_config(kind="ollama", api_key_env="")
 
     monkeypatch.setattr("hachi.cli.gateway_server.get_hachi_paths", lambda: paths)
-    monkeypatch.setattr("hachi.cli.gateway_server.load_effective_config", lambda: fake_cfg)
+    monkeypatch.setattr("hachi.cli.gateway_server.load_usable_config", lambda: fake_cfg)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr("hachi.cli.gateway_runtime._base._GATEWAY_RESIDENT_WORKER", None)
 
@@ -183,7 +183,7 @@ def test_probe_not_ready_when_store_dir_unwritable(
     fake_cfg = _make_fake_config()
 
     monkeypatch.setattr("hachi.cli.gateway_server.get_hachi_paths", lambda: paths)
-    monkeypatch.setattr("hachi.cli.gateway_server.load_effective_config", lambda: fake_cfg)
+    monkeypatch.setattr("hachi.cli.gateway_server.load_usable_config", lambda: fake_cfg)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key-123")
     monkeypatch.setattr("hachi.cli.gateway_runtime._base._GATEWAY_RESIDENT_WORKER", None)
 
@@ -207,7 +207,7 @@ def test_probe_not_ready_when_worker_dead(monkeypatch: pytest.MonkeyPatch, tmp_p
     fake_cfg = _make_fake_config()
 
     monkeypatch.setattr("hachi.cli.gateway_server.get_hachi_paths", lambda: paths)
-    monkeypatch.setattr("hachi.cli.gateway_server.load_effective_config", lambda: fake_cfg)
+    monkeypatch.setattr("hachi.cli.gateway_server.load_usable_config", lambda: fake_cfg)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key-123")
 
     dead_worker = MagicMock()
@@ -231,7 +231,7 @@ def test_probe_checks_key_present_in_result(
     fake_cfg = _make_fake_config()
 
     monkeypatch.setattr("hachi.cli.gateway_server.get_hachi_paths", lambda: paths)
-    monkeypatch.setattr("hachi.cli.gateway_server.load_effective_config", lambda: fake_cfg)
+    monkeypatch.setattr("hachi.cli.gateway_server.load_usable_config", lambda: fake_cfg)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key-123")
     monkeypatch.setattr("hachi.cli.gateway_runtime._base._GATEWAY_RESIDENT_WORKER", None)
 

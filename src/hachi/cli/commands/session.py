@@ -508,11 +508,13 @@ def session_retitle(
     provider is configured. A session keeps its title when a spending cap is reached.
     """
     from hachi.cli.commands._session_titles import retitle_sessions
+    from hachi.cli.first_run import _load_usable_settings
     from hachi.core.config import load_effective_config
     from hachi.core.llm import create_llm_client
     from hachi.core.security import create_default_secret_store
     from hachi.core.sessions import SessionStore
 
+    _load_usable_settings(Console(stderr=True))
     store = SessionStore()
 
     if session_id:

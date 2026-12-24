@@ -22,7 +22,11 @@ if TYPE_CHECKING:
     from hachi.core.config._automatic_provider import find_chosen_provider, find_ready_provider
     from hachi.core.config._cost_caps import InvalidCostCapError, parse_cost_cap
     from hachi.core.config._enforced_caps import resolve_enforced_caps
-    from hachi.core.config._first_start import load_saved_settings, write_first_permissions
+    from hachi.core.config._first_start import (
+        load_saved_settings,
+        load_usable_config,
+        write_first_permissions,
+    )
     from hachi.core.config._installation import install_command
     from hachi.core.config._loader import (
         load_effective_config,
@@ -106,6 +110,7 @@ _EXPORTS = {
     "SettingsFileError": "_settings_problems",
     "resolve_enforced_caps": "_enforced_caps",
     "load_saved_settings": "_first_start",
+    "load_usable_config": "_first_start",
     "write_first_permissions": "_first_start",
     "install_command": "_installation",
     "load_effective_config": "_loader",
@@ -212,6 +217,7 @@ __all__ = [
     "is_same_address",
     "load_effective_config",
     "load_saved_settings",
+    "load_usable_config",
     "lock_settings",
     "looks_like_env_var_name",
     "other_anthropic_address",

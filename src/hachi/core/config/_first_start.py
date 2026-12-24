@@ -9,7 +9,7 @@ from __future__ import annotations
 import tomllib
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.config._loader import _deep_merge
+from hachi.core.config._loader import _deep_merge, load_effective_config
 from hachi.core.config._paths import get_hachi_paths
 from hachi.core.config._settings import ProviderSettings, default_config
 from hachi.core.config._settings_problems import SettingsFileError, load_settings
@@ -27,6 +27,10 @@ if TYPE_CHECKING:
 # stay recorded when a later setup keeps the provider and names the tier "lightning".
 _AUTOMATIC_SETUP_TIERS = (None, "lightning")
 _GUIDED_STEP = "memory"
+
+_NEXT_STEP = (
+    "Hachi calls no model until this is fixed. Check your settings with hachi config-validate."
+)
 
 # Models that earlier versions wrote when nobody had chosen one (BB-478).
 _EARLIER_DEFAULT_MODELS = ("claude-haiku-4-5",)
@@ -54,6 +58,27 @@ def load_saved_settings(
     return load_settings(
         merged, {str(settings_file): saved, "The command's options": overrides or {}}
     )
+
+
+def load_usable_config(paths: HachiPaths | None = None) -> ResolvedConfig:
+    """Return the effective settings for something that calls a model or spends money.
+
+    ``load_effective_config`` goes on with the defaults when the file can't be parsed. They
+    name another provider and no spending caps, so a chat must not start on them (BB-605).
+
+    Args:
+        paths: The Hachi folders to use. Defaults to the platform folders.
+
+    Raises:
+        SettingsFileError: If the file can't be parsed, or if a source holds a value that
+            Hachi can't use. The message says what to do next.
+    """
+    paths = paths or get_hachi_paths()
+    try:
+        _read_table(paths.global_config_toml)
+        return load_effective_config(paths=paths)
+    except SettingsFileError as exc:
+        raise SettingsFileError(f"{exc.detail}\n{_NEXT_STEP}", exc.problems) from exc
 
 
 def has_chosen_provider(
