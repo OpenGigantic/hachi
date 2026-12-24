@@ -427,7 +427,7 @@ _SCRIPT_SEGMENT_RE = re.compile(r"(?:&&|\|\||[;|])")
 
 
 def build_terminal_env() -> dict[str, str]:
-    """Return an allowlisted subprocess environment free of host secrets (BB-354)."""
+    """Return an allowlisted subprocess environment free of host secrets (BB-356)."""
     env: dict[str, str] = {}
     for key in _TERMINAL_ENV_ALLOWLIST:
         value = read_env(key)
@@ -463,7 +463,7 @@ def _match_blocked_pattern(script: str, blocked_commands: tuple[str, ...]) -> st
 
 
 def check_shell_script(gate: PathGate, script: str, cwd: str) -> str | None:
-    """Validate ``cwd`` and ``blocked_commands`` for ``run_shell_script`` (BB-354)."""
+    """Validate ``cwd`` and ``blocked_commands`` for ``run_shell_script`` (BB-356)."""
     shell = "powershell" if os.name == "nt" else "bash"
     _, cwd_err = _check_cwd(gate, shell, cwd.strip())
     if cwd_err is not None:

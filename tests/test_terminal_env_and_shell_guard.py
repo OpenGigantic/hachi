@@ -1,4 +1,4 @@
-"""Regression tests for terminal env sanitization and shell script guards (BB-354)."""
+"""Regression tests for terminal env sanitization and shell script guards (BB-356)."""
 
 from __future__ import annotations
 
