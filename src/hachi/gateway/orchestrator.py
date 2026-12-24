@@ -303,9 +303,18 @@ _GROUP_BY_TOOL_NAME: dict[str, str] = {
     # tool-schema footprint (~1.3K tokens). Discoverable via the system prompt's
     # "OPTIONAL TOOL GROUPS" list; the model unlocks them with use_tools(group=...).
     "delegate_task": "delegation",
+    "delegate_parallel_tasks": "delegation",
     "list_roles": "delegation",
     "save_skill": "authoring",
     "skill_changelog": "authoring",
+    "skill_traverse_hints": "authoring",
+    "core_save_user_profile_structured": "memory",
+    "list_mcp_servers": "mcp_servers",
+    "add_mcp_server": "mcp_servers",
+    "remove_mcp_server": "mcp_servers",
+    "get_agent_config": "settings",
+    "set_agent_config": "settings",
+    "run_shell_script": "shell",
     "browser_act": "browser",
     "browser_screenshot": "browser",
     "python_sandbox": "sandbox",

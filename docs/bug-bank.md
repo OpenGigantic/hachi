@@ -8152,3 +8152,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   `read_file` names the tool that looks at pictures.
 - Avoid: The answer of a tool is an instruction to the model, so say who can do what it names.
 - Locked by: `tests/unit/tools/test_missing_parts.py`.
+
+### BB-777: The model didn't find tools that it had
+
+- Symptom: Asked "Which reminders have I set up?", sarvam-105b said that it found none, without a look at the schedules, in 6 of 6 runs.
+  Asked for the MCP servers, it searched files and the environment with up to 18 calls, and never used `list_mcp_servers`.
+- Root cause: The system prompt gives only the names of the optional groups, and tells the model to begin with `search_skills`, which knew nothing about tools.
+  Nine tools had no entry in `_GROUP_BY_TOOL_NAME`, so they were in `integrations`, a name that tells nothing about them.
+- Fix: `search_skills` also names the optional groups whose tools fit the query, and how to get them.
+  Each of the nine tools has a group that tells its purpose.
+- Avoid: When you add a tool that isn't always sent, give it a group, and try whether a model finds it by a question that doesn't name it.
+- Locked by: `tests/integration/test_finding_tools.py`.
