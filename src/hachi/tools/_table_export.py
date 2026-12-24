@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 
 _TABLE_SUFFIXES = frozenset({".csv", ".tsv"})
 _LINES = "lines"
+_GLUED_COLUMNS = re.compile(r"\|\|\s*'[,;\t]'\s*\|\|")
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,16 +65,17 @@ class Export:
 
     def describe(self, target: object) -> str:
         """Return what is in *target* now, without a word from the file."""
-        noun = "row" if self.is_table else "line"
-        plural = "" if self.count == 1 else "s"
         names = " below their column names" if self.has_names else ""
-        saved = f"Saved {self.count} {noun}{plural}{names} in '{target}'."
-        if not self.is_unsure:
-            return saved
-        return (
-            f"{saved} Some values were written in more than one way, such as 5 and 5.0. They "
-            "count as the same, and one way of writing was kept."
+        saved = _count(self.count, "row" if self.is_table else "line")
+        spelling = (
+            " Some values were written in more than one way, such as 5 and 5.0. They count as "
+            "the same, and one way of writing was kept."
         )
+        return f"Saved {saved}{names} in '{target}'.{spelling if self.is_unsure else ''}"
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}{'' if number == 1 else 's'}"
 
 
 def export(finding: Finding, layout: Layout) -> Export:
@@ -105,6 +108,16 @@ def export(finding: Finding, layout: Layout) -> Export:
     return result
 
 
+def count_source(finding: Finding) -> str:
+    """Return a sentence with the size of what was read, so that the model can compare."""
+    used = [table.count for table in finding.tables if table.name in finding.used]
+    if len(used) == 1:
+        return f" The source has {_count(used[0], 'row')}."
+    if used or _LINES not in finding.used:
+        return ""
+    return f" The source has {_count(finding.count_lines()[0], 'line')}."
+
+
 def _holds_lines(finding: Finding) -> bool:
     """Return whether the answer is lines of a table, which hold their separators already."""
     reads_a_table = any(table.name in finding.used for table in finding.tables)
@@ -113,6 +126,12 @@ def _holds_lines(finding: Finding) -> bool:
 
 
 def _export_table(finding: Finding, layout: Layout) -> Export:
+    if len(finding.columns) == 1 and _GLUED_COLUMNS.search(finding.sql):
+        raise QueryError(
+            "The columns would end up in one cell. Ask for them one by one, such as "
+            "SELECT a, b, and leave the separators to Hachi. Nothing was saved.",
+            finding.described,
+        )
     separator = layout.choose_separator(finding.tables)
     write = _RowWriter(separator, layout.line_end)
     used = [table for table in finding.tables if table.name in finding.used]

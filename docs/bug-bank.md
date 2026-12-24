@@ -8410,3 +8410,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `suggest_file_tool` looks at the program: one that lists files gets `find_files`, one that works on text gets `query_file`, and others get no advice.
 - Avoid: Give advice only for the task that you recognize.
 - Locked by: `test_advice_fits_the_refused_command`.
+
+### BB-799: The answers of query_file left the model without what it needed next
+
+- Symptom: Asked for the most frequent error in a log, sarvam-105b said in 5 of 12 runs that there is none, because every line has a number of its own.
+  After a correct save, it checked the file again with up to 14 more calls.
+  It joined the columns with `||` for a CSV file, and each row became one quoted cell.
+- Root cause: The tool answered the question as asked, and said nothing about what is unusual in it.
+- Fix: The answer says when almost every line is different and how to group by a part of it.
+  An answer about a saved file has the number of rows or lines in the source too.
+  Columns that are joined with a separator aren't saved as a table, and the refusal says how to ask instead.
+  After that, 5 of 6 runs named the right error, and the file tasks took 2 to 4 calls.
+- Avoid: Read the real calls of a model after a tool worked, and not only after it failed.
+- Locked by: `test_lines_that_are_all_different_need_another_question`, `test_columns_are_not_glued_together_for_a_table`, `test_a_list_is_sorted_in_its_own_file_and_can_be_put_back`.

@@ -42,6 +42,8 @@ _AMOUNT_SIGNS = re.compile(r"[0-9.,'%+()\-\s]")
 _CURRENCIES = frozenset({"EUR", "USD", "INR", "GBP", "RS", "CHF", "JPY", "CNY", "KR"})
 _NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
 _TEXT_IN_SQL = re.compile(r"'(?:[^']|'')*'")
+_GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
+_MOSTLY = 0.9
 _DECIMALS = re.compile(r"[0-9]\.[0-9]|\b(?:real|float|avg|total)\b|[0-9]e[0-9]", re.IGNORECASE)
 _ALLOWED_ACTIONS = frozenset({sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_RECURSIVE})
 
@@ -180,15 +182,29 @@ class Finding:
         """Yield the rows of *table* as the question sees them, in the order of the file."""
         return self.cursor.connection.execute(f"SELECT * FROM {table.name}")  # noqa: S608 (constant)
 
+    def count_lines(self) -> tuple[int, int]:
+        """Return how many lines the file has, and how many different ones."""
+        sql = "SELECT COUNT(*), COUNT(DISTINCT text) FROM lines"
+        lines, different = self.cursor.connection.execute(sql).fetchone()
+        return lines, different
+
     def warn(self) -> str:
-        """Return a sentence about a mistake that gives a wrong figure, or an empty text."""
+        """Return a sentence about a question that easily misleads, or an empty text."""
         code = _TEXT_IN_SQL.sub("", self.sql)
-        if "/" not in code or _DECIMALS.search(code):
-            return ""
-        return (
-            " A division of two whole numbers drops the rest, so 1 / 2 is 0. "
-            "Multiply by 1.0 first to keep the decimals."
-        )
+        if "/" in code and not _DECIMALS.search(code):
+            return (
+                " A division of two whole numbers drops the rest, so 1 / 2 is 0. "
+                "Multiply by 1.0 first to keep the decimals."
+            )
+        if _GROUPS_BY_LINE.search(code):
+            lines, different = self.count_lines()
+            if different > lines * _MOSTLY:
+                return (
+                    " Almost every line is different, for example because of a time or a number. "
+                    "To count kinds of lines, group by the part that says the kind, such as "
+                    "split_part(text, ' ', 3)."
+                )
+        return ""
 
 
 def ask(text: str, sql: str, kind: str, names: Iterable[str] = ()) -> str:

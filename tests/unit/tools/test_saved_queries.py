@@ -56,7 +56,9 @@ def test_the_rows_of_one_customer_become_a_file_with_the_same_figures(desk: _Des
 
     answer = desk.save(source, "SELECT * FROM data WHERE customer = 'Ann'", target)
 
-    assert answer == f"Saved 2 rows below their column names in '{target}'."
+    assert answer == (
+        f"Saved 2 rows below their column names in '{target}'. The source has 3 rows."
+    )
     assert target.read_text("utf-8") == (
         "date,customer,amount\n2026-10-01,Ann,120.00\n2026-10-03,Ann,30\n"
     )
@@ -79,7 +81,7 @@ def test_a_list_is_sorted_in_its_own_file_and_can_be_put_back(desk: _Desk) -> No
 
     answer = desk.save(names, "SELECT text FROM lines ORDER BY text", names)
 
-    assert answer == f"Saved 3 lines in '{names}'."
+    assert answer == f"Saved 3 lines in '{names}'. The source has 3 lines."
     assert names.read_text("utf-8") == "Ann, Dr.\nKim\nKim\n"
     assert "Restored" in desk.call("rollback_changes")
     assert names.read_text("utf-8") == "Kim\nAnn, Dr.\nKim\n"
@@ -91,7 +93,7 @@ def test_whole_lines_of_a_table_stay_as_they_are(desk: _Desk) -> None:
 
     answer = desk.save(source, sql, source)
 
-    assert answer == f"Saved 3 lines in '{source}'."
+    assert answer == f"Saved 3 lines in '{source}'. The source has 4 lines."
     assert source.read_text("utf-8") == 'item,n\n"a, b",1\nc,2\n'
 
 
@@ -120,6 +122,20 @@ def test_figures_that_are_calculated_have_the_names_of_the_question(desk: _Desk)
     desk.save(source, sql, target)
 
     assert target.read_text("utf-8") == "customer\ttotal\nAnn\t150\nBo\t80.5\n"
+
+
+def test_columns_are_not_glued_together_for_a_table(desk: _Desk) -> None:
+    """BB-799: the whole row became one quoted cell."""
+    source = desk.put("sales.csv", _SALES)
+    target = desk.folder / "x.csv"
+
+    answer = desk.save(source, "SELECT customer || ',' || amount AS line FROM data", target)
+
+    assert "SELECT a, b" in answer
+    assert not target.exists()
+
+    desk.save(source, "SELECT customer || ', ' || amount AS label FROM data", target)
+    assert target.read_text("utf-8").startswith('label\n"Ann, 120"\n')
 
 
 def test_several_columns_need_a_table(desk: _Desk) -> None:

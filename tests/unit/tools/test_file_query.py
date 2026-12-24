@@ -291,6 +291,21 @@ def test_a_huge_value_is_refused(files: _Files) -> None:
     assert answer.startswith("Error: ")
 
 
+@pytest.mark.parametrize(
+    ("line", "is_mentioned"), [("{n} ERROR disk full", True), ("ERROR disk full", False)]
+)
+def test_lines_that_are_all_different_need_another_question(
+    files: _Files, line: str, is_mentioned: bool
+) -> None:
+    """BB-799: sarvam-105b said that a log has no most frequent error."""
+    log = "".join(f"{line.format(n=n)}\n" for n in range(50))
+    sql = "SELECT text, COUNT(*) AS n FROM lines GROUP BY text ORDER BY n DESC LIMIT 1"
+
+    answer = files.ask("app.log", log, sql)
+
+    assert ("Almost every line is different" in answer) == is_mentioned
+
+
 def test_a_long_answer_says_that_it_is_cut(files: _Files) -> None:
     answer = files.ask("n.txt", "x\n" * 5_000, "SELECT number FROM lines")
 

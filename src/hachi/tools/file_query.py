@@ -16,7 +16,7 @@ from hachi.core.storage import (
 from hachi.tools._file_labels import label_file_text
 from hachi.tools._file_reading import find_refusal, is_utf_8, read_text
 from hachi.tools._file_table import QueryError, ask, open_question
-from hachi.tools._table_export import Layout, export
+from hachi.tools._table_export import Layout, count_source, export
 from hachi.tools.os_tools import (
     UnusableNameError,
     _normalize_user_path,
@@ -54,8 +54,7 @@ QUERY_FILE_SCHEMA: dict[str, Any] = {
                 "type": "string",
                 "description": (
                     "For example: SELECT city, SUM(price) AS total FROM data GROUP BY city "
-                    "ORDER BY total DESC LIMIT 10. Without double lines, in the old order: "
-                    "SELECT text FROM lines GROUP BY text ORDER BY MIN(number)"
+                    "ORDER BY total DESC LIMIT 10"
                 ),
             },
             "save_as": {
@@ -63,7 +62,8 @@ QUERY_FILE_SCHEMA: dict[str, Any] = {
                 "description": (
                     "The file to save all rows in: .csv or .tsv, or any text file for whole "
                     "lines (SELECT text FROM lines). It can be the same file, and "
-                    "rollback_changes brings the old one back."
+                    "rollback_changes brings the old one back. To remove double lines: "
+                    "SELECT text FROM lines GROUP BY text ORDER BY MIN(number)"
                 ),
             },
         },
@@ -118,7 +118,8 @@ def _save_answer(desk: _Desk, path: str, sql: str, save_as: str) -> str:
             most_bytes=desk.gate.max_file_size_bytes,
         )
         with open_question(text, sql, _find_kind(source), _names_of(source, path)) as finding:
-            result, warning = export(finding, layout), finding.warn()
+            result = export(finding, layout)
+            remarks = count_source(finding) + finding.warn()
         if (refusal := find_write_refusal(desk.gate, target)) is not None:
             return refusal
         data = _find_mark(source) + result.text.encode("utf-8")
@@ -129,7 +130,7 @@ def _save_answer(desk: _Desk, path: str, sql: str, save_as: str) -> str:
         return f"Error: {exc}"
     except (OSError, UnreadableFileError, QueryError) as exc:
         return _explain(exc, source)
-    return f"{result.describe(target)}{note}{warning}"
+    return f"{result.describe(target)}{remarks}{note}"
 
 
 def _replace(desk: _Desk, target: Path, data: bytes) -> str | None:
