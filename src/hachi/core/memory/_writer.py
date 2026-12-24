@@ -16,6 +16,7 @@ File routing by node role:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import threading
@@ -176,6 +177,11 @@ def _route(node: MemoryNode, memory_dir: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
+def fact_name(content: str) -> str:
+    """Return the name of the node that holds a fact, which comes from its text."""
+    return "fact-" + hashlib.sha256(content.encode()).hexdigest()[:12]
+
+
 class MemoryWriter:
     """Appends typed MemoryNode objects to the correct memory/*.og files.
 
@@ -217,9 +223,7 @@ class MemoryWriter:
         Returns:
             The node name (content-addressed slug).
         """
-        import hashlib
-
-        node_name = "fact-" + hashlib.sha256(content.encode()).hexdigest()[:12]
+        node_name = fact_name(content)
         node = MemoryNode(
             name=node_name,
             role="fact",

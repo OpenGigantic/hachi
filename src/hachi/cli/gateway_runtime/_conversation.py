@@ -8,6 +8,7 @@ from operator import attrgetter
 from typing import TYPE_CHECKING
 
 from hachi.core.llm import Message
+from hachi.core.memory import separate_questions
 from hachi.gateway._session_conversation import count_other_turns
 
 if TYPE_CHECKING:
@@ -102,13 +103,13 @@ def _hand_over(old: AgentSession, fresh: AgentSession) -> None:
         old = old.before_first_turn.old
     fresh.surface = getattr(old, "surface", "cli")
     fresh.memory.reset()
-    fresh.memory.seed_history(
-        [
-            Message(role=message.role, content=text)
-            for message in old.memory.history
-            if message.role in ("user", "assistant") and (text := _text(message))
-        ]
+    said = (
+        Message(role=message.role, content=text)
+        for message in old.memory.history
+        if message.role in ("user", "assistant") and (text := _text(message))
     )
+    # Without the steps of a turn that failed, its question comes right before the next one.
+    fresh.memory.seed_history(separate_questions(said))
 
 
 def _text(message: Message) -> str:

@@ -23,6 +23,7 @@ from typing import Any
 
 from hachi.core.config import get_hachi_paths
 from hachi.core.sessions import _modality_spend, _open, _session_links, _turn_search
+from hachi.core.sessions._forgotten import MAX_MESSAGE_CHARS
 
 logger = logging.getLogger(__name__)
 
@@ -504,7 +505,8 @@ class SessionStore:
         This is the core record of the eval loop: a durable, queryable record of what the
         user asked, what Hachi answered, which tools/memories it used, the model, and the
         per-turn cost, so turns can be rated, mined for failures, audited, and used as a regression
-        baseline. ``tool_calls`` and ``memory_hits`` are stored as JSON arrays.
+        baseline. ``tool_calls`` and ``memory_hits`` are stored as JSON arrays. The texts are cut
+        as in :meth:`log_message`, because a digest looks a turn's message up by its text.
         """
         row_id = str(uuid.uuid4())
         ts = datetime.datetime.now(datetime.UTC).isoformat()
@@ -518,8 +520,8 @@ class SessionStore:
                     session_id,
                     turn_id,
                     ts,
-                    user_input,
-                    agent_output,
+                    user_input[:MAX_MESSAGE_CHARS],
+                    agent_output[:MAX_MESSAGE_CHARS],
                     json.dumps(tool_calls or []),
                     json.dumps(memory_hits or []),
                     model_used,
@@ -688,7 +690,7 @@ class SessionStore:
         """
         now = datetime.datetime.now(datetime.UTC).isoformat()
         # Truncate very large tool outputs to prevent DB bloat.
-        content = content[:50_000] if content else ""
+        content = content[:MAX_MESSAGE_CHARS] if content else ""
 
         with self._lock:
             # Synchronous INSERT: an unknown session_id raises immediately (foreign-key

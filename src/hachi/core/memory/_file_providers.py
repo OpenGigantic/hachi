@@ -15,7 +15,13 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.memory._embeddings import EmbeddingError, EmbeddingModelNotDownloadedError
 from hachi.core.memory._listing import MemoryListing, file_listing
-from hachi.core.memory._profiles import Profile, count_profile, profile_file, save_profile_fact
+from hachi.core.memory._profiles import (
+    Profile,
+    count_profile,
+    profile_file,
+    profile_node,
+    save_profile_fact,
+)
 from hachi.core.memory._provider import (
     MemoryCounts,
     MemoryProvider,
@@ -25,6 +31,7 @@ from hachi.core.memory._redaction import redact_results, redact_text
 from hachi.core.memory._snapshot import file_snapshot
 from hachi.core.memory._turn_changes import note_saved_fact
 from hachi.core.memory._vectors import VectorStore, drop_vectors
+from hachi.core.memory._writer import fact_name
 from hachi.core.security import scan as guard_scan
 
 if TYPE_CHECKING:
@@ -119,9 +126,11 @@ class FTS5MemoryProvider(MemoryProvider):
         blocked = self._blocked(content, category)
         if blocked:
             return blocked
-        name = writer.write_fact(content, category=category)
         # write_fact writes core_memory.og; the id is the index's, so delete() takes it.
-        return note_saved_fact(f"core_memory:{name}")
+        fact_id = f"core_memory:{fact_name(content)}"
+        is_new = self.read_fact(fact_id) is None
+        writer.write_fact(content, category=category)
+        return note_saved_fact(fact_id, is_new=is_new)
 
     def search(self, query: str, top_k: int = 5) -> list[dict[str, Any]]:
         """FTS5 similarity search via the attached MemoryIndex; episodes are left out."""
@@ -234,8 +243,10 @@ class FTS5MemoryProvider(MemoryProvider):
         blocked = self._blocked(content, category)
         if blocked:
             return blocked
+        node = profile_node(profile, content, category)
+        is_new = self.read_fact(f"{profile_file(profile)}:{node.name}") is None
         fact_id = save_profile_fact(writer, self._graph_index, profile, content, category)
-        return note_saved_fact(fact_id)
+        return note_saved_fact(fact_id, is_new=is_new)
 
     def search_profile(self, query: str, top_k: int = 10) -> list[dict[str, Any]]:
         """Search ``profile.og``."""

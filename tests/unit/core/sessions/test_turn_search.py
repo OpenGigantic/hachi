@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from hachi.core.security import guard_untrusted
-from hachi.core.sessions import ATTACHED_FILE, RESUMED_TASK, Period, SessionStore
+from hachi.core.sessions import ATTACHED_FILE, ERASED, RESUMED_TASK, Period, SessionStore
 
 _LONG_AGO = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
 
@@ -341,3 +341,24 @@ def test_another_process_deleting_a_session_removes_its_turns(tmp_path: Path) ->
     assert _texts(ours, "xylophone") == []
     ours.shutdown()
     theirs.shutdown()
+
+
+def test_erasing_a_long_message_finds_the_log_of_an_older_version(tmp_path: Path) -> None:
+    """BB-695: older versions logged all of a message and kept 50,000 characters of it."""
+    path, secret = tmp_path / "sessions.db", "quixobalt " * 6_000
+    store = SessionStore(str(path))
+    session = store.start_session(model="m")
+    store.log_message(session, "user", secret)
+    store.log_interaction(session_id=session, turn_id="t", user_input="", agent_output=secret)
+    message = store.turns.read_newest(session, 1)[0].id
+    store.shutdown()
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("UPDATE interaction_log SET user_input = ?", (secret,))
+
+    store = SessionStore(str(path))
+    store.turns.forget(session, message, erase=True)
+    logged = store.get_interactions(session_id=session)
+    store.shutdown()
+
+    assert [row["user_input"] for row in logged] == [ERASED]
+    assert "quixobalt" not in str(logged)

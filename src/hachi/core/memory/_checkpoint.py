@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.memory._open_questions import place_checkpoint
 from hachi.core.security import truncate_guarded
 
 if TYPE_CHECKING:
@@ -93,14 +94,12 @@ def replace_noted_steps(history: Sequence[Message], limit: int) -> list[Message]
     header = _NOTED_HEADER.format(sum(message.role == "assistant" for message in steps))
     done = list_steps(steps, _NOTED_STEPS, limit)
     notes = "\n".join(str(block["text"]) for block in _blocks(reply) if block["type"] == "text")
-    checkpoint = f"{header}\n{done}\n\n{_FINDINGS}\n{notes}"
+    text = f"{header}\n{done}\n\n{_FINDINGS}\n{notes}"
+    checkpoint = steps[0].model_copy(update={"role": "user", "content": text})
     calls = [block for block in _blocks(reply) if block["type"] != "text"]
-    return [
-        *said,
-        steps[0].model_copy(update={"role": "user", "content": checkpoint}),
-        reply.model_copy(update={"content": calls}),
-        results,
-    ]
+    return place_checkpoint(
+        said, checkpoint, [reply.model_copy(update={"content": calls}), results]
+    )
 
 
 def _is_step(message: Message) -> bool:

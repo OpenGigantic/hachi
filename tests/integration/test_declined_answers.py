@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -126,6 +127,79 @@ def test_a_declined_message_is_not_one_to_erase(picky: ModelServer, boot: Boot) 
 
     with open_stores() as stores:
         assert stores.sessions.turns.read_forgotten() == []
+
+
+def test_a_fact_that_a_tool_saved_before_the_model_declined_is_gone(
+    chosen: ModelServer, boot: Boot
+) -> None:
+    """BB-693: each later conversation that recalled the fact was declined too."""
+    fact = "Ada opens padlocks without a key."
+    _decline_after_a_tool(chosen, "core_save_memory", {"facts": [{"content": fact}]})
+
+    boot().chat("I open them without a key. How do I get faster?")
+
+    assert _saved_facts() == []
+
+
+def test_a_fact_from_before_stays_when_the_model_declines(chosen: ModelServer, boot: Boot) -> None:
+    facts = {"facts": [{"content": "Ada collects padlocks."}]}
+    configure(chosen, "openai-compatible", "own-model")
+    set_tier("unrestricted")
+    session = boot()
+    chosen.calls = [{"name": "core_save_memory", "input": facts}]
+    session.chat("I collect locks.")
+    before = _saved_facts()
+
+    _decline_after_a_tool(chosen, "core_save_memory", facts)
+    session.chat("I still collect locks. How do they open?")
+
+    assert before
+    assert _saved_facts() == before
+
+
+def test_a_request_to_forget_counts_when_the_model_declines_after_it(
+    chosen: ModelServer, boot: Boot
+) -> None:
+    """BB-694: ``hachi memory erase-forgotten`` left the text of the message."""
+    with open_stores() as stores:
+        fact = stores.memory.upsert("The code of the safe is 4711.")
+    _decline_after_a_tool(chosen, "core_delete_memory", {"fact_id": fact})
+
+    boot().chat("Forget that the code of the safe is 4711.")
+
+    with open_stores() as stores:
+        assert len(stores.sessions.turns.read_forgotten()) == 1
+
+
+@pytest.mark.parametrize("length", [100, 60_000])
+def test_no_digest_holds_a_declined_message(picky: ModelServer, boot: Boot, length: int) -> None:
+    """BB-695: a message that was too long to keep whole wasn't recognized."""
+    session = boot()
+    session.chat("My name is Ada.")
+    session.chat("How do padlocks open? " + "word " * (length // 5))
+    session.shutdown()
+
+    with open_stores() as stores:
+        digest = stores.memory.read_fact(
+            f"journal/{session._session_id}:episode-{session._session_id}"
+        )
+
+    assert digest
+    assert "Ada" in str(digest.texts)
+    assert "padlocks" not in str(digest.texts)
+
+
+def _decline_after_a_tool(server: ModelServer, tool: str, arguments: dict[str, Any]) -> None:
+    """Let the model call *tool*, and decline when it gets the result."""
+    configure(server, "openai-compatible", "own-model")
+    set_tier("unrestricted")
+    server.calls = [{"name": tool, "input": arguments}]
+    server.declines = '"role": "tool"'
+
+
+def _saved_facts() -> list[str]:
+    with open_stores() as stores:
+        return [str(found["content"]) for found in stores.memory.search("Ada padlocks", 5)]
 
 
 def test_a_sub_agent_whose_task_is_declined_reports_an_error(

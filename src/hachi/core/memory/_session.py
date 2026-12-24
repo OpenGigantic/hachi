@@ -36,7 +36,11 @@ from hachi.core.config import read_env
 from hachi.core.llm import Message
 from hachi.core.memory import _checkpoint, _history_window
 from hachi.core.memory._fact_jobs import queue_fact_job
-from hachi.core.memory._open_questions import note_before
+from hachi.core.memory._open_questions import (
+    note_before,
+    place_checkpoint,
+    take_open_question,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -386,6 +390,8 @@ class MemoryManager:
                 self._find_window, context_window = context_window, None
             self._max_active_tokens = _history_window.choose_budget(context_window)
         self._last_user_query: str = ""
+        # What a client's conversation ends with and nobody answered.
+        self._open_question = ""
         self._request: Message | None = None  # What the user asked for in the running turn.
         # The history and the number of finished tasks before that request.
         self._before_turn: tuple[list[Message], int] = ([], 0)
@@ -517,6 +523,9 @@ class MemoryManager:
         """
         if message.role == "user" and isinstance(message.content, str):
             self._last_user_query = message.content
+            if self._open_question:
+                text = f"{self._open_question}\n\n{message.content}"
+                message, self._open_question = Message(role="user", content=text), ""
             self._request = message
             self._before_turn = (list(self._history), len(self._task_ledger))
 
@@ -787,7 +796,7 @@ class MemoryManager:
         self._task_ledger.clear()
         self._active_skill = None
         self._skill_start_index = 0
-        self._last_user_query = ""
+        self._last_user_query = self._open_question = ""
         self._request = None
         self._before_turn = ([], 0)
         self._notes_asked = False
@@ -929,6 +938,9 @@ class MemoryManager:
         The limits on the active history grow by its size, so they apply to what is added
         after it. A summary would replace words that the client sends again next time.
 
+        A message at the end that has no answer, such as a document, becomes the beginning of
+        the next one.
+
         Args:
             messages: The conversation so far, oldest first.
         """
@@ -936,6 +948,7 @@ class MemoryManager:
         self.seed_history(messages)
         self._max_active_messages += len(messages)
         self._max_active_tokens += self.estimate_token_count()
+        self._open_question = take_open_question(self._history)
 
     def _fit_to_window(self) -> None:
         """Find out how much the model accepts, once, and size the history for it."""
@@ -976,7 +989,9 @@ class MemoryManager:
         checkpoint = Message(role="user", content=_checkpoint.write_checkpoint(summary, steps))
 
         with self._history_lock:
-            self._history = [*history[:start], checkpoint, *request, *history[cut:]]
+            self._history = place_checkpoint(
+                history[:start], checkpoint, [*request, *history[cut:]]
+            )
         self._skill_start_index = min(self._skill_start_index, len(self._history))
         if self._is_over_token_budget():
             logger.warning(

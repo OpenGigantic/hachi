@@ -6973,3 +6973,60 @@ The agent pays far more attention to a comment beside the function than to a doc
   An answer that DeepSeek ended with `insufficient_system_resource` counts as incomplete now, too.
 - Avoid: Keep the reasons that cut an answer short in one place, `_answer_end.py`.
 - Locked by: `test_a_tool_call_that_a_limit_cut_off_is_marked` and `test_a_provider_that_ran_out_of_resources_did_not_finish`.
+
+### BB-690: Some local models refused every question after a long chat was shortened
+
+- Symptom: The chat templates of models such as Gemma want the user and the assistant to take turns.
+  After Hachi shortened a long chat, the server answered each question with status 400.
+- Root cause: The checkpoint is a message of the user, and the next question came right after it.
+  BB-647 handled only a question that got no answer.
+- Fix: `place_checkpoint` puts a short message of the assistant between a checkpoint and a question next to it.
+- Avoid: Put a message into the middle of the history only through `_open_questions.py`.
+- Locked by: `test_a_shortened_conversation_still_takes_turns` and `test_a_conversation_with_notes_still_takes_turns`.
+
+### BB-691: The same models refused a chat after a failed turn and a saved setting
+
+- Symptom: A turn failed after a tool had run, and the user saved a setting later.
+  From then on, the chat had two questions in a row.
+- Root cause: `_hand_over` leaves tool calls out, and with them everything that came between the two questions.
+- Fix: It passes the rest through `separate_questions`.
+- Avoid: When you leave messages out of a conversation, look at the neighbors that are left.
+- Locked by: `test_a_failed_turn_before_a_setting_is_saved`.
+
+### BB-692: The model of an app read that the app's instructions got no answer
+
+- Symptom: With the OpenAI-compatible API, "[This message got no answer.]" stood between the app's system message and the first question.
+  The same text followed a document or a tool result that the app sent before its question.
+- Root cause: The note of BB-647 went between any two messages of the user.
+- Fix: Instructions are followed by "Understood.", in each request alike, so the provider can cache them.
+  Anything else without an answer becomes the beginning of the question.
+- Avoid: Add a note to a conversation only where what it says is true.
+- Locked by: `test_the_instructions_of_an_app_are_not_an_unanswered_question` and `test_an_app_can_send_a_document_before_the_question`.
+
+### BB-693: A fact from a declined message made later chats fail
+
+- Symptom: A tool saved a fact, and then the model declined the message that it came from.
+  Each later chat that recalled the fact was declined too.
+- Root cause: `log_turn` learned nothing from a declined message, but kept what a tool had saved before.
+- Fix: The facts that such a turn added are removed.
+  A fact that the memory had before stays.
+- Avoid: When a turn is undone, undo what its tools saved in the memory too.
+- Locked by: `test_a_fact_that_a_tool_saved_before_the_model_declined_is_gone` and `test_a_fact_from_before_stays_when_the_model_declines`.
+
+### BB-694: A request to forget something stayed on disk when the model declined after it
+
+- Symptom: The user made Hachi forget a fact, and the model declined right after the tool had removed it.
+  `hachi memory erase-forgotten` didn't list the message, which names the fact.
+- Root cause: `log_turn` returned at a declined turn before it looked at what the turn had forgotten.
+- Fix: It marks the message as forgotten in both cases.
+- Avoid: Don't let one mark on a message keep another one from being set.
+- Locked by: `test_a_request_to_forget_counts_when_the_model_declines_after_it`.
+
+### BB-695: A long message stayed in the memory after it was declined or erased
+
+- Symptom: A declined message of more than 50,000 characters was in the digest of its conversation, so later chats recalled it.
+  Erasing such a message left all of it in `interaction_log`.
+- Root cause: The table of messages keeps 50,000 characters and `interaction_log` kept everything, and both cases look for a message by its text.
+- Fix: Both keep the same text, and erasing also finds the whole text that older versions logged.
+- Avoid: When two tables keep the same text, cut it in the same way.
+- Locked by: `test_no_digest_holds_a_declined_message` and `test_erasing_a_long_message_finds_the_log_of_an_older_version`.

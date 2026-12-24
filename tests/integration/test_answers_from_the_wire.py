@@ -87,11 +87,12 @@ def test_a_key_in_the_servers_error_is_not_shown(
     result = CliRunner().invoke(app, ["run", "Hello"])
     with run_gateway() as gateway:
         session = gateway.open_session()
-        answer = gateway.http.post(f"/sessions/{session}/chat", json={"prompt": "Hello"})
+        answer = gateway.post(session, "Hello")
 
     assert result.exit_code == 1
     assert OWN_KEY in "".join(key for _model, key in chosen.chats)
     assert OWN_KEY not in result.output
+    assert "***" in answer.text
     assert OWN_KEY not in answer.text
     assert OWN_KEY not in caplog.text
 

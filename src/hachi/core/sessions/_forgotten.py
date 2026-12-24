@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     import sqlite3
 
 ERASED = "[This text was erased.]"
+#: How much of a message ``sessions.db`` keeps.
+MAX_MESSAGE_CHARS = 50_000
 
 CREATE_TABLE = (
     "CREATE TABLE IF NOT EXISTS forgotten_messages (message_id INTEGER PRIMARY KEY) WITHOUT ROWID"
@@ -84,8 +86,8 @@ def _erase_messages(
     conn.execute("INSERT INTO turn_pieces(turn_pieces) VALUES ('optimize')")
     conn.execute(
         "UPDATE interaction_log SET user_input = ?, agent_output = ?, memory_hits = '[]'"
-        " WHERE session_id = ? AND user_input = ?",
-        (ERASED, ERASED, session_id, turn[0][2]),
+        " WHERE session_id = ? AND substr(user_input, 1, ?) = ?",  # Old rows have all of it.
+        (ERASED, ERASED, session_id, MAX_MESSAGE_CHARS, turn[0][2]),
     )
 
 
