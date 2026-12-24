@@ -9046,3 +9046,20 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Check all the ways in which a question can use a value, and not only the one from the report.
   Count wrong answers and needless refusals with generated questions.
 - Locked by: `test_amounts_in_the_order_of_their_letters_are_refused`, `test_a_right_order_is_kept`, and `test_a_comparison_does_not_hide_the_amounts_behind_it`.
+
+### BB-859: A reminder for one day became a yearly one
+
+- Symptom: The model asked `create_schedule` for the kinds "reminder", "alert", "event", and "deadline", and then used a cron expression, which comes back each year.
+- Root cause: The refusal was "'reminder' is not a valid ScheduleKind", which doesn't say what is valid.
+- Fix: The refusal names the three kinds and what each one needs.
+- Avoid: Name the valid values in each refusal of a value.
+- Locked by: `test_an_unknown_kind_is_answered_with_the_kinds_that_exist`.
+
+### BB-860: Asked to forget one allergy, Hachi forgot both
+
+- Symptom: After "Forget my allergy to bee stings", an allergy to nuts was gone too in 3 of 16 chats.
+- Root cause: One fact held both, and a fact is deleted as a whole.
+  The answer of the tool didn't say what else was in it.
+- Fix: The answer repeats the text of the deleted fact and tells the model to save the rest again.
+- Avoid: When a tool removes more than what was asked for, say what is gone.
+- Locked by: `test_the_rest_of_a_forgotten_fact_can_be_saved_again`.

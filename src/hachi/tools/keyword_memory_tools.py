@@ -227,6 +227,10 @@ def delete_fact(provider: MemoryProvider, fact_id: str) -> str:
             f" user can still read them in the conversations from {', '.join(sorted(days))}."
             " Tell the user that, and that `hachi memory erase-forgotten` erases their text."
         )
+    result += (
+        f"\nIt said: {redact_text(forgotten.text)} If the user wants only a part of that "
+        "forgotten, save the rest again."
+    )
     for text in forgotten.copies:
         result += f"\nThis fact said the same and is gone too: {redact_text(text)}"
     return result + _list_what_is_left(forgotten)

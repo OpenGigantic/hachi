@@ -31,15 +31,17 @@ class _Scripted(BaseLLMClient):
     def __init__(self, *answers: str | ToolCall) -> None:
         self._answers = list(answers)
         self.memory: list[str] = []
+        self.last_messages: list[str] = []
 
     def generate(
         self,
-        messages: list[Message],  # noqa: ARG002 (the interface's signature)
-        system_prompt: str | None = None,  # noqa: ARG002
+        messages: list[Message],
+        system_prompt: str | None = None,  # noqa: ARG002 (the interface's signature)
         tools: list[dict[str, Any]] | None = None,  # noqa: ARG002
         dynamic_system: str | None = None,
     ) -> LLMResponse:
         self.memory.append(dynamic_system or "")
+        self.last_messages.append(str(messages[-1].content))
         answer = self._answers.pop(0) if self._answers else "Done."
         if isinstance(answer, ToolCall):
             return LLMResponse(content="", stop_reason="tool_use", tool_calls=[answer])
@@ -185,6 +187,33 @@ def test_a_fact_that_was_saved_twice_is_forgotten_at_once(session: AgentSession)
     assert "Pune" not in "".join(
         path.read_text(encoding="utf-8") for path in get_hachi_paths().memory_dir.rglob("*.og")
     )
+
+
+def test_the_rest_of_a_forgotten_fact_can_be_saved_again(session: AgentSession) -> None:
+    """BB-860: "allergic to nuts and bees" went as a whole when only the bees should go."""
+    both = {"content": "User is allergic to nuts and to bee stings.", "category": "health"}
+    session.loop.llm_client = _Scripted(
+        ToolCall(id="t1", name="core_save_memory", input={"facts": [both]}), "Saved."
+    )
+    session.chat("I am allergic to nuts and to bee stings.")
+    search = ToolCall(id="t2", name="core_search_memory", input={"query": "allergic"})
+    fact_id = str(session.loop.registry.execute(search)).split("(ID: ")[1].split(")")[0]
+
+    rest = {"content": "User is allergic to nuts.", "category": "health"}
+    model = _Scripted(
+        ToolCall(id="t3", name="core_delete_memory", input={"fact_id": fact_id}),
+        ToolCall(id="t4", name="core_save_memory", input={"facts": [rest]}),
+        "Done.",
+    )
+    session.loop.llm_client = model
+    session.chat("Please forget that I am allergic to bee stings.")
+
+    [answer] = [text for text in model.last_messages if "has been removed" in text]
+    assert "It said: User is allergic to nuts and to bee stings." in answer
+    assert "save the rest again" in answer
+    found = str(session.loop.registry.execute(search))
+    assert "allergic to nuts" in found
+    assert "bee" not in found
 
 
 def test_a_fact_names_the_conversation_it_came_from(session: AgentSession) -> None:

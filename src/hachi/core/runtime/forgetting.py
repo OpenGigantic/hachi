@@ -87,6 +87,7 @@ class Forgotten:
     """What forgetting a fact changed.
 
     Attributes:
+        text: What the fact said.
         messages: The messages it came from.
         repeats: Other messages that say the same, or whose answers do.
         kept: How many of all those still have their text. Nothing recalls them, but the
@@ -96,6 +97,7 @@ class Forgotten:
         similar: The ids of those that have a word of the forgotten one.
     """
 
+    text: str
     messages: tuple[SourceMessage, ...]
     repeats: tuple[SourceMessage, ...]
     kept: int
@@ -140,6 +142,7 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
     turns.drop_recalled([*fact.texts, *copied, *learned, *_with_digests(stores, messages)])
     turns.overwrite_deleted()
     return Forgotten(
+        text=fact.texts[0],
         messages=_as_sources(messages),
         repeats=_as_sources(repeats),
         kept=len(repeats) + (0 if erase else len(messages)),
