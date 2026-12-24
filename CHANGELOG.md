@@ -172,7 +172,8 @@ Until 1.0, a minor version can include breaking changes.
 - The session spending cap counts everything that a scheduled run did before it waited, instead of starting again at each wake.
 - A scheduled run that a stop, a cap, or a failed call cut off knows at its next attempt what it had already done.
 - Deleting a conversation with its facts also removes them from the logs of chats that recalled them.
-- A task that waits for a free place is no longer listed as running, and every resumed task is listed while it runs.
+- A task that waits for a free place is no longer listed as running, and a resumed task is listed while it runs.
+- A schedule that you delete while its run starts, and a background job that Hachi gave up, no longer look as if they were still running.
 - A conversation that you delete during `hachi schedule run-now` or `run-due` stays deleted.
 - A chat saves its messages again after another program has locked the database for a while.
 - A running gateway shows the restored chats after `hachi restore`.

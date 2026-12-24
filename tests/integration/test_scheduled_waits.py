@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from hachi.core.config import get_hachi_paths
+from hachi.gateway.orchestrator import AgentSession
 from hachi.jobs.scheduler import Schedule, Scheduler, ScheduleRunner, ScheduleStore
 from tests.integration.gateway_restarts import COST_OF_A_TURN, Gateway, World, sql
 from tests.integration.test_woken_tasks import (
@@ -447,6 +448,26 @@ def test_a_run_of_a_deleted_schedule_does_not_go_on(world: World, gateway: Gatew
 
     assert "schedule was deleted" in read_run(gateway, task)["detail"]
     assert len(world.model.requests) == 1
+
+
+def test_a_schedule_deleted_while_its_run_starts_is_not_listed_as_running(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It stayed in the list until Hachi restarted."""
+    schedule = _add("Write the report")
+    service = gateway.runtime._schedules
+    boot = service._boot
+
+    def _delete_and_boot(*args: Any, **kwargs: Any) -> AgentSession:
+        gateway.http.delete(f"/schedules/{schedule.schedule_id}").raise_for_status()
+        return boot(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_boot", _delete_and_boot)
+    gateway.runtime.run_schedule_now(schedule.schedule_id)
+
+    wait_for(lambda: gateway.runtime.list_schedules() == [], "the schedule is deleted")
+    wait_for(lambda: _is_idle(gateway), "the run ends")
+    wait_for(lambda: gateway.http.get("/jobs/active").json() == [], "the list is empty")
 
 
 def test_deleting_the_schedule_stops_its_woken_run(world: World, gateway: Gateway) -> None:

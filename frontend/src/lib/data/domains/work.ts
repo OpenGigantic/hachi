@@ -356,7 +356,9 @@ export async function loadWork(): Promise<void> {
       apiGet<GatewayRunsResponse>('/runs', { limit: 100 }),
     ]);
 
-    const runs: Run[] = (rawJobs ?? []).map(adaptJob);
+    // The gateway names the job of a woken task after its run, which has a row of its own.
+    const wakes = new Set((rawRuns?.runs ?? []).map((r) => `wake:${r.run_id.slice(0, 8)}`));
+    const runs: Run[] = (rawJobs ?? []).filter((job) => !wakes.has(job.label)).map(adaptJob);
     const failed: FailedTask[] = (rawFailed ?? []).map(adaptJobFailure);
     const routines: Routine[] = (rawSchedules?.schedules ?? []).map(adaptSchedule);
 

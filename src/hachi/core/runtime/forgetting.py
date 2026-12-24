@@ -224,7 +224,7 @@ def _find_digests(stores: Stores, session_ids: Collection[str]) -> list[str]:
     if not logged:
         return []
     openings = stores.sessions.turns.read_openings(session_ids)
-    digests = [build_episode_summary([{"user_input": text}]) for text in openings if text]
+    digests = [build_episode_summary([{"user_input": text}]) for text in openings]
     said = {message for digest in digests for message in _read_messages(digest)}
     return [digest for digest in logged if not said.isdisjoint(_read_messages(digest))]
 

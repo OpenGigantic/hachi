@@ -226,6 +226,7 @@ def advance_activity(
         SESSION_CHAT_FAILED,
         "job.completed",
         "job.failed",
+        "job.dead_letter",
         JOB_RETRY,
     ):
         # A finished background job (success OR failure) returns activity to idle, and so

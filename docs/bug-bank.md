@@ -7739,8 +7739,9 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: The deletion found the digest by the questions in the conversation's own log.
   The sweep removes that log after 90 days, and keeps the messages.
 - Fix: The deletion looks for the messages of the conversation, and for its log.
+  It also finds the digest of a message that is blank or has a long gap in it.
 - Avoid: Before you look something up in a table, check how long its rows are kept.
-- Locked by: `test_the_digest_of_an_old_conversation_leaves_the_log_after_the_sweep`.
+- Locked by: `test_the_digest_of_an_old_conversation_leaves_the_log_after_the_sweep`, `test_the_digest_of_an_unusual_message_leaves_the_log`.
 
 ### BB-740: Deleting many old conversations kept the database locked for seconds
 
@@ -7769,6 +7770,8 @@ The agent pays far more attention to a comment beside the function than to a doc
   The gateway's own worker, which also does woken tasks, reported its jobs to nobody.
 - Fix: The handler says when the job no longer waits, and the worker then reports the start.
   The gateway lists the jobs of its own worker next to the scheduled runs.
+  The Work page leaves out the job of a task whose run it shows.
+  The list can still miss a task that the worker of a resting chat or of a scheduled run does; `GET /runs` has it.
 - Avoid: When you silence an event because it repeats, check that the real one still comes.
 - Locked by: `test_a_woken_task_that_had_to_wait_for_a_place_is_listed_while_it_runs`, `test_a_job_that_waits_for_its_turn_is_not_listed_as_running`.
 
@@ -7793,3 +7796,30 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Python decodes and writes the JSON of the log.
 - Avoid: Don't take texts out of JSON in SQL, unless no lone surrogate can be in it.
 - Locked by: `test_half_an_emoji_in_the_log_does_not_stop_a_deletion`.
+
+### BB-745: Two deletions at the same time undid each other in the log
+
+- Symptom: Two conversations were deleted at the same moment, and both deletions reported success.
+  Text of one of them was still in the log of a chat that had recalled both.
+- Root cause: Since BB-740, a deletion read the log, took its texts out, and wrote the rows back.
+  The transaction began only with the first write, so each deletion could write back what the other one had removed.
+- Fix: The transaction begins before the deletion reads the log.
+- Avoid: When you replace one SQL statement with a read and a write, begin the transaction before the read.
+- Locked by: `test_deletions_at_the_same_time_all_clean_the_log`.
+
+### BB-746: A schedule that was deleted while its run started was listed as running until a restart
+
+- Symptom: You chose "Run now" and deleted the schedule within a second.
+  `GET /jobs/active` listed its run for good, so the web UI and the terminal app said that Hachi was working.
+- Root cause: The run reported its start, and nothing reported its end when it stopped before its task began.
+- Fix: Such a run reports its end too.
+- Avoid: Each "started" event needs an event that ends it, on every path.
+- Locked by: `test_a_schedule_deleted_while_its_run_starts_is_not_listed_as_running`.
+
+### BB-747: A chat looked busy after a background job had failed for good
+
+- Symptom: The search for facts failed three times, and the activity of the chat stayed at "Running job: fact_extraction".
+- Root cause: The activity knew the events of a job that completed, failed, or waited for its next try, and not the one for a job that was given up.
+- Fix: That event ends the activity too.
+- Avoid: When you add an event that ends something, look for every place that handles the others.
+- Locked by: `test_job_failed_returns_to_idle_not_failed`.

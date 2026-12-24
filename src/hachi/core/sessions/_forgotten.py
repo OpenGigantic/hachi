@@ -22,6 +22,8 @@ MAX_MESSAGE_CHARS = 50_000
 CREATE_TABLE = (
     "CREATE TABLE IF NOT EXISTS forgotten_messages (message_id INTEGER PRIMARY KEY) WITHOUT ROWID"
 )
+# How much of a message tells which digest repeats it. A digest has 120 characters of each.
+_OPENING_CHARS = 200
 # How the digest of a conversation begins.
 _DIGEST = re.compile(r"Episode: \d+ turn\(s\)")
 # A user's message and what follows it, up to the next message of the user.
@@ -121,12 +123,14 @@ def drop_replies(conn: sqlite3.Connection, session_id: str) -> None:
 def drop_recalled(conn: sqlite3.Connection, texts: list[str]) -> None:
     """Remove what earlier turns recalled from the log, where it repeats one of *texts*.
 
-    The log is read once, before the first change, because no other program can write from
-    then on.
+    The log is read once, and nothing else can change it until the transaction ends.
+    Otherwise the changes of two deletions at the same time would undo each other.
     """
     wanted = [text for text in texts if text]
     if not wanted:
         return
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
 
     @cache  # Many turns recall the same facts.
     def _is_gone(hit: str) -> bool:
@@ -163,17 +167,20 @@ def _read_recalled(conn: sqlite3.Connection, part: str) -> Iterator[tuple[str, l
         yield row_id, [str(hit) for hit in json.loads(hits)]
 
 
-def read_openings(conn: sqlite3.Connection, session_ids: Collection[str]) -> list[str]:
+def read_openings(conn: sqlite3.Connection, session_ids: Collection[str]) -> set[str]:
     """Return how each message of the user in some conversations begins.
 
     The log of a conversation is swept after a while, and its messages stay. So both count.
     """
     rows = conn.execute(
-        "WITH chosen AS (SELECT value FROM json_each(?)), said(text) AS ("
+        "WITH chosen AS (SELECT value FROM json_each(?))"
         " SELECT content FROM messages WHERE role = 'user' AND session_id IN chosen"
-        " UNION ALL SELECT user_input FROM interaction_log WHERE session_id IN chosen)"
-        " SELECT DISTINCT substr(ltrim(text, char(9, 10, 13, 32)), 1, 200) FROM said"
-        " WHERE text IS NOT NULL",
+        " UNION ALL SELECT user_input FROM interaction_log WHERE session_id IN chosen",
         (json.dumps(list(session_ids)),),
     )
-    return [str(text) for (text,) in rows]
+    return {_shorten(text.strip()) for (text,) in rows if text}
+
+
+def _shorten(text: str) -> str:
+    # The mark keeps blanks at the cut, which a digest would leave out.
+    return text if len(text) <= _OPENING_CHARS else f"{text[:_OPENING_CHARS]}…"

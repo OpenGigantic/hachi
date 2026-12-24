@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,7 @@ from hachi.core.memory import (
     MemoryNode,
     MemoryRecords,
     MemoryWriter,
+    build_episode_summary,
 )
 from hachi.core.runtime.forgetting import (
     Stores,
@@ -128,6 +131,46 @@ def test_the_digest_of_an_old_conversation_leaves_the_log_after_the_sweep(stores
     assert stores.sessions.get_interactions(said.session_id) == []
 
     forget_conversations(stores, [said.session_id])
+
+    [logged] = stores.sessions.get_interactions(kept.session_id)
+    assert logged["memory_hits"] == ["The user likes tea."]
+
+
+def test_deletions_at_the_same_time_all_clean_the_log(stores: Stores) -> None:
+    """Each wrote the row as it had read it, and so brought back what another one removed."""
+    said = [_say(stores, f"My locker word number {number} is {SECRET}.") for number in range(6)]
+    kept = _say(stores, "Hello.")
+    digests = [
+        f"Episode: 1 turn(s)\n- User: My locker word number {number} is {SECRET}.\n  Agent: Ok"
+        for number in range(6)
+    ]
+    for _ in range(300):
+        _log_what_was_recalled(stores, kept.session_id, [*digests, "The user likes tea."])
+    all_ready = threading.Barrier(len(said))
+
+    def _delete(source: FactSource) -> None:
+        with open_stores() as own:
+            all_ready.wait(timeout=30)
+            forget_conversations(own, [source.session_id])
+
+    with ThreadPoolExecutor(len(said)) as pool:
+        list(pool.map(_delete, said))
+
+    logged = stores.sessions.get_interactions(kept.session_id, limit=-1)
+    assert [row["memory_hits"] for row in logged] == [["The user likes tea."]] * 300
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["  \n ", "Look:" + " " * 220 + "my address is Main Street 5." + "x" * 90],
+    ids=["blank", "long gap"],
+)
+def test_the_digest_of_an_unusual_message_leaves_the_log(stores: Stores, said: str) -> None:
+    source, kept = _say(stores, said), _say(stores, "Hello.")
+    digest = build_episode_summary([{"user_input": said, "agent_output": f"It is {SECRET}."}])
+    _log_what_was_recalled(stores, kept.session_id, [digest, "The user likes tea."])
+
+    forget_conversations(stores, [source.session_id])
 
     [logged] = stores.sessions.get_interactions(kept.session_id)
     assert logged["memory_hits"] == ["The user likes tea."]

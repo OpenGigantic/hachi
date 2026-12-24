@@ -176,6 +176,7 @@ def announced_run(schedule: Schedule, emit: Emit, run: Callable[[], RunResult]) 
     try:
         result = run()
     except RunNotStartedError:
+        emit(JOB_COMPLETED, job)  # Otherwise it stays in the list of active jobs.
         raise
     except Exception as exc:  # A boundary: one failed run must not stop the other schedules.
         result = _failure(schedule, exc)
