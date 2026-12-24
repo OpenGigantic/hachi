@@ -37,6 +37,11 @@ _NO_REMINDERS = (
     "with the group 'schedule', and then create_schedule with the time."
 )
 
+_REMINDERS_ELSEWHERE = (
+    "Reminders aren't in the memory. To see them, call use_tools with the group 'schedule', and "
+    "then list_schedules."
+)
+
 
 def _is_reminder(fact: Mapping[str, object]) -> bool:
     is_tagged = "reminder" in str(fact.get("category", "")).lower()
@@ -237,13 +242,16 @@ def search_facts(provider: MemoryProvider, query: str, top_k: int = 5) -> str:
         top_k: The most results to return.
 
     Returns:
-        The matching facts, one per line, or a message that nothing matched.
+        The matching facts, one per line, or a message that nothing matched. It says where
+        reminders are if the model could be looking for one (BB-837).
     """
     results = provider.search(query, top_k)
     if not results:
-        return f"No relevant memories found for query: '{query}'"
+        return f"No relevant memories found for query: '{query}'. {_REMINDERS_ELSEWHERE}"
     lines = ["Found the following relevant memories:"]
     lines += [f"- [{r['category']}] (ID: {r['id']}) {r['content']}" for r in results]
+    if "remind" in query.lower() or "schedule" in query.lower():
+        lines.append(_REMINDERS_ELSEWHERE)
     return "\n".join(lines)
 
 

@@ -8828,3 +8828,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   A name without its file works if only one fact has it.
 - Avoid: When two parts of Hachi can save the same thing, removing it has to reach both.
 - Locked by: `test_other_facts_that_say_the_same_are_forgotten_too`, `test_a_fact_with_more_from_the_message_stays`, `test_a_fact_is_found_by_its_name_alone`, and `test_a_fact_that_was_saved_twice_is_forgotten_at_once`.
+
+### BB-837: The model looked for a reminder in the memory, up to 40 times
+
+- Symptom: In a new chat, "Which reminders do I have?" named one of two, and "Drop the one for the plants" ended at the token limit after 40 searches of the memory.
+- Root cause: An empty search only said that nothing was found, and not that reminders are somewhere else.
+- Fix: A search of the memory that finds nothing, or that asks for reminders, names the tool that lists them.
+- Avoid: An empty result should say where else to look, if Hachi knows it.
+- Locked by: `test_a_search_for_a_reminder_names_the_tool_that_lists_them`.

@@ -97,6 +97,16 @@ def test_a_wish_about_reminders_is_a_fact(tmp_path: Path, content: str) -> None:
     assert "Saved 1 fact" in _run(_registry(tmp_path), "core_save_memory", facts=[fact])
 
 
+def test_a_search_for_a_reminder_names_the_tool_that_lists_them(tmp_path: Path) -> None:
+    """BB-837: the model searched the memory for one up to 40 times."""
+    registry = _registry(tmp_path)
+    _run(registry, "core_save_memory", facts=[{"content": "The user dislikes loud reminders."}])
+
+    for query in ("water the plants", "reminders", "What did I schedule?"):
+        assert "list_schedules" in _run(registry, "core_search_memory", query=query)
+    assert "list_schedules" not in _run(registry, "core_search_memory", query="loud")
+
+
 def test_delete_memory_removes_a_workspace_fact(tmp_path: Path) -> None:
     registry = _registry(tmp_path)
     _run(registry, "core_save_memory", facts=[{"content": "Deploys go out on Thursdays."}])
