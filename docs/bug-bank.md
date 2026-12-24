@@ -3699,6 +3699,14 @@ for (const logo of logos) {
 - Fix: Added `build_terminal_env` (allowlist via `read_env`) and `check_shell_script` (`cwd` + multi-line/continuation `blocked_commands` validation) in `src/hachi/tools/_terminal_path_guard.py`, wired both into `src/hachi/tools/os_tools.py`, exposed `blocked_commands` on `PermissionGate` and `InteractivePermissionGate`, and removed `npm` and `npx` from `_SAFE_COMMANDS`.
 - Avoid: Always pass an allowlisted `env` to `run_contained`, validate both `cwd` and script body against `blocked_commands` before running shell scripts, and keep package-runner executables (`npm`, `npx`) out of default `guided`-tier allowlists.
 - Locked by: `tests/test_terminal_env_and_shell_guard.py`.
+### BB-355: Reopening a chat put file contents in the message bubble
+
+- Symptom: after a reload, your message showed text from the attached file and lost its attachment chip.
+- Root cause: the history reader expected every attachment to include a tool path.
+  The gateway appends extracted text or an extraction status for files.
+- Fix: read file headers at the gateway's paragraph boundary and keep the filenames in upload order.
+- Avoid: test replay with the file and image formats that the gateway writes.
+- Locked by: `frontend/src/lib/data/domains/chat.test.ts`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

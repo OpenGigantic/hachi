@@ -2592,3 +2592,20 @@ This reverses only the badge in Issue 11; hiding the routing slots that have no 
 
 Why.
 The maintainer judged the badge's text under every reply to cost more than the confirmation it gave.
+
+## Adopt action receipts, verification, undo tokens, and worker pack v2 (2026-12-24) (ADR)
+
+Found.
+Audit state stops at the turn: `SessionStore.log_interaction` stores one row per completed turn, and `TOOL_CALL_COMPLETED` carries only a redacted result preview.
+Approvals live in memory through `PendingApprovalRegistry`, file snapshots in `CheckpointManager` are reachable only through `rollback_changes`, and nothing records before and after values, outside verification, or a single-use undo.
+`pack.toml` declares scopes, paths, schedule limits, and checksums, but not job inputs, outputs, verification checks, offline tests, or provenance.
+
+Decided.
+[ADR-0011](architecture/adr/0011-action-receipts-verification-undo-worker-pack-v2.md) accepts the schema v1 for durable action receipts, verification checks, undo tokens, and worker pack manifest v2.
+Receipts live in `sessions.db` beside sessions, reserve a pending row before a side-effecting call, and cover effect, verification, and undo states, privacy, evidence, and failure handling.
+The new taxonomy constants `RECEIPT_RECORDED`, `VERIFICATION_COMPLETED`, and `UNDO_COMPLETED` are exported from `hachi.core.events`.
+The [test plan](architecture/receipts-test-plan.md) and [migration plan](architecture/receipts-migration-plan.md) are linked from the ADR and set the order for WP-10, WP-20, and WP-21.
+
+Why.
+Every side-effecting action needs a durable record of what changed and why before later phases can claim verified outcomes, safe retry, or undo.
+Keeping receipts in `sessions.db` reuses backups and transactions, while read-only pack verification and an additive manifest version keep skills as data and avoid breaking existing installs.
