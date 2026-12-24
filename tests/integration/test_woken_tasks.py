@@ -1,28 +1,44 @@
-"""A task that somebody wakes runs in the worker of its own conversation (BB-680)."""
+"""A task that somebody wakes, from the request to the state that it ends in.
+
+The real job worker runs it (BB-680), in a real gateway. Only the model is fake.
+"""
 
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from typing import Any
 
 import pytest
 
 from hachi.cli.gateway_runtime import set_active_runtime
 from hachi.core.config import get_hachi_paths
-from tests.integration.gateway_restarts import Gateway, World, run_gateway, sql
+from hachi.core.runtime.resume import resume_run
+from hachi.core.runtime.state import RunStatus
+from hachi.core.runtime.store import RunStateStore
+from tests.integration.gateway_restarts import COST_OF_A_TURN, Gateway, World, run_gateway, sql
 
 _WAIT_SECONDS = 20.0
 
 
-@pytest.fixture
-def gateway(world: World) -> Iterator[Gateway]:
+@contextmanager
+def serve(world: World) -> Iterator[Gateway]:
+    """Run a gateway that also carries on tasks, as `hachi serve` does."""
     with run_gateway() as running:
         set_active_runtime(running.runtime)
         yield running
         if world.model.hold is not None:
             world.model.hold.set()
         set_active_runtime(None)
+
+
+@pytest.fixture
+def gateway(world: World) -> Iterator[Gateway]:
+    with serve(world) as running:
+        yield running
 
 
 def _save_a_setting(gateway: Gateway, _session: str) -> None:
@@ -43,15 +59,12 @@ def test_an_agent_that_ends_during_a_woken_task_ends_completely(
 ) -> None:
     caplog.set_level(logging.WARNING)
     session = gateway.open_session()
-    run = suspend(gateway, session)
+    release = hold_the_model(world, gateway, suspend(gateway, session))
     last_step = threading.Event()
     monkeypatch.setattr(gateway.runtime._agents[session].mcp_manager, "shutdown", last_step.set)
-    world.model.hold = threading.Event()
-    wake(gateway, run)
-    wait_for(lambda: len(world.model.requests) == 2, "the woken task asks the model")
 
     end(gateway, session)
-    world.model.hold.set()
+    release.set()
 
     assert last_step.wait(_WAIT_SECONDS)
     assert "Agent shutdown failed" not in caplog.text
@@ -61,17 +74,124 @@ def test_a_conversation_closed_during_a_woken_task_gets_its_end_and_digest(
     world: World, gateway: Gateway
 ) -> None:
     session = gateway.open_session()
-    run = suspend(gateway, session)
-    world.model.hold = threading.Event()
-    wake(gateway, run)
-    wait_for(lambda: len(world.model.requests) == 2, "the woken task asks the model")
+    release = hold_the_model(world, gateway, suspend(gateway, session))
 
     _close(gateway, session)
-    world.model.hold.set()
+    release.set()
 
     wait_for(lambda: sql("SELECT ended_at FROM sessions") != [(None,)], "the conversation ends")
     [digest] = get_hachi_paths().data_dir.rglob("journal/*.og")
     assert "core_suspend_workflow" in digest.read_text(encoding="utf-8")
+
+
+def _stop(gateway: Gateway, session: str) -> None:
+    gateway.http.post(f"/sessions/{session}/interrupt").raise_for_status()
+
+
+def test_a_woken_task_that_was_stopped_waits_for_another_wake(
+    world: World, gateway: Gateway
+) -> None:
+    session = gateway.open_session()
+    run = suspend(gateway, session)
+    hold_the_model(world, gateway, run)
+
+    _stop(gateway, session)
+    cut_off = wait_for_status(gateway, run, "waiting")
+
+    assert cut_off["detail"] == "The task was stopped before it was finished."
+    world.model.hold = None
+    wake(gateway, run)
+    assert wait_for_status(gateway, run, "completed")["detail"] == ""
+    assert "it may have done a part of the task" in world.model.user_texts()[-1]
+
+
+def test_a_woken_task_that_a_spending_limit_ended_waits_and_names_the_limit(world: World) -> None:
+    with serve(world) as gateway:
+        run = suspend(gateway, gateway.open_session())
+    world.set_limits(f"max_daily_cost_usd = {COST_OF_A_TURN}")
+    with serve(world) as gateway:
+        wake(gateway, run)
+
+        wait_for(lambda: read_run(gateway, run)["detail"] != "", "the limit ends the task")
+
+        cut_off = read_run(gateway, run)
+    assert cut_off["status"] == "waiting"
+    assert "max_daily_cost_usd" in cut_off["detail"]
+    assert len(world.model.requests) == 1
+
+
+def test_a_woken_task_waits_again_after_a_failed_model_call(world: World, gateway: Gateway) -> None:
+    run = suspend(gateway, gateway.open_session())
+    world.model.fails = True
+    wake(gateway, run)
+    wait_for(lambda: read_run(gateway, run)["detail"] != "", "the model call fails")
+
+    assert read_run(gateway, run)["status"] == "waiting"
+    world.model.fails = False
+    wake(gateway, run)
+    wait_for_status(gateway, run, "completed")
+
+
+def test_a_woken_task_that_the_end_of_hachi_stopped_goes_on_after_the_next_start(
+    world: World,
+) -> None:
+    with serve(world) as gateway:
+        run = suspend(gateway, gateway.open_session())
+        hold_the_model(world, gateway, run)
+        gateway.runtime.shutdown()
+        assert read_run(gateway, run)["status"] == "waiting"
+
+    world.model.hold = None
+    with serve(world) as gateway:
+        wake(gateway, run)
+        wait_for_status(gateway, run, "completed")
+
+
+def test_a_task_that_a_crash_ended_can_be_woken_again(world: World, gateway: Gateway) -> None:
+    """A run in progress whose process is gone looks like this one."""
+    run = suspend(gateway, gateway.open_session())
+    with closing(RunStateStore()) as store:
+        waiting = store.get(run)
+        assert waiting is not None
+        store.replace(waiting, waiting.moved_to(RunStatus.RUNNING))
+
+    assert "crashed" in read_run(gateway, run)["detail"]
+    wake(gateway, run)
+    wait_for_status(gateway, run, "completed")
+
+
+def test_a_job_that_is_left_over_does_not_repeat_a_task_that_was_cut_off(
+    world: World, gateway: Gateway
+) -> None:
+    run = suspend(gateway, gateway.open_session())
+    with closing(RunStateStore()) as store:
+        waiting = store.get(run)
+        assert waiting is not None
+        store.replace(waiting, waiting.moved_to(RunStatus.WAITING, "The task was stopped."))
+
+    assert resume_run(run, {"decision": "approved"}) == "no-op: status is waiting"
+    assert len(world.model.requests) == 1
+
+
+def test_a_task_in_progress_is_not_taken_for_a_crashed_one(world: World, gateway: Gateway) -> None:
+    run = suspend(gateway, gateway.open_session())
+    hold_the_model(world, gateway, run)
+
+    assert read_run(gateway, run)["status"] == "running"
+    assert gateway.http.post(f"/runs/{run}/wake").status_code == 409
+
+
+def test_a_run_that_was_cancelled_while_it_went_on_stays_cancelled(
+    world: World, gateway: Gateway
+) -> None:
+    run = suspend(gateway, gateway.open_session())
+    release = hold_the_model(world, gateway, run)
+
+    gateway.http.delete(f"/runs/{run}").raise_for_status()
+    release.set()
+
+    wait_for(lambda: job_statuses() == ["completed"], "the woken task ends")
+    assert read_run(gateway, run)["status"] == "cancelled"
 
 
 def suspend(gateway: Gateway, session: str) -> str:
@@ -85,6 +205,33 @@ def suspend(gateway: Gateway, session: str) -> str:
 def wake(gateway: Gateway, run_id: str) -> None:
     body = {"result": {"decision": "approved"}}
     gateway.http.post(f"/runs/{run_id}/wake", json=body).raise_for_status()
+
+
+def hold_the_model(world: World, gateway: Gateway, run_id: str) -> threading.Event:
+    """Wake a run, and return when its turn waits for the model, which answers on the event."""
+    world.model.hold = threading.Event()
+    asked = len(world.model.requests)
+    wake(gateway, run_id)
+    wait_for(lambda: len(world.model.requests) > asked, "the woken task asks the model")
+    return world.model.hold
+
+
+def read_run(gateway: Gateway, run_id: str) -> dict[str, Any]:
+    response = gateway.http.get(f"/runs/{run_id}")
+    response.raise_for_status()
+    return dict(response.json())
+
+
+def wait_for_status(gateway: Gateway, run_id: str, status: str) -> dict[str, Any]:
+    wait_for(lambda: read_run(gateway, run_id)["status"] == status, f"the run is {status}")
+    return read_run(gateway, run_id)
+
+
+def job_statuses() -> list[str]:
+    """Return the statuses of the jobs that resume a run."""
+    with closing(sqlite3.connect(get_hachi_paths().state_dir / "jobs.db")) as conn:
+        rows = conn.execute("SELECT status FROM jobs WHERE handler_name = 'resume_run'")
+        return [status for (status,) in rows]
 
 
 def wait_for(happened: Callable[[], bool], what: str) -> None:

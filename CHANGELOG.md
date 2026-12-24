@@ -108,6 +108,9 @@ Until 1.0, a minor version can include breaking changes.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
 - Saving a setting or closing the chat while a resumed task runs no longer leaves the old tool servers running, and a closed chat gets its digest.
+- A resumed task that something cut off, such as a stop, a spending cap, a failed model call, or a crash, waits again, and the web UI says why.
+  You can wake it once more, and the model then checks what is already done.
+  Before, such a task stayed `running` for good, or counted as completed or failed, and couldn't be woken again.
 
 ## 0.4.0 - 2026-12-23
 

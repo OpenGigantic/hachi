@@ -1948,31 +1948,28 @@ def _configure_mcp_servers(
 _SWEEP_INTERVAL_SECONDS = 30  # how often to check for timed-out WAITING runs
 
 
-def _boot_recover_runs(
-    job_queue: "JobQueue",
-    registry: "JobRegistry",
-    wait_registry: Any,
-    emit: Any,
-) -> None:
+def _boot_recover_runs(sessions: SessionStore, wait_registry: Any) -> None:
     """Restart-recovery pass for durable runs.
 
     Scans the RunStateStore on boot and:
+    - **RUNNING** runs left by a crash: lets them wait for another wake. A run whose
+      conversation is gone can't be carried on, so it has failed.
     - **WAITING** runs: re-arm each WaitCondition in the in-process registry so
       EVENT/TIME/USER wakes can still fire.
-    - **RUNNING** runs left by a crash: if a ``resume_cursor`` exists, enqueue a
-      ``resume_run`` job to replay from the last turn; otherwise mark as FAILED
-      with a clear message so the operator knows work was lost.
 
     This is best-effort: any exception per run is logged and skipped so one
     corrupt record never blocks a whole boot.
     """
     try:
-        from hachi.core.events import now_iso
         from hachi.core.runtime.state import RunStatus
         from hachi.core.runtime.store import RunStateStore
-        from hachi.jobs import Job, JobStatus
 
         store = RunStateStore()
+        for run in store.put_back_lost_runs():
+            if sessions.links.find(run.session_id) is None:
+                gone = "Hachi stopped or crashed during the task, and its conversation is gone."
+                store.replace(run, run.moved_to(RunStatus.FAILED, gone))
+                logger.info("_boot_recover_runs: marked crashed run %r as FAILED", run.run_id)
         waiting_runs = store.waiting()
         for run in waiting_runs:
             try:
@@ -1987,50 +1984,6 @@ def _boot_recover_runs(
             except Exception:
                 logger.warning(
                     "_boot_recover_runs: failed to re-arm run %r", run.run_id, exc_info=True
-                )
-
-        # Recover RUNNING runs (crashed mid-turn).
-        all_runs = store.list_all(limit=500)
-        for run in all_runs:
-            if run.status != RunStatus.RUNNING:
-                continue
-            try:
-                if run.resume_cursor and run.resume_cursor > 0:
-                    # Cursor exists → re-enqueue resume so the run can finish.
-                    job = Job(
-                        job_id="",
-                        name="resume_run_recovery",
-                        handler_name="resume_run",
-                        payload={"run_id": run.run_id, "result": {"reason": "crash_recovery"}},
-                        status=JobStatus.PENDING,
-                        session_id=run.session_id,
-                    )
-                    job_queue.enqueue(job)
-                    logger.info(
-                        "_boot_recover_runs: re-enqueued resume for crashed run %r", run.run_id
-                    )
-                else:
-                    # No cursor, so it cannot resume cleanly; mark FAILED.
-                    run = run.model_copy(
-                        update={
-                            "status": RunStatus.FAILED,
-                            "payload": {
-                                **run.payload,
-                                "error": "Process crashed while RUNNING; no resume cursor",
-                            },
-                            "updated_at": now_iso(),
-                        }
-                    )
-                    store.upsert(run)
-                    logger.info(
-                        "_boot_recover_runs: marked crashed run %r as FAILED (no cursor)",
-                        run.run_id,
-                    )
-            except Exception:
-                logger.warning(
-                    "_boot_recover_runs: failed to recover RUNNING run %r",
-                    run.run_id,
-                    exc_info=True,
                 )
     except Exception:
         logger.warning("_boot_recover_runs: recovery pass failed", exc_info=True)
@@ -3130,7 +3083,7 @@ def boot_agent(
         # Restart recovery: re-arm WAITING runs; transition crash-RUNNING runs. Only the
         # first agent does it, because later ones would take a run in progress for a crash.
         if _shared.claim_background_task("boot_recover_runs"):
-            _boot_recover_runs(job_queue, _job_registry, _wait_registry, emit_runtime_event)
+            _boot_recover_runs(session_store, _wait_registry)
 
         logger.info("boot_agent: durable-run machinery active (durable_handlers=true)")
     else:

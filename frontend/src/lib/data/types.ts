@@ -80,6 +80,7 @@ export interface Run {
   owner?: string;
   when?: string;
   steps?: RunStep[];
+  problem?: string; // why the last attempt didn't finish it
 }
 
 export interface RoutineRun {

@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
-from hachi.core.storage import apply_migrations, file_lock
+from hachi.core.storage import LiveMarks, apply_migrations, file_lock
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +39,9 @@ CREATE INDEX IF NOT EXISTS idx_runs_status  ON runs (status);
 
 # Migration list: (column, definition) pairs to add if missing.
 # Use apply_migrations() for safe additive evolution.
-_MIGRATIONS: list[tuple[str, str]] = [
-    # Example future migration:
-    # ("created_at", "TEXT"),
-]
+_MIGRATIONS: list[tuple[str, str]] = [("detail", "TEXT NOT NULL DEFAULT ''")]
+
+_LOST = "Hachi stopped or crashed before the task was finished."
 
 
 def _default_db_path() -> Path:
@@ -57,6 +56,10 @@ class RunStateStore:
     """SQLite-backed store for durable run state.
 
     Thread-safe via RLock.  Single persistent connection (WAL mode).
+
+    Attributes:
+        carriers: Which runs a process carries on now. A run in RUNNING without a mark here
+            belongs to a process that is gone.
     """
 
     def __init__(self, db_path: Path | None = None) -> None:
@@ -68,6 +71,7 @@ class RunStateStore:
         """
         self._db_path = db_path or _default_db_path()
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.carriers = LiveMarks(self._db_path.with_name(f"{self._db_path.name}.running"))
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection = sqlite3.connect(
             str(self._db_path), timeout=10, check_same_thread=False
@@ -107,8 +111,8 @@ class RunStateStore:
                 """
                 INSERT INTO runs
                     (run_id, session_id, status, wait_kind, wait_key,
-                     wait_timeout_at, resume_cursor, payload, updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                     wait_timeout_at, resume_cursor, payload, detail, updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(run_id) DO UPDATE SET
                     session_id      = excluded.session_id,
                     status          = excluded.status,
@@ -117,6 +121,7 @@ class RunStateStore:
                     wait_timeout_at = excluded.wait_timeout_at,
                     resume_cursor   = excluded.resume_cursor,
                     payload         = excluded.payload,
+                    detail          = excluded.detail,
                     updated_at      = excluded.updated_at
                 """,
                 (
@@ -128,9 +133,41 @@ class RunStateStore:
                     wait.timeout_at if wait else None,
                     run.resume_cursor,
                     json.dumps(run.payload),
+                    run.detail,
                     run.updated_at,
                 ),
             )
+
+    def replace(self, run: RunState, new: RunState) -> bool:
+        """Save the next state of a run, unless it changed or was deleted since it was read.
+
+        Args:
+            run: The run as it was read.
+            new: The same run with another status, detail, or time.
+
+        Returns:
+            Whether the new state was saved.
+        """
+        with self._db() as conn:
+            saved = conn.execute(
+                "UPDATE runs SET status = ?, detail = ?, updated_at = ?"
+                " WHERE run_id = ? AND status = ? AND updated_at = ?",
+                (new.status, new.detail, new.updated_at, run.run_id, run.status, run.updated_at),
+            )
+        return saved.rowcount > 0
+
+    def put_back_lost_runs(self) -> list[RunState]:
+        """Let each run wait again whose process ended while it carried the run on.
+
+        Returns:
+            The runs that wait again. Each needs a new wake, because the attempt can have done
+            a part of the task.
+        """
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM runs WHERE status = 'running'").fetchall()
+        lost = [run for run in map(self._row_to_run, rows) if not self.carriers.is_held(run.run_id)]
+        waiting = [(run, run.moved_to(RunStatus.WAITING, _LOST)) for run in lost]
+        return [new for run, new in waiting if self.replace(run, new)]
 
     def get(self, run_id: str) -> RunState | None:
         """Return a RunState by run_id, or None if not found."""
@@ -202,5 +239,6 @@ class RunStateStore:
             wait=wait,
             resume_cursor=int(row["resume_cursor"] or 0),
             payload=payload,
+            detail=row["detail"],
             updated_at=row["updated_at"],
         )

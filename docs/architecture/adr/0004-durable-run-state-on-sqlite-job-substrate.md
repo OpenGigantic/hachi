@@ -51,3 +51,17 @@ Decided for `#276`: `POST /runs/{run_id}/wake` dispatches `"resume_run"` through
 Why: an external wake can arrive right after a gateway restart before any chat session has booted, when no session queue exists yet.
 `SQLiteJobQueue` leaves handler-name rows (`handler_name="resume_run"`) unowned in `jobs.db`, so enqueuing on the process-level queue survives restarts and lets the resident worker run `handle_resume_run`.
 When `GatewayControlPlane` runs standalone without a shared queue (as in isolated unit tests), it preserves the inline `resume_run` fallback.
+
+## Amendment: A resumed turn that is cut off
+
+Decided with BB-681: a run is `completed` only when its resumed turn finished, or suspended the task again.
+After any other end (a stop, a shutdown, a limit, a failed model call, or a crash) the run is `waiting` again, and `detail` says why.
+Another `POST /runs/{run_id}/wake` carries it on.
+
+Hachi doesn't repeat the turn by itself, as it doesn't repeat a schedule's run, because the turn can have done a part of the task already.
+The wake of such a run carries `retry_of`, the time of the state that the person saw, so a job that a crash left in the queue does nothing.
+The model is told that an earlier attempt was cut off and that it has to check what is done.
+
+The process that carries a run on holds a mark in `runs.db.running`, a locked file that the system unlocks when the process ends.
+A `running` run without a mark was lost, and the next look at it lets it wait again.
+A saved heartbeat was the alternative; it needs a thread and a time limit, and a slow turn could pass for a lost one.

@@ -6906,3 +6906,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A job can end the agent that runs it, so nothing in a shutdown may wait for the thread that calls it.
   Test a job through the real worker, not from a thread of the test.
 - Locked by: `tests/integration/test_woken_tasks.py`.
+
+### BB-681: A resumed task that was cut off was lost, or passed for done
+
+- Symptom: You approved a task, and something cut it off.
+  After a crash it stayed `running` for good, after a stop, a shutdown, or a spending cap that refused every call it was `completed`, and after a failed model call it was `failed`.
+  Another wake got a 409, so the approved work was lost.
+- Root cause: `resume_run` never read how the turn ended, and nothing noticed a run whose process was gone.
+- Fix: Only a turn that finished, or that suspended the task again, completes the run.
+  After any other end the run is `waiting` again, and its `detail` says why.
+  Hachi doesn't repeat it by itself, because the turn can have done a part of the task: a job that is left over does nothing, and the next wake tells the model to check what is done.
+  The process that carries a run on holds a mark (`LiveMarks`), which the system removes when the process ends, so a `running` run without one was lost.
+  Each change of a run's state (`RunStateStore.replace`) needs the state that was read before, so a run that you cancelled in the meantime stays cancelled.
+- Avoid: Read how a turn ended (`read_ending`) before you call its task done.
+  A state that means "in progress" needs a sign of life from the process that set it.
+- Locked by: `tests/integration/test_woken_tasks.py`, `tests/unit/core/storage/test_live_marks.py`, and `test_a_database_without_the_detail_column_is_upgraded`.

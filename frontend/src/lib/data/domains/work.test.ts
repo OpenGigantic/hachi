@@ -168,6 +168,30 @@ describe('loadWork durable run placement and control actions (BB-240)', () => {
   });
 });
 
+describe('loadWork: why a durable run was cut off (BB-681)', () => {
+  it('keeps the reason of a run that waits again and of one that was cancelled', async () => {
+    const run = { session_id: 's1', updated_at: '2026-12-24T09:00:00Z' };
+    apiGetMock.mockImplementation((path: string) => {
+      if (path === '/runs') {
+        return Promise.resolve({
+          runs: [
+            { ...run, run_id: 'r1', status: 'waiting', detail: 'The task was stopped.' },
+            { ...run, run_id: 'r2', status: 'waiting', detail: '' },
+            { ...run, run_id: 'r3', status: 'cancelled', detail: 'Its chat was closed.' },
+          ],
+        });
+      }
+      return Promise.resolve(path === '/schedules' ? { schedules: [] } : []);
+    });
+
+    await loadWork();
+
+    const state = useStore.getState();
+    expect(state.runs.map((r) => r.problem)).toEqual(['The task was stopped.', undefined]);
+    expect(state.failed.map((f) => f.error)).toEqual(['Its chat was closed.']);
+  });
+});
+
 describe('loadWork: run budgets (BB-349)', () => {
   it('gives jobs and durable runs no budget, because the gateway reports none', async () => {
     apiGetMock.mockImplementation((path: string) => {

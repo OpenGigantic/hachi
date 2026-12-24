@@ -1681,6 +1681,7 @@ export function Work() {
           budget: r.budget,
           spent: r.spent,
           meta: r.meta,
+          result: r.problem,
         }),
       );
     }

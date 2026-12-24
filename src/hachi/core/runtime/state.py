@@ -12,6 +12,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from hachi.core.events import now_iso
+
 
 class RunStatus(StrEnum):
     """Lifecycle status of a durable run."""
@@ -53,7 +55,18 @@ class RunState(BaseModel):
     wait: WaitCondition | None = None
     resume_cursor: int = Field(default=0, description="Turn index at which to resume")
     payload: dict[str, Any] = Field(default_factory=dict)
+    detail: str = Field(default="", description="Why the last attempt didn't finish the task")
     updated_at: str
+
+    def moved_to(self, status: RunStatus, detail: str = "") -> RunState:
+        """Return this run as it is from now on.
+
+        Args:
+            status: Its next status.
+            detail: Why the last attempt didn't finish the task, if it didn't.
+        """
+        changed = {"status": status, "detail": detail, "updated_at": now_iso()}
+        return self.model_copy(update=changed)
 
 
 class RunStateView(BaseModel):
@@ -66,6 +79,7 @@ class RunStateView(BaseModel):
     wait_key: str | None = None
     wait_timeout_at: str | None = None
     resume_cursor: int = 0
+    detail: str = ""
     updated_at: str
 
     @classmethod
@@ -79,6 +93,7 @@ class RunStateView(BaseModel):
             wait_key=rs.wait.key if rs.wait else None,
             wait_timeout_at=rs.wait.timeout_at if rs.wait else None,
             resume_cursor=rs.resume_cursor,
+            detail=rs.detail,
             updated_at=rs.updated_at,
         )
 
