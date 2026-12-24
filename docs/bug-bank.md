@@ -8361,3 +8361,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `write_cell` leaves midnight out.
 - Avoid: Look at a date from a workbook as the person sees it there.
 - Locked by: `test_a_day_in_a_workbook_has_no_time`.
+
+### BB-795: In a file with Windows line ends, edit_file took one line end for two
+
+- Symptom: A passage that starts with a line break was refused, because it was "in the file 2 times".
+  Deleting the empty lines of a Windows file joined all of its lines.
+  A passage with many line breaks that isn't in the file kept Hachi busy for minutes, and every chat waited.
+- Root cause: The pattern from BB-792 matched `\r\n` as one line end, and also as a `\r` and a `\n`.
+  With each more line break in the passage, there were more ways to try.
+- Fix: Each line end matches in one way only: a `\r` before a `\n` and a `\n` after a `\r` aren't line ends of their own.
+- Avoid: In a pattern that repeats, make sure that a text can match in one way only.
+- Locked by: `test_a_windows_line_end_is_one_line_end`, `test_an_empty_line_of_a_windows_file_can_go`.

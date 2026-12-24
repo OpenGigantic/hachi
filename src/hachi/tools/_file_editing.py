@@ -12,15 +12,15 @@ from hachi.tools._text_formats import find_format_problem
 if TYPE_CHECKING:
     from pathlib import Path
 
-_LINE_END = re.compile("(?:\r\n|\r|\n)")
+# Each line end matches in one way only. A Windows line end never counts as two.
+_LINE_END = re.compile("(?:\r\n|\r(?!\n)|(?<!\r)\n)")
 
 # prose: off
 EDIT_FILE_SCHEMA: dict[str, Any] = {
     "name": "edit_file",
     "description": (
-        "Change a part of an existing text file: replace old_text with new_text and keep the rest "
-        "exactly as it is. Prefer this to write_file for every change to an existing file. "
-        "Read the file first."
+        "Change a part of a text file: replace old_text with new_text and keep the rest exactly "
+        "as it is. Prefer this to write_file for an existing file. Read the file first."
     ),
     "input_schema": {
         "type": "object",
@@ -32,8 +32,8 @@ EDIT_FILE_SCHEMA: dict[str, Any] = {
             "old_text": {
                 "type": "string",
                 "description": (
-                    "The passage to replace, copied exactly from the file with its spaces and "
-                    "line breaks. It must be there once, so include a line around it if needed."
+                    "The passage to replace, copied exactly with its spaces and line breaks. It "
+                    "must be there once, so include a line around it if needed."
                 ),
             },
             "new_text": {

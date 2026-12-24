@@ -205,6 +205,36 @@ def test_a_passage_across_old_line_ends_is_found(desk: Desk) -> None:
 
 
 @pytest.mark.parametrize(
+    ("content", "old", "new", "expected"),
+    [
+        ("one\r\ntwo\r\nthree\r\n", "\ntwo\n", "\nTWO\n", "one\r\nTWO\r\nthree\r\n"),
+        ("a\r\n\r\nb\r\n", "\n\nb", "\n\nc", "a\r\n\r\nc\r\n"),
+        ("title\r\ntext\r\n", "title\n\ntext", "title\n\nTEXT", None),
+        ("a" + "\r\n" * 60 + "c", "a" + "\n" * 60 + "b", "x", None),
+    ],
+    ids=["starts with one", "starts with two", "one is not two", "many without a match"],
+)
+def test_a_windows_line_end_is_one_line_end(
+    desk: Desk, content: str, old: str, new: str, expected: str | None
+) -> None:
+    """BB-795: it also matched two line ends, and trying every way took forever."""
+    file = desk.save(content)
+
+    answer = desk.edit(file, old, new)
+
+    assert file.read_bytes().decode() == (expected or content)
+    assert ("isn't in the file" in answer) == (expected is None)
+
+
+def test_an_empty_line_of_a_windows_file_can_go(desk: Desk) -> None:
+    file = desk.save("a\r\nb\r\n\r\nc\r\n")
+
+    desk.edit(file, "\n\n", "", replace_all=True)
+
+    assert file.read_bytes() == b"a\r\nbc\r\n"
+
+
+@pytest.mark.parametrize(
     ("content", "lines"),
     [("a\nb\n", "2 lines"), ("a\nb", "2 lines"), ("a", "1 line"), ("", "0 lines")],
 )
