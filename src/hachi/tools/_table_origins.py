@@ -16,7 +16,7 @@ from hachi.tools._select_items import NewName, read_new_names
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
 
-    from hachi.tools._file_table import Row, Table
+    from hachi.tools._file_table import Table
     from hachi.tools._table_questions import Finding
 
     RowText = str | tuple[str, ...]
@@ -101,29 +101,27 @@ class _Rows:
 
 
 class _Cells:
-    """How the files write each value of some columns, for a row that isn't in a file."""
+    """How the files write each value of one column, for a row that isn't in a file."""
 
-    def __init__(self, finding: Finding, parts: Sequence[_Part]) -> None:
+    def __init__(self, finding: Finding, parts: Sequence[_Part], number: int) -> None:
         self.is_unsure = False
-        self._texts: dict[tuple[int, object], str] = {}
-        self._mixed: set[tuple[int, object]] = set()
+        self._texts: dict[object, str] = {}
+        self._mixed: set[object] = set()
         for part in parts:
-            for values, row in zip(finding.read_values(part.table), part.table.rows(), strict=True):
-                self._add(part.places, values, row)
-
-    def _add(self, places: Sequence[int | None], values: Sequence[object], row: Row) -> None:
-        for number, place in enumerate(places):
-            if place is None or values[place] is None:
+            place = part.places[number]
+            if place is None:
                 continue
-            key = (number, values[place])
-            if self._texts.setdefault(key, row.cells[place]) != row.cells[place]:
-                self._mixed.add(key)
+            for values, row in zip(finding.read_values(part.table), part.table.rows(), strict=True):
+                self._add(values[place], row.cells[place])
 
-    def find(self, number: int, value: object) -> str:
-        """Return the *value* of the column *number* of the answer as a file writes it."""
-        key = (number, value)
-        self.is_unsure = self.is_unsure or key in self._mixed
-        return self._texts.get(key) or write_value(value)
+    def _add(self, value: object, text: str) -> None:
+        if value is not None and self._texts.setdefault(value, text) != text:
+            self._mixed.add(value)
+
+    def find(self, value: object) -> str:
+        """Return *value* as a file writes it."""
+        self.is_unsure = self.is_unsure or value in self._mixed
+        return self._texts.get(value) or write_value(value)
 
 
 class Origins:
@@ -144,14 +142,13 @@ class Origins:
         self._known = [n for n in columns if any(part.places[n] is not None for part in parts)]
         self._unchanged = [number for number in self._known if number not in chosen]
         self._lookups = [_Rows(finding, parts, self._known)]
-        self._cells: _Cells | None = None
+        self._cells: dict[int, _Cells] = {}
 
     @property
     def is_unsure(self) -> bool:
         """Whether a value that was found is in the files in more than one way."""
-        return any(lookup.is_unsure for lookup in self._lookups) or (
-            self._cells is not None and self._cells.is_unsure
-        )
+        rows = any(lookup.is_unsure for lookup in self._lookups)
+        return rows or any(cells.is_unsure for cells in self._cells.values())
 
     def find(self, answer: Sequence[object]) -> str | list[str]:
         """Return a row of the *answer* as it is in its file, or its cells."""
@@ -173,9 +170,9 @@ class Origins:
     def _write(self, number: int, value: object) -> str:
         if number not in self._known:
             return write_value(value)
-        if self._cells is None:
-            self._cells = _Cells(self._finding, self.parts)
-        return self._cells.find(number, value)
+        if number not in self._cells:
+            self._cells[number] = _Cells(self._finding, self.parts, number)
+        return self._cells[number].find(value)
 
     def name_columns(self, names: Sequence[str]) -> list[str]:
         """Return the names for the answer as they are in the files, or none if they have none."""
