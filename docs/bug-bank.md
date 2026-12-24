@@ -8403,3 +8403,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   It says nothing about a line that was just removed, and it names the `.env` file of the folder.
 - Avoid: Before you tell a person where a variable comes from, check the files that Hachi loads.
 - Locked by: `test_a_line_that_was_removed_isnt_called_a_variable_of_the_shell`, `test_a_line_in_the_env_file_of_the_folder_is_named_as_that`.
+
+### BB-804: Routes that couldn't delete a key said something else
+
+- Symptom: Without the passphrase, `POST /integrations/github/disconnect` answered that the key "wasn't saved".
+  `DELETE /integrations/tavily/credentials` and `DELETE /config/providers/other` answered 200, and the key stayed.
+- Root cause: The handler took "saved" or "deleted" from the HTTP method, and the two other routes only logged the refusal.
+- Fix: The error itself says what became of the key.
+  The two routes answer 400 with `key_store_unusable`.
+  A connector's other fields are still cleared, and a provider stays in the settings until its key is deleted.
+- Avoid: Let the code that fails say what it was doing, and don't log a failure in place of reporting it.
+- Locked by: `test_a_route_that_cant_delete_a_key_says_so`, `test_a_provider_stays_until_its_key_is_deleted`, `test_the_other_fields_of_a_connector_are_cleared`.
