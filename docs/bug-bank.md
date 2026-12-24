@@ -8653,3 +8653,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   For `AEST-10AEDT`, it still finds no zone with summer time, because the dates of the USA are in the winter of Australia.
 - Avoid: When nothing fits exactly, take what is closest, and not the first that fits in one respect.
 - Locked by: `test_a_rule_without_dates_gets_a_zone_with_summer_time`.
+
+### BB-819: A second try at an edit deleted the lines around it
+
+- Symptom: "Also turn debug off there" left a settings file without its `[server]` lines, and Hachi said that all was done.
+  With sarvam-105b, this happened in 7 of 48 chats with such a follow-up question, and 3 files stayed that way.
+- Root cause: `debug = true` was in the file twice, so `edit_file` asked for more of the text around the place.
+  The model added the lines to `old_text` only, and the tool deleted them and answered "Replaced 1 passage".
+- Fix: `RepeatedPassages` remembers the edits that failed for this reason, and refuses the same `new_text` for a longer `old_text`.
+  An answer says how many lines shorter the file is now.
+  After that, 4 of 24 chats got the refusal, and all of them ended with the right file.
+- Avoid: Don't rely on better words in an error alone, because they changed almost nothing here.
+  Look for what a wrong next call looks like, and refuse that.
+- Locked by: `test_the_lines_added_to_find_the_place_are_not_deleted`, `test_an_edit_says_when_lines_are_gone`.

@@ -39,6 +39,9 @@ class Desk:
         return file
 
 
+REPEATED = "[server]\nport = 8080\ndebug = true\n\n[db]\ndebug = true\n"
+
+
 @pytest.fixture
 def desk(tmp_path: Path) -> Desk:
     return Desk(tmp_path)
@@ -108,6 +111,66 @@ def test_an_edit_that_does_not_fit_changes_nothing(
     assert reason in answer
     assert file.read_text("utf-8") == "twin\ntwin\nonly\n"
     assert "Nothing to roll back" in desk.call("rollback_changes")
+
+
+def test_the_advice_for_a_repeated_passage_keeps_the_lines_around_it(desk: Desk) -> None:
+    """BB-819: the model added the lines around it to old_text only, and so deleted them."""
+    file = desk.save(REPEATED)
+
+    answer = desk.edit(file, "debug = true", "debug = false")
+
+    assert "2 times" in answer
+    assert "repeat it in new_text" in answer
+
+
+def test_the_lines_added_to_find_the_place_are_not_deleted(desk: Desk) -> None:
+    """BB-819: in 7 of 48 chats, sarvam-105b made old_text longer and forgot new_text."""
+    file = desk.save(REPEATED)
+    desk.edit(file, "debug = true", "debug = false")
+
+    answer = desk.edit(file, "[server]\r\nport = 8080\r\ndebug = true", "debug = false")
+
+    assert answer.startswith("Error")
+    assert "would delete" in answer
+    assert file.read_text("utf-8") == REPEATED
+
+    around = "[server]\nport = 8080\n"
+    desk.edit(file, f"{around}debug = true", f"{around}debug = false")
+
+    assert file.read_text("utf-8") == REPEATED.replace("true", "false", 1)
+
+
+def test_another_file_can_lose_the_same_lines(desk: Desk) -> None:
+    desk.edit(desk.save(REPEATED), "debug = true", "debug = false")
+    other = desk.save(REPEATED, "other.ini")
+
+    desk.edit(other, "[server]\nport = 8080\ndebug = true", "debug = false")
+
+    assert other.read_text("utf-8") == "debug = false\n\n[db]\ndebug = true\n"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ("[server]\nport = 8080\ndebug = true", "debug = false", "2 lines shorter"),
+        ("port = 8080\n", "", "1 line shorter"),
+        ("[server]\nport = 8080", "[server]\nport = 9090", ""),
+        ("port = 8080", "port = 9090\nhost = localhost", ""),
+    ],
+)
+def test_an_edit_says_when_lines_are_gone(desk: Desk, old: str, new: str, expected: str) -> None:
+    """BB-819: "Replaced 1 passage" hid that the lines around it were deleted."""
+    answer = desk.edit(desk.save(REPEATED), old, new)
+
+    assert "Replaced 1 passage" in answer
+    assert expected in answer
+    assert ("shorter" in answer) == bool(expected)
+
+
+def test_lines_that_are_gone_are_counted_in_every_place(desk: Desk) -> None:
+    file = desk.save("a\r\nend\r\na\r\nend\r\n")
+
+    assert "2 lines shorter" in desk.edit(file, "a\nend", "a end", replace_all=True)
 
 
 @pytest.mark.parametrize("everywhere", [True, "true"])

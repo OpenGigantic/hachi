@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import re
+from collections import deque
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.errors import HachiError
@@ -14,6 +15,7 @@ if TYPE_CHECKING:
 
 # Each line end matches in one way only. A Windows line end never counts as two.
 _LINE_END = re.compile("(?:\r\n|\r(?!\n)|(?<!\r)\n)")
+_REMEMBERED_EDITS = 50
 
 # prose: off
 EDIT_FILE_SCHEMA: dict[str, Any] = {
@@ -38,7 +40,10 @@ EDIT_FILE_SCHEMA: dict[str, Any] = {
             },
             "new_text": {
                 "type": "string",
-                "description": "What to put in its place. Empty to delete the passage.",
+                "description": (
+                    "What to put in its place, with each line of old_text that should stay. Empty "
+                    "to delete the passage."
+                ),
             },
             "replace_all": {
                 "type": "boolean",
@@ -56,6 +61,10 @@ class EditError(HachiError):
 
     def __init__(self, detail: str) -> None:
         super().__init__(detail, code="tools.edit", http_status=422)
+
+
+class RepeatedPassageError(EditError):
+    """The passage is in the file more than once, so it doesn't tell which place is meant."""
 
 
 def read_editable(path: Path) -> str:
@@ -91,7 +100,8 @@ def replace_passage(text: str, old: str, new: str, *, everywhere: bool) -> tuple
         everywhere: Whether to replace it in every place, and not only if there is one.
 
     Raises:
-        EditError: If the passage is empty, isn't there, or is there more than once.
+        EditError: If the passage is empty, or isn't there.
+        RepeatedPassageError: If it is there more than once.
     """
     old_lines, new_lines = _LINE_END.split(old), _LINE_END.split(new)
     if not old:
@@ -107,9 +117,10 @@ def replace_passage(text: str, old: str, new: str, *, everywhere: bool) -> tuple
             "with its spaces and line breaks."
         )
     if places > 1 and not everywhere:
-        raise EditError(
-            f"old_text is in the file {places} times. Include more of the text around the place "
-            "you mean, or set replace_all to change every one."
+        raise RepeatedPassageError(
+            f"old_text is in the file {places} times. Add a line around the right place to "
+            "old_text, and repeat it in new_text, because new_text replaces all of old_text. Or "
+            "set replace_all to change every one."
         )
     usual_end = "\r\n" if text.count("\r\n") * 2 > text.count("\n") else "\n"
 
@@ -118,3 +129,57 @@ def replace_passage(text: str, old: str, new: str, *, everywhere: bool) -> tuple
         return (own_end.group() if own_end else usual_end).join(new_lines)
 
     return re.subn(passage, _fill_in, text)
+
+
+class RepeatedPassages:
+    """The last edits that failed because their passage was in the file more than once.
+
+    The next call has to give more of the text around the place. A model that adds it to
+    old_text only would delete it, and tell the person that all is well (BB-819).
+    """
+
+    def __init__(self) -> None:
+        self._edits: deque[tuple[Path, str, str]] = deque(maxlen=_REMEMBERED_EDITS)
+
+    def replace(self, path: Path, old: str, new: str, *, everywhere: bool) -> tuple[str, int]:
+        """Return the text of the file at *path* after ``replace_passage``.
+
+        Raises:
+            EditError: If the edit doesn't fit the file, or only makes the passage of a failed
+                edit longer.
+            OSError: If the file can't be read.
+        """
+        text = read_editable(path)
+        passage, change = (_LINE_END.sub("\n", part) for part in (old, new))
+        if not everywhere and any(
+            path == other and change == same and passage != part and part in passage
+            for other, part, same in list(self._edits)
+        ):
+            raise EditError(
+                "This would delete what you added to old_text to find the place, because "
+                "new_text is still the same. Repeat it in new_text."
+            )
+        try:
+            return replace_passage(text, old, new, everywhere=everywhere)
+        except RepeatedPassageError:
+            self._edits.append((path, passage, change))
+            raise
+
+
+def describe_edit(old: str, new: str, places: int) -> str:
+    """Return what ``replace_passage`` did, without a word from the file.
+
+    A model can forget to repeat the lines around a passage, and it doesn't see that they are
+    gone (BB-819).
+
+    Args:
+        old: The passage.
+        new: What took its place.
+        places: The number of places changed.
+    """
+    noun = "passage" if places == 1 else "passages"
+    gone = (len(_LINE_END.findall(old)) - len(_LINE_END.findall(new))) * places
+    if gone <= 0:
+        return f"Replaced {places} {noun}"
+    lines = "line" if gone == 1 else "lines"
+    return f"Replaced {places} {noun}, which made the file {gone} {lines} shorter,"
