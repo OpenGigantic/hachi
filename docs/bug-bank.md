@@ -6303,3 +6303,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `ChatCalls` keeps the counts of each call that has them, finished or not.
 - Avoid: Keep a fact when it arrives, not when the operation that it belongs to succeeds.
 - Locked by: `test_what_claude_said_about_a_stopped_call_counts_for_the_next_one`.
+
+### BB-596: A call that reached the wait limit wasn't counted
+
+- Symptom: A model took more than 60 seconds to begin its answer, and a fallback answered instead.
+  The provider can bill both calls, and Hachi counted only the second one.
+- Root cause: `ModelHttpClient` marked a request as stopped after a Stop, but not after its own limit.
+  Both leave the server at work on a request that it has as a whole.
+- Fix: The branch for the wait limit sets `was_stopped` too.
+- Avoid: What a provider bills depends on what it received, not on who stopped waiting.
+- Locked by: `test_a_call_that_reaches_the_wait_limit_counts_like_a_stopped_one`.

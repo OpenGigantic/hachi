@@ -365,6 +365,26 @@ def test_a_request_without_an_answer_is_not_counted(
 
 
 @both_protocols
+def test_a_call_that_reaches_the_wait_limit_counts_like_a_stopped_one(
+    provider: _Provider, build: Callable[[_Provider], BaseLLMClient]
+) -> None:
+    """BB-596: the server had the whole request, and nobody counted what it may bill."""
+    tracker = CostTracker()
+    policy = RetryPolicy(max_attempts=1, timeout_s=0.5)
+    slow = build(provider)
+    fallback = (_openai(provider, CHEAP), HealthRecorder("fallback", policy))
+    provider.steps = [_stay_silent_after(lambda: None)]
+    chain = ResilientClient(slow, policy, HealthRecorder("first", policy), [fallback])
+    loop = _loop(chain, tracker)
+
+    assert loop.run() == "Noted."
+    loop.shutdown()
+
+    assert _calls(tracker) == {slow.model: 1, CHEAP: 1}
+    assert tracker.per_model_snapshot()[slow.model].input_tokens >= 1_600
+
+
+@both_protocols
 def test_an_answer_that_a_second_try_replaces_is_counted_too(
     provider: _Provider, build: Callable[[_Provider], BaseLLMClient]
 ) -> None:

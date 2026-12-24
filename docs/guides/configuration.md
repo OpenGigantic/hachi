@@ -277,7 +277,8 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
   It then counts the beginning that both prompts share at the price for cached tokens, if the provider has reported cached tokens before.
   Without such counts, it counts one token for every 2.5 bytes at the full price, which can be more than the bill.
 - Each try whose answer had begun counts, also when a retry or a fallback model answers in the end.
-  A try that got no answer counts only if you stopped it, or the time limit did, after the whole request was sent.
+  A try that got no answer counts only if you, the turn's time limit, or `routing.resilience.timeout_s` stopped it after the whole request was sent.
+  A provider may not bill it, so the count can be more than the bill.
 - An answer that Hachi has already paid for is returned even when it reaches a cap.
   The cap then stops the next call.
 - Background calls count toward the daily cap, and Hachi checks the session and daily caps before each one.

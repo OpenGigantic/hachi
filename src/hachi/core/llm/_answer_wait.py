@@ -129,6 +129,7 @@ class ModelHttpClient(httpx.Client):
                 with closing(response):
                     logged.body += response.read()
         except httpx.ReadTimeout as exc:
+            logged.was_stopped = True
             raise self.error_type(_no_answer_message(server, wait)) from exc
         except (ModelCallStoppedError, KeyboardInterrupt):
             logged.was_stopped = True
