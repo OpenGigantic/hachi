@@ -6403,3 +6403,27 @@ The agent pays far more attention to a comment beside the function than to a doc
   The form suggests a free name, such as `groq-2`.
 - Avoid: A route that adds something must refuse a name that exists.
 - Locked by: `tests/integration/test_provider_edits.py`, `AddProviderDialog.test.tsx`.
+
+### BB-636: The setup wizard called a refused key valid, and an unsaved setup done
+
+- Symptom: The wizard in the web UI said that the gateway confirmed the key for any text in the shape of a Claude key.
+  At the end it said "All set", also when the gateway had saved nothing.
+  With a provider already set up, you could go on with a key that the wizard had refused.
+- Root cause: The wizard asked `/config/provider/validate`, which checks the form of the settings and never calls the provider, and it ignored `ok: false` in the answer.
+  It sent the answers without waiting for the result, and `applySetup` dropped the error.
+- Fix: `validateKey` uses the route behind "Test connection", which calls the provider.
+  A refused key stops there, and a key that couldn't be checked says so and may pass (BB-444).
+  "Skip" forgets a typed key.
+  "Finish" waits, and the wizard stays open with your answers and the reason when nothing was saved.
+- Avoid: Say "valid" or "saved" only after an answer that says so.
+  Read `ok` in the body, not only the status.
+- Locked by: `setup.test.ts`, `SetupWizard.test.tsx`, `tests/test_probe_and_pinning_security.py::test_probe_names_the_status_of_a_refused_key`.
+
+### BB-637: The setup tier claimed to unlock memory
+
+- Symptom: The settings said that higher setup tiers unlock memory, integrations, and advanced controls.
+  Changing the tier changed none of them.
+- Root cause: The tier only records which steps the setup covers, and memory is on in every tier.
+- Fix: The text says that.
+- Avoid: Before a text says what a setting does, find the code that reads it.
+- Locked by: `GeneralSection.test.tsx`.

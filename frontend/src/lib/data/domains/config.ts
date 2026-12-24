@@ -164,7 +164,7 @@ export async function loadConfig(): Promise<void> {
  * Return the gateway's message when it can't use the settings file, or null for any
  * other error. It names the file and the key to fix (BB-373).
  */
-function settingsRefusal(err: unknown): string | null {
+export function settingsRefusal(err: unknown): string | null {
   const isRefusal = err instanceof Error && 'code' in err && err.code === 'invalid_settings';
   return isRefusal ? err.message : null;
 }

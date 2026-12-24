@@ -1,8 +1,9 @@
 // T6 / BB-82: Setup wizard key gate, Skip semantics, and openSetup step preservation.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SetupWizard } from './SetupWizard';
+import { applySetup, validateKey } from '../../lib/data/domains/setup';
 import { useStore } from '../../lib/store/store';
 
 vi.mock('../../lib/data/domains/setup', () => ({
@@ -317,5 +318,50 @@ describe('SetupWizard: openSetup step preservation (BB-82)', () => {
     useStore.getState().setupNext();
     expect(useStore.getState().setup.completed).toBe(true);
     expect(useStore.getState().setup.open).toBe(false);
+  });
+});
+
+describe('SetupWizard: what was checked and saved (BB-636)', () => {
+  const savedProvider = { kind: 'openai-compatible', model: 'mine', needsKey: false };
+  const button = (name: RegExp) => screen.getByRole<HTMLButtonElement>('button', { name });
+
+  /** Type a key in the key step, and check it with this result. */
+  async function check(result: Awaited<ReturnType<typeof validateKey>>, over = {}) {
+    vi.mocked(validateKey).mockResolvedValueOnce(result);
+    setupAt({ key: 'sk-ant-new', ...over });
+    render(<SetupWizard />);
+    fireEvent.click(button(/^validate$/i));
+    await screen.findByText(/^(Refused|Not checked)$/);
+  }
+
+  it('lets a person go on with a key that could not be checked', async () => {
+    await check({ status: 'network-error', message: 'Not checked' });
+    expect(button(/^next$/i).disabled).toBe(false);
+  });
+
+  it('never goes on with a refused key, also when another provider works', async () => {
+    const saved = { keyAlreadySet: true, savedProvider };
+    await check({ status: 'invalid', message: 'Refused' }, saved);
+    expect(button(/^next$/i).disabled).toBe(true);
+  });
+
+  it('forgets the typed key on Skip, which keeps the saved provider', () => {
+    setupAt({ key: 'sk-ant-new', keyAlreadySet: true, savedProvider });
+    render(<SetupWizard />);
+    fireEvent.click(button(/^skip$/i));
+    expect(useStore.getState().setup).toMatchObject({ step: 2, key: '' });
+  });
+
+  it('stays open with the answers until the setup is saved', async () => {
+    vi.mocked(applySetup).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    setupAt({ step: 4, key: 'sk-ant-new' });
+    render(<SetupWizard />);
+
+    fireEvent.click(button(/^finish$/i));
+    await waitFor(() => expect(button(/^finish$/i).disabled).toBe(false));
+    expect(useStore.getState().setup).toMatchObject({ open: true, key: 'sk-ant-new' });
+
+    fireEvent.click(button(/^finish$/i));
+    await waitFor(() => expect(useStore.getState().setup.open).toBe(false));
   });
 });

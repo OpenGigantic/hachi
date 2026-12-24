@@ -52,6 +52,9 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi set` and `hachi secrets --set` say when a provider uses another key than the one you saved, and how to replace that one.
 - A Tavily key that you delete or replace is no longer used in open chats.
 - "Add provider" in the web UI suggests a free name, and refuses one that is taken instead of replacing that provider.
+- The setup wizard in the web UI checks a Claude key with the provider, and says when it was refused or couldn't be checked.
+- The setup wizard in the web UI stays open with your answers and the reason when the setup couldn't be saved, instead of saying "All set".
+- The settings no longer say that a higher setup tier unlocks memory, integrations, or advanced controls.
 
 ## 0.4.0 - 2026-12-23
 

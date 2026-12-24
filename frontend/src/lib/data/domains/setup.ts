@@ -16,6 +16,7 @@ import { apiGet, apiSend, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { dedupe } from '../dedupe';
 import { useStore } from '../../store/store';
+import { settingsRefusal } from './config';
 import type { SafetyLevel } from '../types';
 
 // ---- gateway shapes (mirror Python dataclasses exactly) ----
@@ -58,6 +59,12 @@ interface GatewayApplyResponse {
     show_advanced: boolean;
   };
   state: GatewayOnboardingState;
+}
+
+/** What POST /config/providers/probe answers. A refusal is `HTTP <status>` in `detail`. */
+interface ProbeAnswer {
+  ok: boolean;
+  detail: string;
 }
 
 // ---- plan schema for POST /setup/apply ----
@@ -254,12 +261,10 @@ export type KeyValidationResult =
 /**
  * Validate an Anthropic API key:
  *   1. Client-side format check (prefix + length).
- *   2. If format passes, POST to /config/provider/validate for a real round-trip.
+ *   2. If the format passes, the gateway lists the models with this key, without saving it.
  *
- * The gateway endpoint (POST /config/provider/validate) is implemented server-side
- * in src/hachi/gateway/fastapi_app.py (post_provider_validate → control_plane.validate_provider).
- * It may return HTTP 503 if the validate_provider handler was not injected at gateway
- * startup, in which case we surface a network-error rather than claiming the key is valid.
+ * Only a refusal by the server counts as invalid. Any other failure, such as no network,
+ * leaves the key unchecked, and the person decides whether to go on with it (BB-444).
  *
  * In mock mode: returns "valid" immediately (format check only, same behavior as before).
  *
@@ -276,38 +281,27 @@ export async function validateKey(key: string): Promise<KeyValidationResult> {
     return { status: 'valid' };
   }
 
+  let detail: string;
   try {
-    // POST /config/provider/validate: body mirrors ProviderRequest schema.
-    // We send only `api_key`; the gateway inspects it without persisting.
-    await apiSend<unknown>('POST', '/config/provider/validate', {
-      provider: {
-        kind: 'anthropic',
-        api_key: key.trim(),
-      },
+    const answer = await apiSend<ProbeAnswer>('POST', '/config/providers/probe', {
+      kind: 'anthropic',
+      api_key: key.trim(),
     });
-    return { status: 'valid' };
+    if (answer.ok) return { status: 'valid' };
+    detail = answer.detail;
   } catch (err: unknown) {
-    // Distinguish a clear 401/400 "key rejected" from a 503/network failure.
-    // apiSend throws an Error whose message contains the HTTP status text.
-    const msg = err instanceof Error ? err.message : String(err);
-    const lower = msg.toLowerCase();
-    if (
-      lower.includes('401') ||
-      lower.includes('unauthorized') ||
-      lower.includes('invalid') ||
-      lower.includes('forbidden')
-    ) {
-      return {
-        status: 'invalid',
-        message: 'The gateway rejected this key. Double-check it and try again.',
-      };
-    }
-    // 503 means the validate handler wasn't wired at startup; still show the issue clearly.
+    detail = err instanceof Error ? err.message : String(err);
+  }
+  if (/^HTTP 40[13]$/.test(detail)) {
     return {
-      status: 'network-error',
-      message: 'Could not reach the gateway to validate (format check passed).',
+      status: 'invalid',
+      message: 'The server refused this key. Double-check it and try again.',
     };
   }
+  return {
+    status: 'network-error',
+    message: `Hachi couldn't check this key (${detail}). You can go on with it anyway.`,
+  };
 }
 
 // ---- mutation wrapper ----
@@ -315,29 +309,24 @@ export async function validateKey(key: string): Promise<KeyValidationResult> {
 /**
  * POST /setup/apply: call on the final wizard step (Finish).
  *
- * In mock mode: short-circuits immediately (returns a mock-ok result).
+ * In mock mode: short-circuits immediately.
  * In live mode: builds the plan from wizard answers and posts it.
  *
- * Errors are caught and surfaced via setReconnecting(true); they do NOT
- * throw so the wizard's optimistic close flow still runs.
- *
- * Returns the gateway response (or null on error / mock).
+ * Returns whether the setup was saved. If it wasn't, a toast says why, and the
+ * wizard stays open with the answers.
  */
-export async function applySetup(answers: WizardAnswers): Promise<GatewayApplyResponse | null> {
-  if (USE_MOCKS) {
-    // Short-circuit: let the optimistic store flow handle everything.
-    return null;
-  }
+export async function applySetup(answers: WizardAnswers): Promise<boolean> {
+  if (USE_MOCKS) return true;
 
   const plan = buildApplyPlan(answers);
 
   try {
-    const result = await apiSend<GatewayApplyResponse>('POST', '/setup/apply', { plan });
-    return result;
-  } catch {
-    // Non-fatal: the wizard already optimistically updated the store.
-    // Network errors surface the reconnecting banner via client.ts callback.
-    return null;
+    await apiSend<GatewayApplyResponse>('POST', '/setup/apply', { plan });
+    return true;
+  } catch (err: unknown) {
+    const reason = 'Setup was not saved. Check that Hachi is running, and try again.';
+    useStore.getState().showToast(settingsRefusal(err) ?? reason, 'blocked');
+    return false;
   }
 }
 

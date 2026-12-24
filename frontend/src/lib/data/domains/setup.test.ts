@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useStore } from '../../store/store';
 import { apiGet, apiSend } from '../client';
-import { applySetup, loadSetup } from './setup';
+import { applySetup, loadSetup, validateKey } from './setup';
 
 vi.mock('../client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../client')>()),
@@ -90,5 +90,65 @@ describe('setup with a provider that is already there (BB-621)', () => {
         expect.objectContaining({ provider: expect.objectContaining({ kind: 'anthropic' }) }),
       ),
     );
+  });
+});
+
+describe('the check of a Claude key (BB-636)', () => {
+  const KEY = `sk-ant-${'x'.repeat(100)}`;
+  const answerWith = (answer: object) => vi.mocked(apiSend).mockResolvedValueOnce(answer);
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('asks Anthropic through the gateway, with only the typed key', async () => {
+    answerWith({ ok: true, detail: 'Connected', models: ['claude-haiku-5-5'] });
+
+    expect(await validateKey(` ${KEY} `)).toEqual({ status: 'valid' });
+    expect(apiSend).toHaveBeenCalledWith('POST', '/config/providers/probe', {
+      kind: 'anthropic',
+      api_key: KEY,
+    });
+  });
+
+  it.each(['HTTP 401', 'HTTP 403'])('says that the key was refused on %s', async (detail) => {
+    answerWith({ ok: false, detail, models: [] });
+
+    expect((await validateKey(KEY)).status).toBe('invalid');
+  });
+
+  it.each(['HTTP 529', 'timed out'])('says that the key is not checked on %s', async (detail) => {
+    answerWith({ ok: false, detail, models: [] });
+
+    const result = await validateKey(KEY);
+
+    expect(result).toEqual({ status: 'network-error', message: expect.stringContaining(detail) });
+  });
+
+  it('says that the key is not checked when the gateway is away', async () => {
+    vi.mocked(apiSend).mockRejectedValueOnce(new Error('Failed to fetch'));
+
+    expect((await validateKey(KEY)).status).toBe('network-error');
+  });
+});
+
+describe('a setup that was not saved (BB-636)', () => {
+  const answers = { ...ANSWERS, key: '' };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('is reported, and a saved one is confirmed', async () => {
+    vi.mocked(apiSend).mockRejectedValueOnce(new Error('Failed to fetch'));
+
+    expect(await applySetup(answers)).toBe(false);
+    expect(useStore.getState().toasts.at(-1)?.message).toMatch(/Setup was not saved/);
+    expect(await applySetup(answers)).toBe(true);
+  });
+
+  it('names the key to fix when the settings file is broken', async () => {
+    const refusal = Object.assign(new Error('settings.toml: line 3'), { code: 'invalid_settings' });
+    vi.mocked(apiSend).mockRejectedValueOnce(refusal);
+
+    await applySetup(answers);
+
+    expect(useStore.getState().toasts.at(-1)?.message).toBe('settings.toml: line 3');
   });
 });
