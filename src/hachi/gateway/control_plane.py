@@ -720,6 +720,8 @@ class GatewayControlPlane:
         # Not live: check SQLite before raising so a page-refresh after a gateway
         # restart returns usable metadata rather than an error.
         if self._is_session_in_store(session_id):
+            sessions = self.saved_sessions
+            tokens, cost_usd = sessions.read_totals(session_id) if sessions else (0, 0.0)
             return {
                 "session_id": session_id,
                 "status": "expired",
@@ -728,8 +730,8 @@ class GatewayControlPlane:
                 "model_name": None,
                 "boot_ready": False,
                 "pending_job_count": 0,
-                "total_tokens": 0,
-                "estimated_cost_usd": 0.0,
+                "total_tokens": tokens,
+                "estimated_cost_usd": round(cost_usd, 6),
             }
 
         raise GatewayProtocolError(f"Unknown session_id '{session_id}'", code="unknown_session")

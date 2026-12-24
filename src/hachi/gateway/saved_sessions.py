@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Protocol
 from hachi.gateway.control_plane import GatewayProtocolError, GatewayUnavailableError
 
 if TYPE_CHECKING:
-    from hachi.core.sessions import SavedSession
+    from hachi.core.sessions import ReopenedSession, SavedSession
     from hachi.gateway.control_plane import GatewayControlPlane, GatewayEvent
     from hachi.gateway.schemas.sessions import ConversationMatch
     from hachi.gateway.session_view import SessionFilter
@@ -35,6 +35,9 @@ class SavedSessionRuntime(Protocol):
 
     def find_saved_session(self, session_id: str) -> SavedSession | None:
         """Return the conversation that a gateway id or a saved id names, or None."""
+
+    def read_saved_totals(self, saved_id: str) -> ReopenedSession | None:
+        """Return where a saved conversation stands, with what it has cost, or None."""
 
     def resume_saved_session(self, saved: SavedSession) -> object | None:
         """Return the agent of *saved*, started if there is none, or None if that failed."""
@@ -94,6 +97,11 @@ class SavedSessions:
             return saved
         owner = saved.owner_token_hash
         return saved if owner and secrets.compare_digest(owner, caller_hash) else None
+
+    def read_totals(self, saved_id: str) -> tuple[int, float]:
+        """Return the tokens that a saved conversation has used, and what they cost in USD."""
+        saved = self._runtime.read_saved_totals(saved_id)
+        return (saved.total_tokens, saved.total_cost_usd) if saved else (0, 0.0)
 
     def unsaved_turn_events(self, gateway_id: str) -> list[GatewayEvent]:
         """Return the events of the last turn if it runs now or failed, so it isn't saved."""

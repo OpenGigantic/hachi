@@ -15,7 +15,7 @@ from hachi.gateway.conversation_search import find_conversations
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from hachi.core.sessions import SavedSession
+    from hachi.core.sessions import ReopenedSession, SavedSession
     from hachi.gateway.control_plane import ConnectRequest
     from hachi.gateway.orchestrator import AgentSession
     from hachi.gateway.schemas.sessions import ConversationMatch
@@ -94,6 +94,12 @@ class _ResumeMixin(_RuntimeBase):
         """Return the conversation that a gateway id or a saved id names, or None."""
         return self._with_session_store(
             lambda store: store.links.find(session_id), create_if_missing=False
+        )
+
+    def read_saved_totals(self, saved_id: str) -> ReopenedSession | None:
+        """Return where a saved conversation stands, with what it has cost, or None."""
+        return self._with_session_store(
+            lambda store: store.links.read(saved_id), create_if_missing=False
         )
 
     def search_saved_sessions(

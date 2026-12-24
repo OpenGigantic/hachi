@@ -7438,3 +7438,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   To start it at 0 in each agent would give a task that wakes itself a new allowance each time.
 - Avoid: A count that a new agent has to go on with is saved with the chat.
 - Locked by: `test_a_woken_task_does_not_pay_for_what_the_chat_used_before`, `test_a_task_does_not_get_a_new_allowance_with_a_new_agent`.
+
+### BB-712: The spending report of a resting chat showed another chat
+
+- Symptom: `GET /spend?session_id=...` for a chat that rested returned the turns and the cost of the chat that was opened last.
+  `GET /sessions/{id}` said that it had used 0 tokens for $0.
+- Root cause: The report took the newest agent when the chat had none, and the state of a chat without an agent was a constant.
+- Fix: Both read the totals that are saved with the chat.
+  Without a session id, `/spend` still reports the chat that was opened last.
+- Avoid: A question about one chat is never answered with another one.
+- Locked by: `test_a_resting_chat_reports_what_it_has_cost`.

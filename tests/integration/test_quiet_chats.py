@@ -13,6 +13,7 @@ import pytest
 from hachi.gateway.orchestrator import AgentSession
 from tests.integration.gateway_restarts import (
     CONNECT,
+    COST_OF_A_TURN,
     TOKEN,
     Gateway,
     World,
@@ -157,6 +158,24 @@ def test_a_resting_chat_still_belongs_to_its_owner() -> None:
         )
 
     assert stranger.status_code in {401, 403, 404}
+
+
+@pytest.mark.usefixtures("few_places")
+def test_a_resting_chat_reports_what_it_has_cost(world: World) -> None:
+    """The report was the one of the chat that was opened last (BB-712)."""
+    with run_gateway() as gateway:
+        [chat] = gateway.open_chats(1)
+        world.model.tokens *= 10
+        gateway.open_chats(_PLACES)
+        assert chat not in gateway.runtime._agents
+
+        spend = gateway.http.get("/spend", params={"session_id": chat}).json()
+        state = gateway.http.get(f"/sessions/{chat}").json()
+
+    assert spend["session"] == {"session_id": chat, "cost_usd": COST_OF_A_TURN, "turns": 1}
+    [model] = spend["models"]
+    assert (model["name"], model["tokens"], model["cost_usd"]) == ("gpt-4o", 2_000, COST_OF_A_TURN)
+    assert (state["total_tokens"], state["estimated_cost_usd"]) == (2_000, COST_OF_A_TURN)
 
 
 @pytest.mark.usefixtures("world", "few_places")
