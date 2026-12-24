@@ -5,7 +5,7 @@
 // no message is bound to came from elsewhere: another tab, a channel, or a schedule.
 // Everything here is a pure function from messages to messages.
 
-import type { ActionCard, ChatMessage, MessageTurn } from '../types';
+import type { ActionCard, ChatMessage, MessageTurn, TurnOutcome } from '../types';
 import { BUDGET_UNENFORCED, budgetNoticeCards } from './budget_notice';
 import { splitSentMessage } from './messageAttachments';
 
@@ -22,8 +22,12 @@ export interface TurnEvent {
 export interface TurnAnswer {
   turn_id?: string | null;
   response?: string;
+  outcome?: TurnOutcome | null;
   notice?: string | null;
 }
+
+/** The outcome of a turn whose text isn't an answer, because the model declined to go on. */
+const DECLINED: TurnOutcome = 'declined';
 
 /** A reply with its turn, ready to be changed. */
 interface Reply {
@@ -180,7 +184,7 @@ class Transcript {
         for (const card of budgetNoticeCards(payload)) this.addCard(this.find(event), card);
         break;
       case 'session.chat.completed':
-        this.end(event, textOf(payload, 'notice'), false);
+        this.end(event, textOf(payload, 'notice'), false, payload.outcome === DECLINED);
         break;
       case 'session.chat.failed':
         this.end(
@@ -330,6 +334,9 @@ class Transcript {
     }
     const isDone = event.event_type === 'tool.call.completed' || turn.state === 'ended';
     const name = textOf(payload, 'name') || 'tool';
+    // The history has no results of tools, and a card that is here already may have one.
+    const shown = turn.state === 'ended' ? reply.message.cards : [];
+    const known = shown.find(({ key }) => key === `tool-${name}`)?.detail ?? '';
     this.addCard(slot, {
       key: `tool-${name}`,
       icon: isDone ? 'circle-check' : 'play',
@@ -337,7 +344,7 @@ class Transcript {
       status: isDone ? 'done' : 'working',
       cost: 0,
       tool: name,
-      detail: textOf(payload, 'result_preview'),
+      detail: textOf(payload, 'result_preview') || known,
       expanded: false,
     });
   }
@@ -350,7 +357,7 @@ class Transcript {
     else cards[index] = { ...card, expanded: cards[index].expanded };
   }
 
-  private end(event: TurnEvent, notice: string, isFailure: boolean): void {
+  private end(event: TurnEvent, notice: string, isFailure: boolean, isDeclined = false): void {
     const slot = this.find(event);
     if (!slot) return;
     this.open.delete(slot);
@@ -360,6 +367,7 @@ class Transcript {
     if (reply.turn.state === 'ended') return; // The answer to the request said it already.
     reply.turn.state = 'ended';
     reply.turn.notice = notice;
+    if (isDeclined) reply.turn.finalText = '';
     reply.message.error = isFailure;
     showText(reply);
   }
@@ -458,7 +466,7 @@ export function resendTurn(
 export function answerTurn(
   messages: ChatMessage[],
   requestId: string,
-  { turn_id: turnId, response, notice }: TurnAnswer,
+  { turn_id: turnId, response, outcome, notice }: TurnAnswer,
 ): ChatMessage[] {
   const isReply = isReplyTo(requestId);
   if (!messages.some(isReply)) return messages; // Another conversation is open.
@@ -475,6 +483,7 @@ export function answerTurn(
       turn.state = 'ended';
       turn.notice = notice ?? '';
       if (!notice && response) turn.finalText = response;
+      if (outcome === DECLINED) turn.finalText = '';
       if (!turnId || twin >= 0) turn.isPlaced = true; // A slash command has no turn.
       message.error = false;
       settleCards(message, Boolean(notice));

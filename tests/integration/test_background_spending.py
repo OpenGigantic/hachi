@@ -103,6 +103,31 @@ def test_each_call_counts_once(chosen: ModelServer, boot: Boot) -> None:
 
 
 @pytest.mark.usefixtures("decoy")
+def test_a_title_whose_answer_breaks_off_is_counted(chosen: ModelServer, boot: Boot) -> None:
+    """BB-569: only a title that arrived was counted."""
+    configure(chosen, *PRICED)
+    chosen.cuts_off = "short, specific title"
+
+    boot().chat(f"Please remember this. {SECRET}")
+    _finish_jobs()
+
+    assert _kinds(chosen) == ["chat", "facts", "title"]
+    assert 0.0001 < _spent_today() - 2 * PRICE_OF_A_CALL < PRICE_OF_A_CALL
+
+
+@pytest.mark.usefixtures("decoy")
+def test_facts_whose_answer_breaks_off_are_counted(chosen: ModelServer) -> None:
+    """BB-569: each try of the job was paid for, and only one that arrived was counted."""
+    configure(chosen, *PRICED)
+    chosen.cuts_off = "extract_memory_nodes"
+
+    assert handle_extract_fact(session_id="s1", text=EXCHANGE).startswith("error")
+
+    assert _kinds(chosen) == ["facts"]
+    assert 0.0001 < _spent_today() < PRICE_OF_A_CALL
+
+
+@pytest.mark.usefixtures("decoy")
 def test_a_summary_counts_toward_the_daily_spend(chosen: ModelServer, boot: Boot) -> None:
     """BB-368: nothing recorded what a conversation summary cost."""
     configure(chosen, *PRICED)

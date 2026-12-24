@@ -52,7 +52,7 @@ import {
   initialBudget,
   initialTaskSpent,
 } from '../data/fixtures';
-import type { SpendCap } from '../data/spendCap';
+import type { DailySpend, SpendCap } from '../data/spendCap';
 import type {
   Approval,
   HistoryItem,
@@ -93,6 +93,7 @@ import type {
   SafetyLevel,
   PendingAttachment,
   AgentInteraction,
+  GrantedAccess,
 } from '../data/types';
 
 // Alias used in consent overlay state
@@ -159,8 +160,12 @@ interface State extends ConversationHistory {
   askRules: AskRule[];
   allowedFolders: string[];
   allowedCommands: string[];
+  /** Whether those two lists are all that is allowed, once the gateway has reported it. */
+  grantedAccess?: GrantedAccess;
   opTools: OpTool[];
   provider: Provider;
+  /** Why the gateway can't read the settings file, while that is so. */
+  settingsProblem?: string | null;
   /** True once loadConfig has received a real response (success or error-with-defaults). */
   configLoaded: boolean;
   /** Per-domain settled flags: true once the first load completes (success or error). */
@@ -188,8 +193,10 @@ interface State extends ConversationHistory {
     channel: boolean;
     /** 'onboard' = full wizard; 'edit-provider' = provider/key step only */
     mode: 'onboard' | 'edit-provider';
-    /** True when the backend reports an API key is already configured in the environment */
+    /** True when the provider that setup would use already has the key it needs */
     keyAlreadySet: boolean;
+    /** The provider that is already set up; null while setup still has to pick one */
+    savedProvider?: { kind: string; model: string; needsKey: boolean } | null;
     /** Onboarding wizard tier; gates which setup steps + integrations appear. Distinct from `safety`. */
     tier: 'lightning' | 'recommended' | 'enhanced' | 'power';
     /** True once the wizard has been completed end-to-end; openSetup resets to step 0 when true. */
@@ -202,6 +209,8 @@ interface State extends ConversationHistory {
   // spend caps (editable)
   taskCap: SpendCap;
   dailyCap: SpendCap;
+  /** The caps in force and where they come from, once the gateway has reported them. */
+  dailySpend?: DailySpend;
   // chat
   slashOpen: boolean;
   streaming: boolean;
@@ -807,7 +816,7 @@ export const useStore = create<State & Actions>()(
                     ]
                   : s.routines;
               return {
-                setup: { ...s.setup, open: false, completed: true },
+                setup: { ...s.setup, open: false, completed: true, key: '' },
                 safety: su.safety,
                 routines: newRoutines,
               };

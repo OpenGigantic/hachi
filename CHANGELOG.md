@@ -10,13 +10,52 @@ Until 1.0, a minor version can include breaking changes.
 
 - Ctrl+C, `SIGTERM`, or a closing window in the middle of an answer no longer loses the question, the text, the digest, and the cost of the turn.
   Hachi stops the turn, saves it, and then leaves, most often within a second.
+- After a power cut or a kill, the next start saves the digest of the conversation, so that later chats recall it.
+- Stop, Ctrl+C, and the end of the turn's time also end a command that is running, with everything it started.
+  Before, the command ran on for up to two minutes.
+- A time limit of more than two minutes for commands in the permissions has an effect.
 - `hachi serve` answers a client whose turn it stops, instead of closing the connection with a 500 error.
+  An OpenAI client gets a 503 with the code `cancelled`, and a message that was still waiting is saved too.
+- While `hachi serve` stops, it refuses new sessions and messages with a 503, and no longer starts a paid answer that it can't finish.
+- A stop, and closing the full-screen chat, start no further paid call in the background: the search for facts in your last messages waits for the next start.
+- `hachi serve` stops in about 2 seconds when many sessions still have work in the background, instead of 2 seconds for each, so Docker no longer kills it.
+- `hachi channel` stops in about a second too when the first message of a chat has just arrived, and doesn't pay for an answer that it can't send.
 - `hachi schedule run-now` and `run-due` end in order on Ctrl+C or `SIGTERM`, keep the run, and exit with status 130.
+- A stop that comes just as an answer fails ends `hachi run`, `hachi run --repl`, and `hachi schedule run-due` too, instead of being forgotten.
 - `SIGINT` from another program closes the full-screen chat.
+- Saving a provider or permission setting during an answer no longer hides that answer: Stop, closing the chat, and leaving Hachi reach it, and the web UI shows the rest of it.
 - The text that had arrived before a spending limit ended an answer stays in the chat.
 - A message after an answer that you stopped before its first word works with providers that don't accept two questions in a row.
+  It also works after a call that failed and after an empty answer.
+- `hachi quickstart` and the agent's own settings tool change the model that chats use, also after you picked one in the web UI.
+- `hachi quickstart --base-url` works with `openai-compatible` and `ollama` too, and isn't ignored any more.
+- The last extra provider can be removed in the web UI, and chats no longer go to a removed provider.
+- The key and the headers of a provider stay with its server: an address that you set with `hachi config-set` or `hachi quickstart` doesn't get them, and saving the provider in the web UI keeps their values.
+- What a turn cost before an error counts toward the daily cap at once, not only when the conversation ends.
+- When the address in `base_url` has a mistake, such as a missing `http://`, Hachi says so and names the setting.
+- `[[routing.model_overrides]]` works: give a model that Hachi doesn't know a price, so that cost caps can stop it.
+- A Gemini provider with your own server in `base_url` no longer gets the Google key from the environment.
+- When the connection to Claude ends in the middle of an answer, Hachi says so, and never runs a tool with half of its arguments.
+- You can go back to version 0.4.0 after an update: its chats no longer stop with an error about the memory index.
+- `hachi config-validate` accepts a server of your own that needs no key, and `hachi doctor` asks for a key when `base_url` is the provider's own address.
+- `hachi doctor` shows the spending caps in force, also the ones from the settings, for a session, a turn, and a day.
+- A model call that Hachi gives up after `routing.resilience.timeout_s` counts toward your spending, because the provider can bill it.
+- The estimated cost of a stopped call is closer to the bill when the tools or the recalled memory changed just before, or when earlier answers were stopped too.
+- Titles, summaries, and facts use the next model of their list when the first one fails.
+- A chat goes back to the first model of a list after that model's provider works again.
+  Hachi tries it once after `routing.resilience.breaker_cooldown_s`, instead of staying with the fallback for the whole session.
+- Titles, summaries, and facts go to the same provider as chats with the same model.
+  A model of DeepSeek, Groq, or Together in `[routing.capabilities]` went to the provider in `[provider]` instead.
+- `/spend` and the spending caps also count a call for a title or for facts whose answer broke off.
+- When Hachi refuses an action in Telegram or another chat app because nobody can approve it there, it says where you can.
+- A conversation that you reload or resume shows again which tools each answer used, in the web chat and the terminal UI.
+  `hachi session show --json` lists them too.
+- Stopping an answer while a sub-agent waits for its model counts what that call cost.
+- A sub-agent that reached a spending limit before its first tool ran reports an error, also when it had written a sentence before.
+- The history of a chat and `/model` in the web chat name the model that answers, also when a list or a fallback chose it.
 - A long chat with a Claude model costs less, because each turn finds the conversation in the prompt cache instead of paying for all of it again.
 - A list in `[routing.capabilities]` keeps working when one of its models has no key or a broken server address.
+  Hachi also starts when such an address is in `[provider]` or belongs to a list for titles or summaries.
 - A model that you set with `hachi config-set provider.model` or in the settings is used for chats, also when a list in `[routing.capabilities]` already names it further down.
 - A list in `[routing.capabilities]` that names a model twice uses its first place, and an empty name no longer sends chats to a model that you never chose.
 - `hachi config-set provider.model` no longer says that a Claude model without a key goes before the model you set.
@@ -24,6 +63,50 @@ Until 1.0, a minor version can include breaking changes.
 - Tries that broke off during the model's thinking or a tool call's arguments count toward the spend and the caps, and so does an image tool's model call that you stop.
 - Stopping while Hachi is still connecting to the model's server no longer counts a call.
 - A stopped call in a long conversation counts about what the provider bills, instead of up to 31 times as much.
+- When you switch a provider to another service in the web UI, the new key no longer goes to the old service's server.
+  The address, key, headers, and allowed models start fresh.
+- Running the setup wizard in the web UI again keeps your provider, its address, and its model, unless you enter a Claude key.
+- A folder or command that you add or remove under Permissions in the web UI also counts in open chats, after the reply that is running.
+- The Voice page shows the saved speech addresses, the names of their keys, and the servers that get your recordings and text.
+  You can clear each field.
+- When you change a speech address, Hachi doesn't send the old address's key to the new one.
+- Saving a setting doesn't turn off `HACHI_STT_MODEL`, `HACHI_TTS_MODEL`, or `HACHI_TTS_VOICE`.
+- When you change the model of an additional provider in the web UI, the tasks that used the old model use the new one.
+- An edit of a provider in the web UI keeps `stream_usage`, the retry settings, and the model overrides.
+- Saving the routing in the web UI changes only the tasks that you changed, and doesn't bring back a removed provider's model.
+- The gateway no longer answers with the values of provider headers when you save a setting, or with the header and environment values of MCP servers.
+- The Spend page shows every cap in force, names the environment variable that sets one, and says that an open conversation keeps its caps.
+- The Permissions page shows the folders and commands that Hachi may use, also after a reload, and says when all of them are allowed.
+- A folder or command from the safety level's defaults can be removed in the web UI.
+- A folder or command with a comma in its name is refused in the web UI, because it would allow each part, and one from before can be removed.
+- `hachi set` and `hachi secrets --set` say when a provider uses another key than the one you saved, and how to replace that one.
+- A Tavily key that you delete or replace is no longer used in open chats.
+- "Add provider" in the web UI suggests a free name, and refuses one that is taken instead of replacing that provider.
+- The setup wizard in the web UI checks a Claude key with the provider, and says when it was refused or couldn't be checked.
+- The setup wizard in the web UI stays open with your answers and the reason when the setup couldn't be saved, instead of saying "All set".
+- The settings no longer say that a higher setup tier unlocks memory, integrations, or advanced controls.
+- A tool server that you turned off, removed, and added again in the web UI is on after the next start.
+- When `settings.toml` can't be read, the settings in the web UI say so and why, instead of showing a provider and caps that aren't yours.
+- Two saves of settings at the same time, such as `hachi config-set` next to the web UI, no longer lose one of the changes or break `settings.toml`.
+- `HACHI_MODEL`, `HACHI_MAX_TOKENS`, and a provider that Hachi found through a key in the environment count for that run only.
+  Saving another setting no longer writes them into `settings.toml`.
+- `hachi setup` and `hachi quickstart --yes` keep the provider you chose, with its model, address, key, and headers.
+  Before, `hachi setup --permission-tier sandbox` could replace a server of your own with Anthropic.
+- Saving a setting no longer cuts off a task that goes on after an approval or another wait, and stopping Hachi at that moment keeps the task waiting.
+- While `settings.toml` can't be read, Hachi calls no model, and says which line is wrong.
+  Before, new chats in a running gateway, schedules, and channels went to the default provider, without your spending caps.
+- `hachi permissions` applies `--tier`, `--allow`, and `--block` together, and exits with status 1 when a folder isn't saved.
+  It refuses a folder with a comma in its name, which it used to add as two others.
+  Stopping `hachi permissions --reset` halfway keeps your rules.
+- `hachi mcp add` says when the server is turned off, and `hachi mcp remove` no longer leaves it turned off for later.
+- The guide no longer says that Hachi reads a `.hachi/settings.toml` in a project folder, or that `memory.enable_session_history = false` stops it from saving conversations.
+  Neither ever had an effect, and the agent and the terminal UI no longer offer the second one.
+- When a model declines a message, Hachi says so, with the reason if the provider gives one, and doesn't show the half answer as a whole one.
+  The conversation goes on without that message, so the model doesn't decline the next one too, and no tool runs that came with the declined answer.
+  Before, Hachi called it an empty reply and told you to send the same message again.
+- When a model's thinking uses up `agent.max_tokens`, Hachi names that limit instead of saying that the reply was empty, and it says when a conversation has filled the model's context window.
+- A skill edit that the model didn't finish is refused, instead of being offered as the whole new file.
+- Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
 
 ## 0.4.0 - 2026-12-23
 

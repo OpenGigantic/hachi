@@ -54,3 +54,12 @@ it('names the file and the key when a cap is saved, and keeps the old cap', asyn
   expect(useStore.getState().toasts.map((toast) => toast.message)).toEqual([MESSAGE]);
   expect(useStore.getState().dailyCap).toBe(2);
 });
+
+it('keeps the reason for the page until the file can be read again (BB-639)', async () => {
+  await loadConfig();
+  expect(useStore.getState().settingsProblem).toBe(MESSAGE);
+
+  apiGet.mockResolvedValue({});
+  await loadConfig();
+  expect(useStore.getState().settingsProblem).toBeNull();
+});

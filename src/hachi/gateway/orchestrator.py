@@ -17,6 +17,7 @@ import importlib.util
 import logging
 import os
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
@@ -29,9 +30,13 @@ from hachi.core.agent import (
     ExecutionLoop,
     ToolRegistry,
     TurnContext,
+    TurnOutcome,
     build_stable_base,
     cap_session_client,
+    cap_title_client,
     read_ending,
+    turn_outcome,
+    without_declined,
 )
 from hachi.core.config import (
     DEFAULT_MODEL,
@@ -73,6 +78,7 @@ from hachi.core.events import (
     now_iso,
 )
 from hachi.core.llm import (
+    CLIENT_ERRORS,
     BaseLLMClient,
     Capability,
     CostTracker,
@@ -81,6 +87,7 @@ from hachi.core.llm import (
     UnconfiguredLLMClient,
     clamp_nonnegative_cost_delta,
     create_llm_client,
+    explain_address_mistake,
     identify_provider,
     record_last_spend,
     record_session_spend,
@@ -99,7 +106,9 @@ from hachi.core.memory import (
     message_texts,
     recall_for_message,
     render_recall,
+    save_missing_episodes,
     save_session_episode,
+    separate_questions,
     watch_memory,
 )
 from hachi.core.obs.trace import TraceContext
@@ -164,7 +173,7 @@ from hachi.tools.search_tools import register_search_tools_for
 logger = logging.getLogger(__name__)
 
 # A stopped turn that is still connecting to its model ends after up to 10 seconds.
-_LAST_TURN_SECONDS = 12.0
+LAST_TURN_SECONDS = 12.0
 
 
 @dataclass(slots=True)
@@ -420,6 +429,7 @@ class AgentSession:
     # The memory backend: it searches, and builds each turn's long-term memory block.
     _memory_provider: MemoryProvider | None = None
     surface: str = "cli"  # Where the session's messages are typed.
+    _ending_since: float | None = None  # When the session was first told to end.
 
     def __init__(
         self,
@@ -594,7 +604,7 @@ class AgentSession:
             transcript.append((role, content))
 
         self._resumed_transcript = transcript
-        return self.memory.seed_history(seeded)
+        return self.memory.seed_history(separate_questions(without_declined(seeded)))
 
     # ==========================================
     # TUI Read-Model Snapshots
@@ -1042,8 +1052,12 @@ class AgentSession:
         self._resident_worker = worker
 
     def _drain_job_queue(self) -> None:
-        """Drain the queue synchronously as a fallback; no-op while the resident worker runs."""
-        if self._resident_worker and self._resident_worker.is_running:
+        """Drain the queue synchronously as a fallback; no-op while the resident worker runs.
+
+        A session that ends leaves its jobs in the queue for the next start (BB-583).
+        """
+        worker = self._resident_worker
+        if worker and (worker.is_running or self._is_ending.is_set()):
             return
         if not self._job_worker:
             return
@@ -1263,17 +1277,32 @@ class AgentSession:
         finally:
             self._chat_lock.release()
 
+    @property
+    def _answered_by(self) -> str:
+        """The model of the last answer, or the default model before there is one."""
+        return getattr(self.loop, "answered_by", "") or self.model_name
+
     def end_turns(self) -> None:
         """Stop the running turn and any later one, because the session is about to end.
 
-        The turn is saved with what it has, most often within a second. A signal handler can
-        call this, because it takes no lock that the turn can hold.
+        The turn is saved with what it has, most often within a second. No background job
+        starts any more either. A signal handler can call this, because it takes no lock that
+        the turn can hold.
         """
+        if self._ending_since is None:
+            self._ending_since = time.monotonic()
         self._is_ending.set()
+        if self._resident_worker is not None:
+            self._resident_worker.request_stop()
 
     def _wait_for_last_turn(self) -> None:
-        """Let a turn that runs in another thread save what it has, before the store closes."""
-        if self._chat_lock.acquire(timeout=_LAST_TURN_SECONDS):
+        """Let a turn that runs in another thread save what it has, before the store closes.
+
+        The time counts from the request to end, so that sessions that end together share it.
+        """
+        begun = self._ending_since or time.monotonic()
+        left = max(0.0, begun + LAST_TURN_SECONDS - time.monotonic())
+        if self._chat_lock.acquire(timeout=left):
             self._chat_lock.release()
         else:
             logger.warning("shutdown: the last turn didn't end in time, so it isn't saved")
@@ -1309,7 +1338,12 @@ class AgentSession:
             ),
             report_failure(self._emit_event, turn_id),
         ):
-            return self._chat_impl_inner(user_input, turn_id=turn_id, surface=surface)
+            try:
+                return self._chat_impl_inner(user_input, turn_id=turn_id, surface=surface)
+            except BaseException:
+                # The model calls before the error cost money too (BB-600).
+                self._record_last_spend()
+                raise
 
     def _write_interaction_log(
         self,
@@ -1337,7 +1371,7 @@ class AgentSession:
                 agent_output=response,
                 tool_calls=getattr(self.loop, "last_tool_calls", []),
                 memory_hits=[r.get("content", "") for r in (recalled or [])],
-                model_used=self.model_name or None,
+                model_used=self._answered_by or None,
                 token_cost=turn_cost_usd,
                 tokens=turn_tokens,
             )
@@ -1513,6 +1547,8 @@ class AgentSession:
         with turn_approvals(self.action_approver) as approvals, watch_memory() as changes:
             turn_context = replace(turn_context, approvals=approvals)
             response: str = self.loop.run(turn_context=turn_context) or ""
+        if turn_outcome(response) is TurnOutcome.DECLINED:
+            self.memory.drop_turn()  # Claude declines each request that still holds it.
 
         # 5b. If the loop suspended this turn, persist a durable WAITING run + arm its wait
         #     condition. This gives the wake/recover/sweep subsystem and
@@ -1527,7 +1563,7 @@ class AgentSession:
             try:
                 used = getattr(self.loop, "last_tool_calls", None)
                 turn = FinishedTurn(
-                    turn_id, user_input, response or "", surface, self.model_name, used, changes
+                    turn_id, user_input, response or "", surface, self._answered_by, used, changes
                 )
                 log_turn(
                     turn, self._session_store, self._session_id, self.memory, self._memory_provider
@@ -1592,8 +1628,10 @@ class AgentSession:
             # Generate a session title once, from the opening exchange. Runs on the
             # job queue so it never blocks this turn (drained at the next turn /
             # shutdown); falls back to inline generation when no queue is wired.
-            # A turn stopped by a cap has no exchange to title, and the title costs a call.
-            if not (self._title_generated or response.startswith("[BUDGET LIMIT REACHED]")):
+            # A turn that a cap stopped or the model declined has no exchange to title, and
+            # the title costs a call.
+            untitled = (TurnOutcome.SPENDING_LIMIT, TurnOutcome.DECLINED)
+            if not (self._title_generated or turn_outcome(response) in untitled):
                 self._title_generated = True
                 if self._is_ending.is_set():  # Nobody waits for another call to the model.
                     self._session_store.set_session_title(
@@ -1624,7 +1662,7 @@ class AgentSession:
                 "response_preview": (response or "")[:180],
                 **ending_fields(read_ending(response)),
                 # C-MODEL: actual model id for the last turn (None before first turn).
-                "model": self.model_name or None,
+                "model": self._answered_by or None,
                 # Token split for per-turn usage display.
                 "input_tokens": _cost_snap.input_tokens if _cost_snap else None,
                 "output_tokens": _cost_snap.output_tokens if _cost_snap else None,
@@ -1636,6 +1674,11 @@ class AgentSession:
         )
 
         return response
+
+    def _record_last_spend(self) -> None:
+        """Save what the session spent since its last finished turn."""
+        tracker = getattr(self.loop, "cost_tracker", None)
+        record_last_spend(tracker, self._session_store, self._session_id)
 
     def shutdown(self) -> None:
         """Stop the running turn, save the session, and close everything that it holds."""
@@ -1658,12 +1701,12 @@ class AgentSession:
             except Exception:
                 logger.warning("shutdown: failed to capture episodic summary", exc_info=True)
 
-        tracker = getattr(self.loop, "cost_tracker", None)
-        record_last_spend(tracker, self._session_store, self._session_id)
+        self._record_last_spend()
         # End the persistent session
+        has_ended = True
         if self._session_store and self._session_id:
             try:
-                self._session_store.end_session(self._session_id)
+                has_ended = self._session_store.end_session(self._session_id)
                 self._session_store.shutdown()
             except Exception:
                 # Log session store shutdown errors instead of swallowing them.
@@ -1712,15 +1755,20 @@ class AgentSession:
                 logger.warning("shutdown: failed to close browser controller", exc_info=True)
 
         self.integrations.shutdown()
-        self._emit_event(MCP_SHUTDOWN, {"server_count": self.mcp_manager.server_count})
+        server_count = self.mcp_manager.server_count
         self.mcp_manager.shutdown()
-        self._emit_event(
-            SESSION_SHUTDOWN,
-            {
-                "session_id": self._session_id,
-                "timestamp": now_iso(),
-            },
-        )
+        self._report_shutdown(server_count, has_ended=has_ended)
+
+    def _report_shutdown(self, server_count: int, *, has_ended: bool) -> None:
+        """Emit the last events of the session, unless another agent carries it on.
+
+        That agent writes to the same event log (BB-580).
+        """
+        if has_ended:
+            self._emit_event(MCP_SHUTDOWN, {"server_count": server_count})
+            self._emit_event(
+                SESSION_SHUTDOWN, {"session_id": self._session_id, "timestamp": now_iso()}
+            )
 
 
 # ==========================================
@@ -2355,7 +2403,7 @@ def _make_boot_client(
     """
     try:
         return create_llm_client(provider_config, secret_store=secret_store, max_tokens=max_tokens)
-    except ValueError as exc:
+    except CLIENT_ERRORS as exc:
         # Also covers "Unsupported provider kind": a bad config must not make the
         # whole session unopenable; the turn-level error explains it.
         logger.warning(
@@ -2366,7 +2414,16 @@ def _make_boot_client(
             provider_config.get("model", "?"),
             exc,
         )
-        return UnconfiguredLLMClient(str(exc))
+        return UnconfiguredLLMClient(explain_address_mistake(exc) or str(exc))
+
+
+def _save_missing_episodes(provider: MemoryProvider, store: SessionStore) -> None:
+    """Save the digests that an earlier process had no time for."""
+    try:
+        save_missing_episodes(provider, store)
+    except Exception:
+        # Boundary: Hachi starts without them, and their messages can still be searched.
+        logger.warning("Could not save the digests of earlier conversations", exc_info=True)
 
 
 def boot_agent(
@@ -3027,7 +3084,7 @@ def boot_agent(
     session._sub_agent_client = sub_agent_client  # closed on shutdown alongside the main client
     title_client = session_background_client(settings, Capability.TITLE_GENERATION, client)
     caps = (max_session_tokens, max_session_cost_usd)
-    session._title_client = cap_session_client(title_client, cost_tracker, caps, "a session title")
+    session._title_client = cap_title_client(title_client, cost_tracker, caps)
     memory._llm_client = cap_session_client(
         summary_client, cost_tracker, caps, "a conversation summary", ledger_feature="compaction"
     )
@@ -3037,6 +3094,8 @@ def boot_agent(
     # Stage-C: graph recall enabled flag from memory settings (default True).
     session._graph_recall = _memory_settings.graph_recall
     session.set_memory_provider(_provider)
+    if _shared.claim_background_task("missing_episodes"):
+        _save_missing_episodes(_provider, session_store)
     # Activate the durable title job path when the flag is on.
     if _jobs_cfg.durable_handlers:
         session._durable_title = True

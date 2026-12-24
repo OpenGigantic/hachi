@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_MODES = ("chat", "webhook", "log")
+
 
 def _post_pinned_webhook(
     url: str, validation: ValidationResult, payload: Mapping[str, object]
@@ -37,6 +39,23 @@ def _post_pinned_webhook(
     if last_exc is not None:
         raise last_exc
     raise httpx.ConnectError(f"no validated IP candidates for {url}")
+
+
+def check_delivery(deliver_to: str, webhook_url: str | None) -> None:
+    """Refuse a delivery that would drop the result of each run.
+
+    Args:
+        deliver_to: The mode, as :func:`deliver_result` knows it.
+        webhook_url: The address for the mode ``webhook``.
+
+    Raises:
+        ValueError: If the mode doesn't exist, or if a webhook has no usable address.
+    """
+    mode = deliver_to.lower()
+    if mode not in _MODES:
+        raise ValueError(f"a result goes to {', '.join(_MODES)}, and not to {deliver_to!r}")
+    if mode == "webhook" and not (webhook_url or "").lower().startswith(("http://", "https://")):
+        raise ValueError("a webhook needs an address that starts with http:// or https://")
 
 
 def deliver_result(schedule: Schedule, result: str) -> None:

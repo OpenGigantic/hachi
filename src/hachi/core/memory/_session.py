@@ -36,6 +36,7 @@ from hachi.core.config import read_env
 from hachi.core.llm import Message
 from hachi.core.memory import _checkpoint, _history_window
 from hachi.core.memory._fact_jobs import queue_fact_job
+from hachi.core.memory._open_questions import note_before
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -171,7 +172,10 @@ def _record_extraction_spend(llm_client: Any, response: Any) -> None:
     """Record a fact-extraction LLM call's spend in the durable daily ledger.
 
     Background extraction then counts toward /spend and the daily cap (BB-31).
+    A client that counts its calls has done it already (BB-569).
     """
+    if getattr(llm_client, "counts_spending", False) is True:
+        return
     try:
         from hachi.core.llm import record_background_usage
 
@@ -516,7 +520,7 @@ class MemoryManager:
         # BB-44: hold the lock across the append so a concurrent background
         # compaction (apply_pending_compaction) can never interleave with it.
         with self._history_lock:
-            self._history.append(message)
+            self._history += [*note_before(message, self._history), message]
         if not may_shorten:
             return
 
@@ -530,6 +534,14 @@ class MemoryManager:
         # Message-count trigger, kept as secondary defense in depth.
         if len(self._history) > self._max_active_messages:
             self._sliding_window_compact()
+
+    def drop_turn(self) -> None:
+        """Take the running turn out of the history, from the user's message on."""
+        with self._history_lock:
+            starts = [i for i, message in enumerate(self._history) if message is self._request]
+            del self._history[starts[-1] if starts else len(self._history) :]
+        self._last_user_query = ""
+        self._request = None
 
     def signal_skill_switch(self, new_skill_name: str) -> None:
         """Called when the agent loads a new .og skill via the load_skill tool.
@@ -1188,6 +1200,7 @@ class MemoryManager:
 
         try:
             from hachi.core.llm import Message as LLMMessage
+            from hachi.core.llm import was_declined
 
             client = self._resolve_llm_client()
             if client is None:
@@ -1201,7 +1214,11 @@ class MemoryManager:
                 ),
             )
             # prose: on
-            return response.content.strip()
+            summary = response.content.strip()
+            if summary and not was_declined(response):
+                return summary
+            logger.warning("The model wrote no summary (stop_reason=%s)", response.stop_reason)
+            return "[Context compacted. Relevant facts were flushed to Long-Term Memory.]"
         except Exception:
             logger.warning("Structured summary generation failed, using fallback")
             return "[Context compacted. Relevant facts were flushed to Long-Term Memory.]"

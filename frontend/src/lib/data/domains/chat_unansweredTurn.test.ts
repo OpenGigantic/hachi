@@ -91,6 +91,25 @@ describe('a turn that ended without an answer (BB-374)', () => {
     expect((await bubbleAfterTurn())?.text).toBe(`I will look.\n\n${notice}`);
   });
 
+  it('replaces the start of an answer that the model declined to finish (BB-650)', async () => {
+    fakeGateway(
+      { status: 200, body: { response: '[DECLINED]', outcome: 'declined', notice } },
+      ['text.stream.delta', { text: 'First, take a' }],
+      ['session.chat.completed', { outcome: 'declined', notice }],
+    );
+
+    expect((await bubbleAfterTurn())?.text).toBe(notice);
+  });
+
+  it('replaces it too when only the answer to the message reports the end', async () => {
+    fakeGateway({ status: 200, body: { response: '[DECLINED]', outcome: 'declined', notice } }, [
+      'text.stream.delta',
+      { text: 'First, take a' },
+    ]);
+
+    expect((await bubbleAfterTurn())?.text).toBe(notice);
+  });
+
   it('says why when only the answer to the message reports it', async () => {
     fakeGateway({
       status: 200,

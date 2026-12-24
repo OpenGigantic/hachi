@@ -20,6 +20,7 @@ from typer.testing import CliRunner
 from hachi.cli.main import app
 from hachi.core.config import HachiPaths, load_effective_config
 from hachi.core.config._settings import ResolvedConfig, default_config
+from tests.settings_edits import edits
 
 runner = CliRunner()
 pytestmark = pytest.mark.usefixtures("isolated_hachi_home")
@@ -46,12 +47,23 @@ def _real_cfg() -> ResolvedConfig:
     return cfg
 
 
+class _Settings:
+    @staticmethod
+    def write(cfg: ResolvedConfig) -> None:
+        """Take the settings that a command saves."""
+
+
 def _patch_cfg(cfg: ResolvedConfig | None = None):
-    return patch("hachi.cli.commands.config.load_effective_config", return_value=cfg or _real_cfg())
+    cfg = cfg or _real_cfg()
+    return patch.multiple(
+        "hachi.cli.commands.config",
+        load_effective_config=lambda: cfg,
+        edit_saved_settings=edits(cfg, lambda saved: _Settings.write(saved)),
+    )
 
 
 def _patch_write():
-    return patch("hachi.cli.commands.config.write_global_config")
+    return patch.object(_Settings, "write")
 
 
 def _patch_workspace():

@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from hachi.jobs.scheduler._cron import _parse_cron, cron_next
+from hachi.jobs.scheduler._delivery import check_delivery
 from hachi.jobs.scheduler._runs import RunNotStartedError, RunOutcome, RunResult
 from hachi.jobs.scheduler._schedule import Schedule, ScheduleKind, _now, _parse_dt
 
@@ -207,6 +208,7 @@ class Scheduler:
         now = now or _now()
         kind = ScheduleKind(kind)
         self._validate(kind, run_at, interval_seconds, cron)
+        check_delivery(deliver_to, webhook_url)
         schedule = Schedule(
             schedule_id=str(uuid.uuid4()),
             name=name,
@@ -216,7 +218,7 @@ class Scheduler:
             interval_seconds=interval_seconds,
             cron=cron,
             timezone=timezone,
-            deliver_to=deliver_to,
+            deliver_to=deliver_to.lower(),
             webhook_url=webhook_url,
             condition_skill=condition_skill,
             created_at=now.isoformat(),

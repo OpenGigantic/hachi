@@ -191,6 +191,29 @@ def test_empty_reply_exits_1(run_task: Run, server: _ModelServer, body: str) -> 
     assert "again" in result.stderr
 
 
+def test_a_declined_task_exits_1_without_half_an_answer(
+    run_task: Run, server: _ModelServer
+) -> None:
+    """BB-650: the half answer was printed, and the command exited 0."""
+    server.body = _stream({"content": "First, take a"}, "content_filter")
+
+    result = run_task()
+
+    assert (result.exit_code, result.stdout) == (1, "[DECLINED]\n")
+    assert "The model declined to answer. Say it in other words" in result.stderr
+
+
+def test_a_reply_without_room_for_an_answer_exits_3(run_task: Run, server: _ModelServer) -> None:
+    """BB-651: it was called an empty reply, and the advice was to run the task again."""
+    server.body = _stream({"content": ""}, "length")
+
+    result = run_task()
+
+    assert result.exit_code == 3
+    assert "agent.max_tokens" in result.stdout
+    assert "output limit" in result.stderr
+
+
 @pytest.mark.parametrize(
     ("content_type", "prefix"), [(_EVENTS, "data: "), ("application/json", "")]
 )

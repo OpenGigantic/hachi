@@ -25,6 +25,7 @@ from hachi.cli.stop_signals import stop_as_with_ctrl_c
 from hachi.core.config import get_hachi_paths, save_permission_tier
 from hachi.jobs.scheduler import Scheduler, ScheduleStore
 from tests.integration.gateway_restarts import sql
+from tests.integration.mcp_server import running_mcp_server
 from tests.integration.model_server import ModelServer, configure
 
 if sys.platform == "win32":
@@ -73,6 +74,26 @@ def start(
     for process in running:
         process.kill()
         process.wait()
+
+
+@pytest.fixture
+def slow_tool(
+    start: Callable[..., subprocess.Popen[bytes]], chosen: ModelServer
+) -> Iterator[threading.Event]:
+    """Offer ``shop_read_item``, which answers after the test, and tell when it is called."""
+    is_called, is_over = threading.Event(), threading.Event()
+
+    def _wait() -> None:
+        is_called.set()
+        is_over.wait()
+
+    with running_mcp_server() as server:
+        server.during_call = _wait
+        shop = f'[mcp_servers.shop]\ntransport = "http"\nurl = "{server.url}"\n'
+        allowed = "[permissions.ask_before]\nnetwork_egress = false\n"
+        configure(chosen, "openai-compatible", "own-model", shop + allowed)
+        yield is_called
+        is_over.set()
 
 
 class _Screen:
@@ -498,18 +519,33 @@ def test_a_service_that_is_stopped_while_it_starts_stops(
     assert process.wait(timeout=30) == 0
 
 
-def test_a_running_command_is_named_and_a_later_signal_ends_it_all(
+def test_a_running_command_ends_with_the_first_signal(
     start: Callable[..., subprocess.Popen[bytes]], chosen: ModelServer
 ) -> None:
-    """BB-547: Hachi waited for the command without a word, and nothing but SIGKILL helped."""
+    """BB-640: Hachi waited until the command had finished by itself."""
     save_permission_tier("unrestricted")
     chosen.calls = [{"name": "run_terminal_command", "input": {"command": "sleep 20"}}]
+    process = start("run", "Deploy on Thursdays.")
+    chosen.wait_for("Deploy on Thursdays.")
+    time.sleep(2)  # The command starts.
+
+    process.send_signal(signal.SIGTERM)
+
+    assert process.wait(timeout=5) == 130
+    _assert_ended_with_a_digest()
+
+
+def test_a_running_tool_is_named_and_a_later_signal_ends_it_all(
+    start: Callable[..., subprocess.Popen[bytes]], chosen: ModelServer, slow_tool: threading.Event
+) -> None:
+    """BB-547: Hachi waited for the tool without a word, and nothing but SIGKILL helped."""
+    save_permission_tier("unrestricted")
+    chosen.calls = [{"name": "shop_read_item", "input": {}}]
     terminal, theirs = pty.openpty()
     screen = _Screen(terminal)
     process = start("run", "Wait.", terminal=theirs)
     os.close(theirs)
-    chosen.wait_for("Wait.")
-    time.sleep(2)  # The command starts.
+    assert slow_tool.wait(60)
 
     process.send_signal(signal.SIGTERM)
     screen.wait_for("still running")

@@ -318,7 +318,7 @@ def _pre_flight_check() -> bool:
             f"[bold]Fix (one command):[/bold]\n"
             f"{fix_cmd}\n\n"
             f"{link_line}"
-            f"Then run [bold]hachi run[/bold] again.\n"
+            f"Then start Hachi again.\n"
             f"Or run [bold]hachi quickstart[/bold] to choose a different provider.",
             title="[bold red]Not ready[/bold red]",
             border_style="red",

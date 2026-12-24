@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         SpendCapReachedError,
         cap_job_client,
         cap_session_client,
+        cap_title_client,
     )
     from hachi.core.agent._delegation_terms import (
         DelegationTerms,
@@ -53,12 +54,13 @@ if TYPE_CHECKING:
     from hachi.core.agent._tool_time import take_time
     from hachi.core.agent._turn_context import TurnContext
     from hachi.core.agent._turn_notice import TurnEnding, read_ending, what_happened
-    from hachi.core.agent._turn_outcome import TurnOutcome, turn_outcome
+    from hachi.core.agent._turn_outcome import TurnOutcome, turn_outcome, without_declined
 
 _EXPORTS = {
     "SpendCapReachedError": "_background_calls",
     "cap_job_client": "_background_calls",
     "cap_session_client": "_background_calls",
+    "cap_title_client": "_background_calls",
     "DelegationTerms": "_delegation_terms",
     "delegate_on": "_delegation_terms",
     "delegation_terms": "_delegation_terms",
@@ -91,6 +93,7 @@ _EXPORTS = {
     "what_happened": "_turn_notice",
     "TurnOutcome": "_turn_outcome",
     "turn_outcome": "_turn_outcome",
+    "without_declined": "_turn_outcome",
 }
 
 __all__ = [
@@ -119,6 +122,7 @@ __all__ = [
     "build_stable_base",
     "cap_job_client",
     "cap_session_client",
+    "cap_title_client",
     "delegate_on",
     "delegation_terms",
     "fit_in_json",
@@ -129,6 +133,7 @@ __all__ = [
     "take_time",
     "turn_outcome",
     "what_happened",
+    "without_declined",
 ]
 
 if not TYPE_CHECKING:

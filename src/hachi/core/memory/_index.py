@@ -53,9 +53,9 @@ CREATE TABLE IF NOT EXISTS mem_meta (
 
 """
 # Another way to split text needs another column name: an index that was created with other SQL
-# is replaced.
+# is replaced. Only version 0.4.0 fills "text", after someone goes back to it (BB-577).
 _CREATE_TEXT_INDEX = (
-    f'CREATE VIRTUAL TABLE mem_fts USING fts5(node_id, pieces, tokenize="{FTS_TOKENIZER}")'
+    f'CREATE VIRTUAL TABLE mem_fts USING fts5(node_id, pieces, text, tokenize="{FTS_TOKENIZER}")'
 )
 # So many facts that matter in most conversations come before what the user asked to save.
 _ALWAYS_SHOWN_FIRST = 10

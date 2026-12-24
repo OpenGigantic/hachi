@@ -65,8 +65,8 @@ The bottom line shows the keys that work in the view you're in.
 Outside the chat, `?` shows all of them.
 In the chat, press `Esc` first.
 
-When you quit during a task, Hachi stops the task first.
-A command that already runs isn't cut off: Hachi closes when it has finished.
+When you quit during a task, Hachi stops the task first, and a command that is running for it.
+`Esc`, the Stop button, and `Ctrl+C` in `hachi run` end a running command too.
 
 Resume a previous session:
 
@@ -100,12 +100,13 @@ Only the reply goes to stdout.
 Errors and the next step to take go to stderr.
 Hachi's log records go to `gateway.log` in the state folder, which `hachi config --paths` shows.
 When a reply is cut off or breaks off, stdout has the part that arrived, with a note at the end that says so.
+When the model declines the task, stdout has only `[DECLINED]`, with the reason if the provider gives one.
 The exit status says whether the task was finished:
 
 | Exit status | Meaning |
 |:--|:--|
 | 0 | The task is finished. |
-| 1 | The task failed: Hachi couldn't start, the model sent an error, a web page, or an empty reply, or the reply broke off. |
+| 1 | The task failed: Hachi couldn't start, the model sent an error, a web page, or an empty reply, the model declined the task, or the reply broke off. |
 | 2 | The command was used the wrong way, for example without a prompt. |
 | 3 | Hachi stopped before the task was finished: at a spending, step, or time limit, or at the model's output limit. |
 | 130 | You pressed Ctrl+C, or another program stopped Hachi. The conversation keeps the part that arrived. |

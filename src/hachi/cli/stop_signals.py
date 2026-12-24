@@ -55,16 +55,21 @@ class PendingStop:
 
 
 @contextmanager
-def finish_first(stop_turn: Callable[[], None] = lambda: None) -> Iterator[PendingStop]:
+def finish_first(
+    stop_turn: Callable[[], None] = lambda: None, stop: PendingStop | None = None
+) -> Iterator[PendingStop]:
     """Let the block finish when a signal asks Hachi to stop, instead of breaking it off.
 
-    The caller looks at the result after the block, and leaves if a stop is requested.
+    The caller looks at the result after the block, and leaves if a stop is requested. A block
+    that raises gives no result, so a caller that goes on after an error passes its own *stop*,
+    or uses :func:`finish_turn_first` (BB-588).
 
     Args:
         stop_turn: Called when a signal comes, to make the block end soon. It runs between two
             steps of the block, so it must not wait for a lock that the block can hold.
+        stop: Where to note the request, instead of in a new object.
     """
-    pending = PendingStop()
+    pending = PendingStop() if stop is None else stop
     before: dict[int, _Handler] = {}
 
     def _note(_number: int, _frame: FrameType | None) -> None:
@@ -82,6 +87,25 @@ def finish_first(stop_turn: Callable[[], None] = lambda: None) -> Iterator[Pendi
         for number, handler in before.items():
             if signal.getsignal(number) is _note:
                 signal.signal(number, handler)
+
+
+@contextmanager
+def finish_turn_first(stop_turn: Callable[[], None]) -> Iterator[None]:
+    """Run a turn as :func:`finish_first` does, and then end the command if a signal came.
+
+    Args:
+        stop_turn: Called when a signal comes, as in :func:`finish_first`.
+
+    Raises:
+        KeyboardInterrupt: A signal came, whether the turn has an answer or failed.
+    """
+    stop = PendingStop()
+    try:
+        with finish_first(stop_turn, stop):
+            yield
+    finally:
+        if stop.is_requested:
+            raise KeyboardInterrupt
 
 
 def ignore_repeats() -> None:

@@ -69,10 +69,13 @@ def claude_prompt(
     return prompt
 
 
-def messages_in_cache(messages: Sequence[Message]) -> list[Message]:
-    """Return the messages that a new turn finds in the cache, if the last turn was recent."""
+def count_to_last_question(messages: Sequence[Message]) -> int:
+    """Return how many messages of a request a new turn finds in the cache.
+
+    The text of the turn follows the last question, and the next turn doesn't repeat it.
+    """
     questions = _questions(messages)
-    return list(messages[: questions[-2] + 1]) if len(questions) > 1 else []
+    return questions[-1] + 1 if questions else 0
 
 
 def _questions(messages: Sequence[Message]) -> list[int]:

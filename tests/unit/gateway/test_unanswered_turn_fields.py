@@ -35,8 +35,9 @@ _UNANSWERED = pytest.mark.parametrize(
         (_CAP_REPLY, "spending_limit", _CAP_NOTICE),
         ("[INCOMPLETE] The task reached the 15-iteration limit.", "step_limit", "step limit"),
         ("[CANCELLED] first half", "cancelled", "stopped before it was finished"),
+        ("[DECLINED] It could enable harm.", "declined", "It could enable harm. Say it in other"),
     ],
-    ids=["empty", "spending-limit", "step-limit", "cancelled"],
+    ids=["empty", "spending-limit", "step-limit", "cancelled", "declined"],
 )
 
 

@@ -123,3 +123,28 @@ def test_a_fact_added_by_hand_has_the_time_its_file_was_edited(tmp_path: Path) -
     index.refresh()
 
     assert index.search("tea")[0]["timestamp"].startswith("2023-11-14")
+
+
+def test_version_0_4_0_can_still_fill_and_search_the_index(tmp_path: Path) -> None:
+    """BB-577: after going back to 0.4.0, each of its chats ended with an error."""
+    index = _index(tmp_path, "The launch code word is Marigold.")
+
+    with closing(sqlite3.connect(index.db_path)) as conn, conn:  # The statements of 0.4.0.
+        conn.execute("DELETE FROM mem_fts")
+        conn.execute("DELETE FROM mem_nodes")
+        conn.execute(
+            "INSERT OR REPLACE INTO mem_nodes"
+            " (node_id, file_stem, node_type, name, keywords, dense, updated_at)"
+            " VALUES ('profile:tea', 'profile', 'fact', 'tea', '', 'The user likes tea.', '2026')"
+        )
+        conn.execute("INSERT INTO mem_fts (node_id, text) VALUES ('profile:tea', 'likes tea')")
+        found = conn.execute(
+            "SELECT n.dense FROM mem_fts AS f JOIN mem_nodes n ON n.node_id = f.node_id"
+            " WHERE mem_fts MATCH 'tea' ORDER BY bm25(mem_fts)"
+        ).fetchall()
+    assert found == [("The user likes tea.",)]
+
+    updated = MemoryIndex(memory_dir=tmp_path / "memory", db_path=index.db_path)
+    updated.refresh()
+    assert len(updated.search("Marigold")) == 1
+    assert updated.search("tea") == []

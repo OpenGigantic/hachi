@@ -13,11 +13,11 @@ import {
   setVoiceConfig,
   speakText,
   type VoiceConfig,
-  type VoiceConfigPatch,
 } from '../../../lib/data/domains/voice';
 import { Icon } from '../../../components/icons/Icon';
 import { PanelHeader } from './panel';
 import { Input } from '../../../components/ui/Input';
+import { changeAddress, findVoiceChanges, toVoiceForm, type VoiceForm } from './voiceForm';
 import styles from './VoiceSettings.module.css';
 import panelStyles from './panel.module.css';
 
@@ -32,17 +32,12 @@ export default function VoiceSettings() {
   const [saveOk, setSaveOk] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  // Editable fields
-  const [ttsProvider, setTtsProvider] = useState('openai');
-  const [ttsVoice, setTtsVoice] = useState('alloy');
-  const [sttModel, setSttModel] = useState('');
-  const [ttsModel, setTtsModel] = useState('');
-  const [sttBaseUrl, setSttBaseUrl] = useState('');
-  const [ttsBaseUrl, setTtsBaseUrl] = useState('');
-  const [sttApiKeyEnv, setSttApiKeyEnv] = useState('');
-  const [ttsApiKeyEnv, setTtsApiKeyEnv] = useState('');
-  const [elApiKeyEnv, setElApiKeyEnv] = useState('');
-  const [elVoiceId, setElVoiceId] = useState('');
+  const [form, setForm] = useState<VoiceForm>(() => toVoiceForm(null));
+  const saved = toVoiceForm(config);
+
+  function change(fields: Partial<VoiceForm>) {
+    setForm((current) => ({ ...current, ...fields }));
+  }
 
   // Preview/test playback
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -57,11 +52,7 @@ export default function VoiceSettings() {
       .then((cfg) => {
         if (cancelled) return;
         setConfig(cfg);
-        setTtsProvider(cfg.tts_provider);
-        setTtsVoice(cfg.tts_voice);
-        setSttModel(cfg.stt_model ?? '');
-        setTtsModel(cfg.tts_model ?? '');
-        setElVoiceId(cfg.elevenlabs_voice_id ?? '');
+        setForm(toVoiceForm(cfg));
       })
       .catch(() => {
         /* gateway may be offline; show empty form */
@@ -99,7 +90,7 @@ export default function VoiceSettings() {
     stopAudio();
     setPreviewing(key);
     try {
-      const url = await speakText(SAMPLE_TEXT, { provider: ttsProvider, voice });
+      const url = await speakText(SAMPLE_TEXT, { provider: form.tts_provider, voice });
       urlRef.current = url;
       const audio = new Audio(url);
       audioRef.current = audio;
@@ -121,20 +112,10 @@ export default function VoiceSettings() {
     setSaving(true);
     setSaveError(null);
     setSaveOk(false);
-    const patch: VoiceConfigPatch = {};
-    if (ttsProvider) patch.tts_provider = ttsProvider;
-    if (ttsVoice) patch.tts_voice = ttsVoice;
-    if (sttModel.trim()) patch.stt_model = sttModel.trim();
-    if (ttsModel.trim()) patch.tts_model = ttsModel.trim();
-    if (sttBaseUrl.trim()) patch.stt_base_url = sttBaseUrl.trim();
-    if (ttsBaseUrl.trim()) patch.tts_base_url = ttsBaseUrl.trim();
-    if (sttApiKeyEnv.trim()) patch.stt_api_key_env = sttApiKeyEnv.trim();
-    if (ttsApiKeyEnv.trim()) patch.tts_api_key_env = ttsApiKeyEnv.trim();
-    if (elApiKeyEnv.trim()) patch.elevenlabs_api_key_env = elApiKeyEnv.trim();
-    if (elVoiceId.trim()) patch.elevenlabs_voice_id = elVoiceId.trim();
     try {
-      const updated = await setVoiceConfig(patch);
+      const updated = await setVoiceConfig(findVoiceChanges(form, saved));
       setConfig(updated);
+      setForm(toVoiceForm(updated));
       setSaveOk(true);
       setTimeout(() => setSaveOk(false), 2500);
     } catch (err: unknown) {
@@ -146,8 +127,18 @@ export default function VoiceSettings() {
 
   const configured = config?.configured ?? false;
   const ttsProviders = config?.available?.tts_providers ?? ['openai', 'elevenlabs'];
+  const ttsProvider = form.tts_provider;
   const voices = config?.available?.voices ?? OPENAI_VOICES;
-  const spokenVoice = ttsProvider === 'elevenlabs' ? elVoiceId || 'default voice' : ttsVoice;
+  const listeningAt = config?.stt_server ?? null;
+  const speakingAt = config?.tts_server ?? null;
+  const spokenVoice =
+    saved.tts_provider === 'elevenlabs'
+      ? saved.elevenlabs_voice_id || 'the default voice'
+      : saved.tts_voice;
+  const inUse = [
+    listeningAt && `Recordings go to ${listeningAt}`,
+    speakingAt && `Hachi speaks with ${spokenVoice} through ${speakingAt}`,
+  ].filter(Boolean);
 
   if (loading) {
     return (
@@ -180,15 +171,16 @@ export default function VoiceSettings() {
               {configured ? 'Voice is ready' : "Voice isn't set up yet"}
             </div>
             <div className={styles.statusDetail}>
-              {configured
-                ? `Listening with Whisper · speaking with ${spokenVoice} (${ttsProvider})`
-                : 'Add an API key under Advanced to enable speech.'}
+              {configured ? inUse.join(' · ') : 'Add an API key under Advanced to enable speech.'}
             </div>
           </div>
           <button
             type="button"
             onClick={() =>
-              void play('__test__', ttsProvider === 'elevenlabs' ? elVoiceId : ttsVoice)
+              void play(
+                '__test__',
+                ttsProvider === 'elevenlabs' ? form.elevenlabs_voice_id : form.tts_voice,
+              )
             }
             className={styles.testButton}
           >
@@ -210,7 +202,7 @@ export default function VoiceSettings() {
                   key={p}
                   type="button"
                   onClick={() => {
-                    setTtsProvider(p);
+                    change({ tts_provider: p });
                     stopAudio();
                   }}
                   className={[
@@ -232,14 +224,14 @@ export default function VoiceSettings() {
             <div className={styles.elevenLabsFields}>
               <Input
                 label="ElevenLabs voice ID"
-                value={elVoiceId}
-                onChange={setElVoiceId}
+                value={form.elevenlabs_voice_id}
+                onChange={(elevenlabs_voice_id) => change({ elevenlabs_voice_id })}
                 placeholder="21m00Tcm4TlvDq8ikWAM"
                 helperText='Find voice IDs in your ElevenLabs dashboard. Default: "Rachel".'
               />
               <button
                 type="button"
-                onClick={() => void play('voice:el', elVoiceId)}
+                onClick={() => void play('voice:el', form.elevenlabs_voice_id)}
                 className={styles.previewButton}
               >
                 <Icon name={previewing === 'voice:el' ? 'volume-2' : 'play'} size={13} />
@@ -253,7 +245,7 @@ export default function VoiceSettings() {
               </div>
               <div className={styles.voicePicker}>
                 {voices.map((v) => {
-                  const sel = ttsVoice === v;
+                  const sel = form.tts_voice === v;
                   const isPlaying = previewing === `voice:${v}`;
                   return (
                     <button
@@ -261,7 +253,7 @@ export default function VoiceSettings() {
                       type="button"
                       aria-pressed={sel}
                       onClick={() => {
-                        setTtsVoice(v);
+                        change({ tts_voice: v });
                         void play(`voice:${v}`, v);
                       }}
                       className={[
@@ -300,10 +292,11 @@ export default function VoiceSettings() {
               <Icon name="mic" size={18} />
             </span>
             <div className={styles.sttText}>
-              Speech recognition uses OpenAI Whisper. Tap the mic in the conversation composer to
-              talk instead of type.
+              {listeningAt
+                ? 'Tap the mic in the conversation composer to talk instead of type.'
+                : 'Speech recognition is off. It needs a server and its key, which you set under Advanced.'}
             </div>
-            <span className={styles.sttBadge}>On</span>
+            {listeningAt && <span className={styles.sttBadge}>On</span>}
           </div>
         </div>
 
@@ -337,23 +330,23 @@ export default function VoiceSettings() {
               <div className={styles.sttGroupLabel}>Speech-to-text (Whisper)</div>
               <Input
                 label="STT API key env var"
-                value={sttApiKeyEnv}
-                onChange={setSttApiKeyEnv}
+                value={form.stt_api_key_env}
+                onChange={(stt_api_key_env) => change({ stt_api_key_env })}
                 placeholder="OPENAI_API_KEY"
-                helperText="Defaults to OPENAI_API_KEY."
+                helperText="Without one, Hachi uses HACHI_STT_API_KEY or your OpenAI-compatible chat provider."
               />
               <Input
                 label="STT model"
-                value={sttModel}
-                onChange={setSttModel}
+                value={form.stt_model}
+                onChange={(stt_model) => change({ stt_model })}
                 placeholder="whisper-1"
               />
               <Input
                 label="STT base URL"
-                value={sttBaseUrl}
-                onChange={setSttBaseUrl}
+                value={form.stt_base_url}
+                onChange={(address) => setForm(changeAddress(form, saved, 'stt', address))}
                 placeholder="https://api.openai.com/v1"
-                helperText="Override for self-hosted or compatible endpoints."
+                helperText="For another server than OpenAI. A new address needs the name of its own key."
               />
 
               {ttsProvider === 'openai' ? (
@@ -361,22 +354,23 @@ export default function VoiceSettings() {
                   <div className={styles.openaiGroupLabel}>Text-to-speech (OpenAI)</div>
                   <Input
                     label="TTS API key env var"
-                    value={ttsApiKeyEnv}
-                    onChange={setTtsApiKeyEnv}
+                    value={form.tts_api_key_env}
+                    onChange={(tts_api_key_env) => change({ tts_api_key_env })}
                     placeholder="OPENAI_API_KEY"
-                    helperText="Defaults to OPENAI_API_KEY."
+                    helperText="Without one, Hachi uses HACHI_TTS_API_KEY or your OpenAI-compatible chat provider."
                   />
                   <Input
                     label="TTS model"
-                    value={ttsModel}
-                    onChange={setTtsModel}
+                    value={form.tts_model}
+                    onChange={(tts_model) => change({ tts_model })}
                     placeholder="tts-1"
                   />
                   <Input
                     label="TTS base URL"
-                    value={ttsBaseUrl}
-                    onChange={setTtsBaseUrl}
+                    value={form.tts_base_url}
+                    onChange={(address) => setForm(changeAddress(form, saved, 'tts', address))}
                     placeholder="https://api.openai.com/v1"
+                    helperText="For another server than OpenAI. A new address needs the name of its own key."
                   />
                 </>
               ) : (
@@ -384,8 +378,8 @@ export default function VoiceSettings() {
                   <div className={styles.elevenLabsGroupLabel}>Text-to-speech (ElevenLabs)</div>
                   <Input
                     label="ElevenLabs API key env var"
-                    value={elApiKeyEnv}
-                    onChange={setElApiKeyEnv}
+                    value={form.elevenlabs_api_key_env}
+                    onChange={(elevenlabs_api_key_env) => change({ elevenlabs_api_key_env })}
                     placeholder="ELEVENLABS_API_KEY"
                     helperText="Name of the env var holding your ElevenLabs API key."
                   />

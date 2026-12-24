@@ -269,6 +269,18 @@ class RuntimeReadModelStore:
         self._turn_id: str | None = None
         self._turn_started = 0  # The sequence of the event that started the turn.
         self._activity = _IDLE_ACTIVITY
+        self._log: RuntimeReadModelStore | None = None  # Where the events go instead.
+
+    def continue_in(self, log: RuntimeReadModelStore) -> None:
+        """Record every event in *log* from now on, and the ones so far too.
+
+        Args:
+            log: The events of the agent that this store's agent replaces in a session.
+        """
+        with self._lock:
+            for event in self._events:
+                log.append_event(RuntimeEvent(event.name, event.payload, event.timestamp))
+            self._log = log
 
     def start_run(self, run: int) -> None:
         """Number this run's events above those of every earlier run of the session.
@@ -287,6 +299,9 @@ class RuntimeReadModelStore:
 
     def append_event(self, event: RuntimeEvent) -> None:
         with self._lock:
+            if self._log is not None:
+                self._log.append_event(event)
+                return
             self._sequence += 1
             turn_id = self._follow_turn(event)
             self._events.append(

@@ -21,6 +21,9 @@ _NEXT_STEPS = {
     TurnOutcome.EMPTY: (
         "Run the task again, or choose another model with provider.model in settings.toml."
     ),
+    TurnOutcome.DECLINED: (
+        "Say it in other words, or choose another model with provider.model in settings.toml."
+    ),
     TurnOutcome.SPENDING_LIMIT: (
         "The reply names the limit. Raise it in settings.toml, then run the task again."
     ),
@@ -47,7 +50,7 @@ def run_status(outcome: TurnOutcome) -> RunStatus:
     """Return the exit status for a turn that ended with *outcome*."""
     if outcome is TurnOutcome.FINISHED:
         return RunStatus.FINISHED
-    has_failed = outcome in {TurnOutcome.EMPTY, TurnOutcome.BROKEN_OFF}
+    has_failed = outcome in {TurnOutcome.EMPTY, TurnOutcome.DECLINED, TurnOutcome.BROKEN_OFF}
     return RunStatus.FAILED if has_failed else RunStatus.STOPPED
 
 

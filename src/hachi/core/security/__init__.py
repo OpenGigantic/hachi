@@ -32,6 +32,15 @@ if TYPE_CHECKING:
         remove_dotenv_value,
         write_dotenv_value,
     )
+    from hachi.core.security._granted_access import (
+        GrantedAccess,
+        GrantError,
+        GrantKind,
+        describe_access,
+        grant,
+        require_one_item,
+        revoke,
+    )
     from hachi.core.security._memory_guard import scan
     from hachi.core.security._net_guard import (
         ValidationResult,
@@ -54,7 +63,7 @@ if TYPE_CHECKING:
         read_permissions_tier,
         set_permissions_tier,
     )
-    from hachi.core.security._process_containment import run_contained
+    from hachi.core.security._process_containment import commands_end_when, run_contained
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
     from hachi.core.security._read_only_tier import ToolAccess, is_read_only
     from hachi.core.security._repository_exposure import (
@@ -137,9 +146,17 @@ _EXPORTS = {
     "is_harmless_git_command": "_repository_exposure",
     "TIER_DESCRIPTIONS": "_tier_descriptions",
     "TierDescription": "_tier_descriptions",
+    "GrantError": "_granted_access",
+    "GrantKind": "_granted_access",
+    "GrantedAccess": "_granted_access",
+    "describe_access": "_granted_access",
+    "grant": "_granted_access",
+    "require_one_item": "_granted_access",
+    "revoke": "_granted_access",
     "TierChange": "_permissions_file",
     "read_permissions_tier": "_permissions_file",
     "set_permissions_tier": "_permissions_file",
+    "commands_end_when": "_process_containment",
     "run_contained": "_process_containment",
     "OutboundRateLimiter": "_rate_limit",
     "RateLimiter": "_rate_limit",
@@ -185,6 +202,9 @@ __all__ = [
     "ArchiveSecurityError",
     "AskBefore",
     "CredentialVault",
+    "GrantError",
+    "GrantKind",
+    "GrantedAccess",
     "HandlerApprover",
     "InteractivePermissionGate",
     "OutboundRateLimiter",
@@ -208,11 +228,14 @@ __all__ = [
     "blocked_folder_in",
     "build_session_permissions",
     "command_words",
+    "commands_end_when",
     "container_backend_available",
     "create_default_secret_store",
     "create_sandbox_backend",
+    "describe_access",
     "generate_permissions_og",
     "get_approval_registry",
+    "grant",
     "guard_untrusted",
     "ip_is_public",
     "is_harmless_git_command",
@@ -233,6 +256,8 @@ __all__ = [
     "refuse_command",
     "refuse_launch",
     "remove_dotenv_value",
+    "require_one_item",
+    "revoke",
     "run_contained",
     "safe_extract",
     "sandbox_audit_finding",

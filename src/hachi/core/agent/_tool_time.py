@@ -6,6 +6,7 @@ more with :func:`take_time`.
 
 from __future__ import annotations
 
+import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -23,7 +24,8 @@ _RETURN_SECONDS = 5.0
 class ToolTime:
     """The time limit of one tool call.
 
-    The tool's thread writes ``needed_until``, and the turn's thread reads it.
+    The tool's thread writes ``needed_until``, and the turn's thread reads it. The turn sets
+    ``given_up`` once it waits no longer for the call.
     """
 
     def __init__(self, limit: float, turn_ends_at: float | None) -> None:
@@ -36,6 +38,7 @@ class ToolTime:
         self.limit = limit
         self.turn_ends_at = turn_ends_at
         self.needed_until = 0.0
+        self.given_up = threading.Event()
 
     def take(self, seconds: float) -> float:
         """Allow the call to take *seconds* from now, and return how many the turn has left."""

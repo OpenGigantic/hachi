@@ -31,6 +31,7 @@ class GatewaySessionRunner:
         self._boot = boot
         self._agents: dict[str, AgentSession] = {}
         self._lock = threading.Lock()
+        self._is_stopping = False
 
     def _agent_for(self, session_key: str) -> AgentSession:
         with self._lock:
@@ -41,19 +42,28 @@ class GatewaySessionRunner:
             agent.surface = "channel"  # Anyone may be writing, not only the user (BB-392).
             with self._lock:
                 self._agents[session_key] = agent
+                is_stopping = self._is_stopping
+            if is_stopping:
+                agent.end_turns()
         return agent
 
     def __call__(self, session_key: str, text: str) -> str:
         return self._agent_for(session_key).chat(text)
 
     def interrupt(self) -> None:
-        """Stop the running turns, most of them within about a second."""
+        """Stop the running turns and any later one, because the program is about to end.
+
+        Most of them end within about a second. An agent that is still starting gets the stop
+        as soon as it has started, so its first turn asks the model nothing (BB-587).
+        """
         with self._lock:
+            self._is_stopping = True
             agents = list(self._agents.values())
         for agent in agents:
-            agent.loop.cancel()
+            agent.end_turns()
 
     def shutdown(self) -> None:
+        """Save and close every session. Call :meth:`interrupt` first."""
         with self._lock:
             agents = list(self._agents.values())
             self._agents.clear()

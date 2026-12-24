@@ -20,7 +20,7 @@ from hachi.cli.gateway_runtime._permissions import _PermissionsMixin
 from hachi.cli.gateway_runtime._providers import _ProvidersMixin
 from hachi.cli.gateway_runtime._reports import _ReportsMixin
 from hachi.cli.gateway_runtime._requests import _RequestsMixin
-from hachi.cli.gateway_runtime._resume import _ResumeMixin
+from hachi.cli.gateway_runtime._resume import _ResumeMixin, continue_task
 from hachi.cli.gateway_runtime._schedules import _SchedulesMixin
 from hachi.cli.gateway_runtime._skills import _SkillsMixin
 
@@ -45,6 +45,7 @@ class _InProcessGatewayRuntime(
 __all__ = [
     "_InProcessGatewayRuntime",
     "active_runtime",
+    "continue_task",
     "resident_worker",
     "set_active_runtime",
 ]

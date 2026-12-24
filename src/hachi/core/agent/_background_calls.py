@@ -21,7 +21,7 @@ from hachi.core.agent._spend_guard import (
     session_caps,
 )
 from hachi.core.agent._unfinished_calls import best_estimate, count_unfinished_calls
-from hachi.core.config import load_effective_config, resolve_enforced_caps
+from hachi.core.config import load_usable_config, resolve_enforced_caps
 from hachi.core.errors import HachiError
 from hachi.core.llm import (
     BaseLLMClient,
@@ -90,6 +90,11 @@ class CappedClient(BaseLLMClient):
         """The model that the calls use."""
         return str(getattr(self._client, "model", "unknown"))
 
+    @property
+    def counts_spending(self) -> bool:
+        """Whether this client counts its calls, so that code that reads a reply must not."""
+        return self._record is not None
+
     def generate(
         self,
         messages: list[Message],
@@ -148,12 +153,37 @@ def cap_session_client(
         ledger_feature: What to record the calls as in the daily ledger, for calls that
             *tracker* doesn't count.
     """
-    scope = scope_of(tracker)
+    return CappedClient(
+        client,
+        partial(_read_session_caps, tracker, limits),
+        purpose,
+        scope=scope_of(tracker),
+        record=_to_ledger(ledger_feature),
+    )
 
-    def _read_caps() -> tuple[Cap, ...]:
-        return (*session_caps(tracker, *limits), *daily_caps(tracker, scope.daily_budget))
 
-    return CappedClient(client, _read_caps, purpose, scope=scope, record=_to_ledger(ledger_feature))
+def cap_title_client(
+    client: BaseLLMClient, tracker: CostTracker, limits: tuple[int, float]
+) -> CappedClient:
+    """Keep a live session's calls for its title under the caps, and count them in *tracker*.
+
+    Args:
+        client: The client for the calls.
+        tracker: The session's cost tracker, whose spend scope holds the daily budget.
+        limits: The session's token cap and cost cap, where 0 means there is none.
+    """
+    return CappedClient(
+        client,
+        partial(_read_session_caps, tracker, limits),
+        "a session title",
+        scope=scope_of(tracker),
+        record=partial(tracker.record, feature="titling"),
+    )
+
+
+def _read_session_caps(tracker: CostTracker, limits: tuple[int, float]) -> tuple[Cap, ...]:
+    budget = scope_of(tracker).daily_budget
+    return (*session_caps(tracker, *limits), *daily_caps(tracker, budget))
 
 
 def cap_job_client(
@@ -184,10 +214,13 @@ def read_saved_caps(session_id: str | None) -> tuple[Cap, ...]:
 
     Args:
         session_id: The session that pays, or None for only the daily cap.
+
+    Raises:
+        SettingsFileError: If Hachi can't use the settings file, so it doesn't know the caps.
     """
     from hachi.core.sessions import SessionStore
 
-    limits = resolve_enforced_caps(load_effective_config().limits.model_dump())
+    limits = resolve_enforced_caps(load_usable_config().limits.model_dump())
     daily_usd = limits.max_daily_cost_usd or 0.0
     session_usd = limits.max_session_cost_usd or 0.0
     session_tokens = limits.max_session_tokens or 0

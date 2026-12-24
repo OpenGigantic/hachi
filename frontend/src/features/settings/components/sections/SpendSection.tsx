@@ -9,7 +9,7 @@ import { Icon } from '../../../../components/icons/Icon';
 import { setSpendCapLive } from '../../../../lib/data/domains/config';
 import { PanelHeader } from '../panel';
 import { apiGet } from '../../../../lib/data/client';
-import type { SpendCap } from '../../../../lib/data/spendCap';
+import { describeOtherCaps, type SpendCap } from '../../../../lib/data/spendCap';
 import {
   EMPTY_VALUE,
   fmtDailyCap,
@@ -69,6 +69,8 @@ interface CSpendResponse {
 interface SpendCapInputProps {
   label: string;
   value: SpendCap;
+  /** The environment variable that sets the cap, when the settings have none. */
+  variable: string | undefined;
   /** Called with the new cap, or with null to remove it. */
   onCommit: (v: number | null) => void;
 }
@@ -85,7 +87,7 @@ function capDisplayText(value: SpendCap): string {
   return value === null ? 'No cap' : `$${capInputText(value)}`;
 }
 
-function SpendCapInput({ label, value, onCommit }: SpendCapInputProps) {
+function SpendCapInput({ label, value, variable, onCommit }: SpendCapInputProps) {
   const [editing, setEditing] = useState(false);
   const [localVal, setLocalVal] = useState(capInputText(value));
   const [error, setError] = useState<string | null>(null);
@@ -190,7 +192,7 @@ function SpendCapInput({ label, value, onCommit }: SpendCapInputProps) {
               </span>
             )}
           </button>
-          {value != null && (
+          {value != null && !variable && (
             <button
               type="button"
               className={styles.removeCap}
@@ -200,6 +202,12 @@ function SpendCapInput({ label, value, onCommit }: SpendCapInputProps) {
               Remove
             </button>
           )}
+        </div>
+      )}
+      {value != null && variable && (
+        <div className={styles.capSource}>
+          Set by the environment variable {variable}, so it can't be removed here. A cap that you
+          enter here goes before it.
         </div>
       )}
     </div>
@@ -360,6 +368,8 @@ export default function SpendSection() {
   const spent = useStore((s) => s.spent);
   const taskCap = useStore((s) => s.taskCap);
   const dailyCap = useStore((s) => s.dailyCap);
+  const today = useStore((s) => s.dailySpend);
+  const otherCaps = today ? describeOtherCaps(today) : [];
 
   // C-SPEND breakdown data fetched locally (not in store).
   const [breakdownData, setBreakdownData] = useState<CSpendResponse | null>(null);
@@ -401,13 +411,27 @@ export default function SpendSection() {
           <SpendCapInput
             label="Per-task cap"
             value={taskCap}
+            variable={today?.cap_variables.max_turn_cost_usd}
             onCommit={(usd) => void setSpendCapLive('taskCap', usd)}
           />
           <SpendCapInput
             label="Daily cap"
             value={dailyCap}
+            variable={today?.cap_variables.max_daily_cost_usd}
             onCommit={(usd) => void setSpendCapLive('dailyCap', usd)}
           />
+        </div>
+
+        {today?.caps_notice && (
+          <div role="alert" className={styles.capError}>
+            {today.caps_notice}
+          </div>
+        )}
+        <div className={styles.capHint}>
+          {otherCaps.length > 0 && <p>Also in force: {otherCaps.join(', ')}.</p>}
+          <p>
+            A change counts for new conversations. An open one keeps the caps that it started with.
+          </p>
         </div>
 
         <div className={styles.todayLabel}>

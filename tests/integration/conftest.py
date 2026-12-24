@@ -61,12 +61,12 @@ def decoy(
 
 
 @pytest.fixture
-def boot() -> Iterator[Callable[[], AgentSession]]:
+def boot() -> Iterator[Callable[..., AgentSession]]:
     """Return a function that boots a session, which shuts down when the test ends."""
     sessions: list[AgentSession] = []
 
-    def _boot() -> AgentSession:
-        sessions.append(boot_agent())
+    def _boot(resume_session_id: str | None = None) -> AgentSession:
+        sessions.append(boot_agent(resume_session_id=resume_session_id))
         return sessions[-1]
 
     yield _boot

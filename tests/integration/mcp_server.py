@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -65,6 +65,8 @@ class McpServer(ThreadingHTTPServer):
         self.forgets_every_session = False
         # Whether a new session is refused.
         self.refuses_sessions = False
+        # What happens between the call of a tool and its result.
+        self.during_call: Callable[[], None] = lambda: None
         self.received: list[tuple[str, str]] = []
         self._sessions: set[str] = set()
         self._sessions_started = 0
@@ -135,6 +137,8 @@ class _McpHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if request["method"] == "tools/call":
+            self.server.during_call()
         status, messages = self.server.answer(request, self.headers.get("Mcp-Session-Id", ""))
         body = "".join(f"event: message\ndata: {json.dumps(m)}\n\n" for m in messages).encode()
         self.send_response(status)

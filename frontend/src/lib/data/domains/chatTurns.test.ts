@@ -246,4 +246,20 @@ describe('the history of a conversation', () => {
       'A: First.',
     ]);
   });
+
+  it('shows the tools of an answer, and keeps the details of cards that are here already', () => {
+    const [question, ...answer] = save('t1', 'one', 'First.');
+    const used = event('t1', 'tool.call.completed', { name: 'search', result_preview: '' });
+    const saved = [question, used, ...answer];
+    const live = applyTurnEvents(
+      [],
+      [start('t1', null, 'one'), tool('t1', 'completed'), say('t1', 'First.'), end('t1')],
+    );
+
+    const shown = [replayHistory([], saved), applyTurnEvents(live, saved)].map((messages) =>
+      messages.flatMap(({ cards }) => cards.map((card) => [card.title, card.status, card.detail])),
+    );
+
+    expect(shown).toEqual([[['search', 'done', '']], [['search', 'done', 'found']]]);
+  });
 });

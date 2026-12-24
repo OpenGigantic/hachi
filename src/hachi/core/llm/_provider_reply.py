@@ -17,6 +17,8 @@ from hachi.core.errors import HachiError
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from anthropic.types import Message
+
 _CHECK_ADDRESS = "Check provider.base_url and provider.kind in settings.toml"
 # How many lines of an answer in an unknown format to keep, to look for a reason in it.
 _KEPT_LINES = 200
@@ -45,6 +47,16 @@ def server_of(url: httpx.URL | str) -> str:
     """Return the scheme, host, and port of *url*, without any path or credentials."""
     parsed = httpx.URL(url)
     return f"{parsed.scheme}://{parsed.netloc.decode('ascii')}"
+
+
+def explain_address_mistake(exc: BaseException) -> str:
+    """Return what to correct in the address that *exc* complains about, or "" if it doesn't."""
+    if not isinstance(exc, (httpx.InvalidURL, httpx.UnsupportedProtocol)):
+        return ""
+    return (
+        f"The address of your model provider has a mistake ({str(exc).rstrip('.')}). Correct "
+        "`base_url` in settings.toml. It needs an address such as http://127.0.0.1:8000/v1"
+    )
 
 
 def is_web_page(response: httpx.Response) -> bool:
@@ -135,10 +147,34 @@ class StreamedReplyCheck:
         if self._other_lines and not self._has_part:
             raise _unreadable(self._base_url, "\n".join(self._other_lines))
         if self._has_part and not self._has_ended:
-            server = server_of(self._base_url)
-            raise ProviderReplyError(
-                f"{server} closed the connection before the reply had ended.", transient=None
-            )
+            raise closed_early(self._base_url)
+
+
+def require_stop_reason(message: Message, base_url: httpx.URL) -> None:
+    """Refuse a streamed reply from Claude that just stops.
+
+    The SDK takes it for a whole one, with half of a tool call's arguments (BB-576).
+
+    Raises:
+        ProviderReplyError: The reply doesn't say why it ended, as each whole one does.
+    """
+    if message.stop_reason is None:
+        raise closed_early(base_url)
+
+
+def explain_refusal(message: Message) -> str:
+    """Return what Claude's safety checks say about why they declined, if they say it."""
+    details = getattr(message, "stop_details", None)
+    reason = getattr(details, "explanation", None)
+    return reason if isinstance(reason, str) else ""
+
+
+def closed_early(base_url: httpx.URL | str) -> ProviderReplyError:
+    """Return the error for a streamed reply without the mark that ends it."""
+    server = server_of(base_url)
+    return ProviderReplyError(
+        f"{server} closed the connection before the reply had ended.", transient=None
+    )
 
 
 def _unreadable(base_url: str, text: str) -> ProviderReplyError:

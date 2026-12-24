@@ -15,7 +15,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from hachi.core.config import HachiPaths, load_effective_config, read_env, write_global_config
+from hachi.core.config import (
+    HachiPaths,
+    edit_saved_settings,
+    load_effective_config,
+    read_env,
+)
 from hachi.core.security import CredentialVault
 
 if TYPE_CHECKING:
@@ -96,8 +101,7 @@ def load_allowlist(*, paths: HachiPaths | None = None) -> list[str]:
 
 def save_allowlist(allowlist: list[str], *, paths: HachiPaths | None = None) -> None:
     """Persist the Telegram chat-id allowlist to the global config."""
-    config = load_effective_config(paths=paths)
-    config.channels.telegram.allowlist = [
-        str(entry).strip() for entry in allowlist if str(entry).strip()
-    ]
-    write_global_config(config, paths=paths)
+    with edit_saved_settings(paths) as config:
+        config.channels.telegram.allowlist = [
+            str(entry).strip() for entry in allowlist if str(entry).strip()
+        ]

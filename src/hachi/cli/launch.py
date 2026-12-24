@@ -33,6 +33,7 @@ from hachi.cli.gateway_server import (
 from hachi.cli.run_status import TOOLS_RAN, RunStatus, explain, run_status
 from hachi.cli.stop_signals import (
     finish_first,
+    finish_turn_first,
     ignore_repeats,
     leave_with_the_terminal,
     stop_as_with_ctrl_c,
@@ -205,10 +206,8 @@ def _talk(agent: AgentSession) -> None:
                 continue
 
             # The loop will emit events via _render_event as it executes
-            with finish_first(agent.end_turns) as stop:
+            with finish_turn_first(agent.end_turns):
                 response = agent.chat(user_input)
-            if stop.is_requested:
-                raise KeyboardInterrupt
 
             # Render the final response
             console.print(Rule("[bold magenta]Hachi[/bold magenta]", style="magenta"))
@@ -341,9 +340,12 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
         raise typer.Exit(1) from exc
 
     try:
-        if runtime is not None:
+        if runtime is None:
+            cockpit = CockpitApp(base_url, token, resume_session_id)
+        else:
             leave_with_the_terminal(runtime.shutdown)
-        cockpit = CockpitApp(base_url, token, resume_session_id)
+            # Without this, a search for facts can begin while the app closes (BB-589).
+            cockpit = CockpitApp(base_url, token, resume_session_id, runtime.begin_shutdown)
         with finish_first(cockpit.leave_when_ready):
             if not stop.is_requested:
                 cockpit.run()
@@ -358,7 +360,7 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
 def _say_what_still_runs(
     threads: list[threading.Thread], say: Callable[[str], None] = console.print
 ) -> None:
-    """Explain the wait when a command outlives the turn that was stopped.
+    """Explain the wait when a tool outlives the turn that was stopped.
 
     Python exits when these threads have ended, so a running tool isn't cut off halfway.
     """
@@ -368,7 +370,7 @@ def _say_what_still_runs(
             continue
         thread.join(max(deadline - time.monotonic(), 0))
         if thread.is_alive():
-            say("A command is still running. Hachi closes when it has finished.")
+            say("A tool is still running. Hachi closes when it has finished.")
             return
 
 
@@ -390,10 +392,8 @@ def _run_once(prompt: str) -> None:
         agent = _boot_for_one_task(waiting)
         try:
             stop_as_with_ctrl_c()
-            with finish_first(agent.end_turns) as stop:
+            with finish_turn_first(agent.end_turns):
                 response = agent.chat(prompt)
-            if stop.is_requested:
-                raise KeyboardInterrupt
             tools_ran = bool(agent.loop.last_tool_calls)
         except Exception as exc:  # noqa: BLE001 - a turn failure is a clean exit 1
             _say_error("Error:", explain_failed_call(exc))

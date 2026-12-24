@@ -11,7 +11,7 @@
 import { apiGet, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { dedupe } from '../dedupe';
-import { adaptSpendCap } from '../spendCap';
+import { adaptSpendCap, type DailySpend } from '../spendCap';
 import { useStore } from '../../store/store';
 import type { SpendTurn, SpendTidy, SpendModel } from '../types';
 
@@ -122,16 +122,9 @@ registerLoader('spend', loadSpend);
 // Daily spend ledger: GET /spend/daily
 // ============================================================
 
-interface GatewayDailySpend {
-  spent_usd: number;
-  daily_cap_usd: number | null;
-  task_cap_usd: number | null;
-  date: string;
-}
-
 /**
  * Fetch today's accumulated spend from the gateway daily ledger and hydrate
- * the store's ``spent``, ``dailyCap``, ``budget``, and ``taskCap`` slices.
+ * the store's ``spent``, ``dailyCap``, ``budget``, ``taskCap``, and ``dailySpend`` slices.
  *
  * Called from {@link loadConfig} on every page load so ``spent`` survives a
  * browser refresh.  The live SSE ``usage.updated`` path continues to bump
@@ -144,7 +137,7 @@ export async function loadDailySpend(): Promise<void> {
   if (USE_MOCKS) return; // mock mode: fixtures are already seeded
 
   try {
-    const data = await apiGet<GatewayDailySpend>('/spend/daily');
+    const data = await apiGet<DailySpend>('/spend/daily');
 
     const dailyCap = adaptSpendCap(data.daily_cap_usd);
     useStore.getState().hydrate({
@@ -152,6 +145,7 @@ export async function loadDailySpend(): Promise<void> {
       dailyCap,
       budget: dailyCap,
       taskCap: adaptSpendCap(data.task_cap_usd),
+      dailySpend: data,
     });
   } catch {
     // Network errors surface the reconnecting banner via client.ts callback.

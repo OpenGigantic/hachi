@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from hachi.core.agent import TurnOutcome, turn_outcome
 from hachi.core.memory import FactSource
 
 if TYPE_CHECKING:
@@ -59,7 +60,7 @@ def log_turn(
     """Save a turn's messages, and let the memory learn from what the user typed.
 
     A turn in which the user made Hachi forget something isn't learned from, because its
-    message names what to forget.
+    message names what to forget. Neither is one that the model declined.
 
     Args:
         turn: The turn.
@@ -74,7 +75,10 @@ def log_turn(
     store.log_message(session_id, "assistant", turn.answer, model=turn.model or None)
     store.turns.names.name_newest(session_id, turn.turn_id)
     typed_id = store.turns.record_origin(session_id, surface=turn.surface, tools=turn.tools)
-    if typed_id is None:
+    is_declined = turn_outcome(turn.answer) is TurnOutcome.DECLINED
+    if is_declined:
+        store.turns.mark_declined(session_id)
+    if typed_id is None or is_declined:
         return
     if turn.changes.has_forgotten:
         store.turns.forget(session_id, typed_id)

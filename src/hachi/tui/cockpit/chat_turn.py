@@ -17,6 +17,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Protocol
 
 from hachi.client.gateway import GatewayError
+from hachi.core.agent import TurnOutcome
 from hachi.core.events import (
     BUDGET_UNENFORCED,
     PERMISSION_DECIDED,
@@ -279,6 +280,7 @@ def _show_budget_notice(host: ChatView, turn: ChatTurn, payload: Mapping[str, ob
 def _end_turn(host: ChatView, turn: ChatTurn, payload: Mapping[str, object]) -> None:
     """Finish the turn, and say why when it ended without an answer."""
     turn.is_over = True
+    _drop_declined(host, turn, payload)
     _show_notice(host, turn, str(payload.get("notice") or ""))
     host._transcript.close(turn)
     host.refresh_rail()
@@ -314,6 +316,7 @@ def _on_send_result(host: ChatView, turn: ChatTurn, result: dict[str, object]) -
         host._transcript.finish_text(turn, answer, is_whole=turn.is_over)
         turn.has_final_text = True
         host._render_transcript()
+    _drop_declined(host, turn, result)
     has_events_to_come = turn.turn_id is not None or not (notice or answer)
     if turn.is_over or not has_events_to_come:
         _settle(host, turn, notice)
@@ -330,6 +333,12 @@ def _settle(host: ChatView, turn: ChatTurn, notice: str) -> None:
     host._render_transcript()
     host.refresh_rail()
     _stop_reading(host)
+
+
+def _drop_declined(host: ChatView, turn: ChatTurn, ending: Mapping[str, object]) -> None:
+    """Take back what the model wrote before it declined, which isn't an answer (BB-650)."""
+    if ending.get("outcome") == TurnOutcome.DECLINED and not turn.notice:
+        host._transcript.drop_text(turn)
 
 
 def _show_notice(host: ChatView, turn: ChatTurn, notice: str) -> None:

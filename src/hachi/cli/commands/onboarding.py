@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
@@ -15,17 +17,22 @@ from hachi.cli.commands.gateway import (
     _SERVE_DEFAULT_PORT,
     serve,
 )
+from hachi.cli.first_run import _load_usable_settings
 from hachi.cli.launch import _launch_assistant
 from hachi.core.config import (
     DEFAULT_MODEL,
     OnboardingService,
+    PermissionTier,
     SettingsFileError,
+    SetupTier,
+    find_chosen_provider,
     find_ready_provider,
     get_hachi_paths,
+    load_effective_config,
     permissions_in_force,
     save_permission_tier,
 )
-from hachi.core.security import CredentialVault
+from hachi.core.security import CredentialVault, GrantError, require_one_item
 from hachi.gateway.workspace import (
     ensure_workspace,
     get_permissions_file,
@@ -34,7 +41,23 @@ from hachi.gateway.workspace import (
     show_current_permissions,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 console = Console()
+
+_SETUP_TIER_OPTION = typer.Option(
+    None,
+    "--tier",
+    case_sensitive=False,
+    help="Setup tier. Default: the tier you have, or lightning.",
+)
+_PERMISSION_TIER_OPTION = typer.Option(
+    None,
+    "--permission-tier",
+    case_sensitive=False,
+    help="Permission tier. Default: the tier you have, or guided.",
+)
 
 
 def onboard() -> None:
@@ -118,7 +141,7 @@ def quickstart(
         None,
         "--base-url",
         help=(
-            "Endpoint for --provider custom, e.g. http://127.0.0.1:1234/v1 "
+            "Endpoint for --provider custom or ollama, e.g. http://127.0.0.1:1234/v1 "
             "(LM Studio, vLLM, llama.cpp). http:// is accepted for local services."
         ),
     ),
@@ -157,7 +180,7 @@ def init_command(
         None,
         "--base-url",
         help=(
-            "Endpoint for --provider custom, e.g. http://127.0.0.1:1234/v1 "
+            "Endpoint for --provider custom or ollama, e.g. http://127.0.0.1:1234/v1 "
             "(LM Studio, vLLM, llama.cpp). http:// is accepted for local services."
         ),
     ),
@@ -194,30 +217,30 @@ def permissions(
 
     Without flags, shows the current permission configuration.
     Use --reset to re-run the wizard, --tier to switch tiers,
-    or --allow/--block to add paths.
+    or --allow/--block to add paths. These three can be used together.
     """
     permissions_file = get_permissions_file()
 
-    # --reset: Re-run the wizard
     if reset:
-        if permissions_file.exists():
-            permissions_file.unlink()
-        run_permissions_wizard(console)
+        if tier or allow or block:
+            console.print(
+                "[red]--reset asks for the tier and the folders itself.[/red] "
+                "Run it without other options."
+            )
+            raise typer.Exit(2)
+        with _exit_if_not_saved():
+            run_permissions_wizard(console, from_scratch=True)
         return
 
-    # --tier: Quick tier switch
+    # The tier comes first, because it can create the file and change its folders.
     if tier:
         _set_tier(permissions_file, tier)
-        return
-
-    # --allow: Add a path to allowed_paths
     if allow:
         _modify_permissions_path(permissions_file, "allowed_paths", allow, "add", console)
-        return
-
-    # --block: Add a path to blocked_paths
     if block:
         _modify_permissions_path(permissions_file, "blocked_paths", block, "add", console)
+    if tier or allow or block:
+        show_current_permissions(console)
         return
 
     # No flags: Show current permissions
@@ -231,6 +254,16 @@ def permissions(
     show_current_permissions(console)
 
 
+@contextmanager
+def _exit_if_not_saved() -> Iterator[None]:
+    """End the command with the reason when the settings file refuses a tier."""
+    try:
+        yield
+    except SettingsFileError as exc:
+        console.print(f"[red]The tier wasn't saved:[/red] {escape(exc.detail)}")
+        raise typer.Exit(1) from exc
+
+
 def _set_tier(permissions_file: Path, tier: str) -> None:
     """Save the tier for ``--tier``, and show the permissions that are now in force."""
     if tier not in ("sandbox", "guided", "unrestricted"):
@@ -239,11 +272,8 @@ def _set_tier(permissions_file: Path, tier: str) -> None:
         )
         raise typer.Exit(1)
 
-    try:
+    with _exit_if_not_saved():
         change = save_permission_tier(tier, permissions_file=permissions_file)
-    except SettingsFileError as exc:
-        console.print(f"[red]The tier wasn't saved:[/red] {escape(exc.detail)}")
-        raise typer.Exit(1) from exc
     console.print(f"[bold green]Permission tier set to:[/] {tier}")
     if change.kept:
         console.print(f"Kept your settings: {', '.join(change.kept)}.")
@@ -252,7 +282,6 @@ def _set_tier(permissions_file: Path, tier: str) -> None:
             "[yellow]Hachi couldn't read the old permissions file, so it wrote a new one.[/] "
             f"Your blocked folders are in it, and the old file is at {change.backup}."
         )
-    show_current_permissions(console)
 
 
 def _modify_permissions_path(
@@ -273,12 +302,15 @@ def _modify_permissions_path(
         path: The path string to add.
         action: 'add' (future: 'remove').
         console: Rich console for output.
+
+    Raises:
+        typer.Exit: If the path can't be saved.
     """
     if not permissions_file.exists():
         console.print(
             "[yellow]No permissions file found. Run 'hachi permissions --reset' first.[/yellow]"
         )
-        return
+        raise typer.Exit(1)
 
     # Read current file content
     with open(permissions_file, encoding="utf-8") as f:
@@ -286,12 +318,20 @@ def _modify_permissions_path(
 
     # Find the filesystem node's field and append the path
     resolved = str(Path(path).expanduser().resolve())
+    try:
+        require_one_item(resolved)
+    except GrantError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(1) from exc
     lines = content.splitlines()
     modified = False
 
     for i, line in enumerate(lines):
         if line.strip().startswith(f"{field}="):
             current_value = line.split("=", 1)[1].strip()
+            if current_value == "*":
+                console.print(f"[yellow]{field} already holds every folder.[/yellow]")
+                return
             # Compare exact comma-separated tokens, not a substring (otherwise
             # adding 'C:\\a' is wrongly rejected when 'C:\\abc' is already present).
             existing = [token.strip() for token in current_value.split(",") if token.strip()]
@@ -307,13 +347,12 @@ def _modify_permissions_path(
         console.print(
             f"[red]Could not find '{field}' in the permissions file. Re-run with --reset.[/red]"
         )
-        return
+        raise typer.Exit(1)
 
     with open(permissions_file, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
     console.print(f"[bold green]Added[/] '{resolved}' to {field}.")
-    show_current_permissions(console)
 
 
 def reauth() -> None:
@@ -335,44 +374,45 @@ def reauth() -> None:
 
 
 def setup(
-    tier: str = typer.Option(
-        "lightning", "--tier", help="Setup tier: lightning, recommended, enhanced, power."
-    ),
-    permission_tier: str | None = typer.Option(
-        None,
-        "--permission-tier",
-        help="Permission tier: sandbox, guided, unrestricted. Default: the tier you have, "
-        "or guided.",
-    ),
+    tier: SetupTier | None = _SETUP_TIER_OPTION,
+    permission_tier: PermissionTier | None = _PERMISSION_TIER_OPTION,
 ) -> None:
-    """Run or resume setup without launching a session."""
+    """Run or resume setup without launching a session.
+
+    It keeps the provider you chose. To change it, use hachi quickstart.
+    """
+    _load_usable_settings()
     ensure_workspace()
 
     service = OnboardingService()
-    provider = find_ready_provider(service) or {
-        "kind": "anthropic",
-        "api_key_env": "ANTHROPIC_API_KEY",
-        "model": DEFAULT_MODEL,
-    }
-
-    answers: dict[str, object] = {"provider": provider}
+    chosen_tier = tier or service.resume_state().selected_tier or "lightning"
+    answers: dict[str, object] = {}
+    if find_chosen_provider(service) is None:
+        answers["provider"] = find_ready_provider(service) or {
+            "kind": "anthropic",
+            "api_key_env": "ANTHROPIC_API_KEY",
+            "model": DEFAULT_MODEL,
+        }
     if permission_tier is not None:
         answers["permission_tier"] = permission_tier
-    service.apply_setup(service.build_tier_plan(tier, answers))
+    service.apply_setup(service.build_tier_plan(chosen_tier, answers))
     permissions = permissions_in_force()
+    provider = load_effective_config().provider
 
     # Validate the API key immediately after saving. Surface missing keys now,
     # not cryptically at boot time.
     key_ok, key_msg = service.validate_provider(
-        kind=provider["kind"], api_key_env=provider.get("api_key_env")
+        kind=provider.kind, api_key_env=provider.api_key_env
     )
     key_status = "[green]✓ API key found.[/green]" if key_ok else f"[yellow]⚠ {key_msg}[/yellow]"
+    if not key_ok and not service.needs_provider_key():
+        key_status = "[green]✓ A key was found, or this server needs none.[/green]"
 
     console.print(
         Panel(
             "[bold green]Setup saved.[/bold green]\n\n"
             f"Tier: [cyan]{tier}[/cyan]\n"
-            f"Provider: [cyan]{provider['kind']}[/cyan]\n"
+            f"Provider: [cyan]{provider.kind}[/cyan]\n"
             f"Permission tier: [cyan]{permissions.tier}[/cyan]\n"
             f"{key_status}\n\n"
             "You can rerun setup anytime with [bold]hachi setup[/bold].",

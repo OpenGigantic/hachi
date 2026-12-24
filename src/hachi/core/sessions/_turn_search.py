@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.security import UNTRUSTED_MARK
-from hachi.core.sessions import _forgotten, _repeats
+from hachi.core.sessions import _declined, _forgotten, _repeats
 from hachi.core.sessions._message_turns import MessageTurns
 from hachi.core.sessions._turn_pieces import add_pieces, create_pieces
 from hachi.core.storage import FTS_TOKENIZER, match_any_word
@@ -78,18 +78,22 @@ SELECT m.id, m.session_id, m.role, m.content, m.timestamp, o.from_user,
         WHERE e.session_id = o.session_id AND e.message_id <= o.message_id),
     (SELECT json_group_array(json(e.tools)) FROM turn_origin AS e
         WHERE e.session_id = o.session_id AND e.message_id <= o.message_id),
-    EXISTS (SELECT 1 FROM forgotten_messages AS f WHERE f.message_id = m.id)
+    EXISTS (SELECT 1 FROM forgotten_messages AS f WHERE f.message_id = m.id),
+    EXISTS (SELECT 1 FROM declined_messages AS d WHERE d.message_id = m.id)
 """
-_NOT_FORGOTTEN = "NOT IN (SELECT message_id FROM forgotten_messages)"
+_USABLE = (
+    "NOT IN (SELECT message_id FROM forgotten_messages"
+    " UNION ALL SELECT message_id FROM declined_messages)"
+)
 # A message can match in both tables, and then both scores count.
 _SEARCH = f"""
 WITH matches AS (
     SELECT * FROM (SELECT rowid AS id, rank FROM turn_text
-        WHERE turn_text MATCH ?1 AND rowid {_NOT_FORGOTTEN}
+        WHERE turn_text MATCH ?1 AND rowid {_USABLE}
         ORDER BY rank LIMIT ?2)
     UNION ALL
     SELECT * FROM (SELECT rowid AS id, rank FROM turn_pieces
-        WHERE turn_pieces MATCH ?1 AND rowid {_NOT_FORGOTTEN}
+        WHERE turn_pieces MATCH ?1 AND rowid {_USABLE}
         ORDER BY rank LIMIT ?2)
 ), hits AS (
     SELECT id, sum(rank) AS rank FROM matches GROUP BY id ORDER BY sum(rank) LIMIT ?2
@@ -103,13 +107,13 @@ WITH matches AS (
     SELECT * FROM (SELECT said.id, turn_text.rank AS rank
         FROM turn_text JOIN messages AS said ON said.id = turn_text.rowid
         WHERE turn_text MATCH ?1 AND said.timestamp >= ?2 AND said.timestamp < ?3
-            AND said.id {_NOT_FORGOTTEN}
+            AND said.id {_USABLE}
         ORDER BY turn_text.rank LIMIT ?4)
     UNION ALL
     SELECT * FROM (SELECT said.id, turn_pieces.rank AS rank
         FROM turn_pieces JOIN messages AS said ON said.id = turn_pieces.rowid
         WHERE turn_pieces MATCH ?1 AND said.timestamp >= ?2 AND said.timestamp < ?3
-            AND said.id {_NOT_FORGOTTEN}
+            AND said.id {_USABLE}
         ORDER BY turn_pieces.rank LIMIT ?4)
 ), hits AS (
     SELECT id, sum(rank) AS rank FROM matches GROUP BY id ORDER BY sum(rank) LIMIT ?4
@@ -122,7 +126,7 @@ _HOLDING_TEXT = f"""
 {_TURN}
 FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
 WHERE instr(any_case(m.content), any_case(?)) > 0 AND m.timestamp >= ? AND m.timestamp < ?
-    AND m.id {_NOT_FORGOTTEN}
+    AND m.id {_USABLE}
 ORDER BY m.id DESC LIMIT ?
 """  # noqa: S608 (constants of this program)
 # Every n-th message, so a long period is covered from its start to its end.
@@ -130,7 +134,7 @@ _USERS_IN_PERIOD = f"""
 WITH said AS (
     SELECT id, row_number() OVER (ORDER BY id) - 1 AS place, count(*) OVER () AS total
     FROM messages WHERE role = 'user' AND timestamp >= ?2 AND timestamp < ?3
-        AND id {_NOT_FORGOTTEN}
+        AND id {_USABLE}
 )
 {_TURN}, said.total
 FROM said JOIN messages AS m ON m.id = said.id JOIN turn_origin AS o ON o.message_id = said.id
@@ -185,6 +189,7 @@ class Turn:
         after_outside_text: Whether its session held an attached file or a message that the
             user didn't type by then. An answer can repeat such text.
         is_forgotten: Whether the user took it back. Nothing may use it then.
+        is_declined: Whether the model declined to answer it. Nothing may use it then either.
     """
 
     id: int
@@ -196,6 +201,7 @@ class Turn:
     from_user: bool
     after_outside_text: bool
     is_forgotten: bool = False
+    is_declined: bool = False
 
 
 class TurnStore:
@@ -216,6 +222,7 @@ class TurnStore:
         if not self._is_indexed():
             self._create_index()
         conn.execute(_forgotten.CREATE_TABLE)
+        conn.execute(_declined.CREATE_TABLE)
         self.names = MessageTurns(conn, lock)
 
     def _is_indexed(self) -> bool:
@@ -288,6 +295,11 @@ class TurnStore:
                 (session_id,),
             ).fetchone()
         return int(typed[0]) if typed else None
+
+    def mark_declined(self, session_id: str) -> None:
+        """Keep a session's newest message out of later requests: the model declined it."""
+        with self._lock, self._conn:
+            _declined.mark_newest(self._conn, session_id)
 
     def find(self, session_id: str, message_id: int) -> Turn | None:
         """Return one message of a session, or None if the session doesn't hold it."""
@@ -415,6 +427,7 @@ def _read_turn(row: tuple[Any, ...]) -> Turn:
         after_outside_text=bool(row[6]),
         tools=_read_tools(row[7]),
         is_forgotten=bool(row[8]),
+        is_declined=bool(row[9]),
     )
 
 

@@ -80,6 +80,17 @@ class TestPolicyApprover:
         assert ok is False
         assert "human approval" in reason.lower()
 
+    def test_the_reason_says_where_somebody_can_be_asked(self, tmp_path: Path) -> None:
+        """BB-643: a person in a chat app was told to connect the web chat, which didn't help."""
+        action = ("send_email", "Send the digest")
+        reasons = {
+            PolicyApprover("guided").require(*action)[1],
+            _make_gate(tmp_path, tier="guided").require_action(*action).reason,
+        }
+
+        [reason] = reasons
+        assert "Ask for it in the terminal UI or the web chat, where you can approve it" in reason
+
     def test_deny_message_contains_actionable_hint(self) -> None:
         approver = PolicyApprover("guided")
         _, reason = approver.require("share_file", "Share report with team")

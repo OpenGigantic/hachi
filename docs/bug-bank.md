@@ -5920,9 +5920,9 @@ The agent pays far more attention to a comment beside the function than to a doc
   The tests sent only one signal.
 - Fix: After the first stop signal, others do nothing for 3 seconds.
   One that comes later ends Hachi at once.
-  `hachi run` says that a command is still running.
+  `hachi run` says that a tool is still running.
 - Avoid: Expect the same signal more than once, and try a real shell in a real window.
-- Locked by: `test_a_second_signal_does_not_cut_the_end_short`, `test_a_running_command_is_named_and_a_later_signal_ends_it_all`.
+- Locked by: `test_a_second_signal_does_not_cut_the_end_short`, `test_a_running_tool_is_named_and_a_later_signal_ends_it_all`.
 
 ### BB-548: With `[routing]`, changing the model had no effect
 
@@ -6135,4 +6135,774 @@ The agent pays far more attention to a comment beside the function than to a doc
   A breakpoint stays at the last question, because Claude looks only 20 blocks back and a turn can have more steps.
 - Avoid: A cache breakpoint protects what stands before it, and nothing after a part that changes.
   Look at the cache reads of the second turn, not only of the second call.
-- Locked by: `tests/unit/core/llm/test_claude_prompt_cache.py`, `test_on_claude_a_new_turn_finds_the_messages_up_to_the_last_question`.
+- Locked by: `tests/unit/core/llm/test_claude_prompt_cache.py`, `test_on_claude_a_new_turn_finds_the_prompt_up_to_the_last_question`.
+
+### BB-568: The history named a model that hadn't answered
+
+- Symptom: With a list in `[routing.capabilities]`, the saved messages, the record of each turn, and the `/model` command of the web chat named the default model, although another one had answered.
+  After a failed call, they didn't name the fallback model that had answered either.
+- Root cause: A session took its model's name from the default when it started, and used it for every turn.
+- Fix: The execution loop keeps the name of the model that gave the last answer (`answered_by`), which `/spend` already used.
+  `/model` asks `chat_model`.
+- Avoid: Take a fact about a turn from the turn, not from the settings.
+- Locked by: `test_the_history_and_the_model_command_name_the_model_that_answers`.
+
+### BB-569: A title or a fact that broke off was paid for and not counted
+
+- Symptom: When the connection broke during the answer to a call for a title or for facts, `/spend` and the caps left that call out.
+  The job for facts tries again several times, so each of those tries was missing.
+- Root cause: These two calls are counted by the code that reads the reply, and there was no reply to read.
+- Fix: The client that keeps these calls under the caps (`CappedClient`) counts them all, and the code that reads the reply leaves it to that client.
+- Avoid: Count a call where it's sent, not where its reply is read.
+- Locked by: `test_a_title_whose_answer_breaks_off_is_counted`, `test_facts_whose_answer_breaks_off_are_counted`.
+
+### BB-570: Setup and the agent set a model that chats didn't use
+
+- Symptom: After a person picked a model in the web UI, `hachi quickstart` and the agent's `set_agent_config` said that they had set another one, and chats kept asking the old one.
+  After a change to another provider, that provider was asked for the old provider's model.
+- Root cause: The web UI saves its choice in the lists in `[routing]`, which go before `[provider]`.
+  Only the web UI and `hachi config-set` changed those lists too.
+- Fix: Setup calls `follow_provider`, which clears the lists after a change to another kind of provider.
+  The agent's tool uses `set_chat_model`, as `config-set` does.
+- Avoid: When a setting has two places, let one function write both.
+- Locked by: `test_a_new_model_replaces_the_one_picked_in_the_web`, `test_a_change_says_when_a_list_puts_another_model_first`.
+
+### BB-571: Setup ignored the address of a server
+
+- Symptom: `hachi quickstart --provider openai-compatible --base-url http://127.0.0.1:1234/v1` finished without a word about the address, and chats went to OpenAI with the key from the environment.
+  `--provider ollama` always used this computer.
+- Root cause: Only `--provider custom` read `--base-url`.
+- Fix: The address works with `custom`, `openai-compatible`, `ollama`, and without a provider.
+  Setup refuses it for a provider that has one address of its own.
+- Avoid: Use every option that a person passes, or refuse it.
+- Locked by: `test_setup_uses_the_address_it_was_given`, `test_setup_refuses_an_address_for_a_provider_with_its_own`.
+
+### BB-572: The headers of one server were sent to the next
+
+- Symptom: After a change to another provider or address in setup or the settings, requests to the new server carried the headers that were entered for the old one, which can hold a password.
+- Root cause: A change of server cleared the saved key (BB-335), and not the headers.
+- Fix: `apply_connection_answers` also clears the headers, unless the answers bring new ones.
+- Avoid: Treat a header like a key: it belongs to the server that it was entered for.
+- Locked by: `test_setup_does_not_send_the_headers_of_the_old_server_to_the_new_one`, `test_the_settings_page_keeps_headers_only_for_the_same_server`.
+
+### BB-573: Saving a provider in the web UI replaced its headers with asterisks
+
+- Symptom: When a provider had a header of its own, a change of only its model in the web UI saved `***` as the value of the header, and the server then refused every request.
+  The connection test in that form sent `***` too.
+- Root cause: The form gets `***` in place of each value, and sent it back as if a person had typed it.
+- Fix: `fill_hidden_headers` puts the saved value back, or leaves the header out when the address is another one.
+- Avoid: If a form gets a mask instead of a value, handle that mask when it comes back.
+- Locked by: `test_the_provider_form_keeps_a_header_whose_value_it_hides`, `test_probe_sends_a_hidden_header_only_to_its_own_server`.
+
+### BB-574: A new address set in the terminal got the old key
+
+- Symptom: `hachi config-set provider.base_url` changed the address and kept the rest, so the next chat sent the key and the headers of the old server to the new one.
+- Root cause: The command wrote the address itself, and didn't use `apply_connection_answers`, which clears them for setup and the web UI (BB-335, BB-572).
+- Fix: The command uses that function, and says when the provider no longer uses its key.
+- Avoid: Never write `provider.base_url` alone.
+- Locked by: `test_config_set_keeps_the_key_and_headers_only_for_the_same_server`.
+
+### BB-575: The last provider and the last allowed sender couldn't be removed
+
+- Symptom: After you removed the only extra provider in the web UI, it was back after a reload, and chats still went to it with its key.
+  Code that saved an empty list of allowed Telegram senders left the old list in force.
+- Root cause: `write_global_config` left empty tables out and kept the saved ones, which BB-329 had fixed only for the limits.
+  `remove_provider` didn't touch the lists in `[routing]`, so they went on naming models that no provider has.
+- Fix: The writer removes the saved `providers` table and saves an empty list of senders.
+  `forget_models_of` takes the models of the removed provider out of the lists.
+- Avoid: When you fix one table of a writer, check the others.
+- Locked by: `test_a_removed_provider_gets_no_more_chats`, `test_the_lists_keep_the_models_that_another_provider_has`, `test_the_last_allowed_sender_can_be_removed`.
+
+### BB-576: Half an answer from Claude passed for a whole one
+
+- Symptom: When a server or proxy with Anthropic's protocol closed the connection in the middle of an answer, without an error, the half answer looked complete.
+  If that happened during a tool call, the tool ran with the arguments that had arrived, so `write_file` could write an empty or a cut file.
+- Root cause: `get_final_message` of the Anthropic SDK returns what it has when the stream just stops, and `AnthropicClient` didn't check for a stop reason.
+- Fix: A streamed reply without a stop reason counts as broken off, as with the OpenAI-compatible client.
+  The text stays with a note, and a tool call is asked for again.
+- Avoid: Take a streamed reply for whole only after the mark that ends it.
+- Locked by: `test_an_answer_without_its_end_says_that_it_broke_off`, `test_a_tool_call_without_its_end_is_not_run`.
+
+### BB-577: Going back to 0.4.0 broke every chat
+
+- Symptom: After this version had opened the data folder once, each chat of version 0.4.0 stopped with `table mem_fts has no column named text`.
+- Root cause: The keyword index of the memory files got a column with another name, and 0.4.0 fills the old one.
+  It creates its own table only when there is none.
+- Fix: The index has both columns, and each version fills and searches its own.
+- Avoid: Keep a column that a released version writes, or give the new table another name, so that people can go back.
+- Locked by: `test_version_0_4_0_can_still_fill_and_search_the_index`.
+
+### BB-578: `hachi config-validate` failed a server that needs no key
+
+- Symptom: With a server of your own and no key, `hachi config-validate` said `No API key found` and ended with status 1, although `hachi run` worked.
+  With OpenAI's own address written out in `base_url` and no key, `hachi doctor` said `ok`, and each chat failed.
+- Root cause: `config-validate` used only `validate_provider`, which knows neither a server without a key nor a key named by `api_key_ref`.
+  `provider_requires_api_key` took every address in `base_url` for a server of the user.
+- Fix: `config-validate` also asks `needs_provider_key`, and the vendor's own address needs a key.
+- Avoid: Decide whether a key is missing with `OnboardingService.needs_provider_key`.
+- Locked by: `test_an_own_server_without_a_key_is_valid`, `test_the_vendors_own_address_needs_a_key`.
+
+### BB-579: `hachi doctor` showed a spending cap from the settings as unset
+
+- Symptom: After `hachi config-set session_cost_cap_usd 3`, `hachi doctor` still said `"session_cost_cap_usd": "unset"`.
+  The caps for a day and for a turn weren't shown at all.
+- Root cause: The command read only the environment variables, and the settings win over them.
+- Fix: `hachi doctor` shows all five caps from `resolve_enforced_caps`, which the agent uses too.
+- Avoid: Show a setting through the function that the runtime uses to read it.
+- Locked by: `test_doctor_shows_the_caps_in_force`.
+
+### BB-640: A stopped turn left its command running
+
+- Symptom: After Stop, the end of the turn's time, or Ctrl+C, the chat said that the turn was cancelled.
+  A command that the agent had started kept running, for up to two minutes, also after Hachi had closed.
+- Root cause: The turn only stopped waiting for the tool.
+  `run_contained` knew no other end than its own timeout.
+- Fix: A turn that gives up a tool call says so in `ToolTime.given_up`.
+  `run_contained` looks for that every 0.1 seconds and then ends the command with everything it started.
+  The model calls of that tool, such as a sub-agent's, end too.
+- Avoid: When a turn stops waiting for something, end the thing itself too.
+- Locked by: `test_a_stop_ends_the_command_too`, `test_the_end_of_the_turns_time_ends_the_command_too`.
+
+### BB-641: A longer time limit for commands had no effect
+
+- Symptom: With `timeout=600` for the terminal in the permissions, a command that took longer than two minutes was reported as timed out.
+  It kept running, and its output was lost.
+- Root cause: The limit that applies to every tool is 120 seconds, and the command tools didn't ask for more.
+- Fix: `run_terminal_command` and `run_shell_script` ask for their time with `take_time`, as delegated tasks do.
+- Avoid: A tool with its own time limit asks for that time with `take_time`.
+- Locked by: `test_a_command_may_take_longer_than_other_tools`.
+
+### BB-642: A saved conversation no longer showed which tools were used
+
+- Symptom: After a reload of the web chat, or with `/resume` in the terminal UI, the answers of a conversation had lost their tool cards.
+- Root cause: The store keeps the names of a turn's tools in `interaction_log`, and the events of a saved conversation were built from `messages` alone.
+- Fix: `SessionStore.get_session_messages` names the tools of each answer, and `build_saved_events` makes a `tool.call.completed` event for each.
+  The results of the tools aren't saved, so these cards have no details, and in the web chat a card that is already there keeps its own.
+- Avoid: When a live event shows something new, check that the saved conversation shows it too.
+- Locked by: `test_a_saved_conversation_shows_the_tools_of_each_answer`, `chatTurns.test.ts` (shows the tools of an answer).
+
+### BB-643: Advice that doesn't help in a chat app
+
+- Symptom: In Telegram and other chat apps, a refused action came with "Connect the TUI or web companion to approve".
+  With the web chat open, the same message to the chat app was refused again.
+- Root cause: Only turns that start in the terminal UI or the web chat can ask, and the text was written before that rule.
+- Fix: The refusal says that nobody can be asked here, and to ask for the action in the terminal UI or the web chat.
+- Avoid: When a rule about who can approve changes, read the refusals again.
+- Locked by: `test_the_reason_says_where_somebody_can_be_asked`.
+
+### BB-644: `hachi serve` told people to run another command
+
+- Symptom: Without a key, `hachi serve` and `hachi gateway --runtime` ended with "Then run hachi run again."
+- Root cause: Three commands share the check, and its text named one of them.
+- Fix: The text says to start Hachi again.
+- Avoid: A message from shared code names no command that the person may not have used.
+- Locked by: `test_a_missing_key_does_not_name_another_command`.
+
+### BB-645: Tests could call real servers without anyone noticing
+
+- Symptom: A new test sent a message to a real model provider, and it passed.
+  Five Telegram tests called Telegram's server on every run, and a webhook test called `example.com`, because its stand-in replaced the wrong function.
+  About 40 tests failed on a computer without a network, because they looked up real names.
+- Root cause: Each test had to think of its own stand-in, and Hachi handles a server that refuses or doesn't answer.
+- Fix: `tests/network.py` resolves every other computer's name to one public address and refuses to connect to it.
+  A test that tries fails, also when Hachi handles the error.
+  Programs that a test starts aren't covered.
+- Avoid: Make the test suite refuse what no test may do, instead of asking each test to remember it.
+- Locked by: `tests/unit/test_network_guard.py`.
+### BB-590: A Gemini provider at another address got Google's key
+
+- Symptom: With `kind = "gemini"`, your own server in `base_url`, and no key for it, each request carried the key from `GEMINI_API_KEY` or `GOOGLE_AI_API_KEY` to that server.
+- Root cause: `create_llm_client` asks `sendable_key_variable` which key an address may get, and then looked up Google's two variables once more for this kind, without the address.
+- Fix: That second lookup runs only for Google's own address.
+- Avoid: A fallback for a key needs the same check of the address as the first lookup (BB-383).
+- Locked by: `test_googles_key_stays_away_from_another_address`, `test_google_gets_its_key_from_either_variable`.
+
+### BB-591: A wrong address for a background model kept Hachi from starting
+
+- Symptom: When `compaction` or `title_generation` in `[routing.capabilities]` named a model whose provider had an address like `http://localhost:PORT`, every start ended with `InvalidURL`.
+  A job for facts skipped them.
+  The same address in `[provider]` with `kind = "anthropic"` also kept Hachi from starting, so nobody could correct it in the web UI.
+- Root cause: `_build_client` in `core/llm/_background.py` and `boot_agent` expected a `ValueError`, and httpx raises its own error for an address that it can't read.
+  The fix for BB-566 covered only the lists that chats use.
+- Fix: Both catch the same errors as the router (`CLIENT_ERRORS`).
+  The next model of the list takes over, or else the user's own model, and the log names the setting and the reason.
+  With a broken address in `[provider]`, Hachi starts, and the first question says what is wrong.
+- Avoid: Catch `CLIENT_ERRORS` wherever a client is built from settings.
+- Locked by: `test_a_broken_address_leaves_the_rest_of_the_list`, `test_a_job_uses_the_users_own_model_when_no_address_in_the_list_works`, `test_hachi_starts_with_a_broken_address_of_its_own_provider`.
+
+### BB-592: Background calls asked another provider than chats for the same model
+
+- Symptom: With a list such as `compaction = ["deepseek-flash"]` and DeepSeek under `[providers]`, chats sent that model's calls to DeepSeek, and the calls for facts, titles, and summaries went to the provider in `[provider]`.
+  So text from the chat reached a company that the user hadn't chosen for it, and that server had no such model.
+  A model of Groq or Together did the same.
+- Root cause: Both sides call `find_serving_provider`, but only the router passed it the vendor from the model registry.
+  `find_provider` left the vendor out, so the model's name decided, and a name like `deepseek-flash` says nothing about a provider.
+- Fix: `find_serving_provider` takes the registry itself, so no caller can leave the vendor out.
+- Avoid: Let the function that decides where text goes look up what it needs, instead of an optional argument.
+- Locked by: `test_a_background_call_goes_where_a_chat_with_the_same_model_goes`.
+
+### BB-593: A provider that was back wasn't used again in the same session
+
+- Symptom: After five failed calls in a row, chats went to the next model of the list, and stayed there until the session ended, although the first provider worked again.
+  That could cost more, and `hachi config-set` still named the first model.
+- Root cause: The cooldown ended only when somebody asked `HealthRecorder` for its state.
+  The router reads the last snapshot that the recorder sent, and the recorder sends one only after a call, which an open breaker prevents.
+- Fix: A snapshot of an open breaker says when it ends (`retry_at`), and `is_usable` looks at the clock.
+  One failed try after the cooldown opens the breaker again.
+- Avoid: A state that ends after some time must not need an event to end.
+- Locked by: `test_a_provider_that_is_back_is_used_again_in_the_same_session`.
+
+### BB-594: The estimate of a stopped call took the size of a prompt for what a cache holds
+
+- Symptom: A chat with 150,000 tokens was stopped before Claude had said anything.
+  If the turn had just unlocked more tools, Hachi counted 5% of what such a call costs.
+  If less had been recalled from memory than the turn before, a call to `gpt-4o` counted twice, and a call to Claude in a short chat up to 7 times.
+- Root cause: `best_estimate` compared only the sizes of the two prompts.
+  A longer prompt passed for the last one with something added, and a shorter one for a new conversation.
+- Fix: `_prompt_cache.py` keeps the size and a fingerprint of each part of the last prompt, and counts as cached only the beginning that both prompts share, in the order in which the provider reads the parts.
+- Avoid: What a cache holds depends on the text and its order, not on its length.
+  Whoever moves a part of the prompt in a client must move it in `KnownCall` too.
+- Locked by: `test_a_stop_after_less_was_recalled_costs_no_more_than_the_call_before`, `test_a_stop_after_the_tools_changed_counts_the_whole_prompt_again`, `test_a_provider_that_used_its_cache_once_uses_it_again`.
+
+### BB-595: What Claude reported about a stopped call was forgotten
+
+- Symptom: The first two answers of a long chat were stopped while Claude was writing.
+  A Stop during the third call, before Claude had said anything, counted 28 times its cost.
+- Root cause: `ChatCalls` kept the counts of finished calls only.
+  Claude reports the size of a prompt and its cached part at the start of an answer, so a stopped call has them too.
+- Fix: `ChatCalls` keeps the counts of each call that has them, finished or not.
+- Avoid: Keep a fact when it arrives, not when the operation that it belongs to succeeds.
+- Locked by: `test_what_claude_said_about_a_stopped_call_counts_for_the_next_one`.
+
+### BB-596: A call that reached the wait limit wasn't counted
+
+- Symptom: A model took more than 60 seconds to begin its answer, and a fallback answered instead.
+  The provider can bill both calls, and Hachi counted only the second one.
+- Root cause: `ModelHttpClient` marked a request as stopped after a Stop, but not after its own limit.
+  Both leave the server at work on a request that it has as a whole.
+- Fix: The branch for the wait limit sets `was_stopped` too.
+- Avoid: What a provider bills depends on what it received, not on who stopped waiting.
+- Locked by: `test_a_call_that_reaches_the_wait_limit_counts_like_a_stopped_one`.
+
+### BB-597: Titles, summaries, and facts stopped when the first model of their list failed
+
+- Symptom: With `compaction = ["claude-haiku-5-5", "small"]`, nothing was saved to memory while Anthropic couldn't be reached.
+  Chats went on with the next model of their list in the same situation.
+- Root cause: `_build_named_client` returned a client for the first model that could be set up.
+  Whether a model answers shows only when it is asked.
+- Fix: The usable models of a list form a `ResilientClient`, as they do for chats, with one try for each.
+  `ResilientClient.close` closes the clients of the whole chain.
+- Avoid: A list of models needs the same meaning wherever the settings accept one.
+- Locked by: `test_the_next_model_of_the_list_takes_over_when_the_first_one_fails`, `test_a_job_closes_the_connections_to_each_model_of_its_list`.
+
+### BB-598: A price that people gave a model had no effect
+
+- Symptom: `routing.model_overrides` did nothing, although the guide lists it.
+  A model that Hachi doesn't know kept counting as $0, so a cost cap couldn't stop it.
+- Root cause: The registry expected finished model descriptions, and the settings hold tables.
+  The error was logged at debug level and dropped every entry.
+- Fix: `read_overrides` reads the tables, with the same keys as `model-registry.json`.
+  What an entry leaves out stays as it was, and a mistake is named in a warning and skips only its own entry.
+- Avoid: Test a setting from the settings file to what it changes for the person, not with objects that the file can't hold.
+- Locked by: `tests/integration/test_model_overrides.py`.
+
+### BB-599: A mistake in the provider's address was explained as something else
+
+- Symptom: With `127.0.0.1:9/v1` in `base_url`, Hachi said "Hachi can't reach ://" and to check the network.
+  A wrong port gave only "Invalid port: 'x'", and the gateway answered with status 500.
+- Root cause: The explanation took every failed request for a server that doesn't answer, and `httpx.InvalidURL` isn't a request error.
+- Fix: `explain_address_mistake` names `base_url` and shows how an address looks, in the terminal, the web chat, and at the start.
+- Avoid: An error that the user's own setting causes names that setting.
+- Locked by: `test_an_address_with_a_mistake_is_explained`, `test_the_gateway_explains_an_address_with_a_mistake`.
+
+### BB-600: A failed turn was missing from today's spending
+
+- Symptom: When the model failed in the middle of a turn, today's sum stayed the same until the conversation ended.
+  Other conversations could then go over the daily cap.
+- Root cause: The daily sum got a turn's cost only after an answer.
+- Fix: A turn that ends with an error saves what its calls cost, before the error goes on.
+- Avoid: Save spending on every way out of a turn, not only on the successful one.
+- Locked by: `test_a_turn_that_fails_counts_at_once`.
+
+### BB-646: After a hard kill, later chats didn't recall the conversation
+
+- Symptom: When Hachi was killed, the power went out, or a turn took too long to end, the conversation had no digest.
+  Its messages could be searched, but later chats didn't recall it on their own.
+- Root cause: Only an orderly end saves the digest, and nothing looked for missing ones later.
+- Fix: The first session of a process saves the missing digests of the 20 newest conversations that never ended.
+- Avoid: Work that happens at the end needs a catch-up at the next start, because the end can fail to come.
+- Locked by: `tests/integration/test_digests_after_a_kill.py`.
+### BB-580: A saved setting hid the turn that ran from everything that ends or follows a session
+
+- Symptom: After a provider or a permission setting was saved during an answer, Stop and closing the session didn't reach that answer.
+  It ran to its end, with every model call.
+  When the gateway stopped, the answer, its question, and its cost were lost.
+  A web page got nothing more of the answer, and the session's cost stayed at its old value until the next message.
+- Root cause: The save starts a new agent for each session, and the old one finishes its turn (BB-220).
+  `interrupt_session`, `close_connection`, and `shutdown` looked only at the new agents, and each agent had an event log of its own.
+- Fix: They reach every agent of the session, the retired ones too, and a replacement and a retirement are one step.
+  The new agent goes on in the event log of the old one, and gets the turn and its cost as soon as the turn ends.
+  Turning an MCP server off or removing it reaches the retired agents too.
+- Avoid: Use `_agents_of` or `_every_agent` for what has to reach a running turn.
+  `_agents` has only the agents for the next one.
+- Locked by: `tests/integration/test_endings_after_a_settings_change.py`.
+
+### BB-581: An OpenAI client got a 400 when the gateway stopped its request
+
+- Symptom: When the gateway stopped during a chat completion, the client got a 400 with `Unknown session_id`, which blames the request, instead of the 503 with the code `cancelled`.
+- Root cause: The shutdown removes the request's agent first, and the endpoint still read the turn's events from it.
+  That raised the error for a session that never existed, before the endpoint looked at the turn's outcome.
+- Fix: A stopping runtime says that it is stopping when it has no agent for an id, and the endpoint takes that for the end of the events.
+- Avoid: Don't use the error for an unknown id when the runtime has thrown the agent away itself.
+- Locked by: `test_an_openai_client_learns_that_its_request_was_stopped`.
+
+### BB-582: A stopping gateway started new sessions and paid answers
+
+- Symptom: While `hachi serve` ended its sessions, which can take seconds, a new session or an OpenAI request got a new agent and a paid answer, and a long answer was cut off with a 500 error.
+  A message to an open session got a 400 with `Unknown session_id`.
+  So did a message that waited for the answer before it, and it wasn't saved.
+- Root cause: The runtime had no state for stopping.
+  It emptied its list of agents, and then took new ones, which nobody shut down.
+- Fix: `TurnGate` closes before the first turn is stopped.
+  After that, a new session or message gets a 503 with the code `service_unavailable`, also when its agent was still starting.
+  The shutdown then waits until every message that came in before has its answer.
+- Avoid: Close the entrance before you empty the room.
+- Locked by: `tests/integration/test_requests_while_the_gateway_stops.py`.
+
+### BB-583: Paid calls started after the signal to stop
+
+- Symptom: `hachi serve` with several sessions made up to five more model calls after `SIGTERM`, one for the facts in each message whose answer it had just stopped.
+  It then ended before most of them had an answer, so the next start paid for them again.
+- Root cause: The sessions end one after the other, and each one stopped its worker only at its turn.
+  All workers share one queue, so those of the other sessions took the new jobs.
+- Fix: `AgentSession.end_turns` also calls `ResidentWorkerThread.request_stop`, and the shutdown tells every session, scheduled run, and wake worker first.
+  The jobs stay in the queue, and the first session or scheduled run of the next start runs them.
+  A Stop from a person ends only the turn, so its facts are still saved at once.
+- Avoid: Stop everything that takes from a shared queue before you put the last jobs into it.
+- Locked by: `test_no_search_for_facts_starts_after_the_stop`, `test_a_turn_that_a_person_stops_still_gives_its_facts`.
+
+### BB-584: Each session with a background call made the stop two seconds longer
+
+- Symptom: With six sessions whose search for facts was in progress, `hachi serve` needed 12.7 seconds to stop.
+  Docker kills after 10 seconds, so the last sessions got no digest and no end.
+- Root cause: `ResidentWorkerThread.stop` waited up to two seconds for each session, one after the other.
+- Fix: Its time counts from the first request to stop, which all sessions get together.
+  The wait for the last turn of a session and for a scheduled run counts from there too.
+- Avoid: Give waits that follow each other one deadline, and start it when the signal comes.
+- Locked by: `test_sessions_with_background_calls_share_one_deadline`.
+
+### BB-585: A sub-agent that did nothing before a spending limit reported success
+
+- Symptom: When a spending limit stopped a sub-agent after its first reply, and that reply had a sentence before its tool call, the report said `success` with one iteration, although no tool had run.
+  Without the sentence, it said `error`.
+- Root cause: The status counted the messages of the model.
+  Since BB-564, a reply that a limit cuts short stays in the history with its text, so it counted as a step.
+- Fix: `count_whole_steps` leaves out a step that ends with the note about the spending limit.
+- Avoid: Decide whether work was done from what ran, not from whether the model wrote something.
+- Locked by: `test_a_sub_agent_whose_first_tool_never_ran_reports_an_error`.
+
+### BB-586: What a stopped sub-agent's call cost was lost
+
+- Symptom: After a stop while a sub-agent of `delegate_task` waited for its model, the session and the day had only the main agent's calls in four of five runs.
+- Root cause: The turn ends at once, and the sub-agent notes its call up to 0.25 seconds later.
+  Only `delegate_parallel_tasks` saved what came in after that.
+- Fix: `TurnToolGuard` saves the late spending of any tool that its turn stopped waiting for.
+  Python waits for the tool's thread before the process ends.
+- Avoid: Whoever gives up on a tool saves what that tool still spends.
+- Locked by: `test_the_call_of_a_sub_agent_that_a_stop_ended_counts`.
+
+### BB-587: A stopping chat bot didn't stop the first turn of a sender
+
+- Symptom: A signal in the first tenth of a second after somebody's first message let `hachi channel` run for 10 more seconds, and it paid for an answer.
+- Root cause: `GatewaySessionRunner.interrupt` canceled the turns that ran at that moment.
+  An agent that was still starting wasn't in its list yet, and the start of a turn clears an earlier cancel.
+- Fix: `interrupt` ends the turns of every agent for good, and an agent that has just started looks whether the bot stops.
+- Avoid: `loop.cancel()` stops one turn.
+  When the program ends, use `end_turns`, and reach what starts after it too.
+- Locked by: `tests/integration/test_channel_stops.py`.
+
+### BB-588: A signal just after a turn failed was forgotten
+
+- Symptom: When the model's call failed and SIGTERM came a moment later, `hachi run --repl` showed the error and waited for the next message.
+  `hachi schedule run-due` started the next schedule and ended with status 0, and `run-now` and a single task ended as failed instead of interrupted.
+- Root cause: The callers of `finish_first` looked at `is_requested` only after a block that gave a result.
+  When the block raised, the error skipped that check, and the signal had been used up.
+- Fix: The chat and the single task use `finish_turn_first`, which raises `KeyboardInterrupt` after a signal in either case.
+  The schedule commands pass their own `PendingStop`, so they record the failed run and then stop.
+- Avoid: Code that goes on after an error must check for a stop on the error path too.
+- Locked by: `tests/integration/test_stop_after_a_failed_turn.py`.
+
+### BB-589: Closing the full-screen chat during an answer could still start a paid call
+
+- Symptom: After Ctrl+Q, SIGINT, or SIGTERM during an answer, a search for facts or a title sometimes began while the app closed, and Hachi then waited 2 more seconds for it.
+- Root cause: The app stopped the turn as Escape does, which leaves the session open and lets its facts be saved.
+  The gateway in the same process heard of the end only after the app had closed, and a worker looks for jobs every half second.
+- Fix: The app calls `when_leaving` first, and the launcher passes the gateway's `begin_shutdown`.
+  The job stays in the queue for the next start (BB-583).
+- Avoid: An app that ends its own gateway tells it so before it stops anything.
+- Locked by: `test_leaving_the_full_screen_chat_starts_no_search_for_facts`.
+
+### BB-647: After a failed call or an empty answer, some local models refused the rest of the chat
+
+- Symptom: The next request held two messages from the user in a row, and the chat templates of some local models refuse that.
+  Each further question made it worse, so only a new chat helped.
+- Root cause: BB-565 added its note only after a Stop or a limit, at the places where the loop ends a turn early.
+- Fix: The history itself puts a note between two questions, whatever ended the turn before.
+  A conversation that is opened again gets the same notes.
+- Avoid: Keep a rule about the history where messages enter it, not at each place that can break it.
+- Locked by: `tests/integration/test_unanswered_questions.py`.
+### BB-620: A new provider's key went to the old provider's server
+
+- Symptom: In the settings page, you edited a provider at your own server, picked Groq, OpenRouter, DeepSeek, or Anthropic, and typed its key.
+  "Test connection" and every chat then sent that key and the messages to your own server.
+- Root cause: The form hides the address for these providers, but still sent the old one, and `add_or_update_provider`, `probe_provider`, and `update_provider` accepted it.
+- Fix: Another service starts with its own address and with no key, headers, or allowed models, and the form shows a saved address for every service.
+  The gateway refuses the address of the provider that is being replaced, unless the new kind lets the person enter an address.
+- Avoid: Don't send a value that the form doesn't show, and don't drop an address without a word, because the key may be meant for that address.
+- Locked by: `test_another_kind_does_not_take_over_the_old_address`, `test_a_new_key_is_not_tested_at_the_old_address`, `AddProviderDialog.test.tsx`.
+
+### BB-621: Running the setup wizard again replaced the provider with Anthropic
+
+- Symptom: You chatted with your own server and ran the setup wizard in the web UI again to change the safety level.
+  After that, every chat went to Anthropic with the default Claude model, or failed because there was no key.
+  With a server that needs no key, the wizard didn't let you pass its key step at all.
+- Root cause: `buildApplyPlan` put Anthropic into every plan, whatever the person did, and `GET /setup` didn't say which provider is set up.
+- Fix: `GET /setup` names the saved provider and says whether its key is missing.
+  The wizard shows it, and sends a provider only when somebody types a Claude key or nothing is set up yet.
+  A Claude key goes to Anthropic's own address and leaves a saved Claude model as it is.
+- Avoid: Send only what the person answered, and leave the rest out of the plan (compare BB-347 and BB-369).
+- Locked by: `setup.test.ts`, `SetupWizard.test.tsx`, `test_setup_without_a_provider_answer_keeps_the_saved_one`.
+
+### BB-622: A folder that was removed in the settings stayed readable in open chats
+
+- Symptom: You removed a folder under Permissions in the web UI, and a chat that was already open still read its files and sent them to the model without asking.
+  A folder or command that you added didn't count in open chats either.
+- Root cause: An agent reads the permissions file when it starts.
+  A tier change starts the agents of open chats again, and the four routes for folders and commands only wrote the file.
+- Fix: These routes call `_reload_agents` too, so the change counts after the reply that is running, and the chat keeps its history.
+- Avoid: Whoever writes the permissions file in a running gateway also calls `_reload_agents`.
+- Locked by: `test_a_change_counts_in_a_chat_that_is_already_open`.
+
+### BB-623: A new speech address got the key of the old one
+
+- Symptom: Someone changed the TTS base URL on the Voice page, and Hachi sent their text to the new server with the key for the old one.
+  The page couldn't show or clear a saved address or key name, and its fields stayed empty.
+- Root cause: The gateway merged each field of the page into the settings by itself.
+  `GET /voice/config` left out the addresses and key names, so the page skipped empty fields when it saved.
+- Fix: `set_voice_config` clears the key name when the address changes and the request doesn't name a key.
+  The answer has the addresses, the key names, and the server that each direction uses, and null or an empty text clears a field.
+  `HACHI_STT_API_KEY` and `HACHI_TTS_API_KEY` stay with the address next to them in the environment.
+- Avoid: Save an address and the name of its key as a pair, for speech as for chat (BB-335).
+- Locked by: `tests/integration/test_speech_settings.py` and `VoiceSettings.test.tsx`.
+
+### BB-624: Saving any setting turned off `HACHI_STT_MODEL` and `HACHI_TTS_MODEL`
+
+- Symptom: With the speech models in the environment and a `[voice]` table in the settings, a save of the spending caps made speech use `whisper-1` and `tts-1`.
+- Root cause: `write_global_config` wrote every field of `[voice]`, also the defaults that nobody chose, and a saved model counts more than a variable.
+  The Voice page also sent the defaults that it had loaded.
+- Fix: The writer leaves out the voice fields that aren't set, and the page sends only what the person changed.
+- Avoid: Don't write a default to the settings file when something else can set the same value.
+- Locked by: `test_a_save_of_something_else_keeps_what_the_environment_sets`.
+
+### BB-625: A wrong value for a voice setting was saved and broke the settings file
+
+- Symptom: `PUT /voice/config` with a number as `stt_model` answered 500, and after that Hachi couldn't read its settings.
+- Root cause: The route took any JSON object, and `model_copy` doesn't check values.
+- Fix: The route reads a `VoiceConfigBody`, which refuses wrong types and unknown fields with 422.
+  A value that the voice settings can't use, such as a key in the place of a variable's name, gets 400.
+- Avoid: Give each route that saves something a Pydantic body.
+- Locked by: `test_a_wrong_value_is_refused_and_not_saved`.
+
+### BB-626: Chats kept asking for a model that a provider no longer had
+
+- Symptom: You changed the model of a second provider in the web UI, and the lists in `[routing]` still named the old one.
+  Chats then sent the old model's name to the main provider, which doesn't have it.
+- Root cause: Only an edit of the main provider and a removal touched the lists.
+- Fix: `sync_routing_for_provider_update` also handles named providers.
+  The new model takes the place of the old one, and a model that no provider has any more leaves the lists.
+- Avoid: Every change of what a provider offers goes through `provider_routing.py`.
+- Locked by: `test_chats_follow_a_new_model_of_another_provider`, `test_the_lists_forget_a_model_that_is_no_longer_allowed`.
+
+### BB-627: An edit of a provider reset settings that the form doesn't show
+
+- Symptom: After a change to another kind of provider, the retry settings and the model overrides in `[routing]` were back at their defaults.
+  After any edit, `stream_usage = false` was gone, and a server that rejects that option refused every chat.
+- Root cause: The gateway built new `RoutingSettings` and `ProviderSettings` objects from the form and put them in place of the saved ones.
+- Fix: The routing keeps its object, and only its models change.
+  `merge_provider_form` carries `stream_usage` over when the server is the same.
+- Avoid: Change the fields that a form has, and keep the rest of the saved object.
+- Locked by: `test_another_kind_keeps_the_retry_settings_and_model_overrides`, `test_an_edit_keeps_that_a_server_reports_no_tokens`.
+
+### BB-628: Saving the routing brought back models that were gone
+
+- Symptom: You removed a provider and then saved the routing on the same page, and the next chat asked for the removed provider's model.
+  If the model changed in another window or on the command line, a save on a page that was still open put the old one back.
+- Root cause: The page sent every task's model as it had loaded it, and it didn't load the routing again after a removal.
+- Fix: The page loads its data again after a removal.
+  Before a save, it gets the current routing and puts only the person's changes on top (`applyRoutingChanges`).
+- Avoid: A page that sends a whole table must compare it with what it loaded.
+- Locked by: `ProviderSettings.test.tsx`.
+
+### BB-629: Saving any setting answered with the passwords in the settings file
+
+- Symptom: `PUT /config/limits`, `/config/memory`, `/config/permissions`, and `/config/provider` answered with the value of every provider header, which can be a password.
+  `GET /config` hid those (BB-57), and still showed the header and environment values of MCP servers.
+- Root cause: Each handler dumped the whole settings by itself, and only the one for GET masked the provider tables.
+- Fix: The `/config` routes pass every answer through `hide_secrets`, which keeps the names and hides the values.
+- Avoid: Hide secrets where answers leave the gateway, not in each handler.
+- Locked by: `tests/integration/test_settings_answers.py`.
+
+### BB-630: A cap from the environment stopped chats while the web UI showed none
+
+- Symptom: With `HACHI_MAX_DAILY_COST_USD` set, the Spend page said "No cap", and chats stopped at that cap.
+  After you entered a cap there and removed it again, the page reported success, and the cap from the environment stayed in force.
+  The page also didn't say that an open conversation keeps its caps.
+- Root cause: `GET /config` and `GET /spend/daily` answered with the caps from the settings file only.
+- Fix: Both use `find_caps_in_force`, which applies the rule that conversations use (`resolve_enforced_caps`).
+  `GET /spend/daily` also has the other caps, the variable behind each one, and what is wrong with a variable that can't be used.
+  The page shows all of that, and offers "Remove" only for a cap in the settings.
+- Avoid: Show a limit through the function that enforces it, as for `hachi doctor` (BB-579).
+- Locked by: `tests/integration/test_caps_in_force.py`, `SpendSection.test.tsx`.
+
+### BB-631: The permission settings showed no folders and commands after a reload
+
+- Symptom: "Folders Hachi may use" and "Commands allowed" were empty until you added something, although Hachi could use several folders and commands.
+  You couldn't see or remove those, and the page looked the same when everything was allowed.
+  Removing a folder that came from the safety level's defaults answered that it was removed, and Hachi could still use it.
+- Root cause: The gateway had no answer that named the granted items, and the page started with two empty lists.
+  The four routes edited the line in the permissions file by hand, so they didn't know the defaults that count when the file has no such line.
+- Fix: `permissions.granted` in the `/config` answers comes from the gate that enforces it (`describe_access`), and so does the answer of each change.
+  `grant` and `revoke` read the items in force, with the defaults, and save the new list as the user's own rule (BB-371).
+  The page shows them, and says when every folder or command is allowed or when Hachi runs no commands.
+- Avoid: Show what is allowed through the gate that decides it, and never show a list that wasn't loaded as an empty one.
+- Locked by: `tests/integration/test_granted_access.py`, `config.test.ts`, `PermissionsSection.test.tsx`.
+
+### BB-632: A folder with a comma in its name allowed two other folders
+
+- Symptom: Adding `/data/plans, 2026` under Permissions allowed `/data/plans` and a folder `2026`, and removing it again changed nothing.
+  A command with a line break could write another rule into the permissions file.
+- Root cause: The permissions file separates its entries with commas and lines, and the routes wrote what they got without a check.
+- Fix: `grant` refuses an item with a comma or a line break, and `*`, with a reason that the page shows.
+  `revoke` removes each part of such an item, so entries from before can go.
+- Avoid: Before you write a value into a line format, check that reading it gives the same value back.
+- Locked by: `tests/integration/test_granted_access.py`.
+
+### BB-633: A command said that a key was saved, and chats used another one
+
+- Symptom: After you typed a key for a provider in the web UI, `hachi set OPENAI_API_KEY=...` and `hachi secrets --set` answered "Saved", and chats went on with the key from the web UI.
+- Root cause: The web UI saves a key under a name for that provider, and `api_key_ref` in the settings points to it.
+  Such a key belongs to its server, so it goes before the usual name (BB-334, BB-383), and the commands didn't say so.
+- Fix: The order stays.
+  Both commands name each provider that uses another key, and the command that replaces that key.
+- Avoid: "Saved" must mean that the value is used.
+  If something else goes first, say what and how to change it.
+- Locked by: `tests/integration/test_saved_key_in_use.py`.
+
+### BB-634: A deleted search key was still used in an open chat
+
+- Symptom: After you deleted or replaced the Tavily key, a chat that had searched before went on with the old key until it was closed.
+- Root cause: `TavilySearchProvider` kept the client that it had built with the first key.
+  A new key replaced the provider in one open chat only, and a deletion in none.
+- Fix: Each search reads the saved key, and builds a new client when it has changed.
+- Avoid: When you keep a client, keep the key that it was built with, and compare it before each use.
+- Locked by: `tests/unit/core/providers/test_tavily_key.py`.
+
+### BB-635: "Add provider" replaced a provider with the same name
+
+- Symptom: Adding a second provider of the same service in the web UI replaced the first one without a word, because the form suggests the service's name.
+- Root cause: `POST /config/providers` saved over an entry with that name, as `PUT` does.
+- Fix: `POST` answers 409 with the reason when the name is taken, also for the main provider, and the form shows it.
+  The form suggests a free name, such as `groq-2`.
+- Avoid: A route that adds something must refuse a name that exists.
+- Locked by: `tests/integration/test_provider_edits.py`, `AddProviderDialog.test.tsx`.
+
+### BB-636: The setup wizard called a refused key valid, and an unsaved setup done
+
+- Symptom: The wizard in the web UI said that the gateway confirmed the key for any text in the shape of a Claude key.
+  At the end it said "All set", also when the gateway had saved nothing.
+  With a provider already set up, you could go on with a key that the wizard had refused.
+- Root cause: The wizard asked `/config/provider/validate`, which checks the form of the settings and never calls the provider, and it ignored `ok: false` in the answer.
+  It sent the answers without waiting for the result, and `applySetup` dropped the error.
+- Fix: `validateKey` uses the route behind "Test connection", which calls the provider.
+  A refused key stops there, and a key that couldn't be checked says so and may pass (BB-444).
+  "Skip" forgets a typed key.
+  "Finish" waits, and the wizard stays open with your answers and the reason when nothing was saved.
+- Avoid: Say "valid" or "saved" only after an answer that says so.
+  Read `ok` in the body, not only the status.
+- Locked by: `setup.test.ts`, `SetupWizard.test.tsx`, `tests/test_probe_and_pinning_security.py::test_probe_names_the_status_of_a_refused_key`.
+
+### BB-637: The setup tier claimed to unlock memory
+
+- Symptom: The settings said that higher setup tiers unlock memory, integrations, and advanced controls.
+  Changing the tier changed none of them.
+- Root cause: The tier only records which steps the setup covers, and memory is on in every tier.
+- Fix: The text says that.
+- Avoid: Before a text says what a setting does, find the code that reads it.
+- Locked by: `GeneralSection.test.tsx`.
+
+### BB-638: A tool server that you removed and added again stayed off
+
+- Symptom: After you turned off a tool server with a skill file of its own, removed it in the web UI, and added it again, it worked until the next start and was off from then on.
+- Root cause: The switch is in `settings.toml`, and `delete_mcp_server` keeps a table that holds only a switch, because it keeps a built-in server away.
+  For a server whose own file is deleted, nothing is left to keep away, and a new registration keeps the switch (BB-19).
+- Fix: Deleting the server's own skill file removes the switch too.
+- Avoid: When you delete a thing, delete the settings that name it, unless they are what keeps it deleted.
+- Locked by: `tests/test_mcp_lifecycle.py::TestRuntimeDelete::test_a_server_that_was_off_is_on_when_it_is_added_again`.
+
+### BB-639: The settings showed a provider that nobody chose while the file was broken
+
+- Symptom: With a typo in `settings.toml`, the web UI showed Claude and no spending caps, and a save ended in "An unexpected error occurred".
+- Root cause: `load_effective_config` goes on with the defaults when the file can't be parsed, and the routes for the settings, the caps, and the voice answered with those.
+- Fix: These routes depend on `require_readable_settings`, so they answer `invalid_settings` with the file and the reason (BB-373).
+  The page shows that instead of the section, with a button to try again.
+  The routes for allowed folders and commands refuse too, because a change there starts the open chats again, and without the file these moved to another provider.
+- Avoid: Never show a default as if it were the user's setting, and never start a chat again from settings that can't be read.
+- Locked by: `tests/integration/test_unreadable_settings_pages.py`, `Settings.test.tsx`, `config.unusableSettings.test.ts`.
+### BB-602: Two saves at the same time broke `settings.toml` or lost a change
+
+- Symptom: With `hachi config-set` next to a running gateway, or two switches in the web UI, one of the two changes was missing afterward.
+  Sometimes the file couldn't be parsed any more, or a save failed with `No such file or directory`.
+- Root cause: Every save read the file, changed it, and wrote it back without a lock, so the last one won.
+  All of them wrote to the same `settings.toml.tmp`, so one could move the half-written text of another into place.
+- Fix: `edit_saved_settings` and `edit_settings_document` read, change, and write under one `file_lock`, for other processes too.
+  Each write has a temporary file of its own.
+- Avoid: Change the settings file only through these two.
+  Inside their block, don't call anything that saves a setting, because the lock isn't reentrant: `ensure_workspace` and `save_permission_tier` do.
+- Locked by: `test_saves_at_the_same_time_keep_each_other`, `test_saves_of_two_processes_keep_each_other`, `test_a_server_can_be_removed_before_the_skills_folder_exists`.
+
+### BB-603: A save wrote environment variables into `settings.toml`
+
+- Symptom: After a run with `HACHI_MODEL=other`, any save, such as a new spending cap, made `other` the model for good.
+  The same happened with `HACHI_MAX_TOKENS`, and with the provider that Hachi had found through a key in the environment.
+- Root cause: Each save started from `load_effective_config`, which includes the environment, and wrote all of it.
+- Fix: A save starts from `load_saved_settings`, which reads the file alone, and writes no provider that nobody chose.
+  A change of one field of the provider starts from the provider in force, so a model isn't saved for another provider.
+- Avoid: Save what `edit_saved_settings` hands out, never what `load_effective_config` returned.
+- Locked by: `test_a_save_leaves_what_the_environment_sets_out_of_the_file`, `test_a_save_does_not_choose_a_provider`, `test_a_model_is_saved_with_the_provider_that_it_is_for`.
+
+### BB-604: Changing the permission tier replaced the model provider
+
+- Symptom: `hachi setup --permission-tier sandbox` and `hachi quickstart --yes --tier sandbox` replaced a server of your own with Anthropic, and dropped its address, key name, and headers.
+  With an Anthropic key in the environment, the text of the next chat went there.
+  `hachi quickstart --yes` also saved a permission tier that only `HACHI_PERMISSION_TIER` named.
+- Root cause: `hachi setup` always put a provider in the setup plan, and `--yes` skipped the question whether to keep the current one.
+  The hint for a connector told people to run `hachi setup --tier enhanced`.
+- Fix: Both ask `find_chosen_provider` first, and a plan leaves out what the person didn't name.
+  `apply_setup` keeps the saved provider when the plan has none.
+  A default provider that a person chose stays chosen when a later setup names the tier `lightning`.
+- Avoid: Put into a setup plan only what the person named, also when the value looks the same.
+- Locked by: `test_a_provider_that_nobody_named_stays_as_it_is`, `test_a_model_that_was_named_goes_to_the_same_server`, `test_keeping_the_provider_in_the_menu_keeps_all_of_it`, `test_a_chosen_default_is_still_chosen_after_setup_ran_again`, `test_a_tier_for_one_run_is_not_saved`.
+
+### BB-605: A typo in the settings file sent chats to another company
+
+- Symptom: After a typo in any section of `settings.toml`, a new chat in a running gateway, a schedule, a channel, `hachi session retitle`, a background job, and the web UI's skill editor used Anthropic's model.
+  With an Anthropic key in the environment, private text went there, and without the spending caps in the file.
+- Root cause: `load_effective_config` goes on with the defaults when the file can't be parsed, and only `hachi` and `hachi run` checked the file first.
+- Fix: `load_usable_config` raises a `SettingsFileError` for such a file.
+  A new session, a background client, a title, a skill change, and the reading of the saved caps all use it.
+  Speech reads those caps first, so it isn't sent either, and `hachi setup` names the line instead of ending in a traceback.
+- Avoid: Read the settings with `load_usable_config` before you call a model or spend money.
+- Locked by: `tests/integration/test_broken_settings_file.py`.
+
+### BB-606: `hachi permissions` ignored options and deleted rules early
+
+- Symptom: `hachi permissions --allow A --block B` saved only the first folder and said nothing about the block.
+  `--reset` deleted the file with its blocked folders before the first question, so stopping there lost them.
+  `--block` without a permissions file printed a warning and exited with status 0.
+- Root cause: Each option returned from the command after its own work, and the failures only printed a line.
+- Fix: The command applies the tier, then the allowed folder, then the blocked one, and refuses `--reset` together with them.
+  The wizard replaces the file when the new one is saved, and a folder that isn't saved ends in status 1.
+- Avoid: Apply every option a person gave, or refuse the command.
+  Delete the old state only when the new one is ready.
+- Locked by: `tests/unit/cli/test_permissions_command.py`.
+
+### BB-607: `hachi mcp add` called a server active that stayed off
+
+- Symptom: A server that was turned off, removed, and added again stayed off, and the command said that a restart activates it.
+- Root cause: `hachi mcp remove` left the server's `enabled = false` table in `settings.toml`, and `hachi mcp add` didn't look for one.
+- Fix: Removing a server that has a file of its own removes its table too.
+  Adding a server that is turned off says so, and how to turn it on.
+  A table that turns a bundled server off still stays.
+- Avoid: Before a command promises what the next start does, check the settings that decide it.
+- Locked by: `tests/unit/cli/test_disabled_mcp_server.py`.
+
+### BB-608: The guide described project settings that Hachi never read
+
+- Symptom: The guide and `settings.example.toml` said that `<project>/.hachi/settings.toml` overrides your own settings.
+  A provider or a spending cap in that file had no effect, and nothing said so.
+- Root cause: `load_effective_config` takes a `project_dir`, and no command passes one.
+- Fix: The texts say that Hachi doesn't read that file.
+  The provider and the caps are the user's choice, not a project's.
+- Avoid: Describe a setting only after you have seen it change what a command does.
+- Locked by: `test_a_project_does_not_choose_the_provider`.
+  It passed before the change too, because only the texts were wrong.
+
+### BB-609: Hachi offered to stop saving conversations and still saved them
+
+- Symptom: With `memory.enable_session_history = false`, every conversation was still stored and could be searched.
+  The agent's settings tool offered the setting, and the terminal UI showed "session history off".
+- Root cause: No code reads the setting.
+  Resuming, search, turn ids, session owners, and the web UI's list all need the saved conversation, so it can't be skipped alone.
+- Fix: The guide says that the setting has no effect and how to delete conversations.
+  The agent isn't offered the key and gets that answer if it sets it anyway, and the terminal UI doesn't show it.
+- Avoid: Offer a switch only when code reads it, above all one for privacy.
+- Locked by: `tests/unit/tools/test_history_setting_has_no_effect.py`.
+
+### BB-610: Commands saved values that could not work
+
+- Symptom: `hachi config-set` said "Set" for an empty model, `max_tokens 0`, and an address such as `not a url`, and the next chat failed.
+  `hachi schedule add --deliver-to webhok`, or `webhook` without an address, was accepted, and each run dropped its result.
+  `hachi secrets --set A=1 --delete B` ignored the `--set`, `hachi set KEY=` said "Saved", `hachi setup --tier bogus` was saved as `lightning`, and `--permission-tier bogus` ended in a traceback.
+- Root cause: Each command took the text as it was, and only the code that used the value later could tell that it was wrong.
+- Fix: `config-set` checks the model, the token limit, and the address, which it reads as setup does.
+  `Scheduler.add` refuses a delivery that would drop the result, also when the agent makes the schedule, and `hachi schedule add` refuses a `--webhook-url` that has no use.
+  The setup tiers are choices of the options, and the two commands for secrets refuse what they would ignore.
+  Nothing is saved when a value is refused.
+- Avoid: Check a value where it enters, and refuse an option that you would ignore.
+- Locked by: `tests/unit/cli/test_refused_values.py`.
+
+### BB-648: `hachi permissions --block` confirmed a folder that it didn't block
+
+- Symptom: After `hachi permissions --block "Taxes, 2026"`, Hachi could still open that folder.
+  With `--allow`, it could open a folder `Taxes` instead, which nobody chose.
+  With every folder allowed, `--allow` for one more closed all the others.
+- Root cause: The command added the text to a list that is separated by commas, and to a `*` that only counts alone.
+- Fix: The command refuses such a name, as the web UI does (BB-632), and leaves a `*` as it is.
+- Avoid: Before you add an item to a list in a file, check that the file gives the same item back.
+- Locked by: `tests/unit/cli/test_permissions_command.py`.
+
+### BB-649: Saving a setting cut off a task that had just stopped waiting
+
+- Symptom: A task that waited for a decision ended with `[CANCELLED]` when a setting was saved while it went on.
+  One that woke up while Hachi was stopping counted as failed.
+- Root cause: The task called its agent directly, past the lock that shows that a turn is running and past the check for a shutdown.
+- Fix: It goes on through the gateway's own way to send a message.
+  If Hachi is stopping, the task goes on waiting.
+- Avoid: Start each turn of a conversation the same way, whoever asks for it.
+- Locked by: `tests/integration/test_resumed_runs.py`.
+
+### BB-650: A message that the model declined looked like an empty reply
+
+- Symptom: Claude's safety checks, or the content filter of another provider, ended an answer.
+  Hachi said that the model sent an empty reply and that you should send the message again, which gets declined again.
+  When some words had already arrived, Hachi showed them as the whole answer, and `hachi run` exited 0.
+  Tools ran that the declined answer had asked for.
+- Root cause: The loop never looked at the stop reasons `refusal` and `content_filter`.
+  The message also stayed in the history, and Claude declines every request that contains it.
+- Fix: `declined_reply` ends the turn with an outcome of its own, which every surface shows with the provider's reason.
+  The turn leaves the history, and `declined_messages` in `sessions.db` keeps its message out of recall, facts, digests, and a reopened conversation.
+  You still see it in the conversation.
+- Avoid: Handle each stop reason that a provider documents, and treat an unknown end as an unfinished answer.
+- Locked by: `tests/integration/test_declined_answers.py`, `test_a_declined_task_exits_1_without_half_an_answer`, and `test_the_notice_replaces_the_start_of_a_declined_answer`.
+
+### BB-651: An answer that a limit ended was called empty, or passed for a whole one
+
+- Symptom: When a model's thinking used up the output limit, Hachi said that the reply was empty and that you should send the message again.
+  When a conversation filled the context window, the answer stopped in the middle of a sentence without a word.
+  A skill edit that the limit cut off was offered as the whole new file, so applying it lost the rest.
+  A summary without text left a blank in place of the older messages.
+- Root cause: The note about the output limit was added only to an answer with text, the stop reason `model_context_window_exceeded` was unknown, and the calls outside of the loop never looked at the stop reason.
+- Fix: The loop adds the note to every answer that isn't whole, and it names the limit.
+  A skill edit needs a whole answer (`is_whole`), and an empty or declined summary gives the usual line about compacted context.
+- Avoid: Before you store or apply what a model wrote, check that it wrote it to the end.
+- Locked by: `tests/integration/test_answers_without_room.py`, `test_a_file_that_the_model_did_not_finish_is_not_offered`, and `test_a_summary_that_the_model_did_not_write_leaves_no_blank`.

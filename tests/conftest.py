@@ -27,6 +27,12 @@ import pytest
 from keyring.backend import KeyringBackend
 from keyring.errors import PasswordDeleteError
 
+from tests.network import no_outside_connections, stay_on_this_computer
+
+# Test hermeticity: no test may call a real server. One of them sent a message to a model
+# provider, and Hachi's own handling of the refusal let it pass (BB-645).
+stay_on_this_computer()
+
 # Test hermeticity: hachi.cli.main merges <cwd>/.env and the config-dir .env into
 # os.environ at IMPORT time. During a full pytest run that pulls the developer's
 # real provider keys (ANTHROPIC_API_KEY, etc.) into the process, which flips
@@ -195,6 +201,13 @@ def _reset_process_shared_services() -> None:  # type: ignore[return]
         pass
     yield  # run the test
     # No post-test cleanup here: _flush_shared_services_at_session_end handles WAL flush.
+
+
+@pytest.fixture(autouse=True)
+def _no_outside_connections() -> Iterator[None]:
+    """Fail a test that tries to reach another computer."""
+    with no_outside_connections():
+        yield
 
 
 @pytest.fixture(autouse=True)

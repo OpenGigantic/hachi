@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from hachi.core.agent import ToolRegistry
+from hachi.core.agent import ToolRegistry, take_time
 from hachi.core.errors import HachiError
 from hachi.core.llm import repair_text
 from hachi.core.security import command_words, run_contained
@@ -132,7 +132,7 @@ def _raw_write_file(path: str, content: str) -> str:
 
 
 def _raw_run_terminal_command(
-    command: str, cwd: str = ".", timeout: int = 120, env: Mapping[str, str] | None = None
+    command: str, cwd: str = ".", timeout: float = 120, env: Mapping[str, str] | None = None
 ) -> str:
     """Execute a single command (argv-style) and return its stdout and stderr."""
     try:
@@ -169,7 +169,7 @@ def _raw_run_terminal_command(
 
         result = run_contained(argv, cwd=target_cwd, timeout=timeout, env=env)
         if result.timed_out:
-            return f"Error: Command timed out after {timeout} seconds."
+            return f"Error: Command timed out after {timeout:.0f} seconds."
 
         output = []
         if result.stdout:
@@ -189,7 +189,7 @@ def _raw_run_terminal_command(
         return f"Error executing command: {str(e)}"
 
 
-def _raw_run_shell_script(script: str, cwd: str = ".", timeout: int = 120) -> str:
+def _raw_run_shell_script(script: str, cwd: str = ".", timeout: float = 120) -> str:
     """Execute a multi-line shell script via PowerShell (Windows) or bash (Linux/Mac)."""
     try:
         target_cwd = Path(cwd).resolve()
@@ -221,7 +221,7 @@ def _raw_run_shell_script(script: str, cwd: str = ".", timeout: int = 120) -> st
 
             result = run_contained(argv, cwd=target_cwd, timeout=timeout)
             if result.timed_out:
-                return f"Error: Script timed out after {timeout} seconds."
+                return f"Error: Script timed out after {timeout:.0f} seconds."
 
             output = []
             if result.stdout:
@@ -404,7 +404,7 @@ def _make_guarded_run_terminal(gate: Any) -> Callable[..., str]:
             return verdict.denial
 
         output = _raw_run_terminal_command(
-            command, cwd, timeout=gate.terminal_timeout, env=verdict.environment
+            command, cwd, timeout=take_time(gate.terminal_timeout), env=verdict.environment
         )
         return label_terminal_output(output, command)
 
@@ -426,7 +426,7 @@ def _make_guarded_run_shell_script(gate: Any) -> Callable[..., str]:
         denied = shell_script_denial(gate, shell, script, cwd)
         if denied is not None:
             return denied
-        output = _raw_run_shell_script(script, cwd, timeout=gate.terminal_timeout)
+        output = _raw_run_shell_script(script, cwd, timeout=take_time(gate.terminal_timeout))
         return label_terminal_output(output)
 
     return guarded_run_shell_script

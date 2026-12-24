@@ -32,8 +32,15 @@ _CAPABILITY_MAP: dict[str, Capability] = {c.name: c for c in Capability}
 _DEPRECATED_TIER_PENALTY = 200
 
 
-def _parse_entry(entry: dict[str, Any]) -> ModelDescriptor | None:
-    """Parse one JSON entry into a :class:`ModelDescriptor`, returning ``None`` on error."""
+def parse_entry(
+    entry: dict[str, Any], source: str = "model-registry.json"
+) -> ModelDescriptor | None:
+    """Return the model that an entry describes, or None with a warning if it can't be read.
+
+    Args:
+        entry: One entry of the list in ``model-registry.json``.
+        source: Where the entry comes from, for the warning.
+    """
     try:
         raw_caps: list[str] = entry.get("capabilities", [])
         caps: frozenset[Capability] = frozenset(
@@ -41,9 +48,7 @@ def _parse_entry(entry: dict[str, Any]) -> ModelDescriptor | None:
         )
         if len(caps) != len(raw_caps):
             unknown = [c for c in raw_caps if c not in _CAPABILITY_MAP]
-            logger.warning(
-                "model-registry.json: unknown capabilities %s in %s", unknown, entry.get("id")
-            )
+            logger.warning("%s: unknown capabilities %s in %s", source, unknown, entry.get("id"))
 
         pricing: Pricing | None = None
         if "input_per_mtok" in entry and "output_per_mtok" in entry:
@@ -73,7 +78,7 @@ def _parse_entry(entry: dict[str, Any]) -> ModelDescriptor | None:
             tier_rank=tier_rank,
         )
     except (KeyError, TypeError, ValueError) as exc:
-        logger.warning("model-registry.json: skipping malformed entry %r: %s", entry.get("id"), exc)
+        logger.warning("%s: skipping malformed entry %r: %s", source, entry.get("id"), exc)
         return None
 
 
@@ -117,7 +122,7 @@ def load_model_registry_json(
         status = str(entry.get("status", "active")).lower()
         if status == "disabled":
             continue
-        desc = _parse_entry(entry)
+        desc = parse_entry(entry)
         if desc is not None:
             result.append(desc)
 

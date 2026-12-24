@@ -23,6 +23,8 @@ vi.mock('../client', () => ({
 vi.mock('./spend', () => ({ loadDailySpend: vi.fn().mockResolvedValue(undefined) }));
 
 import {
+  addCommandLive,
+  addFolderLive,
   loadConfig,
   getAvailableModels,
   removeFolderLive,
@@ -197,5 +199,49 @@ describe('toggleOpToolLive: persist to gateway (BB-78)', () => {
     apiSendMock.mockRejectedValue(new Error('server error'));
     await toggleOpToolLive('shell');
     expect(useStore.getState().opTools.find((t) => t.id === 'shell')?.on).toBe(true);
+  });
+});
+
+describe('the folders and commands in force (BB-631)', () => {
+  const granted = (folders: string[], commands: string[]) => ({
+    folders,
+    commands,
+    all_folders: false,
+    all_commands: false,
+    runs_commands: true,
+  });
+
+  beforeEach(() => {
+    apiSendMock.mockReset();
+    useStore.getState().hydrate({
+      allowedFolders: [],
+      allowedCommands: [],
+      grantedAccess: undefined,
+    });
+  });
+
+  it('are loaded with the settings', async () => {
+    const permissions = { tier: 'guided', granted: granted(['/work'], ['git']) };
+    apiGetMock.mockImplementation((path: string) =>
+      Promise.resolve(path === '/config' ? { permissions } : []),
+    );
+
+    await loadConfig();
+
+    expect(useStore.getState().allowedFolders).toEqual(['/work']);
+    expect(useStore.getState().allowedCommands).toEqual(['git']);
+    expect(useStore.getState().grantedAccess?.runs_commands).toBe(true);
+  });
+
+  it('are the ones that the gateway saved, also when it wrote them another way', async () => {
+    apiSendMock.mockResolvedValue({ ok: true, granted: granted(['/home/ada/work'], ['git']) });
+
+    await addFolderLive('~/work');
+    expect(useStore.getState().allowedFolders).toEqual(['/home/ada/work']);
+
+    apiSendMock.mockResolvedValue({ ok: true, granted: granted(['/work'], ['git', 'npm']) });
+    await addCommandLive('npm');
+    await removeCommandLive('ls');
+    expect(useStore.getState().allowedCommands).toEqual(['git', 'npm']);
   });
 });

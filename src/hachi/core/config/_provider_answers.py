@@ -20,7 +20,7 @@ def apply_connection_answers(
 
     An answer that is left out keeps the saved value, except after a change of server.
     A new provider doesn't keep the old address, and a new provider or address
-    doesn't keep the old key (BB-334, BB-335).
+    doesn't keep the old key or the old headers (BB-334, BB-335, BB-572).
     """
     old_url = saved.base_url
     if "base_url" in answers or kind_changed:
@@ -30,6 +30,8 @@ def apply_connection_answers(
         saved.api_key_env = _text_or_none(answers.get("api_key_env"))
     if "api_key_ref" in answers or moved:
         saved.api_key_ref = _text_or_none(answers.get("api_key_ref"))
+    if moved and "headers" not in answers:
+        saved.headers = {}
 
 
 def is_same_address(kind: str, one: object, other: object) -> bool:

@@ -1,16 +1,38 @@
-"""The provider that setup may choose without asking."""
+"""The provider that setup must keep, and the one it may choose without asking."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from hachi.core.config._first_start import has_chosen_provider, load_saved_settings
 from hachi.core.config._onboarding import probe_provider_connection
 
 if TYPE_CHECKING:
     from hachi.core.config._onboarding import OnboardingService
+    from hachi.core.config._settings import ProviderSettings
 
 # A server on this machine answers at once, and the start waits for it.
 _OLLAMA_TIMEOUT_S = 2.0
+
+
+def find_chosen_provider(service: OnboardingService) -> ProviderSettings | None:
+    """Return the provider that setup must keep unless the user names another one.
+
+    Args:
+        service: Knows which setup steps ran.
+
+    Returns:
+        The provider as it is saved, or None when nobody chose one (BB-604).
+
+    Raises:
+        SettingsFileError: If the settings file can't be used.
+    """
+    state = service.resume_state()
+    if not has_chosen_provider(
+        service.paths, setup_tier=state.selected_tier, steps=state.completed_steps
+    ):
+        return None
+    return load_saved_settings(service.paths).provider
 
 
 def find_ready_provider(service: OnboardingService) -> dict[str, str] | None:

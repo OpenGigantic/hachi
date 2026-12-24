@@ -248,7 +248,7 @@ class TestM7LightningMemory:
             "permission_tier": "guided",
         }
         plan_dict = svc.build_tier_plan("lightning", answers)
-        svc.apply_setup(plan_dict, project_dir=None)
+        svc.apply_setup(plan_dict)
 
         config = load_effective_config(paths=_paths(tmp_path))
         assert config.memory.enable_session_history is True

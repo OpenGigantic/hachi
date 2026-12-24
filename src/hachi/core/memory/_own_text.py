@@ -44,12 +44,13 @@ def is_own_text(turn: Turn) -> bool:
 
     It can when the user typed it, or when it is an answer that can't repeat text from
     outside: no tool or attached file had brought any into its session by then. The memory
-    guard must pass it too, and the user must not have taken it back.
+    guard must pass it too, the user must not have taken it back, and the model must not have
+    declined it.
 
     Args:
         turn: A message, with what its session had used by then.
     """
-    if turn.is_forgotten:
+    if turn.is_forgotten or turn.is_declined:
         return False
     if turn.role == "user":
         is_own = turn.from_user

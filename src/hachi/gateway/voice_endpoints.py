@@ -21,14 +21,17 @@ Error contract:
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, Literal
 
 from hachi.core.agent import DirectSpending, SpeechCall
+from hachi.core.config import is_same_address, read_env
 from hachi.core.devices import estimate_audio_minutes
+from hachi.core.llm import Capability
 from hachi.core.providers import STT_SETUP, TTS_SETUP, SpeechNotConfiguredError
 from hachi.core.providers.speech import build_stt_provider, build_tts_provider
+from hachi.gateway.provider_routing import HIDDEN_VALUE
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +40,19 @@ _SUPPORTED_TTS_PROVIDERS = ["openai", "elevenlabs"]
 
 # Canonical OpenAI TTS voices.
 _OPENAI_VOICES = ["alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"]
+
+# The settings that the UI gets as they are saved, without the ones that have a default.
+_MODEL_SETTINGS = ("stt_model", "tts_model")
+_SHOWN_SETTINGS = (
+    *_MODEL_SETTINGS,
+    "stt_base_url",
+    "stt_api_key_env",
+    "tts_base_url",
+    "tts_api_key_env",
+    "tts_voice",
+    "elevenlabs_api_key_env",
+    "elevenlabs_voice_id",
+)
 
 # Formats the speak endpoint accepts (maps to the provider's fmt argument).
 _AUDIO_FORMATS: dict[str, str] = {
@@ -316,57 +332,83 @@ def speak_stream(
 
 
 def voice_config() -> dict[str, Any]:
-    """Return the current voice configuration summary for the UI.
-
-    Returns:
-        A dict with keys:
-        - ``stt_provider``: e.g. ``"openai"``
-        - ``tts_provider``: e.g. ``"openai"`` or ``"elevenlabs"``
-        - ``tts_voice``: the configured default TTS voice
-        - ``stt_model``: configured STT model or ``None``
-        - ``tts_model``: configured TTS model or ``None``
-        - ``elevenlabs_voice_id``: ElevenLabs voice ID or ``None``
-        - ``available``: ``{"tts_providers": [...], "voices": [...]}``
-        - ``configured``: ``True`` when at least one provider has a key
-    """
+    """Return the voice settings for the UI, in the shape of ``VoiceConfigResponse``."""
     voice_cfg = _load_voice_cfg()
-    configured = _is_voice_configured(voice_cfg)
-
-    stt_provider = "openai"
-    tts_provider = "openai"
-    tts_voice: str | None = None
-    stt_model: str | None = None
-    tts_model: str | None = None
-    elevenlabs_voice_id: str | None = None
-
-    if voice_cfg is not None:
-        stt_provider = str(getattr(voice_cfg, "stt_provider", "openai") or "openai")
-        tts_provider = str(getattr(voice_cfg, "tts_provider", "openai") or "openai")
-        tts_voice = getattr(voice_cfg, "tts_voice", None)
-        stt_model = getattr(voice_cfg, "stt_model", None)
-        tts_model = getattr(voice_cfg, "tts_model", None)
-        elevenlabs_voice_id = getattr(voice_cfg, "elevenlabs_voice_id", None)
-
+    saved = {name: getattr(voice_cfg, name, None) or None for name in _SHOWN_SETTINGS}
+    for name in _MODEL_SETTINGS:
+        if name not in getattr(voice_cfg, "model_fields_set", ()):
+            saved[name] = None  # Its default isn't a choice: a variable counts more.
+    for name, value in saved.items():
+        if _is_key_as_name(name, value):
+            saved[name] = HIDDEN_VALUE
     return {
-        "stt_provider": stt_provider,
-        "tts_provider": tts_provider,
-        "tts_voice": tts_voice or "alloy",
-        "stt_model": stt_model,
-        "tts_model": tts_model,
-        "elevenlabs_voice_id": elevenlabs_voice_id,
+        **saved,
+        "stt_provider": getattr(voice_cfg, "stt_provider", None) or "openai",
+        "tts_provider": getattr(voice_cfg, "tts_provider", None) or "openai",
+        "tts_voice": saved["tts_voice"] or read_env("HACHI_TTS_VOICE") or "alloy",
+        "stt_server": _find_server("stt", voice_cfg),
+        "tts_server": _find_server("tts", voice_cfg),
         "available": {
             "tts_providers": _SUPPORTED_TTS_PROVIDERS,
             "voices": _OPENAI_VOICES,
         },
-        "configured": configured,
+        "configured": _is_voice_configured(voice_cfg),
     }
+
+
+def _find_server(direction: Literal["stt", "tts"], voice_cfg: Any | None) -> str | None:
+    """Return the address that the direction of speech uses, or None when it has none."""
+    build = build_stt_provider if direction == "stt" else build_tts_provider
+    provider = build(voice_cfg)
+    needed = Capability.SPEECH_TO_TEXT if direction == "stt" else Capability.TEXT_TO_SPEECH
+    if needed not in provider.capabilities():
+        return None
+    return str(getattr(provider, f"{direction}_url", "")) or None
+
+
+def _is_key_as_name(name: str, value: object) -> bool:
+    """Whether the field for a variable's name holds something that can't be one."""
+    return name.endswith("_api_key_env") and bool(value) and not str(value).isidentifier()
+
+
+def _refuse_keys_as_names(patch: Mapping[str, Any]) -> None:
+    """Stop a key from landing in the settings file, where the name of its variable belongs.
+
+    Raises:
+        VoiceConfigError: If a field for a variable holds something that can't be a name.
+    """
+    for name, value in patch.items():
+        if _is_key_as_name(name, value):
+            raise VoiceConfigError(
+                f"{name} must be the name of an environment variable, such as OPENAI_API_KEY, "
+                "and not the key itself"
+            )
+
+
+def _keep_keys_with_addresses(patch: dict[str, Any]) -> dict[str, Any]:
+    """Return *patch*, which also clears the key name of a server that it replaces.
+
+    A key belongs to the address it was set for, so a new address without the name of its
+    key has none (BB-623).
+    """
+    voice_cfg = _load_voice_cfg()
+    changes = dict(patch)
+    for direction in ("stt", "tts"):
+        address, key_name = f"{direction}_base_url", f"{direction}_api_key_env"
+        if address not in patch or key_name in patch:
+            continue
+        variable = read_env(f"HACHI_{direction.upper()}_BASE_URL") or read_env("OPENAI_BASE_URL")
+        old = getattr(voice_cfg, address, None) or variable
+        if not is_same_address("openai", old, patch[address] or variable):
+            changes[key_name] = None
+    return changes
 
 
 def set_voice_config(patch: dict[str, Any]) -> dict[str, Any]:
     """Persist voice config fields and return the updated config summary.
 
     Writes changes to ``~/.hachi/settings.toml`` via
-    :func:`~hachi.core.config.write_global_config`.
+    :func:`~hachi.core.config.edit_saved_settings`.
 
     Accepted *patch* keys (all optional):
         - ``stt_provider``: ``"openai"``
@@ -381,15 +423,22 @@ def set_voice_config(patch: dict[str, Any]) -> dict[str, Any]:
         - ``elevenlabs_api_key_env``: env-var name for ElevenLabs key
         - ``elevenlabs_voice_id``: ElevenLabs voice ID
 
+    An address that changes without ``*_api_key_env`` next to it also clears the name of the
+    old address's key.
+
     Args:
-        patch: Partial voice settings to merge.
+        patch: Partial voice settings to merge. None or an empty text clears a field.
 
     Returns:
         The updated voice config summary from :func:`voice_config`.
+
+    Raises:
+        VoiceConfigError: If a value can't be used. Nothing is saved then.
     """
-    from hachi.core.config import VoiceSettings, load_effective_config, write_global_config
+    from hachi.core.config import VoiceSettings, edit_saved_settings
     from hachi.gateway._net_guard import is_safe_outbound_url
 
+    _refuse_keys_as_names(patch)
     # Validate base URLs if provided.
     for url_field in ("stt_base_url", "tts_base_url"):
         url_val = patch.get(url_field)
@@ -416,9 +465,6 @@ def set_voice_config(patch: dict[str, Any]) -> dict[str, Any]:
             f"must be one of: {', '.join(sorted(_VALID_TTS_PROVIDERS))}"
         )
 
-    current = load_effective_config()
-    current_voice = current.voice or VoiceSettings()
-
     # Apply supported patch fields.
     allowed_fields = {
         "stt_provider",
@@ -433,12 +479,13 @@ def set_voice_config(patch: dict[str, Any]) -> dict[str, Any]:
         "elevenlabs_api_key_env",
         "elevenlabs_voice_id",
     }
-    update: dict[str, Any] = {k: v for k, v in patch.items() if k in allowed_fields}
+    update = _keep_keys_with_addresses(
+        {k: v or None for k, v in patch.items() if k in allowed_fields}
+    )
     if not update:
         return voice_config()
 
-    new_voice = current_voice.model_copy(update=update)
-    new_config = current.model_copy(update={"voice": new_voice})
-    write_global_config(new_config)
+    with edit_saved_settings() as config:
+        config.voice = (config.voice or VoiceSettings()).model_copy(update=update)
 
     return voice_config()

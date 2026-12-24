@@ -3,7 +3,7 @@
 Hachi reads configuration from four layers, lowest to highest precedence:
 
 1. Built-in defaults
-2. `settings.toml`: global (`~/.config/hachi/settings.toml`), then project-local (`<project>/.hachi/settings.toml`)
+2. `settings.toml` in your Hachi config folder, such as `~/.config/hachi/settings.toml`
 3. Environment variables and a project `.env` file
 4. CLI flags
 
@@ -16,17 +16,17 @@ Copy it, and never commit the real file.
 
 # Part 1: `settings.toml`
 
-## File locations
+## File location
 
-| Scope | Path |
-|-------|------|
-| Global (user) | `~/.config/hachi/settings.toml` (Linux/macOS) or `%APPDATA%\hachi\settings.toml` (Windows) |
-| Project-local | `<project>/.hachi/settings.toml` |
+Hachi reads one settings file: `~/.config/hachi/settings.toml` on Linux and macOS, or `%APPDATA%\hachi\settings.toml` on Windows.
+It overrides the built-in defaults.
+Environment variables and `.env` files override the file, and CLI flags override everything.
 
-Project-local settings override global settings, which override built-in defaults.
-Environment variables and `.env` files override both; CLI flags override everything.
+Hachi doesn't read a `.hachi/settings.toml` in a project folder.
+Hachi does read a `.env` file in the folder where you start it, and that file can name another address for your provider.
+Set `HACHI_DISABLE_DOTENV_AUTOLOAD=1` to turn that off.
 
-Both paths are listed in `.gitignore`.
+`.gitignore` lists the file.
 Use `settings.example.toml` (repo root) as a template: copy and rename it, and never commit the real file.
 
 ## Automatic setup
@@ -131,7 +131,7 @@ Only when no provider is set does Hachi pick one from the keys it finds.
 |-----|------|---------|--------|
 | `name` | str | `""` | Display name in TUI/web |
 | `persona` | str | `""` | System-prompt persona prefix |
-| `max_tokens` | int | `8192` | Max tokens per generated turn |
+| `max_tokens` | int | `8192` | Max tokens per generated turn, including the model's thinking |
 | `temperature` | float | `0.0` | No effect: every model uses its own default |
 
 ### [locale]
@@ -273,10 +273,12 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 - When a Stop, a time limit, or a broken connection ends a call early, the provider doesn't say what the call used in total, so Hachi counts an estimate.
   It covers the prompt and what had arrived of the answer: text, visible thinking, and the arguments of a tool call.
   It doesn't cover thinking that the model kept to itself, which some providers bill.
-  Hachi uses the token counts that the server had already sent, or else those of the last finished call to the same model in this conversation.
-  Without either, it counts one token for every 2.5 bytes at the full price, which can be more than the bill.
+  Hachi uses the token counts that the server had already sent, or else those of the last call to the same model in this conversation whose counts it knows.
+  It then counts the beginning that both prompts share at the price for cached tokens, if the provider has reported cached tokens before.
+  Without such counts, it counts one token for every 2.5 bytes at the full price, which can be more than the bill.
 - Each try whose answer had begun counts, also when a retry or a fallback model answers in the end.
-  A try that got no answer counts only if you stopped it, or the time limit did, after the whole request was sent.
+  A try that got no answer counts only if you, the turn's time limit, or `routing.resilience.timeout_s` stopped it after the whole request was sent.
+  A provider may not bill it, so the count can be more than the bill.
 - An answer that Hachi has already paid for is returned even when it reaches a cap.
   The cap then stops the next call.
 - Background calls count toward the daily cap, and Hachi checks the session and daily caps before each one.
@@ -291,7 +293,7 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 
 | Key | Type | Default | Effect |
 |-----|------|---------|--------|
-| `enable_session_history` | bool | `true` | Persist transcripts in SQLite |
+| `enable_session_history` | bool | `true` | Has no effect. Hachi always saves conversations, because it needs them to resume a chat, to search, and for the web UI. To delete them, use `hachi session delete` or `hachi session clean` |
 | `enable_semantic_memory` | bool | `true` | Set to `false` for keyword-only memory: `"sqlite"` then searches like `"fts5_only"` and never downloads the embedding model |
 | `allow_embedding_download` | bool | `false` | Allow semantic memory to download the about 90 MB embedding model on first use. When false, keyword search stays active until you run `hachi memory download-model`. |
 | `backend` | str | `"sqlite"` | Memory backend: `"sqlite"` \| `"fts5_only"` \| `"in_memory"`. `"sqlite"` needs the `memory` extra; without it, Hachi uses `"fts5_only"`. The removed `"chroma"` reads as `"sqlite"`. |
@@ -346,13 +348,26 @@ If there is more, Hachi is told how much is missing, and reads on in the file wi
 | `default_model` | str | the `model` in `[provider]` | Fallback model id |
 | `auto` | bool | `false` | Derive smart-default routing from the model registry |
 | `capabilities` | dict[str, list[str]] | `{}` | Ordered candidate model-id lists per capability |
-| `model_overrides` | list | `[]` | Extra ModelDescriptor dicts (highest registry precedence) |
+| `model_overrides` | list of tables | `[]` | What Hachi should know about a model, such as its price (see below) |
 
 A model goes to the provider that lists it, as its `model` or in its `allowed_models`.
 A model that no provider lists goes to your first provider of that vendor's kind, such as `anthropic` for a `claude-` model.
 If a list in `capabilities` names a model twice, its first place counts, and an empty name is ignored.
 Hachi warns about a model that none of your providers serves, and answers with the model in `[provider]` instead.
 An image needs a model that reads images from one of your providers; without one, `view_image` says what to set.
+
+Hachi counts a model whose price it doesn't know as $0, so a cost cap can't stop it.
+Give such a model a price under `[[routing.model_overrides]]`, in dollars per million tokens:
+
+```toml
+[[routing.model_overrides]]
+id = "my-model"
+input_per_mtok = 0.5
+output_per_mtok = 2.0
+```
+
+You can also set `context_window`, `max_output`, `supports_tools`, `cache_read_mult`, and `capabilities`, and add one table for each model.
+What you leave out stays as Hachi knows it.
 
 Hachi also calls a model in the background, to title a session, to summarize a long conversation, and to save facts to memory.
 These calls use the provider in `[provider]`, whatever other API keys are in the environment.
@@ -366,7 +381,9 @@ compaction = ["claude-sonnet-5-6"]   # summaries and memory
 ```
 
 - If another provider serves the model, set that provider up under `[providers.<name>]`, with the model as its `model` or in its `allowed_models`.
-- Hachi warns about a model that no configured provider serves, and uses the default instead.
+- If a list names several models, Hachi asks the next one when a call to the one before it fails.
+- Hachi warns about a model that no configured provider serves, and leaves it out.
+  If no model of the list is left, it uses the default.
 - `default_model` and `auto` don't change these calls.
 - If `allowed_models` in `[provider]` is set and leaves out `claude-haiku-5-5`, Anthropic calls use your own model.
 - Saving facts needs a model that supports tool calls.
@@ -381,7 +398,7 @@ compaction = ["claude-sonnet-5-6"]   # summaries and memory
 | `backoff_base_s` | float | `0.5` | Exponential-backoff base in seconds |
 | `timeout_s` | float | `60.0` | How long to wait for a model's server to start answering, in seconds. Raise it for a local model that loads slowly |
 | `breaker_threshold` | int | `5` | Consecutive failures before circuit breaker opens |
-| `breaker_cooldown_s` | float | `30.0` | Cooldown in seconds before breaker re-closes |
+| `breaker_cooldown_s` | float | `30.0` | How many seconds the breaker stays open, before Hachi tries the provider once more |
 
 ### [events]
 
@@ -507,7 +524,7 @@ Run the interactive setup once.
 Hachi stores the key in the Windows Credential Manager so it never has to live in plaintext in environment variables or files:
 
 ```powershell
-hachi quickstart   # or: hachi setup --tier lightning
+hachi quickstart
 ```
 
 During setup, paste your API key when prompted.
@@ -594,6 +611,10 @@ tts_api_key_env = "OPENAI_API_KEY"
 ```
 
 Until a server is set, the tool answers with the setting that is missing.
+
+A key stays with the address it was set for.
+If you change `stt_base_url` or `tts_base_url` in the web UI without naming the key next to it, Hachi clears the name of the old key.
+When `HACHI_STT_BASE_URL` is set too, `HACHI_STT_API_KEY` goes only to that address, not to another one in your settings.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|

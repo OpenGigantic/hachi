@@ -11,7 +11,7 @@
 //   permissions.tier unrestricted → safety "open"
 //   provider.kind → provider.name; provider.model → provider.model
 //   key always stays "" (never surface secrets)
-//   allowedFolders / allowedCommands → keep fixtures (no backing field)
+//   permissions.granted → grantedAccess, allowedFolders, allowedCommands
 //   askRules / opTools → keep fixtures (no backing field)
 // ============================================================
 
@@ -22,7 +22,10 @@ import { useStore } from '../../store/store';
 import { adaptSpendCap } from '../spendCap';
 import type { components } from '../schema';
 import { loadDailySpend } from './spend';
-import type { SafetyLevel, Provider, AskRule } from '../types';
+import type { SafetyLevel, Provider, AskRule, GrantedAccess } from '../types';
+
+type FolderAnswer = components['schemas']['AllowedFolderResponse'];
+type CommandAnswer = components['schemas']['AllowedCommandResponse'];
 
 // ---- Local types mirroring the gateway Python dataclasses ----
 
@@ -44,6 +47,8 @@ interface GatewayPermissionsSettings {
   /** The tier in force, which can be stricter than the saved one. */
   tier?: 'sandbox' | 'guided' | 'unrestricted';
   tier_notice?: string | null;
+  /** What Hachi may use without asking, at the tier in force. */
+  granted?: GrantedAccess;
   ask_before?: GatewayAskBeforeSettings;
 }
 
@@ -135,6 +140,16 @@ function adaptProvider(raw?: GatewayProviderSettings): Provider {
   };
 }
 
+/** Show the folders and commands that are granted now, if the gateway named them. */
+function showGranted(granted: GrantedAccess | null | undefined): void {
+  if (!granted) return;
+  useStore.getState().hydrate({
+    grantedAccess: granted,
+    allowedFolders: granted.folders,
+    allowedCommands: granted.commands,
+  });
+}
+
 // ---- Loader ----
 
 /**
@@ -149,7 +164,7 @@ export async function loadConfig(): Promise<void> {
  * Return the gateway's message when it can't use the settings file, or null for any
  * other error. It names the file and the key to fix (BB-373).
  */
-function settingsRefusal(err: unknown): string | null {
+export function settingsRefusal(err: unknown): string | null {
   const isRefusal = err instanceof Error && 'code' in err && err.code === 'invalid_settings';
   return isRefusal ? err.message : null;
 }
@@ -190,12 +205,17 @@ async function _loadConfigImpl(): Promise<void> {
       dailyCap,
       budget: dailyCap,
       configLoaded: true,
+      settingsProblem: null,
     });
+    showGranted(rawConfig?.permissions?.granted);
 
     _hasEverSucceeded = true;
   } catch (err) {
     const refusal = settingsRefusal(err);
-    if (refusal) useStore.getState().showToast(refusal, 'blocked');
+    if (refusal) {
+      useStore.getState().showToast(refusal, 'blocked');
+      useStore.getState().hydrate({ settingsProblem: refusal });
+    }
     if (!_hasEverSucceeded) {
       // First-load failure: reset to safe defaults so we never present
       // the fixture provider/safety config as if it were real gateway data.
@@ -384,8 +404,9 @@ export async function addFolderLive(path: string): Promise<void> {
     return;
   }
   try {
-    await apiSend<unknown>('POST', '/config/permissions/folders', { path });
+    const answer = await apiSend<FolderAnswer>('POST', '/config/permissions/folders', { path });
     addFolderWithPath(path);
+    showGranted(answer?.granted);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Failed to add folder. Try again.';
     showToast(msg, 'blocked');
@@ -404,8 +425,11 @@ export async function addCommandLive(command: string): Promise<void> {
     return;
   }
   try {
-    await apiSend<unknown>('POST', '/config/permissions/commands', { command });
+    const answer = await apiSend<CommandAnswer>('POST', '/config/permissions/commands', {
+      command,
+    });
     addCommandWithText(command);
+    showGranted(answer?.granted);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Failed to add command. Try again.';
     showToast(msg, 'blocked');
@@ -423,8 +447,9 @@ export async function removeFolderLive(path: string): Promise<void> {
     return;
   }
   try {
-    await apiSend<unknown>('DELETE', '/config/permissions/folders', { path });
+    const answer = await apiSend<FolderAnswer>('DELETE', '/config/permissions/folders', { path });
     removeFolder(path);
+    showGranted(answer?.granted);
   } catch {
     showToast('Could not update permissions. Nothing was changed.', 'blocked');
   }
@@ -441,8 +466,11 @@ export async function removeCommandLive(command: string): Promise<void> {
     return;
   }
   try {
-    await apiSend<unknown>('DELETE', '/config/permissions/commands', { command });
+    const answer = await apiSend<CommandAnswer>('DELETE', '/config/permissions/commands', {
+      command,
+    });
     removeCommand(command);
+    showGranted(answer?.granted);
   } catch {
     showToast('Could not update permissions. Nothing was changed.', 'blocked');
   }

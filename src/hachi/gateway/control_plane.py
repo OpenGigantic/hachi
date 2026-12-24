@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent import read_ending
-from hachi.core.config import DEFAULT_MODEL
+from hachi.core.config import DEFAULT_MODEL, edit_settings_document
 from hachi.gateway._running_turns import RunningTurns
+from hachi.gateway._saved_events import build_saved_events
 from hachi.gateway._session_ownership import OwnerAccess
 from hachi.gateway._startup import GatewayStartup, startup_timeout_seconds
 from hachi.gateway.turn_endings import ending_fields
@@ -652,69 +653,10 @@ class GatewayControlPlane:
     def _synthesize_history_events(
         self, session_id: str, after: int, limit: int
     ) -> list[dict[str, Any]]:
-        """Turn a stored transcript into the event envelopes the client replays.
-
-        user msg  → ``session.turn.started`` {user_text}
-        assistant → ``text.stream.delta`` {text} + ``session.chat.completed``
-        tool msg  → ``tool.call.completed`` {name, result_preview}
-        """
+        """Return the events of a stored transcript, which the client shows like live ones."""
         if self._get_session_messages is None:
             return []
-        messages = self._get_session_messages(session_id, 500) or []
-        events: list[dict[str, Any]] = []
-        seq = 0
-        for msg in messages:
-            role = msg.get("role")
-            content = msg.get("content") or ""
-            ts = msg.get("time") or msg.get("timestamp") or ""
-            turn_id = msg.get("turn_id")
-            if role == "user":
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "session.turn.started",
-                        "payload": {"user_text": content},
-                        "time": ts,
-                        "turn_id": turn_id,
-                    }
-                )
-            elif role == "assistant":
-                ending = read_ending(content)
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "text.stream.delta",
-                        "payload": {"text": ending.text},
-                        "time": ts,
-                        "turn_id": turn_id,
-                    }
-                )
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "session.chat.completed",
-                        "payload": {"model": msg.get("model"), **ending_fields(ending)},
-                        "time": ts,
-                        "turn_id": turn_id,
-                    }
-                )
-            elif role == "tool":
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "tool.call.completed",
-                        "payload": {
-                            "name": msg.get("tool_name") or "tool",
-                            "result_preview": content,
-                        },
-                        "time": ts,
-                        "turn_id": turn_id,
-                    }
-                )
+        events = build_saved_events(self._get_session_messages(session_id, 500) or [])
         # Honor pagination: drop events at/below `after`, cap to `limit`.
         return [e for e in events if e["sequence"] > after][:limit]
 
@@ -1147,30 +1089,13 @@ class GatewayControlPlane:
         if self._set_mcp_enabled is not None:
             return self._set_mcp_enabled(name, enabled)
 
-        import tomlkit as _tomlkit
         from fastapi import HTTPException as _HTTPException
 
-        from hachi.core.config import get_hachi_paths as _get_paths
-
-        paths = _get_paths()
-        config_toml = paths.global_config_toml
-
-        if config_toml.exists():
-            doc = _tomlkit.parse(config_toml.read_text(encoding="utf-8"))
-        else:
-            doc = _tomlkit.document()
-
-        mcp_section = doc.get("mcp_servers", {})
-        if name not in mcp_section:
-            raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
-
-        mcp_section[name]["enabled"] = enabled
-
-        import os as _os
-
-        tmp = config_toml.with_name(f"{config_toml.name}.tmp")
-        tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
-        _os.replace(tmp, config_toml)
+        with edit_settings_document() as doc:
+            mcp_section = doc.get("mcp_servers", {})
+            if name not in mcp_section:
+                raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
+            mcp_section[name]["enabled"] = enabled
 
         return {"ok": True, "name": name, "enabled": enabled}
 
@@ -1191,30 +1116,13 @@ class GatewayControlPlane:
         if self._delete_mcp_server is not None:
             return self._delete_mcp_server(name)
 
-        import tomlkit as _tomlkit
         from fastapi import HTTPException as _HTTPException
 
-        from hachi.core.config import get_hachi_paths as _get_paths
-
-        paths = _get_paths()
-        config_toml = paths.global_config_toml
-
-        if config_toml.exists():
-            doc = _tomlkit.parse(config_toml.read_text(encoding="utf-8"))
-        else:
-            doc = _tomlkit.document()
-
-        mcp_section = doc.get("mcp_servers", {})
-        if name not in mcp_section:
-            raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
-
-        del mcp_section[name]
-
-        import os as _os
-
-        tmp = config_toml.with_name(f"{config_toml.name}.tmp")
-        tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
-        _os.replace(tmp, config_toml)
+        with edit_settings_document() as doc:
+            mcp_section = doc.get("mcp_servers", {})
+            if name not in mcp_section:
+                raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
+            del mcp_section[name]
 
         return {"ok": True, "name": name}
 

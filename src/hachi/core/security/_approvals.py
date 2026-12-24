@@ -48,7 +48,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import anyio
 
-from hachi.core.security._ask_before import AskBefore
+from hachi.core.security._ask_before import NEEDS_A_PERSON, AskBefore
 from hachi.core.security._permissions import (
     PermissionDecision,
     PermissionRequest,
@@ -346,8 +346,7 @@ class PolicyApprover:
             return (False, f"{concern} Nobody could be asked.")
         return (
             False,
-            "This action needs human approval. Connect the TUI or web companion to approve, "
-            f"or set tier=unrestricted in {permissions_hint()}.",
+            f"{NEEDS_A_PERSON}, or set tier=unrestricted in {permissions_hint()}.",
         )
 
 

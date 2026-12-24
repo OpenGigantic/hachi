@@ -21,6 +21,12 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from hachi.core.llm._answer_end import (
+        filled_window,
+        is_whole,
+        reached_token_limit,
+        was_declined,
+    )
     from hachi.core.llm._answer_wait import limit_first_answer
     from hachi.core.llm._background import (
         BackgroundModelError,
@@ -32,8 +38,8 @@ if TYPE_CHECKING:
         small_model,
     )
     from hachi.core.llm._broken_reply import keep_what_arrived
-    from hachi.core.llm._chat_model import chat_model
-    from hachi.core.llm._claude_prompt import messages_in_cache
+    from hachi.core.llm._chat_model import chat_model, set_chat_model
+    from hachi.core.llm._claude_prompt import count_to_last_question
     from hachi.core.llm._client import (
         _OPENAI_COMPAT_PRESETS,
         AnthropicClient,
@@ -57,7 +63,11 @@ if TYPE_CHECKING:
         record_voice_usage,
         today_utc_str,
     )
-    from hachi.core.llm._provider_reply import ProviderReplyError, server_of
+    from hachi.core.llm._provider_reply import (
+        ProviderReplyError,
+        explain_address_mistake,
+        server_of,
+    )
     from hachi.core.llm._provider_rules import advise_on_refusal
     from hachi.core.llm._request_log import LoggedRequest, has_logged_requests, log_requests
     from hachi.core.llm._routing.capability import Capability
@@ -65,7 +75,12 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.descriptor import BUNDLED_MODEL_DEFAULTS, ModelDescriptor
     from hachi.core.llm._routing.policy import RoutingPolicy
     from hachi.core.llm._routing.registry import ModelRegistry
-    from hachi.core.llm._routing.router import ModelRouter, NoRouteError, RouteConstraints
+    from hachi.core.llm._routing.router import (
+        CLIENT_ERRORS,
+        ModelRouter,
+        NoRouteError,
+        RouteConstraints,
+    )
     from hachi.core.llm._routing.snapshot import RoutingSnapshot
     from hachi.core.llm._routing.validate import validate_routing
     from hachi.core.llm._session_spend import (
@@ -96,6 +111,11 @@ _EXPORTS = {
     "session_background_client": "_background",
     "small_model": "_background",
     "chat_model": "_chat_model",
+    "set_chat_model": "_chat_model",
+    "filled_window": "_answer_end",
+    "is_whole": "_answer_end",
+    "reached_token_limit": "_answer_end",
+    "was_declined": "_answer_end",
     "keep_what_arrived": "_broken_reply",
     "ModelCallStoppedError": "_stop_signal",
     "pause": "_stop_signal",
@@ -128,9 +148,10 @@ _EXPORTS = {
     "SpendScope": "_spend_scope",
     "tool_use_history_block": "_tool_call_metadata",
     "ProviderReplyError": "_provider_reply",
+    "explain_address_mistake": "_provider_reply",
     "server_of": "_provider_reply",
     "advise_on_refusal": "_provider_rules",
-    "messages_in_cache": "_claude_prompt",
+    "count_to_last_question": "_claude_prompt",
     "LoggedRequest": "_request_log",
     "has_logged_requests": "_request_log",
     "log_requests": "_request_log",
@@ -140,6 +161,7 @@ _EXPORTS = {
     "ModelDescriptor": "_routing.descriptor",
     "RoutingPolicy": "_routing.policy",
     "ModelRegistry": "_routing.registry",
+    "CLIENT_ERRORS": "_routing.router",
     "ModelRouter": "_routing.router",
     "NoRouteError": "_routing.router",
     "RouteConstraints": "_routing.router",
@@ -155,6 +177,7 @@ _EXPORTS = {
 
 __all__ = [
     "BUNDLED_MODEL_DEFAULTS",
+    "CLIENT_ERRORS",
     "_OPENAI_COMPAT_PRESETS",
     "AnthropicClient",
     "BackgroundModelError",
@@ -186,20 +209,24 @@ __all__ = [
     "chat_model",
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
+    "count_to_last_question",
     "create_llm_client",
     "current_stops",
+    "explain_address_mistake",
+    "filled_window",
     "find_provider_access",
     "has_logged_requests",
     "identify_provider",
+    "is_whole",
     "keep_what_arrived",
     "known_pricing",
     "known_voice_cost",
     "limit_first_answer",
     "load_background_client",
     "log_requests",
-    "messages_in_cache",
     "pause",
     "prompt_tokens",
+    "reached_token_limit",
     "record_background_usage",
     "record_last_spend",
     "record_late_spend",
@@ -210,6 +237,7 @@ __all__ = [
     "resolve_available_models",
     "server_of",
     "session_background_client",
+    "set_chat_model",
     "small_model",
     "stop_requested",
     "stoppable_by",
@@ -218,6 +246,7 @@ __all__ = [
     "tool_use_history_block",
     "unfinished_calls",
     "validate_routing",
+    "was_declined",
 ]
 
 if not TYPE_CHECKING:

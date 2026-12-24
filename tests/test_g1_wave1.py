@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.fastapi_app import create_gateway_app
+from tests.settings_edits import edits
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -390,7 +391,7 @@ def test_update_limits_runtime_writes_config(
     written: list[Any] = []
     monkeypatch.setattr("hachi.cli.gateway_runtime._permissions.load_effective_config", lambda: cfg)
     monkeypatch.setattr(
-        "hachi.cli.gateway_runtime._permissions.write_global_config", lambda c: written.append(c)
+        "hachi.cli.gateway_runtime._permissions.edit_saved_settings", edits(cfg, written.append)
     )
 
     runtime = _InProcessGatewayRuntime()

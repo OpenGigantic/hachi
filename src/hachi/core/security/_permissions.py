@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Literal
 
 from hachi.core.config import get_hachi_paths
-from hachi.core.security._ask_before import AskBefore
+from hachi.core.security._ask_before import NEEDS_A_PERSON, AskBefore
 from hachi.core.security._blocked_folders import (
     blocked_folder_exposure,
     find_folder_of,
@@ -783,8 +783,7 @@ class PermissionGate:
             return PermissionResult(True, "auto-approved (unrestricted tier)")
         return PermissionResult(
             False,
-            "This action needs human approval. Connect the TUI or web companion to approve, "
-            f"or set tier=unrestricted in {permissions_hint()}.",
+            f"{NEEDS_A_PERSON}, or set tier=unrestricted in {permissions_hint()}.",
         )
 
     def is_mcp_filesystem_enabled(self) -> bool:

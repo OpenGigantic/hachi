@@ -29,7 +29,8 @@ class LoggedRequest:
         model: The model that it asks, or an empty string when it isn't a chat request.
         is_sent: Whether all of it is out.
         is_answered: Whether the server has opened an answer that isn't an error.
-        was_stopped: Whether a Stop or the time limit ended the wait for the answer.
+        was_stopped: Whether a Stop, the turn's time limit, or the limit for this wait ended the
+            wait for the answer.
         headers: The headers of the answer.
         body: The part of the answer that has arrived, as it was sent.
     """
@@ -52,7 +53,7 @@ class LoggedRequest:
         """Whether the provider bills it, as far as Hachi can tell.
 
         It does once it has begun to answer. It also does when it was still working on the
-        answer and a person stopped the turn.
+        answer and Hachi stopped waiting, because the server had the whole request.
         """
         return bool(self.model) and (self.is_answered or (self.is_sent and self.was_stopped))
 

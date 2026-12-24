@@ -134,6 +134,7 @@ class LLMResponse(BaseModel):
         ),
     )
     interruption: str = Field(default="", description="Why the reply broke off, if it did.")
+    refusal: str = Field(default="", description="Why the model declined, if the provider says.")
     model: str = Field(default="", description="The fallback model that answered, if one did.")
 
 
@@ -381,6 +382,7 @@ class AnthropicClient(BaseLLMClient):
             tool_calls=tool_calls,
             usage=usage,
             stop_reason=stop_reason,
+            refusal=_provider_reply.explain_refusal(msg),
         )
 
     def generate(
@@ -413,6 +415,7 @@ class AnthropicClient(BaseLLMClient):
         with self.client.messages.stream(**kwargs) as stream:
             yield from stream.text_stream
             final_msg = stream.get_final_message()
+        _provider_reply.require_stop_reason(final_msg, self.client.base_url)
         return self._parse_message(final_msg)
 
     def list_models(self) -> list[str]:
@@ -668,14 +671,11 @@ class OpenAICompatibleClient(BaseLLMClient):
         message = choices[0].get("message", {})
         content = message.get("content") or ""
         tool_calls = self._parse_tool_calls(message.get("tool_calls", []))
-        raw_usage = data.get("usage", {}) or {}
-        usage = self._usage_from_openai(raw_usage)
-        stop_reason = choices[0].get("finish_reason")
         return LLMResponse(
             content=str(content).strip(),
             tool_calls=tool_calls,
-            usage=usage,
-            stop_reason=stop_reason,
+            usage=self._usage_from_openai(data.get("usage", {}) or {}),
+            stop_reason=choices[0].get("finish_reason"),
         )
 
     def generate_stream(
@@ -908,6 +908,8 @@ def create_llm_client(
         api_key = _resolve_api_key(effective_env) or read_saved_key(
             kind, effective_env, secret_store, base_url=effective_base, default_base_url=own_url
         )
+        if kind == "gemini" and same_server and not api_key:  # BB-590: only for Google itself.
+            api_key = _resolve_api_key("GEMINI_API_KEY") or _resolve_api_key("GOOGLE_AI_API_KEY")
 
     if kind == "ollama":
         from hachi.core.llm._ollama import OllamaClient
@@ -924,9 +926,6 @@ def create_llm_client(
 
     if kind == "gemini":
         # Google Gemini: official OpenAI-compatible endpoint (free tier).
-        # Falls back to GEMINI_API_KEY then GOOGLE_AI_API_KEY env vars.
-        if not api_key:
-            api_key = _resolve_api_key("GEMINI_API_KEY") or _resolve_api_key("GOOGLE_AI_API_KEY")
         return _openai_client(
             extra_headers,
             base_url=str(base_url or _OPENAI_COMPAT_PRESETS["gemini"]),

@@ -1033,7 +1033,7 @@ export interface paths {
         put?: never;
         /**
          * Post Provider
-         * @description Add a new named provider.
+         * @description Add a new named provider. Answers 409 if the name is taken.
          */
         post: operations["post_provider_config_providers_post"];
         delete?: never;
@@ -1748,7 +1748,7 @@ export interface paths {
         };
         /**
          * Get Spend Daily
-         * @description Return today's accumulated spend from the daily ledger plus configured caps.
+         * @description Return today's accumulated spend from the daily ledger plus the caps in force.
          */
         get: operations["get_spend_daily_spend_daily_get"];
         put?: never;
@@ -2041,12 +2041,38 @@ export interface components {
             command: string;
         };
         /**
+         * AllowedCommandResponse
+         * @description The command that was added or removed, and what is granted after that.
+         */
+        AllowedCommandResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Command */
+            command: string;
+            /** Modified */
+            modified: boolean;
+            granted?: components["schemas"]["GrantedAccessResponse"] | null;
+        };
+        /**
          * AllowedFolderRequest
          * @description Body for POST /config/permissions/folders (G1-T3).
          */
         AllowedFolderRequest: {
             /** Path */
             path: string;
+        };
+        /**
+         * AllowedFolderResponse
+         * @description The folder that was added or removed, and what is granted after that.
+         */
+        AllowedFolderResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Path */
+            path: string;
+            /** Modified */
+            modified: boolean;
+            granted?: components["schemas"]["GrantedAccessResponse"] | null;
         };
         /**
          * AlwaysAllowRequest
@@ -2086,6 +2112,16 @@ export interface components {
         AuthoringSourceSaveRequest: {
             /** Content */
             content: string;
+        };
+        /**
+         * AvailableVoicesResponse
+         * @description What the Voice page offers to choose from.
+         */
+        AvailableVoicesResponse: {
+            /** Tts Providers */
+            tts_providers: ("openai" | "elevenlabs")[];
+            /** Voices */
+            voices: string[];
         };
         /** Body_route_voice_transcribe_voice_transcribe_post */
         Body_route_voice_transcribe_voice_transcribe_post: {
@@ -2173,6 +2209,36 @@ export interface components {
             results: components["schemas"]["ConversationMatch"][];
         };
         /**
+         * DailySpendResponse
+         * @description Today's spending and the caps in force for new conversations.
+         *
+         *     Attributes:
+         *         spent_usd: What Hachi spent today, by the local date.
+         *         daily_cap_usd: The cap for one day, or None without one.
+         *         task_cap_usd: The cap for one task, or None without one.
+         *         date: Today's date in ISO format.
+         *         caps: Every cap in force, by its name in ``[limits]``.
+         *         cap_variables: The environment variable behind each cap that the settings don't have.
+         *         caps_notice: Why a variable can't be used, or None.
+         */
+        DailySpendResponse: {
+            /** Spent Usd */
+            spent_usd: number;
+            /** Daily Cap Usd */
+            daily_cap_usd: number | null;
+            /** Task Cap Usd */
+            task_cap_usd: number | null;
+            /** Date */
+            date: string;
+            caps: components["schemas"]["LimitsSettings"];
+            /** Cap Variables */
+            cap_variables: {
+                [key: string]: string;
+            };
+            /** Caps Notice */
+            caps_notice: string | null;
+        };
+        /**
          * ErasedMessages
          * @description Body of DELETE /memory/forgotten.
          */
@@ -2245,6 +2311,29 @@ export interface components {
             /** Turn Id */
             turn_id?: string | null;
         };
+        /**
+         * GrantedAccessResponse
+         * @description What Hachi may use without asking, at the safety level in force.
+         *
+         *     Attributes:
+         *         folders: The allowed folders. Empty when *all_folders* is true.
+         *         commands: The allowed commands. Empty when *all_commands* is true.
+         *         all_folders: Whether every folder is allowed that isn't blocked.
+         *         all_commands: Whether every command is allowed that isn't blocked.
+         *         runs_commands: Whether Hachi may run commands at all.
+         */
+        GrantedAccessResponse: {
+            /** Folders */
+            folders: string[];
+            /** Commands */
+            commands: string[];
+            /** All Folders */
+            all_folders: boolean;
+            /** All Commands */
+            all_commands: boolean;
+            /** Runs Commands */
+            runs_commands: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -2316,6 +2405,35 @@ export interface components {
             per_task_cap_usd?: number | null;
             /** Daily Cap Usd */
             daily_cap_usd?: number | null;
+        };
+        /**
+         * LimitsSettings
+         * @description Per-session / per-turn / per-day safety caps (None = unlimited).
+         *
+         *     Mirrors the optional ``[limits]`` TOML section that the gateway orchestrator
+         *     reads and the execution loop enforces, so a cap set via
+         *     ``hachi config-set session_cost_cap_usd`` is actually honored at runtime
+         *     (rather than written to a key nothing reads).
+         *
+         *     Field semantics:
+         *         max_daily_cost_usd:   Rolling calendar-day total spend cap (local date).
+         *                               Exposed to the frontend as ``daily_cap_usd``.
+         *         max_session_cost_usd: Per-individual-session cumulative cap.
+         *         max_turn_cost_usd:    Per-turn cap (frontend: ``per_task_cap_usd``).
+         *         max_session_tokens:   Per-session token limit.
+         *         max_turn_tokens:      Per-turn token limit.
+         */
+        LimitsSettings: {
+            /** Max Daily Cost Usd */
+            max_daily_cost_usd?: number | null;
+            /** Max Session Cost Usd */
+            max_session_cost_usd?: number | null;
+            /** Max Session Tokens */
+            max_session_tokens?: number | null;
+            /** Max Turn Cost Usd */
+            max_turn_cost_usd?: number | null;
+            /** Max Turn Tokens */
+            max_turn_tokens?: number | null;
         };
         /**
          * McpRegisterRequest
@@ -2728,7 +2846,7 @@ export interface components {
          * @description How a turn ended.
          * @enum {string}
          */
-        TurnOutcome: "finished" | "empty" | "spending_limit" | "step_limit" | "time_limit" | "cancelled" | "suspended" | "cut_off" | "broken_off";
+        TurnOutcome: "finished" | "empty" | "declined" | "spending_limit" | "step_limit" | "time_limit" | "cancelled" | "suspended" | "cut_off" | "broken_off";
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -2741,6 +2859,82 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * VoiceConfigBody
+         * @description Body for PUT /voice/config.
+         *
+         *     Only the fields that are sent change. Null or an empty text clears one.
+         */
+        VoiceConfigBody: {
+            /** Stt Provider */
+            stt_provider?: "openai" | null;
+            /** Stt Model */
+            stt_model?: string | null;
+            /** Stt Base Url */
+            stt_base_url?: string | null;
+            /** Stt Api Key Env */
+            stt_api_key_env?: string | null;
+            /** Tts Provider */
+            tts_provider?: ("openai" | "elevenlabs") | null;
+            /** Tts Model */
+            tts_model?: string | null;
+            /** Tts Base Url */
+            tts_base_url?: string | null;
+            /** Tts Api Key Env */
+            tts_api_key_env?: string | null;
+            /** Tts Voice */
+            tts_voice?: string | null;
+            /** Elevenlabs Api Key Env */
+            elevenlabs_api_key_env?: string | null;
+            /** Elevenlabs Voice Id */
+            elevenlabs_voice_id?: string | null;
+        };
+        /**
+         * VoiceConfigResponse
+         * @description The voice settings, with the names of the variables for keys and never a key.
+         *
+         *     A name that is really a key shows as ``***``.
+         *
+         *     Attributes:
+         *         tts_voice: The voice in force, saved or not.
+         *         stt_server: The address that recordings go to, or None when speech input is off.
+         *         tts_server: The address that text for speech goes to, or None when there is none.
+         *         configured: Whether speech works in at least one direction.
+         */
+        VoiceConfigResponse: {
+            /** Stt Provider */
+            stt_provider: string;
+            /** Stt Model */
+            stt_model: string | null;
+            /** Stt Base Url */
+            stt_base_url: string | null;
+            /** Stt Api Key Env */
+            stt_api_key_env: string | null;
+            /** Stt Server */
+            stt_server: string | null;
+            /**
+             * Tts Provider
+             * @enum {string}
+             */
+            tts_provider: "openai" | "elevenlabs";
+            /** Tts Model */
+            tts_model: string | null;
+            /** Tts Base Url */
+            tts_base_url: string | null;
+            /** Tts Api Key Env */
+            tts_api_key_env: string | null;
+            /** Tts Server */
+            tts_server: string | null;
+            /** Tts Voice */
+            tts_voice: string;
+            /** Elevenlabs Api Key Env */
+            elevenlabs_api_key_env: string | null;
+            /** Elevenlabs Voice Id */
+            elevenlabs_voice_id: string | null;
+            available: components["schemas"]["AvailableVoicesResponse"];
+            /** Configured */
+            configured: boolean;
         };
         /**
          * VoiceSpeakBody
@@ -4600,7 +4794,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AllowedFolderResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -4640,7 +4834,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AllowedFolderResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -4680,7 +4874,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AllowedCommandResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -4720,7 +4914,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AllowedCommandResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -6047,7 +6241,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DailySpendResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -6457,7 +6651,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["VoiceConfigResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -6478,9 +6672,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["VoiceConfigBody"];
             };
         };
         responses: {
@@ -6490,7 +6682,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["VoiceConfigResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */
