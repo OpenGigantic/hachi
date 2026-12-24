@@ -27,7 +27,8 @@ if TYPE_CHECKING:
     from hachi.core.sessions import SessionStore, Turn
     from hachi.jobs.queue import JobQueue
 
-_SAY_NOTHING = frozenset({"user", "now", "currently"})  # In a fact, which is about the user now.
+# In a fact, which is about the user now. The "s" is that of "user's".
+_SAY_NOTHING = frozenset({"user", "s", "now", "currently"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +93,7 @@ class Forgotten:
             user can read them in their conversations.
         copies: Other facts from these messages that said the same, which are gone too.
         left: The other facts that only these messages taught, by their ids.
+        similar: The ids of those that have a word of the forgotten one.
     """
 
     messages: tuple[SourceMessage, ...]
@@ -99,6 +101,7 @@ class Forgotten:
     kept: int
     copies: tuple[str, ...]
     left: Mapping[str, str]
+    similar: frozenset[str]
 
 
 def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgotten | None:
@@ -142,6 +145,9 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
         kept=len(repeats) + (0 if erase else len(messages)),
         copies=tuple(others[other_id].texts[0] for other_id in copies),
         left={name: other.texts[0] for name, other in others.items() if name not in copies},
+        similar=frozenset(
+            name for name, other in others.items() if _read_content(fact) & _read_content(other)
+        ),
     )
 
 
@@ -158,14 +164,18 @@ def _find_others(stores: Stores, fact_id: str, said: Collection[Turn]) -> dict[s
     return others
 
 
+def _read_content(fact: FactHistory) -> frozenset[str]:
+    return frozenset(read_words(fact.texts[0])) - _SAY_NOTHING
+
+
 def _is_copy(other: FactHistory, fact: FactHistory) -> bool:
     """Return whether two facts say the same in the same words.
 
     A tool and the search for facts can both save what a message says. If their words differ,
     only the user knows whether the other fact should go too (BB-848).
     """
-    words = [set(read_words(each.texts[0])) - _SAY_NOTHING for each in (other, fact)]
-    return bool(words[0]) and words[0] == words[1]
+    words = _read_content(fact)
+    return bool(words) and words == _read_content(other)
 
 
 def read_forgotten(stores: Stores) -> list[SourceMessage]:

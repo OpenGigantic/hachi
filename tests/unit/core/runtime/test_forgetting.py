@@ -428,6 +428,21 @@ def test_another_fact_of_the_message_stays_and_is_named(
     assert "said the same" not in answer
 
 
+def test_a_fact_about_something_else_is_not_offered_for_deletion(stores: Stores) -> None:
+    """BB-854: a model deleted the allergy too when only a phone number was to be forgotten."""
+    said = _say(stores, "My dentist is Dr. Rao, phone 555-0142. My daughter is allergic to nuts.")
+    _learn(said, "dentist", "User's dentist is Dr. Rao, phone 555-0142.")
+    _learn(said, "rao", "User can reach Dr. Rao at 555-0142.")
+    _learn(said, "nuts", "User's daughter is allergic to nuts.")
+
+    similar, _, others = delete_fact(stores.memory, "dentist").partition("something else. Keep")
+
+    assert "- (ID: profile:rao) User can reach Dr. Rao at 555-0142." in similar
+    assert "allergic" not in similar
+    assert "- User's daughter is allergic to nuts." in others
+    assert "profile:nuts" not in others
+
+
 def test_a_fact_is_found_by_its_name_alone(stores: Stores) -> None:
     """BB-836: the recalled facts name it without its file, so the model does too."""
     said = _say(stores, "I like tea.")

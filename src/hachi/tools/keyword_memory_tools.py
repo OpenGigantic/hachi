@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     from hachi.core.agent import ToolRegistry
     from hachi.core.memory import MemoryProvider
+    from hachi.core.runtime.forgetting import Forgotten
 
 
 _PROFILE_GROUPS: dict[str, Profile] = {"user_profile": "user", "agent_profile": "agent"}
@@ -227,11 +228,28 @@ def delete_fact(provider: MemoryProvider, fact_id: str) -> str:
         )
     for text in forgotten.copies:
         result += f"\nThis fact said the same and is gone too: {redact_text(text)}"
-    if forgotten.left:
-        left = [f"- (ID: {name}) {redact_text(text)}" for name, text in forgotten.left.items()]
-        result += "\nStill saved from the same message:\n" + "\n".join(left)
-        result += "\nDelete each one that also says what the user wants forgotten."
-    return result
+    return result + _list_what_is_left(forgotten)
+
+
+def _list_what_is_left(forgotten: Forgotten) -> str:
+    """Return the other facts of the message, those first that have a word of the forgotten one.
+
+    Without that, a model deleted all of them (BB-854).
+    """
+    similar, others = [], []
+    for name, text in forgotten.left.items():
+        if name in forgotten.similar:
+            similar.append(f"- (ID: {name}) {redact_text(text)}")
+        else:
+            others.append(f"- {redact_text(text)}")
+    listed = ""
+    if similar:
+        listed += "\nSimilar facts from the same message are still saved:\n" + "\n".join(similar)
+        listed += "\nDelete each one that also says what the user wants forgotten."
+    if others:
+        listed += "\nThese are about something else. Keep them unless the user wants them forgotten"
+        listed += " too:\n" + "\n".join(others)
+    return listed
 
 
 def search_facts(provider: MemoryProvider, query: str, top_k: int = 5) -> str:
