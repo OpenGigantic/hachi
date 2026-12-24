@@ -193,6 +193,7 @@ _CORE_TOOLS = frozenset(
         "query_file",
         "write_file",
         "edit_file",
+        "save_query_result",
         "search_skills",
         "peek_skill",
         "load_skill",

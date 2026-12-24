@@ -7,7 +7,7 @@ import io
 import re
 import sqlite3
 import unicodedata
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from itertools import chain
 from time import monotonic
@@ -38,6 +38,11 @@ _NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
 _ALLOWED_ACTIONS = frozenset({sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_RECURSIVE})
 
 
+def is_missing(cell: str) -> bool:
+    """Return whether a cell says that there is no value."""
+    return cell.lower() in _NO_VALUE
+
+
 class QueryError(HachiError):
     """A question can't be answered. The message tells the model why.
 
@@ -51,7 +56,7 @@ class QueryError(HachiError):
 
 
 @dataclass
-class _Column:
+class Column:
     """What the cells of one column have in common."""
 
     name: str
@@ -60,7 +65,7 @@ class _Column:
     amount: str = ""  # The first cell that is an amount, but not a number to calculate with.
 
     def add(self, cell: str) -> None:
-        if cell.lower() in _NO_VALUE:
+        if is_missing(cell):
             return
         self.values += 1
         if _NUMBER.fullmatch(cell):
@@ -87,14 +92,24 @@ class _Column:
 
 
 @dataclass
-class _Table:
+class Table:
     """A table in the text. Its rows are read again each time, and not kept."""
 
     name: str
     read_rows: Callable[[], Iterator[list[str]]]
     title: str = ""
-    columns: list[_Column] = field(default_factory=list)
+    separator: str = ","
+    has_names: bool = False  # Whether the first row holds the names of the columns.
+    columns: list[Column] = field(default_factory=list)
     count: int = 0
+
+    def cells(self) -> Iterator[list[str]]:
+        """Yield the rows below the names, each as long as the table is wide."""
+        rows = _filled(self)
+        if self.has_names:
+            next(rows, None)
+        for row in rows:
+            yield row + [""] * (len(self.columns) - len(row))
 
     def describe(self) -> str:
         title = f" (sheet {self.title!r})" if self.title else ""
@@ -103,8 +118,40 @@ class _Table:
         return f"{self.name}{title} has {self.count} {rows}: {columns}"
 
 
+@dataclass(frozen=True, slots=True)
+class Finding:
+    """What a question finds.
+
+    Attributes:
+        cursor: The rows, which are read while the question is open.
+        tables: The tables in the file.
+        described: The tables and columns that a question can use, in words from the file.
+    """
+
+    cursor: sqlite3.Cursor
+    tables: Sequence[Table]
+    described: str
+
+    @property
+    def columns(self) -> list[str]:
+        """The names of the columns that the question asks for."""
+        if self.cursor.description is None:
+            raise sqlite3.DatabaseError("not authorized")
+        return [str(column[0]) for column in self.cursor.description]
+
+
 def ask(text: str, sql: str, kind: str, names: Iterable[str] = ()) -> str:
     """Return the answer to *sql* as text, below a description of the tables.
+
+    The arguments and the errors are those of ``open_question``.
+    """
+    with open_question(text, sql, kind, names) as finding:
+        return f"{finding.described}\n\n{_show(finding)}"
+
+
+@contextmanager
+def open_question(text: str, sql: str, kind: str, names: Iterable[str] = ()) -> Iterator[Finding]:
+    """Ask *sql* about a text, and give its rows inside the block.
 
     The table ``lines`` holds each line with its number. A text that is a table is also the
     table ``data``, and further sheets of a workbook are ``data_2`` and so on.
@@ -131,28 +178,30 @@ def ask(text: str, sql: str, kind: str, names: Iterable[str] = ()) -> str:
         _add_names(db, "data" if tables else "lines", ("data", *names))
         _limit(db)
         try:
-            cursor = db.execute(sql)
-            answer = _show(cursor)
+            yield Finding(db.execute(sql), tables, described)
         # Before Python 3.12, a second statement is a warning.
         except (sqlite3.Error, sqlite3.Warning, OverflowError, ValueError) as exc:
             raise QueryError(_explain(exc), described) from exc
-    return f"{described}\n\n{answer}"
 
 
-def _find_tables(text: str, kind: str) -> Iterator[_Table]:
+def _find_tables(text: str, kind: str) -> Iterator[Table]:
     if kind == "csv":
         head = text.lstrip("\r\n").partition("\n")[0]
         delimiter = max(_DELIMITERS, key=head.count)
-        yield _Table("data", lambda: csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
+        yield Table(
+            "data",
+            lambda: csv.reader(io.StringIO(text, newline=""), delimiter=delimiter),
+            separator=delimiter,
+        )
     if kind == "sheets":
         for number, sheet in enumerate(text.removeprefix(_SHEET).split(f"\n{_SHEET}"), 1):
             title, _, cells = sheet.partition("\n")
             rows = [line.split("\t") for line in cells.split("\n")]
             name = "data" if number == 1 else f"data_{number}"
-            yield _Table(name, lambda rows=rows: iter(rows), title)  # type: ignore[misc]
+            yield Table(name, lambda rows=rows: iter(rows), title)  # type: ignore[misc]
 
 
-def _filled(table: _Table) -> Iterator[list[str]]:
+def _filled(table: Table) -> Iterator[list[str]]:
     """Yield the cells of each row that isn't empty."""
     for row in table.read_rows():
         cells = [cell.strip() for cell in row]
@@ -160,17 +209,17 @@ def _filled(table: _Table) -> Iterator[list[str]]:
             yield cells
 
 
-def _measure(table: _Table) -> bool:
+def _measure(table: Table) -> bool:
     """Read the names and kinds of the columns, or return False if it isn't a table."""
     rows = _filled(table)
     try:
         first = next(rows, [])
-        has_names = _holds_names(first)
+        table.has_names = _holds_names(first)
         width = len(first)
-        table.columns = [_Column("") for _ in first]
-        for row in rows if has_names else chain([first], rows):
+        table.columns = [Column("") for _ in first]
+        for row in rows if table.has_names else chain([first], rows):
             if len(row) > width:
-                table.columns += [_Column("") for _ in range(len(row) - width)]
+                table.columns += [Column("") for _ in range(len(row) - width)]
                 width = len(row)
             if width > _MOST_COLUMNS:
                 return False
@@ -179,7 +228,7 @@ def _measure(table: _Table) -> bool:
             table.count += 1
     except csv.Error:
         return False
-    names = _name_columns(first if has_names else [], width)
+    names = _name_columns(first if table.has_names else [], width)
     for column, name in zip(table.columns, names, strict=True):
         column.name = name
     return bool(table.columns)
@@ -221,17 +270,15 @@ def _quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def _fill(db: sqlite3.Connection, table: _Table) -> None:
+def _fill(db: sqlite3.Connection, table: Table) -> None:
     kinds = ", ".join(
         f"{_quote(column.name)} {'NUMERIC' if column.is_number else 'TEXT'}"
         for column in table.columns
     )
     db.execute(f"CREATE TABLE {table.name} ({kinds})")
     places = ", ".join("?" * len(table.columns))
-    rows = _filled(table)
-    names = [column.name for column in table.columns]
     sql = f"INSERT INTO {table.name} VALUES ({places})"  # noqa: S608 (constants)
-    db.executemany(sql, _values(rows, table, names))
+    db.executemany(sql, _values(table))
 
 
 def _add_names(db: sqlite3.Connection, table: str, names: Iterable[str]) -> None:
@@ -241,17 +288,11 @@ def _add_names(db: sqlite3.Connection, table: str, names: Iterable[str]) -> None
             db.execute(f"CREATE VIEW {_quote(name)} AS SELECT * FROM {table}")  # noqa: S608 (constant)
 
 
-def _values(
-    rows: Iterable[list[str]], table: _Table, names: Sequence[str]
-) -> Iterator[list[str | None]]:
-    """Yield the rows below the names, each as long as the table is wide."""
-    for number, row in enumerate(rows):
-        if number == 0 and _holds_names(row):
-            continue
-        cells = row + [""] * (len(names) - len(row))
+def _values(table: Table) -> Iterator[list[str | None]]:
+    for row in table.cells():
         yield [
-            None if not cell or (column.is_number and cell.lower() in _NO_VALUE) else cell
-            for cell, column in zip(cells, table.columns, strict=True)
+            None if not cell or (column.is_number and is_missing(cell)) else cell
+            for cell, column in zip(row, table.columns, strict=True)
         ]
 
 
@@ -281,31 +322,36 @@ def _split_part(text: object, separator: object, number: object) -> str | None:
     return parts[index] if place and 0 <= index < len(parts) else ""
 
 
-def _show(cursor: sqlite3.Cursor) -> str:
-    if cursor.description is None:
-        raise sqlite3.DatabaseError("not authorized")
-    lines = [" | ".join(str(column[0]) for column in cursor.description)]
+def _show(finding: Finding) -> str:
+    lines = [" | ".join(finding.columns)]
     size = 0
-    for row in cursor:
+    for row in finding.cursor:
         line = " | ".join(_show_cell(cell) for cell in row)
         size += len(line) + 1
         if len(lines) > _MOST_ROWS or size > _MOST_CHARS:
             lines.append(
-                f"Only the first {len(lines) - 1} rows are shown. Ask for totals, or use LIMIT "
-                "and OFFSET for the rest."
+                f"Only the first {len(lines) - 1} rows are shown. Ask for totals, put all rows "
+                "in a file with save_query_result, or use LIMIT and OFFSET for the rest."
             )
-            break
+            return "\n".join(lines)
         lines.append(line)
-    return "\n".join(lines) if len(lines) > 1 else f"{lines[0]}\nNo rows."
+    count = len(lines) - 1
+    lines.append(f"({count} {'row' if count == 1 else 'rows'})" if count else "No rows.")
+    return "\n".join(lines)
 
 
-def _show_cell(value: object) -> str:
+def write_value(value: object) -> str:
+    """Return a value as text, without the noise at the end of a calculated number."""
     if value is None:
         return ""
     if isinstance(value, float):
         value = round(value, 10)
         return str(int(value)) if value.is_integer() and abs(value) < 1e15 else str(value)
-    text = " ".join(str(value).split())
+    return str(value)
+
+
+def _show_cell(value: object) -> str:
+    text = " ".join(write_value(value).split())
     return text if len(text) <= _MOST_CELL_CHARS else f"{text[:_MOST_CELL_CHARS]}..."
 
 

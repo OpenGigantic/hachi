@@ -150,6 +150,7 @@ def annotate_dry_run_step(step: WorkflowStep) -> WorkflowStep:
         "create_calendar_event",
         "delete_file",
         "edit_file",
+        "save_query_result",
         "write_file",
         "create_notion_page",
     }

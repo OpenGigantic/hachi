@@ -141,7 +141,9 @@ def _raw_write_file(path: str, content: str) -> str:
         with open(target, "w", encoding="utf-8") as f:
             f.write(content)
         note = " It had another encoding before, and is saved as UTF-8 now." if is_converted else ""
-        return f"Successfully wrote {len(content)} characters to '{target}'.{note}"
+        count = content.count("\n") + (content[-1:] not in {"", "\n"})
+        size = f"{len(content)} characters in {count} {'line' if count == 1 else 'lines'}"
+        return f"Successfully wrote {size} to '{target}'.{note}"
     except Exception as e:
         return f"Error writing file: {str(e)}"
 
@@ -288,23 +290,31 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[...
         except UnusableNameError as exc:
             return f"Error: {exc}"
         content = repair_text(content)
-        result = gate.check_path(str(normalized), "write")
-        if not result.allowed:
-            return f"Permission Denied: {result.reason}"
+        if (refusal := find_write_refusal(gate, normalized)) is not None:
+            return refusal
         content_bytes = len(content.encode("utf-8"))
         if content_bytes > gate.max_file_size_bytes:
             return _TOO_LARGE_TO_WRITE
-        if normalized.exists() and not normalized.is_file():
-            return f"Error: '{normalized}' is not a regular file."
-        if problem := find_format_problem(normalized):
-            return f"Error: {problem}"
-        failure = _take_snapshot(checkpoints, normalized, "write_file")
+        failure = take_snapshot(checkpoints, normalized, "write_file")
         return failure or _raw_write_file(str(normalized), content)
 
     return guarded_write_file
 
 
-def _take_snapshot(checkpoints: CheckpointManager | None, path: Path, label: str) -> str | None:
+def find_write_refusal(
+    gate: PermissionGate | InteractivePermissionGate, target: Path
+) -> str | None:
+    """Return why no text may be written to *target*, or None if it may."""
+    result = gate.check_path(str(target), "write")
+    if not result.allowed:
+        return f"Permission Denied: {result.reason}"
+    if target.exists() and not target.is_file():
+        return f"Error: '{target}' is not a regular file."
+    problem = find_format_problem(target)
+    return f"Error: {problem}" if problem else None
+
+
+def take_snapshot(checkpoints: CheckpointManager | None, path: Path, label: str) -> str | None:
     """Keep the file as it is before a tool changes it, or return why that failed.
 
     A failed checkpoint must NOT be silently ignored. If we cannot take a snapshot, we refuse
@@ -351,7 +361,7 @@ def _make_edit_file(
             data = text.encode("utf-8")
             if gate and len(data) > gate.max_file_size_bytes:
                 return _TOO_LARGE_TO_WRITE
-            failure = _take_snapshot(checkpoints, target, "edit_file")
+            failure = take_snapshot(checkpoints, target, "edit_file")
             if failure is None:
                 target.write_bytes(data)
         except (UnusableNameError, EditError) as exc:

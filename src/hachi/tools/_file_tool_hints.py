@@ -8,7 +8,10 @@ _DOCUMENT_WORDS = re.compile(
     r"pdf|docx|xlsx|openpyxl|reportlab|weasyprint|pandoc|libreoffice|soffice|enscript|groff",
     re.IGNORECASE,
 )
-_CALCULATE = "query_file counts, sums, sorts, and filters what is in a file, and finds duplicates."
+_CALCULATE = (
+    "query_file counts, sums, sorts, and filters what is in a file, and finds duplicates. "
+    "save_query_result puts what it finds into another file."
+)
 _WRITE_DOCUMENT = (
     "Don't look for other programs. For a new Word document or PDF, save a .html file with "
     "write_file, which Word opens and a browser prints as a PDF. For a spreadsheet, save a .csv "

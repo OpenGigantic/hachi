@@ -48,6 +48,7 @@ _USE_THE_FILES = frozenset(
         "rollback_changes",
         "run_shell_script",
         "run_terminal_command",
+        "save_query_result",
         "write_file",
     }
 )

@@ -654,3 +654,4 @@ tests/integration/test_refused_pictures.py,LLM & Providers
 tests/unit/core/config/test_time_zones.py,Configuration & Onboarding
 tests/integration/test_keys_without_a_keychain.py,Security & Trust
 tests/integration/test_rate_limit_waits.py,LLM & Providers
+tests/unit/tools/test_saved_queries.py,Files & Workspace

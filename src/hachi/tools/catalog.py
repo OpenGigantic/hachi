@@ -41,7 +41,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         name="file_query",
-        register_fn=lambda d: register_file_query(d.tool_registry, d.gate),
+        register_fn=lambda d: register_file_query(
+            d.tool_registry, d.gate, checkpoints=d.checkpoint_manager
+        ),
     ),
     ToolSpec(
         name="og",

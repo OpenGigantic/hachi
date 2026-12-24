@@ -8336,3 +8336,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `replace_passage` counts with a look ahead, and every line end that `read_file` turns into a line feed matches one.
 - Avoid: Count overlapping places when a passage has to be unique.
 - Locked by: `test_places_that_overlap_count_as_more_than_one`, `test_a_passage_across_old_line_ends_is_found`.
+
+### BB-793: Rows for a new file went through the model, which lost or miscounted some
+
+- Symptom: Asked to sort, filter, or clean a file, sarvam-105b got it right in 5 of 9 runs.
+  It read the rows with `query_file` and wrote all of them again with `write_file`, and lines were lost on the way.
+  It also told the user a wrong number of rows, such as 38 for a file with 69.
+  More than 200 rows couldn't be saved at all.
+- Root cause: No tool could put rows from one file into another.
+  Neither `query_file` nor `write_file` said how many rows there were.
+- Fix: `save_query_result` saves everything that a question finds, with the permission checks and the undo of `write_file`.
+  Numbers, missing values, separators, and line ends stay as they are in the source.
+  `query_file` ends with the number of rows, and `write_file` names the number of lines.
+- Avoid: Don't let a model copy data by hand.
+  Tell it the figures that it's likely to report.
+- Locked by: `tests/unit/tools/test_saved_queries.py`, `test_the_answer_counts_the_lines`.

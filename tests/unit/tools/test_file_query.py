@@ -46,8 +46,10 @@ def files(tmp_path: Path) -> _Files:
 
 
 def _rows(answer: str) -> list[str]:
-    """Return the lines below the description of the table, without the label's end."""
-    return answer.split("\n\n", 1)[1].splitlines()[:-1]
+    """Return the lines below the description of the table, without the count and the label."""
+    *rows, count, _label = answer.split("\n\n", 1)[1].splitlines()
+    assert count == f"({len(rows) - 1} {'row' if len(rows) == 2 else 'rows'})"
+    return rows
 
 
 def test_a_table_is_summed_by_its_column_names(files: _Files) -> None:
@@ -216,6 +218,7 @@ def test_a_long_answer_says_that_it_is_cut(files: _Files) -> None:
     answer = files.ask("n.txt", "x\n" * 5_000, "SELECT number FROM lines")
 
     assert "Only the first 200 rows are shown" in answer
+    assert "save_query_result" in answer
     assert len(answer) < 8_000
 
 

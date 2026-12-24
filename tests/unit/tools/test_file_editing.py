@@ -204,6 +204,17 @@ def test_a_passage_across_old_line_ends_is_found(desk: Desk) -> None:
     assert file.read_bytes() == b"1\r2\r3"
 
 
+@pytest.mark.parametrize(
+    ("content", "lines"),
+    [("a\nb\n", "2 lines"), ("a\nb", "2 lines"), ("a", "1 line"), ("", "0 lines")],
+)
+def test_the_answer_counts_the_lines(desk: Desk, content: str, lines: str) -> None:
+    """BB-793: sarvam-105b wrote 69 rows, and told the user that there were 38."""
+    answer = desk.call("write_file", path=str(desk.folder / "rows.txt"), content=content)
+
+    assert f"Successfully wrote {len(content)} characters in {lines} to" in answer
+
+
 def test_a_missing_file_and_a_folder_are_named(desk: Desk) -> None:
     assert "does not exist" in desk.edit(desk.folder / "absent.txt", "a", "b")
     assert "not a regular file" in desk.edit(desk.folder, "a", "b")
