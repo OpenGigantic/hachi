@@ -6253,3 +6253,25 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Use `_agents_of` or `_every_agent` for what has to reach a running turn.
   `_agents` has only the agents for the next one.
 - Locked by: `tests/integration/test_endings_after_a_settings_change.py`.
+
+### BB-581: An OpenAI client got a 400 when the gateway stopped its request
+
+- Symptom: When the gateway stopped during a chat completion, the client got a 400 with `Unknown session_id`, which blames the request, instead of the 503 with the code `cancelled`.
+- Root cause: The shutdown removes the request's agent first, and the endpoint still read the turn's events from it.
+  That raised the error for a session that never existed, before the endpoint looked at the turn's outcome.
+- Fix: A stopping runtime says that it is stopping when it has no agent for an id, and the endpoint takes that for the end of the events.
+- Avoid: Don't use the error for an unknown id when the runtime has thrown the agent away itself.
+- Locked by: `test_an_openai_client_learns_that_its_request_was_stopped`.
+
+### BB-582: A stopping gateway started new sessions and paid answers
+
+- Symptom: While `hachi serve` ended its sessions, which can take seconds, a new session or an OpenAI request got a new agent and a paid answer, and a long answer was cut off with a 500 error.
+  A message to an open session got a 400 with `Unknown session_id`.
+  So did a message that waited for the answer before it, and it wasn't saved.
+- Root cause: The runtime had no state for stopping.
+  It emptied its list of agents, and then took new ones, which nobody shut down.
+- Fix: `TurnGate` closes before the first turn is stopped.
+  After that, a new session or message gets a 503 with the code `service_unavailable`, also when its agent was still starting.
+  The shutdown then waits until every message that came in before has its answer.
+- Avoid: Close the entrance before you empty the room.
+- Locked by: `tests/integration/test_requests_while_the_gateway_stops.py`.

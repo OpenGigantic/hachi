@@ -165,7 +165,7 @@ from hachi.tools.search_tools import register_search_tools_for
 logger = logging.getLogger(__name__)
 
 # A stopped turn that is still connecting to its model ends after up to 10 seconds.
-_LAST_TURN_SECONDS = 12.0
+LAST_TURN_SECONDS = 12.0
 
 
 @dataclass(slots=True)
@@ -1279,7 +1279,7 @@ class AgentSession:
 
     def _wait_for_last_turn(self) -> None:
         """Let a turn that runs in another thread save what it has, before the store closes."""
-        if self._chat_lock.acquire(timeout=_LAST_TURN_SECONDS):
+        if self._chat_lock.acquire(timeout=LAST_TURN_SECONDS):
             self._chat_lock.release()
         else:
             logger.warning("shutdown: the last turn didn't end in time, so it isn't saved")

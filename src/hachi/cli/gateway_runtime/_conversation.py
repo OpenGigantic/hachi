@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from operator import attrgetter
 from typing import TYPE_CHECKING
 
 from hachi.core.llm import Message
 from hachi.gateway._session_conversation import count_other_turns
 
 if TYPE_CHECKING:
+    from hachi.core.events import SessionStateSnapshot
     from hachi.gateway.orchestrator import AgentSession
 
 logger = logging.getLogger(__name__)
@@ -58,6 +60,24 @@ def catch_up(fresh: AgentSession) -> None:
             fresh.before_first_turn.catch_up()
         except Exception:  # The turn has its answer, which a failed report must not replace.
             logger.exception("A replaced agent's last turn isn't in its session's report")
+
+
+def session_state_of(agent: AgentSession, agents: list[AgentSession]) -> SessionStateSnapshot:
+    """Return what a session does, with what it has cost so far.
+
+    Each agent counts from what the session had cost when that agent started, so the one that
+    answers has the highest total.
+
+    Args:
+        agent: The session's agent.
+        agents: The same one, and those that it replaces and that can still answer.
+    """
+    state = agent.snapshot_session_state()
+    states = [state, *(each.snapshot_session_state() for each in agents if each is not agent)]
+    spent = max(states, key=attrgetter("estimated_cost_usd"))
+    return replace(
+        state, total_tokens=spent.total_tokens, estimated_cost_usd=spent.estimated_cost_usd
+    )
 
 
 @dataclass(frozen=True, slots=True)

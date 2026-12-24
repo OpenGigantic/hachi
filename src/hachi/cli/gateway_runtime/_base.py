@@ -6,18 +6,24 @@ import logging
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from itertools import chain
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from hachi.cli.gateway_runtime._conversation import carry_session, catch_up, share_events
+from hachi.cli.gateway_runtime._conversation import (
+    carry_session,
+    catch_up,
+    session_state_of,
+    share_events,
+)
 from hachi.cli.gateway_runtime._deleted_session import forget_late_writes, forget_session
 from hachi.cli.gateway_runtime._ownership import run_with_session_store
+from hachi.cli.gateway_runtime._turn_gate import TurnGate
 from hachi.core.config import get_hachi_paths
 from hachi.core.security import get_approval_registry
 from hachi.core.sessions import SessionStore
 from hachi.gateway.control_plane import ConnectRequest, GatewayEvent, GatewayProtocolError
-from hachi.gateway.orchestrator import AgentSession, boot_agent
+from hachi.gateway.orchestrator import LAST_TURN_SECONDS, AgentSession, boot_agent
 from hachi.gateway.schedule_service import ScheduleService
 
 _logger = logging.getLogger(__name__)
@@ -102,6 +108,7 @@ class _RuntimeBase:
         self._revert_snapshots: dict[str, str] = {}
         self._authoring_lock = threading.Lock()
         self._schedules = ScheduleService(boot_agent, on_event)
+        self._gate = TurnGate()
 
     def _replace_agent(
         self,
@@ -208,6 +215,7 @@ class _RuntimeBase:
         with self._agents_lock:
             agent = self._agents.get(session_id)
         if agent is None:
+            self._gate.check()
             raise GatewayProtocolError("Unknown session_id")
         return agent
 
@@ -226,7 +234,11 @@ class _RuntimeBase:
             session_id: The gateway session being registered.
             req: The client's request, which says where the session's messages come from.
             resume_session_id: Prior session to replay, if any.
+
+        Raises:
+            GatewayUnavailableError: If Hachi is stopping, or began to while the agent booted.
         """
+        self._gate.check()
         with self._agents_lock:
             if resume_session_id is None:
                 pending = self._pending_resume_session_id
@@ -264,6 +276,7 @@ class _RuntimeBase:
                 self._session_lifecycle_tokens.get(session_id) is lifecycle_token
                 and self._agents.get(session_id) is previous_agent
                 and self._chat_locks.get(session_id) is session_lock
+                and not self._gate.is_closed
             )
             if installed:
                 self._replace_agent(
@@ -274,6 +287,7 @@ class _RuntimeBase:
             self._shut_down_idle_agents(session_lock)
         else:
             _shutdown_agent(agent, session_id, "stale connection registration")
+            self._gate.check()
 
     def close_connection(self, session_id: str) -> None:
         """Deregister a session and defer shutdown until its active turn ends.
@@ -319,7 +333,11 @@ class _RuntimeBase:
 
         Returns:
             The registered agent, or None if boot fails or closure wins the race.
+
+        Raises:
+            GatewayUnavailableError: If Hachi is stopping, or began to while the agent booted.
         """
+        self._gate.check()
         with self._agents_lock:
             lifecycle_token = self._session_lifecycle_tokens.get(session_id)
             created_lifecycle_token = lifecycle_token is None
@@ -355,6 +373,7 @@ class _RuntimeBase:
                 self._session_lifecycle_tokens.get(session_id) is lifecycle_token
                 and self._agents.get(session_id) is previous_agent
                 and self._chat_locks.get(session_id) is session_lock
+                and not self._gate.is_closed
             )
             if installed:
                 self._replace_agent(
@@ -366,6 +385,7 @@ class _RuntimeBase:
             return agent
 
         _shutdown_agent(agent, session_id, "stale session rehydration")
+        self._gate.check()
         return None
 
     def _reload_agents(self) -> None:
@@ -395,7 +415,7 @@ class _RuntimeBase:
 
             carry_session(old, fresh)
             with self._agents_lock:
-                replaced = self._agents.get(session_id) is old
+                replaced = self._agents.get(session_id) is old and not self._gate.is_closed
                 if replaced:
                     self._replace_agent(
                         session_id, fresh, old, session_lock, "agent reload replacement"
@@ -489,26 +509,11 @@ class _RuntimeBase:
         ]
 
     def session_state(self, session_id: str) -> dict[str, Any]:
-        """Return what the session does, and what it has cost.
-
-        Each of its agents counts from what the session had cost when that agent started, so
-        the one that answers has the highest total.
-        """
-        state = self._get_agent(session_id).snapshot_session_state()
+        """Return what the session does, and what it has cost."""
+        agent = self._get_agent(session_id)
         with self._agents_lock:
             agents = self._agents_of(session_id)
-        spent = max(
-            (agent.snapshot_session_state() for agent in agents),
-            key=lambda one: one.estimated_cost_usd,
-            default=state,
-        )
-        return asdict(
-            replace(
-                state,
-                total_tokens=spent.total_tokens,
-                estimated_cost_usd=spent.estimated_cost_usd,
-            )
-        )
+        return asdict(session_state_of(agent, agents))
 
     def _with_session_store(
         self, fn: Callable[[SessionStore], _T], *, create_if_missing: bool = True
@@ -562,15 +567,27 @@ class _RuntimeBase:
         all_events.sort(key=lambda item: str(item.get("timestamp", "")))
         return all_events[-limit:]
 
+    def _begin_shutdown(self) -> None:
+        """Take nothing new, and stop every turn, before anything waits for one (BB-560)."""
+        self._gate.close()
+        with self._agents_lock:
+            agents = self._every_agent()
+        for agent in agents:
+            agent.end_turns()
+
     def shutdown(self) -> None:
+        """Stop every turn, save it, and shut down the agents.
+
+        A message that came in before gets its answer, which says that Hachi stopped.
+        """
+        self._begin_shutdown()
         self._schedules.stop()
+        self._gate.wait_until_empty(LAST_TURN_SECONDS)
         with self._agents_lock:
             agents = self._every_agent()
             retired = self._retired()
             self._agents.clear()
             self._retiring_agents.clear()
-        for agent in agents:
-            agent.end_turns()  # All of them first, so that the waits don't add up (BB-560).
         # A retired agent saves its turn before the agent that has its session now ends it.
         for agent in agents:
             _shutdown_agent(agent, None, "runtime shutdown")

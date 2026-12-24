@@ -23,7 +23,7 @@ from hachi.cli.gateway_runtime._ownership import _OwnershipMixin
 from hachi.cli.gateway_runtime._resume import _ResumeMixin
 from hachi.gateway._turn_log import REQUEST_SURFACE
 from hachi.gateway.control_plane import GatewayProtocolError
-from hachi.gateway.orchestrator import boot_agent
+from hachi.gateway.orchestrator import LAST_TURN_SECONDS, boot_agent
 
 if TYPE_CHECKING:
     from hachi.gateway.control_plane import ConnectRequest
@@ -59,11 +59,17 @@ class _RequestsMixin(_OwnershipMixin, _ResumeMixin):
         if not req or req.surface != REQUEST_SURFACE:
             super().register_connection(session_id, req, resume_session_id)
             return
+        self._gate.check()
         agent = boot_agent(on_event=self._on_event, session_id=session_id)
         agent.surface = req.surface
         agent.memory.hold_conversation(list(req.history))
         with self._agents_lock:
-            self._requests[session_id] = _Request(agent)
+            is_stopping = self._gate.is_closed
+            if not is_stopping:
+                self._requests[session_id] = _Request(agent)
+        if is_stopping:
+            self._end_request(session_id, agent)
+            self._gate.check()
 
     def set_session_owner(self, session_id: str, owner_token_hash: str) -> str | None:
         """Save whose session this is, also for the agent of a request."""
@@ -74,14 +80,19 @@ class _RequestsMixin(_OwnershipMixin, _ResumeMixin):
         return None  # Nobody learns the saved id, so the owner cache doesn't need it.
 
     def chat(self, session_id: str, prompt: str) -> str:
-        """Send *prompt* to the session's agent and return the reply."""
-        request = self._find_request(session_id)
-        if request is None:
-            return super().chat(session_id, prompt)
-        with request.turn:
-            if self._find_request(session_id) is None:
-                raise GatewayProtocolError("Unknown session_id")
-            return request.agent.chat(prompt)
+        """Send *prompt* to the session's agent and return the reply.
+
+        Raises:
+            GatewayUnavailableError: If Hachi is stopping. Nothing was started or saved.
+        """
+        with self._gate.message():
+            request = self._find_request(session_id)
+            if request is None:
+                return super().chat(session_id, prompt)
+            with request.turn:
+                if self._find_request(session_id) is None:
+                    raise GatewayProtocolError("Unknown session_id")
+                return request.agent.chat(prompt)
 
     def interrupt_session(self, session_id: str) -> dict[str, Any]:
         """Stop the session's turn within about a second."""
@@ -127,17 +138,27 @@ class _RequestsMixin(_OwnershipMixin, _ResumeMixin):
 
     def shutdown(self) -> None:
         """Stop every agent, and delete the rows of the requests."""
+        self._begin_shutdown()
+        self._gate.wait_until_empty(LAST_TURN_SECONDS)
         with self._agents_lock:
             requests = dict(self._requests)
             self._requests.clear()
-            agents = [*self._every_agent(), *(request.agent for request in requests.values())]
-        for agent in agents:
-            agent.end_turns()  # All of them first, so that the waits don't add up (BB-560).
         for session_id, request in requests.items():
-            _shutdown_agent(request.agent, session_id, "runtime shutdown")
-            if request.agent._session_id:
-                super().delete_session_record(request.agent._session_id)
+            self._end_request(session_id, request.agent)
         super().shutdown()
+
+    def _begin_shutdown(self) -> None:
+        super()._begin_shutdown()
+        with self._agents_lock:
+            requests = list(self._requests.values())
+        for request in requests:
+            request.agent.end_turns()
+
+    def _end_request(self, session_id: str, agent: AgentSession) -> None:
+        """Shut down a request's agent, and delete its row, for a gateway that stops."""
+        _shutdown_agent(agent, session_id, "runtime shutdown")
+        if agent._session_id:
+            super().delete_session_record(agent._session_id)
 
     def _get_agent(self, session_id: str) -> AgentSession:
         request = self._find_request(session_id)

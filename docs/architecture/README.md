@@ -178,7 +178,8 @@ The TUI and gateway consume these via `RuntimeReadModels`, so there is no direct
 
 FastAPI control plane exposing:
 
-- `POST /sessions`: create a session (lazy-boots the agent)
+- `POST /sessions`: create a session (lazy-boots the agent).
+  While the gateway stops, it answers this and every new message with a 503, `service_unavailable`, and starts nothing.
 - `POST /sessions/{id}/messages`: send a message; returns JSON.
   After a restart, the owner's first message to a saved session starts its agent again.
   `outcome` says how the turn ended, and `notice` says why when there is no answer from the model.
