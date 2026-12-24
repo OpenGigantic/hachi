@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+import httpx
 import keyring
 import pytest
 from keyring.backends import fail
@@ -12,7 +13,8 @@ from typer.testing import CliRunner, Result
 
 from hachi.cli.main import app
 from hachi.core.config import get_hachi_paths
-from hachi.core.security import create_default_secret_store
+from hachi.core.security import create_default_secret_store, write_dotenv_value
+from hachi.integrations.oauth_flow import OAuthTokenStore, store_apikey_credential
 from tests.integration.gateway_restarts import run_gateway, run_world
 
 KEY = "sk-made-up-value"
@@ -256,3 +258,77 @@ def test_a_locked_keychain_doesnt_fail_the_delete_of_an_encrypted_key(
 
     assert result.exit_code == 0, result.output
     assert not is_kept(monkeypatch)
+
+
+@pytest.fixture
+def web_requests(no_keychain: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[httpx.Client]:
+    """The gateway of a computer whose encrypted file can't be opened."""
+    # The app builds this store when it starts, which the suite did in another home.
+    tokens = OAuthTokenStore(create_default_secret_store())
+    monkeypatch.setattr("hachi.integrations.oauth_flow._flow._token_store", tokens)
+    with run_world() as world, run_gateway() as gateway:
+        form = {"name": "other", "kind": "openai-compatible", "model": "m", "api_key": KEY}
+        with monkeypatch.context() as at_save:
+            at_save.setenv("HACHI_SECRET_PASSPHRASE", RIGHT)
+            create_default_secret_store().set("oauth2.github", '{"access_token": "made-up"}')
+            store_apikey_credential("tavily", "tavily_api_key", KEY)
+            added = gateway.http.post(
+                "/config/providers", json={**form, "base_url": world.base_url}
+            )
+        assert added.status_code == 200, added.text
+        yield gateway.http
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "name"),
+    [
+        ("POST", "/integrations/github/disconnect", "oauth2.github"),
+        ("DELETE", "/integrations/tavily/credentials", "apikey.tavily.tavily_api_key"),
+        ("DELETE", "/config/providers/other", "provider.other.api_key"),
+    ],
+)
+def test_a_route_that_cant_delete_a_key_says_so(
+    web_requests: httpx.Client,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    path: str,
+    name: str,
+) -> None:
+    """BB-804: one route said that the key wasn't saved, and two answered 200."""
+    refused = web_requests.request(method, path)
+
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["code"] == "key_store_unusable"
+    assert "wasn't deleted" in refused.json()["message"]
+    assert "HACHI_SECRET_PASSPHRASE" in refused.json()["message"]
+    assert KEY not in refused.text
+    assert is_kept(monkeypatch, name)
+
+    if name != "oauth2.github":  # That store read the passphrase when it was built.
+        assert web_requests.request(method, path).status_code == 200
+        assert not is_kept(monkeypatch, name)
+
+
+def test_a_provider_stays_until_its_key_is_deleted(web_requests: httpx.Client) -> None:
+    """BB-804: without the provider, no route could delete the key that it left."""
+    web_requests.delete("/config/providers/other")
+
+    assert '"other"' in web_requests.get("/config/providers").text
+
+
+def test_the_other_fields_of_a_connector_are_cleared(
+    no_keychain: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-804: a field that can't be cleared is reported after the others are gone."""
+    fields = ("META_WHATSAPP_TOKEN", "META_WHATSAPP_PHONE_ID")
+    stuck, other = (f"apikey.whatsapp.{field}" for field in fields)
+    save_encrypted(monkeypatch, stuck)
+    monkeypatch.delenv("HACHI_SECRET_PASSPHRASE")
+    own_line = get_hachi_paths().config_dir / ".env"
+    write_dotenv_value(own_line, other, KEY)
+
+    with run_world(), run_gateway() as gateway:
+        response = gateway.http.delete("/integrations/whatsapp/credentials")
+
+    assert response.status_code == 400, response.text
+    assert KEY not in own_line.read_text(encoding="utf-8")

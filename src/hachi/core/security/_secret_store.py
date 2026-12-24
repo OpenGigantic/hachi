@@ -5,8 +5,9 @@ import hashlib
 import json
 import logging
 import os
+from functools import partial
 from pathlib import Path
-from typing import Literal, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, cast
 
 import keyring
 from cryptography.fernet import Fernet, InvalidToken
@@ -15,7 +16,13 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from hachi.core.config import HachiPaths, ensure_directories, get_hachi_paths, read_env
 from hachi.core.errors import ConfigError
-from hachi.core.security._key_deletion import delete_from_stores, explaining_keychain_refusals
+from hachi.core.security._dotenv_store import DotenvSecretStore
+from hachi.core.security._key_deletion import (
+    delete_env_copy,
+    delete_from_stores,
+    explaining_keychain_refusals,
+)
+from hachi.core.security._key_records import add_store, find_record, remove_store
 from hachi.core.security._key_store_errors import (
     KeyKeptError,
     LockedFileError,
@@ -23,6 +30,9 @@ from hachi.core.security._key_store_errors import (
     WrongPassphraseError,
 )
 from hachi.core.storage import atomic_write_json, quarantine_corrupt_file
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +69,8 @@ class SecretMetadata(TypedDict, total=False):
     backend: str
     updated_at: str
     labels: dict[str, str]
+    earlier: list[str]
+    lists_every_store: bool
 
 
 class SecretStore(Protocol):
@@ -95,12 +107,15 @@ class _MetadataStore:
 
     def upsert(self, name: str, metadata: SecretMetadata) -> None:
         payload = self._load()
-        payload[name] = metadata
+        payload[name] = add_store(payload.get(name), metadata)
         self._save(payload)
 
-    def delete(self, name: str) -> None:
+    def delete(self, name: str, backend: str) -> None:
+        """Take *backend* out of the record of *name*, which goes with its last store."""
         payload = self._load()
-        payload.pop(name, None)
+        row = remove_store(payload.pop(name, None), backend)
+        if row is not None:
+            payload[name] = row
         self._save(payload)
 
     def all(self) -> list[SecretMetadata]:
@@ -296,7 +311,7 @@ class KeyringSecretStore:
         with explaining_keychain_refusals():
             self._delete_entries(name)
         if self._metadata is not None:
-            self._metadata.delete(name)
+            self._metadata.delete(name, "keyring")
 
     def _delete_entries(self, name: str) -> None:
         raw = self._kget(name)
@@ -437,10 +452,10 @@ class EncryptedFileSecretStore:
         # Without a passphrase and without saved keys, there is nothing to rewrite.
         if self._require_passphrase_for_saved_keys() or self._passphrase:
             payload = self._decrypt_all()
-            payload.pop(name, None)
-            self._encrypt_all(payload)
+            if payload.pop(name, None) is not None:
+                self._encrypt_all(payload)
         if self._metadata is not None:
-            self._metadata.delete(name)
+            self._metadata.delete(name, "encrypted_file")
 
     def list_metadata(self) -> list[SecretMetadata]:
         if self._metadata is None:
@@ -471,9 +486,12 @@ class EncryptedFileSecretStore:
 
 
 class CompositeSecretStore:
-    def __init__(self, primary: SecretStore, fallback: SecretStore):
+    def __init__(
+        self, primary: SecretStore, fallback: SecretStore, env_file: SecretStore | None = None
+    ):
         self._primary = primary
         self._fallback = fallback
+        self._env_file = env_file
 
     def get(self, name: str) -> str | None:
         try:
@@ -512,18 +530,20 @@ class CompositeSecretStore:
         self._fallback.set(name, value, metadata)
 
     def delete(self, name: str) -> None:
-        """Delete *name* from both stores, as ``delete_from_stores`` describes."""
-        stores = {"keyring": self._primary, "encrypted_file": self._fallback}
-        delete_from_stores(name, stores, self._saved_backend(name))
+        """Delete *name* from every store, as ``delete_from_stores`` describes."""
+        row = find_record(self.list_metadata(), name)
+        deletions = {"keyring": self._primary.delete, "encrypted_file": self._fallback.delete}
+        if self._env_file is not None:
+            deletions["dotenv"] = partial(delete_env_copy, env_file=self._env_file, row=row)
+        delete_from_stores(name, deletions, row)
 
-    def check_readable(self, name: str) -> None:
-        """Raise the reason if *name* was saved encrypted and the file can't be opened."""
-        if self._saved_backend(name) == "encrypted_file":
-            self._fallback.get(name)
+    def readers(self) -> dict[str, Callable[[str], str | None]]:
+        """Return what reads each store, and raises a ``KeyStoreError`` if it's closed."""
+        return {"keyring": self._read_keychain, "encrypted_file": self._fallback.get}
 
-    def _saved_backend(self, name: str) -> str | None:
-        rows = self.list_metadata()
-        return next((row.get("backend") for row in rows if row.get("name") == name), None)
+    def _read_keychain(self, name: str) -> str | None:
+        with explaining_keychain_refusals():
+            return self._primary.get(name)
 
     def list_metadata(self) -> list[SecretMetadata]:
         metadata: dict[str, SecretMetadata] = {}
@@ -565,26 +585,13 @@ def create_default_secret_store(paths: HachiPaths | None = None) -> SecretStore:
     ensure_directories(paths)
 
     metadata = _MetadataStore(paths.secrets_metadata_file)
-    if read_secret_store_backend() == "dotenv":
-        # Imported here because the dotenv store imports this module for SecretMetadata.
-        from hachi.core.security._dotenv_store import DotenvSecretStore
-
-        return DotenvSecretStore(paths.config_dir / ".env", metadata_store=metadata)
-    keyring_store = KeyringSecretStore(service_name="hachi", metadata_store=metadata)
+    env_file = paths.config_dir / ".env"
     fallback = EncryptedFileSecretStore(
         file_path=paths.secrets_fallback_file,
         passphrase=read_env("HACHI_SECRET_PASSPHRASE"),
         metadata_store=metadata,
     )
-    return CompositeSecretStore(keyring_store, fallback)
-
-
-def check_secret_readable(name: str) -> None:
-    """Say why *name* can't be read, for a key that reads as missing.
-
-    Raises:
-        KeyStoreError: The key is saved, and its store can't be opened.
-    """
-    store = create_default_secret_store()
-    if isinstance(store, CompositeSecretStore):
-        store.check_readable(name)
+    if read_secret_store_backend() == "dotenv":
+        return DotenvSecretStore(env_file, metadata, encrypted_file=fallback)
+    keyring_store = KeyringSecretStore(service_name="hachi", metadata_store=metadata)
+    return CompositeSecretStore(keyring_store, fallback, DotenvSecretStore(env_file, metadata))

@@ -8438,3 +8438,55 @@ The agent pays far more attention to a comment beside the function than to a doc
   `authoring_generate` splits a text at line feeds only, so the patch has every other character of it.
 - Avoid: Say what you have compared, and not what is left when other cases are ruled out.
 - Locked by: `rejectAuthoring` in `authoring.test.ts`, `waits for an apply that still runs` in `usePatchDraft.test.ts`, and `test_the_patch_has_every_character_of_the_old_text`.
+### BB-800: A deleted key was reported as removed while an older copy stayed
+
+- Symptom: A key saved over SSH and again at the desk was "Removed", exit 0, and the older copy could still be read in the other place.
+  `hachi unset` left an older line in Hachi's `.env`, and `list-keys` then showed `SET (env)`.
+  After "Set HACHI_SECRET_STORE=dotenv and delete it again", the copy in the keychain was still there.
+  A key that setup had put in `.env` was "Not found".
+  With `HACHI_SECRET_STORE=dotenv`, a key that was only in the keychain was "Removed" too.
+- Root cause: The record of a key named only its last store, so `delete_from_stores` took every other closed store for one without the key.
+  It stopped at a key in `.env` before it reached the other stores, and nothing looked in `.env` otherwise.
+- Fix: The record lists every store that a key was saved in, and each store takes only itself out of it.
+  A delete goes through the keychain, the encrypted file, and Hachi's `.env`, and `KeyCopyLeftError` names each one that still holds a copy.
+  For a key from an earlier version, whose record has no such list, it names a closed store that may hold one.
+  `HACHI_SECRET_STORE=dotenv` still never opens the keychain, so the answer says how to delete the copy there.
+- Avoid: Don't ignore a store that can't be opened without knowing what was saved in it.
+  Repeat a delete that left something, and check that the second answer still says so.
+- Locked by: `test_older_copies_of_a_key.py`.
+
+### BB-801: A key that the provider refused stayed in the keychain
+
+- Symptom: Setup said that it had cleared a rejected key, and an older copy in the keychain was used again.
+- Root cause: `forget_provider_api_key` asked the stores first, and they refused a key whose last place was `.env` before they reached the keychain.
+- Fix: It removes the line in `.env` first, and then clears every store that Hachi can open.
+- Avoid: When a key has to be gone, read it back from each store, not only from the last one.
+- Locked by: `test_a_rejected_key_stays_in_no_store_that_hachi_can_open`.
+
+### BB-802: A key in a locked keychain was called not set
+
+- Symptom: Over SSH, `hachi get` said "[not set]" for a key that was saved in the keychain.
+- Root cause: `check_secret_readable` looked only at the encrypted file.
+- Fix: It reads the store that the key was last saved in, so the command says that the keychain can't be used.
+- Avoid: When a read finds nothing, check every kind of store before you say that nothing is there.
+- Locked by: `test_a_key_in_a_locked_keychain_isnt_called_unset`.
+
+### BB-803: The note after unset blamed the shell for a line in a file
+
+- Symptom: `hachi unset` said that the variable was "still set in the current shell session" when it came from Hachi's own `.env`, so a new shell couldn't help.
+- Root cause: Hachi loads its `.env` and the one of the current folder into its environment when it starts, and the note looked only at the environment.
+- Fix: The note compares the value with both files.
+  It says nothing about a line that was just removed, and it names the `.env` file of the folder.
+- Avoid: Before you tell a person where a variable comes from, check the files that Hachi loads.
+- Locked by: `test_a_line_that_was_removed_isnt_called_a_variable_of_the_shell`, `test_a_line_in_the_env_file_of_the_folder_is_named_as_that`.
+
+### BB-804: Routes that couldn't delete a key said something else
+
+- Symptom: Without the passphrase, `POST /integrations/github/disconnect` answered that the key "wasn't saved".
+  `DELETE /integrations/tavily/credentials` and `DELETE /config/providers/other` answered 200, and the key stayed.
+- Root cause: The handler took "saved" or "deleted" from the HTTP method, and the two other routes only logged the refusal.
+- Fix: The error itself says what became of the key.
+  The two routes answer 400 with `key_store_unusable`.
+  A connector's other fields are still cleared, and a provider stays in the settings until its key is deleted.
+- Avoid: Let the code that fails say what it was doing, and don't log a failure in place of reporting it.
+- Locked by: `test_a_route_that_cant_delete_a_key_says_so`, `test_a_provider_stays_until_its_key_is_deleted`, `test_the_other_fields_of_a_connector_are_cleared`.
