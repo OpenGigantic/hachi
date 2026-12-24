@@ -13,7 +13,7 @@ from rich.markup import escape
 from rich.panel import Panel
 
 from hachi.cli.commands._schedule_lookup import describe_next_run, find_schedule_id
-from hachi.cli.stop_signals import finish_first, stop_as_with_ctrl_c
+from hachi.cli.stop_signals import PendingStop, finish_first, stop_as_with_ctrl_c
 from hachi.core.config import get_hachi_paths
 from hachi.gateway.orchestrator import boot_agent
 from hachi.gateway.schedule_runs import boot_for_run, read_result
@@ -51,12 +51,10 @@ class _FinishedRun:
     Attributes:
         result: How it went.
         reply: What the turn returned.
-        ends_hachi: Whether a signal asked Hachi to stop during the run.
     """
 
     result: RunResult
     reply: str
-    ends_hachi: bool
 
 
 def _get_scheduler() -> Scheduler:
@@ -228,25 +226,23 @@ def schedule_run_due() -> None:
         console.print("[dim]No schedules are due.[/dim]")
         return
 
-    is_stopping = False
+    stop = PendingStop()
 
     def fire(schedule: Schedule) -> RunResult:
-        nonlocal is_stopping
-        if is_stopping:
+        if stop.is_requested:
             raise RunNotStartedError("Hachi is stopping")
         try:
-            run = _run(schedule)
+            run = _run(schedule, stop)
         except Exception as exc:
             _print_problem(schedule, RunResult(RunOutcome.FAILED, str(exc)))
             raise
-        is_stopping = run.ends_hachi
         _print_problem(schedule, run.result)
         return run.result
 
     stop_as_with_ctrl_c()
     fired = scheduler.tick(fire)
     console.print(f"[green]Fired {len(fired)} schedule(s).[/green]")
-    if is_stopping:
+    if stop.is_requested:
         raise KeyboardInterrupt
 
 
@@ -272,15 +268,18 @@ def schedule_run_now(
         console.print(f"[yellow]'{schedule.name}' is running already.[/yellow]")
         raise typer.Exit(1)
     stop_as_with_ctrl_c()
+    stop = PendingStop()
     try:
-        run = _run(schedule)
+        run = _run(schedule, stop)
     except Exception as exc:
         scheduler.release(schedule, exc)
         console.print(f"[red]Error running schedule:[/red] {escape(str(exc))}")
+        if stop.is_requested:
+            raise KeyboardInterrupt from None
         raise typer.Exit(1) from None
     scheduler.mark_fired(schedule, started_at, run.result)
     _print_problem(schedule, run.result)
-    if run.ends_hachi:
+    if stop.is_requested:
         raise KeyboardInterrupt
     if run.result.outcome is not RunOutcome.COMPLETED:
         raise typer.Exit(1)
@@ -289,11 +288,14 @@ def schedule_run_now(
         console.print(f"[dim]Result:[/dim] {reply[:200]}{'…' if len(reply) > 200 else ''}")
 
 
-def _run(schedule: Schedule) -> _FinishedRun:
-    """Do a run in an agent of its own, deliver the reply, and return how it went."""
+def _run(schedule: Schedule, stop: PendingStop) -> _FinishedRun:
+    """Do a run in an agent of its own, deliver the reply, and return how it went.
+
+    A signal during the run is noted in *stop*, also when the run raises.
+    """
     console.print(f"[cyan]Running[/cyan] '{schedule.name}': {schedule.task}")
     agent = boot_for_run(schedule, boot_agent)
-    with finish_first(agent.end_turns) as stop:
+    with finish_first(agent.end_turns, stop):
         try:
             reply = agent.chat(schedule.task)
             _deliver_schedule_result(schedule, reply)
@@ -303,7 +305,7 @@ def _run(schedule: Schedule) -> _FinishedRun:
                 agent.shutdown()
             except Exception:
                 pass
-    return _FinishedRun(result, reply, stop.is_requested)
+    return _FinishedRun(result, reply)
 
 
 def _print_problem(schedule: Schedule, result: RunResult) -> None:

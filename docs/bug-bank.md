@@ -6327,3 +6327,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: `loop.cancel()` stops one turn.
   When the program ends, use `end_turns`, and reach what starts after it too.
 - Locked by: `tests/integration/test_channel_stops.py`.
+
+### BB-588: A signal just after a turn failed was forgotten
+
+- Symptom: When the model's call failed and SIGTERM came a moment later, `hachi run --repl` showed the error and waited for the next message.
+  `hachi schedule run-due` started the next schedule and ended with status 0, and `run-now` and a single task ended as failed instead of interrupted.
+- Root cause: The callers of `finish_first` looked at `is_requested` only after a block that gave a result.
+  When the block raised, the error skipped that check, and the signal had been used up.
+- Fix: The chat and the single task use `finish_turn_first`, which raises `KeyboardInterrupt` after a signal in either case.
+  The schedule commands pass their own `PendingStop`, so they record the failed run and then stop.
+- Avoid: Code that goes on after an error must check for a stop on the error path too.
+- Locked by: `tests/integration/test_stop_after_a_failed_turn.py`.

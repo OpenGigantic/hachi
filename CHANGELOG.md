@@ -17,6 +17,7 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi serve` stops in about 2 seconds when many sessions still have work in the background, instead of 2 seconds for each, so Docker no longer kills it.
 - `hachi channel` stops in about a second too when the first message of a chat has just arrived, and doesn't pay for an answer that it can't send.
 - `hachi schedule run-now` and `run-due` end in order on Ctrl+C or `SIGTERM`, keep the run, and exit with status 130.
+- A stop that comes just as an answer fails ends `hachi run`, `hachi run --repl`, and `hachi schedule run-due` too, instead of being forgotten.
 - `SIGINT` from another program closes the full-screen chat.
 - Saving a provider or permission setting during an answer no longer hides that answer: Stop, closing the chat, and leaving Hachi reach it, and the web UI shows the rest of it.
 - The text that had arrived before a spending limit ended an answer stays in the chat.

@@ -33,6 +33,7 @@ from hachi.cli.gateway_server import (
 from hachi.cli.run_status import TOOLS_RAN, RunStatus, explain, run_status
 from hachi.cli.stop_signals import (
     finish_first,
+    finish_turn_first,
     ignore_repeats,
     leave_with_the_terminal,
     stop_as_with_ctrl_c,
@@ -205,10 +206,8 @@ def _talk(agent: AgentSession) -> None:
                 continue
 
             # The loop will emit events via _render_event as it executes
-            with finish_first(agent.end_turns) as stop:
+            with finish_turn_first(agent.end_turns):
                 response = agent.chat(user_input)
-            if stop.is_requested:
-                raise KeyboardInterrupt
 
             # Render the final response
             console.print(Rule("[bold magenta]Hachi[/bold magenta]", style="magenta"))
@@ -390,10 +389,8 @@ def _run_once(prompt: str) -> None:
         agent = _boot_for_one_task(waiting)
         try:
             stop_as_with_ctrl_c()
-            with finish_first(agent.end_turns) as stop:
+            with finish_turn_first(agent.end_turns):
                 response = agent.chat(prompt)
-            if stop.is_requested:
-                raise KeyboardInterrupt
             tools_ran = bool(agent.loop.last_tool_calls)
         except Exception as exc:  # noqa: BLE001 - a turn failure is a clean exit 1
             _say_error("Error:", explain_failed_call(exc))
