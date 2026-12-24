@@ -36,6 +36,8 @@ Until 1.0, a minor version can include breaking changes.
 - Two saves of settings at the same time, such as `hachi config-set` next to the web UI, no longer lose one of the changes or break `settings.toml`.
 - `HACHI_MODEL`, `HACHI_MAX_TOKENS`, and a provider that Hachi found through a key in the environment count for that run only.
   Saving another setting no longer writes them into `settings.toml`.
+- `hachi setup` and `hachi quickstart --yes` keep the provider you chose, with its model, address, key, and headers.
+  Before, `hachi setup --permission-tier sandbox` could replace a server of your own with Anthropic.
 
 ## 0.4.0 - 2026-12-23
 

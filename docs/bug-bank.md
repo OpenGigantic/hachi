@@ -6260,3 +6260,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   A change of one field of the provider starts from the provider in force, so a model isn't saved for another provider.
 - Avoid: Save what `edit_saved_settings` hands out, never what `load_effective_config` returned.
 - Locked by: `test_a_save_leaves_what_the_environment_sets_out_of_the_file`, `test_a_save_does_not_choose_a_provider`, `test_a_model_is_saved_with_the_provider_that_it_is_for`.
+
+### BB-604: Changing the permission tier replaced the model provider
+
+- Symptom: `hachi setup --permission-tier sandbox` and `hachi quickstart --yes --tier sandbox` replaced a server of your own with Anthropic, and dropped its address, key name, and headers.
+  With an Anthropic key in the environment, the text of the next chat went there.
+  `hachi quickstart --yes` also saved a permission tier that only `HACHI_PERMISSION_TIER` named.
+- Root cause: `hachi setup` always put a provider in the setup plan, and `--yes` skipped the question whether to keep the current one.
+  The hint for a connector told people to run `hachi setup --tier enhanced`.
+- Fix: Both ask `find_chosen_provider` first, and a plan leaves out what the person didn't name.
+  `apply_setup` keeps the saved provider when the plan has none.
+  A default provider that a person chose stays chosen when a later setup names the tier `lightning`.
+- Avoid: Put into a setup plan only what the person named, also when the value looks the same.
+- Locked by: `test_a_provider_that_nobody_named_stays_as_it_is`, `test_a_model_that_was_named_goes_to_the_same_server`, `test_keeping_the_provider_in_the_menu_keeps_all_of_it`, `test_a_chosen_default_is_still_chosen_after_setup_ran_again`, `test_a_tier_for_one_run_is_not_saved`.

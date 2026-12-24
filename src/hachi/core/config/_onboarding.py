@@ -807,7 +807,9 @@ class OnboardingService:
     def needs_setup(self, project_dir: Path | None = None) -> bool:
         """Whether setup still has to pick a provider, which is never so once a user chose one."""
         state = self.resume_state()
-        if has_chosen_provider(self.paths, project_dir, setup_tier=state.selected_tier):
+        if has_chosen_provider(
+            self.paths, project_dir, setup_tier=state.selected_tier, steps=state.completed_steps
+        ):
             return False
         is_marked_done = {"provider", "safety"}.issubset(state.completed_steps)
         return not is_marked_done or self.needs_provider_key(project_dir)
@@ -906,23 +908,19 @@ class OnboardingService:
                 # older clients sent it as `api_key_ref`. A raw secret must never land
                 # in the config file: persist it to the secret store + process env
                 # and record only the env-var NAME.
-                raw_api_key = provider.get("api_key")
-                if (
-                    not raw_api_key
-                    and api_key_ref
-                    and not looks_like_env_var_name(str(api_key_ref))
-                ):
-                    raw_api_key = api_key_ref
+                raw_key = provider.get("api_key")
+                if not raw_key and api_key_ref and not looks_like_env_var_name(str(api_key_ref)):
+                    raw_key = api_key_ref
                     provider = {**provider, "api_key_ref": None}
 
                 apply_connection_answers(
                     config.provider, provider, kind_changed=normalized_kind != current_provider_kind
                 )
 
-                if raw_api_key:
+                if raw_key:
                     env_name = persist_provider_api_key(
                         normalized_kind,
-                        str(raw_api_key),
+                        str(raw_key),
                         api_key_env=config.provider.api_key_env,
                         paths=self.paths,
                     )

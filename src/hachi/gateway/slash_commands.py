@@ -95,7 +95,7 @@ def _model_reply() -> str:
     return (
         f"Current model: **{model_name}**{provider}\n\n"
         "To change the model, go to **Settings → Provider** in the web UI, "
-        "or run `hachi setup --tier lightning` and select a different model."
+        "or run `hachi config-set provider.model <model>`."
     )
 
 

@@ -20,8 +20,10 @@ from hachi.core.config import (
     DEFAULT_MODEL,
     OnboardingService,
     SettingsFileError,
+    find_chosen_provider,
     find_ready_provider,
     get_hachi_paths,
+    load_effective_config,
     permissions_in_force,
     save_permission_tier,
 )
@@ -335,8 +337,11 @@ def reauth() -> None:
 
 
 def setup(
-    tier: str = typer.Option(
-        "lightning", "--tier", help="Setup tier: lightning, recommended, enhanced, power."
+    tier: str | None = typer.Option(
+        None,
+        "--tier",
+        help="Setup tier: lightning, recommended, enhanced, power. Default: the tier you have, "
+        "or lightning.",
     ),
     permission_tier: str | None = typer.Option(
         None,
@@ -345,34 +350,41 @@ def setup(
         "or guided.",
     ),
 ) -> None:
-    """Run or resume setup without launching a session."""
+    """Run or resume setup without launching a session.
+
+    It keeps the provider you chose. To change it, use hachi quickstart.
+    """
     ensure_workspace()
 
     service = OnboardingService()
-    provider = find_ready_provider(service) or {
-        "kind": "anthropic",
-        "api_key_env": "ANTHROPIC_API_KEY",
-        "model": DEFAULT_MODEL,
-    }
-
-    answers: dict[str, object] = {"provider": provider}
+    tier = tier or service.resume_state().selected_tier or "lightning"
+    answers: dict[str, object] = {}
+    if find_chosen_provider(service) is None:
+        answers["provider"] = find_ready_provider(service) or {
+            "kind": "anthropic",
+            "api_key_env": "ANTHROPIC_API_KEY",
+            "model": DEFAULT_MODEL,
+        }
     if permission_tier is not None:
         answers["permission_tier"] = permission_tier
     service.apply_setup(service.build_tier_plan(tier, answers))
     permissions = permissions_in_force()
+    provider = load_effective_config().provider
 
     # Validate the API key immediately after saving. Surface missing keys now,
     # not cryptically at boot time.
     key_ok, key_msg = service.validate_provider(
-        kind=provider["kind"], api_key_env=provider.get("api_key_env")
+        kind=provider.kind, api_key_env=provider.api_key_env
     )
     key_status = "[green]✓ API key found.[/green]" if key_ok else f"[yellow]⚠ {key_msg}[/yellow]"
+    if not key_ok and not service.needs_provider_key():
+        key_status = "[green]✓ A key was found, or this server needs none.[/green]"
 
     console.print(
         Panel(
             "[bold green]Setup saved.[/bold green]\n\n"
             f"Tier: [cyan]{tier}[/cyan]\n"
-            f"Provider: [cyan]{provider['kind']}[/cyan]\n"
+            f"Provider: [cyan]{provider.kind}[/cyan]\n"
             f"Permission tier: [cyan]{permissions.tier}[/cyan]\n"
             f"{key_status}\n\n"
             "You can rerun setup anytime with [bold]hachi setup[/bold].",

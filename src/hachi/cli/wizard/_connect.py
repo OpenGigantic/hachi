@@ -79,7 +79,7 @@ class _ConnectionAttempt:
         self._force_key_prompt = False
         if choice.kept is not None:
             self._base_url = getattr(choice.kept, "base_url", None)
-            self._model = str(choice.kept.model)
+            self._model = (inputs.model or "").strip() or str(choice.kept.model)
         elif self._is_custom:
             # Deliberately no provider default here: "gpt-4o-mini" is api.openai.com's
             # model, not whatever a local server serves. Leaving it blank lets the probe

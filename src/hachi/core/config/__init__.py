@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
-    from hachi.core.config._automatic_provider import find_ready_provider
+    from hachi.core.config._automatic_provider import find_chosen_provider, find_ready_provider
     from hachi.core.config._cost_caps import InvalidCostCapError, parse_cost_cap
     from hachi.core.config._enforced_caps import resolve_enforced_caps
     from hachi.core.config._first_start import load_saved_settings, write_first_permissions
@@ -96,6 +96,7 @@ if TYPE_CHECKING:
     from hachi.core.config._validate import validate_config
 
 _EXPORTS = {
+    "find_chosen_provider": "_automatic_provider",
     "find_ready_provider": "_automatic_provider",
     "SettingsProblem": "_settings_problems",
     "find_bad_values": "_settings_problems",
@@ -201,6 +202,7 @@ __all__ = [
     "edit_settings_document",
     "ensure_directories",
     "find_bad_values",
+    "find_chosen_provider",
     "find_ready_provider",
     "find_unknown_keys",
     "forget_provider_api_key",

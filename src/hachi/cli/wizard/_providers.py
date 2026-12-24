@@ -13,9 +13,11 @@ from hachi.cli.wizard._menu import SelectOption
 from hachi.core.config import (
     HachiPaths,
     OnboardingService,
+    SettingsFileError,
     default_api_key_env_for,
-    load_effective_config,
+    load_saved_settings,
     provider_requires_api_key,
+    use_provider_in_force,
 )
 
 
@@ -129,9 +131,11 @@ def _configured_provider_for_quickstart(svc: OnboardingService, paths: HachiPath
     if not paths.global_config_toml.exists():
         return None
     try:
-        provider = load_effective_config(paths=paths).provider
-    except Exception:
+        config = load_saved_settings(paths)
+    except SettingsFileError:
         return None
+    use_provider_in_force(config)
+    provider = config.provider
 
     kind = str(provider.kind or "").strip()
     model = str(provider.model or "").strip()

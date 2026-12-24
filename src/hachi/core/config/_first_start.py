@@ -16,15 +16,17 @@ from hachi.core.config._settings_problems import SettingsFileError, load_setting
 from hachi.core.security import generate_permissions_og
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
     from pathlib import Path
 
     from hachi.core.config._paths import HachiPaths
     from hachi.core.config._settings import PermissionTier, ResolvedConfig
 
 # A start records "lightning" when it sets Hachi up by itself. The guided setup records
-# another tier, so the same provider table is a choice when it comes from there.
+# another tier, so the same provider table is a choice when it comes from there. Its steps
+# stay recorded when a later setup keeps the provider and names the tier "lightning".
 _AUTOMATIC_SETUP_TIERS = (None, "lightning")
+_GUIDED_STEP = "memory"
 
 # Models that earlier versions wrote when nobody had chosen one (BB-478).
 _EARLIER_DEFAULT_MODELS = ("claude-haiku-4-5",)
@@ -55,7 +57,11 @@ def load_saved_settings(
 
 
 def has_chosen_provider(
-    paths: HachiPaths, project_dir: Path | None = None, *, setup_tier: str | None = None
+    paths: HachiPaths,
+    project_dir: Path | None = None,
+    *,
+    setup_tier: str | None = None,
+    steps: Collection[str] = (),
 ) -> bool:
     """Whether a settings file holds a provider that automatic setup must not replace.
 
@@ -67,6 +73,7 @@ def has_chosen_provider(
         paths: The Hachi folders to use.
         project_dir: A project whose own settings file counts too.
         setup_tier: The setup tier recorded for this home, or None if setup never ran.
+        steps: The setup steps recorded for this home.
     """
     try:
         saved = _read_table(paths.global_config_toml).get("provider")
@@ -77,7 +84,8 @@ def has_chosen_provider(
         )
     except SettingsFileError:
         return True
-    if saved and setup_tier in _AUTOMATIC_SETUP_TIERS and _is_written_by_default(saved):
+    was_automatic = setup_tier in _AUTOMATIC_SETUP_TIERS and _GUIDED_STEP not in steps
+    if saved and was_automatic and _is_written_by_default(saved):
         return bool(local)
     return bool(saved or local)
 

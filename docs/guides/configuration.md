@@ -507,7 +507,7 @@ Run the interactive setup once.
 Hachi stores the key in the Windows Credential Manager so it never has to live in plaintext in environment variables or files:
 
 ```powershell
-hachi quickstart   # or: hachi setup --tier lightning
+hachi quickstart
 ```
 
 During setup, paste your API key when prompted.
