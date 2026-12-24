@@ -778,7 +778,6 @@ class OnboardingService:
         api_key_env: str | None = None,
         permission_tier: str = "guided",
         enable_memory: bool = True,
-        project_dir: Path | None = None,
     ) -> SetupPlan:
         """One-call conversational setup: pick provider + safety, persist, done.
 
@@ -802,7 +801,7 @@ class OnboardingService:
         }
         tier = "recommended" if enable_memory else "lightning"
         plan_payload = self.build_tier_plan(tier, answers)
-        return self.apply_setup(plan_payload, project_dir=project_dir)
+        return self.apply_setup(plan_payload)
 
     def needs_setup(self, project_dir: Path | None = None) -> bool:
         """Whether setup still has to pick a provider, which is never so once a user chose one."""
@@ -859,9 +858,7 @@ class OnboardingService:
             show_advanced=normalized_tier == "power",
         ).model_dump(mode="python")
 
-    def apply_setup(
-        self, plan_payload: dict[str, Any], project_dir: Path | None = None
-    ) -> SetupPlan:
+    def apply_setup(self, plan_payload: dict[str, Any]) -> SetupPlan:
         plan = SetupPlan.model_validate(plan_payload)
         with edit_saved_settings(self.paths) as config:
             # A plan without a provider keeps the saved one.
