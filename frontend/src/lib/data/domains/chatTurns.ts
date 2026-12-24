@@ -330,6 +330,9 @@ class Transcript {
     }
     const isDone = event.event_type === 'tool.call.completed' || turn.state === 'ended';
     const name = textOf(payload, 'name') || 'tool';
+    // The history has no results of tools, and a card that is here already may have one.
+    const shown = turn.state === 'ended' ? reply.message.cards : [];
+    const known = shown.find(({ key }) => key === `tool-${name}`)?.detail ?? '';
     this.addCard(slot, {
       key: `tool-${name}`,
       icon: isDone ? 'circle-check' : 'play',
@@ -337,7 +340,7 @@ class Transcript {
       status: isDone ? 'done' : 'working',
       cost: 0,
       tool: name,
-      detail: textOf(payload, 'result_preview'),
+      detail: textOf(payload, 'result_preview') || known,
       expanded: false,
     });
   }
