@@ -567,7 +567,7 @@ class _RuntimeBase:
         all_events.sort(key=lambda item: str(item.get("timestamp", "")))
         return all_events[-limit:]
 
-    def _begin_shutdown(self) -> None:
+    def begin_shutdown(self) -> None:
         """Take nothing new, and stop every turn, before anything waits for one (BB-560)."""
         self.gate.close()
         self._schedules.request_stop()
@@ -581,7 +581,7 @@ class _RuntimeBase:
 
         A message that came in before gets its answer, which says that Hachi stopped.
         """
-        self._begin_shutdown()
+        self.begin_shutdown()
         self._schedules.stop()
         self.gate.wait_until_empty(LAST_TURN_SECONDS)
         with self._agents_lock:

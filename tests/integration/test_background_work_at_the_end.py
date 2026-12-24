@@ -1,4 +1,4 @@
-"""BB-583 and BB-584: what Hachi does with its background work when it stops.
+"""BB-583, BB-584, and BB-589: what Hachi does with its background work when it stops.
 
 Each turn puts a search for lasting facts on the queue, which is a paid call to the model. The
 workers of all sessions share the queue. Only the model is fake.
@@ -6,16 +6,22 @@ workers of all sessions share the queue. Only the model is fake.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import signal
 import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from textual.app import App
 
+from hachi.cli.launch import _launch_cockpit
 from hachi.core.config import get_hachi_paths
 from hachi.jobs.scheduler import Scheduler, ScheduleStore
-from tests.integration.gateway_restarts import Gateway, run_gateway
+from hachi.tui.cockpit.composer import Composer
+from tests.integration.gateway_restarts import Gateway, run_gateway, sql
 from tests.integration.model_server import SECRET, ModelServer, configure
 
 
@@ -125,3 +131,52 @@ def test_sessions_with_background_calls_share_one_deadline(model: ModelServer) -
         finally:
             may_answer.set()
     assert seconds < 6, f"the stop took {seconds:.1f} seconds"
+
+
+@pytest.fixture
+def _as_a_command() -> Iterator[None]:
+    """Give the tests their signals and their log back after a command ran in this process."""
+    numbers = [signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM)]
+    before = {number: signal.getsignal(number) for number in numbers}
+    log = logging.getLogger()
+    handlers = list(log.handlers)
+    yield
+    for number, handler in before.items():
+        signal.signal(number, handler)
+    for added in set(log.handlers) - set(handlers):
+        log.removeHandler(added)
+        added.close()
+
+
+@pytest.mark.usefixtures("_as_a_command")
+@pytest.mark.parametrize("way", ["the key", "a signal"])
+def test_leaving_the_full_screen_chat_starts_no_search_for_facts(
+    model: ModelServer, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    """BB-589: a search began between the stop of the answer and the end of the app."""
+    may_answer, has_searched = threading.Event(), threading.Event()
+    model.during_answer = lambda: may_answer.wait(timeout=30)  # type: ignore[assignment]
+    model.before_facts = has_searched.set
+
+    async def _use(app: App[None]) -> None:
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            app.screen.query_one(Composer).value = "Ada deploys on Thursdays."
+            await pilot.press("enter")
+            await asyncio.to_thread(_wait_until, lambda: model.chats, "no answer started")
+            if way == "the key":
+                await pilot.press("ctrl+q")
+            else:
+                signal.raise_signal(signal.SIGTERM)
+            await asyncio.to_thread(_wait_until, lambda: app._exit, "the app never closed")
+        has_searched.wait(timeout=1.5)  # A slow terminal: a worker looks for jobs meanwhile.
+
+    monkeypatch.setattr(App, "run", lambda app: asyncio.run(_use(app)))
+    try:
+        _launch_cockpit()
+    finally:
+        may_answer.set()
+
+    assert _searches(model) == []
+    [(answer,)] = sql("SELECT content FROM messages WHERE role = 'assistant'")
+    assert str(answer).startswith("[CANCELLED]")

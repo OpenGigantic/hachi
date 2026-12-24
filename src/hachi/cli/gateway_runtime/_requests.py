@@ -138,7 +138,7 @@ class _RequestsMixin(_OwnershipMixin, _ResumeMixin):
 
     def shutdown(self) -> None:
         """Stop every agent, and delete the rows of the requests."""
-        self._begin_shutdown()
+        self.begin_shutdown()
         self.gate.wait_until_empty(LAST_TURN_SECONDS)
         with self._agents_lock:
             requests = dict(self._requests)
@@ -147,8 +147,9 @@ class _RequestsMixin(_OwnershipMixin, _ResumeMixin):
             self._end_request(session_id, request.agent)
         super().shutdown()
 
-    def _begin_shutdown(self) -> None:
-        super()._begin_shutdown()
+    def begin_shutdown(self) -> None:
+        """Take nothing new, and stop every turn, also those of the requests."""
+        super().begin_shutdown()
         with self._agents_lock:
             requests = list(self._requests.values())
         for request in requests:

@@ -340,9 +340,12 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
         raise typer.Exit(1) from exc
 
     try:
-        if runtime is not None:
+        if runtime is None:
+            cockpit = CockpitApp(base_url, token, resume_session_id)
+        else:
             leave_with_the_terminal(runtime.shutdown)
-        cockpit = CockpitApp(base_url, token, resume_session_id)
+            # Without this, a search for facts can begin while the app closes (BB-589).
+            cockpit = CockpitApp(base_url, token, resume_session_id, runtime.begin_shutdown)
         with finish_first(cockpit.leave_when_ready):
             if not stop.is_requested:
                 cockpit.run()
