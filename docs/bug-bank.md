@@ -7895,3 +7895,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   A message in the chat still doesn't end the task, because it can be about something else.
 - Avoid: When Hachi begins to do something by itself, look for each text that asks the user to do it.
 - Locked by: `test_a_timed_task_says_that_it_goes_on_by_itself`, `test_a_reply_to_a_timed_task_is_known_when_its_time_comes`, and `test_a_task_that_waits_says_who_carries_it_on`.
+
+### BB-763: The web UI's editor undid a change that was made meanwhile
+
+- Symptom: The editor was open with `device-permissions.og`.
+  You blocked a folder in a terminal, and then saved something else in the editor.
+  The folder was open again, and nothing said so.
+- Root cause: BB-664 put the editor's write under the lock of the file, but the text in the browser was older than the lock.
+- Fix: The editor sends the text that it loaded.
+  If the file has another text by then, nothing is saved and the answer is 409.
+  Applying a generated change and undoing it compare the file in the same way.
+- Avoid: A lock protects only what happens under it.
+  When a person edits a copy, compare the original with the file before you write.
+- Locked by: `test_the_editor_does_not_undo_what_changed_since_it_was_opened`, `test_undoing_a_proposal_does_not_undo_a_later_change`, `authoring.test.ts`, and `Authoring.test.tsx`.

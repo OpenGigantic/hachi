@@ -21,7 +21,11 @@ from hachi.core.security import (
     write_permissions,
 )
 from hachi.core.storage import atomic_write_text
-from hachi.gateway.control_plane import GatewayProtocolError, GatewayUnavailableError
+from hachi.gateway.control_plane import (
+    GatewayProtocolError,
+    GatewayUnavailableError,
+    SourceChangedError,
+)
 
 if TYPE_CHECKING:
     from hachi.core.llm import LLMResponse
@@ -46,28 +50,41 @@ def _read_whole_file(response: LLMResponse) -> str:
     return written
 
 
-def _replace_source(file_path: Path, text: str) -> str:
+def _replace_source(file_path: Path, text: str, expected: str | None) -> str:
     """Replace a target's text, and return the text that it had.
 
     The permissions and the settings change under their locks, so that this can't undo a
     change that another program is making (BB-664).
 
+    Args:
+        file_path: The target.
+        text: The new text.
+        expected: The text that *text* was made from, or None to overwrite any text.
+
     Raises:
+        SourceChangedError: If the file has another text than the expected one (BB-763).
         GatewayProtocolError: If the file can't be changed.
     """
     paths = get_hachi_paths()
     try:
         if file_path == paths.permissions_file:
             with lock_permissions(file_path):
-                prior = file_path.read_text(encoding="utf-8")
+                prior = _read_expected(file_path, expected)
                 write_permissions(file_path, text)
             return prior
         with lock_settings(paths) if file_path == paths.global_config_toml else nullcontext():
-            prior = file_path.read_text(encoding="utf-8")
+            prior = _read_expected(file_path, expected)
             atomic_write_text(file_path, text, mode=stat.S_IMODE(file_path.stat().st_mode))
         return prior
     except (GrantError, SettingsFileError) as exc:
         raise GatewayProtocolError(exc.detail) from exc
+
+
+def _read_expected(file_path: Path, expected: str | None) -> str:
+    source = file_path.read_text(encoding="utf-8")
+    if expected is not None and source != expected:
+        raise SourceChangedError
+    return source
 
 
 class _AuthoringMixin(_RuntimeBase):
@@ -243,6 +260,7 @@ class _AuthoringMixin(_RuntimeBase):
         # Store pending proposal so apply() can write it.
         with self._authoring_lock:
             self._pending_proposals[name] = proposed
+            self._patched_sources[name] = original
 
         # Build unified diff as list of ["" | "add" | "del", line] pairs.
         orig_lines = original.splitlines()
@@ -280,22 +298,25 @@ class _AuthoringMixin(_RuntimeBase):
             ``{"ok": True, "reindexed_ms": <elapsed_ms>}``
 
         Raises:
+            SourceChangedError: If the file changed since the proposal was generated.
             GatewayProtocolError: If there is no pending proposal for this target.
         """
         import time
 
         with self._authoring_lock:
             proposed = self._pending_proposals.get(name)
+            original = self._patched_sources.get(name)
 
         if proposed is None:
             raise GatewayProtocolError(f"No pending proposal for '{name}'. Call /generate first.")
 
         file_path = self._resolve_authoring_target_path(name)
-        prior = _replace_source(file_path, proposed)
+        prior = _replace_source(file_path, proposed, original)
 
         # Store revert snapshot AFTER successful write.
         with self._authoring_lock:
             self._revert_snapshots[name] = prior
+            self._applied_sources[name] = proposed
             self._pending_proposals.pop(name, None)
 
         # Trigger skill-engine re-index for .og files.
@@ -315,7 +336,9 @@ class _AuthoringMixin(_RuntimeBase):
 
         return {"ok": True, "reindexed_ms": reindexed_ms}
 
-    def authoring_save_source(self, name: str, content: str) -> dict[str, Any]:
+    def authoring_save_source(
+        self, name: str, content: str, original: str | None = None
+    ) -> dict[str, Any]:
         """Persist manually edited .og content for the named target (CONTRACT-AUTHORING-SAVE).
 
         Validates ``name`` (path-traversal guard), optionally parses the content as
@@ -324,11 +347,13 @@ class _AuthoringMixin(_RuntimeBase):
         Args:
             name:    Validated target name (e.g. ``"brain-core.og"``).
             content: Full file content to persist.
+            original: The text that the editor loaded, or None to overwrite any text.
 
         Returns:
             ``{"ok": True, "name": name}``
 
         Raises:
+            SourceChangedError: When the file has another text than *original* by now.
             GatewayProtocolError: When the name is invalid/unknown, or the content
                 is empty.
             GatewayUnavailableError: When the content fails OG parsing for .og files.
@@ -367,7 +392,7 @@ class _AuthoringMixin(_RuntimeBase):
                     except Exception:
                         pass
 
-        _replace_source(file_path, content)
+        _replace_source(file_path, content, original)
 
         # Trigger skill-engine re-index for .og files.
         if name.endswith(".og"):
@@ -395,10 +420,12 @@ class _AuthoringMixin(_RuntimeBase):
             ``{"ok": True}``
 
         Raises:
+            SourceChangedError: If the file changed since the patch was applied.
             GatewayProtocolError: If there is nothing to revert.
         """
         with self._authoring_lock:
             snapshot = self._revert_snapshots.get(name)
+            applied = self._applied_sources.get(name)
             # Also discard any un-applied pending proposal.
             self._pending_proposals.pop(name, None)
 
@@ -408,7 +435,13 @@ class _AuthoringMixin(_RuntimeBase):
             )
 
         file_path = self._resolve_authoring_target_path(name)
-        _replace_source(file_path, snapshot)
+        try:
+            _replace_source(file_path, snapshot, applied)
+        except SourceChangedError as exc:
+            raise SourceChangedError(
+                "This file changed since the change was applied, so Hachi can't undo only that. "
+                "Edit the file instead."
+            ) from exc
 
         with self._authoring_lock:
             self._revert_snapshots.pop(name, None)

@@ -9,7 +9,7 @@
 //   POST /authoring/targets/{name}/revert    body{}      → { ok }
 // ============================================================
 
-import { apiGet, apiSend, USE_MOCKS } from '../client';
+import { ApiError, apiGet, apiSend, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { useStore } from '../../store/store';
 import type { AuthTarget, DiffLine } from '../types';
@@ -215,13 +215,20 @@ interface GatewaySaveSourceResponse {
 
 /**
  * Save hand-edited source content for a named target.
- * CONTRACT-AUTHORING-SAVE: POST /authoring/targets/{name}/source  body { content }
+ * CONTRACT-AUTHORING-SAVE: POST /authoring/targets/{name}/source  body { content, original }
  * Returns { ok: true } on success, or { ok: false, message } on validation failure.
  * Never throws. Network errors are returned as { ok: false, message }.
+ *
+ * Args:
+ *   name: The target.
+ *   content: The edited text.
+ *   original: The text that the editor opened with. The gateway saves nothing if the file
+ *     has another text by now, and the page then loads that text (BB-763).
  */
 export async function saveAuthoringSource(
   name: string,
   content: string,
+  original: string,
 ): Promise<{ ok: boolean; message?: string }> {
   if (USE_MOCKS) {
     // In mock mode, update the store so the viewer reflects the edit immediately.
@@ -233,7 +240,7 @@ export async function saveAuthoringSource(
     const resp = await apiSend<GatewaySaveSourceResponse>(
       'POST',
       '/authoring/targets/' + encodeURIComponent(name) + '/source',
-      { content },
+      { content, original },
     );
     if (resp?.ok === false) {
       return { ok: false, message: resp.message ?? 'Save rejected by gateway.' };
@@ -242,6 +249,7 @@ export async function saveAuthoringSource(
     await loadAuthoringSource(name);
     return { ok: true };
   } catch (err: unknown) {
+    if (err instanceof ApiError && err.status === 409) await loadAuthoringSource(name);
     const message = err instanceof Error ? err.message : 'Save failed. Try again.';
     return { ok: false, message };
   }

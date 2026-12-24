@@ -352,7 +352,7 @@ def create_gateway_app(
     @app.exception_handler(GatewayProtocolError)
     async def _protocol_error_handler(_request: Request, exc: GatewayProtocolError) -> JSONResponse:
         return error_response(
-            status_code=400,
+            status_code=exc.http_status,
             code=getattr(exc, "code", "protocol_error"),
             message=str(exc),
         )

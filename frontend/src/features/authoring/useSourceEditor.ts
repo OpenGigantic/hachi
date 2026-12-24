@@ -25,11 +25,14 @@ export function useSourceEditor(target: string, source: string): SourceEditor {
   // Edit mode state (manual edit, saved to the gateway)
   const [editMode, setEditMode] = useState(false);
   const [editContent, setEditContent] = useState('');
+  // What the edit started from. The source can be loaded again while the editor is open.
+  const [original, setOriginal] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   function enterEditMode() {
     setEditContent(source);
+    setOriginal(source);
     setSaveError(null);
     setEditMode(true);
   }
@@ -43,7 +46,7 @@ export function useSourceEditor(target: string, source: string): SourceEditor {
     if (!target || isSaving) return;
     setIsSaving(true);
     setSaveError(null);
-    const result = await saveAuthoringSource(target, editContent);
+    const result = await saveAuthoringSource(target, editContent, original);
     setIsSaving(false);
     if (result.ok) {
       setEditMode(false);

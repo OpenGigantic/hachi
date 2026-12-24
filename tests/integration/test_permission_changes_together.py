@@ -9,6 +9,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import httpx
 import pytest
 from typer.testing import CliRunner
 
@@ -121,6 +122,66 @@ def test_the_editor_of_the_web_ui_waits_too(permissions_file: Path) -> None:
         assert running.result(timeout=20).status_code == 200
 
     assert permissions_file.read_text(encoding="utf-8") == edited
+
+
+def _save_in_the_editor(gateway: Gateway, name: str, loaded: str) -> httpx.Response:
+    body = {"content": f"{loaded}\n<!-- mine -->\n", "original": loaded}
+    return gateway.http.post(f"/authoring/targets/{name}/source", json=body)
+
+
+def _apply_the_proposal(gateway: Gateway, name: str, _loaded: str) -> httpx.Response:
+    return gateway.http.post(f"/authoring/targets/{name}/apply", json={})
+
+
+@pytest.mark.parametrize("save", [_save_in_the_editor, _apply_the_proposal])
+def test_the_editor_does_not_undo_what_changed_since_it_was_opened(
+    chosen: ModelServer,
+    permissions_file: Path,
+    tmp_path: Path,
+    save: Callable[[Gateway, str, str], httpx.Response],
+) -> None:
+    """BB-763: a folder that was blocked in a terminal meanwhile was open again."""
+    private = tmp_path / "private"
+    url = f"/authoring/targets/{permissions_file.name}"
+
+    with run_gateway() as gateway:
+        loaded = gateway.http.get(url).json()["source"]
+        chosen.title = f"{loaded}\n<!-- mine -->"
+        prompt = {"prompt": "Add a comment."}
+        gateway.http.post(f"{url}/generate", json=prompt).raise_for_status()
+        _block(gateway, private)
+        blocked = permissions_file.read_text(encoding="utf-8")
+
+        answer = save(gateway, permissions_file.name, loaded)
+
+        assert (answer.status_code, answer.json()["code"]) == (409, "conflict")
+        assert answer.json()["message"] == ("This file changed since you opened it. Load it again.")
+        assert permissions_file.read_text(encoding="utf-8") == blocked
+        assert _is_blocked(private)
+
+        loaded = gateway.http.get(url).json()["source"]
+        assert _save_in_the_editor(gateway, permissions_file.name, loaded).status_code == 200
+    assert _is_blocked(private)
+
+
+def test_undoing_a_proposal_does_not_undo_a_later_change(
+    chosen: ModelServer, permissions_file: Path, tmp_path: Path
+) -> None:
+    before = permissions_file.read_text(encoding="utf-8")
+    chosen.title = f"{before}\n<!-- mine -->"
+    url = f"/authoring/targets/{permissions_file.name}"
+
+    with run_gateway() as gateway:
+        for step in ("generate", "apply", "revert", "generate", "apply"):
+            body = {"prompt": "Add a comment."}
+            gateway.http.post(f"{url}/{step}", json=body).raise_for_status()
+        _block(gateway, tmp_path / "private")
+
+        answer = gateway.http.post(f"{url}/revert", json={})
+
+    assert answer.status_code == 409
+    assert "since the change was applied" in answer.json()["message"]
+    assert _is_blocked(tmp_path / "private")
 
 
 def test_the_terminal_and_the_web_ui_keep_each_others_folders(
