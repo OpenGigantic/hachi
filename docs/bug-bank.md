@@ -6238,3 +6238,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `hachi doctor` shows all five caps from `resolve_enforced_caps`, which the agent uses too.
 - Avoid: Show a setting through the function that the runtime uses to read it.
 - Locked by: `test_doctor_shows_the_caps_in_force`.
+
+### BB-580: A saved setting hid the turn that ran from everything that ends or follows a session
+
+- Symptom: After a provider or a permission setting was saved during an answer, Stop and closing the session didn't reach that answer.
+  It ran to its end, with every model call.
+  When the gateway stopped, the answer, its question, and its cost were lost.
+  A web page got nothing more of the answer, and the session's cost stayed at its old value until the next message.
+- Root cause: The save starts a new agent for each session, and the old one finishes its turn (BB-220).
+  `interrupt_session`, `close_connection`, and `shutdown` looked only at the new agents, and each agent had an event log of its own.
+- Fix: They reach every agent of the session, the retired ones too, and a replacement and a retirement are one step.
+  The new agent goes on in the event log of the old one, and gets the turn and its cost as soon as the turn ends.
+  Turning an MCP server off or removing it reaches the retired agents too.
+- Avoid: Use `_agents_of` or `_every_agent` for what has to reach a running turn.
+  `_agents` has only the agents for the next one.
+- Locked by: `tests/integration/test_endings_after_a_settings_change.py`.

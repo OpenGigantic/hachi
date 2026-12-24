@@ -13,6 +13,7 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi serve` answers a client whose turn it stops, instead of closing the connection with a 500 error.
 - `hachi schedule run-now` and `run-due` end in order on Ctrl+C or `SIGTERM`, keep the run, and exit with status 130.
 - `SIGINT` from another program closes the full-screen chat.
+- Saving a provider or permission setting during an answer no longer hides that answer: Stop, closing the chat, and leaving Hachi reach it, and the web UI shows the rest of it.
 - The text that had arrived before a spending limit ended an answer stays in the chat.
 - A message after an answer that you stopped before its first word works with providers that don't accept two questions in a row.
 - `hachi quickstart` and the agent's own settings tool change the model that chats use, also after you picked one in the web UI.

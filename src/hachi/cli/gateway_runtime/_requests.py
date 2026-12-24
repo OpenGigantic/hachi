@@ -130,7 +130,7 @@ class _RequestsMixin(_OwnershipMixin, _ResumeMixin):
         with self._agents_lock:
             requests = dict(self._requests)
             self._requests.clear()
-            agents = [*self._agents.values(), *(request.agent for request in requests.values())]
+            agents = [*self._every_agent(), *(request.agent for request in requests.values())]
         for agent in agents:
             agent.end_turns()  # All of them first, so that the waits don't add up (BB-560).
         for session_id, request in requests.items():

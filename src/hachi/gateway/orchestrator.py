@@ -1667,9 +1667,10 @@ class AgentSession:
         tracker = getattr(self.loop, "cost_tracker", None)
         record_last_spend(tracker, self._session_store, self._session_id)
         # End the persistent session
+        has_ended = True
         if self._session_store and self._session_id:
             try:
-                self._session_store.end_session(self._session_id)
+                has_ended = self._session_store.end_session(self._session_id)
                 self._session_store.shutdown()
             except Exception:
                 # Log session store shutdown errors instead of swallowing them.
@@ -1718,15 +1719,20 @@ class AgentSession:
                 logger.warning("shutdown: failed to close browser controller", exc_info=True)
 
         self.integrations.shutdown()
-        self._emit_event(MCP_SHUTDOWN, {"server_count": self.mcp_manager.server_count})
+        server_count = self.mcp_manager.server_count
         self.mcp_manager.shutdown()
-        self._emit_event(
-            SESSION_SHUTDOWN,
-            {
-                "session_id": self._session_id,
-                "timestamp": now_iso(),
-            },
-        )
+        self._report_shutdown(server_count, has_ended=has_ended)
+
+    def _report_shutdown(self, server_count: int, *, has_ended: bool) -> None:
+        """Emit the last events of the session, unless another agent carries it on.
+
+        That agent writes to the same event log (BB-580).
+        """
+        if has_ended:
+            self._emit_event(MCP_SHUTDOWN, {"server_count": server_count})
+            self._emit_event(
+                SESSION_SHUTDOWN, {"session_id": self._session_id, "timestamp": now_iso()}
+            )
 
 
 # ==========================================
