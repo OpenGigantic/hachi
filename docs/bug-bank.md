@@ -9028,14 +9028,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Try such advice with the real tools of a session.
 - Locked by: the tests in `tests/unit/core/agent/test_unknown_tools.py`.
 
-### BB-857: A reminder said "one week before" and came five days before
+### BB-857: A reminder for a medicine twice a day was refused
 
-- Symptom: The task of a reminder said "it's now one week before", and its time was five days before the date in it.
-- Root cause: The tool accepted a task that contradicts its time, and the model took the word "scheduled" for a confirmation.
-- Fix: `create_schedule` refuses a single run if its name or task says how far away the only later date is, and the time doesn't fit.
-  A number of days that counts from today is accepted too.
-- Avoid: Where two inputs of a tool contradict each other, refuse the call.
-- Locked by: `test_a_day_that_seems_wrong_is_refused` and `test_a_day_that_counts_from_today_is_kept`.
+- Symptom: A reminder on 2 January to take a medicine "twice a day until 9 January" was refused, because "a day" isn't the distance between the two dates.
+- Root cause: Each number of days in the text of a reminder was taken for a statement about its time.
+- Fix: A number of days in the text can only explain an odd distance (BB-853), and never raises a doubt.
+  A year has to begin with 19, 20, or 21, and "12 may join" is no date.
+- Avoid: Don't refuse a call because of a sentence that a pattern can misread.
+  Try each new refusal with ordinary texts.
+- Locked by: `test_a_day_that_the_user_named_is_kept` and `test_the_answer_tells_how_far_a_named_date_is`.
 
 ### BB-858: The most expensive item was the cheapest
 

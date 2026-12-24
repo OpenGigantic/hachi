@@ -122,6 +122,8 @@ def test_a_reminder_for_a_time_that_is_over_is_refused(scheduler: Scheduler) -> 
         ("It is on 22 February.", "(UTC"),
         ("Call 555-0142, room 30, February.", "(UTC"),
         ("31 April", "(UTC"),
+        ("Ask whether 12 may join the dinner.", "(UTC"),
+        ("Pack for the flight on 1 March 0830.", ", 7 days before Tuesday, 2050-03-01"),
     ],
 )
 def test_the_answer_tells_how_far_a_named_date_is(
@@ -167,6 +169,10 @@ def test_a_day_that_seems_wrong_is_refused(scheduler: Scheduler, task: str) -> N
         "The visa ends on 1 March 2050. The flight is on 5 March.",
         "Pick up the visa that ended on 1 February 2050.",
         "Book the flight for 1 May 2050.",
+        "Take the pills twice a day until 3 March 2050.",
+        "Train three times a week before the race on 10 March.",
+        "The notice must arrive two weeks before the lease ends on 17 March 2050.",
+        "The trip starts on 10 March 2050, and the form is processed in 10 days.",
     ],
 )
 def test_a_day_that_the_user_named_is_kept(scheduler: Scheduler, task: str) -> None:

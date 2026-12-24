@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.config import resolve_tzinfo
@@ -46,7 +46,8 @@ def _with_offset(run_at: str, text: str) -> str:
         return run_at  # The scheduler refuses it, and says why.
     here = moment if moment.tzinfo else moment.replace(tzinfo=resolve_tzinfo())
     now = datetime.now(here.tzinfo)
-    if here < now - _A_MOMENT:
+    # In UTC, because one hour in autumn comes twice on the clock.
+    if here.astimezone(UTC) < now.astimezone(UTC) - _A_MOMENT:
         raise ValueError(f"{here:%Y-%m-%d %H:%M} is over. Now it is {now:%A, %Y-%m-%d %H:%M}.")
     zone = resolve_tzinfo()
     days = [each.astimezone(zone).date() for each in (here, now)]

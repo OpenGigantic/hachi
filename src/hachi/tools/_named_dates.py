@@ -16,9 +16,9 @@ _MONTH = (
     r"sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?"
 )
 _DAY = r"\b(?P<day>[0-9]{1,2})(?:st|nd|rd|th)?\b"
-_YEAR = r"(?:,?\s+(?P<year>[0-9]{4})\b)?"
+_YEAR = r"(?:,?\s+(?P<year>(?:19|20|21)[0-9]{2})\b)?"
 _FORMS = (
-    re.compile(r"\b(?P<year>[0-9]{4})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})(?![0-9])"),
+    re.compile(r"\b(?P<year>(?:19|20|21)[0-9]{2})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})(?![0-9])"),
     re.compile(rf"{_DAY}\s+(?:of\s+)?{_MONTH}{_YEAR}", re.IGNORECASE),
     re.compile(rf"\b{_MONTH}\s+{_DAY}{_YEAR}", re.IGNORECASE),
 )
@@ -56,18 +56,18 @@ def find_doubt(day: date, text: str, today: date) -> str:
     """Return why *day* may be the wrong one for a reminder of the date in *text*, or nothing.
 
     A model that works out "one week before 1 March" is often wrong by some days, and tells the
-    user that it is one week. It overlooks a remark, but it corrects a refused call (BB-853). A
-    text can say how far away its date is, or "in 3 days" from *today*. Without that, only a
-    distance that people rarely ask for is a doubt.
+    user that it is one week. It overlooks a remark, but it corrects a refused call (BB-853). Only
+    a distance that people rarely ask for is a doubt. A number of days in the text, also from
+    *today*, can explain it, but it never raises one: "twice a day until 9 January" says nothing
+    about the reminder.
     """
     later = [other for other in set(_find_dates(text, day)) if other > day]
     if len(later) != 1:
         return ""  # Which of the dates it is about isn't clear.
     distance, from_today = (later[0] - day).days, (day - today).days
     claims = {_read_days(found) for form in _CLAIMS for found in form.finditer(text)}
-    is_right = {distance, from_today} & claims
     is_usual = distance in _USUAL or distance > max(_USUAL) or from_today <= _SOON
-    if is_right or (is_usual and not claims):
+    if is_usual or {distance, from_today} & claims:
         return ""
     others = (f"{name} before is {later[0] - timedelta(days=n)}" for n, name in _USUAL.items())
     return (
@@ -97,6 +97,8 @@ def _find_dates(text: str, near: date) -> Iterator[date]:
     """Yield the dates in English or ISO form. One without a year is the one closest to *near*."""
     for form in _FORMS:
         for found in form.finditer(text):
+            if found["month"] == "may" and not found["year"]:
+                continue  # "Ask whether 12 may join."
             name = found["month"].lower()
             month = int(name) if name.isdigit() else _MONTHS.index(name[:3]) + 1
             years = [int(found["year"])] if found["year"] else range(near.year - 1, near.year + 2)
