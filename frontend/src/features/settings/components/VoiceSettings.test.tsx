@@ -148,7 +148,8 @@ describe('VoiceSettings addresses and keys (BB-623)', () => {
     voice.getVoiceConfig.mockResolvedValue({ ...saved, stt_server: null });
     render(<VoiceSettings />);
 
-    expect(await screen.findByText(/no server for speech recognition yet/)).toBeTruthy();
+    // An address can be saved here while its key is missing, so the text names both.
+    expect(await screen.findByText(/needs a server and its key/)).toBeTruthy();
     expect(screen.queryByText('On')).toBeNull();
   });
 });

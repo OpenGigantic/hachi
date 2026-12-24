@@ -294,7 +294,7 @@ export default function VoiceSettings() {
             <div className={styles.sttText}>
               {listeningAt
                 ? 'Tap the mic in the conversation composer to talk instead of type.'
-                : 'Hachi has no server for speech recognition yet. Set one under Advanced.'}
+                : 'Speech recognition is off. It needs a server and its key, which you set under Advanced.'}
             </div>
             {listeningAt && <span className={styles.sttBadge}>On</span>}
           </div>
