@@ -10,13 +10,15 @@ _DOCUMENT_WORDS = re.compile(
 )
 _PROGRAMS_THAT_LIST = re.compile(r"\s*(?:ls|find|dir|tree|du|stat|locate|mdfind)\b")
 _PROGRAMS_FOR_TEXT = re.compile(
-    r"\b(?:awk|sed|sort|uniq|wc|cut|tr|grep|egrep|cat|head|tail|jq|perl|ruby|node|python[0-9.]*|"
+    r"\b(?:awk|sed|sort|uniq|wc|cut|tr|grep|egrep|cat|head|tail|comm|diff|join|paste|jq|perl|ruby|node|python[0-9.]*|"
     r"csvsql|sqlite3)\b"
 )
 _LIST = "find_files finds files by name, or by words in them."
 _CALCULATE = (
-    "query_file counts, sums, sorts, and filters what is in a file, and finds duplicates. "
-    "With save_as, it saves what it finds as a file."
+    "query_file counts, sums, sorts, filters, and compares what is in files, and finds "
+    'duplicates. One question can read several files of a folder: SELECT * FROM "a.csv" UNION '
+    'ALL SELECT * FROM "b.csv". With save_as, it saves what it finds as a file, so call it '
+    "once for each file that you need."
 )
 _WRITE_DOCUMENT = (
     "Don't look for other programs. For a new Word document or PDF, save a .html file with "

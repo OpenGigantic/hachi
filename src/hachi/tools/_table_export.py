@@ -8,17 +8,18 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from hachi.tools._file_table import QueryError, write_value
+from hachi.tools._file_table import write_value
 from hachi.tools._table_origins import find_origins
+from hachi.tools._table_questions import MIXED_COLUMNS, QueryError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
 
-    from hachi.tools._file_table import Finding, Table
+    from hachi.tools._file_table import Table
     from hachi.tools._table_origins import Origins
+    from hachi.tools._table_questions import Finding
 
 _TABLE_SUFFIXES = frozenset({".csv", ".tsv"})
-_LINES = "lines"
 _GLUED_COLUMNS = re.compile(r"\|\|\s*'[,;\t]'\s*\|\|")
 
 
@@ -91,6 +92,8 @@ def export(finding: Finding, layout: Layout) -> Export:
     Raises:
         QueryError: If nothing is found, or it doesn't fit into such a file.
     """
+    if finding.mixes_columns:
+        raise QueryError(f"{MIXED_COLUMNS} Nothing was saved.", finding.described)
     if layout.suffix in _TABLE_SUFFIXES and not _holds_lines(finding):
         result = _export_table(finding, layout)
     elif len(finding.columns) == 1:
@@ -110,18 +113,16 @@ def export(finding: Finding, layout: Layout) -> Export:
 
 def count_source(finding: Finding) -> str:
     """Return a sentence with the size of what was read, so that the model can compare."""
-    used = [table.count for table in finding.tables if table.name in finding.used]
-    if len(used) == 1:
-        return f" The source has {_count(used[0], 'row')}."
-    if used or _LINES not in finding.used:
-        return ""
-    return f" The source has {_count(finding.count_lines()[0], 'line')}."
+    sizes = [_count(table.count, "row") for table in finding.used_tables]
+    sizes += [_count(finding.count_lines(name)[0], "line") for name in finding.used_line_tables]
+    if len(sizes) > 1:
+        return f" The sources have {', '.join(sizes[:-1])} and {sizes[-1]}."
+    return f" The source has {sizes[0]}." if sizes else ""
 
 
 def _holds_lines(finding: Finding) -> bool:
     """Return whether the answer is lines of a table, which hold their separators already."""
-    reads_a_table = any(table.name in finding.used for table in finding.tables)
-    reads_lines = _LINES in finding.used and not reads_a_table
+    reads_lines = bool(finding.used_line_tables) and not finding.used_tables
     return bool(finding.tables) and reads_lines and len(finding.columns) == 1
 
 
@@ -134,16 +135,16 @@ def _export_table(finding: Finding, layout: Layout) -> Export:
         )
     separator = layout.choose_separator(finding.tables)
     write = _RowWriter(separator, layout.line_end)
-    used = [table for table in finding.tables if table.name in finding.used]
-    origins = find_origins(finding, used[0], separator) if len(used) == 1 else None
+    origins = find_origins(finding, separator)
     if origins is None:
         rows = (write(_write_values(values)) for values in finding.cursor)
         text, count = _join(rows, finding, layout)
         return Export(write(finding.columns) + text, count, is_table=True, has_names=True)
     text, count = _join(_take_rows(finding, origins, write), finding, layout)
     names = origins.name_columns(finding.columns)
-    heading = origins.table.heading
-    keeps_names = origins.is_copy and heading is not None and names == heading.cells
+    first = origins.parts[0]
+    heading = first.table.heading
+    keeps_names = first.is_copy and heading is not None and names == heading.cells
     head = f"{heading.text}{layout.line_end}" if heading and keeps_names else write(names)
     return Export(
         (head if names else "") + text,
@@ -158,17 +159,7 @@ def _take_rows(finding: Finding, origins: Origins, write: _RowWriter) -> Iterato
     """Yield each row of the answer, as it is in the file where that is possible."""
     for values in finding.cursor:
         row = origins.find(values)
-        if row is None:
-            yield write(_write_values(values))
-        elif isinstance(row, str):
-            yield f"{row}{write.line_end}"
-        else:
-            yield write(
-                [
-                    write_value(value) if place is None else cell
-                    for value, place, cell in zip(values, origins.places, row, strict=True)
-                ]
-            )
+        yield f"{row}{write.line_end}" if isinstance(row, str) else write(row)
 
 
 class _RowWriter:

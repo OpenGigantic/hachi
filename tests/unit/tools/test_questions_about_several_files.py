@@ -1,0 +1,225 @@
+"""BB-816: one question reads several files, so no row is written or compared by hand."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from hachi.core.agent import ToolRegistry
+from hachi.core.llm import ToolCall
+from hachi.core.security import PermissionGate, generate_permissions_og
+from hachi.core.storage import CheckpointManager
+from hachi.tools.file_query import register_file_query
+
+_JAN = "date,customer,amount\n2026-01-01,Ann,120.00\n2026-01-02,Bo,1.50\n"
+_FEB = "date,customer,amount\n2026-02-01,Ann,80.50\n2026-02-02,Cy,1.5\n"
+_BOTH = 'SELECT * FROM "jan.csv" UNION ALL SELECT * FROM "feb.csv"'
+
+
+class _Desk:
+    """A folder that Hachi may use, one that it may not, and the tool for questions."""
+
+    def __init__(self, root: Path, tier: str = "guided") -> None:
+        self.folder = root / "open"
+        self.closed = root / "closed"
+        self.folder.mkdir()
+        self.closed.mkdir()
+        rules = root / "permissions.og"
+        rules.write_text(generate_permissions_og(tier, custom_paths=[str(self.folder)]), "utf-8")
+        self._registry = ToolRegistry()
+        checkpoints = CheckpointManager(root / "checkpoints")
+        register_file_query(self._registry, PermissionGate(rules), checkpoints)
+
+    def put(self, name: str, content: str | bytes) -> Path:
+        file = self.folder / name
+        file.write_bytes(content.encode() if isinstance(content, str) else content)
+        return file
+
+    def ask(self, name: str, sql: str, save_as: str = "") -> str:
+        arguments = {"path": str(self.folder / name), "sql": sql}
+        if save_as:
+            arguments["save_as"] = str(self.folder / save_as)
+        return str(self._registry.execute(ToolCall(id="1", name="query_file", input=arguments)))
+
+    def read(self, name: str) -> str:
+        return (self.folder / name).read_bytes().decode()
+
+
+@pytest.fixture
+def desk(tmp_path: Path) -> _Desk:
+    desk = _Desk(tmp_path)
+    desk.put("jan.csv", _JAN)
+    desk.put("feb.csv", _FEB)
+    return desk
+
+
+def _rows(answer: str) -> list[str]:
+    """Return the rows below the names of the columns."""
+    table = answer.split("\n\n", 1)[1].splitlines()
+    return table[1 : next(n for n, line in enumerate(table) if line.startswith("("))]
+
+
+def test_two_tables_are_put_together_as_they_are_written(desk: _Desk) -> None:
+    answer = desk.ask("jan.csv", _BOTH, "all.csv")
+
+    assert "Saved 4 rows below their column names" in answer
+    assert "The sources have 2 rows and 2 rows." in answer
+    assert desk.read("all.csv") == _JAN + _FEB.split("\n", 1)[1]
+
+
+def test_equal_rows_of_two_files_keep_their_own_spelling(desk: _Desk) -> None:
+    desk.put("a.csv", "name,n\nAnn,1.50\nBo,2\n")
+    desk.put("b.csv", "name,n\nAnn,1.5\nBo,2\n")
+    both = 'SELECT * FROM "a.csv" UNION ALL SELECT * FROM "b.csv"'
+
+    answer = desk.ask("a.csv", both, "all.csv")
+
+    assert desk.read("all.csv") == "name,n\nAnn,1.50\nBo,2\nAnn,1.5\nBo,2\n"
+    assert "more than one way" not in answer
+    assert "more than one way" in desk.ask("a.csv", both.replace(" ALL", ""), "once.csv")
+
+
+def test_the_read_only_tier_reads_several_files_and_saves_nothing(tmp_path: Path) -> None:
+    desk = _Desk(tmp_path, tier="sandbox")
+    desk.put("jan.csv", _JAN)
+    desk.put("feb.csv", _FEB)
+
+    assert len(_rows(desk.ask("jan.csv", _BOTH))) == 4
+    assert desk.ask("jan.csv", _BOTH, "all.csv").startswith("Permission Denied: ")
+    assert not (desk.folder / "all.csv").exists()
+
+
+@pytest.mark.parametrize("name", ["data", "jan.csv", "jan", '"jan.csv"'])
+def test_the_first_file_has_its_usual_names(desk: _Desk, name: str) -> None:
+    sql = f"SELECT SUM(amount) FROM (SELECT * FROM {name} UNION ALL SELECT * FROM feb.csv)"
+
+    assert _rows(desk.ask("jan.csv", sql)) == ["203.5"]
+
+
+@pytest.mark.parametrize("name", ["feb.csv", "feb", '"FEB.csv"', '"{folder}/feb.csv"'])
+def test_another_file_is_found_by_its_name(desk: _Desk, name: str) -> None:
+    table = name.replace("{folder}", str(desk.folder))
+    answer = desk.ask("jan.csv", f"SELECT customer FROM {table} ORDER BY customer")
+
+    assert _rows(answer) == ["Ann", "Cy"]
+    assert "has 2 rows: date, customer, amount (number)" in answer
+
+
+def test_a_name_in_a_text_stays_as_it_is(desk: _Desk) -> None:
+    sql = "SELECT 'feb.csv' AS source, COUNT(*) AS n FROM feb.csv"
+
+    assert _rows(desk.ask("jan.csv", sql)) == ["feb.csv | 2"]
+
+
+def test_two_lists_are_compared_line_by_line(desk: _Desk) -> None:
+    desk.put("old.txt", "Ann\nBo\nCy\n")
+    desk.put("new.txt", "Cy\nAnn\nDi\n")
+    sql = 'SELECT text FROM "old.txt" WHERE text NOT IN (SELECT text FROM "new.txt")'
+
+    answer = desk.ask("old.txt", sql)
+
+    assert _rows(answer) == ["Bo"]
+    assert '"new.txt" (number, text)' in answer
+
+
+def test_lines_of_two_files_are_saved_as_one(desk: _Desk) -> None:
+    desk.put("a.log", "10:01 one\n10:03 three\n")
+    desk.put("b.log", "10:02 two\n")
+    sql = 'SELECT text FROM "a.log" UNION ALL SELECT text FROM "b.log" ORDER BY text'
+
+    answer = desk.ask("a.log", sql, "all.log")
+
+    assert desk.read("all.log") == "10:01 one\n10:02 two\n10:03 three\n"
+    assert "The sources have 2 lines and 1 line." in answer
+
+
+def test_columns_of_two_files_keep_how_they_are_written(desk: _Desk) -> None:
+    desk.put("cities.csv", "customer,city,rate\nAnn, Bonn,007\nBo,Ulm,2.50\n")
+    sql = (
+        "SELECT jan.date, jan.amount, c.city, c.rate FROM jan "
+        'JOIN "cities.csv" c ON c.customer = jan.customer'
+    )
+
+    desk.ask("jan.csv", sql, "joined.csv")
+
+    assert desk.read("joined.csv") == (
+        "date,amount,city,rate\n2026-01-01,120.00, Bonn,007\n2026-01-02,1.50,Ulm,2.50\n"
+    )
+
+
+def test_the_new_file_looks_like_the_first_one(desk: _Desk) -> None:
+    desk.put("a.csv", b"\xef\xbb\xbfname;n\r\nAnn;1.50\r\n")
+    desk.put("b.csv", 'name,n\n"Cy; Di",2.50\n')
+
+    desk.ask("a.csv", 'SELECT * FROM "a.csv" UNION ALL SELECT * FROM "b.csv"', "all.csv")
+
+    assert desk.read("all.csv") == '\ufeffname;n\r\nAnn;1.50\r\n"Cy; Di";2.50\r\n'
+
+
+def test_columns_in_another_order_are_not_mixed(desk: _Desk) -> None:
+    desk.put("mar.csv", "date,amount,customer\n2026-03-01,5,Ann\n")
+    sql = _BOTH.replace("feb", "mar")
+
+    refusal = desk.ask("jan.csv", sql, "all.csv")
+
+    assert "Nothing was saved" in refusal
+    assert "in the same order" in refusal
+    assert not (desk.folder / "all.csv").exists()
+    assert "in the same order" in desk.ask("jan.csv", sql)
+    named = (
+        "SELECT date, customer, amount FROM jan UNION ALL SELECT date, customer, amount FROM mar"
+    )
+    assert "Saved 3 rows" in desk.ask("jan.csv", named, "all.csv")
+
+
+def test_a_file_in_a_closed_folder_stays_closed(desk: _Desk) -> None:
+    secret = desk.closed / "secret.csv"
+    secret.write_text("name,pin\nAnn,1234\n", "utf-8")
+    (desk.folder / "link.csv").symlink_to(secret)
+
+    for name in (str(secret), "../closed/secret.csv", "link.csv"):
+        for save_as in ("", "copy.csv"):
+            answer = desk.ask("jan.csv", f'SELECT * FROM "{name}"', save_as)
+            assert answer.startswith("Permission Denied: ")
+            assert "1234" not in answer
+            assert "pin" not in answer
+    assert not (desk.folder / "copy.csv").exists()
+
+
+def test_a_closed_folder_does_not_tell_what_is_in_it(desk: _Desk) -> None:
+    (desk.closed / "secret.csv").write_text("name\nAnn\n", "utf-8")
+
+    there = desk.ask("jan.csv", f'SELECT * FROM "{desk.closed}/secret.csv"')
+    missing = desk.ask("jan.csv", f'SELECT * FROM "{desk.closed}/other.csv"')
+
+    assert there.replace("secret", "other") == missing
+
+
+def test_a_folder_as_the_path_is_explained(desk: _Desk) -> None:
+    answer = desk.ask("", _BOTH)
+
+    assert answer.startswith(f"Error: '{desk.folder}' is a folder. Give one of its files")
+
+
+def test_a_name_that_is_no_file_is_explained(desk: _Desk) -> None:
+    answer = desk.ask("jan.csv", "SELECT * FROM march")
+
+    assert "no such table: march" in answer
+    assert "data has 2 rows" in answer
+    assert "same folder" in answer
+
+
+def test_all_files_together_stay_below_the_limit(
+    desk: _Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(PermissionGate, "max_file_size_bytes", property(lambda _gate: 100))
+
+    assert _rows(desk.ask("jan.csv", "SELECT COUNT(*) FROM data")) == ["2"]
+    assert "too large together" in desk.ask("jan.csv", _BOTH)
+
+
+def test_a_file_that_cannot_be_read_is_named(desk: _Desk) -> None:
+    desk.put("photo.png", b"\x89PNG\r\n\x1a\n\x00\x00")
+
+    assert "photo.png" in desk.ask("jan.csv", 'SELECT * FROM "photo.png"')

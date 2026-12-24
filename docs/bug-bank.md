@@ -8490,3 +8490,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   A connector's other fields are still cleared, and a provider stays in the settings until its key is deleted.
 - Avoid: Let the code that fails say what it was doing, and don't log a failure in place of reporting it.
 - Locked by: `test_a_route_that_cant_delete_a_key_says_so`, `test_a_provider_stays_until_its_key_is_deleted`, `test_the_other_fields_of_a_connector_are_cleared`.
+
+### BB-816: A question about two files had to be answered by hand
+
+- Symptom: "Put January and February together" and "which names are missing in the new list" failed in 4 of 4 runs with a real model.
+  It copied 135 rows by hand with the column names in there twice, ran out of output, or compared the lists in its head and named the wrong people.
+  `FROM jan.csv` without quotes said "no such table", although that file was the one asked about.
+- Root cause: `query_file` read one file.
+  The advice after a refused `cat` or `python3` named that tool, although it couldn't do the job.
+- Fix: A name of a table that isn't known is looked up as a file beside the first one, or by its path, with the same permission check for each file.
+  Saved rows keep how each file writes them, also after a `UNION` or a `JOIN`.
+  A `UNION` of `*` over files with their columns in another order is refused, because it would put names below prices.
+- Avoid: When advice after a refusal names a tool, try that tool on the refused job.
+- Locked by: `test_questions_about_several_files.py`.

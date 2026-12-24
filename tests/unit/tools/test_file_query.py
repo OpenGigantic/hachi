@@ -13,7 +13,7 @@ import pytest
 from hachi.core.agent import ToolRegistry
 from hachi.core.llm import ToolCall
 from hachi.core.security import PermissionGate, generate_permissions_og
-from hachi.tools import _file_table, file_query
+from hachi.tools import _table_questions, file_query
 from hachi.tools.file_query import register_file_query
 
 _SALES = "date,customer,amount\n2026-10-01,Ann,120\n2026-10-02,Bo,80.5\n2026-10-03,Ann,30\n"
@@ -279,7 +279,7 @@ def test_a_mistake_in_the_question_shows_the_columns(files: _Files) -> None:
 
 
 def test_an_endless_question_ends(files: _Files, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_file_table, "MOST_SECONDS", 0.3)
+    monkeypatch.setattr(_table_questions, "MOST_SECONDS", 0.3)
     endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT MAX(i) FROM n"
 
     assert "took longer" in files.ask("sales.csv", _SALES, endless)

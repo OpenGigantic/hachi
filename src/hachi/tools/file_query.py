@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import codecs
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.config import ONLY_THE_USER_INSTALLS
+from hachi.core.errors import HachiError
 from hachi.core.storage import (
     MissingReaderError,
     UnreadableFileError,
@@ -15,8 +17,8 @@ from hachi.core.storage import (
 )
 from hachi.tools._file_labels import label_file_text
 from hachi.tools._file_reading import find_refusal, is_utf_8, read_text
-from hachi.tools._file_table import QueryError, ask, open_question
 from hachi.tools._table_export import Layout, count_source, export
+from hachi.tools._table_questions import QueryError, Source, ask, open_question
 from hachi.tools.os_tools import (
     UnusableNameError,
     _normalize_user_path,
@@ -25,8 +27,6 @@ from hachi.tools.os_tools import (
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from hachi.core.agent import ToolRegistry
     from hachi.core.security import InteractivePermissionGate, PermissionGate
     from hachi.core.storage import CheckpointManager
@@ -35,13 +35,15 @@ if TYPE_CHECKING:
 QUERY_FILE_SCHEMA: dict[str, Any] = {
     "name": "query_file",
     "description": (
-        "Count, sum, average, group, sort, or filter what is in a file, or find its duplicates, "
-        "with one SQL SELECT (SQLite). Always use it for that instead of doing it in your head. "
-        "To sort, filter, clean, or convert a file, or to remove double lines, also set save_as: "
-        "that saves every row it finds, which is safer than writing them yourself. A CSV, TSV, "
-        "or Excel file is the table data, with the column names of its first row. Every text "
-        "file, such as a log, is the table lines (number, text). split_part(text, separator, n) "
-        "returns the nth part of a text. Without save_as, no file is changed."
+        "Count, sum, average, group, sort, filter, or compare what is in files, or find "
+        "duplicates, with one SQL SELECT (SQLite). Always use it for that instead of doing it in "
+        "your head. To sort, filter, clean, convert, or merge files, or to remove double lines, "
+        "also set save_as: that saves every row it finds, which is safer than writing them "
+        "yourself. A CSV, TSV, or Excel file is the table data, with the column names of its "
+        "first row. Every text file, such as a log, is the table lines (number, text). Other "
+        "files of the folder are tables by name, so this compares two lists: SELECT text FROM "
+        'lines EXCEPT SELECT text FROM "new.txt". split_part(text, separator, n) returns the '
+        "nth part of a text."
     ),
     "input_schema": {
         "type": "object",
@@ -88,11 +90,74 @@ def query_file(gate: PermissionGate | InteractivePermissionGate, path: str, sql:
     source = _find_source(gate, path)
     if isinstance(source, str):
         return source
+    files = _Files(gate, source)
     try:
-        answer = ask(read_text(source), sql, _find_kind(source), _names_of(source, path))
-    except (OSError, UnreadableFileError, QueryError) as exc:
+        answer = ask(files.read(source, (path,)), sql, files.find)
+    except (OSError, UnreadableFileError, QueryError, _UnusableFileError) as exc:
         return _explain(exc, source)
     return label_file_text(answer, source.name)
+
+
+class _UnusableFileError(HachiError):
+    """Hachi may not read a file that a question names, or can't. The message says why."""
+
+
+@dataclass(slots=True)
+class _Files:
+    """Reads the files that one question names.
+
+    Attributes:
+        gate: The session's permission gate.
+        first: The file that the question is about.
+        keeps_line_ends: Whether the line ends of the files stay as they are.
+    """
+
+    gate: PermissionGate | InteractivePermissionGate
+    first: Path
+    keeps_line_ends: bool = False
+    _bytes: int = 0
+
+    def read(self, file: Path, names: tuple[str, ...]) -> Source:
+        """Return a file that Hachi may read, with *names* and those of the file."""
+        self._bytes += file.stat().st_size
+        if self._bytes > self.gate.max_file_size_bytes:
+            raise _UnusableFileError("Error: The files are too large together. Ask about fewer.")
+        text = read_text(file, keeps_line_ends=self.keeps_line_ends)
+        return Source(text, _find_kind(file), (*names, str(file), file.name, file.stem))
+
+    def find(self, name: str) -> Source | None:
+        """Return the file that a question calls *name*, or None if there is none.
+
+        Raises:
+            _UnusableFileError: Hachi may not read that file, or can't.
+        """
+        refusal = None
+        for path in self._guess_paths(name):
+            try:
+                file = _normalize_user_path(path)
+            except UnusableNameError:
+                continue
+            refusal_here = find_refusal(self.gate, file)
+            refusal = refusal or refusal_here
+            if refusal_here is None and file.is_file():
+                try:
+                    return self.read(file, (name,))
+                except (OSError, UnreadableFileError) as exc:
+                    raise _UnusableFileError(f"{_explain(exc, file)} That was '{file}'.") from exc
+        if refusal is not None:
+            raise _UnusableFileError(refusal)
+        return None
+
+    def _guess_paths(self, name: str) -> list[str]:
+        """Return where the file can be: beside the first one, or where a path leads."""
+        folder = self.first.parent
+        beside = str(folder / name)
+        if "/" in name or "\\" in name:
+            return [beside, name]
+        if Path(beside).exists() or find_refusal(self.gate, folder) is not None:
+            return [beside]
+        same = [str(file) for file in folder.iterdir() if file.stem.lower() == name.lower()]
+        return same if len(same) == 1 else []
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,14 +175,15 @@ def _save_answer(desk: _Desk, path: str, sql: str, save_as: str) -> str:
         return source
     try:
         target = _normalize_user_path(save_as)
-        text = read_text(source, keeps_line_ends=True)
+        files = _Files(desk.gate, source, keeps_line_ends=True)
+        first = files.read(source, (path,))
         layout = Layout(
             suffix=target.suffix.lower(),
             old_suffix=source.suffix.lower(),
-            line_end=_find_line_end(source, text),
+            line_end=_find_line_end(source, first.text),
             most_bytes=desk.gate.max_file_size_bytes,
         )
-        with open_question(text, sql, _find_kind(source), _names_of(source, path)) as finding:
+        with open_question(first, sql, files.find) as finding:
             result = export(finding, layout)
             remarks = count_source(finding) + finding.warn()
         if (refusal := find_write_refusal(desk.gate, target)) is not None:
@@ -128,7 +194,7 @@ def _save_answer(desk: _Desk, path: str, sql: str, save_as: str) -> str:
             return failure
     except UnusableNameError as exc:
         return f"Error: {exc}"
-    except (OSError, UnreadableFileError, QueryError) as exc:
+    except (OSError, UnreadableFileError, QueryError, _UnusableFileError) as exc:
         return _explain(exc, source)
     return f"{result.describe(target)}{remarks}{note}"
 
@@ -156,15 +222,16 @@ def _find_source(gate: PermissionGate | InteractivePermissionGate, path: str) ->
         return f"Error: {exc}"
     if (refusal := find_refusal(gate, source)) is not None:
         return refusal
+    if source.is_dir():
+        return (
+            f"Error: '{source}' is a folder. Give one of its files as path, and name others in sql."
+        )
     return source if source.is_file() else f"Error: '{source}' does not exist or is not a file."
 
 
-def _names_of(source: Path, path: str) -> tuple[str, ...]:
-    """Return what a model may call the table of a file."""
-    return (path, str(source), source.name, source.stem)
-
-
 def _explain(exc: Exception, source: Path) -> str:
+    if isinstance(exc, _UnusableFileError):
+        return str(exc)
     if isinstance(exc, QueryError):
         return f"Error: {exc}\n{label_file_text(exc.tables, source.name)}"
     advice = f" {ONLY_THE_USER_INSTALLS}" if isinstance(exc, MissingReaderError) else ""

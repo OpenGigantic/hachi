@@ -1,0 +1,387 @@
+"""Answer a question in SQL about the tables and the lines of files, without changing them."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import sys
+from contextlib import closing, contextmanager, suppress
+from dataclasses import dataclass, field
+from time import monotonic
+from typing import TYPE_CHECKING
+
+from hachi.core.errors import HachiError
+from hachi.tools._file_table import (
+    find_tables,
+    quote,
+    read_cells,
+    read_lines,
+    show_name,
+    write_value,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Set as AbstractSet
+
+    from hachi.tools._file_table import Table
+
+    FindOther = Callable[[str], "Source | None"]
+
+MOST_SECONDS = 20.0
+_MOST_ROWS = 200
+_MOST_CHARS = 7_000  # With the label, that is below what the execution loop passes on.
+_MOST_CELL_CHARS = 500
+_LEAST_VALUE_BYTES = 1_000_000
+_MOST_VALUE_BYTES = 1_000_000_000  # What SQLite allows without another limit.
+_STEPS_BETWEEN_CHECKS = 100
+
+MIXED_COLUMNS = (
+    "The files don't have the same columns in the same order, and UNION and EXCEPT go by the "
+    "order. Name the columns in each SELECT, in the same order."
+)
+
+_TEXT_IN_SQL = re.compile(r"'(?:[^']|'')*'")
+_IN_QUOTES = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\""
+_GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
+_UNION = re.compile(r"\b(?:union|except|intersect)\b", re.IGNORECASE)
+_ALL_COLUMNS = re.compile(r"\bselect\s+(?:distinct\s+)?(?:[^\s,]+\.)?\*", re.IGNORECASE)
+_DECIMALS = re.compile(r"[0-9]\.[0-9]|\b(?:real|float|avg|total)\b|[0-9]e[0-9]", re.IGNORECASE)
+_MISSING_TABLE = "no such table: "
+_LINES = "lines"
+_ALLOWED_ACTIONS = frozenset({sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_RECURSIVE})
+_MOSTLY = 0.9
+
+
+class QueryError(HachiError):
+    """A question can't be answered. The message tells the model why.
+
+    Attributes:
+        tables: The tables and columns that a question can use, in words from the file.
+    """
+
+    def __init__(self, detail: str, tables: str) -> None:
+        super().__init__(detail, code="tools.query", http_status=422)
+        self.tables = tables
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """A file that a question reads.
+
+    Attributes:
+        text: Its text.
+        kind: ``"csv"``, ``"sheets"`` for the text of a workbook, or ``""`` for other text.
+        names: What a question may call it. The first name is that of its table.
+    """
+
+    text: str
+    kind: str
+    names: Sequence[str] = ()
+
+
+def _find_no_file(_name: str) -> Source | None:
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    """What a question finds.
+
+    Attributes:
+        cursor: The rows, which are read while the question is open.
+        sql: The question.
+        tables: The tables in the files.
+        line_tables: The names of the tables that hold the lines of a text.
+        described: The tables and columns that a question can use, in words from the files.
+        used: The names of the tables that the question reads, in lower case.
+    """
+
+    cursor: sqlite3.Cursor
+    sql: str
+    tables: Sequence[Table]
+    line_tables: Sequence[str]
+    described: str
+    used: AbstractSet[str]
+
+    @property
+    def columns(self) -> list[str]:
+        """The names of the columns that the question asks for."""
+        if self.cursor.description is None:
+            raise sqlite3.DatabaseError("not authorized")
+        return [str(column[0]) for column in self.cursor.description]
+
+    @property
+    def used_tables(self) -> list[Table]:
+        """The tables that the question reads, without those that hold lines."""
+        return [table for table in self.tables if table.name.lower() in self.used]
+
+    @property
+    def used_line_tables(self) -> list[str]:
+        """The names of the tables with lines that the question reads."""
+        return [name for name in self.line_tables if name.lower() in self.used]
+
+    @property
+    def mixes_columns(self) -> bool:
+        """Whether the question puts different columns below each other.
+
+        ``UNION`` goes by the place of a column, so a ``*`` for tables with their columns in
+        another order puts the names of one below the prices of the other.
+        """
+        code = _TEXT_IN_SQL.sub("", self.sql)
+        if not _UNION.search(code) or not _ALL_COLUMNS.search(code):
+            return False
+        columns = [[column.name.lower() for column in t.columns] for t in self.used_tables]
+        return any(names != columns[0] for names in columns[1:])
+
+    def read_values(self, table: Table) -> Iterator[tuple[object, ...]]:
+        """Yield the rows of *table* as the question sees them, in the order of the file."""
+        sql = f"SELECT * FROM {quote(table.name)}"  # noqa: S608 (quoted)
+        return self.cursor.connection.execute(sql)
+
+    def count_lines(self, name: str) -> tuple[int, int]:
+        """Return how many lines the table *name* has, and how many different ones."""
+        sql = f"SELECT COUNT(*), COUNT(DISTINCT text) FROM {quote(name)}"  # noqa: S608 (quoted)
+        lines, different = self.cursor.connection.execute(sql).fetchone()
+        return lines, different
+
+    def warn(self) -> str:
+        """Return a sentence about a question that easily misleads, or an empty text."""
+        code = _TEXT_IN_SQL.sub("", self.sql)
+        if "/" in code and not _DECIMALS.search(code):
+            return (
+                " A division of two whole numbers drops the rest, so 1 / 2 is 0. "
+                "Multiply by 1.0 first to keep the decimals."
+            )
+        if self.mixes_columns:
+            return f" {MIXED_COLUMNS}"
+        if _GROUPS_BY_LINE.search(code) and len(self.used_line_tables) == 1:
+            lines, different = self.count_lines(self.used_line_tables[0])
+            if different > lines * _MOSTLY:
+                return (
+                    " Almost every line is different, for example because of a time or a number. "
+                    "To count kinds of lines, group by the part that says the kind, such as "
+                    "split_part(text, ' ', 3)."
+                )
+        return ""
+
+
+def ask(source: Source, sql: str, find_other: FindOther = _find_no_file) -> str:
+    """Return the answer to *sql* as text, below a description of the tables.
+
+    The arguments and the errors are those of ``open_question``.
+    """
+    with open_question(source, sql, find_other) as finding:
+        return f"{finding.described}\n\n{_show(finding)}{finding.warn()}"
+
+
+@contextmanager
+def open_question(
+    source: Source, sql: str, find_other: FindOther = _find_no_file
+) -> Iterator[Finding]:
+    """Ask *sql* about a file, and give the rows that it finds inside the block.
+
+    The table ``lines`` holds each line of the file with its number. A file that is a table is
+    also the table ``data``, and further sheets of a workbook are ``data_2`` and so on. A row of
+    a CSV file is one line there, also if a cell has a line break. Any other name of a table is
+    that of another file.
+
+    Args:
+        source: The file.
+        sql: One ``SELECT`` statement for SQLite.
+        find_other: Returns the file that a question means by a name, or None.
+
+    Raises:
+        QueryError: If the statement has a mistake, takes too long, or would do more than read.
+    """
+    with closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
+        desk = _Desk(db)
+        desk.add_first(source, needs_lines=_LINES in sql.lower())
+        try:
+            cursor, used = desk.execute(sql, find_other)
+            yield Finding(cursor, sql, desk.tables, desk.line_tables, desk.describe(), used)
+        # Before Python 3.12, a second statement is a warning.
+        except (sqlite3.Error, sqlite3.Warning, OverflowError, ValueError) as exc:
+            raise QueryError(_explain(exc), desk.describe()) from exc
+
+
+@dataclass(slots=True)
+class _Desk:
+    """The database for one question, with the files that it reads."""
+
+    db: sqlite3.Connection
+    tables: list[Table] = field(default_factory=list)
+    line_tables: list[str] = field(default_factory=list)
+    names: set[str] = field(default_factory=set)
+    size: int = 0
+
+    def add_first(self, source: Source, *, needs_lines: bool) -> None:
+        """Add the file that the question is about, as ``data`` and as ``lines``."""
+        text = source.text.removeprefix("\ufeff")
+        tables = self._add_tables(text, source.kind, "data")
+        self.db.execute(f"CREATE TABLE {_LINES} (number INTEGER PRIMARY KEY, text TEXT)")
+        if not tables or needs_lines:
+            self._add_lines(_LINES, read_lines(text, tables[0] if tables else None))
+        self.line_tables.append(_LINES)
+        self._add_names(tables[0].name if tables else _LINES, ("data", *source.names))
+
+    def add_other(self, source: Source) -> None:
+        """Add another file as a table with its first name."""
+        text = source.text.removeprefix("\ufeff")
+        name = source.names[0]
+        if not self._add_tables(text, source.kind, name):
+            columns = "(number INTEGER PRIMARY KEY, text TEXT)"
+            self.db.execute(f"CREATE TABLE {quote(name)} {columns}")
+            self._add_lines(name, read_lines(text, None))
+            self.line_tables.append(name)
+        self._add_names(name, source.names)
+
+    def _add_tables(self, text: str, kind: str, name: str) -> list[Table]:
+        tables = find_tables(text, kind, name)
+        for table in tables:
+            _fill(self.db, table)
+        self.tables += tables
+        self.size += len(text)
+        return tables
+
+    def _add_lines(self, name: str, lines: Iterator[str]) -> None:
+        sql = f"INSERT INTO {quote(name)} VALUES (?, ?)"  # noqa: S608 (quoted)
+        self.db.executemany(sql, enumerate(lines, 1))
+
+    def _add_names(self, table: str, names: Iterable[str]) -> None:
+        """Let a question call *table* by other names too, except by one that has a meaning."""
+        for name in names:
+            self.names.add(name.lower())
+            with suppress(sqlite3.Error, ValueError):
+                view = f"CREATE VIEW {quote(name)} AS SELECT * FROM {quote(table)}"  # noqa: S608
+                self.db.execute(view)
+
+    def execute(self, sql: str, find_other: FindOther) -> tuple[sqlite3.Cursor, set[str]]:
+        """Run *sql*, and add each file whose name it uses as a table."""
+        tried: set[str] = set()
+        while True:
+            used = _limit(self.db, self.size)
+            try:
+                return self.db.execute(sql), used
+            except sqlite3.OperationalError as exc:
+                _, is_missing, name = str(exc).partition(_MISSING_TABLE)
+                if not is_missing or name.lower() in tried:
+                    raise
+                _lift_limits(self.db)
+                if name.lower() not in self.names:
+                    other = find_other(name)
+                    if other is None:
+                        raise
+                    self.add_other(other)
+                tried.add(name.lower())
+                sql = _put_in_quotes(sql, name)
+
+    def describe(self) -> str:
+        others = (f"{show_name(name)} (number, text)" for name in self.line_tables)
+        return "\n".join([*(table.describe() for table in self.tables), *others])
+
+
+def _put_in_quotes(sql: str, name: str) -> str:
+    """Put the name of a file in quotes, because ``FROM a.csv`` is the table csv of a schema a."""
+
+    def _replace(match: re.Match[str]) -> str:
+        return quote(name) if match[1] else match[0]
+
+    pattern = rf"{_IN_QUOTES}|(?<![\w.])({re.escape(name)})(?![\w.])"
+    return re.sub(pattern, _replace, sql, flags=re.IGNORECASE) if "." in name else sql
+
+
+def _fill(db: sqlite3.Connection, table: Table) -> None:
+    kinds = ", ".join(
+        f"{quote(column.name)} {'NUMERIC' if column.is_number else 'TEXT'}"
+        for column in table.columns
+    )
+    db.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
+    places = ", ".join("?" * len(table.columns))
+    sql = f"INSERT INTO {quote(table.name)} VALUES ({places})"  # noqa: S608 (quoted)
+    db.executemany(sql, read_cells(table))
+
+
+def _limit(db: sqlite3.Connection, size: int) -> set[str]:
+    """Allow nothing but reading the tables, for a limited time.
+
+    Args:
+        db: The database with the tables.
+        size: How many characters the files have. A value can't be much larger than that.
+
+    Returns:
+        A set that gets the name of each table that a question reads.
+    """
+    used: set[str] = set()
+    db.create_function("split_part", 3, _split_part, deterministic=True)
+    db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, max(_LEAST_VALUE_BYTES, 4 * size))
+    db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+    if sys.version_info >= (3, 12):
+        # Otherwise a mistyped name in double quotes is a text, and its sum is 0.
+        db.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)
+    end = monotonic() + MOST_SECONDS
+    db.set_progress_handler(lambda: monotonic() > end, _STEPS_BETWEEN_CHECKS)
+
+    def _authorize(action: int, table: str | None, name: str | None, *_where: object) -> int:
+        if action == sqlite3.SQLITE_READ and table:
+            used.add(table.lower())
+        is_function = action == sqlite3.SQLITE_FUNCTION and name != "load_extension"
+        is_allowed = is_function or action in _ALLOWED_ACTIONS
+        return sqlite3.SQLITE_OK if is_allowed else sqlite3.SQLITE_DENY
+
+    db.set_authorizer(_authorize)
+    return used
+
+
+def _lift_limits(db: sqlite3.Connection) -> None:
+    """Allow adding another file."""
+    db.set_authorizer(None)
+    db.set_progress_handler(None, 0)
+    db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _MOST_VALUE_BYTES)
+
+
+def _split_part(text: object, separator: object, number: object) -> str | None:
+    """Return the part with a *number* from 1 on, or from the end if negative."""
+    if text is None or not separator:
+        return None
+    parts = str(text).split(str(separator))
+    place = int(str(number))
+    index = place - 1 if place > 0 else len(parts) + place
+    return parts[index] if place and 0 <= index < len(parts) else ""
+
+
+def _show(finding: Finding) -> str:
+    lines = [" | ".join(finding.columns)]
+    size = 0
+    for row in finding.cursor:
+        line = " | ".join(_show_cell(cell) for cell in row)
+        size += len(line) + 1
+        if len(lines) > _MOST_ROWS or size > _MOST_CHARS:
+            lines.append(
+                f"Only the first {len(lines) - 1} rows are shown. Ask for totals, use LIMIT "
+                "and OFFSET for the rest, or save all of them with save_as."
+            )
+            return "\n".join(lines)
+        lines.append(line)
+    count = len(lines) - 1
+    lines.append(f"({count} {'row' if count == 1 else 'rows'})" if count else "No rows.")
+    return "\n".join(lines)
+
+
+def _show_cell(value: object) -> str:
+    text = " ".join(write_value(value).split())
+    return text if len(text) <= _MOST_CELL_CHARS else f"{text[:_MOST_CELL_CHARS]}..."
+
+
+def _explain(exc: Exception) -> str:
+    detail = str(exc)
+    if "interrupted" in detail:
+        return f"The question took longer than {MOST_SECONDS:g} seconds. Ask for less at once."
+    if "not authorized" in detail or "prohibited" in detail:
+        return "Only a SELECT that reads the tables works here. This tool changes nothing."
+    if detail.startswith(_MISSING_TABLE):
+        return (
+            f"{detail}. The tables are named below. Another text file or table of the same "
+            'folder is a table by its name in double quotes, such as "prices.csv".'
+        )
+    return detail
