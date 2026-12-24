@@ -38,7 +38,7 @@ _NO_REMINDERS = (
 
 
 def _is_reminder(fact: Mapping[str, object]) -> bool:
-    is_tagged = str(fact.get("category", "")).lower() in {"reminder", "reminders"}
+    is_tagged = "reminder" in str(fact.get("category", "")).lower()
     return is_tagged or str(fact.get("content", "")).lower().startswith("reminder:")
 
 

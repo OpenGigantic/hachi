@@ -73,6 +73,7 @@ def test_save_memory_says_when_the_guard_rejects_a_fact(tmp_path: Path) -> None:
         {"content": "Buy a present for Tara on 7 March 2027.", "category": "reminder"},
         {"content": "Reminder: Buy a present for Tara on 7 March 2027.", "category": "family"},
         {"content": "On 2027-04-01, remind the user to give notice.", "category": "Reminders"},
+        {"content": "Give notice on 1 April 2027.", "category": "lease_reminder"},
     ],
 )
 def test_a_reminder_is_not_saved_as_a_fact(tmp_path: Path, fact: dict[str, str]) -> None:
