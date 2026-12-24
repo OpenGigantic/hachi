@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from hachi.core.config import get_hachi_paths
+from hachi.core.llm import BaseLLMClient, LLMResponse, ToolCall
 from hachi.core.memory import (
     Delegation,
     FactSource,
@@ -31,6 +32,7 @@ from hachi.core.runtime.forgetting import (
     forget_fact,
     open_stores,
 )
+from hachi.core.runtime.job_handlers import handle_extract_fact
 from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
 from hachi.core.runtime.store import RunStateStore
 from hachi.jobs import Job, JobStatus
@@ -719,3 +721,52 @@ def test_only_the_jobs_about_a_forgotten_message_are_dropped(
     forget_fact(stores, "profile:drink")
 
     assert (stores.jobs.get_job("waiting") is None) == about_the_message
+
+
+class _TwoFacts(BaseLLMClient):
+    """A model that finds a new fact in a message, and one that is known already."""
+
+    model = "facts"
+
+    def generate(self, *_args: object, **_kwargs: object) -> LLMResponse:
+        nodes = [
+            {"name": "code", "role": "preference", "dense": f"The user's code is {SECRET}."},
+            {"name": "tea", "role": "preference", "dense": "The user loves tea."},
+        ]
+        call = ToolCall(id="c1", name="extract_memory_nodes", input={"nodes": nodes})
+        return LLMResponse(content="", stop_reason="tool_use", tool_calls=[call])
+
+
+def test_a_message_taken_back_during_the_save_takes_only_its_own_facts(stores: Stores) -> None:
+    """BB-861: the facts of the other messages in the conversation went too."""
+    first = _say(stores, "I love tea.")
+    _learn(first, "tea", "The user loves tea.")
+    session_id = first.session_id
+    ids = []
+    for text in (f"My code is {SECRET}, and I love tea.", "My sister plays chess."):
+        stores.sessions.log_message(session_id, "user", text)
+        stores.sessions.log_message(session_id, "assistant", "Noted.")
+        ids.append(stores.sessions.turns.record_origin(session_id, surface="web", tools=[]))
+    second, third = ids
+
+    class _Writer(MemoryWriter):
+        """The third message is read, and the second taken back, right after the save."""
+
+        def write_nodes(self, nodes: list[MemoryNode], session_id: str = "") -> int:
+            written = super().write_nodes(nodes, session_id=session_id)
+            _learn(FactSource(session_id, third), "chess", "The user's sister plays chess.")
+            stores.sessions.turns.forget(session_id, second)
+            return written
+
+    done = handle_extract_fact(
+        text=f"My code is {SECRET}, and I love tea.",
+        session_id=session_id,
+        message_id=second,
+        _llm_client_factory=_TwoFacts,
+        _memory_writer_factory=lambda: _Writer(get_hachi_paths().memory_dir),
+    )
+
+    assert done == "skipped:forgotten"
+    assert SECRET not in _profile()
+    assert "loves tea" in _profile()
+    assert "plays chess" in _profile()

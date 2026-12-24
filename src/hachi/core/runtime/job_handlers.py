@@ -235,7 +235,7 @@ class _CarefulWriter:
     """Saves the facts that a model found in a message, unless the user takes it back.
 
     What a tool saved from the same message stays, because only the user knows whether that
-    should go too (BB-851).
+    should go too (BB-851). So does what another message says too (BB-861).
     """
 
     writer: MemoryWriter
@@ -251,7 +251,9 @@ class _CarefulWriter:
         if _is_taken_back(self.message):  # Between the two lines above.
             names = {node.name for node in nodes}
             for fact_id in self.writer.read_facts_of(sessions):
-                if fact_id not in before or fact_id.rpartition(":")[2] in names:
+                is_new = fact_id not in before or fact_id.rpartition(":")[2] in names
+                fact = self.writer.read_fact(fact_id) if is_new else None
+                if fact is not None and set(fact.sources) == {self.message}:
                     self.writer.forget_fact(fact_id)
         return written
 
