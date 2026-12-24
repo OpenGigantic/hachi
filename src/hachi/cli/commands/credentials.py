@@ -10,9 +10,19 @@ from hachi.cli.commands._provider_key_names import (
     is_named_by_a_provider,
     print_other_keys,
 )
-from hachi.cli.commands._refused_saves import end_with_reason, explaining_refused_saves
+from hachi.cli.commands._refused_saves import (
+    delete_key,
+    end_with_reason,
+    explaining_refused_saves,
+    print_closed_stores,
+)
 from hachi.core.config import read_env
-from hachi.core.security import CredentialVault, KeyStoreError, check_secret_readable
+from hachi.core.security import (
+    CredentialVault,
+    KeyStoreError,
+    check_secret_readable,
+    read_own_env_file,
+)
 
 console = Console()
 
@@ -63,8 +73,10 @@ def _get_vault() -> CredentialVault:
 
 
 def _is_stored(vault: CredentialVault, key: str) -> bool:
-    """Return whether the vault has a value for *key*, or a record of one that is gone."""
+    """Return whether a store has a value for *key*, or a record of one that is gone."""
     if any(entry["name"] == key for entry in vault.list_token_metadata()):
+        return True
+    if read_own_env_file(key) is not None:
         return True
     try:
         return vault.get_token(key) is not None
@@ -225,16 +237,18 @@ def cred_unset(
     shadow any future vault writes until the shell is restarted.
     """
     vault = _get_vault()
-    is_stored = True
+    is_gone = False
     try:
-        is_stored = _is_stored(vault, key)
-        if is_stored:
-            vault.delete_token(key)
-            console.print(f"[green]Removed:[/green] [cyan]{key}[/cyan]")
+        if _is_stored(vault, key):
+            done = f"[green]Removed:[/green] [cyan]{key}[/cyan]"
+            is_gone = delete_key(console, key, vault.delete_token, done)
         else:
             console.print(
                 f"[yellow]Not found:[/yellow] {key!r}. `hachi list-keys` shows what is stored."
             )
+            print_closed_stores(console, key)
+    except typer.Exit:
+        raise
     except Exception as exc:
         end_with_reason(console, f"{key} wasn't deleted.", exc)
 
@@ -244,7 +258,7 @@ def cred_unset(
             "in the current shell session and will continue to shadow the vault entry "
             "until you restart your shell or unset it manually."
         )
-    if not is_stored:
+    if not is_gone:
         raise typer.Exit(1)
 
 

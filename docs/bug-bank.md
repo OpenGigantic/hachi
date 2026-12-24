@@ -8361,3 +8361,36 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `write_cell` leaves midnight out.
 - Avoid: Look at a date from a workbook as the person sees it there.
 - Locked by: `test_a_day_in_a_workbook_has_no_time`.
+
+### BB-800: A deleted key was reported as removed while an older copy stayed
+
+- Symptom: A key saved over SSH and again at the desk was "Removed", exit 0, and the older copy could still be read in the other place.
+  `hachi unset` left an older line in Hachi's `.env`, and `list-keys` then showed `SET (env)`.
+  After "Set HACHI_SECRET_STORE=dotenv and delete it again", the copy in the keychain was still there.
+  A key that setup had put in `.env` was "Not found".
+  With `HACHI_SECRET_STORE=dotenv`, a key that was only in the keychain was "Removed" too.
+- Root cause: The record of a key named only its last store, so `delete_from_stores` took every other closed store for one without the key.
+  It stopped at a key in `.env` before it reached the other stores, and nothing looked in `.env` otherwise.
+- Fix: The record lists every store that a key was saved in, and each store takes only itself out of it.
+  A delete goes through the keychain, the encrypted file, and Hachi's `.env`, and `KeyCopyLeftError` names each one that still holds a copy.
+  For a key from an earlier version, whose record has no such list, it names a closed store that may hold one.
+  `HACHI_SECRET_STORE=dotenv` still never opens the keychain, so the answer says how to delete the copy there.
+- Avoid: Don't ignore a store that can't be opened without knowing what was saved in it.
+  Repeat a delete that left something, and check that the second answer still says so.
+- Locked by: `test_older_copies_of_a_key.py`.
+
+### BB-801: A key that the provider refused stayed in the keychain
+
+- Symptom: Setup said that it had cleared a rejected key, and an older copy in the keychain was used again.
+- Root cause: `forget_provider_api_key` asked the stores first, and they refused a key whose last place was `.env` before they reached the keychain.
+- Fix: It removes the line in `.env` first, and then clears every store that Hachi can open.
+- Avoid: When a key has to be gone, read it back from each store, not only from the last one.
+- Locked by: `test_a_rejected_key_stays_in_no_store_that_hachi_can_open`.
+
+### BB-802: A key in a locked keychain was called not set
+
+- Symptom: Over SSH, `hachi get` said "[not set]" for a key that was saved in the keychain.
+- Root cause: `check_secret_readable` looked only at the encrypted file.
+- Fix: It reads the store that the key was last saved in, so the command says that the keychain can't be used.
+- Avoid: When a read finds nothing, check every kind of store before you say that nothing is there.
+- Locked by: `test_a_key_in_a_locked_keychain_isnt_called_unset`.

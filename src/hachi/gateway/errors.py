@@ -93,11 +93,10 @@ async def cap_error_handler(_request: Request, exc: InvalidCostCapError) -> JSON
     return error_response(status_code=500, code="invalid_settings", message=message)
 
 
-async def key_store_error_handler(request: Request, exc: KeyStoreError) -> JSONResponse:
+async def key_store_error_handler(_request: Request, exc: KeyStoreError) -> JSONResponse:
     """Say why a key wasn't saved or deleted. The answer leaves out the path (BB-784)."""
-    outcome = "deleted" if request.method == "DELETE" else "saved"
-    logger.error("A key wasn't %s: %s", outcome, exc.detail)
-    message = f"The key wasn't {outcome}. {exc.detail}"
+    message = f"{exc.outcome} {exc.detail}"
+    logger.error("A key store refused: %s", message)
     return error_response(status_code=exc.http_status, code=exc.code, message=message)
 
 

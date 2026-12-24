@@ -235,6 +235,11 @@ Until 1.0, a minor version can include breaking changes.
 - Hachi sorts, filters, cleans, and converts tables and lists of any length with `save_query_result`, and every value stays as it was.
   Before, the model wrote the rows again itself, and could lose some.
 - A date in an Excel file no longer ends with `00:00:00` when Hachi reads it.
+- Deleting a key also removes older copies of it from the keychain, the encrypted file, and Hachi's own `.env`.
+  If one of them can't be opened, the answer names it and says what to do.
+  Before, `hachi unset` said "Removed" while an older copy stayed.
+- A key that the provider refused during setup no longer comes back from the keychain.
+- `hachi get` says that the keychain is locked, instead of "[not set]" for a key in it.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
