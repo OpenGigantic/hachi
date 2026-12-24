@@ -133,12 +133,22 @@ def _apply_the_proposal(gateway: Gateway, name: str, _loaded: str) -> httpx.Resp
     return gateway.http.post(f"/authoring/targets/{name}/apply", json={})
 
 
-@pytest.mark.parametrize("save", [_save_in_the_editor, _apply_the_proposal])
+@pytest.mark.parametrize(
+    ("save", "advice"),
+    [
+        (_save_in_the_editor, "This file changed since you opened it. Load it again."),
+        (
+            _apply_the_proposal,
+            "This file changed since the change was generated. Generate it again.",
+        ),
+    ],
+)
 def test_the_editor_does_not_undo_what_changed_since_it_was_opened(
     chosen: ModelServer,
     permissions_file: Path,
     tmp_path: Path,
     save: Callable[[Gateway, str, str], httpx.Response],
+    advice: str,
 ) -> None:
     """BB-763: a folder that was blocked in a terminal meanwhile was open again."""
     private = tmp_path / "private"
@@ -155,7 +165,7 @@ def test_the_editor_does_not_undo_what_changed_since_it_was_opened(
         answer = save(gateway, permissions_file.name, loaded)
 
         assert (answer.status_code, answer.json()["code"]) == (409, "conflict")
-        assert answer.json()["message"] == ("This file changed since you opened it. Load it again.")
+        assert answer.json()["message"] == advice
         assert permissions_file.read_text(encoding="utf-8") == blocked
         assert _is_blocked(private)
 
