@@ -90,6 +90,10 @@ SETTABLE_CONFIG_KEYS: frozenset[str] = frozenset(
     }
 )
 
+#: A key that changes nothing. It is accepted, but the agent must not offer it (BB-609).
+_KEY_WITHOUT_EFFECT = "memory.enable_session_history"
+_NO_EFFECT = f"{_KEY_WITHOUT_EFFECT} has no effect: Hachi always saves conversations."
+
 #: Keys that are always blocked regardless of any future expansion.
 _BLOCKED_CONFIG_KEYS: frozenset[str] = frozenset(
     {
@@ -453,7 +457,6 @@ def _safe_config_snapshot(config: Any) -> dict[str, Any]:
     memory = raw.get("memory", {})
     out["memory"] = {
         "backend": memory.get("backend", "sqlite"),
-        "enable_session_history": memory.get("enable_session_history", True),
         "enable_semantic_memory": memory.get("enable_semantic_memory", True),
     }
     # limits (safe to expose)
@@ -554,7 +557,6 @@ def _make_set_agent_config(get_config_fn: Any, write_config_fn: Any) -> Any:
             provider.model        : active model (validated against allowed_models if set)
             provider.allowed_models : comma-separated model allowlist
             memory.backend        : "sqlite", "fts5_only", or "in_memory"
-            memory.enable_session_history : true/false
             memory.enable_semantic_memory : true/false
 
         Permanently blocked (security boundary):
@@ -582,6 +584,8 @@ def _make_set_agent_config(get_config_fn: Any, write_config_fn: Any) -> Any:
                 model, updated.provider.model = updated.provider.model, config.provider.model
                 notice = f" {set_chat_model(updated, model) or ''}".rstrip()
             write_config_fn(updated)
+            if key == _KEY_WITHOUT_EFFECT:
+                return _NO_EFFECT
             return (
                 f"Config updated: {key} = {value!r}. "
                 "Restart the agent session for the change to take effect."
@@ -696,7 +700,6 @@ SET_AGENT_CONFIG_SCHEMA: dict[str, Any] = {
         "Persisted to settings.toml; takes effect on the NEXT session restart. "
         "Allowed keys: agent.name, agent.persona, provider.model, "
         "provider.allowed_models (comma-separated), memory.backend, "
-        "memory.enable_session_history (true/false), "
         "memory.enable_semantic_memory (true/false). "
         "BLOCKED: any credential key, provider.kind, permissions.tier — "
         "the agent CANNOT escalate its own permissions."
@@ -707,7 +710,7 @@ SET_AGENT_CONFIG_SCHEMA: dict[str, Any] = {
             "key": {
                 "type": "string",
                 "description": "Dot-path config key to update (e.g. 'provider.model').",
-                "enum": sorted(SETTABLE_CONFIG_KEYS),
+                "enum": sorted(SETTABLE_CONFIG_KEYS - {_KEY_WITHOUT_EFFECT}),
             },
             "value": {
                 "type": "string",

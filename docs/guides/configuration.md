@@ -3,7 +3,7 @@
 Hachi reads configuration from four layers, lowest to highest precedence:
 
 1. Built-in defaults
-2. `settings.toml`: global (`~/.config/hachi/settings.toml`), then project-local (`<project>/.hachi/settings.toml`)
+2. `settings.toml` in your Hachi config folder, such as `~/.config/hachi/settings.toml`
 3. Environment variables and a project `.env` file
 4. CLI flags
 
@@ -16,17 +16,17 @@ Copy it, and never commit the real file.
 
 # Part 1: `settings.toml`
 
-## File locations
+## File location
 
-| Scope | Path |
-|-------|------|
-| Global (user) | `~/.config/hachi/settings.toml` (Linux/macOS) or `%APPDATA%\hachi\settings.toml` (Windows) |
-| Project-local | `<project>/.hachi/settings.toml` |
+Hachi reads one settings file: `~/.config/hachi/settings.toml` on Linux and macOS, or `%APPDATA%\hachi\settings.toml` on Windows.
+It overrides the built-in defaults.
+Environment variables and `.env` files override the file, and CLI flags override everything.
 
-Project-local settings override global settings, which override built-in defaults.
-Environment variables and `.env` files override both; CLI flags override everything.
+Hachi doesn't read a `.hachi/settings.toml` in a project folder.
+Hachi does read a `.env` file in the folder where you start it, and that file can name another address for your provider.
+Set `HACHI_DISABLE_DOTENV_AUTOLOAD=1` to turn that off.
 
-Both paths are listed in `.gitignore`.
+`.gitignore` lists the file.
 Use `settings.example.toml` (repo root) as a template: copy and rename it, and never commit the real file.
 
 ## Automatic setup
@@ -291,7 +291,7 @@ Sub-agents count toward the session, turn, and daily caps of the session that st
 
 | Key | Type | Default | Effect |
 |-----|------|---------|--------|
-| `enable_session_history` | bool | `true` | Persist transcripts in SQLite |
+| `enable_session_history` | bool | `true` | Has no effect. Hachi always saves conversations, because it needs them to resume a chat, to search, and for the web UI. To delete them, use `hachi session delete` or `hachi session clean` |
 | `enable_semantic_memory` | bool | `true` | Set to `false` for keyword-only memory: `"sqlite"` then searches like `"fts5_only"` and never downloads the embedding model |
 | `allow_embedding_download` | bool | `false` | Allow semantic memory to download the about 90 MB embedding model on first use. When false, keyword search stays active until you run `hachi memory download-model`. |
 | `backend` | str | `"sqlite"` | Memory backend: `"sqlite"` \| `"fts5_only"` \| `"in_memory"`. `"sqlite"` needs the `memory` extra; without it, Hachi uses `"fts5_only"`. The removed `"chroma"` reads as `"sqlite"`. |

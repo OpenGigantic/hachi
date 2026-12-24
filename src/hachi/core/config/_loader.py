@@ -334,11 +334,12 @@ def load_effective_config(
     """Build the merged :class:`ResolvedConfig` from all config sources.
 
     Sources (lowest → highest precedence):
-        built-in defaults → global settings.toml → project .hachi/settings.toml
-        → environment variables / .env → cli_overrides.
+        built-in defaults → the user's settings.toml → environment variables / .env
+        → cli_overrides.
 
     Args:
-        project_dir: Optional project root; enables per-project config.
+        project_dir: A project whose ``.hachi/settings.toml`` goes before the user's file.
+            No command passes one, so that file has no effect (BB-608).
         cli_overrides: Ad-hoc overrides from CLI flags (highest precedence).
         paths: Override the resolved :class:`HachiPaths` (useful in tests).
         strict: When ``True`` (or ``HACHI_CONFIG_STRICT=1``), raise on unknown
@@ -382,8 +383,10 @@ def load_effective_config(
 
 
 def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None) -> Path:
-    """Write the settings to the user's global settings file, keeping its comments.
+    """Write the settings to the user's global settings file.
 
+    A table that is written again loses its comments, and the keys in it that Hachi doesn't
+    know. A comment at the top of the file and tables that Hachi doesn't know stay.
     Empty provider, channel, and limit tables are left out, and so is a provider that was
     never set. The write is atomic. To change saved settings, use ``edit_saved_settings``,
     which also keeps what others save at the same time.

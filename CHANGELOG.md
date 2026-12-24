@@ -43,6 +43,8 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi permissions` applies `--tier`, `--allow`, and `--block` together, and exits with status 1 when a folder isn't saved.
   Stopping `hachi permissions --reset` halfway keeps your rules.
 - `hachi mcp add` says when the server is turned off, and `hachi mcp remove` no longer leaves it turned off for later.
+- The guide no longer says that Hachi reads a `.hachi/settings.toml` in a project folder, or that `memory.enable_session_history = false` stops it from saving conversations.
+  Neither ever had an effect, and the agent and the terminal UI no longer offer the second one.
 
 ## 0.4.0 - 2026-12-23
 

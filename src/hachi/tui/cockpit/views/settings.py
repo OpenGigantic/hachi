@@ -228,13 +228,10 @@ class SettingsView(CockpitView):
         cfg = self._data.config() if self._data else None
         t = Text()
         t.append("Memory\n\n", style=FOREGROUND)
-        for label, is_on in (
-            ("session history   ", cfg.enable_session_history if cfg else None),
-            ("semantic memory   ", cfg.enable_semantic_memory if cfg else None),
-        ):
-            t.append(label, style=_DIM)
-            state = EMPTY_VALUE if is_on is None else "on" if is_on else "off"
-            t.append(f"{state}\n", style=GREEN if is_on else MUTED)
+        is_on = cfg.enable_semantic_memory if cfg else None
+        t.append("semantic memory   ", style=_DIM)
+        state = EMPTY_VALUE if is_on is None else "on" if is_on else "off"
+        t.append(f"{state}\n", style=GREEN if is_on else MUTED)
 
         t.append("\n")
         t.append(

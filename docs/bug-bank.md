@@ -6305,3 +6305,25 @@ The agent pays far more attention to a comment beside the function than to a doc
   A table that turns a bundled server off still stays.
 - Avoid: Before a command promises what the next start does, check the settings that decide it.
 - Locked by: `tests/unit/cli/test_disabled_mcp_server.py`.
+
+### BB-608: The guide described project settings that Hachi never read
+
+- Symptom: The guide and `settings.example.toml` said that `<project>/.hachi/settings.toml` overrides your own settings.
+  A provider or a spending cap in that file had no effect, and nothing said so.
+- Root cause: `load_effective_config` takes a `project_dir`, and no command passes one.
+- Fix: The texts say that Hachi doesn't read that file.
+  The provider and the caps are the user's choice, not a project's.
+- Avoid: Describe a setting only after you have seen it change what a command does.
+- Locked by: `test_a_project_does_not_choose_the_provider`.
+  It passed before the change too, because only the texts were wrong.
+
+### BB-609: Hachi offered to stop saving conversations and still saved them
+
+- Symptom: With `memory.enable_session_history = false`, every conversation was still stored and could be searched.
+  The agent's settings tool offered the setting, and the terminal UI showed "session history off".
+- Root cause: No code reads the setting.
+  Resuming, search, turn ids, session owners, and the web UI's list all need the saved conversation, so it can't be skipped alone.
+- Fix: The guide says that the setting has no effect and how to delete conversations.
+  The agent isn't offered the key and gets that answer if it sets it anyway, and the terminal UI doesn't show it.
+- Avoid: Offer a switch only when code reads it, above all one for privacy.
+- Locked by: `tests/unit/tools/test_history_setting_has_no_effect.py`.
