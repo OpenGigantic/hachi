@@ -381,8 +381,8 @@ class ExecutionLoop:
     """
 
     # Hard token ceiling applied even when max_tokens=0 (unlimited opt-in budget).
-    # Prevents true runaway generation; intentionally large so it never fires in
-    # normal use but caps an undetected infinite tool-loop before real damage is done.
+    # Prevents true runaway generation; intentionally large, so it only caps an undetected
+    # infinite tool-loop. It counts from the last message of a person (BB-706).
     _TOKEN_SAFETY_CEILING: int = 2_000_000
 
     def __init__(
@@ -856,45 +856,14 @@ class ExecutionLoop:
     def _safety_ceiling_exceeded(self) -> str | None:
         """Return a reason string if the hard token safety ceiling is hit, else None.
 
-        "Hit" includes a ceiling that the upcoming LLM call would cross.
-
-        This ceiling is always checked when a cost_tracker is present, regardless of
-        whether the user configured any opt-in budget.  It prevents true runaway
-        token consumption when no other cap is active.
-
-        BB-116: cache-read tokens are excluded from the count. They are repeated
-        reads of the same cached prefix, not new consumption, and including them
-        permanently disabled normal long sessions.
-
-        The check runs PRE-FLIGHT as well as after the fact. A pure
-        ``snapshot >= ceiling`` check only catches an overrun *after* a call has
-        already happened: a single generation can cross the ceiling by its own
-        full token cost before the next iteration's check notices. We instead
-        add the upcoming call's worst-case token cost (bounded by
-        ``_turn_client.max_tokens``, the provider's configured output-token cap)
-        to the current snapshot, so a call that *would* cross the ceiling is
-        refused before it starts.
+        The ceiling is always checked, whatever caps the user configured. It prevents true
+        runaway token consumption when no other cap is active. The upcoming call counts with
+        the most that it can write, so a call that *would* cross the ceiling is refused
+        before it starts.
         """
-        if self.cost_tracker is None:
-            return None
-        snap = self.cost_tracker.snapshot()
-        # Worst-case tokens the upcoming call could add: its bounded max output
-        # tokens (0 if the client doesn't expose one; with no client-based estimate,
-        # that call falls back to the pure post-hoc check).
-        worst_case_next_call = getattr(self, "_turn_client", None)
-        next_call_ceiling_tokens = getattr(worst_case_next_call, "max_tokens", 0) or 0
-        # BB-116: cache reads re-read the same prefix every call; counting them
-        # tripped the ceiling after ~49 calls at a 40K context. Count only fresh
-        # input/output/cache-creation tokens.
-        consumed = snap.total_tokens - snap.cache_read_tokens
-        projected = consumed + next_call_ceiling_tokens
-        if projected >= self._TOKEN_SAFETY_CEILING:
-            return (
-                f"token safety ceiling reached ({consumed:,} "
-                f"+ up to {next_call_ceiling_tokens:,} for the next call "
-                f">= {self._TOKEN_SAFETY_CEILING:,})"
-            )
-        return None
+        # 0 if the client doesn't expose a limit: then only what is already used counts.
+        next_call = getattr(getattr(self, "_turn_client", None), "max_tokens", 0) or 0
+        return _spend_guard.ceiling_reason(self.cost_tracker, next_call, self._TOKEN_SAFETY_CEILING)
 
     def _emit_budget_nudge(self) -> None:
         """Emit a one-time informational nudge when no spend budget is configured.
@@ -1007,11 +976,9 @@ class ExecutionLoop:
         self._emit_budget_nudge()
 
         # Record the cost/token baseline at turn start so the per-turn caps count only
-        # this turn. Only a session passes a TurnContext; a sub-agent joins its turn.
+        # this turn.
         if self.cost_tracker is not None:
-            _scope = _spend_guard.scope_of(self.cost_tracker)
-            _start_turn = _scope.join_turn if turn_context is None else _scope.begin_turn
-            _snap = _start_turn(self.cost_tracker.snapshot())
+            _snap = _spend_guard.start_turn(self.cost_tracker, turn_context)
             self._turn_tokens_start = _snap.total_tokens
             self._turn_cost_start = _snap.estimated_cost_usd
 

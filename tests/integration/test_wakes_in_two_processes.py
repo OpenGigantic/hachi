@@ -8,6 +8,7 @@ import sys
 import threading
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from pathlib import Path
 
 import pytest
 
@@ -92,12 +93,14 @@ def test_a_chat_is_open_until_its_last_agent_ends(gateway: Gateway) -> None:
     assert not _looks_open_to_another_process(saved)
 
 
-def test_a_job_that_another_process_has_to_run_does_not_hold_up_the_others() -> None:
+def test_a_job_that_another_process_has_to_run_does_not_hold_up_the_others(
+    tmp_path: Path,
+) -> None:
     done: list[str] = []
     registry = JobRegistry()
     registry.register("theirs", lambda: done.append("theirs"), may_run=lambda job: False)
     registry.register("ours", lambda: done.append("ours"))
-    queue = SQLiteJobQueue()
+    queue = SQLiteJobQueue(tmp_path / "jobs.db")
     for name in ("theirs", "ours"):
         queue.enqueue(Job(job_id=name, name=name, handler_name=name))
     worker = JobWorker(queue, registry=registry)

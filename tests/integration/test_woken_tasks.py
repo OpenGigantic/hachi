@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from hachi.cli.gateway_runtime import set_active_runtime
+from hachi.core.agent import ExecutionLoop
 from hachi.core.config import get_hachi_paths
 from hachi.core.runtime.resume import resume_run
 from hachi.core.runtime.state import RunStatus
@@ -292,6 +293,23 @@ def test_another_tool_cannot_say_that_a_task_waits(
     replies = world.model.reply_texts()
     assert replies
     assert not any(text.startswith("[WORKFLOW SUSPENDED]") for text in replies)
+
+
+def test_a_task_that_wakes_itself_again_and_again_ends_at_the_token_ceiling(
+    world: World, gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody asks for these turns, so they don't start the count again (BB-706)."""
+    session = gateway.open_session()
+    run_id = suspend(gateway, session)
+    asked = len(world.model.requests)
+    monkeypatch.setattr(ExecutionLoop, "_TOKEN_SAFETY_CEILING", 2 * world.model.tokens)
+
+    wake(gateway, run_id)
+
+    wait_for(
+        lambda: "safety ceiling" in str(read_run(gateway, run_id)["detail"]), "the run says why"
+    )
+    assert len(world.model.requests) == asked
 
 
 def suspend(gateway: Gateway, session: str) -> str:

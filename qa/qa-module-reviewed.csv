@@ -632,3 +632,4 @@ tests/integration/test_timed_waits.py,Jobs & Scheduling
 tests/unit/core/runtime/test_wake_times.py,Jobs & Scheduling
 tests/unit/cli/test_open_files.py,CLI & Terminal UI
 tests/integration/test_quiet_chats.py,API & Gateway
+tests/integration/test_token_ceiling.py,LLM & Providers

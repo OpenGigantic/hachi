@@ -7369,3 +7369,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The hand-over turns the result of `core_suspend_workflow` into the reply that is also saved, `[WORKFLOW SUSPENDED]` with the reason.
 - Avoid: Compare what the model reads after a saved setting with what it reads after a restart.
 - Locked by: `test_a_setting_that_is_saved_while_a_task_waits_leaves_the_model_informed`.
+
+### BB-706: A long chat refused every message for good
+
+- Symptom: After many messages, each new one got "Token safety ceiling reached (1,992,000 + up to 8,192 for the next call >= 2,000,000)".
+  Nothing said how to go on, and no setting changed it.
+  With a server that reports no cached tokens, about 50 calls with 40,000 tokens each were enough.
+- Root cause: The ceiling is there to stop a task that goes on by itself without an end, but it counted everything since the chat was opened.
+- Fix: The count starts again when a person sends a message.
+  A task that wakes itself doesn't start it again, and a sub-agent counts with the turn that started it.
+  The notice says how much was used and that another message goes on.
+- Avoid: A limit that nobody set needs a way on, and its message must name it.
+- Locked by: `tests/integration/test_token_ceiling.py`, `test_a_task_that_wakes_itself_again_and_again_ends_at_the_token_ceiling`.
