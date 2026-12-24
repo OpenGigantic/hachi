@@ -6959,7 +6959,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   It also got no answer when it gave a time such as `tomorrow`.
 - Root cause: The sweep wakes only runs with a `timeout_at`, and nothing ever set one.
 - Fix: A wait for a time queues its wake at once, for that time (`timed_wake_job`), so it survives a restart and needs no setting.
-  A gateway starts a worker for it at its start, even if no chat is open.
+  Every gateway starts a worker at its start, so the task goes on even if no chat is open by then.
   `core_suspend_workflow` refuses a time that it can't read or that is over, and says what is wrong.
 - Avoid: Test a promise that a tool makes to the model from the call to the effect.
 - Locked by: `tests/integration/test_timed_waits.py` and `tests/unit/core/runtime/test_wake_times.py`.

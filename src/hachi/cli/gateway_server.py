@@ -6,7 +6,6 @@ import logging
 import sqlite3
 import threading
 import time
-from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -422,23 +421,17 @@ def _start_gateway_server(
         raise
     if runtime is not None:
         runtime.start_schedules()
-        _serve_waiting_tasks(plane)
+        _start_wake_worker(plane)
 
     return server, f"http://{host}:{bound_port}", runtime
 
 
-def _serve_waiting_tasks(plane: GatewayControlPlane) -> None:
-    """Start the wake queue's worker if a task waits, because no chat may be open at its time."""
-    from hachi.core.runtime.store import RunStateStore
-
+def _start_wake_worker(plane: GatewayControlPlane) -> None:
+    """Start the wake queue's worker, because no chat may be open when a task's time comes."""
     try:
-        with closing(RunStateStore()) as store:
-            has_waiting_tasks = bool(store.waiting())
-    except (sqlite3.Error, OSError):  # Hachi starts without them.
-        logger.warning("Could not look for tasks that wait", exc_info=True)
-        return
-    if has_waiting_tasks:
         plane.resolve_wake_queue()
+    except (sqlite3.Error, OSError):  # Hachi starts without it.
+        logger.warning("Could not start the worker for tasks that wait", exc_info=True)
 
 
 def _bind_runtime_wake_queue(cp: GatewayControlPlane, runtime: _InProcessGatewayRuntime) -> None:

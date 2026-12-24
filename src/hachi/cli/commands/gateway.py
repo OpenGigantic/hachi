@@ -25,8 +25,8 @@ from hachi.cli.gateway_server import (
     _mark_oauth_non_interactive,
     _resolve_gateway_auth_token,
     _run_gateway_http_server,
-    _serve_waiting_tasks,
     _start_log_file,
+    _start_wake_worker,
     _wait_for_gateway_readiness,
     _wait_until_interrupted,
 )
@@ -111,7 +111,7 @@ def _start_serve_gateway(
         set_active_runtime(None)
         raise
     runtime.start_schedules()
-    _serve_waiting_tasks(plane)
+    _start_wake_worker(plane)
     return server, base_url, runtime, auth_token
 
 

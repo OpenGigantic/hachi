@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 
+import httpx
 import pytest
 
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, set_active_runtime
 from hachi.cli.gateway_server import _start_gateway_server
 from hachi.core.runtime.state import RunStatus
 from hachi.core.runtime.store import RunStateStore
-from tests.integration.gateway_restarts import TOKEN, Gateway, World, run_gateway
+from tests.integration.gateway_restarts import CONNECT, TOKEN, Gateway, World, run_gateway
 
 _WAIT_SECONDS = 20.0
 
@@ -47,6 +49,19 @@ def test_it_goes_on_after_a_restart_when_no_chat_is_open(world: World) -> None:
     assert len(world.model.requests) == 2
 
 
+def test_it_goes_on_when_the_agent_of_its_chat_has_ended(world: World) -> None:
+    """The agent takes its worker with it, as after a scheduled run."""
+    with _start_hachi() as (runtime, http):
+        session = http.post("/sessions", json=CONNECT).json()["session_id"]
+        at = datetime.now().astimezone() + timedelta(seconds=1.5)
+        call = {"name": "core_suspend_workflow", "input": _wait_until(at)}
+        prompt = {"prompt": f"CALL {json.dumps(call)}"}
+        http.post(f"/sessions/{session}/messages", json=prompt).raise_for_status()
+        runtime.close_connection(session)
+
+        _wait_until_done()
+
+
 def test_a_task_that_was_woken_before_its_time_does_not_go_on_twice(
     world: World, gateway: Gateway
 ) -> None:
@@ -74,20 +89,25 @@ def test_the_model_learns_that_a_time_is_unusable(world: World, gateway: Gateway
 def _suspend_for(gateway: Gateway, session: str, seconds: float) -> datetime:
     """Let the model suspend a task until a time, and return the time."""
     at = datetime.now().astimezone() + timedelta(seconds=seconds)
-    wait = {"wait_kind": "time", "wait_key": at.isoformat()}
-    gateway.call_tool(session, "core_suspend_workflow", reason="Remind me", **wait)
+    gateway.call_tool(session, "core_suspend_workflow", **_wait_until(at))
     return at
 
 
+def _wait_until(at: datetime) -> dict[str, str]:
+    return {"reason": "Remind me", "wait_kind": "time", "wait_key": at.isoformat()}
+
+
 @contextmanager
-def _start_hachi() -> Iterator[_InProcessGatewayRuntime]:
+def _start_hachi() -> Iterator[tuple[_InProcessGatewayRuntime, httpx.Client]]:
     """Start the gateway as `hachi gateway` does, without opening a chat."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("HACHI_GATEWAY_API_TOKEN", TOKEN)
-        server, _url, runtime = _start_gateway_server(attach_runtime=True)
+        server, url, runtime = _start_gateway_server(attach_runtime=True)
     assert runtime is not None
+    headers = {"Authorization": f"Bearer {TOKEN}"}
     try:
-        yield runtime
+        with httpx.Client(base_url=url, headers=headers, timeout=60) as http:
+            yield runtime, http
     finally:
         runtime.shutdown()
         server.stop()

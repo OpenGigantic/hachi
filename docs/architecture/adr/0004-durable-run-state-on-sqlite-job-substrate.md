@@ -80,7 +80,7 @@ That chat then doesn't know about the resumed turn until it is opened again.
 
 Decided with BB-685: when a run starts to wait for a time, its `resume_run` job is queued at once, with that time as `scheduled_for`.
 The queue already keeps such a job over a restart, and a run that was woken or cancelled before then makes the job do nothing.
-At its start, a gateway starts the wake worker if any run waits, because no chat may be open at that time.
+A gateway starts the wake worker at its start, because no chat may be open at that time.
 
 The sweep of runs past `timeout_at` stays for time limits of other waits, behind `[jobs] durable_handlers`.
 Setting `timeout_at` for these runs was the alternative.
