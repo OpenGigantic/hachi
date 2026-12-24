@@ -15,12 +15,12 @@ from typing import TYPE_CHECKING, Any
 from hachi.core.config import get_hachi_paths
 from hachi.core.errors import HachiError
 from hachi.core.events import RuntimeEvent, RuntimeReadModelStore, now_iso
+from hachi.gateway._waiting_runs import restore_run, save_run_so_far
 from hachi.gateway.schedule_runs import (
     SCHEDULE_SURFACE,
     announced_run,
     boot_for_run,
     conversation_of,
-    restore_run,
     send_task,
 )
 from hachi.gateway.shared_services import ProcessSharedServices
@@ -181,7 +181,10 @@ class ScheduleService:
         try:
             with self._in_progress(schedule, agent):
                 restore_run(agent, run)
-                reply = agent.chat(prompt, surface=SCHEDULE_SURFACE)
+                try:
+                    reply = agent.chat(prompt, surface=SCHEDULE_SURFACE)
+                finally:
+                    save_run_so_far(agent)
                 deliver_result(schedule, reply)
             return reply
         finally:

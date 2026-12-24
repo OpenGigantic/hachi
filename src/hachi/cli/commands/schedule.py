@@ -13,10 +13,11 @@ from rich.markup import escape
 from rich.panel import Panel
 
 from hachi.cli.commands._schedule_lookup import describe_next_run, find_schedule_id
+from hachi.cli.gateway_runtime import forget_late_writes
 from hachi.cli.stop_signals import PendingStop, finish_first, stop_as_with_ctrl_c
 from hachi.core.config import get_hachi_paths
 from hachi.gateway.orchestrator import boot_agent
-from hachi.gateway.schedule_runs import boot_for_run, read_result
+from hachi.gateway.schedule_runs import boot_for_run, conversation_of, read_result
 from hachi.jobs import Schedule
 from hachi.jobs.scheduler import (
     RunNotStartedError,
@@ -308,6 +309,7 @@ def _run(schedule: Schedule, stop: PendingStop) -> _FinishedRun:
                 agent.shutdown()
             except Exception:
                 pass
+            forget_late_writes([(agent, conversation_of(schedule.schedule_id))])
     return _FinishedRun(result, reply)
 
 

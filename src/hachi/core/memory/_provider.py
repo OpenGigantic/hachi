@@ -155,8 +155,13 @@ class MemoryProvider(ABC):
         """
         return FactHistory((), ()) if self.delete(fact_id) else None
 
-    def read_facts_of(self, session_id: str) -> dict[str, str]:  # noqa: ARG002 (a default; a backend that keeps sources overrides it)
-        """Return the current facts that only one conversation taught, by id."""
+    def read_facts_of(self, session_id: str, *, with_ended: bool = False) -> dict[str, str]:  # noqa: ARG002 (a default; a backend that keeps sources overrides it)
+        """Return the facts that only one conversation taught, by id.
+
+        Args:
+            session_id: The conversation, by its id in the session store.
+            with_ended: Also return those that a newer version replaced.
+        """
         return {}
 
     def forget_sessions(self, session_ids: Collection[str], *, with_facts: bool) -> int:  # noqa: ARG002 (a default; a backend that keeps digests overrides it)

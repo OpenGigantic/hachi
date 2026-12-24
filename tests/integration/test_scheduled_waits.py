@@ -177,6 +177,104 @@ def test_a_woken_run_waits_for_the_run_in_progress_and_the_costs_add_up(
     assert gateway.http.get("/spend/daily").json()["spent_usd"] == pytest.approx(cost)
 
 
+def _stop(world: World, gateway: Gateway, task: str) -> None:
+    """Stop the turn of a woken task, which waits for the model."""
+    [(chat,)] = sql("SELECT id FROM sessions")
+    gateway.http.post(f"/sessions/{chat}/interrupt").raise_for_status()
+    wait_for_status(gateway, task, "waiting")
+    wait_for(lambda: _is_idle(gateway), "its agent has ended")
+    assert world.model.hold is not None
+    world.model.hold.set()
+    world.model.hold, world.model.preamble = None, ()
+
+
+def _events_of_the_run(gateway: Gateway) -> str:
+    running = gateway.runtime._schedules._running
+    return "" if running is None else str(running[1].snapshot_runtime_events(limit=1_000))
+
+
+def _check_that_each_call_is_counted_once(world: World, gateway: Gateway) -> None:
+    calls = len(world.model.requests)
+    [(tokens, cost)] = sql("SELECT total_tokens, total_cost_usd FROM sessions")
+    [(logged,)] = sql("SELECT SUM(token_cost) FROM interaction_log")
+    assert tokens == calls * 2 * world.model.tokens
+    assert cost == pytest.approx(calls * COST_OF_A_TURN * world.model.tokens / 1_000)
+    assert logged == pytest.approx(cost)
+    assert gateway.http.get("/spend/daily").json()["spent_usd"] == pytest.approx(cost)
+
+
+def test_a_cap_counts_all_that_a_run_did_before_it_waited(world: World) -> None:
+    """BB-727: the cap started again with each wake, so a run could cost any amount."""
+    world.set_limits("max_session_cost_usd = 0.8")
+    world.model.tokens = 20_000  # So each call costs $0.25.
+    schedule = _add(_suspend_call())
+    with serve(world) as gateway:
+        first = task = _run(gateway, schedule)
+        for step in ("two", "three"):
+            seen = {str(run["run_id"]) for run in _tasks(gateway)}
+            _wake(gateway, task, _suspend_call(reason=f"Step {step}"))
+            wait_for_status(gateway, task, "completed")
+            [task] = {str(run["run_id"]) for run in _tasks(gateway)} - seen
+        _wake(gateway, task, "approved")
+        wait_for(lambda: read_run(gateway, task)["detail"] != "", "the cap stops the run")
+
+        assert first != task
+        assert "max_session_cost_usd" in read_run(gateway, task)["detail"]
+        assert len(world.model.requests) == 3
+        wait_for(lambda: _is_idle(gateway), "its agent has ended")
+        _check_that_each_call_is_counted_once(world, gateway)
+
+        _run(gateway, schedule)  # The next run has the cap to itself.
+        assert len(world.model.requests) == 4
+        _check_that_each_call_is_counted_once(world, gateway)
+
+
+def test_a_cap_counts_an_attempt_that_was_stopped(world: World) -> None:
+    world.set_limits("max_session_cost_usd = 0.4")
+    world.model.tokens = 20_000  # So the first call costs $0.25.
+    with serve(world) as gateway:
+        task = _run(gateway, _add(_suspend_call()))
+        world.model.preamble = ("I sent the mail to Bruno. " * 800,)
+        _hold_the_model(world, gateway, task)
+        wait_for(lambda: "Bruno" in _events_of_the_run(gateway), "the answer begins")
+        _stop(world, gateway, task)
+        stopped_at = read_run(gateway, task)["updated_at"]
+
+        _wake(gateway, task, "approved")
+        wait_for(lambda: read_run(gateway, task)["updated_at"] != stopped_at, "the wake ends")
+        assert "max_session_cost_usd" in wait_for_status(gateway, task, "waiting")["detail"]
+        assert len(world.model.requests) == 2
+
+
+def test_the_next_attempt_knows_what_the_stopped_one_did(world: World, gateway: Gateway) -> None:
+    """BB-728: the model got only the task, so it could do a step twice."""
+    task = _run(gateway, _add(_suspend_call()))
+    world.model.preamble = ("I sent the mail to Bruno. ",)
+    _hold_the_model(world, gateway, task)
+    wait_for(lambda: "Bruno" in _events_of_the_run(gateway), "the answer begins")
+    _stop(world, gateway, task)
+
+    _wake(gateway, task, "approved")
+    wait_for_status(gateway, task, "completed")
+
+    assert "I sent the mail to Bruno." in world.model.reply_texts()[-1]
+    assert "core_suspend_workflow" in world.model.user_texts()[0]
+    wait_for(lambda: _is_idle(gateway), "its agent has ended")
+
+
+def test_an_attempt_that_was_stopped_before_it_said_anything_can_be_repeated(
+    world: World, gateway: Gateway
+) -> None:
+    task = _run(gateway, _add(_suspend_call()))
+    _hold_the_model(world, gateway, task)
+    _stop(world, gateway, task)
+
+    _wake(gateway, task, "approved")
+
+    wait_for_status(gateway, task, "completed")
+    assert "core_suspend_workflow" in world.model.user_texts()[0]
+
+
 def test_a_scheduled_run_waits_for_the_woken_run_in_progress(
     world: World, gateway: Gateway
 ) -> None:

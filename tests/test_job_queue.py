@@ -219,6 +219,45 @@ def test_a_job_that_can_not_run_yet_is_never_given_up(tmp_path: Path, is_durable
     queue.shutdown()
 
 
+def test_a_job_that_waits_for_its_turn_is_not_listed_as_running() -> None:
+    """BB-730: each look for a place was an event, and they pushed out those of the chat."""
+    queue, read_models = InMemoryJobQueue(), RuntimeReadModelStore()
+    running = []
+
+    def _wait_for_a_place() -> None:
+        running.append(len(read_models.active_jobs()))
+        if len(running) < 5:
+            raise JobPostponedError("There is no place", delay_seconds=0)
+
+    registry = JobRegistry()
+    registry.register("wait", _wait_for_a_place)
+    worker = JobWorker(queue, on_job_event=_event_sink(read_models), registry=registry)
+    queue.enqueue(Job(job_id="", name="wait", handler_name="wait"))
+
+    assert worker.execute_one() is True
+    assert read_models.active_jobs() == ()
+    while worker.execute_one():
+        pass
+
+    names = [event.name for event in read_models.runtime_events()]
+    assert names == ["job.started", "job.retry", "job.completed"]
+    assert read_models.active_jobs() == ()
+
+
+def test_a_job_that_failed_is_not_listed_as_running_until_its_next_try() -> None:
+    queue, read_models = InMemoryJobQueue(), RuntimeReadModelStore()
+
+    def _fail() -> None:
+        raise RuntimeError("retry-me")
+
+    worker = JobWorker(queue, on_job_event=_event_sink(read_models))
+    queue.enqueue(Job(job_id="", name="fails", func=_fail, backoff_base_seconds=30.0))
+
+    worker.execute_one()
+
+    assert read_models.active_jobs() == ()
+
+
 def test_cancelled_job_is_never_executed() -> None:
     queue = InMemoryJobQueue()
     worker = JobWorker(queue)

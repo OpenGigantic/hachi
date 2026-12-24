@@ -8,7 +8,6 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent import TurnOutcome, read_ending
-from hachi.core.errors import HachiError
 from hachi.core.events import JOB_COMPLETED, JOB_FAILED, JOB_STARTED, now_iso
 from hachi.core.runtime.state import ScheduledRun
 from hachi.core.security import UNTRUSTED_MARK, redact_secrets
@@ -83,25 +82,6 @@ def boot_for_run(
         store.links.save_surface(gateway_id, SCHEDULE_SURFACE)
         store.set_session_title(agent._session_id, schedule.name)
     return agent
-
-
-def restore_run(agent: AgentSession, run: ScheduledRun) -> None:
-    """Give the agent of a run that waited what was said in this run so far.
-
-    Args:
-        agent: The agent from :func:`boot_for_run`.
-        run: The run.
-
-    Raises:
-        HachiError: If the messages aren't saved any more. Without them, the model wouldn't
-            know the task.
-    """
-    saved_id = agent._session_id or ""
-    if agent.resume_from_session(saved_id, turns=run.turns) < 2 * len(run.turns):
-        raise HachiError("What was said in this run is no longer saved, so it can't go on.")
-    agent.scheduled_run = run
-    tracker = agent.loop.cost_tracker
-    tracker.spend_scope.carry_over_request(tracker.snapshot(), run.request_tokens)
 
 
 def _find_conversation(gateway_id: str) -> str | None:

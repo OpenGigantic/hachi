@@ -72,6 +72,33 @@ def test_the_older_versions_of_a_fact_are_forgotten_with_it(stores: Stores) -> N
     assert stores.sessions.turns.search(SECRET, limit=5) == []
 
 
+def test_a_fact_that_another_conversation_replaced_goes_with_its_own_from_the_log(
+    stores: Stores,
+) -> None:
+    """BB-729: the files lost it, but the log of a turn that had recalled it didn't."""
+    old = f"The user lives in {SECRET}."
+    first, second = _say(stores, f"I live in {SECRET}."), _say(stores, "I moved to Pune.")
+    _learn(first, "home-old", old)
+    stores.sessions.log_interaction(
+        session_id=second.session_id,
+        turn_id="t",
+        user_input="Where do I live?",
+        agent_output="I looked it up.",
+        memory_hits=["The user likes tea.", old],
+    )
+    _learn(second, "home", "The user lives in Pune.", supersedes="home-old")
+    ended = _profile().replace(
+        "::node[home-old]\n", "::node[home-old]\n->[:valid_until=2020-01-01]\n"
+    )
+    (get_hachi_paths().memory_dir / "profile.og").write_text(ended, encoding="utf-8")
+
+    forget_conversations(stores, [first.session_id], with_facts=True)
+
+    assert SECRET not in _profile()
+    [logged] = stores.sessions.get_interactions(second.session_id)
+    assert logged["memory_hits"] == ["The user likes tea."]
+
+
 def test_messages_that_share_only_a_few_words_with_a_fact_stay_in_recall(stores: Stores) -> None:
     said = _say(stores, "My dog Bruno sleeps in the kitchen.")
     for text in ("The kitchen needs paint.", "Is a dog a good idea for a small flat?"):

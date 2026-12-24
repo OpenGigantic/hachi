@@ -16,7 +16,13 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
+from hachi.core.runtime.state import (
+    RunState,
+    RunStatus,
+    ScheduledRun,
+    WaitCondition,
+    WaitKind,
+)
 from hachi.core.storage import LiveMarks, apply_migrations, file_lock
 
 logger = logging.getLogger(__name__)
@@ -155,6 +161,20 @@ class RunStateStore:
                 (new.status, new.detail, new.updated_at, run.run_id, run.status, run.updated_at),
             )
         return saved.rowcount > 0
+
+    def save_scheduled(self, run_id: str, scheduled: ScheduledRun) -> None:
+        """Save what the run of a schedule has done, while a process carries it on.
+
+        Args:
+            run_id: The run.
+            scheduled: Its turns and what it has used.
+        """
+        with self._db() as conn:
+            conn.execute(
+                "UPDATE runs SET payload = json_set(payload, '$.scheduled', json(?))"
+                " WHERE run_id = ? AND status = 'running'",
+                (scheduled.model_dump_json(), run_id),
+            )
 
     def put_back_lost_runs(self) -> list[RunState]:
         """Let each run wait again whose process ended while it carried the run on.

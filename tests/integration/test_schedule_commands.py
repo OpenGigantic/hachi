@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 from hachi.cli.main import app
 from hachi.core.config import get_hachi_paths
+from hachi.core.runtime.forgetting import forget_conversations, open_stores
 from hachi.jobs.scheduler import Schedule, Scheduler, ScheduleRunner, ScheduleStore
 from tests.integration.gateway_restarts import World, set_tier, sql
 
@@ -51,6 +52,34 @@ def test_run_due_gives_each_schedule_an_agent_and_a_conversation(world: World) -
     assert run.outcome == other.outcome == "completed"
     titles = dict(sql("SELECT id, title FROM sessions"))
     assert titles == {run.session_id: "weather", other.session_id: "news"}
+
+
+@pytest.mark.parametrize("command", ["run-now", "run-due"])
+def test_a_conversation_deleted_during_its_run_stays_deleted(
+    world: World, isolated_hachi_home: Path, command: str
+) -> None:
+    """BB-731: the end of the run wrote the task down again."""
+    schedule = _add("weather", "Look for quixobalt.")
+    world.model.hold = threading.Event()
+
+    def _delete_it() -> None:
+        while not world.model.requests:
+            time.sleep(0.02)
+        [(saved_id,)] = sql("SELECT id FROM sessions")
+        with open_stores() as stores:
+            forget_conversations(stores, [saved_id])
+        assert world.model.hold is not None
+        world.model.hold.set()
+
+    deleting = threading.Thread(target=_delete_it)
+    deleting.start()
+    ran = _hachi(command, *([schedule.schedule_id] if command == "run-now" else []))
+    deleting.join()
+
+    assert ran.exit_code == 0, ran.output
+    files = [path for path in isolated_hachi_home.rglob("*") if path.is_file()]
+    named = sorted(path.name for path in files if b"quixobalt" in path.read_bytes().lower())
+    assert named == ["schedules.json"]
 
 
 def test_a_refused_run_says_which_setting_refused_it(world: World, tmp_path: Path) -> None:
