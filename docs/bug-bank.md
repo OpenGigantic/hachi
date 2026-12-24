@@ -7593,3 +7593,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A log that copies a text needs an owner who deletes the copy.
   Log the id.
 - Locked by: `test_a_deleted_conversation_is_not_in_what_another_one_recalled`, `test_a_deletion_removes_the_digests_that_an_older_version_logged`.
+
+### BB-726: The page for rating answers showed ids for what they had recalled
+
+- Symptom: The Review page showed labels such as `turn:12` below an answer.
+- Root cause: The log names a past message by its id, so that its text goes away with its chat.
+  The page printed every entry of the log as it was.
+  With BB-725, the ids of summaries would have come on top.
+- Fix: The page says how many earlier messages and chats an answer recalled, and shows the text of facts as before.
+- Avoid: When a log changes from a text to an id, change the places that show it too.
+- Locked by: `InteractionCard.test.tsx` ("counts past messages and chats, and shows the text of facts").

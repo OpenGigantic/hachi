@@ -5,6 +5,7 @@ import { Icon } from '../../../components/icons/Icon';
 import { Markdown } from '../../../components/ui/Markdown';
 import type { AgentInteraction } from '../../../lib/data/types';
 import { rateInteraction } from '../data';
+import { describeRecalled } from '../recalled';
 import { extractInjectedAttachments } from '../../../lib/data/domains/chat';
 import { fmtUSD, fmtTokens, EMPTY_VALUE } from '../../../lib/ui/format';
 import styles from './InteractionCard.module.css';
@@ -90,7 +91,7 @@ export function InteractionCard({ ix }: { ix: AgentInteraction }) {
               {tc}
             </span>
           ))}
-          {ix.memoryHits.map((mh, i) => (
+          {describeRecalled(ix.memoryHits).map((mh, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: entries can repeat (the same tool twice) and the list never reorders
             <span key={i} className={styles.memoryChip}>
               <Icon name="memory" size={11} />
