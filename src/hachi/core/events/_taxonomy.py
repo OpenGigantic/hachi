@@ -43,6 +43,11 @@ TOOL_CALL_COMPLETED = "tool.call.completed"
 PERMISSION_REQUESTED = "permission.requested"
 PERMISSION_DECIDED = "permission.decided"
 
+# Action receipt, verification, and undo lifecycle
+RECEIPT_RECORDED = "receipt.recorded"
+VERIFICATION_COMPLETED = "verification.completed"
+UNDO_COMPLETED = "undo.completed"
+
 # Sub-agent and job lifecycle
 SUBAGENT_STARTED = "subagent.started"
 SUBAGENT_COMPLETED = "subagent.completed"
