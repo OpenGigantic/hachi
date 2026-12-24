@@ -2213,10 +2213,10 @@ export interface components {
          * @description Today's spending and the caps in force for new conversations.
          *
          *     Attributes:
-         *         spent_usd: What Hachi spent today, by the local date.
+         *         spent_usd: What Hachi spent today, by the UTC date.
          *         daily_cap_usd: The cap for one day, or None without one.
          *         task_cap_usd: The cap for one task, or None without one.
-         *         date: Today's date in ISO format.
+         *         date: Today's UTC date in ISO format.
          *         caps: Every cap in force, by its name in ``[limits]``.
          *         cap_variables: The environment variable behind each cap that the settings don't have.
          *         caps_notice: Why a variable can't be used, or None.
@@ -2416,7 +2416,7 @@ export interface components {
          *     (rather than written to a key nothing reads).
          *
          *     Field semantics:
-         *         max_daily_cost_usd:   Rolling calendar-day total spend cap (local date).
+         *         max_daily_cost_usd:   Total spend cap for one calendar day (UTC).
          *                               Exposed to the frontend as ``daily_cap_usd``.
          *         max_session_cost_usd: Per-individual-session cumulative cap.
          *         max_turn_cost_usd:    Per-turn cap (frontend: ``per_task_cap_usd``).

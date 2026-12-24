@@ -110,9 +110,9 @@ class SessionStore:
                 ON messages(session_id, id);
             -- idx_msg_content removed: leading-wildcard LIKE cannot use a B-tree index.
 
-            -- Daily spend ledger: one row per calendar date (ISO, e.g. "2026-06-22").
+            -- Daily spend ledger: one row per UTC date (ISO, e.g. "2026-06-22").
             -- Rows are only created when spend is first recorded for a date, so a
-            -- missing row is equivalent to 0.0.  Rollover is automatic: a new local
+            -- missing row is equivalent to 0.0.  Rollover is automatic: a new UTC
             -- date produces a fresh row without any explicit reset logic.
             CREATE TABLE IF NOT EXISTS daily_spend (
                 date        TEXT PRIMARY KEY,
@@ -381,9 +381,8 @@ class SessionStore:
         concurrent writers never lose a write.
 
         Args:
-            date_str: ISO date string, e.g. ``"2026-06-22"`` (from
-                ``datetime.date.today().isoformat()``).
-            delta_usd: The per-turn cost increment (positive float, USD).  Zero or
+            date_str: The UTC date as an ISO string, e.g. ``"2026-06-22"``.
+            delta_usd: The cost to add (positive float, USD).  Zero or
                 negative values are silently ignored to guard against accounting glitches.
         """
         if delta_usd <= 0:
@@ -407,7 +406,7 @@ class SessionStore:
         """Return the accumulated spend in USD for *date_str*, or 0.0 if no row exists.
 
         Args:
-            date_str: ISO date string, e.g. ``"2026-06-22"``.
+            date_str: The UTC date as an ISO string, e.g. ``"2026-06-22"``.
 
         Returns:
             Cumulative spend for the requested date in US dollars.

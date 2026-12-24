@@ -141,7 +141,7 @@ class LimitsSettings(BaseModel):
     (rather than written to a key nothing reads).
 
     Field semantics:
-        max_daily_cost_usd:   Rolling calendar-day total spend cap (local date).
+        max_daily_cost_usd:   Total spend cap for one calendar day (UTC).
                               Exposed to the frontend as ``daily_cap_usd``.
         max_session_cost_usd: Per-individual-session cumulative cap.
         max_turn_cost_usd:    Per-turn cap (frontend: ``per_task_cap_usd``).

@@ -15,6 +15,8 @@ Until 1.0, a minor version can include breaking changes.
   Hachi ignores the entry and names it in `hachi run`, `hachi config-validate`, and `hachi doctor`.
 - `hachi run` says when a cost cap can't stop the model because Hachi doesn't know its price.
 - A conversation or a day with an impossible saved cost, such as an infinite one, works again after a restart.
+- The Spend page shows what was spent today by the UTC date, which is the day that the daily cap counts.
+  Before, it could show $0 while the cap already refused every call.
 - Ctrl+C, `SIGTERM`, or a closing window in the middle of an answer no longer loses the question, the text, the digest, and the cost of the turn.
   Hachi stops the turn, saves it, and then leaves, most often within a second.
 - After a power cut or a kill, the next start saves the digest of the conversation, so that later chats recall it.

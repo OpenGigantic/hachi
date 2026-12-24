@@ -6949,3 +6949,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `repair_saved_costs` sets a cost that is negative, infinite, or beyond any price to $0 when the database is opened, and logs it.
 - Avoid: When you stop accepting a bad value, also look at the places where it was saved before.
 - Locked by: `tests/unit/core/sessions/test_saved_costs.py`.
+
+### BB-675: The web UI showed $0 while the daily cap refused every call
+
+- Symptom: Where the local date isn't the UTC date, `GET /spend/daily` and the web UI said that nothing was spent today.
+  The daily cap counted the right amount and stopped the chats.
+- Root cause: `get_spend_daily` looked up the local date, and the ledger is kept by the UTC date (BB-56).
+- Fix: It uses `today_utc_str`, like every other reader of the ledger.
+- Avoid: Get the day of the ledger from `today_utc_str` only.
+  To test a date, use a time zone in which it differs.
+- Locked by: `test_the_day_of_the_page_is_the_day_that_the_cap_counts`.

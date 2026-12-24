@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import date as _date
 from typing import TYPE_CHECKING, Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
@@ -214,7 +213,7 @@ class _ProvidersMixin(_RuntimeBase):
         Returns:
             Dict in the shape of ``DailySpendResponse``.
         """
-        today = _date.today().isoformat()
+        today = today_utc_str()  # The ledger's day, which isn't always the local one (BB-675).
         store = SessionStore()
         try:
             spent = store.get_daily_spend(today)
