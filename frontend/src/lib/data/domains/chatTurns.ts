@@ -22,7 +22,7 @@ export interface TurnEvent {
 export interface TurnAnswer {
   turn_id?: string | null;
   response?: string;
-  outcome?: TurnOutcome;
+  outcome?: TurnOutcome | null;
   notice?: string | null;
 }
 
