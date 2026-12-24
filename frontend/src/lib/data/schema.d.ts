@@ -1830,6 +1830,9 @@ export interface paths {
          *     (ADR-0004) when wired, falling back to inline execution in bare
          *     control-plane test harnesses.
          *
+         *     If several Hachi share a home, the one that has the chat open carries on the task.
+         *     If none has, any of them does it that serves chats.
+         *
          *     Returns ``{"status": "waking", "run_id": "..."}``. If the run is not WAITING,
          *     returns 409. Closing a chat is final, so the wake of a task in a closed chat gets a
          *     409 too, and cancels the run.

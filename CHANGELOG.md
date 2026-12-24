@@ -113,6 +113,8 @@ Until 1.0, a minor version can include breaking changes.
   Before, such a task stayed `running` for good, or counted as completed or failed, and couldn't be woken again.
 - A task that waits in a chat you closed can't be woken any more: the wake is refused with a reason and the task is cancelled, instead of running where nobody can read it.
 - Deleting a chat while its resumed task runs deletes that task too, with the reason that the model gave for it.
+- With two Hachi open on one computer, such as `hachi serve` and the terminal chat, the one that has the chat open carries on its resumed task.
+  Before, the other one could do it, so the chat didn't know about it, or `hachi run --repl` could make the wake have no effect.
 
 ## 0.4.0 - 2026-12-23
 

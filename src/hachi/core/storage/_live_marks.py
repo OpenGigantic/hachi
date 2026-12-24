@@ -57,15 +57,21 @@ class LiveMarks:
         """Return whether a running process holds *key*."""
         return self._holder(key) is not None
 
-    def is_held_elsewhere(self, key: str) -> bool:
-        """Return whether another running process holds *key*, and with the highest rank."""
-        return self._holder(key) not in {None, _THIS_PROCESS}
+    def is_held_elsewhere(self, key: str, least_rank: int = 0) -> bool:
+        """Return whether another running process holds *key*, and with the highest rank.
 
-    def _holder(self, key: str) -> str | None:
+        Args:
+            key: What a process can hold.
+            least_rank: Don't count a holder with a lower rank.
+        """
+        return self._holder(key, least_rank) not in {None, _THIS_PROCESS}
+
+    def _holder(self, key: str, least_rank: int = 0) -> str | None:
         if not self._folder.is_dir():
             return None
         with file_lock(self._folder / "all"):
-            marks = [mark for mark in self._read_living() if mark.key == key]
+            living = self._read_living()
+        marks = [mark for mark in living if mark.key == key and mark.rank >= least_rank]
         return max(marks, key=lambda mark: mark.rank).process if marks else None
 
     def _read_living(self) -> list[_Mark]:

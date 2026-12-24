@@ -6940,3 +6940,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `RunStateStore.replace` changes a run only if it is still there.
 - Avoid: Work that ends later may update what it started from, and never insert it again.
 - Locked by: `test_a_chat_that_is_deleted_during_a_woken_task_leaves_nothing_of_it`.
+
+### BB-684: With a second Hachi open, the wrong one carried on a resumed task
+
+- Symptom: The gateway and the full-screen chat, or `hachi run --repl`, ran on one home, and you woke a task of the gateway's open chat.
+  Often the full-screen chat did the task, so the gateway's model didn't know about it at the next message, and quitting the full-screen chat ended the gateway's chat.
+  `hachi run --repl` can't carry on tasks, but it took the job, used up its three attempts, and the task was never done.
+- Root cause: Every worker of every process takes any named job from the shared queue.
+- Fix: A job's handler can have a rule for who may run it (`may_run` in `JobRegistry.register`), and a worker leaves the jobs that aren't for its process.
+  A process may carry on a task if it serves chats, isn't stopping, and no other gateway session has the chat open.
+  An open chat is a mark of its process (`SessionLinks.hold`), so the task goes to another Hachi as soon as that process ends, however it ends.
+- Avoid: Before a worker takes a job from the shared queue, check that its process can do the job, and that no other process holds what the job changes.
+- Locked by: `tests/integration/test_wakes_in_two_processes.py`.

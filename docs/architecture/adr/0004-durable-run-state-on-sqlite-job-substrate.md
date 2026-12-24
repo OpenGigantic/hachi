@@ -65,3 +65,13 @@ The model is told that an earlier attempt was cut off and that it has to check w
 The process that carries a run on holds a mark in `runs.db.running`, a locked file that the system unlocks when the process ends.
 A `running` run without a mark was lost, and the next look at it lets it wait again.
 A saved heartbeat was the alternative; it needs a thread and a time limit, and a slow turn could pass for a lost one.
+
+## Amendment: Which process carries on a run
+
+Decided with BB-684: a worker takes a `resume_run` job only if its process serves chats, and if no other process serves the run's conversation.
+Every process on a home shares `jobs.db`, so any worker used to take any wake.
+
+The process that serves a conversation holds a mark in `sessions.db.open`, as for a run.
+If that process is gone, any other process that serves chats takes the job.
+A chat of `hachi run --repl` or `hachi channel` can't carry on a run, so it doesn't keep a gateway from doing it.
+That chat then doesn't know about the resumed turn until it is opened again.

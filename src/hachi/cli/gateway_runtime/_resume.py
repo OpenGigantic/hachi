@@ -45,6 +45,23 @@ def continue_task(runtime: _RuntimeBase, session_id: str, prompt: str) -> str | 
         return None
 
 
+def may_continue_task(runtime: _RuntimeBase, session_id: str) -> bool:
+    """Return whether a runtime is the one to continue the tasks of a conversation.
+
+    It isn't when it is stopping, or when another Hachi has the conversation open.
+
+    Args:
+        runtime: The runtime of this process.
+        session_id: The session of the task, by its gateway id or its saved id.
+    """
+    if runtime.gate.is_closed:
+        return False
+    is_elsewhere = runtime._with_session_store(
+        lambda store: store.links.is_open_elsewhere(session_id), create_if_missing=False
+    )
+    return not is_elsewhere
+
+
 class _ResumeMixin(_RuntimeBase):
     """Finds saved conversations, and starts one agent for each that is carried on."""
 

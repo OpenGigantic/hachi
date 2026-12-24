@@ -9,13 +9,15 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.config import RetentionSettings
 from hachi.core.events import JOB_RETRY
-from hachi.jobs.queue._job import JobQueue, JobResult, JobStatus
+from hachi.jobs.queue._job import Job, JobQueue, JobResult, JobStatus
 
 if TYPE_CHECKING:
     from hachi.core.sessions import SessionStore
     from hachi.core.storage import CheckpointManager
 
 logger = logging.getLogger(__name__)
+
+_LOOKED_AT = 1_000  # How many jobs a worker looks at when the oldest isn't for its process.
 
 
 class JobWorker:
@@ -46,11 +48,10 @@ class JobWorker:
         Returns:
             True if a job was executed, False if queue is empty.
         """
-        jobs = self.queue.get_pending(limit=1)
-        if not jobs:
+        job = self._next_job()
+        if job is None:
             return False
 
-        job = jobs[0]
         logger.debug(f"Executing job {job.name} (id={job.job_id})")
 
         claimed = self.queue.update_status(job.job_id, JobStatus.RUNNING)
@@ -193,6 +194,13 @@ class JobWorker:
 
         return True
 
+    def _next_job(self) -> Job | None:
+        """Return the oldest job that this process may run, or None."""
+        jobs = self.queue.get_pending(limit=1)
+        if self.registry is None or not jobs or self.registry.may_run(jobs[0]):
+            return jobs[0] if jobs else None
+        return next(filter(self.registry.may_run, self.queue.get_pending(limit=_LOOKED_AT)), None)
+
 
 class JobRegistry:
     """Maps job handler names to callable implementations.
@@ -203,10 +211,29 @@ class JobRegistry:
 
     def __init__(self) -> None:
         self._handlers: dict[str, Callable[..., Any]] = {}
+        self._rules: dict[str, Callable[[Job], bool]] = {}
 
-    def register(self, name: str, handler: Callable[..., Any]) -> None:
-        """Register a handler under ``name``. Overwrites any prior binding."""
+    def register(
+        self,
+        name: str,
+        handler: Callable[..., Any],
+        may_run: Callable[[Job], bool] = lambda _job: True,
+    ) -> None:
+        """Register a handler under ``name``. Overwrites any prior binding.
+
+        Args:
+            name: The name that the jobs carry.
+            handler: Runs a job, with its payload as keyword arguments.
+            may_run: Says whether this process may run a job now. A job that it may not run
+                stays in the queue for another process.
+        """
         self._handlers[name] = handler
+        self._rules[name] = may_run
+
+    def may_run(self, job: Job) -> bool:
+        """Return whether this process may run a job now, so it may if it has no rule for it."""
+        rule = self._rules.get(job.handler_name)
+        return rule is None or rule(job)
 
     def resolve(self, name: str) -> Callable[..., Any] | None:
         return self._handlers.get(name)

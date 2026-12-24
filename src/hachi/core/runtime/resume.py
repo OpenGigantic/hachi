@@ -100,6 +100,23 @@ def resume_run(run_id: str, result: dict[str, Any], retry_of: str = "") -> str:
     return reply
 
 
+def can_resume(session_id: str | None) -> bool:
+    """Return whether this process is the one that carries on the tasks of a conversation.
+
+    Every Hachi on a home takes jobs from the same queue. One that serves no chats can't
+    carry on a task, and another one that has the chat open would never learn what happened.
+
+    Args:
+        session_id: The conversation, or None when the job doesn't name it.
+    """
+    from hachi.cli.gateway_runtime import active_runtime, may_continue_task
+
+    if not session_id:
+        return True
+    runtime = active_runtime()
+    return runtime is not None and may_continue_task(runtime, session_id)
+
+
 def cancel_in_closed_chat(store: RunStateStore, run: RunState) -> bool:
     """Cancel a run that waits if its chat was closed, which is final, and return whether it was.
 

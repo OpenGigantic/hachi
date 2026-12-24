@@ -43,8 +43,11 @@ def build_runs_router(
 
 def _read_run(store: RunStateStore, run_id: str) -> RunState:
     """Return a run, which waits again if the process that carried it on is gone."""
-    store.put_back_lost_runs()
+    from hachi.core.runtime.state import RunStatus
+
     run = store.get(run_id)
+    if run is not None and run.status == RunStatus.RUNNING and store.put_back_lost_runs():
+        run = store.get(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id!r} not found")
     return run
@@ -61,15 +64,16 @@ def _add_read_routes(
     @runs_router.get("", summary="List recent durable runs")
     async def get_runs(request: Request, limit: int = Query(default=100, ge=1, le=500)) -> Any:
         """Return recent durable runs across all sessions the caller owns, newest first."""
-        from hachi.core.runtime.state import RunStateView
+        from hachi.core.runtime.state import RunStateView, RunStatus
         from hachi.core.runtime.store import RunStateStore
 
         caller_hash = _require_auth(request)
 
         def _load_runs() -> list[Any]:
             with contextlib.closing(RunStateStore()) as store:
-                store.put_back_lost_runs()
                 items = store.list_all(limit=limit)
+                if any(r.status == RunStatus.RUNNING for r in items) and store.put_back_lost_runs():
+                    items = store.list_all(limit=limit)
             if caller_hash is not None:
                 control_plane.refresh_session_owners()
             return items
@@ -154,6 +158,9 @@ def _add_control_routes(
         Enqueues a durable ``resume_run`` job on the process-level job queue
         (ADR-0004) when wired, falling back to inline execution in bare
         control-plane test harnesses.
+
+        If several Hachi share a home, the one that has the chat open carries on the task.
+        If none has, any of them does it that serves chats.
 
         Returns ``{"status": "waking", "run_id": "..."}``. If the run is not WAITING,
         returns 409. Closing a chat is final, so the wake of a task in a closed chat gets a
