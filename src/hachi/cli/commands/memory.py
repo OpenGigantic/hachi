@@ -213,8 +213,8 @@ def memory_forget(
     console.print(
         f"[green]Deleted[/green] {escape(fact_id)} from [dim]{from_}[/dim]", soft_wrap=True
     )
-    if forgotten.copies:
-        console.print(f"{len(forgotten.copies)} other fact(s) that said the same are gone too.")
+    for text in forgotten.copies:
+        console.print(f"This fact said the same and is gone too: {escape(text)}", soft_wrap=True)
     if forgotten.kept:
         console.print(
             f"Hachi no longer uses the {forgotten.kept} message(s) that say it, but you can"

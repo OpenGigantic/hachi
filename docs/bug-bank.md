@@ -8824,7 +8824,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: After "My dentist is Dr. Rao, phone 555-0142" and "Please forget that number", a new chat still gave the number in 4 of 6 runs.
 - Root cause: The model saved the fact with a tool, the search for facts saved it again in other words, and forgetting removed only the one with the given id.
   The recalled facts also named a fact without its file, and the delete tool didn't find it by that name.
-- Fix: Forgetting a fact also removes the other facts that hold nothing more from the same messages, and tells the model which facts from them are left.
+- Fix: Forgetting a fact also removes the other facts from the same messages that say the same, and tells the model which facts from them are left.
   A name without its file works if only one fact has it.
 - Avoid: When two parts of Hachi can save the same thing, removing it has to reach both.
 - Locked by: `test_other_facts_that_say_the_same_are_forgotten_too`, `test_a_fact_with_more_from_the_message_stays`, `test_a_fact_is_found_by_its_name_alone`, and `test_a_fact_that_was_saved_twice_is_forgotten_at_once`.
@@ -8933,3 +8933,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   A missing program is named, with the other name under which it is installed.
 - Avoid: Read what models try, and answer the frequent cases with what works.
 - Locked by: `test_a_refused_shell_command_names_the_way_out`, `test_a_program_under_another_name_is_named`, `test_a_script_that_nothing_can_run_is_explained`, and `test_a_missing_program_is_named`.
+
+### BB-848: Forgetting one fact silently removed others from the same message
+
+- Symptom: After "I live in Pune and work as a nurse", forgetting that fact also removed "User works as a nurse".
+  With a message in German, forgetting an allergy to bee stings also removed the one to nuts.
+  The answer only said that "1 other fact(s) that said the same" were gone.
+- Root cause: BB-836 took a fact for a copy if it shared 60% of its words and had nothing more from the message.
+  A fact in other words or another language than the message never had more, and a word counted as shared if its beginning was the same, such as Christina and Christine.
+- Fix: Only a fact with the same words is a copy, and the answer names it.
+  The model gets each other fact from the message, and is told to delete those that say what the user wants forgotten.
+- Avoid: Don't guess when the result can't be undone, but show what is left and let the user or the model decide.
+- Locked by: `test_another_fact_of_the_message_stays_and_is_named`, `test_other_facts_that_say_the_same_are_forgotten_too`, and `test_the_model_learns_what_is_left_of_the_message`.

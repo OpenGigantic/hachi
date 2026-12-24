@@ -331,7 +331,7 @@ def test_other_facts_that_say_the_same_are_forgotten_too(stores: Stores) -> None
     """BB-836: a tool and the background had both saved it, and the next chat still knew it."""
     said = _say(stores, "My dentist is Dr. Rao, phone 555-0142. I live in Pune, and I love Pune.")
     _learn(said, "dentist", "User's dentist is Dr. Rao, phone number 555-0142.")
-    _learn(said, "dr-rao", "The user's dentist is Dr. Rao, reachable at 555-0142.")
+    _learn(said, "dr-rao", "The user's dentist now is Dr. Rao (phone number: 555-0142).")
     _learn(said, "home", "The user lives in Pune.")
     _learn(said, "likes", "The user loves Pune.")
 
@@ -339,7 +339,7 @@ def test_other_facts_that_say_the_same_are_forgotten_too(stores: Stores) -> None
     second = forget_fact(stores, "profile:home")
 
     assert first is not None
-    assert first.copies == ("The user's dentist is Dr. Rao, reachable at 555-0142.",)
+    assert first.copies == ("The user's dentist now is Dr. Rao (phone number: 555-0142).",)
     assert first.left == {
         "profile:home": "The user lives in Pune.",
         "profile:likes": "The user loves Pune.",
@@ -358,7 +358,7 @@ def test_the_model_learns_what_is_left_of_the_message(stores: Stores) -> None:
 
     answer = delete_fact(stores.memory, "dentist")
 
-    assert "1 other fact(s) that said the same" in answer
+    assert "This fact said the same and is gone too: Dr. Rao is the user's dentist." in answer
     assert "(ID: profile:phone) Dr. Rao's phone number is 555-0142." in answer
 
 
@@ -375,6 +375,57 @@ def test_a_fact_with_more_from_the_message_stays(stores: Stores) -> None:
     assert forgotten is not None
     assert forgotten.copies == ()
     assert list(forgotten.left) == ["profile:ben", "profile:both"]
+
+
+@pytest.mark.parametrize(
+    ("message", "forgotten", "other"),
+    [
+        (
+            "Ich habe eine Allergie gegen Nüsse und eine Allergie gegen Bienenstiche.",
+            "User has a severe allergy to bee stings",
+            "User has a severe allergy to nuts",
+        ),
+        (
+            "I can't have dairy at all, and shellfish makes me sick.",
+            "User has a food allergy to shellfish",
+            "User has a food allergy to milk",
+        ),
+        (
+            "My daughters are Christina and Christine.",
+            "User has a daughter named Christina",
+            "User has a daughter named Christine",
+        ),
+        (
+            "My lockers are 1204512 and 1204599.",
+            "User has locker 1204512",
+            "User has locker 1204599",
+        ),
+        (
+            "I live in Pune and work as a nurse.",
+            "User lives in Pune and works as a nurse",
+            "User works as a nurse",
+        ),
+        (
+            "My dentist is Dr. Rao, phone 555-0142",
+            "User's dentist Dr. Rao has the phone number 555-0142",
+            "User's dentist is Dr. Rao",
+        ),
+    ],
+)
+def test_another_fact_of_the_message_stays_and_is_named(
+    stores: Stores, message: str, forgotten: str, other: str
+) -> None:
+    """BB-848: such a fact went too, and the answer didn't say which one."""
+    said = _say(stores, message)
+    _learn(said, "gone", forgotten)
+    _learn(said, "kept", other)
+
+    answer = delete_fact(stores.memory, "gone")
+
+    assert other in _profile()
+    assert forgotten not in _profile()
+    assert f"(ID: profile:kept) {other}" in answer
+    assert "said the same" not in answer
 
 
 def test_a_fact_is_found_by_its_name_alone(stores: Stores) -> None:
