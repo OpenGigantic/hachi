@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.config import resolve_tzinfo
+from hachi.core.memory import note_reminder
 from hachi.jobs.scheduler import Schedule, ScheduleKind, Scheduler
 from hachi.tools._named_dates import describe_distances
 
@@ -95,6 +96,7 @@ def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
             )
         except ValueError as e:
             return json.dumps({"status": "error", "reason": str(e)})
+        note_reminder()
         return json.dumps(
             {
                 "status": "scheduled",
@@ -134,6 +136,8 @@ def _make_list_schedules(scheduler: Scheduler) -> Callable[[], str]:
 def _make_cancel_schedule(scheduler: Scheduler) -> Callable[[str], str]:
     def cancel_schedule(schedule_id: str) -> str:
         ok = scheduler.cancel(schedule_id)
+        if ok:
+            note_reminder()
         return json.dumps(
             {"status": "cancelled" if ok else "not_found", "schedule_id": schedule_id}
         )

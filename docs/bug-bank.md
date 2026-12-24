@@ -9007,3 +9007,21 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Only facts that share a word with the forgotten one are offered for deletion, and the others are named as something else that stays.
 - Avoid: Don't put what should be deleted and what should stay in one list.
 - Locked by: `test_a_fact_about_something_else_is_not_offered_for_deletion`.
+
+### BB-855: A reminder that couldn't be set was taken for one in the calendar
+
+- Symptom: If Hachi was asked to remind of the end of a visa and the reminder was refused, the date was neither in the calendar nor in the memory.
+- Root cause: The search for facts was told about a new reminder as soon as the model had called the tool, whatever its answer was.
+  The words "never save what it reminds of, or when" could also keep a birthday out of the memory.
+- Fix: The schedule tools note that they set or canceled something, as the memory tools do.
+  The search is told to save the other facts in the message, such as the date of a birthday.
+- Avoid: Go by what a tool did, and not by its name in the list of calls.
+- Locked by: `test_a_reminder_that_was_refused_is_not_called_set` and `test_a_reminder_is_not_saved_as_a_fact`.
+
+### BB-856: The advice for a guessed tool name named the wrong tools
+
+- Symptom: For `delete_reminder`, the answer named `core_delete_memory` and `delegate_task` before `delete_schedule`, and the group of only one of them.
+- Root cause: Words were compared by their first four letters, so "delete" fit "delegate", and only the names of the tools were read.
+- Fix: Whole words are compared, a description counts too, and each tool is named with its group.
+- Avoid: Try such advice with the real tools of a session.
+- Locked by: the tests in `tests/unit/core/agent/test_unknown_tools.py`.

@@ -81,6 +81,7 @@ from hachi.core.memory._turn_changes import (
     MemoryChanges,
     current_changes,
     note_forgotten_fact,
+    note_reminder,
     watch_memory,
 )
 from hachi.core.memory._vectors import VectorStore, vector_search_supported
@@ -144,6 +145,7 @@ __all__ = [
     "is_own_text",
     "message_texts",
     "note_forgotten_fact",
+    "note_reminder",
     "open_memory",
     "parse_file",
     "parse_memory_file",

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from hachi.channels.runner import GatewaySessionRunner
-from hachi.core.config import get_hachi_paths
+from hachi.core.config import get_hachi_paths, save_permission_tier
 from hachi.core.llm import BaseLLMClient, LLMResponse, Message, ToolCall
 from hachi.core.memory import MemoryWriter
 from hachi.core.runtime.job_handlers import handle_extract_fact
@@ -121,8 +121,10 @@ def test_text_that_the_user_did_not_type_is_not_read_for_facts(
     assert _fact_jobs() == []
 
 
-def test_a_reminder_is_not_taken_for_a_fact(session: AgentSession) -> None:
+def test_a_reminder_is_not_taken_for_a_fact(isolated_hachi_home: Path, boot: BootSession) -> None:
     """BB-834: a later chat deleted the fact, and the reminder still came."""
+    save_permission_tier("guided", [str(isolated_hachi_home)])
+    session = boot()
     plants = {"name": "Plants", "task": "Water them.", "kind": "cron", "cron": "0 7 * * *"}
     session.loop.llm_client = _Scripted(
         ToolCall(id="t1", name="use_tools", input={"group": "schedule"}),
@@ -143,6 +145,23 @@ def test_a_reminder_is_not_taken_for_a_fact(session: AgentSession) -> None:
         "Remind me every day at 7 to water the plants.": True,
         "Hello, I live in Pune.": False,
     }
+
+
+def test_a_reminder_that_was_refused_is_not_called_set(session: AgentSession) -> None:
+    """BB-855: the date was then neither in the calendar nor in the memory."""
+    visa = {"name": "Visa", "task": "Renew it.", "kind": "once", "run_at": "2020-03-01T09:00:00"}
+    session.loop.llm_client = _Scripted(
+        ToolCall(id="t1", name="use_tools", input={"group": "schedule"}),
+        ToolCall(id="t2", name="create_schedule", input=visa),
+        "I couldn't set it.",
+    )
+
+    session.chat("My visa ends on 1 March 2027. Remind me.")
+    [job] = _fact_jobs()
+    reader = _Reader()
+    handle_extract_fact(**job, _llm_client_factory=lambda: reader)
+
+    assert "reminder" not in reader.told
 
 
 def test_a_fact_that_was_saved_twice_is_forgotten_at_once(session: AgentSession) -> None:

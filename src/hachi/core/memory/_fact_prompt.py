@@ -21,8 +21,8 @@ FACT_INSTRUCTIONS = (
 # Added after a message that made Hachi change a schedule, which would come back as a habit.
 REMINDER_INSTRUCTIONS = (
     " The assistant has just set, changed, or canceled a reminder because of this message, "
-    "and the calendar keeps it: never save what it reminds of, or when. Save only other "
-    "facts that the message states."
+    "and the calendar keeps it: never save that there is one, what to do then, or when it "
+    "comes. Save the other facts in the message, such as the date of a birthday."
 )
 
 FACT_TOOL: dict[str, Any] = {

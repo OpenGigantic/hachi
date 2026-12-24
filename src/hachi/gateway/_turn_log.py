@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 #: Where the requests of the OpenAI-compatible API come from.
 REQUEST_SURFACE = "openai-api"
 
-_REMINDER_TOOLS = frozenset({"create_schedule", "delete_schedule", "cancel_schedule"})
-
 
 def is_kept(surface: str) -> bool:
     """Return whether Hachi keeps the messages that come from *surface*."""
@@ -40,7 +38,7 @@ class FinishedTurn:
         surface: Where the message was sent, such as ``cli`` or ``web``.
         model: The model that answered.
         tools: The tools it used, or None if unknown.
-        changes: What the tools changed in the memory.
+        changes: What the tools changed in the memory and in the calendar.
     """
 
     turn_id: str
@@ -94,7 +92,7 @@ def log_turn(
         turn.message,
         session_id=session_id,
         message_id=typed_id,
-        has_reminder=not _REMINDER_TOOLS.isdisjoint(turn.tools or ()),
+        has_reminder=turn.changes.has_reminder,
     )
 
 
