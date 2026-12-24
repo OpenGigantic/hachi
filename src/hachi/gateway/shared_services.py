@@ -37,13 +37,20 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from hachi.core.config import MemorySettings
     from hachi.core.memory import MemoryIndex, MemoryProvider, MemoryWriter
     from hachi.gateway.control_plane import GatewayControlPlane
     from hachi.jobs.queue import JobQueue
+
+
+class _ScheduleRunnerLike(Protocol):
+    """Minimal contract for a process-shared ScheduleRunner."""
+
+    def start(self) -> None: ...
+    def stop(self) -> None: ...
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +149,42 @@ class ProcessSharedServices:
     # sessions share a process.
     scheduler: Any = field(default=None)  # Scheduler | None
     scheduler_runner_started: bool = field(default=False)
+    _schedule_runner_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _schedule_runners: list[_ScheduleRunnerLike] = field(default_factory=list, repr=False)
+    _active_schedule_runner: _ScheduleRunnerLike | None = field(default=None, repr=False)
+
+    def register_schedule_runner(self, runner: _ScheduleRunnerLike) -> bool:
+        """Register *runner* and start it immediately if no active runner exists."""
+        with self._schedule_runner_lock:
+            if runner not in self._schedule_runners:
+                self._schedule_runners.append(runner)
+            if self._active_schedule_runner is None and not self.scheduler_runner_started:
+                runner.start()
+                self._active_schedule_runner = runner
+                self.scheduler_runner_started = True
+                return True
+            return False
+
+    def release_schedule_runner(self, runner: _ScheduleRunnerLike) -> _ScheduleRunnerLike | None:
+        """Unregister a stopped *runner* and promote a live waiting sibling if one exists."""
+        with self._schedule_runner_lock:
+            if runner in self._schedule_runners:
+                self._schedule_runners.remove(runner)
+            if self._active_schedule_runner is not runner:
+                return self._active_schedule_runner
+            self._active_schedule_runner = None
+            self.scheduler_runner_started = False
+            while self._schedule_runners:
+                candidate = self._schedule_runners[0]
+                stop_event = getattr(candidate, "_stop", None)
+                if stop_event is not None and stop_event.is_set():
+                    self._schedule_runners.pop(0)
+                    continue
+                candidate.start()
+                self._active_schedule_runner = candidate
+                self.scheduler_runner_started = True
+                return candidate
+            return None
     # Process-level durable JobQueue shared with GatewayControlPlane for /runs/{id}/wake (ADR-0004).
     job_queue: JobQueue | None = field(default=None)
 
@@ -414,8 +457,22 @@ def resolve_session_store() -> Any:
 
 
 def _shutdown_shared_queues(instances: Iterable[ProcessSharedServices]) -> None:
-    """Close any durable job queues held by *instances* (best-effort)."""
+    """Close any durable job queues and active schedule runner held by *instances* (best-effort)."""
     for inst in instances:
+        active_runner = getattr(inst, "_active_schedule_runner", None)
+        stop = getattr(active_runner, "stop", None)
+        if callable(stop):
+            try:
+                stop()
+            except (RuntimeError, OSError):
+                logger.debug("ProcessSharedServices: schedule runner stop failed", exc_info=True)
+        if hasattr(inst, "_active_schedule_runner"):
+            inst._active_schedule_runner = None
+        runners = getattr(inst, "_schedule_runners", None)
+        if isinstance(runners, list):
+            runners.clear()
+        if hasattr(inst, "scheduler_runner_started"):
+            inst.scheduler_runner_started = False
         queue = getattr(inst, "job_queue", None)
         shutdown = getattr(queue, "shutdown", None)
         if callable(shutdown):
