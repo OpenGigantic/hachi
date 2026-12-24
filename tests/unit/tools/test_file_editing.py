@@ -113,6 +113,38 @@ def test_an_edit_that_does_not_fit_changes_nothing(
     assert "Nothing to roll back" in desk.call("rollback_changes")
 
 
+SPACED = "import a\n\n\ndef f():\n    return 1  \n\n\nf()\n \ng()\n"
+
+
+@pytest.mark.parametrize(
+    ("old", "expected"),
+    [
+        ("import a\n\ndef f():", "After its line 1, the file has 2 empty lines, and not 1."),
+        ("import a\ndef f():", "After its line 1, the file has 2 empty lines, and not 0."),
+        ("def f():\n\n    return 1", "After its line 1, the file has 0 empty lines, and not 1."),
+        ("def f():\n    return 1\n\n\nf()", "Its line 2 ends with 2 spaces in the file."),
+        ("\n\n\nimport a", "Leave out the empty lines at its beginning or end."),
+        ("f()\n\ng()", "Below its line 1, the file has empty lines with spaces."),
+    ],
+)
+def test_a_passage_with_other_empty_lines_is_explained(desk: Desk, old: str, expected: str) -> None:
+    """BB-846: "copy it exactly" didn't help, and the model wrote the whole file again."""
+    file = desk.save(SPACED)
+
+    answer = desk.edit(file, old, "pass")
+
+    assert answer.startswith("Error: old_text isn't in the file")
+    assert expected in answer
+    assert file.read_text("utf-8") == SPACED
+
+
+@pytest.mark.parametrize("old", ["import b\n\ndef f():", "\n\n\n\n\n", "f()\nf()"])
+def test_a_passage_with_other_words_is_not_explained(desk: Desk, old: str) -> None:
+    answer = desk.edit(desk.save(SPACED), old, "pass")
+
+    assert "copy the passage exactly" in answer
+
+
 def test_the_advice_for_a_repeated_passage_keeps_the_lines_around_it(desk: Desk) -> None:
     """BB-819: the model added the lines around it to old_text only, and so deleted them."""
     file = desk.save(REPEATED)

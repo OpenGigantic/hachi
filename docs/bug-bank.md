@@ -8912,3 +8912,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Only a category that ends with that word does, such as `task_reminder`.
 - Avoid: Look at what models really send before you match a word.
 - Locked by: `test_a_wish_about_reminders_is_a_fact`.
+
+### BB-846: An edit failed again and again because of an empty line
+
+- Symptom: In a Python file with two empty lines between its parts, `edit_file` refused the passage of sarvam-105b three times, because it had one empty line there.
+  Then the model wrote the whole file again, and lost the empty lines.
+  In the recorded chats, 18 of 31 passages that didn't fit differed only in empty lines.
+- Root cause: The refusal only said to copy the passage exactly, and a model doesn't see such a difference.
+- Fix: If a passage fits one place apart from empty lines or spaces at the end of a line, the refusal says what differs, and after which line of `old_text`.
+- Avoid: If a program knows what is wrong, it should say so instead of repeating the rule.
+- Locked by: `test_a_passage_with_other_empty_lines_is_explained`.

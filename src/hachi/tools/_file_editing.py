@@ -5,12 +5,14 @@ from __future__ import annotations
 import codecs
 import re
 from collections import deque
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.errors import HachiError
 from hachi.tools._text_formats import find_format_problem
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 # Each line end matches in one way only. A Windows line end never counts as two.
@@ -112,10 +114,10 @@ def replace_passage(text: str, old: str, new: str, *, everywhere: bool) -> tuple
     # A look ahead also finds a place that begins inside another one.
     places = sum(1 for _ in re.finditer(f"(?={passage})", text))
     if places == 0:
-        raise EditError(
-            "old_text isn't in the file. Read the file again, and copy the passage exactly, "
-            "with its spaces and line breaks."
+        advice = _explain_misfit(text, old) or (
+            "Read the file again, and copy the passage exactly, with its spaces and line breaks."
         )
+        raise EditError(f"old_text isn't in the file as it is. {advice}")
     if places > 1 and not everywhere:
         raise RepeatedPassageError(
             f"old_text is in the file {places} times. Add a line around the right place to "
@@ -129,6 +131,42 @@ def replace_passage(text: str, old: str, new: str, *, everywhere: bool) -> tuple
         return (own_end.group() if own_end else usual_end).join(new_lines)
 
     return re.subn(passage, _fill_in, text)
+
+
+def _explain_misfit(text: str, old: str) -> str:
+    """Return how *old* differs from its place in *text*, if only in what nobody sees (BB-846).
+
+    That is the number of empty lines, and spaces at the end of a line. The answer has no word
+    from the file, and it is empty if there isn't exactly one such place.
+    """
+    lines = _LINE_END.split(text)
+    there, given = _read_filled_lines(lines), _read_filled_lines(_LINE_END.split(old))
+    plain, words = ([line.rstrip() for _, line in part] for part in (there, given))
+    starts = [at for at in range(len(plain)) if words and plain[at : at + len(words)] == words]
+    if len(starts) != 1:
+        return ""
+    there = there[starts[0] : starts[0] + len(words)]
+    found = [
+        f"Its line {number} ends with {len(real) - len(real.rstrip())} spaces in the file."
+        for (number, line), (_, real) in zip(given, there, strict=True)
+        if line != real
+    ]
+    steps = zip(pairwise(given), pairwise(there), strict=True)
+    for ((number, _), (following, _)), ((place, _), (after, _)) in steps:
+        empty = lines[place : after - 1]
+        if any(empty):
+            found.append(f"Below its line {number}, the file has empty lines with spaces.")
+        elif len(empty) != following - number - 1:
+            found.append(
+                f"After its line {number}, the file has {len(empty)} empty lines, and not "
+                f"{following - number - 1}."
+            )
+    return " ".join(found) or "Leave out the empty lines at its beginning or end."
+
+
+def _read_filled_lines(lines: Sequence[str]) -> list[tuple[int, str]]:
+    """Return the lines that aren't empty, each with its number from 1 on."""
+    return [(number, line) for number, line in enumerate(lines, 1) if line.strip()]
 
 
 class RepeatedPassages:
