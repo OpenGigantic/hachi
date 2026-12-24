@@ -8894,3 +8894,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Missing credit doesn't count as a failure that passes.
 - Avoid: Tell missing credit apart wherever a status 429 is judged.
 - Locked by: `test_a_model_without_credit_does_not_hide_a_long_limit`.
+
+### BB-844: A model that guessed the name of a tool went to the shell instead
+
+- Symptom: "Drop the one for the plants" led to calls of `remove_schedules` and `edit_schedule`, which don't exist, and then to `hachi schedule` in the terminal.
+  That needs an approval, and its times are in UTC, so the reminder came at the wrong hour.
+- Root cause: The answer only said that the tool isn't registered.
+  The tools for reminders are optional, so the model doesn't see them in the next message.
+- Fix: The answer names the tools with a similar name, and the group that shows what they take.
+- Avoid: If a model asks for something under a wrong name, tell it the right one.
+- Locked by: `tests/unit/core/agent/test_unknown_tools.py`.

@@ -659,3 +659,4 @@ tests/integration/test_older_copies_of_a_key.py,Security & Trust
 tests/unit/tools/test_questions_about_several_files.py,Files & Workspace
 tests/integration/test_pictures_after_failures.py,LLM & Providers
 tests/integration/test_pictures_and_fallbacks.py,LLM & Providers
+tests/unit/core/agent/test_unknown_tools.py,Agent Orchestration

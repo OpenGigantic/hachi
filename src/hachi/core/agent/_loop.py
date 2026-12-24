@@ -39,6 +39,7 @@ from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, TOOL_THREAD_PREFIX
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, unfinished_note
 from hachi.core.agent._unfinished_calls import ChatCalls
+from hachi.core.agent._unknown_tools import answer_unknown_tool
 from hachi.core.events import (
     BUDGET_EXCEEDED,
     BUDGET_UNENFORCED,
@@ -345,7 +346,8 @@ class ToolRegistry:
             raise ValueError(f"Tool call '{tool_call.name}' rejected: {tool_call.parse_error}")
 
         if tool_call.name not in self._tools:
-            return f"Error: Tool '{tool_call.name}' is not registered."
+            groups = {name: self._groups.get(name, "core") for name in self._tools}
+            return answer_unknown_tool(tool_call.name, groups)
 
         func = self._tools[tool_call.name]
         schema = next((item for item in self._schemas if item["name"] == tool_call.name), {})
