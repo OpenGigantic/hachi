@@ -194,6 +194,47 @@ def test_a_run_that_was_cancelled_while_it_went_on_stays_cancelled(
     assert read_run(gateway, run)["status"] == "cancelled"
 
 
+def test_a_task_of_a_closed_chat_is_not_woken(world: World, gateway: Gateway) -> None:
+    session = gateway.open_session()
+    run = suspend(gateway, session)
+    _close(gateway, session)
+
+    refused = gateway.http.post(f"/runs/{run}/wake")
+
+    assert refused.status_code == 409
+    assert "its chat was closed" in refused.json()["message"]
+    ended = read_run(gateway, run)
+    assert (ended["status"], ended["detail"]) == ("cancelled", "Its chat was closed.")
+    assert len(world.model.requests) == 1
+
+
+def test_a_chat_that_closes_after_the_wake_ends_its_task(world: World, gateway: Gateway) -> None:
+    session = gateway.open_session()
+    run = suspend(gateway, session)
+    release = hold_the_model(world, gateway, run)
+
+    _close(gateway, session)
+    release.set()
+
+    assert wait_for_status(gateway, run, "cancelled")["detail"] == "Its chat was closed."
+
+
+def test_a_chat_that_closes_while_its_agent_starts_gets_no_answer(world: World) -> None:
+    with serve(world) as gateway:
+        session = gateway.open_session()
+        run = suspend(gateway, session)
+    with serve(world) as gateway:
+        gateway.runtime.hold_boot = threading.Event()
+        wake(gateway, run)
+        assert gateway.runtime.boot_started.wait(_WAIT_SECONDS)
+        _close(gateway, session)
+        gateway.runtime.hold_boot.set()
+
+        assert wait_for_status(gateway, run, "cancelled")["detail"] == "Its chat was closed."
+        assert gateway.runtime._agents == {}
+    assert len(world.model.requests) == 1
+
+
 def suspend(gateway: Gateway, session: str) -> str:
     """Let the model suspend a task, and return the run's id."""
     gateway.call_tool(session, "core_suspend_workflow", reason="Clara has to approve the order")

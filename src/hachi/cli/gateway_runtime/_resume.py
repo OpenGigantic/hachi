@@ -121,11 +121,20 @@ class _ResumeMixin(_RuntimeBase):
 
         Args:
             session_id: The session of the run, by its gateway id or its saved id.
+
+        Returns:
+            The agent, or None if it could not be started, or if a client closed the session
+            in the meantime.
         """
         saved = self.find_saved_session(session_id)
-        if saved is not None:
-            return self.resume_saved_session(saved)
-        return super().rehydrate_session(session_id)
+        if saved is None:
+            return super().rehydrate_session(session_id)
+        agent = self.resume_saved_session(saved)
+        current = self.find_saved_session(session_id)
+        if current is None or current.is_closed:
+            self.close_connection(saved.gateway_id)
+            return None
+        return agent
 
     def _boot_session_agent(
         self, session_id: str, resume_session_id: str | None = None

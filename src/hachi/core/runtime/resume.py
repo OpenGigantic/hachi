@@ -15,13 +15,16 @@ resume_run raises HonestResumeError so callers get a clear, explicit failure.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent import TurnOutcome, read_ending
 from hachi.core.events import RUN_RESUMED
 from hachi.core.runtime.state import RunState, RunStatus
 from hachi.core.security import redact_secrets
-from hachi.core.sessions import RESUMED_TASK
+from hachi.core.sessions import RESUMED_TASK, SessionStore
+
+if TYPE_CHECKING:
+    from hachi.core.runtime.store import RunStateStore
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +71,8 @@ def resume_run(run_id: str, result: dict[str, Any], retry_of: str = "") -> str:
         raise KeyError(f"No RunState found for run_id={run_id!r}")
 
     no_op = f"no-op: status is {run.status.value}"
+    if cancel_in_closed_chat(store, run):
+        return "no-op: its chat was closed"
     if run.status != RunStatus.WAITING or (run.detail and run.updated_at != retry_of):
         logger.info("resume_run: run %r is %r; skipping", run_id, run.status.value)
         store.put_back_lost_runs()  # A job comes back here when its process crashed.
@@ -85,12 +90,36 @@ def resume_run(run_id: str, result: dict[str, Any], retry_of: str = "") -> str:
         except Exception as exc:  # A boundary: the turn can fail in any way.
             logger.exception("resume_run: the turn of run %r failed", run_id)
             detail = redact_secrets(str(exc) or type(exc).__name__)[0]
-            store.replace(running, run.moved_to(RunStatus.WAITING, detail))
-            return f"failed: {detail}"
-        store.replace(running, _state_after(run, reply))
+            ended, reply = run.moved_to(RunStatus.WAITING, detail), f"failed: {detail}"
+        else:
+            ended = _state_after(run, reply)
+        store.replace(running, ended)
+        cancel_in_closed_chat(store, ended)
 
     _try_emit(RUN_RESUMED, {"run_id": run_id, "session_id": run.session_id})
     return reply
+
+
+def cancel_in_closed_chat(store: RunStateStore, run: RunState) -> bool:
+    """Cancel a run that waits if its chat was closed, which is final, and return whether it was.
+
+    Nobody could read how the task goes on.
+
+    Args:
+        store: The store that has the run.
+        run: The run as it was read.
+    """
+    if run.status != RunStatus.WAITING:
+        return False
+    sessions = SessionStore()
+    try:
+        saved = sessions.links.find(run.session_id)
+    finally:
+        sessions.shutdown()
+    if saved is None or not saved.is_closed:
+        return False
+    store.replace(run, run.moved_to(RunStatus.CANCELLED, "Its chat was closed."))
+    return True
 
 
 def _state_after(run: RunState, reply: str) -> RunState:

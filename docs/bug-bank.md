@@ -6921,3 +6921,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Read how a turn ended (`read_ending`) before you call its task done.
   A state that means "in progress" needs a sign of life from the process that set it.
 - Locked by: `tests/integration/test_woken_tasks.py`, `tests/unit/core/storage/test_live_marks.py`, and `test_a_database_without_the_detail_column_is_upgraded`.
+
+### BB-682: Waking a task in a closed chat ran a paid turn that nobody could read
+
+- Symptom: After you closed a chat, a wake of its task got `waking`, and the model did the task and was paid.
+  The chat refuses messages, so nobody could answer it or stop it there.
+- Root cause: Closing a chat is final everywhere in the gateway, but the wake route and `resume_run` never looked at it.
+- Fix: The wake gets a 409 that says so, and cancels the run.
+  If the chat is closed after the wake, the run ends as `cancelled`, and an agent that was just starting for it is shut down again (`rehydrate_session`).
+- Avoid: Whatever starts a turn in a saved chat has to check that the chat wasn't closed, before it starts and again when its agent is ready.
+- Locked by: `tests/integration/test_woken_tasks.py`.

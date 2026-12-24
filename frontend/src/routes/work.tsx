@@ -1784,6 +1784,7 @@ export function Work() {
         return;
       }
       showToast('Run is not in a waiting state, so it cannot wake', 'blocked');
+      void loadWork();
     })();
   };
 

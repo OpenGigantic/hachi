@@ -1831,7 +1831,8 @@ export interface paths {
          *     control-plane test harnesses.
          *
          *     Returns ``{"status": "waking", "run_id": "..."}``. If the run is not WAITING,
-         *     returns 409.
+         *     returns 409. Closing a chat is final, so the wake of a task in a closed chat gets a
+         *     409 too, and cancels the run.
          */
         post: operations["post_run_wake_runs__run_id__wake_post"];
         delete?: never;

@@ -156,8 +156,10 @@ def _add_control_routes(
         control-plane test harnesses.
 
         Returns ``{"status": "waking", "run_id": "..."}``. If the run is not WAITING,
-        returns 409.
+        returns 409. Closing a chat is final, so the wake of a task in a closed chat gets a
+        409 too, and cancels the run.
         """
+        from hachi.core.runtime.resume import cancel_in_closed_chat
         from hachi.core.runtime.state import RunStatus
         from hachi.core.runtime.store import RunStateStore
         from hachi.core.runtime.waits import get_wait_registry
@@ -171,7 +173,12 @@ def _add_control_routes(
         def _load_waiting_run() -> RunState:
             with contextlib.closing(RunStateStore()) as store:
                 run = _read_run(store, run_id)
-            _check_run_ownership(run.session_id, caller_hash)
+                _check_run_ownership(run.session_id, caller_hash)
+                if cancel_in_closed_chat(store, run):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Run {run_id!r} can't go on, because its chat was closed.",
+                    )
             return run
 
         run = await anyio.to_thread.run_sync(_load_waiting_run)

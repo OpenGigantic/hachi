@@ -111,6 +111,7 @@ Until 1.0, a minor version can include breaking changes.
 - A resumed task that something cut off, such as a stop, a spending cap, a failed model call, or a crash, waits again, and the web UI says why.
   You can wake it once more, and the model then checks what is already done.
   Before, such a task stayed `running` for good, or counted as completed or failed, and couldn't be woken again.
+- A task that waits in a chat you closed can't be woken any more: the wake is refused with a reason and the task is cancelled, instead of running where nobody can read it.
 
 ## 0.4.0 - 2026-12-23
 
