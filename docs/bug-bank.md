@@ -7941,3 +7941,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   The task itself stays and goes on, because nothing reads the saved reason, and to erase a text isn't to stop a task.
 - Avoid: When you find one more place that keeps a text, look at each way to remove it: the conversation, the fact, and the message.
 - Locked by: `test_an_erased_message_takes_the_reason_of_its_waiting_task_with_it` and `test_erasing_finds_a_waiting_task_of_an_older_version_by_its_time`.
+
+### BB-767: `hachi permissions --block` wrote to a section that nothing reads
+
+- Symptom: `device-permissions.og` had another section with a `blocked_paths=` line above `filesystem`.
+  After `hachi permissions --block`, the command said "Added", and Hachi could still open the folder.
+- Root cause: The command searched for the first line that starts with `blocked_paths=`, in any section.
+  The settings page already used a function that knows the sections and reads the file again before it saves.
+- Fix: The command uses the same function.
+  If the file can't hold the change, the command says so and ends with exit status 1.
+- Avoid: Say that a rule was saved only after the code that enforces it has read it back.
+- Locked by: `test_a_folder_goes_into_the_section_that_the_gate_reads` and `test_a_folder_that_no_list_can_take_is_a_failure`.

@@ -178,3 +178,56 @@ def test_a_refused_folder_leaves_the_tier_alone(tmp_path: Path) -> None:
 
     assert result.exit_code == 1
     assert _gate().tier == "guided"
+
+
+@pytest.mark.parametrize("option", ["--allow", "--block"])
+def test_a_folder_goes_into_the_section_that_the_gate_reads(
+    work: Path, private: Path, option: str
+) -> None:
+    """BB-767: it said "Added", and the folder went into the first line with that name."""
+    file = get_hachi_paths().permissions_file
+    file.parent.mkdir(parents=True, exist_ok=True)
+    notes = "::node[notes]\n::config\nallowed_paths=/old\nblocked_paths=/old\n"
+    allowed = work if option == "--block" else work.parent / "another"
+    file.write_text(
+        f"::node[device_access]\n::config\ntier=guided\n\n{notes}\n"
+        f"::node[filesystem]\n::config\nallowed_paths={allowed}\nblocked_paths=/x\n",
+        encoding="utf-8",
+    )
+    before = _reads(private)
+
+    result = _permissions(option, str(private))
+
+    assert result.exit_code == 0, result.output
+    assert "Added" in result.output
+    assert (before, _reads(private)) == ((True, False) if option == "--block" else (False, True))
+    assert notes in file.read_text(encoding="utf-8")
+
+
+def test_a_folder_that_no_list_can_take_is_a_failure(work: Path, private: Path) -> None:
+    file = get_hachi_paths().permissions_file
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(
+        "::node[device_access]\n::config\ntier=guided\n\n::node[notes]\n::config\n"
+        f"blocked_paths=/old\n\n::node[filesystem]\n::config\nallowed_paths={work}\n",
+        encoding="utf-8",
+    )
+    before = file.read_bytes()
+
+    result = _permissions("--block", str(private))
+
+    assert result.exit_code == 1
+    assert "can't find blocked_paths in the filesystem section" in " ".join(result.output.split())
+    assert file.read_bytes() == before
+
+
+def test_a_blocked_folder_that_is_already_there_is_not_added_twice(private: Path) -> None:
+    save_permission_tier("guided")
+    _permissions("--block", str(private))
+    before = get_hachi_paths().permissions_file.read_bytes()
+
+    result = _permissions("--block", str(private))
+
+    assert result.exit_code == 0
+    assert "is already in blocked_paths" in " ".join(result.output.split())
+    assert get_hachi_paths().permissions_file.read_bytes() == before
