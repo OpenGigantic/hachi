@@ -101,7 +101,8 @@ def test_a_command_finds_what_the_one_before_it_made(
 
 
 def test_calls_that_use_the_files_run_in_their_order() -> None:
-    names = ["write_file", "run_terminal_command", "read_file", "run_shell_script", "find_files"]
+    names = ["write_file", "edit_file", "run_terminal_command", "read_file", "run_shell_script"]
+    names += ["find_files"]
     registry = ToolRegistry()
     events: list[str] = []
     overtaken = threading.Event()

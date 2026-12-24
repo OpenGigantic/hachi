@@ -262,6 +262,7 @@ _CORE_TOOL_NAMES: frozenset[str] = frozenset(
         "read_file",
         "find_files",
         "write_file",
+        "edit_file",
         "run_terminal_command",
         "rollback_changes",
         # ObjectGraph skills (3-pass) + the lazy-loading meta-tool. The skill-routing

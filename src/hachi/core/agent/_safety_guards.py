@@ -40,6 +40,7 @@ _WAIT_SLICE_SECONDS = 0.2
 _USE_THE_FILES = frozenset(
     {
         "attach_file",
+        "edit_file",
         "find_files",
         "python_sandbox",
         "read_file",

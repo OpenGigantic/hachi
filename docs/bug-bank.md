@@ -8087,3 +8087,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The turn of a woken task looks at its own run right before it saves the next one, and ends as a canceled turn.
 - Avoid: When a piece of work can start its successor, check the stop signal at that point too.
 - Locked by: `test_a_canceled_task_does_not_begin_to_wait_again`.
+
+### BB-772: A small change to a file lost some of its lines
+
+- Symptom: You asked Hachi to change a port, a typo, or a name in a file.
+  The answer said that everything else was unchanged, but blank lines were gone, and once a line of code.
+  In a file of 20 KB, the change didn't work at all.
+- Root cause: The model could only write a whole file.
+  So it had to repeat every line that it didn't want to change, and a long file didn't fit in one answer.
+- Fix: The tool `edit_file` replaces one passage and leaves every other byte as it is.
+  It has the same permission checks and the same undo as `write_file`.
+  If the passage isn't in the file, or is there more than once, nothing changes.
+- Avoid: Don't make a model repeat text that should stay the same.
+  Compare the whole file after a live task, not only the part that should change.
+- Locked by: `test_an_edit_leaves_the_rest_of_the_file_as_it_is`, `test_a_file_longer_than_one_reading_can_be_edited`, `test_line_ends_stay_the_way_they_are`, `test_an_edit_that_does_not_fit_changes_nothing`, and `test_a_chat_edits_a_file_without_asking_and_can_undo_it`.

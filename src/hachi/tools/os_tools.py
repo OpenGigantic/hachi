@@ -20,7 +20,14 @@ from typing import Any
 from hachi.core.agent import ToolRegistry, take_time
 from hachi.core.errors import HachiError
 from hachi.core.llm import repair_text
-from hachi.core.security import command_words, run_contained
+from hachi.core.security import (
+    InteractivePermissionGate,
+    PermissionGate,
+    command_words,
+    run_contained,
+)
+from hachi.core.storage import CheckpointManager
+from hachi.tools._file_editing import EDIT_FILE_SCHEMA, EditError, read_editable, replace_passage
 from hachi.tools._file_labels import label_terminal_output
 from hachi.tools._file_reading import (
     READ_FILE_SCHEMA,
@@ -40,6 +47,10 @@ from hachi.tools._native_commands import (
 
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
 _SHOWN_NAME_CHARS = 80
+_TOO_LARGE_TO_WRITE = (
+    "Permission Denied: Content exceeds configured max_file_size_mb. "
+    "Split the file or increase the limit in device-permissions.og."
+)
 
 
 class UnusableNameError(HachiError):
@@ -303,28 +314,73 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[...
             return f"Permission Denied: {result.reason}"
         content_bytes = len(content.encode("utf-8"))
         if content_bytes > gate.max_file_size_bytes:
-            return (
-                "Permission Denied: Content exceeds configured max_file_size_mb. "
-                "Split the file or increase the limit in device-permissions.og."
-            )
+            return _TOO_LARGE_TO_WRITE
         if normalized.exists() and not normalized.is_file():
             return f"Error: '{normalized}' is not a regular file."
-        # Snapshot the pre-write state so the user can rollback this change.
-        # A failed checkpoint must NOT be silently ignored. If we cannot
-        # take a snapshot, we refuse the destructive write so that rollback remains
-        # possible.  Only skip the snapshot when checkpoints is None (not registered).
-        if checkpoints is not None:
-            try:
-                checkpoints.snapshot(normalized, label="write_file")
-            except Exception as exc:
-                return (
-                    f"Write aborted: Could not create a rollback checkpoint for '{normalized}': "
-                    f"{exc}. The file has NOT been modified. "
-                    "Resolve the checkpoint storage issue and retry."
-                )
-        return _raw_write_file(str(normalized), content)
+        failure = _take_snapshot(checkpoints, normalized, "write_file")
+        return failure or _raw_write_file(str(normalized), content)
 
     return guarded_write_file
+
+
+def _take_snapshot(checkpoints: CheckpointManager | None, path: Path, label: str) -> str | None:
+    """Keep the file as it is before a tool changes it, or return why that failed.
+
+    A failed checkpoint must NOT be silently ignored. If we cannot take a snapshot, we refuse
+    the destructive write so that rollback remains possible. Only skip the snapshot when
+    checkpoints is None (not registered).
+    """
+    if checkpoints is None:
+        return None
+    try:
+        checkpoints.snapshot(path, label=label)
+    except Exception as exc:
+        return (
+            f"Write aborted: Could not create a rollback checkpoint for '{path}': "
+            f"{exc}. The file has NOT been modified. "
+            "Resolve the checkpoint storage issue and retry."
+        )
+    return None
+
+
+def _make_edit_file(
+    gate: PermissionGate | InteractivePermissionGate | None, checkpoints: CheckpointManager | None
+) -> Callable[..., str]:
+    """Create an edit_file tool with the checks of write_file, or without them if no gate is given.
+
+    Its answers never quote the file, because they don't count as text from outside.
+    """
+
+    def edit_file(path: str, old_text: str, new_text: str, *, replace_all: object = False) -> str:
+        try:
+            target = _normalize_user_path(path)
+            verdict = gate.check_path(str(target), "write") if gate else None
+            if verdict is not None and not verdict.allowed:
+                return f"Permission Denied: {verdict.reason}"
+            if not target.is_file():
+                what = "is not a regular file" if target.exists() else "does not exist"
+                return f"Error: '{target}' {what}."
+            everywhere = str(replace_all).lower() == "true"  # A model may send it as text.
+            text, places = replace_passage(
+                read_editable(target),
+                repair_text(old_text),
+                repair_text(new_text),
+                everywhere=everywhere,
+            )
+            data = text.encode("utf-8")
+            if gate and len(data) > gate.max_file_size_bytes:
+                return _TOO_LARGE_TO_WRITE
+            failure = _take_snapshot(checkpoints, target, "edit_file")
+            if failure is None:
+                target.write_bytes(data)
+        except (UnusableNameError, EditError) as exc:
+            return f"Error: {exc}"
+        except OSError as exc:
+            return f"Error editing file: {exc}"
+        noun = "passage" if places == 1 else "passages"
+        return failure or f"Replaced {places} {noun} in '{target}'."
+
+    return edit_file
 
 
 def _make_rollback_changes(checkpoints: Any) -> Callable[..., str]:
@@ -523,8 +579,8 @@ def register_os_tools(
     Args:
         registry: The tool registry to register into.
         gate: Optional PermissionGate loaded from device-permissions.og.
-        checkpoints: Optional checkpoint store. If given, write_file snapshots files
-            before changing them and the rollback_changes tool is registered.
+        checkpoints: Optional checkpoint store. If given, write_file and edit_file snapshot
+            files before changing them and the rollback_changes tool is registered.
     """
     if gate:
         registry.register(READ_FILE_SCHEMA, _make_guarded_read_file(gate))
@@ -537,5 +593,6 @@ def register_os_tools(
         registry.register(RUN_TERMINAL_COMMAND_SCHEMA, _raw_run_terminal_command)
         registry.register(RUN_SHELL_SCRIPT_SCHEMA, _raw_run_shell_script)
 
+    registry.register(EDIT_FILE_SCHEMA, _make_edit_file(gate, checkpoints))
     if checkpoints is not None:
         registry.register(ROLLBACK_CHANGES_SCHEMA, _make_rollback_changes(checkpoints))

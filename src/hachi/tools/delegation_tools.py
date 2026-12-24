@@ -191,6 +191,7 @@ _CORE_TOOLS = frozenset(
         "read_file",
         "find_files",
         "write_file",
+        "edit_file",
         "search_skills",
         "peek_skill",
         "load_skill",

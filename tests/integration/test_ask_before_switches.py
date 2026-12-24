@@ -330,6 +330,7 @@ def test_undoing_a_change_asks_before_it_removes_a_file(open_chat: OpenChat) -> 
     [
         ("read_file", {"path": "{victim}"}),
         ("write_file", {"path": "{folder}/new.txt", "content": "rm x"}),
+        ("edit_file", {"path": "{victim}", "old_text": "x", "new_text": "rm x"}),
         ("run_terminal_command", {"command": "ls {folder}"}),
         ("run_terminal_command", {"command": "cat {victim}"}),
         ("web_search", {"query": "how to delete a file and send it"}),
@@ -545,8 +546,15 @@ def test_a_switch_applies_to_a_chat_that_is_already_open(tmp_path: Path) -> None
 
 _LOCAL_TOOLS = {
     *("add_mcp_server", "attach_file", "browse_web", "browser_screenshot", "buffer_notification"),
-    *("create_schedule", "delete_schedule", "generate_presentation", "get_audio_info"),
-    *("play_audio", "remove_mcp_server", "rollback_changes", "run_shell_script", "save_skill"),
+    *("create_schedule", "delete_schedule", "edit_file", "generate_presentation"),
+    *(
+        "get_audio_info",
+        "play_audio",
+        "remove_mcp_server",
+        "rollback_changes",
+        "run_shell_script",
+        "save_skill",
+    ),
     *("set_agent_config", "speak_text", "transcribe_and_summarize", "transcribe_audio"),
     *("view_image", "write_file"),
 }

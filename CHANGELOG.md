@@ -202,6 +202,8 @@ Until 1.0, a minor version can include breaking changes.
 - A stricter tier that you save in `settings.toml` in the web UI's editor applies to open chats too.
 - A canceled task can't begin to wait again.
 - The web UI's editor doesn't save a `settings.toml` that Hachi can't use, and names the mistake.
+- Hachi changes a part of a file with the new tool `edit_file`, without writing the rest of it again.
+  Small changes no longer lose other lines, and long files can be changed too.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

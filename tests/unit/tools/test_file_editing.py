@@ -1,0 +1,192 @@
+"""Changing a part of a file, without writing the rest of it again."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from hachi.core.agent import ToolRegistry
+from hachi.core.llm import ToolCall
+from hachi.core.security import PermissionGate, generate_permissions_og
+from hachi.core.storage import CheckpointManager
+from hachi.tools.os_tools import register_os_tools
+
+SETTINGS = "; edited by hand\n\n[server]\nport = 8080      ; the proxy expects this\n\n\n[log]\n"
+
+
+class Desk:
+    """A folder that Hachi may use, and its file tools."""
+
+    def __init__(self, folder: Path, tier: str = "guided") -> None:
+        self.folder = folder / "desk"
+        self.folder.mkdir()
+        rules = folder / "device-permissions.og"
+        rules.write_text(generate_permissions_og(tier, custom_paths=[str(self.folder)]), "utf-8")
+        self.registry = ToolRegistry()
+        checkpoints = CheckpointManager(folder / "checkpoints")
+        register_os_tools(self.registry, PermissionGate(rules), checkpoints)
+
+    def call(self, tool: str, **arguments: object) -> str:
+        return str(self.registry.execute(ToolCall(id="1", name=tool, input=arguments)))
+
+    def edit(self, file: Path, old: object, new: object, **more: object) -> str:
+        return self.call("edit_file", path=str(file), old_text=old, new_text=new, **more)
+
+    def save(self, data: str | bytes, name: str = "notes.txt") -> Path:
+        file = self.folder / name
+        file.write_bytes(data.encode() if isinstance(data, str) else data)
+        return file
+
+
+@pytest.fixture
+def desk(tmp_path: Path) -> Desk:
+    return Desk(tmp_path)
+
+
+def test_an_edit_leaves_the_rest_of_the_file_as_it_is(desk: Desk) -> None:
+    file = desk.save(SETTINGS)
+
+    answer = desk.edit(file, "port = 8080", "port = 9090")
+
+    assert "Replaced 1 passage" in answer
+    assert file.read_text("utf-8") == SETTINGS.replace("8080", "9090")
+
+
+def test_a_file_longer_than_one_reading_can_be_edited(desk: Desk) -> None:
+    text = "".join(f"Step {number}: wait.\n" for number in range(5_000))
+    file = desk.save(text)
+
+    desk.edit(file, "Step 4321: wait.", "Step 4321: go on.")
+
+    assert file.read_text("utf-8") == text.replace("Step 4321: wait.", "Step 4321: go on.")
+
+
+@pytest.mark.parametrize(
+    ("before", "old", "new", "after"),
+    [
+        (b"one\r\ntwo\r\nthree\r\n", "one\ntwo", "1\n2", b"1\r\n2\r\nthree\r\n"),
+        (b"one\r\ntwo\r\n", "two", "two\nthree", b"one\r\ntwo\r\nthree\r\n"),
+        (b"one\r\ntwo\r\n", "one\r\ntwo", "1\r\n2", b"1\r\n2\r\n"),
+        (b"a\nb\r\nc\nd\n", "c\nd", "e\nf", b"a\nb\r\ne\nf\n"),
+        (b"a\nb\r\nc\nd\n", "b\nc", "e\nf", b"a\ne\r\nf\nd\n"),
+        (b"a\nb\n", "a\r\nb", "c\r\nd", b"c\nd\n"),
+        (b"\xef\xbb\xbfone\ntwo", "two", "2", b"\xef\xbb\xbfone\n2"),
+    ],
+    ids=["Windows", "a line", "written out", "mixed", "its other part", "Unix", "byte mark"],
+)
+def test_line_ends_stay_the_way_they_are(
+    desk: Desk, before: bytes, old: str, new: str, after: bytes
+) -> None:
+    """read_file shows every line end as a line feed, so a model can't copy the others."""
+    file = desk.save(before)
+
+    desk.edit(file, old, new)
+
+    assert file.read_bytes() == after
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ("absent", "x", "isn't in"),
+        ("twin", "x", "2 times"),
+        ("", "x", "empty"),
+        ("only", "only", "same"),
+        ("only\n", "only\r\n", "same"),
+        ("t.in", "x", "isn't in"),
+    ],
+)
+def test_an_edit_that_does_not_fit_changes_nothing(
+    desk: Desk, old: str, new: str, reason: str
+) -> None:
+    file = desk.save("twin\ntwin\nonly\n")
+
+    answer = desk.edit(file, old, new)
+
+    assert answer.startswith("Error")
+    assert reason in answer
+    assert file.read_text("utf-8") == "twin\ntwin\nonly\n"
+    assert "Nothing to roll back" in desk.call("rollback_changes")
+
+
+@pytest.mark.parametrize("everywhere", [True, "true"])
+def test_every_place_is_changed_on_request(desk: Desk, everywhere: object) -> None:
+    file = desk.save("add(1)\nadd(2)\n")
+
+    answer = desk.edit(file, "add", "sum", replace_all=everywhere)
+
+    assert "Replaced 2 passages" in answer
+    assert file.read_text("utf-8") == "sum(1)\nsum(2)\n"
+
+
+@pytest.mark.parametrize("everywhere", [False, "false", None])
+def test_only_one_place_is_changed_otherwise(desk: Desk, everywhere: object) -> None:
+    file = desk.save("add(1)\nadd(2)\n")
+
+    assert "2 times" in desk.edit(file, "add", "sum", replace_all=everywhere)
+
+
+def test_a_passage_with_different_line_ends_is_one_passage(desk: Desk) -> None:
+    file = desk.save(b"a\r\nb\r\na\nb\n")
+
+    assert "2 times" in desk.edit(file, "a\nb", "c\nd")
+    desk.edit(file, "a\nb", r"\1\nd", replace_all=True)
+
+    assert file.read_bytes() == rb"\1\nd" + b"\r\n" + rb"\1\nd" + b"\n"
+
+
+def test_an_edit_can_be_undone(desk: Desk) -> None:
+    file = desk.save(b"one\r\ntwo\r\n")
+    desk.edit(file, "two", "2")
+    assert file.read_bytes() == b"one\r\n2\r\n"
+
+    desk.call("rollback_changes")
+
+    assert file.read_bytes() == b"one\r\ntwo\r\n"
+
+
+@pytest.mark.parametrize(
+    "data", [bytes(range(256)), "Müller".encode("cp1252"), "text".encode("utf-16")]
+)
+def test_a_file_that_is_not_utf_8_text_is_left_alone(desk: Desk, data: bytes) -> None:
+    file = desk.save(data)
+
+    assert "isn't UTF-8 text" in desk.edit(file, "M", "N")
+    assert file.read_bytes() == data
+
+
+def test_a_missing_file_and_a_folder_are_named(desk: Desk) -> None:
+    assert "does not exist" in desk.edit(desk.folder / "absent.txt", "a", "b")
+    assert "not a regular file" in desk.edit(desk.folder, "a", "b")
+    assert not (desk.folder / "absent.txt").exists()
+
+
+def test_an_edit_needs_the_permission_to_write(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("text", "utf-8")
+
+    assert "Permission Denied" in desk.edit(outside, "text", "other")
+    # The answer must not tell whether the passage is in a file that Hachi may not open.
+    assert desk.edit(outside, "text", "other") == desk.edit(outside, "absent", "other")
+    assert outside.read_text("utf-8") == "text"
+
+
+def test_the_read_only_tier_refuses_an_edit(tmp_path: Path) -> None:
+    desk = Desk(tmp_path, "sandbox")
+    file = desk.save("text")
+
+    assert "Permission Denied" in desk.edit(file, "text", "other")
+    assert file.read_text("utf-8") == "text"
+
+
+def test_an_edit_can_not_make_a_file_larger_than_allowed(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+    gate = PermissionGate(tmp_path / "device-permissions.og")
+    file = desk.save("small")
+
+    answer = desk.edit(file, "small", "x" * (gate.max_file_size_bytes + 1))
+
+    assert "max_file_size_mb" in answer
+    assert file.read_text("utf-8") == "small"
