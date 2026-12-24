@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from hachi.core.storage._file_spool import FileTooLargeError
     from hachi.core.storage._file_text import (
         DamagedFileError,
+        MissingReaderError,
         UnreadableFileError,
         decode_text,
         describe_readable_files,
@@ -87,6 +88,7 @@ _EXPORTS = {
     "describe_readable_files": "_file_text",
     "extract_text": "_file_text",
     "is_document": "_file_text",
+    "MissingReaderError": "_file_text",
     "is_picture": "_file_text",
     "read_lines": "_file_text",
     "resolve_media_type": "_file_text",
@@ -124,6 +126,7 @@ __all__ = [
     "FileTooLargeError",
     "LiveMarks",
     "LocalStorageProvider",
+    "MissingReaderError",
     "NoOpScanner",
     "NotWritableError",
     "ScanResult",

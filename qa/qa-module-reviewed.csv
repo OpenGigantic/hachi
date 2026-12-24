@@ -645,3 +645,4 @@ tests/unit/core/sessions/test_failed_writes.py,Persistence & Data Integrity
 tests/unit/tools/test_file_editing.py,Files & Workspace
 tests/integration/test_edits_in_a_chat.py,Files & Workspace
 tests/integration/test_pictures_for_models.py,LLM & Providers
+tests/unit/tools/test_missing_parts.py,Tools & Integrations

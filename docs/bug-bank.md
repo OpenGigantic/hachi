@@ -8140,3 +8140,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   For a rule such as `JST-9`, it finds a zone with the same offset.
 - Avoid: Before you add a way to find a fact about the computer, check what `date` does in a container.
 - Locked by: `test_resolver_follows_the_zone_of_the_process` and `test_resolver_follows_a_zone_that_has_no_name`.
+
+### BB-776: The model tried to install what a tool needs
+
+- Symptom: Without the part that makes presentations, the model answered a request for one with up to 30 calls to `uv`, `pip`, and `python`, until the turn reached its limit.
+  The same happened with a spreadsheet, and with a web page when no browser was installed.
+  `read_file` said that Hachi reads PNG pictures, when it couldn't read one.
+- Root cause: The tools told the model to run a command that it may not run.
+  Two of the commands were also wrong for some installations: `uv sync --extra` removes the other parts, and `pip install` doesn't reach an installation by `uv tool`.
+- Fix: The tools name the command from `install_command`, and add that only the user can run it.
+  `read_file` names the tool that looks at pictures.
+- Avoid: The answer of a tool is an instruction to the model, so say who can do what it names.
+- Locked by: `tests/unit/tools/test_missing_parts.py`.

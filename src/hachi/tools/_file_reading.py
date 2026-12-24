@@ -6,9 +6,17 @@ import codecs
 import contextlib
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.config import ONLY_THE_USER_INSTALLS
 from hachi.core.llm import repair_text
 from hachi.core.security import take_guarded_part
-from hachi.core.storage import UnreadableFileError, extract_text, is_document, resolve_media_type
+from hachi.core.storage import (
+    MissingReaderError,
+    UnreadableFileError,
+    extract_text,
+    is_document,
+    is_picture,
+    resolve_media_type,
+)
 from hachi.tools._file_labels import label_file_text
 
 if TYPE_CHECKING:
@@ -72,8 +80,15 @@ def read_labeled_file(path: Path, offset: int | None = None, limit: int | None =
         offset: The first character to return, counted from 0.
         limit: The most characters to return.
     """
+    if is_picture(resolve_media_type(path.name)):
+        return (
+            "This file is a picture. Look at it with view_image, which "
+            'use_tools(group="vision") makes available.'
+        )
     try:
         content = read_text(path)
+    except MissingReaderError as exc:
+        return f"Error reading file: {exc} {ONLY_THE_USER_INSTALLS}"
     except (OSError, UnreadableFileError) as exc:
         return f"Error reading file: {exc}"
     return take_part(label_file_text(content, path.name), offset, limit)

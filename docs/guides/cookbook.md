@@ -221,7 +221,7 @@ The agent can build `.pptx` files directly; no PowerPoint is required.
 ```bash
 uv tool install "hachi-og[presentations]"
 # or inside the dev repo:
-uv sync --extra presentations
+uv sync --inexact --extra presentations
 ```
 
 ### Example prompts
@@ -596,7 +596,7 @@ Common issues:
 |---------|-----|
 | `ANTHROPIC_API_KEY not set` | Export the key or run `hachi setup` |
 | `hachi doctor` shows `memory_backend` as `fts5_only` | `uv sync --extra memory` |
-| `python-pptx not found` | `uv sync --extra presentations` |
+| `python-pptx not found` | `uv sync --inexact --extra presentations` |
 | `Google OAuth failed` | Check `client_id`/`client_secret` in settings.toml |
 | TUI won't start on Windows | Ensure Windows Terminal or a VT100-capable console |
 | Tests fail with `OSError: [Errno 4551]` | Use `uv run python -m pytest` (not bare `pytest`) |

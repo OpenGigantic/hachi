@@ -209,6 +209,7 @@ Until 1.0, a minor version can include breaking changes.
 - Models of every provider can look at a picture, and not only Claude.
   With a model that can't read pictures, Hachi says so.
 - Hachi follows the `TZ` variable, so a container needs no extra setting for its time zone.
+- When a part of Hachi isn't installed, the answer names the command for your installation, and the model no longer tries to install it.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

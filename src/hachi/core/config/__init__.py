@@ -28,7 +28,7 @@ if TYPE_CHECKING:
         load_usable_config,
         write_first_permissions,
     )
-    from hachi.core.config._installation import install_command
+    from hachi.core.config._installation import ONLY_THE_USER_INSTALLS, install_command
     from hachi.core.config._loader import (
         load_effective_config,
         read_env,
@@ -123,6 +123,7 @@ _EXPORTS = {
     "load_saved_settings": "_first_start",
     "load_usable_config": "_first_start",
     "write_first_permissions": "_first_start",
+    "ONLY_THE_USER_INSTALLS": "_installation",
     "install_command": "_installation",
     "load_effective_config": "_loader",
     "read_env": "_loader",
@@ -195,6 +196,7 @@ __all__ = [
     "DEFAULT_MODEL",
     "DEFAULT_TIMEZONE",
     "HIDDEN_VALUE",
+    "ONLY_THE_USER_INSTALLS",
     "PROVIDER_KEY_URLS",
     "EvalReportSettings",
     "EventsSettings",

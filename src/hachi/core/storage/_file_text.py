@@ -106,6 +106,10 @@ class DamagedFileError(UnreadableFileError):
     """A document is of a kind that Hachi reads, but its parser couldn't open it."""
 
 
+class MissingReaderError(UnreadableFileError):
+    """The part of Hachi that reads such documents isn't installed."""
+
+
 def resolve_media_type(name: str, claimed: str = "") -> str:
     """Return the media type of a file, by its name if the name tells it.
 
@@ -240,7 +244,7 @@ def _read_document(data: IO[bytes], media_type: str, head: bytes) -> str:
         )
     extractor = find_extractor(_build_extractor_chain(), media_type)
     if extractor is None:
-        raise UnreadableFileError(
+        raise MissingReaderError(
             f"Hachi can't read {kind} files yet. "
             f"Run `{install_command('files')}` and restart Hachi."
         )
