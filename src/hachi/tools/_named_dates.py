@@ -22,8 +22,17 @@ _FORMS = (
     re.compile(rf"{_DAY}\s+(?:of\s+)?{_MONTH}{_YEAR}", re.IGNORECASE),
     re.compile(rf"\b{_MONTH}\s+{_DAY}{_YEAR}", re.IGNORECASE),
 )
-
-
+_NUMBERS = ("a", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+_SPAN = rf"(?P<count>{'|'.join(_NUMBERS)}|[0-9]{{1,2}})\s+(?P<unit>day|week)s?\b"
+# How far away the task says that its date is, such as "in one week" and "7 days left".
+_CLAIMS = (
+    re.compile(rf"\b(?:in|exactly|only|just)\s+{_SPAN}", re.IGNORECASE),
+    re.compile(
+        rf"\b{_SPAN}\s+(?:\w+\s+)?"
+        r"(?:before|prior|away|left|remain\w*|ahead|to go|until|from now)\b",
+        re.IGNORECASE,
+    ),
+)
 _USUAL = {1: "one day", 2: "two days", 3: "three days", 7: "one week", 14: "two weeks"}
 
 
@@ -39,13 +48,41 @@ def describe_distances(day: date, text: str) -> str:
 
 def _describe(day: date, other: date) -> str:
     distance = (other - day).days
-    count = f"{abs(distance)} {'day' if abs(distance) == 1 else 'days'}"
+    count = _count_days(other - day)
     side = "before" if distance > 0 else "after"
     described = f"This is {count} {side} {other:%A, %Y-%m-%d}."
     if distance < 0 or distance in _USUAL:
         return described
     dates = (f"{name} before is {other - timedelta(days=days)}" for days, name in _USUAL.items())
     return f"{described} For that date, {', '.join(dates)}."
+
+
+def find_contradiction(day: date, text: str, today: date) -> str:
+    """Return why *day* isn't as far from the date in *text* as the text says, or an empty text.
+
+    Only one later date in the text is clear enough for that (BB-857). A text such as "in 3 days"
+    may also count from *today*.
+    """
+    named = [other for other in set(_find_dates(text, day)) if other > day]
+    claims = {_read_days(found) for form in _CLAIMS for found in form.finditer(text)}
+    if len(named) != 1 or not claims or claims & {(named[0] - day).days, (day - today).days}:
+        return ""
+    right = " and ".join(
+        f"{_count_days(timedelta(days=days))} before is {named[0] - timedelta(days=days)}"
+        for days in sorted(claims)
+    )
+    return f"{day} is {_count_days(named[0] - day)} before {named[0]:%A, %Y-%m-%d}, but {right}."
+
+
+def _read_days(claim: re.Match[str]) -> int:
+    count = claim["count"].lower()
+    number = int(count) if count.isdigit() else max(1, _NUMBERS.index(count))
+    return number * (7 if claim["unit"].lower() == "week" else 1)
+
+
+def _count_days(distance: timedelta) -> str:
+    days = abs(distance.days)
+    return f"{days} {'day' if days == 1 else 'days'}"
 
 
 def _find_dates(text: str, near: date) -> Iterator[date]:

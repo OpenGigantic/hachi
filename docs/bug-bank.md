@@ -9025,3 +9025,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Whole words are compared, a description counts too, and each tool is named with its group.
 - Avoid: Try such advice with the real tools of a session.
 - Locked by: the tests in `tests/unit/core/agent/test_unknown_tools.py`.
+
+### BB-857: A reminder said "one week before" and came five days before
+
+- Symptom: With the right date in the answer of the tool (BB-853), the model still left the reminder on a wrong day in 6 of 16 chats, and its own task said "it's now one week before".
+- Root cause: The tool accepted a task that contradicts its time, and the model took the word "scheduled" for a confirmation.
+- Fix: `create_schedule` refuses a single run if its name or task says how far away the only later date is, and the time doesn't fit.
+  A number of days that counts from today is accepted too.
+- Avoid: Where two inputs of a tool contradict each other, refuse the call, because a remark in a good answer is easy to overlook.
+- Locked by: `test_a_reminder_that_contradicts_its_task_is_refused` and `test_another_time_span_in_the_task_contradicts_nothing`.

@@ -16,7 +16,7 @@ from hachi.core.agent import ToolRegistry
 from hachi.core.config import resolve_tzinfo
 from hachi.core.memory import note_reminder
 from hachi.jobs.scheduler import Schedule, ScheduleKind, Scheduler
-from hachi.tools._named_dates import describe_distances
+from hachi.tools._named_dates import describe_distances, find_contradiction
 
 # The model can't know this, and promises a reminder that nothing is left to send (BB-487).
 _WHEN_IT_RUNS = (
@@ -35,13 +35,18 @@ _IF_IT_DIFFERS = (
     "If the user asked for another distance, such as one week, call cancel_schedule for this one "
     "and create it again."
 )
+_NOT_SET = (
+    "Nothing was scheduled. Call this again with the time that the user asked for. If the time is "
+    "right, correct the task."
+)
 
 
-def _with_offset(run_at: str) -> str:
+def _with_offset(run_at: str, text: str) -> str:
     """Return *run_at* with an offset; a time without one is on the user's clock (BB-773).
 
     Raises:
-        ValueError: If that time is over. The scheduler would run the task at once.
+        ValueError: If that time is over, because the scheduler would run the task at once, or if
+            *text* says "in one week" about a date that is five days later.
     """
     try:
         moment = datetime.fromisoformat(run_at)
@@ -51,6 +56,10 @@ def _with_offset(run_at: str) -> str:
     now = datetime.now(here.tzinfo)
     if here < now - _A_MOMENT:
         raise ValueError(f"{here:%Y-%m-%d %H:%M} is over. Now it is {now:%A, %Y-%m-%d %H:%M}.")
+    zone = resolve_tzinfo()
+    days = [each.astimezone(zone).date() for each in (here, now)]
+    if contradiction := find_contradiction(days[0], text, today=days[1]):
+        raise ValueError(f"The task contradicts its time: {contradiction} {_NOT_SET}")
     return run_at if moment.tzinfo else here.isoformat()
 
 
@@ -83,13 +92,15 @@ def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
         webhook_url: str | None = None,
     ) -> str:
         try:
+            if kind == ScheduleKind.ONCE and run_at:
+                run_at = _with_offset(run_at, f"{name}. {task}")
             schedule = scheduler.add(
                 name=name,
                 task=task,
                 kind=kind,
                 cron=cron,
                 interval_seconds=interval_seconds,
-                run_at=_with_offset(run_at) if run_at else run_at,
+                run_at=run_at,
                 timezone="local",
                 deliver_to=deliver_to,
                 webhook_url=webhook_url,
