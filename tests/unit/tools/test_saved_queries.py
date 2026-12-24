@@ -42,7 +42,7 @@ class _Desk:
         return str(self._registry.execute(ToolCall(id="1", name=tool, input=arguments)))
 
     def save(self, source: Path, sql: str, target: Path) -> str:
-        return self.call("save_query_result", path=str(source), sql=sql, save_as=str(target))
+        return self.call("query_file", path=str(source), sql=sql, save_as=str(target))
 
 
 @pytest.fixture
@@ -209,3 +209,163 @@ def test_a_result_that_is_too_large_is_not_saved(desk: _Desk) -> None:
 
     assert "too large" in answer
     assert not target.exists()
+
+
+_NO_DOUBLES = "SELECT text FROM lines GROUP BY text ORDER BY MIN(number)"
+_ALL = "SELECT * FROM data"
+
+
+@pytest.mark.parametrize(
+    ("content", "sql", "expected"),
+    [
+        ("pkg,v\nb,3.10\na,3.1\n", f"{_ALL} ORDER BY pkg", "pkg,v\na,3.1\nb,3.10\n"),
+        ("version\n3.10\n3.1\n3.10\n", "SELECT DISTINCT * FROM data", "version\n3.10\n3.1\n"),
+        ("w,n\na,1.000000000000000001\nb,1.000000000000000002\n", _ALL, None),
+        ('code,n\n" A1 ",1\nB2  ,-0\n', _ALL, None),
+        ("a,b\nx,n/a\ny,-\nz,3\n", _ALL, None),
+        ("id,name,name,\n1,a,b,c\n", _ALL, None),
+        ('id,note\r\n1,"a\nb"\r\n2,x\r\n', _ALL, None),
+        ("id,name\n1,Ann\n", "SELECT name, id FROM data", "name,id\nAnn,1\n"),
+        ("id,cost\n1,80.50\n", "SELECT cost, id, id + 1 AS next FROM data", None),
+        ('team\tn\n"A" team\t1\n', _ALL, None),
+    ],
+    ids=[
+        "equal numbers",
+        "versions",
+        "long numbers",
+        "spaces",
+        "marks for a missing value",
+        "names given twice",
+        "line breaks in cells",
+        "columns in another order",
+        "a calculated column",
+        "quotes between tabs",
+    ],
+)
+def test_what_is_not_calculated_stays_as_it_was(
+    desk: _Desk, content: str, sql: str, expected: str | None
+) -> None:
+    """BB-796: a value was looked up by its number, and 3.1 is the same number as 3.10."""
+    if "next" in sql:
+        expected = "cost,id,next\n80.50,1,2\n"
+    source = desk.put("a.tsv" if "\t" in content else "a.csv", content)
+
+    answer = desk.save(source, sql, source)
+
+    assert source.read_bytes().decode() == (expected or content), answer
+
+
+@pytest.mark.parametrize(
+    ("column", "expected"),
+    [
+        ("CAST(cost AS INTEGER) AS cost", "id,cost\n1,120\n2,80\n"),
+        ("ROUND(cost) AS cost", "id,cost\n1,120\n2,81\n"),
+        ("ROUND(cost) cost", "id,cost\n1,120\n2,81\n"),
+        ("cost AS amount", "id,amount\n1,120.00\n2,80.60\n"),
+        ("cost / 1e12 AS cost", "id,cost\n1,1.2e-10\n2,8.06e-11\n"),
+    ],
+)
+def test_a_changed_column_is_saved_the_way_it_was_asked(
+    desk: _Desk, column: str, expected: str
+) -> None:
+    source = desk.put("a.csv", "id,cost\n1,120.00\n2,80.60\n")
+
+    desk.save(source, f"SELECT id, {column} FROM data", source)
+
+    assert source.read_text("utf-8") == expected
+
+
+@pytest.mark.parametrize(
+    ("content", "sql", "expected"),
+    [
+        ('id,text\n1,"a, b"\n1,"a, b"\n2,c\n', _NO_DOUBLES, 'id,text\n1,"a, b"\n2,c\n'),
+        (
+            'id,note\n1,"Hi\nBye"\n2,"Yo\nBye"\n3,x\n3,x\n',
+            _NO_DOUBLES,
+            'id,note\n1,"Hi\nBye"\n2,"Yo\nBye"\n3,x\n',
+        ),
+        ('a,b\n"1,2",x  \n', "SELECT RTRIM(text) FROM lines", 'a,b\n"1,2",x\n'),
+    ],
+    ids=["a column called text", "cells with line breaks", "a changed line"],
+)
+def test_the_lines_of_a_table_are_whole_rows(
+    desk: _Desk, content: str, sql: str, expected: str
+) -> None:
+    """BB-796: they were quoted again as one column, or a cell was cut in two."""
+    source = desk.put("a.csv", content)
+
+    desk.save(source, sql, source)
+
+    assert source.read_text("utf-8") == expected
+
+
+def test_rows_that_differ_only_in_their_spelling_are_mentioned(desk: _Desk) -> None:
+    source = desk.put("a.csv", "cost\n5\n5.0\n7\n")
+
+    answer = desk.save(source, "SELECT DISTINCT * FROM data", source)
+
+    assert source.read_text("utf-8") == "cost\n5\n7\n"
+    assert "written in more than one way" in answer
+
+
+@pytest.mark.parametrize(
+    ("name", "target", "separator"),
+    [("a.tsv", "b.csv", ","), ("a.csv", "b.tsv", "\t"), ("a.csv", "b.csv", ";")],
+)
+def test_a_new_file_has_the_separator_of_its_kind(
+    desk: _Desk, name: str, target: str, separator: str
+) -> None:
+    source = desk.put(name, "x;y\n1;2\n".replace(";", "\t" if name == "a.tsv" else ";"))
+
+    desk.save(source, _ALL, desk.folder / target)
+
+    assert (desk.folder / target).read_text("utf-8") == f"x{separator}y\n1{separator}2\n"
+
+
+def test_another_encoding_is_mentioned(desk: _Desk) -> None:
+    source = desk.put("a.csv", "Stadt;n\nKöln;1\n".encode("cp1252"))
+
+    assert "UTF-8" in desk.save(source, _ALL, source)
+    assert source.read_text("utf-8") == "Stadt;n\nKöln;1\n"
+
+
+def test_a_mistake_in_the_question_comes_before_the_permission(desk: _Desk) -> None:
+    source = desk.put("a.csv", _SALES)
+
+    answer = desk.save(source, "SELECT price FROM data", desk.closed / "x.csv")
+
+    assert "no such column: price" in answer
+
+
+def test_the_size_limit_counts_bytes(desk: _Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(PermissionGate, "max_file_size_bytes", property(lambda _gate: 2_000))
+    source = desk.put("a.csv", "n\n1\n")
+    target = desk.folder / "b.csv"
+
+    sql = "SELECT replace(printf('%0900d', n), '0', '漢') AS x FROM data"
+
+    assert "too large" in desk.save(source, sql, target)
+    assert not target.exists()
+
+
+def test_a_full_disk_says_how_to_get_the_file_back(
+    desk: _Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = desk.put("a.csv", _SALES)
+
+    write = Path.write_bytes
+
+    def _write_a_part(path: Path, data: bytes) -> int:
+        if path.name != source.name:  # The copy for rollback_changes.
+            return write(path, data)
+        write(path, data[:10])
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as full_disk:
+        full_disk.setattr(Path, "write_bytes", _write_a_part)
+        answer = desk.save(source, _ALL, source)
+
+    assert "No space left" in answer
+    assert "rollback_changes" in answer
+    desk.call("rollback_changes")
+    assert source.read_text("utf-8") == _SALES

@@ -73,7 +73,7 @@ function requestIdForUiId(uiId: number): string | undefined {
 function deriveRisk(operation: string, tool: string): Approval['risk'] {
   const combined = `${operation} ${tool}`.toLowerCase();
   if (
-    /shell|network|delete|rm |exec|subprocess|send_email|post|write_file|edit_file|save_query|trash/.test(
+    /shell|network|delete|rm |exec|subprocess|send_email|post|write_file|edit_file|trash/.test(
       combined,
     )
   ) {

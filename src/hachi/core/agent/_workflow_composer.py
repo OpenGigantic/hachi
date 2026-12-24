@@ -150,11 +150,11 @@ def annotate_dry_run_step(step: WorkflowStep) -> WorkflowStep:
         "create_calendar_event",
         "delete_file",
         "edit_file",
-        "save_query_result",
         "write_file",
         "create_notion_page",
     }
-    if step.tool in outbound_tools:
+    saves_a_file = step.tool == "query_file" and bool(step.args.get("save_as"))
+    if step.tool in outbound_tools or saves_a_file:
         return WorkflowStep(
             description=step.description,
             tool=step.tool,

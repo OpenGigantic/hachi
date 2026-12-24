@@ -124,7 +124,7 @@ def find_mistake(command: str) -> str | None:
         return (
             "Shell operators are not allowed in run_terminal_command. "
             f"Provide a single executable with arguments only. {suggest_file_tool(command)}"
-        )
+        ).rstrip()
     return None
 
 

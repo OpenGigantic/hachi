@@ -8347,12 +8347,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   More than 200 rows couldn't be saved at all.
 - Root cause: No tool could put rows from one file into another.
   Neither `query_file` nor `write_file` said how many rows there were.
-- Fix: `save_query_result` saves everything that a question finds, with the permission checks and the undo of `write_file`.
-  Numbers, missing values, separators, and line ends stay as they are in the source.
+- Fix: With `save_as`, `query_file` saves everything that a question finds, with the permission checks and the undo of `write_file`.
+  A tool of its own did it as well, but it took the core tools over their limit.
+  In a group that opens on request, the model copied the rows by hand again in 4 of 9 runs.
   `query_file` ends with the number of rows, and `write_file` names the number of lines.
 - Avoid: Don't let a model copy data by hand.
   Tell it the figures that it's likely to report.
-- Locked by: `tests/unit/tools/test_saved_queries.py`, `test_the_answer_counts_the_lines`.
+- Locked by: `tests/unit/tools/test_saved_queries.py`, `test_the_answer_counts_the_lines`, `test_apply_dry_run_annotates_a_question_that_saves_a_file`.
 
 ### BB-794: Every date in a workbook ended with 00:00:00
 
@@ -8372,3 +8373,40 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Each line end matches in one way only: a `\r` before a `\n` and a `\n` after a `\r` aren't line ends of their own.
 - Avoid: In a pattern that repeats, make sure that a text can match in one way only.
 - Locked by: `test_a_windows_line_end_is_one_line_end`, `test_an_empty_line_of_a_windows_file_can_go`.
+
+### BB-796: Saving the rows of a file changed values that nobody asked to change
+
+- Symptom: Sorting a table with the versions 3.1 and 3.10 saved 3.10 twice.
+  Removing double lines from a CSV file with a column called `text`, or with line breaks in its cells, saved a damaged file, and the answer said that it worked.
+  Spaces around cells, marks such as `n/a`, columns with the same name, and quotes between tabs were lost.
+  `ROUND(price) AS price` changed some prices and not others.
+- Root cause: A saved value was looked up by its number and its column's name, and different spellings can have both in common.
+  Whether an answer is whole lines was decided by the name of its column.
+- Fix: `find_origins` looks up the whole row that an answer comes from, and `export` writes the text that this row has in the file.
+  A calculated column is recognized by the name that the question gives it.
+  `lines` holds each row of a CSV file whole, and an answer is lines if the question reads only that table.
+  If values are written in more than one way and the question doesn't tell which one it means, the answer says so.
+- Avoid: When you copy data, copy the text that is there, and don't build it again from a parsed value.
+- Locked by: `test_what_is_not_calculated_stays_as_it_was`, `test_a_changed_column_is_saved_the_way_it_was_asked`, `test_the_lines_of_a_table_are_whole_rows`, `test_rows_that_differ_only_in_their_spelling_are_mentioned`.
+
+### BB-797: Some tables were misread, and the figures were wrong without an error
+
+- Symptom: A table with months as names, such as `2026-10`, lost its names, and a sum had the month in it.
+  A file with tabs whose names have commas was split at the commas.
+  `1.200` in a German file counted as 1.2, `2.5e-11` was shown as 0, and the sum of a mistyped column was 0.
+- Root cause: The names and the separator were decided by the first row alone.
+  SQLite takes an unknown name in double quotes for a text.
+- Fix: The rows below decide too: a text above numbers is a name, and the separator is the one that divides the first rows equally.
+  A point between groups of three digits in a file with semicolons makes the column a text that has to be converted.
+  From Python 3.12 on, a mistyped name is an error.
+  The answer mentions a division that drops the rest.
+- Avoid: A tool that calculates has to refuse or explain what it can't read for certain.
+- Locked by: `test_tables_that_are_easy_to_misread`, `test_a_point_between_thousands_is_no_decimal_point`, `test_a_wrong_name_in_double_quotes_is_a_mistake`, `test_a_division_that_drops_the_rest_is_mentioned`.
+
+### BB-798: A refused command got advice that didn't fit it
+
+- Symptom: `ls *.pdf | wc -l` was refused with advice on how to write a PDF, and `npm test` with advice on how to calculate over a file.
+- Root cause: The advice from BB-791 depended on the word "pdf" alone, and every other command got the advice about `query_file`.
+- Fix: `suggest_file_tool` looks at the program: one that lists files gets `find_files`, one that works on text gets `query_file`, and others get no advice.
+- Avoid: Give advice only for the task that you recognize.
+- Locked by: `test_advice_fits_the_refused_command`.

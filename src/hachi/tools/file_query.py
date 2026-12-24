@@ -14,9 +14,9 @@ from hachi.core.storage import (
     resolve_media_type,
 )
 from hachi.tools._file_labels import label_file_text
-from hachi.tools._file_reading import find_refusal, read_text
+from hachi.tools._file_reading import find_refusal, is_utf_8, read_text
 from hachi.tools._file_table import QueryError, ask, open_question
-from hachi.tools._table_export import export
+from hachi.tools._table_export import Layout, export
 from hachi.tools.os_tools import (
     UnusableNameError,
     _normalize_user_path,
@@ -37,10 +37,11 @@ QUERY_FILE_SCHEMA: dict[str, Any] = {
     "description": (
         "Count, sum, average, group, sort, or filter what is in a file, or find its duplicates, "
         "with one SQL SELECT (SQLite). Always use it for that instead of doing it in your head. "
-        "To put what it finds into a file, use save_query_result. A CSV, TSV, "
+        "To sort, filter, clean, or convert a file, or to remove double lines, also set save_as: "
+        "that saves every row it finds, which is safer than writing them yourself. A CSV, TSV, "
         "or Excel file is the table data, with the column names of its first row. Every text "
         "file, such as a log, is the table lines (number, text). split_part(text, separator, n) "
-        "returns the nth part of a text. The file isn't changed."
+        "returns the nth part of a text. Without save_as, no file is changed."
     ),
     "input_schema": {
         "type": "object",
@@ -53,49 +54,26 @@ QUERY_FILE_SCHEMA: dict[str, Any] = {
                 "type": "string",
                 "description": (
                     "For example: SELECT city, SUM(price) AS total FROM data GROUP BY city "
-                    "ORDER BY total DESC LIMIT 10"
+                    "ORDER BY total DESC LIMIT 10. Without double lines, in the old order: "
+                    "SELECT text FROM lines GROUP BY text ORDER BY MIN(number)"
+                ),
+            },
+            "save_as": {
+                "type": "string",
+                "description": (
+                    "The file to save all rows in: .csv or .tsv, or any text file for whole "
+                    "lines (SELECT text FROM lines). It can be the same file, and "
+                    "rollback_changes brings the old one back."
                 ),
             },
         },
         "required": ["path", "sql"],
     },
 }
-
-SAVE_QUERY_RESULT_SCHEMA: dict[str, Any] = {
-    "name": "save_query_result",
-    "description": (
-        "Make a sorted, filtered, cleaned, or converted copy of a file, or remove its double "
-        "lines or rows. It saves everything that a SELECT as for query_file finds, with every "
-        "value as it is in the file. Always use it instead of writing rows yourself with "
-        "write_file. Save rows as .csv or .tsv, and whole lines (SELECT text FROM lines) as any "
-        "text file. save_as can be the same file, and rollback_changes brings the old one back."
-    ),
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "path": {
-                "type": "string",
-                "description": "The absolute or relative path of the file to read.",
-            },
-            "sql": {
-                "type": "string",
-                "description": (
-                    "For example, without double lines and in the old order: "
-                    "SELECT text FROM lines GROUP BY text ORDER BY MIN(number)"
-                ),
-            },
-            "save_as": {
-                "type": "string",
-                "description": "The absolute or relative path of the file to write.",
-            },
-        },
-        "required": ["path", "sql", "save_as"],
-    },
-}
 # prose: on
 
 _CSV = "text/csv"
-_HEAD_BYTES = 65_536
+_NEW_ENCODING = " The old file has another encoding. This one is UTF-8."
 _TABLE_KINDS = {".csv": "csv", ".tsv": "csv", ".xlsx": "sheets"}
 
 
@@ -125,29 +103,48 @@ class _Desk:
     checkpoints: CheckpointManager | None
 
 
-def _save_query_result(desk: _Desk, path: str, sql: str, save_as: str) -> str:
+def _save_answer(desk: _Desk, path: str, sql: str, save_as: str) -> str:
     """Save what *sql* finds in the file at *path*. The answer never quotes a row."""
     source = _find_source(desk.gate, path)
     if isinstance(source, str):
         return source
     try:
         target = _normalize_user_path(save_as)
+        text = read_text(source, keeps_line_ends=True)
+        layout = Layout(
+            suffix=target.suffix.lower(),
+            old_suffix=source.suffix.lower(),
+            line_end=_find_line_end(source, text),
+            most_bytes=desk.gate.max_file_size_bytes,
+        )
+        with open_question(text, sql, _find_kind(source), _names_of(source, path)) as finding:
+            result, warning = export(finding, layout), finding.warn()
         if (refusal := find_write_refusal(desk.gate, target)) is not None:
             return refusal
-        with open_question(
-            read_text(source), sql, _find_kind(source), _names_of(source, path)
-        ) as finding:
-            result = export(finding, target.suffix.lower(), desk.gate.max_file_size_bytes)
-        data = _like(source, result.text)
-        if (failure := take_snapshot(desk.checkpoints, target, "save_query_result")) is not None:
+        data = _find_mark(source) + result.text.encode("utf-8")
+        note = "" if _is_document(source) or is_utf_8(source) else _NEW_ENCODING
+        if (failure := _replace(desk, target, data)) is not None:
             return failure
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
     except UnusableNameError as exc:
         return f"Error: {exc}"
     except (OSError, UnreadableFileError, QueryError) as exc:
         return _explain(exc, source)
-    return f"Saved {result.describe()} in '{target}'."
+    return f"{result.describe(target)}{note}{warning}"
+
+
+def _replace(desk: _Desk, target: Path, data: bytes) -> str | None:
+    """Write *data* to *target*, or return why that failed and what to do."""
+    if (failure := take_snapshot(desk.checkpoints, target, "query_file")) is not None:
+        return failure
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.write_bytes(data)
+    except OSError as exc:
+        return (
+            f"Error: {exc}. '{target}' may be incomplete now. rollback_changes brings back "
+            "what was there."
+        )
+    return None
 
 
 def _find_source(gate: PermissionGate | InteractivePermissionGate, path: str) -> Path | str:
@@ -173,14 +170,21 @@ def _explain(exc: Exception, source: Path) -> str:
     return f"Error: {exc}{advice}"
 
 
-def _like(source: Path, text: str) -> bytes:
-    """Return *text* as data with the line ends of *source*, and its mark for Excel."""
+def _is_document(source: Path) -> bool:
+    return is_document(resolve_media_type(source.name))
+
+
+def _find_line_end(source: Path, text: str) -> str:
+    """Return the usual line end of *text*, or a line feed if it comes from a document."""
+    is_windows = text.count("\r\n") * 2 > text.count("\n")
+    return "\r\n" if is_windows and not _is_document(source) else "\n"
+
+
+def _find_mark(source: Path) -> bytes:
+    """Return the mark at the start of a file that tells Excel its encoding, if it has one."""
     with source.open("rb") as file:
-        head = file.read(_HEAD_BYTES)
-    mark = codecs.BOM_UTF8 if head.startswith(codecs.BOM_UTF8) else b""
-    is_text = not is_document(resolve_media_type(source.name))
-    end = "\r\n" if is_text and b"\r\n" in head else "\n"
-    return mark + text.replace("\n", end).encode("utf-8")
+        has_mark = file.read(len(codecs.BOM_UTF8)) == codecs.BOM_UTF8
+    return codecs.BOM_UTF8 if has_mark else b""
 
 
 def _find_kind(path: Path) -> str:
@@ -194,7 +198,7 @@ def register_file_query(
     gate: PermissionGate | InteractivePermissionGate,
     checkpoints: CheckpointManager | None = None,
 ) -> None:
-    """Add ``query_file`` and ``save_query_result`` to *registry*, limited by *gate*.
+    """Add ``query_file`` to *registry*, limited by *gate*.
 
     Args:
         registry: The session's tools.
@@ -202,11 +206,9 @@ def register_file_query(
         checkpoints: Keeps a file as it was before it is replaced.
     """
 
-    def _query_file(path: str, sql: str) -> str:
+    def _query_file(path: str, sql: str, save_as: str = "") -> str:
+        if save_as:
+            return _save_answer(_Desk(gate, checkpoints), path, sql, save_as)
         return query_file(gate, path, sql)
 
-    def save_query_result(path: str, sql: str, save_as: str) -> str:
-        return _save_query_result(_Desk(gate, checkpoints), path, sql, save_as)
-
     registry.register(QUERY_FILE_SCHEMA, _query_file)
-    registry.register(SAVE_QUERY_RESULT_SCHEMA, save_query_result)

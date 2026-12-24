@@ -6,41 +6,44 @@ import csv
 import io
 import re
 import sqlite3
+import sys
 import unicodedata
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
-from itertools import chain
+from itertools import islice
 from time import monotonic
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from hachi.core.errors import HachiError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Set as AbstractSet
 
 MOST_SECONDS = 20.0
 _MOST_ROWS = 200
 _MOST_CHARS = 7_000  # With the label, that is below what the execution loop passes on.
 _MOST_CELL_CHARS = 500
 _MOST_COLUMNS = 500
-_MOST_VALUE_BYTES = 50_000_000
-_STEPS_BETWEEN_CHECKS = 20_000
+_LEAST_VALUE_BYTES = 1_000_000
+_STEPS_BETWEEN_CHECKS = 100
+_ROWS_TO_COMPARE = 20
+_CHARS_TO_COMPARE = 65_536
 
 _SHEET = "# Sheet: "
-_DELIMITERS = ",;\t|"
+_SEPARATORS = "\t;|,"  # The first one wins if several fit, because 1,5 can be a number.
 _NUMBER = re.compile(r"-?(?:0|[1-9][0-9]{0,17})(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,2})?")
+_THOUSANDS = re.compile(r"-?[1-9][0-9]{0,2}(?:\.[0-9]{3})+")
+_VERSION = re.compile(r"\b(?:version|release)\b", re.IGNORECASE)
 _YEAR = re.compile(r"(?:19|20)[0-9]{2}")
 _DATE = re.compile(r"[0-9][-/:][0-9]|[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{2,4}")
 _PLAIN_NAME = re.compile(r"[^\W\d]\w*")
 _AMOUNT_SIGNS = re.compile(r"[0-9.,'%+()\-\s]")
 _CURRENCIES = frozenset({"EUR", "USD", "INR", "GBP", "RS", "CHF", "JPY", "CNY", "KR"})
 _NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
+_TEXT_IN_SQL = re.compile(r"'(?:[^']|'')*'")
+_DECIMALS = re.compile(r"[0-9]\.[0-9]|\b(?:real|float|avg|total)\b|[0-9]e[0-9]", re.IGNORECASE)
 _ALLOWED_ACTIONS = frozenset({sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_RECURSIVE})
-
-
-def is_missing(cell: str) -> bool:
-    """Return whether a cell says that there is no value."""
-    return cell.lower() in _NO_VALUE
 
 
 class QueryError(HachiError):
@@ -62,26 +65,45 @@ class Column:
     name: str
     numbers: int = 0
     values: int = 0
+    points: int = 0  # How many numbers have a point, and how many of those could be 1.200.
+    groups: int = 0
     amount: str = ""  # The first cell that is an amount, but not a number to calculate with.
+    grouped: str = ""
+    is_code: bool = False  # Whether 3.1 and 3.10 are different here.
 
     def add(self, cell: str) -> None:
-        if is_missing(cell):
+        """Count a cell, which has no spaces around it."""
+        if _is_missing(cell):
             return
         self.values += 1
         if _NUMBER.fullmatch(cell):
             self.numbers += 1
+            if "." in cell:
+                self.points += 1
+                self.groups += _THOUSANDS.fullmatch(cell) is not None
+                self.grouped = self.grouped or cell
         elif not self.amount and _is_amount(cell):
             self.amount = cell
 
     @property
     def is_number(self) -> bool:
-        return 0 < self.numbers == self.values
+        return 0 < self.numbers == self.values and not self.is_code
+
+    def finish(self, name: str, separator: str) -> None:
+        """Name the column, and look again at what seems to be a number.
+
+        A file with semicolons comes from a country that writes 1,5 and 1.200.
+        """
+        self.name = name
+        self.is_code = bool(_VERSION.search(name))
+        if separator == ";" and 0 < self.points == self.groups:
+            self.amount, self.numbers = self.grouped, 0
 
     def describe(self) -> str:
         name = self.name if _PLAIN_NAME.fullmatch(self.name) else _quote(self.name)
         if self.is_number:
             return f"{name} (number)"
-        if self.numbers:
+        if self.numbers and not self.is_code:
             return f"{name} (text, because only {self.numbers} of {self.values} are numbers)"
         if self.amount:
             return (
@@ -91,25 +113,36 @@ class Column:
         return name
 
 
+class Row(NamedTuple):
+    """A row as it is in the file."""
+
+    text: str  # Without its line end.
+    cells: list[str]
+
+
 @dataclass
 class Table:
     """A table in the text. Its rows are read again each time, and not kept."""
 
     name: str
-    read_rows: Callable[[], Iterator[list[str]]]
+    read_rows: Callable[[], Iterator[Row]]
     title: str = ""
-    separator: str = ","
-    has_names: bool = False  # Whether the first row holds the names of the columns.
+    separator: str = ""  # What is between two cells in the file, or empty for a workbook.
+    heading: Row | None = None  # The first row, if it holds the names of the columns.
     columns: list[Column] = field(default_factory=list)
     count: int = 0
 
-    def cells(self) -> Iterator[list[str]]:
-        """Yield the rows below the names, each as long as the table is wide."""
-        rows = _filled(self)
-        if self.has_names:
+    def rows(self) -> Iterator[Row]:
+        """Yield the rows below the names. Each has as many cells as the table is wide."""
+        rows = self.filled_rows()
+        if self.heading:
             next(rows, None)
-        for row in rows:
-            yield row + [""] * (len(self.columns) - len(row))
+        for text, cells in rows:
+            yield Row(text, cells + [""] * (len(self.columns) - len(cells)))
+
+    def filled_rows(self) -> Iterator[Row]:
+        """Yield the rows that aren't empty."""
+        return (row for row in self.read_rows() if any(cell.strip() for cell in row.cells))
 
     def describe(self) -> str:
         title = f" (sheet {self.title!r})" if self.title else ""
@@ -124,13 +157,17 @@ class Finding:
 
     Attributes:
         cursor: The rows, which are read while the question is open.
+        sql: The question.
         tables: The tables in the file.
         described: The tables and columns that a question can use, in words from the file.
+        used: The names of the tables that the question reads, in lower case.
     """
 
     cursor: sqlite3.Cursor
+    sql: str
     tables: Sequence[Table]
     described: str
+    used: AbstractSet[str]
 
     @property
     def columns(self) -> list[str]:
@@ -139,6 +176,20 @@ class Finding:
             raise sqlite3.DatabaseError("not authorized")
         return [str(column[0]) for column in self.cursor.description]
 
+    def read_values(self, table: Table) -> Iterator[tuple[object, ...]]:
+        """Yield the rows of *table* as the question sees them, in the order of the file."""
+        return self.cursor.connection.execute(f"SELECT * FROM {table.name}")  # noqa: S608 (constant)
+
+    def warn(self) -> str:
+        """Return a sentence about a mistake that gives a wrong figure, or an empty text."""
+        code = _TEXT_IN_SQL.sub("", self.sql)
+        if "/" not in code or _DECIMALS.search(code):
+            return ""
+        return (
+            " A division of two whole numbers drops the rest, so 1 / 2 is 0. "
+            "Multiply by 1.0 first to keep the decimals."
+        )
+
 
 def ask(text: str, sql: str, kind: str, names: Iterable[str] = ()) -> str:
     """Return the answer to *sql* as text, below a description of the tables.
@@ -146,7 +197,7 @@ def ask(text: str, sql: str, kind: str, names: Iterable[str] = ()) -> str:
     The arguments and the errors are those of ``open_question``.
     """
     with open_question(text, sql, kind, names) as finding:
-        return f"{finding.described}\n\n{_show(finding)}"
+        return f"{finding.described}\n\n{_show(finding)}{finding.warn()}"
 
 
 @contextmanager
@@ -154,7 +205,8 @@ def open_question(text: str, sql: str, kind: str, names: Iterable[str] = ()) -> 
     """Ask *sql* about a text, and give its rows inside the block.
 
     The table ``lines`` holds each line with its number. A text that is a table is also the
-    table ``data``, and further sheets of a workbook are ``data_2`` and so on.
+    table ``data``, and further sheets of a workbook are ``data_2`` and so on. A row of a CSV
+    file is one line there, also if a cell has a line break.
 
     Args:
         text: The text of a file.
@@ -173,12 +225,13 @@ def open_question(text: str, sql: str, kind: str, names: Iterable[str] = ()) -> 
             _fill(db, table)
         db.execute("CREATE TABLE lines (number INTEGER PRIMARY KEY, text TEXT)")
         if not tables or "lines" in sql.lower():
-            lines = (line.rstrip("\n") for line in io.StringIO(text, newline=None))
+            lines = _read_lines(text, tables[0] if tables else None)
             db.executemany("INSERT INTO lines VALUES (?, ?)", enumerate(lines, 1))
-        _add_names(db, "data" if tables else "lines", ("data", *names))
-        _limit(db)
+        _add_names(db, tables[0].name if tables else "lines", ("data", *names))
+        used = _limit(db, len(text))
         try:
-            yield Finding(db.execute(sql), tables, described)
+            cursor = db.execute(sql)
+            yield Finding(cursor, sql, tables, described, frozenset(used))
         # Before Python 3.12, a second statement is a warning.
         except (sqlite3.Error, sqlite3.Warning, OverflowError, ValueError) as exc:
             raise QueryError(_explain(exc), described) from exc
@@ -186,56 +239,95 @@ def open_question(text: str, sql: str, kind: str, names: Iterable[str] = ()) -> 
 
 def _find_tables(text: str, kind: str) -> Iterator[Table]:
     if kind == "csv":
-        head = text.lstrip("\r\n").partition("\n")[0]
-        delimiter = max(_DELIMITERS, key=head.count)
-        yield Table(
-            "data",
-            lambda: csv.reader(io.StringIO(text, newline=""), delimiter=delimiter),
-            separator=delimiter,
-        )
+        separator = _find_separator(text)
+        yield Table("data", lambda: _read_records(text, separator), separator=separator)
     if kind == "sheets":
         for number, sheet in enumerate(text.removeprefix(_SHEET).split(f"\n{_SHEET}"), 1):
             title, _, cells = sheet.partition("\n")
-            rows = [line.split("\t") for line in cells.split("\n")]
+            rows = [Row(line, line.split("\t")) for line in cells.split("\n")]
             name = "data" if number == 1 else f"data_{number}"
             yield Table(name, lambda rows=rows: iter(rows), title)  # type: ignore[misc]
 
 
-def _filled(table: Table) -> Iterator[list[str]]:
-    """Yield the cells of each row that isn't empty."""
-    for row in table.read_rows():
-        cells = [cell.strip() for cell in row]
-        if any(cells):
-            yield cells
+def _find_separator(text: str) -> str:
+    """Return the separator that divides the first rows into equally many cells."""
+    head = text[:_CHARS_TO_COMPARE].lstrip("\r\n")
+
+    def _count_fits(separator: str) -> tuple[int, int]:
+        reader = csv.reader(io.StringIO(head, newline=""), delimiter=separator)
+        with suppress(csv.Error):
+            widths = [len(cells) for cells in islice(reader, _ROWS_TO_COMPARE)]
+            if widths and widths[0] > 1:
+                return widths.count(widths[0]), widths[0]
+        return 0, 0
+
+    best = max(_SEPARATORS, key=_count_fits)
+    return best if _count_fits(best)[0] else ","
+
+
+def _read_records(text: str, separator: str) -> Iterator[Row]:
+    """Yield each row with its own text, which has several lines if a cell has a line break."""
+    taken: list[str] = []
+
+    def _take() -> Iterator[str]:
+        for line in io.StringIO(text, newline=""):
+            taken.append(line)
+            yield line
+
+    for cells in csv.reader(_take(), delimiter=separator):
+        yield Row("".join(taken).rstrip("\r\n"), cells)
+        taken.clear()
+
+
+def _read_lines(text: str, table: Table | None) -> Iterator[str]:
+    if table and table.separator:
+        return (row.text for row in table.read_rows())
+    return (line.rstrip("\n") for line in io.StringIO(text, newline=None))
 
 
 def _measure(table: Table) -> bool:
     """Read the names and kinds of the columns, or return False if it isn't a table."""
-    rows = _filled(table)
+    rows = table.filled_rows()
     try:
-        first = next(rows, [])
-        table.has_names = _holds_names(first)
-        width = len(first)
-        table.columns = [Column("") for _ in first]
-        for row in rows if table.has_names else chain([first], rows):
-            if len(row) > width:
-                table.columns += [Column("") for _ in range(len(row) - width)]
-                width = len(row)
-            if width > _MOST_COLUMNS:
+        first = next(rows, None)
+        if first is None:
+            return False
+        head = [cell.strip() for cell in first.cells]
+        table.columns = [Column("") for _ in head]
+        for row in rows:
+            _count_row(table, row.cells)
+            if len(table.columns) > _MOST_COLUMNS:
                 return False
-            for column, cell in zip(table.columns, row, strict=False):
-                column.add(cell)
-            table.count += 1
     except csv.Error:
         return False
-    names = _name_columns(first if table.has_names else [], width)
+    if _holds_names(head, table.columns):
+        table.heading = first
+    else:
+        _count_row(table, head)
+    names = _name_columns(head if table.heading else [], len(table.columns))
     for column, name in zip(table.columns, names, strict=True):
-        column.name = name
-    return bool(table.columns)
+        column.finish(name, table.separator)
+    return len(table.columns) <= _MOST_COLUMNS
 
 
-def _holds_names(cells: Sequence[str]) -> bool:
-    """Return whether the first row names the columns. Years can be names, other numbers not."""
+def _count_row(table: Table, cells: Sequence[str]) -> None:
+    table.count += 1
+    table.columns += [Column("") for _ in range(len(cells) - len(table.columns))]
+    for column, cell in zip(table.columns, cells, strict=False):
+        column.add(cell.strip())
+
+
+def _holds_names(cells: Sequence[str], columns: Sequence[Column]) -> bool:
+    """Return whether the first row names the columns, by what is below it.
+
+    A cell that isn't a number above numbers is a name, such as ``2026-10``. Otherwise, a date
+    or a number tells that the row has no names, except a year.
+    """
+    if any(
+        column.is_number and not _is_missing(cell) and not _NUMBER.fullmatch(cell)
+        for cell, column in zip(cells, columns, strict=False)
+    ):
+        return True
     return not any(
         (_NUMBER.fullmatch(cell) and not _YEAR.fullmatch(cell)) or _DATE.search(cell)
         for cell in cells
@@ -256,6 +348,11 @@ def _name_columns(cells: Sequence[str], width: int) -> list[str]:
         taken.add(name.lower())
         names.append(name)
     return names
+
+
+def _is_missing(cell: str) -> bool:
+    """Return whether a cell says that there is no value."""
+    return cell.lower() in _NO_VALUE
 
 
 def _is_amount(cell: str) -> bool:
@@ -289,27 +386,42 @@ def _add_names(db: sqlite3.Connection, table: str, names: Iterable[str]) -> None
 
 
 def _values(table: Table) -> Iterator[list[str | None]]:
-    for row in table.cells():
+    for _, cells in table.rows():
         yield [
-            None if not cell or (column.is_number and is_missing(cell)) else cell
-            for cell, column in zip(row, table.columns, strict=True)
+            None if not cell or (column.is_number and _is_missing(cell)) else cell
+            for cell, column in zip(map(str.strip, cells), table.columns, strict=True)
         ]
 
 
-def _limit(db: sqlite3.Connection) -> None:
-    """Allow nothing but reading the tables, for a limited time."""
+def _limit(db: sqlite3.Connection, size: int) -> set[str]:
+    """Allow nothing but reading the tables, for a limited time.
+
+    Args:
+        db: The database with the tables.
+        size: How many characters the file has. A value can't be much larger than that.
+
+    Returns:
+        A set that gets the name of each table that a question reads.
+    """
+    used: set[str] = set()
     db.create_function("split_part", 3, _split_part, deterministic=True)
-    db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _MOST_VALUE_BYTES)
+    db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, max(_LEAST_VALUE_BYTES, 4 * size))
     db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+    if sys.version_info >= (3, 12):
+        # Otherwise a mistyped name in double quotes is a text, and its sum is 0.
+        db.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)
     end = monotonic() + MOST_SECONDS
     db.set_progress_handler(lambda: monotonic() > end, _STEPS_BETWEEN_CHECKS)
 
-    def _authorize(action: int, _table: str | None, name: str | None, *_where: object) -> int:
+    def _authorize(action: int, table: str | None, name: str | None, *_where: object) -> int:
+        if action == sqlite3.SQLITE_READ and table:
+            used.add(table.lower())
         is_function = action == sqlite3.SQLITE_FUNCTION and name != "load_extension"
         is_allowed = is_function or action in _ALLOWED_ACTIONS
         return sqlite3.SQLITE_OK if is_allowed else sqlite3.SQLITE_DENY
 
     db.set_authorizer(_authorize)
+    return used
 
 
 def _split_part(text: object, separator: object, number: object) -> str | None:
@@ -330,8 +442,8 @@ def _show(finding: Finding) -> str:
         size += len(line) + 1
         if len(lines) > _MOST_ROWS or size > _MOST_CHARS:
             lines.append(
-                f"Only the first {len(lines) - 1} rows are shown. Ask for totals, put all rows "
-                "in a file with save_query_result, or use LIMIT and OFFSET for the rest."
+                f"Only the first {len(lines) - 1} rows are shown. Ask for totals, use LIMIT "
+                "and OFFSET for the rest, or save all of them with save_as."
             )
             return "\n".join(lines)
         lines.append(line)
@@ -345,8 +457,7 @@ def write_value(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, float):
-        value = round(value, 10)
-        return str(int(value)) if value.is_integer() and abs(value) < 1e15 else str(value)
+        return str(int(value)) if value.is_integer() and abs(value) < 1e15 else f"{value:.15g}"
     return str(value)
 
 

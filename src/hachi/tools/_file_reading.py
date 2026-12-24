@@ -143,8 +143,12 @@ def is_utf_8(path: Path) -> bool:
     return True
 
 
-def read_text(path: Path) -> str:
+def read_text(path: Path, *, keeps_line_ends: bool = False) -> str:
     """Return the text of the file at *path*, extracted if it's a document.
+
+    Args:
+        path: The file.
+        keeps_line_ends: Whether the line ends stay as they are, and don't become line feeds.
 
     Raises:
         OSError: If the file can't be opened.
@@ -152,7 +156,11 @@ def read_text(path: Path) -> str:
     """
     media_type = resolve_media_type(path.name)
     if not is_document(media_type):
-        with contextlib.suppress(UnicodeDecodeError):
-            return path.read_text(encoding="utf-8")
+        end = "" if keeps_line_ends else None
+        with (
+            contextlib.suppress(UnicodeDecodeError),
+            path.open(encoding="utf-8", newline=end) as file,
+        ):
+            return file.read()
     with path.open("rb") as data:
         return repair_text(extract_text(data, media_type))

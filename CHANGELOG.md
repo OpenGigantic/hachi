@@ -232,7 +232,7 @@ Until 1.0, a minor version can include breaking changes.
 - Asked for a Word document, a PDF, or an Excel file, Hachi now saves a web page or a CSV file that Word, a browser, or Excel opens, and says so.
   Before, it tried one program after the other until it reached its token limit.
 - `write_file` and `edit_file` no longer replace a document or a picture with plain text.
-- Hachi sorts, filters, cleans, and converts tables and lists of any length with `save_query_result`, and every value stays as it was.
+- Hachi sorts, filters, cleans, and converts tables and lists of any length itself, and every value that you don't ask to change stays as it was.
   Before, the model wrote the rows again itself, and could lose some.
 - A date in an Excel file no longer ends with `00:00:00` when Hachi reads it.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.

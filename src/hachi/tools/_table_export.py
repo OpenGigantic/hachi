@@ -1,4 +1,4 @@
-"""Turn the rows that a question finds into the text of a file, with each value as it was."""
+"""Turn the rows that a question finds into the text of a file."""
 
 from __future__ import annotations
 
@@ -7,15 +7,40 @@ import io
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from hachi.tools._file_table import QueryError, is_missing, write_value
+from hachi.tools._file_table import QueryError, write_value
+from hachi.tools._table_origins import find_origins
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
     from hachi.tools._file_table import Finding, Table
+    from hachi.tools._table_origins import Origins
 
 _TABLE_SUFFIXES = frozenset({".csv", ".tsv"})
-_LINE = "text"  # The column of the table lines.
+_LINES = "lines"
+
+
+@dataclass(frozen=True, slots=True)
+class Layout:
+    """What the new file looks like.
+
+    Attributes:
+        suffix: The ending of its name, in lower case.
+        old_suffix: The ending of the name of the file that the rows come from.
+        line_end: What is after each row.
+        most_bytes: The most that it may hold.
+    """
+
+    suffix: str
+    old_suffix: str
+    line_end: str
+    most_bytes: int
+
+    def choose_separator(self, tables: Sequence[Table]) -> str:
+        """Return the separator of the old file, or the usual one for another kind of file."""
+        if self.suffix == self.old_suffix and tables:
+            return tables[0].separator
+        return "\t" if self.suffix == ".tsv" else ","
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,113 +48,142 @@ class Export:
     """The text of a file, and what it holds.
 
     Attributes:
-        text: The text, with a line feed after each row.
+        text: The text, with a line end after each row.
         count: How many rows it holds, without the names of the columns.
         is_table: Whether it holds rows with columns, and not whole lines.
         has_names: Whether the names of the columns come first.
+        is_unsure: Whether some values are in the old file in more than one way.
     """
 
     text: str
     count: int
     is_table: bool
-    has_names: bool
+    has_names: bool = False
+    is_unsure: bool = False
 
-    def describe(self) -> str:
-        """Return how much was found, without a word from the file."""
+    def describe(self, target: object) -> str:
+        """Return what is in *target* now, without a word from the file."""
         noun = "row" if self.is_table else "line"
         plural = "" if self.count == 1 else "s"
         names = " below their column names" if self.has_names else ""
-        return f"{self.count} {noun}{plural}{names}"
+        saved = f"Saved {self.count} {noun}{plural}{names} in '{target}'."
+        if not self.is_unsure:
+            return saved
+        return (
+            f"{saved} Some values were written in more than one way, such as 5 and 5.0. They "
+            "count as the same, and one way of writing was kept."
+        )
 
 
-def export(finding: Finding, suffix: str, most_bytes: int) -> Export:
+def export(finding: Finding, layout: Layout) -> Export:
     """Return every row of *finding* as text for a file.
 
-    One column becomes plain lines, unless it is a column of a table. A number that was read
-    from the file is written as it was there, such as ``80.50``.
+    What the question doesn't calculate is written as it was in the file, such as ``80.50``.
+    Whole lines stay lines, also in a CSV file. Other rows become a table there.
 
     Args:
         finding: The question, still open.
-        suffix: The ending of the file's name, in lower case.
-        most_bytes: The most that the file may hold.
+        layout: What the new file looks like.
 
     Raises:
         QueryError: If nothing is found, or it doesn't fit into such a file.
     """
-    columns = finding.columns
-    is_table = suffix in _TABLE_SUFFIXES and not _holds_lines(columns, finding.tables)
-    if len(columns) > 1 and not is_table:
+    if layout.suffix in _TABLE_SUFFIXES and not _holds_lines(finding):
+        result = _export_table(finding, layout)
+    elif len(finding.columns) == 1:
+        lines = (f"{write_value(value)}{layout.line_end}" for (value,) in finding.cursor)
+        text, count = _join(lines, finding, layout)
+        result = Export(text, count, is_table=False)
+    else:
         raise QueryError(
             "Several columns need a file that ends with .csv or .tsv. For another file, join "
             "them to one text with ||. Nothing was saved.",
             finding.described,
         )
-    has_names = is_table and not _are_unnamed(columns, finding.tables)
-    separator = "\t" if suffix == ".tsv" else _find_separator(finding.tables)
-    out = io.StringIO()
-    writer = csv.writer(out, delimiter=separator, lineterminator="\n")
-    if has_names:
-        writer.writerow(columns)
-    originals = _read_originals(columns, finding.tables)
-    count = 0
-    for row in finding.cursor:
-        count += 1
-        cells = [
-            known[value] if value in known else write_value(value)
-            for known, value in zip(originals, row, strict=True)
-        ]
-        if is_table:
-            writer.writerow(cells)
-        else:
-            out.write(f"{cells[0]}\n")
-        if out.tell() > most_bytes:
-            raise QueryError(
-                "The result is too large for one file. Ask for less. Nothing was saved.",
-                finding.described,
-            )
-    if not count:
+    if not result.count:
         raise QueryError("No row matches. Nothing was saved.", finding.described)
-    return Export(out.getvalue(), count, is_table, has_names)
+    return result
 
 
-def _holds_lines(columns: Sequence[str], tables: Sequence[Table]) -> bool:
-    """Return whether the rows are whole lines, which hold their separators already."""
-    is_a_column = any(column.name.lower() == _LINE for table in tables for column in table.columns)
-    return [name.lower() for name in columns] == [_LINE] and not is_a_column
+def _holds_lines(finding: Finding) -> bool:
+    """Return whether the answer is lines of a table, which hold their separators already."""
+    reads_a_table = any(table.name in finding.used for table in finding.tables)
+    reads_lines = _LINES in finding.used and not reads_a_table
+    return bool(finding.tables) and reads_lines and len(finding.columns) == 1
 
 
-def _are_unnamed(columns: Sequence[str], tables: Sequence[Table]) -> bool:
-    """Return whether the columns have no names in the file, but only those that Hachi gave."""
-    given = {column.name for table in tables if not table.has_names for column in table.columns}
-    return set(columns) <= given
+def _export_table(finding: Finding, layout: Layout) -> Export:
+    separator = layout.choose_separator(finding.tables)
+    write = _RowWriter(separator, layout.line_end)
+    used = [table for table in finding.tables if table.name in finding.used]
+    origins = find_origins(finding, used[0], separator) if len(used) == 1 else None
+    if origins is None:
+        rows = (write(_write_values(values)) for values in finding.cursor)
+        text, count = _join(rows, finding, layout)
+        return Export(write(finding.columns) + text, count, is_table=True, has_names=True)
+    text, count = _join(_take_rows(finding, origins, write), finding, layout)
+    names = origins.name_columns(finding.columns)
+    heading = origins.table.heading
+    keeps_names = origins.is_copy and heading is not None and names == heading.cells
+    head = f"{heading.text}{layout.line_end}" if heading and keeps_names else write(names)
+    return Export(
+        (head if names else "") + text,
+        count,
+        is_table=True,
+        has_names=bool(names),
+        is_unsure=origins.is_unsure,
+    )
 
 
-def _find_separator(tables: Sequence[Table]) -> str:
-    return tables[0].separator if tables else ","
+def _take_rows(finding: Finding, origins: Origins, write: _RowWriter) -> Iterator[str]:
+    """Yield each row of the answer, as it is in the file where that is possible."""
+    for values in finding.cursor:
+        row = origins.find(values)
+        if row is None:
+            yield write(_write_values(values))
+        elif isinstance(row, str):
+            yield f"{row}{write.line_end}"
+        else:
+            yield write(
+                [
+                    write_value(value) if place is None else cell
+                    for value, place, cell in zip(values, origins.places, row, strict=True)
+                ]
+            )
 
 
-def _read_originals(columns: Sequence[str], tables: Sequence[Table]) -> list[dict[object, str]]:
-    """Return for each column how the file writes its numbers and its missing values.
+class _RowWriter:
+    """Puts cells into a row of text, with quotes where they are needed."""
 
-    SQLite calculates with ``80.50`` as 80.5, and that isn't how it should be saved. If the
-    file marks missing values in several ways, they are saved as empty.
-    """
-    known: dict[str, dict[object, str]] = {name.lower(): {} for name in columns}
-    for table in tables:
-        wanted = [
-            (place, known[column.name.lower()])
-            for place, column in enumerate(table.columns)
-            if column.is_number and column.name.lower() in known
-        ]
-        for cells in table.cells() if wanted else ():
-            for place, texts in wanted:
-                cell = cells[place]
-                if not is_missing(cell):
-                    texts.setdefault(_read_number(cell), cell)
-                elif texts.setdefault(None, cell) != cell:
-                    texts[None] = ""
-    return [known[name.lower()] for name in columns]
+    def __init__(self, separator: str, line_end: str) -> None:
+        self.line_end = line_end
+        self._out = io.StringIO(newline="")
+        self._writer = csv.writer(self._out, delimiter=separator, lineterminator=line_end)
+
+    def __call__(self, cells: Sequence[str]) -> str:
+        self._out.seek(0)
+        self._out.truncate()
+        self._writer.writerow(cells)
+        return self._out.getvalue()
 
 
-def _read_number(cell: str) -> int | float:
-    return int(cell) if cell.lstrip("-").isdigit() else float(cell)
+def _write_values(values: Sequence[object]) -> list[str]:
+    return [write_value(value) for value in values]
+
+
+def _join(rows: Iterable[str], finding: Finding, layout: Layout) -> tuple[str, int]:
+    """Return *rows* as one text, and how many there are."""
+    out = io.StringIO(newline="")
+    count = 0
+    for row in rows:
+        count += 1
+        out.write(row)
+        if out.tell() > layout.most_bytes:
+            break
+    text = out.getvalue()
+    if len(text.encode("utf-8", "replace")) > layout.most_bytes:
+        raise QueryError(
+            "The result is too large for one file. Ask for less. Nothing was saved.",
+            finding.described,
+        )
+    return text, count

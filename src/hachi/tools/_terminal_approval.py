@@ -79,7 +79,7 @@ def _command_denial(gate: TerminalGate, result: PermissionResult, command: str) 
     was_asked = isinstance(gate, InteractivePermissionGate) and gate.can_ask()
     if denied is None or result.final or was_asked or gate.tier != "guided":
         return denied
-    return f"{denied} {_STILL_WORKS} {suggest_file_tool(command)}"
+    return f"{denied} {_STILL_WORKS} {suggest_file_tool(command)}".rstrip()
 
 
 def _switch_result(gate: TerminalGate, command: str, cwd: str) -> PermissionResult:

@@ -711,7 +711,24 @@ def test_a_refused_try_at_a_document_names_the_way_that_works(
 def test_another_refused_command_names_the_tool_that_calculates(computer: _Computer) -> None:
     assert "query_file counts" in computer.run("sort note.txt | uniq -c")
     assert "query_file counts" in computer.run("python3 -c 'print(1)'")
-    assert "save_query_result" in computer.run("awk -F, '$2 == 7' a.csv > b.csv")
+    assert "save_as" in computer.run("awk -F, '$2 == 7' a.csv > b.csv")
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("ls *.pdf | wc -l", "find_files finds files by name"),
+        ("find . -name '*.docx' | head", "find_files finds files by name"),
+        ("npm install && npm test", ""),
+    ],
+)
+def test_advice_fits_the_refused_command(computer: _Computer, command: str, expected: str) -> None:
+    """BB-798: every command that named a PDF was told how to write one."""
+    answer = computer.run(command)
+
+    assert expected in answer
+    assert "save a .html file" not in answer
+    assert "query_file" not in answer
 
 
 def test_a_person_who_says_no_has_the_last_word(computer: _Computer) -> None:

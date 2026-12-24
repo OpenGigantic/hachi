@@ -332,7 +332,7 @@ def test_undoing_a_change_asks_before_it_removes_a_file(open_chat: OpenChat) -> 
         ("write_file", {"path": "{folder}/new.txt", "content": "rm x"}),
         ("edit_file", {"path": "{victim}", "old_text": "x", "new_text": "rm x"}),
         (
-            "save_query_result",
+            "query_file",
             {"path": "{victim}", "sql": "SELECT text FROM lines", "save_as": "{folder}/rm.txt"},
         ),
         ("run_terminal_command", {"command": "ls {folder}"}),
@@ -557,7 +557,6 @@ _LOCAL_TOOLS = {
         "remove_mcp_server",
         "rollback_changes",
         "run_shell_script",
-        "save_query_result",
         "save_skill",
     ),
     *("set_agent_config", "speak_text", "transcribe_and_summarize", "transcribe_audio"),
