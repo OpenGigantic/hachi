@@ -17,13 +17,14 @@ Resolution precedence (highest first):
 
 1. ``HACHI_TIMEZONE`` environment variable
 2. ``[locale] timezone`` in ``settings.toml``
-3. the ``/etc/localtime`` symlink target (Linux and macOS)
-4. the ``/etc/timezone`` file (Debian / Ubuntu)
-5. an offset match against :func:`zoneinfo.available_timezones`
-6. ``"UTC"`` as the last resort
+3. ``TZ`` environment variable, the zone of this process or its container
+4. the ``/etc/localtime`` symlink target (Linux and macOS)
+5. the ``/etc/timezone`` file (Debian / Ubuntu)
+6. an offset match against :func:`zoneinfo.available_timezones`
+7. ``"UTC"`` as the last resort
 
 ``"local"`` (and an empty value) means "ask the host", so it falls through to
-steps 3-6.  Every candidate is validated with :class:`zoneinfo.ZoneInfo` and
+steps 3-7.  Every candidate is validated with :class:`zoneinfo.ZoneInfo` and
 dropped on failure, so a typo in ``HACHI_TIMEZONE`` degrades to the host zone
 instead of embedding a name no API will accept.
 """
@@ -99,6 +100,18 @@ def _name_from_zoneinfo_path(path: str) -> str | None:
     else:
         return None
     return _valid(candidate)
+
+
+def _process_timezone() -> str | None:
+    """Resolve the zone from ``TZ``, which names a zone, a file of one, or a rule."""
+    from hachi.core.config._loader import read_env
+
+    value = (read_env("TZ") or "").strip().removeprefix(":")
+    if not value:
+        return None
+    named = _name_from_zoneinfo_path(value) or _valid(value)
+    # The clock of this process follows a rule such as ``JST-9``.
+    return named or _offset_matched_timezone()
 
 
 def _symlinked_localtime() -> str | None:
@@ -194,6 +207,7 @@ def resolve_timezone_name() -> str:
     sources: tuple[Callable[[], str | None], ...] = (
         _env_timezone,
         _settings_timezone,
+        _process_timezone,
         _symlinked_localtime,
         _etc_timezone,
         _offset_matched_timezone,

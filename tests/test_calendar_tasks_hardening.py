@@ -6,7 +6,9 @@ Approval gating is exercised via a fake require_approval on the client.
 
 from __future__ import annotations
 
+import time
 import zoneinfo
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -367,6 +369,7 @@ def _stub_host_zone(monkeypatch: pytest.MonkeyPatch, zone: str | None = IST) -> 
     from hachi.core.config import _timezones as timezones
 
     monkeypatch.delenv("HACHI_TIMEZONE", raising=False)
+    monkeypatch.delenv("TZ", raising=False)
     monkeypatch.setattr(timezones, "_settings_timezone", lambda: None)
     monkeypatch.setattr(timezones, "_symlinked_localtime", lambda: None)
     monkeypatch.setattr(timezones, "_etc_timezone", lambda: None)
@@ -414,6 +417,34 @@ def test_resolver_env_beats_host_detection(monkeypatch: pytest.MonkeyPatch) -> N
     _stub_host_zone(monkeypatch, zone="America/New_York")
     monkeypatch.setenv("HACHI_TIMEZONE", IST)
     assert timezones.resolve_timezone_name() == IST
+
+
+@pytest.mark.parametrize("value", [IST, f":{IST}"])
+def test_resolver_follows_the_zone_of_the_process(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """BB-775: ``TZ``, the usual way to set the zone of a container, had no effect."""
+    from hachi.core.config import _timezones as timezones
+
+    _stub_host_zone(monkeypatch, zone="America/New_York")
+    monkeypatch.setenv("TZ", value)
+    assert timezones.resolve_timezone_name() == IST
+    monkeypatch.setenv("HACHI_TIMEZONE", "Europe/Berlin")
+    assert timezones.resolve_timezone_name() == "Europe/Berlin"
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="Windows can't change its zone")
+def test_resolver_follows_a_zone_that_has_no_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``TZ`` can also hold a rule, such as ``JST-9`` for nine hours ahead of UTC."""
+    from hachi.core.config import _timezones as timezones
+
+    monkeypatch.delenv("HACHI_TIMEZONE", raising=False)
+    with monkeypatch.context() as patch:
+        patch.setenv("TZ", "JST-9")
+        time.tzset()
+        offset = datetime.now(timezones.resolve_tzinfo()).utcoffset()
+    time.tzset()
+    assert offset == timedelta(hours=9)
 
 
 def test_resolver_invalid_value_falls_through_to_host(monkeypatch: pytest.MonkeyPatch) -> None:

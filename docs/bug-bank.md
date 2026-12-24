@@ -8131,3 +8131,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When a client leaves out something that it can't send, tell the model.
   Test what arrives at the provider.
 - Locked by: `tests/integration/test_pictures_for_models.py`.
+
+### BB-775: Hachi ignored the time zone of its container
+
+- Symptom: With `TZ=Asia/Tokyo` and no other setting, Google Calendar and the reminders of a chat used the zone of `/etc/localtime`, which is UTC in most containers.
+- Root cause: `resolve_timezone_name` knew Hachi's own variable and the files of the computer, and not the variable that every other program follows.
+- Fix: It reads `TZ` after Hachi's own settings and before the files.
+  For a rule such as `JST-9`, it finds a zone with the same offset.
+- Avoid: Before you add a way to find a fact about the computer, check what `date` does in a container.
+- Locked by: `test_resolver_follows_the_zone_of_the_process` and `test_resolver_follows_a_zone_that_has_no_name`.
