@@ -249,7 +249,7 @@ def _add_forget_routes(
             view = SessionView(control_plane, session_id, caller_hash)
             _check_session_ownership(view.target(), caller_hash)
             with open_stores() as stores:
-                taught = stores.memory.read_facts_of(session_id)
+                taught = stores.memory.read_facts_of([session_id])
             return TaughtFactList(
                 items=[TaughtFactItem(id=fact_id, text=text) for fact_id, text in taught.items()]
             )

@@ -59,10 +59,11 @@ def restore_run(agent: AgentSession, run: ScheduledRun) -> None:
         raise HachiError("What was said in this run is no longer saved, so it can't go on.")
     agent.scheduled_run = run
     tracker = agent.loop.cost_tracker
-    scope = tracker.spend_scope
+    scope, counted = tracker.spend_scope, tracker.snapshot()
     count_earlier_spend(agent, run.total_tokens, run.cost_usd)
-    scope.earlier_tokens -= run.total_tokens  # The caps count this part of it now (BB-727).
-    scope.earlier_usd -= run.cost_usd
+    # The caps count the run (BB-727), and not what the conversation cost besides it.
+    scope.earlier_tokens += counted.total_tokens - run.total_tokens
+    scope.earlier_usd += counted.estimated_cost_usd - run.cost_usd
     scope.carry_over_request(tracker.snapshot(), run.request_tokens)
 
 

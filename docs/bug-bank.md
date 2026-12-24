@@ -7696,7 +7696,8 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: `POST /sessions/cleanup-empty` ran while a chat was open that had no message yet.
   None of its later answers could be saved, and the chat never appeared in the list.
 - Root cause: The cleanup took every chat without messages for an abandoned one.
-- Fix: It leaves a chat alone that any Hachi process has open.
+- Fix: It leaves a chat alone that any Hachi process has open, and one that a client opened within a day and didn't close.
+  The second rule is for a chat that gave its agent away because all places were taken.
 - Avoid: "Has no messages" can mean "not yet".
   Ask who has it open before you delete it.
 - Locked by: `test_the_cleanup_of_empty_chats_spares_an_open_one`.
@@ -7727,5 +7728,68 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: A failed restart keeps the old agent, so that the chat stays usable.
   Only the log said so.
 - Fix: The answer is an error, which says that the change is saved and how many chats didn't get it.
+  Saving the same change again restarts these chats, also when the file has it already.
 - Avoid: When a change of what Hachi may do is applied only in part, tell the user.
-- Locked by: `test_a_tier_that_an_open_chat_did_not_get_is_not_reported_as_saved_for_it`.
+- Locked by: `test_a_tier_that_an_open_chat_did_not_get_is_not_reported_as_saved_for_it`, `test_saving_a_removal_again_reaches_the_chat_that_could_not_restart`.
+
+### BB-739: The digest of an old conversation stayed in the logs after you deleted it
+
+- Symptom: You deleted a conversation that was older than 90 days.
+  Text of it was still in the log of a chat that had recalled its digest in version 0.4.0.
+- Root cause: The deletion found the digest by the questions in the conversation's own log.
+  The sweep removes that log after 90 days, and keeps the messages.
+- Fix: The deletion looks for the messages of the conversation, and for its log.
+- Avoid: Before you look something up in a table, check how long its rows are kept.
+- Locked by: `test_the_digest_of_an_old_conversation_leaves_the_log_after_the_sweep`.
+
+### BB-740: Deleting many old conversations kept the database locked for seconds
+
+- Symptom: `hachi session clean` deleted 400 conversations, and a chat waited 11 seconds for its answer.
+  The answer couldn't be saved, because the database was locked.
+- Root cause: The deletion went through the whole log once for each digest and each fact, in one transaction.
+- Fix: It collects what has to go, and changes the log in one pass.
+- Avoid: Don't loop over a statement that reads a whole table while you hold the write lock.
+- Locked by: `test_deleting_many_conversations_goes_through_the_log_once`.
+
+### BB-741: Deleting a conversation with its facts took the wrong facts out of the logs
+
+- Symptom: A later conversation replaced a fact, and you deleted that later one.
+  The replaced fact left the logs, although it is still in the memory and another conversation taught it.
+  A fact that two conversations taught stayed in the logs when you deleted both together.
+- Root cause: The deletion took every older version of a fact, whoever had taught it.
+  It asked for the facts of one conversation at a time.
+- Fix: It takes the facts, current or replaced, that only the deleted conversations taught.
+- Avoid: Use one rule for what leaves the memory and what leaves the logs.
+- Locked by: `test_a_replaced_fact_that_a_kept_conversation_taught_stays_in_the_log`, `test_a_fact_that_only_deleted_conversations_taught_leaves_the_log`.
+
+### BB-742: A woken task wasn't listed while it ran
+
+- Symptom: `GET /jobs/active` was empty and the chat said "Idle" while a woken task did its work.
+- Root cause: A task that had waited for a place was never reported as started, because the worker can't tell one more look from the real start.
+  The gateway's own worker, which also does woken tasks, reported its jobs to nobody.
+- Fix: The handler says when the job no longer waits, and the worker then reports the start.
+  The gateway lists the jobs of its own worker next to the scheduled runs.
+- Avoid: When you silence an event because it repeats, check that the real one still comes.
+- Locked by: `test_a_woken_task_that_had_to_wait_for_a_place_is_listed_while_it_runs`, `test_a_job_that_waits_for_its_turn_is_not_listed_as_running`.
+
+### BB-743: A woken run made the conversation of its schedule look cheaper than it was
+
+- Symptom: The conversation of a schedule had cost $0.0375, and showed $0.0125 after a run in it woke.
+  The daily total was right.
+- Root cause: The code for a woken run expected the conversation to be marked as a schedule's.
+  The mark is missing if Hachi ended or the database was locked just after the first start.
+- Fix: A woken run computes the cost of the rest of the conversation from what its agent has counted, with or without the mark.
+  Each run also saves the mark again.
+- Avoid: Don't take the state that another function leaves behind for granted.
+  Compute from what is there.
+- Locked by: `test_the_costs_add_up_when_the_conversation_is_not_marked_as_a_schedules`.
+
+### BB-744: Half an emoji in the log stopped every deletion
+
+- Symptom: A turn in version 0.4.0 had recalled a text with a lone surrogate, such as `"\ud800"`.
+  From then on, no conversation could be deleted, because SQLite couldn't decode the text.
+- Root cause: The deletion took the recalled texts out of their JSON with SQLite's `json_each`.
+  SQLite turns the escape into bytes that aren't UTF-8.
+- Fix: Python decodes and writes the JSON of the log.
+- Avoid: Don't take texts out of JSON in SQL, unless no lone surrogate can be in it.
+- Locked by: `test_half_an_emoji_in_the_log_does_not_stop_a_deletion`.

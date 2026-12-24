@@ -79,13 +79,7 @@ def test_a_fact_that_another_conversation_replaced_goes_with_its_own_from_the_lo
     old = f"The user lives in {SECRET}."
     first, second = _say(stores, f"I live in {SECRET}."), _say(stores, "I moved to Pune.")
     _learn(first, "home-old", old)
-    stores.sessions.log_interaction(
-        session_id=second.session_id,
-        turn_id="t",
-        user_input="Where do I live?",
-        agent_output="I looked it up.",
-        memory_hits=["The user likes tea.", old],
-    )
+    _log_what_was_recalled(stores, second.session_id, ["The user likes tea.", old])
     _learn(second, "home", "The user lives in Pune.", supersedes="home-old")
     ended = _profile().replace(
         "::node[home-old]\n", "::node[home-old]\n->[:valid_until=2020-01-01]\n"
@@ -97,6 +91,90 @@ def test_a_fact_that_another_conversation_replaced_goes_with_its_own_from_the_lo
     assert SECRET not in _profile()
     [logged] = stores.sessions.get_interactions(second.session_id)
     assert logged["memory_hits"] == ["The user likes tea."]
+
+
+def test_a_replaced_fact_that_a_kept_conversation_taught_stays_in_the_log(stores: Stores) -> None:
+    old = "The user lives in Goa."
+    first, second = _say(stores, "I live in Goa."), _say(stores, "I moved to Pune.")
+    _learn(first, "home-old", old)
+    _learn(second, "home", "The user lives in Pune.", supersedes="home-old")
+    _log_what_was_recalled(stores, first.session_id, [old, "The user lives in Pune."])
+
+    forget_conversations(stores, [second.session_id], with_facts=True)
+
+    assert old in _profile()
+    [logged] = stores.sessions.get_interactions(first.session_id)
+    assert logged["memory_hits"] == [old]
+
+
+def test_a_fact_that_only_deleted_conversations_taught_leaves_the_log(stores: Stores) -> None:
+    fact = f"The user lives in {SECRET}."
+    first, second, kept = (_say(stores, text) for text in ("One.", "Two.", "Three."))
+    _learn(first, "home", fact)
+    _learn(second, "home", fact)
+    _log_what_was_recalled(stores, kept.session_id, [fact, "The user likes tea."])
+
+    forget_conversations(stores, [first.session_id, second.session_id], with_facts=True)
+
+    [logged] = stores.sessions.get_interactions(kept.session_id)
+    assert logged["memory_hits"] == ["The user likes tea."]
+
+
+def test_the_digest_of_an_old_conversation_leaves_the_log_after_the_sweep(stores: Stores) -> None:
+    """The sweep removes a conversation's log after 90 days, and keeps its messages."""
+    said, kept = _say(stores, f"I live in {SECRET}."), _say(stores, "Hello.")
+    digest = f"Episode: 1 turn(s)\n- User: I live in {SECRET}.\n  Agent: Noted."
+    _log_what_was_recalled(stores, kept.session_id, [digest, "The user likes tea."])
+    assert stores.sessions.get_interactions(said.session_id) == []
+
+    forget_conversations(stores, [said.session_id])
+
+    [logged] = stores.sessions.get_interactions(kept.session_id)
+    assert logged["memory_hits"] == ["The user likes tea."]
+
+
+def test_half_an_emoji_in_the_log_does_not_stop_a_deletion(stores: Stores) -> None:
+    """0.4.0 logged such texts, and SQLite can't give them to Python."""
+    said, kept = _say(stores, f"I live in {SECRET}."), _say(stores, "Hello.")
+    digest = f"Episode: 1 turn(s)\n- User: I live in {SECRET}.\n  Agent: Noted."
+    odd = "Episode: 1 turn(s)\n- User: bad \ud800 text\n  Agent: Ok"
+    _log_what_was_recalled(stores, kept.session_id, [digest, odd, "The user likes tea."])
+
+    forget_conversations(stores, [said.session_id], with_facts=True)
+
+    [logged] = stores.sessions.get_interactions(kept.session_id)
+    assert logged["memory_hits"] == [odd, "The user likes tea."]
+
+
+def test_deleting_many_conversations_goes_through_the_log_once(stores: Stores) -> None:
+    """Each digest had a pass of its own, which kept the database locked for seconds."""
+    said = [_say(stores, f"My locker word number {number} is quixobalt.") for number in range(40)]
+    kept = _say(stores, "Hello.")
+    digests = [
+        f"Episode: 1 turn(s)\n- User: My locker word number {number} is quixobalt.\n  Agent: Ok"
+        for number in range(40)
+    ]
+    for digest in digests:
+        _log_what_was_recalled(stores, kept.session_id, [digest, "The user likes tea."])
+    statements: list[str] = []
+    stores.sessions._conn.set_trace_callback(statements.append)
+
+    forget_conversations(stores, [source.session_id for source in said])
+
+    logged = stores.sessions.get_interactions(kept.session_id)
+    assert [row["memory_hits"] for row in logged] == [["The user likes tea."]] * 40
+    passes = [one for one in statements if "SELECT" in one and "memory_hits" in one]
+    assert len(passes) == 2  # One finds the digests, and one takes them out.
+
+
+def _log_what_was_recalled(stores: Stores, session_id: str, hits: list[str]) -> None:
+    stores.sessions.log_interaction(
+        session_id=session_id,
+        turn_id="t",
+        user_input="Where do I live?",
+        agent_output="I looked it up.",
+        memory_hits=hits,
+    )
 
 
 def test_messages_that_share_only_a_few_words_with_a_fact_stay_in_recall(stores: Stores) -> None:

@@ -456,7 +456,8 @@ def _bind_runtime_wake_queue(cp: GatewayControlPlane, runtime: _InProcessGateway
         with holder_lock:
             if not holder:
                 queue = SQLiteJobQueue()
-                worker = ResidentWorkerThread(JobWorker(queue, registry=build_job_registry()))
+                jobs = JobWorker(queue, runtime.note_job, build_job_registry())
+                worker = ResidentWorkerThread(jobs)
                 runtime.gate.when_closed(worker.request_stop)
                 worker.start()
                 holder.append((queue, worker))

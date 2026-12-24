@@ -104,6 +104,7 @@ class _RuntimeBase:
         self._retiring_agents: dict[object, list[tuple[AgentSession, str, str]]] = {}
         self._reload_lock = threading.Lock()
         self.settings_number = 0  # Of the settings in force. Changed under _agents_lock.
+        self.outdated_agents = 0  # How many couldn't be replaced after the last change.
         # Opens the chat of a task that waited. The control plane sets it, so that the chat
         # counts as open (BB-708).
         self.open_for_task: Callable[[str], AbstractContextManager[str]] | None = None
@@ -307,7 +308,8 @@ class _RuntimeBase:
         counted in what this returns.
         """
         with self._reload_lock:  # The settings that were saved last win.
-            return reload_agents(self)
+            self.outdated_agents = reload_agents(self)
+            return self.outdated_agents
 
     def chat(self, session_id: str, prompt: str) -> str:
         """Send *prompt* to the session's agent and return the reply.

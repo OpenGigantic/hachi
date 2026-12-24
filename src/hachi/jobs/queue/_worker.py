@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +19,20 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _LOOKED_AT = 1_000  # How many jobs a worker looks at when the oldest isn't for its process.
+
+
+# What says that the job of this thread runs now. It is set while a handler works.
+_on_start: ContextVar[Callable[[], None] | None] = ContextVar("hachi.on_job_start", default=None)
+
+
+def report_start() -> None:
+    """Say that the current job does its work now, if it was said to wait before.
+
+    A handler that can raise ``JobPostponedError`` calls this once it no longer will.
+    """
+    start = _on_start.get()
+    if start is not None:
+        start()
 
 
 class JobWorker:
@@ -71,7 +86,7 @@ class JobWorker:
                 and self.registry
                 and (handler := self.registry.resolve(job.handler_name)) is not None
             ):
-                output = handler(**job.payload)
+                output = self._call(handler, job)
             else:
                 # No callable and no registered handler, so the job can never run.
                 # Fail immediately without retrying (retries would all hit the same wall).
@@ -169,6 +184,20 @@ class JobWorker:
             self.queue.update_status(job.job_id, result.status, result=result)
 
         return True
+
+    def _call(self, handler: Callable[..., object], job: Job) -> object:
+        """Run a job's handler, which can say that the job no longer waits."""
+
+        def _end_wait() -> None:
+            if job.job_id in self._postponed:
+                self._postponed.discard(job.job_id)
+                self._report_start(job)
+
+        token = _on_start.set(_end_wait)
+        try:
+            return handler(**job.payload)
+        finally:
+            _on_start.reset(token)
 
     def _report_start(self, job: Job) -> None:
         """Say that a job starts, unless it was said to wait and this can be one more look."""

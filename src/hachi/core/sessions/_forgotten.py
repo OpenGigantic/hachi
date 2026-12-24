@@ -6,10 +6,14 @@ loses its text, wherever ``sessions.db`` keeps it.
 
 from __future__ import annotations
 
+import json
+import re
+from functools import cache
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Collection, Iterator
 
 ERASED = "[This text was erased.]"
 #: How much of a message ``sessions.db`` keeps.
@@ -18,6 +22,8 @@ MAX_MESSAGE_CHARS = 50_000
 CREATE_TABLE = (
     "CREATE TABLE IF NOT EXISTS forgotten_messages (message_id INTEGER PRIMARY KEY) WITHOUT ROWID"
 )
+# How the digest of a conversation begins.
+_DIGEST = re.compile(r"Episode: \d+ turn\(s\)")
 # A user's message and what follows it, up to the next message of the user.
 _READ_TURN = """
 SELECT id, role, content FROM messages
@@ -113,14 +119,25 @@ def drop_replies(conn: sqlite3.Connection, session_id: str) -> None:
 
 
 def drop_recalled(conn: sqlite3.Connection, texts: list[str]) -> None:
-    """Remove what earlier turns recalled from the log, where it repeats one of *texts*."""
-    for text in filter(None, texts):
-        conn.execute(
-            "UPDATE interaction_log SET memory_hits = (SELECT json_group_array(value)"
-            " FROM json_each(memory_hits) WHERE instr(value, ?1) = 0)"
-            " WHERE EXISTS (SELECT 1 FROM json_each(memory_hits) WHERE instr(value, ?1) > 0)",
-            (text,),
-        )
+    """Remove what earlier turns recalled from the log, where it repeats one of *texts*.
+
+    The log is read once, before the first change, because no other program can write from
+    then on.
+    """
+    wanted = [text for text in texts if text]
+    if not wanted:
+        return
+
+    @cache  # Many turns recall the same facts.
+    def _is_gone(hit: str) -> bool:
+        return any(text in hit for text in wanted)
+
+    changed = []
+    for row_id, hits in _read_recalled(conn, "["):
+        kept = [hit for hit in hits if not _is_gone(hit)]
+        if len(kept) < len(hits):
+            changed.append((json.dumps(kept), row_id))
+    conn.executemany("UPDATE interaction_log SET memory_hits = ? WHERE id = ?", changed)
 
 
 def read_logged_digests(conn: sqlite3.Connection) -> list[str]:
@@ -128,8 +145,35 @@ def read_logged_digests(conn: sqlite3.Connection) -> list[str]:
 
     0.4.0 logged it. Newer entries name a digest by its id (BB-725).
     """
+    rows = _read_recalled(conn, '"Episode: ')
+    return list({hit for _row_id, hits in rows for hit in hits if _DIGEST.match(hit)})
+
+
+def _read_recalled(conn: sqlite3.Connection, part: str) -> Iterator[tuple[str, list[str]]]:
+    """Yield the id of each log row whose JSON has *part*, and what its turn recalled.
+
+    Python decodes the JSON, because SQLite can't return half of an emoji.
+    """
     rows = conn.execute(
-        "SELECT DISTINCT value FROM interaction_log, json_each(memory_hits)"
-        " WHERE instr(memory_hits, '\"Episode: ') > 0 AND value GLOB 'Episode: [0-9]* turn(s)*'"
+        "SELECT id, memory_hits FROM interaction_log"
+        " WHERE memory_hits != '[]' AND instr(memory_hits, ?) > 0",
+        (part,),
+    )
+    for row_id, hits in rows:
+        yield row_id, [str(hit) for hit in json.loads(hits)]
+
+
+def read_openings(conn: sqlite3.Connection, session_ids: Collection[str]) -> list[str]:
+    """Return how each message of the user in some conversations begins.
+
+    The log of a conversation is swept after a while, and its messages stay. So both count.
+    """
+    rows = conn.execute(
+        "WITH chosen AS (SELECT value FROM json_each(?)), said(text) AS ("
+        " SELECT content FROM messages WHERE role = 'user' AND session_id IN chosen"
+        " UNION ALL SELECT user_input FROM interaction_log WHERE session_id IN chosen)"
+        " SELECT DISTINCT substr(ltrim(text, char(9, 10, 13, 32)), 1, 200) FROM said"
+        " WHERE text IS NOT NULL",
+        (json.dumps(list(session_ids)),),
     )
     return [str(text) for (text,) in rows]

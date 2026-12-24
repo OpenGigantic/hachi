@@ -69,6 +69,39 @@ def test_a_change_counts_in_a_chat_that_is_already_open(
         assert not _runs_without_asking(gateway, chosen, chat, call())
 
 
+@pytest.mark.parametrize("kind", ["folders", "commands"])
+def test_saving_a_removal_again_reaches_the_chat_that_could_not_restart(
+    chosen: ModelServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """BB-738: the error said to save it again, and that changed nothing."""
+    configure(chosen, "openai-compatible", "mine")
+    work, allowed = tmp_path / "work", tmp_path / "allowed"
+    work.mkdir()
+    allowed.mkdir()
+    set_tier("guided", allowed)
+    item = {"folders": {"path": str(work)}, "commands": {"command": "uname"}}[kind]
+    command = {"command": "uname", "cwd": str(allowed)}
+    run: dict[str, object] = {"name": "run_terminal_command", "input": command}
+    call = _read(work) if kind == "folders" else lambda: run
+
+    def _fail(*_args: object) -> None:
+        raise OSError("Too many open files")
+
+    with run_gateway() as gateway:
+        url = f"/config/permissions/{kind}"
+        gateway.http.post(url, json=item).raise_for_status()
+        chat = gateway.open_session()
+        with monkeypatch.context() as patch:
+            patch.setattr(gateway.runtime, "_boot_session_agent", _fail)
+            removal = gateway.http.request("DELETE", url, json=item)
+        assert removal.status_code == 503
+        assert "Save it again" in removal.text
+
+        gateway.http.request("DELETE", url, json=item).raise_for_status()
+
+        assert not _runs_without_asking(gateway, chosen, chat, call())
+
+
 def test_nothing_is_loaded_again_when_the_item_was_already_there(chosen: ModelServer) -> None:
     configure(chosen, "openai-compatible", "mine")
     set_tier("guided")

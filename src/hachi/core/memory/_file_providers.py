@@ -216,11 +216,15 @@ class FTS5MemoryProvider(MemoryProvider):
         self._overwrite_forgotten()
         return forgotten
 
-    def read_facts_of(self, session_id: str, *, with_ended: bool = False) -> dict[str, str]:
-        """Return the facts that only one conversation taught, by id."""
+    def read_facts_of(
+        self, session_ids: Collection[str], *, with_ended: bool = False
+    ) -> dict[str, str]:
+        """Return the facts that only some conversations taught, by id."""
         if self._memory_writer is None:
             return {}
-        facts: dict[str, str] = self._memory_writer.read_facts_of(session_id, with_ended=with_ended)
+        facts: dict[str, str] = self._memory_writer.read_facts_of(
+            session_ids, with_ended=with_ended
+        )
         return facts
 
     def forget_sessions(self, session_ids: Collection[str], *, with_facts: bool) -> int:
