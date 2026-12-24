@@ -8753,3 +8753,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Read what the model does after each refusal.
   The next step follows the words of the message.
 - Locked by: `test_advice_fits_the_refused_command` and `test_a_value_that_is_taken_for_a_column_is_named`.
+
+### BB-833: A reminder "two weeks before" a date was on the wrong day
+
+- Symptom: For two weeks before 14 March 2027, sarvam-105b set 1 March or 28 March in 4 of 16 chats.
+- Root cause: `create_schedule` only took the final day, so the model had to calculate it across the end of a month.
+- Fix: `days_before` takes the number of days, and Hachi calculates.
+- Avoid: Don't leave arithmetic to the model when the tool can do it.
+- Locked by: `test_a_reminder_can_be_some_days_before_a_date`.
