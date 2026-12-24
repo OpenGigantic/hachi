@@ -132,10 +132,11 @@ def replace_passage(text: str, old: str, new: str, *, everywhere: bool) -> tuple
 
 
 class RepeatedPassages:
-    """The last edits that failed because their passage was in the file more than once.
+    """The edits that failed because their passage was in the file more than once.
 
     The next call has to give more of the text around the place. A model that adds it to
-    old_text only would delete it, and tell the person that all is well (BB-819).
+    old_text only would delete it, and tell the person that all is well (BB-819). The next edit
+    of the same file that works ends this.
     """
 
     def __init__(self) -> None:
@@ -160,10 +161,14 @@ class RepeatedPassages:
                 "new_text is still the same. Repeat it in new_text."
             )
         try:
-            return replace_passage(text, old, new, everywhere=everywhere)
+            result = replace_passage(text, old, new, everywhere=everywhere)
         except RepeatedPassageError:
             self._edits.append((path, passage, change))
             raise
+        self._edits = deque(
+            (edit for edit in list(self._edits) if edit[0] != path), maxlen=_REMEMBERED_EDITS
+        )
+        return result
 
 
 def describe_edit(old: str, new: str, places: int) -> str:

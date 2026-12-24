@@ -140,6 +140,17 @@ def test_the_lines_added_to_find_the_place_are_not_deleted(desk: Desk) -> None:
     assert file.read_text("utf-8") == REPEATED.replace("true", "false", 1)
 
 
+def test_the_lines_can_go_after_another_edit(desk: Desk) -> None:
+    """A later wish, such as "drop the server part", isn't the mistake of the edit before."""
+    file = desk.save(REPEATED)
+    desk.edit(file, "debug = true", "debug = false")
+    desk.edit(file, "port = 8080\ndebug = true", "port = 8080\ndebug = false")
+
+    desk.edit(file, "[db]\ndebug = true", "debug = false")
+
+    assert file.read_text("utf-8") == "[server]\nport = 8080\ndebug = false\n\ndebug = false\n"
+
+
 def test_another_file_can_lose_the_same_lines(desk: Desk) -> None:
     desk.edit(desk.save(REPEATED), "debug = true", "debug = false")
     other = desk.save(REPEATED, "other.ini")
