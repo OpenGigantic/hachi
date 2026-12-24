@@ -8583,7 +8583,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: `PictureMemory` works inside each client, so `ResilientClient` saw an answer and no failure.
 - Fix: Inside `require_pictures`, a client raises `PictureRefusedError` with the provider's reason instead of leaving a picture out.
   `ResilientClient` asks all its models that way first, and only then one that refused the picture answers without it.
-  A model that is known to refuse a picture isn't sent it again, and a refusal doesn't count against its provider.
+  A model that refused a picture isn't sent it again for the same message, and a refusal doesn't count against its provider.
   `view_image` never takes an answer without the image.
 - Avoid: When a layer turns a failure into a poorer answer, let the layer above say whether it has something better.
 - Locked by: `tests/integration/test_pictures_and_fallbacks.py`.
@@ -8761,3 +8761,50 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `days_before` takes the number of days, and Hachi calculates.
 - Avoid: Don't leave arithmetic to the model when the tool can do it.
 - Locked by: `test_a_reminder_can_be_some_days_before_a_date`.
+### BB-820: A picture that was loaded again wasn't always sent again
+
+- Symptom: After one error about the credit of the account, `view_image` never asked the provider about that file again, also after the credit was back.
+  When the model loaded four pictures again in one step, it saw only the last one, and needed four steps for all.
+  After a sub-agent had used the same model, a refused picture was sent once more.
+- Root cause: `PictureMemory` counted the pictures of a chat to notice a new one, and gave only the last one another try.
+  Each call of `view_image` is a chat of its own with one picture, so the count never changed.
+- Fix: Each message that brings pictures counts as loading them, once.
+  All pictures of a message that the memory hasn't seen get another try.
+- Avoid: Don't derive an event from a count.
+  Two chats, or a shortened one, can have the same count.
+- Locked by: `test_all_pictures_that_are_loaded_again_in_one_step_are_sent_again`, `test_view_image_asks_the_provider_in_each_call`, and `test_a_sub_agent_does_not_bring_refused_pictures_back`.
+
+### BB-821: One error about the credit shut a model out of the chat
+
+- Symptom: The first model answered a message with a new picture with "Your credit balance is too low", "model not found, still pulling", or "Model is loading", and the second model answered.
+  From then on, the first model got no message of that chat, also when it was well again.
+  When the second model failed later, the first one answered without the picture, with a note that blamed the credit.
+- Root cause: Any client error can mean the picture, so `PictureMemory` tries the request without it, and an answer proves the reason.
+  Inside `require_pictures` that second try is missing, but the refusal was stored as if it were proven.
+- Fix: `PictureMemory` keeps such a refusal apart, and only until the next message of the person.
+  Before a model answers without a picture, it's asked with it once more, so the proof comes from two requests in a row.
+  A new message is recognized by its object, because a chat that was shortened can have as many messages as before.
+  A model that refuses a picture for a real reason gets one more request for each message, as long as another model answers.
+  If no model takes the picture, the first one still streams its answer.
+- Avoid: Don't store a guess in the same place as a proof, and give each guess an end.
+- Locked by: `test_a_model_is_back_with_the_next_message_after_another_error`, `test_a_model_that_is_back_sees_the_picture_when_the_other_one_fails`, and `test_a_message_that_replaces_another_one_is_a_new_message`.
+
+### BB-822: A limit per day hid a short failure of the other model
+
+- Symptom: One model had a limit with a wait of an hour, and the other one answered once with status 500, 502, or 504.
+  The turn ended with the limit after one call to each model, although the second one was back at once.
+- Root cause: `worth_waiting_for` took any limit before any other failure, also one that nobody waits for.
+- Fix: A limit that Hachi can wait for still comes first, then a failure that is often over soon, and only then a longer limit.
+- Avoid: When a rule picks an error by its kind, check what the caller does with it.
+  The caller gave up here, because the wait was too long.
+- Locked by: `test_a_long_limit_of_one_model_does_not_hide_a_short_failure_of_the_other`.
+
+### BB-823: A failure of the server was reported as a refused picture
+
+- Symptom: When the server of the vision model answered with status 500 again and again, `view_image` said that the provider had refused a picture.
+  With Claude, it said so in the first call, and otherwise from the second one on.
+- Root cause: Some servers answer a picture with a 500, so after two of them the picture counts as the likely reason.
+  A chain needs that to ask the next model, but the text of the error stated it as a fact.
+- Fix: After an unclear failure, `PictureRefusedError` says that the provider failed twice with a picture, and what it answered.
+- Avoid: When code acts on a guess, let its message say what happened, and not what was guessed.
+- Locked by: `test_view_image_does_not_call_a_failure_of_the_server_a_refusal`.

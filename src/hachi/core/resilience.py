@@ -30,6 +30,7 @@ from hachi.core.llm import (
     LLMResponse,
     Message,
     ModelCallStoppedError,
+    ModelRequest,
     PictureRefusedError,
     is_limited_for_a_time,
     leave_waits_to_caller,
@@ -405,20 +406,21 @@ class ResilientClient(BaseLLMClient):
                 ``generate_stream`` must not re-invoke the same primary that just
                 failed; that risks a double-print/double-bill of a stream that
                 already emitted partial output before it broke.
-            earlier: Why the primary failed, when it was tried before this call.
+            earlier: Why the primary failed, when it was tried before this call. After a
+                refused picture, the others only look, because the primary goes on without it.
 
         Raises:
-            Exception: If no client answers: the error of one that is limited for a time,
-                or else the last one.
+            Exception: If no client answers: *earlier*, if the primary refused a picture, or
+                else the error of one that is limited for a time, or else the last one.
         """
         chain = [(self._inner, self._recorder)] + self._fallbacks
         if not include_primary:
             chain = chain[1:]
         errors: list[Exception] = [earlier] if earlier else []
-        may_be_blind = not pictures_are_required()
+        is_free = not pictures_are_required()
+        refusal = earlier if is_free and isinstance(earlier, PictureRefusedError) else None
+        may_be_blind = is_free and refusal is None
         waiting = deque((*model, True) for model in chain)
-        if isinstance(earlier, PictureRefusedError):
-            waiting.append((self._inner, self._recorder, False))
 
         while waiting:
             client, recorder, looks_first = waiting.popleft()
@@ -443,7 +445,7 @@ class ResilientClient(BaseLLMClient):
 
         # Why a model refused the picture says the most, unless it was asked again without it.
         errors.sort(key=lambda exc: isinstance(exc, PictureRefusedError) and not may_be_blind)
-        raise worth_waiting_for(errors)
+        raise refusal or worth_waiting_for(errors)
 
     # ------------------------------------------------------------------
     # BaseLLMClient interface
@@ -457,19 +459,8 @@ class ResilientClient(BaseLLMClient):
         dynamic_system: str | None = None,
     ) -> LLMResponse:
         """Generate a response via the chain with retry and circuit-breaker."""
-
-        def _build(client: BaseLLMClient) -> Callable[[], LLMResponse]:
-            def _call() -> LLMResponse:
-                return client.generate(
-                    messages=messages,
-                    system_prompt=system_prompt,
-                    tools=tools,
-                    dynamic_system=dynamic_system,
-                )
-
-            return _call
-
-        return self._call_with_chain(_build)
+        request = ModelRequest(messages, system_prompt, tools, dynamic_system)
+        return self._call_with_chain(request.ask)
 
     def generate_stream(
         self,
@@ -479,6 +470,19 @@ class ResilientClient(BaseLLMClient):
         dynamic_system: str | None = None,
     ) -> Generator[str, None, LLMResponse]:
         """Stream text deltas via the primary client (fallback uses generate)."""
+        request = ModelRequest(messages, system_prompt, tools, dynamic_system)
+        others_look = not pictures_are_required() and self._fallbacks_take(messages)
+        try:
+            return (yield from self._stream(request, others_look=others_look))
+        except PictureRefusedError:
+            if not others_look:
+                raise
+        return (yield from self._stream(request, others_look=False))
+
+    def _stream(
+        self, request: ModelRequest, *, others_look: bool
+    ) -> Generator[str, None, LLMResponse]:
+        """Stream one answer, or raise the refusal of a picture that *others_look* at too."""
         # Streaming complicates the retry/fallback story; we use the primary directly
         # for streaming and fall back to generate() on failure.
         t0 = time.monotonic()
@@ -491,13 +495,7 @@ class ResilientClient(BaseLLMClient):
             # was yielded, while still capturing StopIteration.value; dropping it makes
             # this generator return None, so callers that read the streamed
             # response (loop.run -> response.usage) crash on a successful stream.
-            inner_gen = self._inner.generate_stream(
-                messages=messages,
-                system_prompt=system_prompt,
-                tools=tools,
-                dynamic_system=dynamic_system,
-            )
-            others_look = self._fallbacks_take(messages)
+            inner_gen = request.stream(self._inner)
             while True:
                 try:
                     with require_pictures(required=others_look):
@@ -533,16 +531,7 @@ class ResilientClient(BaseLLMClient):
                 # The loop repeats this call, so no fallback waits by itself (BB-787).
                 with leave_waits_to_caller():
                     response = self._call_with_chain(
-                        lambda c: (
-                            lambda: c.generate(  # noqa: E731
-                                messages=messages,
-                                system_prompt=system_prompt,
-                                tools=tools,
-                                dynamic_system=dynamic_system,
-                            )
-                        ),
-                        include_primary=False,
-                        earlier=exc,
+                        request.ask, include_primary=False, earlier=exc
                     )
                 if response.content:
                     yield response.content

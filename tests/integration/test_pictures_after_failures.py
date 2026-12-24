@@ -10,7 +10,13 @@ from typing import Any
 import pytest
 
 from hachi.core.agent import ExecutionLoop, SubAgentMemory, ToolRegistry
-from hachi.core.llm import AnthropicClient, BaseLLMClient, Message, OpenAICompatibleClient
+from hachi.core.llm import (
+    AnthropicClient,
+    BaseLLMClient,
+    Message,
+    OpenAICompatibleClient,
+    require_pictures,
+)
 from hachi.gateway.orchestrator import AgentSession
 from tests.integration.model_server import ModelServer, Raw, configure
 from tests.integration.test_chat_provider import MAY_READ, PIXEL, Boot, image
@@ -148,6 +154,60 @@ def test_a_picture_that_is_loaded_again_is_sent_again(chosen: ModelServer) -> No
     client.generate([*chat, Message(role="user", content=[result])])
 
     assert _count(chosen.requests[-1]) == 2
+
+
+def _result(*pictures: str) -> Message:
+    """Return the message with what ``view_image`` found in one step."""
+    blocks = [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
+        for data in pictures
+    ]
+    results = [{"type": "tool_result", "tool_use_id": "a", "content": [each]} for each in blocks]
+    return Message(role="user", content=results)
+
+
+def test_all_pictures_that_are_loaded_again_in_one_step_are_sent_again(
+    chosen: ModelServer,
+) -> None:
+    """BB-820: only the last one came back, so four of them took four steps."""
+    chosen.scripted = lambda request: _error(400) if "base64,BADA" in request["body"] else None
+    client = _openai(chosen)
+    good = ["AAAA", "BBBB", "CCCC", "DDDD"]
+    chat = [Message(role="user", content="Compare."), _result("BADA", *good)]
+    client.generate(chat)
+
+    chat += [Message(role="assistant", content="Again."), _result(*good[:-1])]
+    client.generate(chat)
+
+    assert [_count(request) for request in chosen.requests] == [5, 1, 4]
+
+
+def test_a_picture_of_a_new_call_is_sent_even_if_it_was_refused_before(
+    chosen: ModelServer,
+) -> None:
+    """BB-820: the provider was never asked about that picture again."""
+    chosen.scripted = lambda request: _error(400) if _count(request) else None
+    client = _openai(chosen)
+    client.generate([Message(role="user", content="Look."), _result("AAAA")])
+    chosen.scripted = lambda request: None
+
+    with require_pictures():
+        client.generate([_result("AAAA")])
+
+    assert [_count(request) for request in chosen.requests] == [1, 0, 1]
+
+
+def test_a_sub_agent_does_not_bring_refused_pictures_back(chosen: ModelServer) -> None:
+    """It uses the same model, and its own messages have no pictures."""
+    chosen.scripted = lambda request: _error(400) if _count(request) else None
+    client = _openai(chosen)
+    chat = [Message(role="user", content="Look."), _result("AAAA")]
+    client.generate(chat)
+
+    client.generate([Message(role="user", content="A task.")])
+    client.generate(chat)
+
+    assert [_count(request) for request in chosen.requests] == [1, 0, 0, 0]
 
 
 def test_a_chat_that_was_too_long_gets_its_picture_back(

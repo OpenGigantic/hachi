@@ -11,7 +11,9 @@ from collections import deque
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from functools import partial
+from typing import TYPE_CHECKING, Any, NoReturn
+from weakref import WeakValueDictionary, ref
 
 import anthropic
 import httpx
@@ -63,10 +65,17 @@ _required: ContextVar[bool] = ContextVar("hachi.pictures_required", default=Fals
 
 
 class PictureRefusedError(ProviderReplyError):
-    """A model's provider doesn't take a picture that the call can't do without."""
+    """A model's provider doesn't take a picture that the call can't do without.
 
-    def __init__(self, reason: str = "") -> None:
-        super().__init__(f"The model's provider refused a picture.{_quote(reason)}")
+    Args:
+        reason: What the provider said.
+        is_clear: Whether it said that the request is wrong. Some servers answer a picture
+            with a failure that any request can have.
+    """
+
+    def __init__(self, reason: str = "", *, is_clear: bool = True) -> None:
+        what = "refused a picture" if is_clear else "failed twice with a picture"
+        super().__init__(f"The model's provider {what}.{_quote(reason)}")
 
 
 @contextmanager
@@ -148,21 +157,29 @@ class PictureMemory:
     a client error, and answered without it. After any other failure, a picture is left out
     until the next message at most, and only if the provider never answered with it (BB-805).
     A picture that is loaded again always gets another try.
+
+    A refusal inside ``require_pictures`` proves nothing, because the model wasn't asked
+    without the picture. It could be about the credit of the account. So it only keeps the
+    model from being asked again for the same message (BB-821).
     """
 
     def __init__(self) -> None:
-        # What was proven, and what the next request begins with.
+        # What was proven, and what the next request for the same message begins with.
         self._usual = self._now = _Choice()
+        # Builds the error if the provider refused that message inside ``require_pictures``.
+        # The error itself would keep the message and its pictures in memory.
+        self._turned_down: Callable[[], PictureRefusedError] | None = None
+        # The last message of the person.
+        self._asked: ref[Message] | None = None
         # The pictures of each request that was answered, unless another one had them all.
         self._answered: list[frozenset[str]] = [frozenset()]
         self._doubted: frozenset[str] = frozenset()
-        # How many messages of the person and how many loaded pictures the chat had last.
-        self._seen = (0, 0)
+        # The messages whose pictures were noted as loaded, by their id, while they exist.
+        self._carriers: WeakValueDictionary[int, Message] = WeakValueDictionary()
 
     def takes(self, messages: Sequence[Message]) -> bool:
         """Return whether a request has every picture of the chat, as far as is known."""
-        pictures = self._read(messages)
-        return len(self._now.take(pictures)) == len(pictures)
+        return self._find_refusal(self._read(messages)) is None
 
     def generate(
         self, messages: Sequence[Message], send: Callable[[list[Message]], LLMResponse]
@@ -216,23 +233,42 @@ class PictureMemory:
     def _begin(self, messages: Sequence[Message]) -> list[str]:
         """Return the pictures of a chat, and refuse it if the caller requires a hidden one."""
         pictures = self._read(messages)
-        if _required.get() and len(self._now.take(pictures)) < len(pictures):
-            reasons = {**self._now.refused, **self._now.resting}
-            raise PictureRefusedError(next(reversed(reasons.values()), ""))
+        refusal = self._find_refusal(pictures)
+        if _required.get() and refusal is not None:
+            raise refusal
         return pictures
+
+    def _find_refusal(self, pictures: Sequence[str]) -> PictureRefusedError | None:
+        """Return why the provider doesn't take all *pictures*, or None if it may take them."""
+        if self._turned_down is not None:
+            return self._turned_down()
+        if len(self._now.take(pictures)) == len(pictures):
+            return None
+        reasons = {**self._now.refused, **self._now.resting}
+        return PictureRefusedError(next(reversed(reasons.values()), ""))
 
     def _read(self, messages: Sequence[Message]) -> list[str]:
         """Return each picture of a chat once, in the order in which they were last loaded.
 
-        A new message gives the resting pictures another try, and loading a picture again
-        gives that one another try.
+        With a new message of the person, only what was proven still counts, and loading a
+        picture again gives that one another try. Each message that brings pictures loads
+        them, so a call of ``view_image`` does too, which is a chat of its own (BB-820).
         """
-        loaded = _find_pictures(messages)
-        seen = (sum(map(_is_from_person, messages)), len(loaded))
-        if seen != self._seen:
-            again = loaded[-1:] if seen[1] != self._seen[1] else []
+        asked = next(filter(_is_from_person, reversed(messages)), None)
+        if asked is not None and (self._asked is None or self._asked() is not asked):
+            self._asked = ref(asked)
+            self._now, self._turned_down = self._usual, None
+        loaded: list[str] = []
+        again: list[str] = []
+        for message in messages:
+            pictures = _find_pictures(message)
+            loaded += pictures
+            if pictures and self._carriers.get(id(message)) is not message:
+                self._carriers[id(message)] = message
+                again += pictures
+        if again:
             self._usual, self._now = self._usual.forget(again), self._now.forget(again)
-            self._seen = seen
+            self._turned_down = None
         return list(dict.fromkeys(reversed(loaded)))[::-1]
 
     def _learn(self, choice: _Choice, pictures: Sequence[str]) -> None:
@@ -241,7 +277,7 @@ class PictureMemory:
         if not self._has_answered(shown):
             self._answered.append(frozenset(shown))
         self._doubted -= set(shown)
-        self._now = choice
+        self._now, self._turned_down = choice, None
         self._usual = replace(choice, resting={})
 
     def _has_answered(self, shown: Sequence[str]) -> bool:
@@ -258,15 +294,22 @@ class PictureMemory:
         if is_refusal and not choice.take(pictures):
             self._now = self._usual  # The request itself is wrong, so nothing is known.
             raise exc
+        if is_refusal and _required.get():
+            self._turn_down(exc, is_clear=True)
         after = self._after_refusal if is_refusal else self._after_failure
         smaller = after(choice, pictures, exc)
-        if smaller is not None and not _required.get():
-            return smaller
-        # The next request goes on from here, without what only a doubt has left out (BB-807).
-        self._now = replace(smaller or choice, resting=self._now.resting)
         if smaller is None:
+            # The next request goes on from here, without what a doubt has left out (BB-807).
+            self._now = replace(choice, resting=self._now.resting)
             raise exc
-        raise PictureRefusedError(read_reason(exc)) from exc
+        if _required.get():
+            self._turn_down(exc, is_clear=False)
+        return smaller
+
+    def _turn_down(self, exc: Exception, *, is_clear: bool) -> NoReturn:
+        """Refuse the message for a caller that requires its pictures."""
+        self._turned_down = partial(PictureRefusedError, read_reason(exc), is_clear=is_clear)
+        raise self._turned_down() from exc
 
     def _after_refusal(
         self, choice: _Choice, pictures: Sequence[str], exc: Exception
@@ -403,15 +446,14 @@ def find_urls(request: Sequence[dict[str, Any]]) -> list[str]:
     return [part["image_url"]["url"] for each in parts for part in each if "image_url" in part]
 
 
-def _find_pictures(messages: Sequence[Message]) -> list[str]:
-    """Return the digest of each picture, as often as it was loaded, beginning with the oldest."""
+def _find_pictures(message: Message) -> list[str]:
+    """Return the digest of each picture in a message, in the same order."""
     found: list[str] = []
 
     def _note(url: str) -> None:
         found.append(_digest(url))
 
-    for message in reversed(messages):
-        _put_notes(message.content, _note)
+    _put_notes(message.content, _note)
     return found[::-1]
 
 
