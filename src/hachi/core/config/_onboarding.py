@@ -408,7 +408,7 @@ def probe_provider_connection(
                 ),
             )
 
-    client_kwargs: dict[str, Any] = {"timeout": timeout_s, "follow_redirects": True}
+    client_kwargs: dict[str, Any] = {"timeout": timeout_s, "follow_redirects": False}
     if transport is not None:
         client_kwargs["transport"] = transport
 

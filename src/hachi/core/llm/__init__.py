@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from hachi.core.llm._answer_end import (
         filled_window,
         is_whole,
+        lacked_resources,
         reached_token_limit,
         was_declined,
     )
@@ -113,6 +114,7 @@ _EXPORTS = {
     "set_chat_model": "_chat_model",
     "filled_window": "_answer_end",
     "is_whole": "_answer_end",
+    "lacked_resources": "_answer_end",
     "reached_token_limit": "_answer_end",
     "was_declined": "_answer_end",
     "keep_what_arrived": "_broken_reply",
@@ -218,6 +220,7 @@ __all__ = [
     "keep_what_arrived",
     "known_pricing",
     "known_voice_cost",
+    "lacked_resources",
     "limit_first_answer",
     "load_background_client",
     "log_requests",

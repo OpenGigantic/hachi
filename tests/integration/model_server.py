@@ -46,6 +46,8 @@ class ModelServer(ThreadingHTTPServer):
         # Why its answers end, as Claude says it.
         self.stop_reason = "end_turn"
         self.answer = "Noted."
+        # The status, headers, and body that it sends instead of any answer.
+        self.raw: tuple[int, dict[str, str], str] | None = None
         self.title = "A short text"
         self.facts = NODES
         # The tool calls it makes, one in each of its next replies to a chat.
@@ -106,7 +108,9 @@ class ModelHandler(BaseHTTPRequestHandler):
                 "body": body,
             }
         )
-        if self.server.cuts_off and self.server.cuts_off in body:
+        if self.server.raw:
+            self._send_raw(*self.server.raw)
+        elif self.server.cuts_off and self.server.cuts_off in body:
             answer = self._openai_reply(request, extracts).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(answer)))
@@ -141,7 +145,10 @@ class ModelHandler(BaseHTTPRequestHandler):
                 "body": self.path,
             }
         )
-        self._send(200, json.dumps({"data": []}))
+        if self.server.raw:
+            self._send_raw(*self.server.raw)
+        else:
+            self._send(200, json.dumps({"data": []}))
 
     def do_CONNECT(self) -> None:
         """Keep a call to a real provider, which this server receives as its proxy."""
@@ -184,6 +191,13 @@ class ModelHandler(BaseHTTPRequestHandler):
     def _finish_reason(self, request: dict[str, Any]) -> str:
         as_openai = {"refusal": "content_filter", "max_tokens": "length"}
         return as_openai.get(self._stop_reason(request), "stop")
+
+    def _send_raw(self, status: int, headers: dict[str, str], body: str) -> None:
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body.encode())
 
     def _send(self, status: int, text: str) -> None:
         stream = text.startswith(("event:", "data:"))

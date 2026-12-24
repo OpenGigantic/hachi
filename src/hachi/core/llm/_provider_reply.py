@@ -17,6 +17,7 @@ from hachi.core.errors import HachiError
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from anthropic import MessageStream
     from anthropic.types import Message
 
 _CHECK_ADDRESS = "Check provider.base_url and provider.kind in settings.toml"
@@ -110,8 +111,8 @@ class StreamedReplyCheck:
 
     def is_event(self, line: str) -> bool:
         """Return whether *line* carries a part of the answer or the end mark."""
-        if line.startswith("data: "):
-            self._has_ended = self._has_ended or line[6:].strip() == "[DONE]"
+        if line.startswith("data:"):
+            self._has_ended = self._has_ended or line[5:].strip() == "[DONE]"
             return True
         is_field = line.startswith(EVENT_FIELDS)
         if line and not is_field and len(self._other_lines) < _KEPT_LINES:
@@ -150,16 +151,22 @@ class StreamedReplyCheck:
             raise closed_early(self._base_url)
 
 
-def require_stop_reason(message: Message, base_url: httpx.URL) -> None:
-    """Refuse a streamed reply from Claude that just stops.
+def read_whole_message(stream: MessageStream[None], base_url: httpx.URL) -> Message:
+    """Return the reply from Claude at the end of *stream*, and refuse one that just stops.
 
     The SDK takes it for a whole one, with half of a tool call's arguments (BB-576).
 
     Raises:
-        ProviderReplyError: The reply doesn't say why it ended, as each whole one does.
+        ProviderReplyError: The reply never began, or doesn't say why it ended, as each
+            whole one does.
     """
+    try:
+        message = stream.get_final_message()
+    except AssertionError as exc:  # The SDK asserts that a message has begun.
+        raise closed_early(base_url) from exc
     if message.stop_reason is None:
         raise closed_early(base_url)
+    return message
 
 
 def explain_refusal(message: Message) -> str:

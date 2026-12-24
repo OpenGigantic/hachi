@@ -11,7 +11,7 @@ import re
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.llm import filled_window, reached_token_limit, was_declined
+from hachi.core.llm import filled_window, lacked_resources, reached_token_limit, was_declined
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -185,8 +185,9 @@ def without_declined(messages: Iterable[Message]) -> list[Message]:
 
 def unfinished_note(response: LLMResponse) -> str:
     """Return what to add to an answer that isn't whole, or an empty string."""
-    if response.interruption:
-        reason = " ".join(response.interruption.split())
+    gave_up = "The provider's server ran out of resources." if lacked_resources(response) else ""
+    if interruption := response.interruption or gave_up:
+        reason = " ".join(interruption.split())
         return f"\n\n{_BROKEN_OFF_NOTE}{reason} Reply 'continue' for the rest.]"
     if filled_window(response):
         return f"\n\n{_WINDOW_FULL_NOTE}" if response.content else _WINDOW_FULL_NOTE

@@ -25,6 +25,7 @@ from hachi.core.config import (
 )
 from hachi.core.llm import _provider_reply
 from hachi.core.llm import _tool_call_metadata as _tc_meta
+from hachi.core.llm._answer_end import OUT_OF_ROOM
 from hachi.core.llm._answer_wait import CONNECT_SECONDS, AnthropicHttpClient, ModelHttpClient
 from hachi.core.llm._anthropic_access import KeyNames, require_own_key, resolve_anthropic_access
 from hachi.core.llm._provider_rules import choose_model, follow_provider_rules
@@ -414,11 +415,11 @@ class AnthropicClient(BaseLLMClient):
         # BB-113: the SDK parses streamed tool input with jiter partial_mode, so a
         # tool_use cut off by max_tokens looks like a valid (but incomplete) dict.
         # Only the LAST block can be the truncated one; earlier ones are complete.
-        if getattr(msg, "stop_reason", None) == "max_tokens" and tool_calls:
+        if getattr(msg, "stop_reason", None) in OUT_OF_ROOM and tool_calls:
             last_block = msg.content[-1]
             if last_block.type == "tool_use":
                 tool_calls[-1].parse_error = (  # BB-113
-                    "truncated: the response hit the max_tokens output limit before this "
+                    "truncated: the response hit max_tokens or the context limit before this "
                     "tool call's arguments were complete, so it was NOT executed. Retry "
                     "with smaller arguments (e.g. split a large write into several calls)."
                 )
@@ -470,8 +471,7 @@ class AnthropicClient(BaseLLMClient):
         final_msg: Any = None
         with self.client.messages.stream(**kwargs) as stream:
             yield from stream.text_stream
-            final_msg = stream.get_final_message()
-        _provider_reply.require_stop_reason(final_msg, self.client.base_url)
+            final_msg = _provider_reply.read_whole_message(stream, self.client.base_url)
         return self._parse_message(final_msg)
 
     def list_models(self) -> list[str]:
@@ -771,7 +771,7 @@ class OpenAICompatibleClient(BaseLLMClient):
             for line in resp.iter_lines():
                 if not check.is_event(line):
                     continue
-                data_str = line[6:]
+                data_str = line[5:]
                 if data_str.strip() == "[DONE]":
                     break
                 data = check.read_part(data_str)

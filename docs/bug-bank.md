@@ -6936,3 +6936,40 @@ The agent pays far more attention to a comment beside the function than to a doc
   Where a saved reply is shown as it is, Markdown hides the backslash.
 - Avoid: When text carries a signal, mark the same words in text from outside, at the one place where it comes in.
 - Locked by: `tests/integration/test_answers_like_markers.py`.
+
+### BB-656: A redirect took the Anthropic key and the chat to another server
+
+- Symptom: When a server of the kind `anthropic` answered with a redirect, Hachi sent the key, and often the whole conversation, to the address in it, and showed that server's answer.
+  `hachi models` and `hachi doctor --live` followed redirects too, so the check passed for an address that chats of the other kinds refused with a bare "HTTP 301".
+- Root cause: The HTTP client of the Anthropic SDK follows redirects, and `httpx` takes only the `Authorization` header away on the way to another host, not `X-Api-Key`.
+- Fix: `ModelHttpClient` never follows a redirect, and names the new address so that you can set it.
+  The checks don't follow one either.
+- Avoid: Give each HTTP client that sends a credential `follow_redirects=False`.
+- Locked by: `test_a_redirect_gets_neither_the_key_nor_the_chat` and `test_no_check_follows_a_redirect`.
+
+### BB-657: Hachi showed and logged a key that a server repeated in its error
+
+- Symptom: Some servers answer "Invalid key: ..." with the whole key.
+  `hachi run` printed it, and for keys in a format that Hachi doesn't know, the web, the events, and `gateway.log` had it too.
+- Root cause: `redact_secrets` finds keys by their format, and nothing compared the error with the key of the request.
+- Fix: `ModelHttpClient` takes the credentials of a request out of every error that comes back, before anything reads it.
+- Avoid: Where you know the secret, look for the secret itself, not for its format.
+- Locked by: `test_a_key_in_the_servers_error_is_not_shown`.
+
+### BB-658: An answer in a stream without a space after "data:" was empty
+
+- Symptom: With a server that sends `data:{...}`, Hachi said that the model sent an empty reply, and counted no cost.
+- Root cause: `StreamedReplyCheck.is_event` looked for `data: ` with a space, which the format of event streams leaves optional.
+- Fix: The space is optional.
+- Avoid: Read a format by its specification, not by what one server sends.
+- Locked by: `test_a_stream_may_leave_out_the_space_after_data`.
+
+### BB-659: A tool ran with half of its arguments when the context window was full
+
+- Symptom: Claude's answer reached the end of the context window in the middle of a tool call.
+  The tool ran with the arguments that had arrived, such as a command in the wrong folder.
+- Root cause: The SDK completes the broken JSON, and `_parse_message` marked the call only for the stop reason `max_tokens`.
+- Fix: It marks the call for every reason in `OUT_OF_ROOM`, so the model hears that the tool didn't run.
+  An answer that DeepSeek ended with `insufficient_system_resource` counts as incomplete now, too.
+- Avoid: Keep the reasons that cut an answer short in one place, `_answer_end.py`.
+- Locked by: `test_a_tool_call_that_a_limit_cut_off_is_marked` and `test_a_provider_that_ran_out_of_resources_did_not_finish`.

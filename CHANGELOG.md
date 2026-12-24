@@ -107,6 +107,12 @@ Until 1.0, a minor version can include breaking changes.
   Before, Hachi called it an empty reply and told you to send the same message again.
 - When a model's thinking uses up `agent.max_tokens`, Hachi names that limit instead of saying that the reply was empty, and it says when a conversation has filled the model's context window.
 - A skill edit that the model didn't finish is refused, instead of being offered as the whole new file.
+- Hachi doesn't follow a redirect of a model's server any more, because your key would go to the new address.
+  It names that address instead, so that you can set it.
+- An error of a provider that repeats your API key is shown and logged without the key, whatever format the key has.
+- Servers that leave out the space after `data:` in a stream work.
+- A tool call that was cut off at the end of the context window doesn't run any more.
+- When a server doesn't know the address, Hachi says to check `base_url`, instead of saying that the model is old.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

@@ -10,6 +10,9 @@ if TYPE_CHECKING:
 _DECLINED = frozenset({"refusal", "content_filter"})
 _OUT_OF_TOKENS = frozenset({"max_tokens", "length"})
 _WINDOW_FULL = "model_context_window_exceeded"
+# A limit ended the answer, also in the middle of a tool call.
+OUT_OF_ROOM = _OUT_OF_TOKENS | {_WINDOW_FULL}
+_OUT_OF_RESOURCES = "insufficient_system_resource"
 
 
 def was_declined(response: LLMResponse) -> bool:
@@ -27,7 +30,12 @@ def filled_window(response: LLMResponse) -> bool:
     return response.stop_reason == _WINDOW_FULL
 
 
+def lacked_resources(response: LLMResponse) -> bool:
+    """Return whether the server gave up, as DeepSeek says it."""
+    return response.stop_reason == _OUT_OF_RESOURCES
+
+
 def is_whole(response: LLMResponse) -> bool:
     """Return whether the model wrote its answer to the end."""
-    ends = (was_declined, reached_token_limit, filled_window)
+    ends = (was_declined, reached_token_limit, filled_window, lacked_resources)
     return not response.interruption and not any(ended(response) for ended in ends)
