@@ -6925,3 +6925,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: It prints `read_ending(response).as_one_text()`, like every other chat.
 - Avoid: Never show the reply of the engine without `read_ending`.
 - Locked by: `test_the_plain_terminal_chat_says_what_to_do`.
+
+### BB-655: An answer that begins like one of Hachi's markers was taken for a stopped turn
+
+- Symptom: You asked for a subject line, and the model wrote "[DECLINED] Team sync, Friday 3 pm".
+  `hachi run` exited 1, the web chat said that the model declined, an OpenAI client got an error without the text, and the next message had nothing to refer to.
+  The same happened with an answer that begins with `[CANCELLED]` or quotes the note at the end of a cut-off answer.
+- Root cause: Every surface reads how a turn ended from the text of the reply, and the model's own text went into the reply as it was.
+- Fix: `quote_markers` puts a backslash before such words when the model wrote them, and `read_ending` and `unquote_markers` take it away again.
+  Where a saved reply is shown as it is, Markdown hides the backslash.
+- Avoid: When text carries a signal, mark the same words in text from outside, at the one place where it comes in.
+- Locked by: `tests/integration/test_answers_like_markers.py`.

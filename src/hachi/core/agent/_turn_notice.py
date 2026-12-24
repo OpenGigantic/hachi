@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from hachi.core.agent._turn_outcome import TurnOutcome, stop_detail, turn_outcome
+from hachi.core.agent._turn_outcome import (
+    TurnOutcome,
+    stop_detail,
+    turn_outcome,
+    unquote_markers,
+)
 
 _HAPPENED = {
     TurnOutcome.EMPTY: "The model sent an empty reply.",
@@ -73,7 +78,7 @@ def read_ending(reply: str) -> TurnEnding:
     """Split the reply that the execution loop returned into what a chat shows."""
     outcome = turn_outcome(reply)
     if outcome not in _NEXT_IN_A_CHAT:
-        return TurnEnding(outcome, reply)
+        return TurnEnding(outcome, unquote_markers(reply))
     detail, text = stop_detail(reply, outcome)
     sentences = (what_happened(outcome), _as_sentence(detail), _NEXT_IN_A_CHAT[outcome])
     return TurnEnding(outcome, text, " ".join(filter(None, sentences)))

@@ -39,7 +39,13 @@ from hachi.cli.stop_signals import (
     stop_as_with_ctrl_c,
 )
 from hachi.cli.waiting_notice import WaitingNotice
-from hachi.core.agent import TOOL_THREAD_PREFIX, TurnOutcome, read_ending, turn_outcome
+from hachi.core.agent import (
+    TOOL_THREAD_PREFIX,
+    TurnOutcome,
+    read_ending,
+    turn_outcome,
+    unquote_markers,
+)
 from hachi.core.config import permissions_in_force
 from hachi.core.sessions import SessionStore
 from hachi.core.storage import is_damage
@@ -412,7 +418,7 @@ def _run_once(prompt: str) -> None:
     if outcome is not TurnOutcome.EMPTY:
         # Raw echo (not console.print): keep stdout unwrapped and ANSI-free so the
         # reply pipes cleanly into `jq`, files, and downstream commands.
-        typer.echo(response)
+        typer.echo(unquote_markers(response))
     if outcome is not TurnOutcome.FINISHED:
         _say_notice(explain(outcome, tools_ran=tools_ran))
         raise typer.Exit(run_status(outcome))

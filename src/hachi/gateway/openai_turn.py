@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import anyio
 
-from hachi.core.agent import TurnOutcome, what_happened
+from hachi.core.agent import TurnOutcome, unquote_markers, what_happened
 from hachi.core.events import TEXT_STREAM, TOOL_CALL_STARTED, USAGE_UPDATED
 from hachi.gateway._turn_log import REQUEST_SURFACE
 from hachi.gateway.control_plane import (
@@ -218,7 +218,7 @@ def _read_answer(work: asyncio.Task[dict[str, Any]], events: _TurnEvents) -> Ans
         is_limit = outcome is TurnOutcome.SPENDING_LIMIT
         reason = result.get("notice") if is_limit else what_happened(outcome)
         raise ChatCompletionError(str(reason), http_status=status, code=code, may_retry=False)
-    text = str(result.get("response") or "")
+    text = unquote_markers(str(result.get("response") or ""))
     is_cut_off = outcome in {TurnOutcome.CUT_OFF, TurnOutcome.WINDOW_FULL}
     return Answer(text, is_cut_off, openai_usage(events.counts))
 

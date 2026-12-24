@@ -801,7 +801,7 @@ class ExecutionLoop:
         if note := unfinished_note(response):
             logger.warning("Final answer isn't whole (stop_reason=%s)", response.stop_reason)
             self.on_event("text_delta", {"text": note})  # BB-374
-        return answer + note
+        return _turn_outcome.quote_markers(answer) + note
 
     def _budget_exceeded(self) -> str | None:
         """Return a reason string if a per-session budget cap is hit, else None."""

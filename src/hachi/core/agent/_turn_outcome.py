@@ -1,11 +1,13 @@
 """How a turn ended, read from the reply that the execution loop returned.
 
 The loop doesn't raise when something stops a turn. It returns a reply that starts with
-a marker, or ends with a note when the model's answer isn't whole.
+a marker, or ends with a note when the model's answer isn't whole. When the model writes
+the same words itself, the reply has a backslash before them, which Markdown doesn't show.
 """
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -71,6 +73,29 @@ _PREFIXES = {
     "[CANCELLED]": TurnOutcome.CANCELLED,
     "[WORKFLOW SUSPENDED]": TurnOutcome.SUSPENDED,
 }
+
+
+def _build_place_pattern(before: str) -> re.Pattern[str]:
+    """Return the pattern of *before*, where a reply has a marker or a note after it."""
+    markers = "|".join(map(re.escape, _PREFIXES))
+    notes = "|".join(map(re.escape, ("[Response truncated: ", _BROKEN_OFF_NOTE, "[No answer: ")))
+    first = rf"\A{before}(?=\\*(?:{markers}))"
+    last_paragraph = rf"(?:\A|(?<=\n\n)){before}(?=\\*(?:{notes})(?!.*\n\n))"
+    return re.compile(f"{first}|{last_paragraph}", re.DOTALL)
+
+
+_PLACE = _build_place_pattern("")
+_QUOTED_PLACE = _build_place_pattern(r"\\")
+
+
+def quote_markers(answer: str) -> str:
+    """Return a model's *answer* so that nobody takes it for a turn that Hachi ended."""
+    return _PLACE.sub(lambda _: "\\", answer)
+
+
+def unquote_markers(reply: str) -> str:
+    """Return *reply* as the model wrote it."""
+    return _QUOTED_PLACE.sub("", reply)
 
 
 def turn_outcome(reply: str) -> TurnOutcome:
@@ -142,12 +167,17 @@ def declined_reply(response: LLMResponse) -> str:
 
 
 def without_declined(messages: Iterable[Message]) -> list[Message]:
-    """Leave out each message that the model declined to answer, and the reply to it."""
+    """Leave out each message that the model declined to answer, and the reply to it.
+
+    The other replies are as the model wrote them, ready for its history.
+    """
     kept: list[Message] = []
     for message in messages:
-        reply = message.content if message.role == "assistant" else ""
-        if not (isinstance(reply, str) and turn_outcome(reply) is TurnOutcome.DECLINED):
+        reply = message.content
+        if message.role != "assistant" or not isinstance(reply, str):
             kept.append(message)
+        elif turn_outcome(reply) is not TurnOutcome.DECLINED:
+            kept.append(message.model_copy(update={"content": unquote_markers(reply)}))
         elif kept and kept[-1].role == "user":
             kept.pop()
     return kept

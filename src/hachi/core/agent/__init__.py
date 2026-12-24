@@ -54,7 +54,12 @@ if TYPE_CHECKING:
     from hachi.core.agent._tool_time import take_time
     from hachi.core.agent._turn_context import TurnContext
     from hachi.core.agent._turn_notice import TurnEnding, read_ending, what_happened
-    from hachi.core.agent._turn_outcome import TurnOutcome, turn_outcome, without_declined
+    from hachi.core.agent._turn_outcome import (
+        TurnOutcome,
+        turn_outcome,
+        unquote_markers,
+        without_declined,
+    )
 
 _EXPORTS = {
     "SpendCapReachedError": "_background_calls",
@@ -93,6 +98,7 @@ _EXPORTS = {
     "what_happened": "_turn_notice",
     "TurnOutcome": "_turn_outcome",
     "turn_outcome": "_turn_outcome",
+    "unquote_markers": "_turn_outcome",
     "without_declined": "_turn_outcome",
 }
 
@@ -132,6 +138,7 @@ __all__ = [
     "seconds_to_work",
     "take_time",
     "turn_outcome",
+    "unquote_markers",
     "what_happened",
     "without_declined",
 ]

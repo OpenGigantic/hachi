@@ -158,10 +158,10 @@ def _change_with_the_agents_tool() -> None:
     "change",
     [_change_with_config_set, _change_with_the_settings_page, _change_with_the_agents_tool],
 )
-@pytest.mark.parametrize("saved", ["", "[provider]\nmodel = 'old'\n"], ids=["none", "no-kind"])
+@pytest.mark.parametrize("saved", [None, "[provider]\nmodel = 'old'\n"], ids=["none", "no-kind"])
 def test_a_model_is_saved_with_the_provider_that_it_is_for(
     change: Callable[[], None],
-    saved: str,
+    saved: str | None,
     chosen: ModelServer,
     start_server: Callable[[], ModelServer],
     boot: Callable[[], AgentSession],
@@ -169,9 +169,10 @@ def test_a_model_is_saved_with_the_provider_that_it_is_for(
 ) -> None:
     """BB-603: with a provider from the environment, the file has no kind or address."""
     elsewhere = start_server()
-    settings = get_hachi_paths().global_config_toml
-    settings.parent.mkdir(parents=True, exist_ok=True)
-    settings.write_text(saved, encoding="utf-8")
+    if saved is not None:
+        settings = get_hachi_paths().global_config_toml
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(saved, encoding="utf-8")
     monkeypatch.setenv("HTTPS_PROXY", elsewhere.url)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("OPENAI_API_KEY", OWN_KEY)
