@@ -95,6 +95,16 @@ def test_a_request_that_ollama_would_cut_is_not_sent(ollama: _Ollama) -> None:
     assert refused.value.transient is False
 
 
+def test_a_picture_takes_the_room_of_a_picture_and_not_of_its_encoding(ollama: _Ollama) -> None:
+    """BB-789: a photo of 300 KB counted as 100,000 tokens, so it was never sent."""
+    url = f"data:image/jpeg;base64,{'A' * 400_000}"
+    photo = Message(role="user", content=[{"type": "image_url", "image_url": {"url": url}}])
+
+    assert _client(ollama).generate([photo]).content == "Hi."
+    with pytest.raises(ProviderReplyError, match="4,096 tokens"):
+        _client(ollama).generate([photo, photo, photo])
+
+
 def test_the_next_message_goes_through_once_ollama_gives_more(ollama: _Ollama) -> None:
     client = _client(ollama)
     with pytest.raises(ProviderReplyError):

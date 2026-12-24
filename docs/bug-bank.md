@@ -8225,3 +8225,19 @@ The agent pays far more attention to a comment beside the function than to a doc
   A line break in a cell of a workbook no longer looks like the next row.
 - Avoid: When a rule refuses the usual way to do a common task, offer a safe way, and name it in the refusal.
 - Locked by: `tests/unit/tools/test_file_query.py`
+
+### BB-789: A picture that the provider refused could end every later message of a chat
+
+- Symptom: After `view_image`, each message failed, even "What is 2+2?".
+  It happened when the server answered with the status 413, 500, or 403, or with an error in the stream.
+  A picture that Claude couldn't read did the same.
+  A photo of a normal size never reached a model in Ollama, and `view_image` said that no vision model is configured.
+- Root cause: A picture stays in the history of its chat, and only four statuses counted as a refusal (BB-774).
+  What a provider refused was remembered for one turn, because a client lives for one turn.
+  The Ollama client counted the encoded picture as text.
+- Fix: `PictureMemory` belongs to the chat, and all clients use it.
+  After a refusal, it tries the newest picture alone, then the others without it, and then none, and keeps what worked.
+  A status 500 counts only when it comes twice, because any failure can have it.
+  Ollama's check counts 1,600 tokens for a picture, and `view_image` says why the vision model failed.
+- Avoid: What stays in the history of a chat must not be able to end the chat.
+- Locked by: `test_refused_pictures.py`, `test_ollama_context.py`, and `test_vision_routing_gate.py`

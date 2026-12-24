@@ -650,3 +650,4 @@ tests/integration/test_finding_tools.py,Tools & Integrations
 tests/integration/test_rate_limits.py,LLM & Providers
 tests/unit/core/agent/test_tool_arguments.py,Agent Orchestration
 tests/unit/tools/test_file_query.py,Files & Workspace
+tests/integration/test_refused_pictures.py,LLM & Providers

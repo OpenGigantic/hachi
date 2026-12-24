@@ -15,6 +15,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from hachi.core.llm._client import Message, OpenAICompatibleClient
+from hachi.core.llm._pictures import PICTURE_TOKENS, find_urls
 from hachi.core.llm._provider_reply import ProviderReplyError
 
 if TYPE_CHECKING:
@@ -73,7 +74,9 @@ class OllamaClient(OpenAICompatibleClient):
     ) -> tuple[dict[str, str], dict[str, Any]]:
         headers, payload = super()._build_request(messages, system_prompt, tools, dynamic_system)
         size = len(json.dumps(payload, ensure_ascii=False).encode("utf-8", "surrogatepass"))
-        needed = size // _BYTES_PER_TOKEN + _ANSWER_TOKENS
+        pictures = find_urls(payload["messages"])
+        size -= sum(map(len, pictures))
+        needed = size // _BYTES_PER_TOKEN + len(pictures) * PICTURE_TOKENS + _ANSWER_TOKENS
         length = self.context_window()
         if length is not None and needed > length:
             self._context_length = None  # The person may change it before the next message.
