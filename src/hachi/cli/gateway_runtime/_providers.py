@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import date as _date
 from typing import TYPE_CHECKING, Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
+from hachi.cli.gateway_runtime._turn_costs import read_turn_costs
 from hachi.core.config import ResolvedConfig, load_effective_config
 from hachi.core.llm import today_utc_str
 from hachi.core.providers.registry import ProviderRegistry
@@ -87,8 +87,8 @@ class _ProvidersMixin(_RuntimeBase):
     def get_spend(self, session_id: str | None = None) -> dict[str, Any]:
         """Return per-turn token/cost rows, compaction events, and model totals.
 
-        Best-effort aggregation: scans the last 500 runtime events for
-        ``usage.updated`` events (cumulative counters) and builds per-turn deltas.
+        Best-effort aggregation: reads the turns from the last 500 runtime events
+        (see ``read_turn_costs``).
         Compaction events (``memory.compaction``) are surfaced as ``tidies``.
         ``models`` is a single entry from the current config + snapshot_usage().
 
@@ -109,38 +109,15 @@ class _ProvidersMixin(_RuntimeBase):
 
         events = agent.snapshot_runtime_events(limit=500)
 
-        turns: list[dict[str, Any]] = []
+        turns: list[dict[str, Any]] = [
+            {"n": number, "inT": 0, "out": turn.tokens, "cost": round(turn.cost_usd, 4)}
+            for number, turn in enumerate(read_turn_costs(events), start=1)
+        ]
         tidies: list[dict[str, Any]] = []
-        prev_total_tokens: float = 0.0
-        prev_total_cost: float = 0.0
-        turn_idx = 0
 
         for event in events:
             event_name = event.name
             payload = event.payload or {}
-
-            # Per-turn rows from usage.updated events (cumulative → delta).
-            if event_name == "usage.updated":
-                total_tokens = float(payload.get("total_tokens", 0) or 0)
-                total_cost = float(payload.get("estimated_cost_usd", 0) or 0)
-
-                delta_tokens = total_tokens - prev_total_tokens
-                delta_cost = total_cost - prev_total_cost
-
-                if delta_tokens > 0 or delta_cost > 0:
-                    turn_idx += 1
-                    # NOTE: Per-turn input/output split not available; out = delta.
-                    turns.append(
-                        {
-                            "n": turn_idx,
-                            "inT": 0,
-                            "out": int(delta_tokens),
-                            "cost": round(delta_cost, 4),
-                        }
-                    )
-
-                prev_total_tokens = total_tokens
-                prev_total_cost = total_cost
 
             # Compaction events → tidy rows.
             # Real event name from events/_taxonomy.py: "memory.compaction" (COMPACTION).
@@ -245,7 +222,7 @@ class _ProvidersMixin(_RuntimeBase):
         Returns:
             Dict in the shape of ``DailySpendResponse``.
         """
-        today = _date.today().isoformat()
+        today = today_utc_str()  # The ledger's day, which isn't always the local one (BB-675).
         store = SessionStore()
         try:
             spent = store.get_daily_spend(today)

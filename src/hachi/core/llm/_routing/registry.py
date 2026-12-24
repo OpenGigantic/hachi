@@ -17,7 +17,7 @@ from hachi.core.llm._routing.capability import Capability
 from hachi.core.llm._routing.descriptor import ModelDescriptor, Pricing
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from hachi.core.providers.registry import ProviderRegistry
 
@@ -95,13 +95,19 @@ class ModelRegistry:
     # ------------------------------------------------------------------
 
     @classmethod
-    def build(cls, config: object, providers: ProviderRegistry | None) -> ModelRegistry:
+    def build(
+        cls,
+        config: object,
+        providers: ProviderRegistry | None,
+        warn: Callable[[str], None] = logger.warning,
+    ) -> ModelRegistry:
         """Seed a registry from bundled defaults, provider discovery, and config overrides.
 
         Args:
             config: A :class:`~hachi.core.config.ResolvedConfig`-compatible object.
                     Only ``config.routing.model_overrides`` is consumed.
             providers: A :class:`~hachi.core.providers.registry.ProviderRegistry`.
+            warn: Takes one line for each mistake in what the user says about models.
 
         Returns:
             A populated :class:`ModelRegistry`.
@@ -117,7 +123,7 @@ class ModelRegistry:
             override_path = get_hachi_paths().config_dir / "model-registry.json"
         except Exception:
             override_path = None
-        for descriptor in load_model_registry_json(override_path=override_path):
+        for descriptor in load_model_registry_json(override_path, warn):
             reg.register(descriptor)
 
         # 2. Provider-advertised models (override bundled).
@@ -139,10 +145,22 @@ class ModelRegistry:
 
         # 3. Config overrides (highest precedence).
         routing = getattr(config, "routing", None)
-        for descriptor in read_overrides(getattr(routing, "model_overrides", []), reg.get):
+        entries = getattr(routing, "model_overrides", [])
+        for descriptor in read_overrides(entries, reg.get, warn):
             reg.register(descriptor)
 
         return reg
+
+
+def find_model_mistakes(config: object) -> tuple[str, ...]:
+    """Return what Hachi can't use of what the user says about models, a line for each mistake.
+
+    Args:
+        config: The settings, as for :meth:`ModelRegistry.build`.
+    """
+    mistakes: list[str] = []
+    ModelRegistry.build(config, None, mistakes.append)
+    return tuple(mistakes)
 
 
 def _closest_to(model_id: str, models: Iterable[ModelDescriptor]) -> ModelDescriptor | None:

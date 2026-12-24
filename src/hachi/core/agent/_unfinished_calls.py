@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from hachi.core.agent._prompt_cache import KnownCall, density_of, remember_call
 from hachi.core.agent._spend_guard import estimate_usage
 from hachi.core.llm import (
+    ModelCallStoppedError,
     TokenUsage,
     UnfinishedCall,
     keep_what_arrived,
@@ -27,33 +28,56 @@ from hachi.core.llm import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
+    from hachi.core.agent._spend_guard import Refusal
     from hachi.core.llm import CostTracker, LLMResponse, LoggedRequest
+
+
+class TryRefusedError(ModelCallStoppedError):
+    """A cap has no room for another try of a model call, so nothing repeats it."""
 
 
 @contextmanager
 def count_unfinished_calls(
     record: Callable[[str, TokenUsage], object] | None,
     estimate: Callable[[UnfinishedCall], TokenUsage],
+    refuse: Callable[[], str | None],
 ) -> Iterator[list[LoggedRequest]]:
     """Record each billed request of this block, except the one that its reply came from.
 
     Args:
         record: Takes the model and what it used. Without it, nothing is recorded.
         estimate: Returns what an unfinished call used.
+        refuse: Returns why no other request may be sent, or None. It is asked before each
+            one after the first, when the ones before it are recorded.
 
     Yields:
         The requests that the block sends. When it ends without an error, its reply came
         from the last one.
+
+    Raises:
+        TryRefusedError: *refuse* gave a reason.
     """
+    seen = 0
+
+    def _record_up_to(end: int) -> None:
+        nonlocal seen
+        ended, seen = requests[seen:end], end
+        if record is not None:
+            for call in unfinished_calls(ended):
+                record(call.model, estimate(call))
+
+    def _before_another() -> None:
+        _record_up_to(len(requests))
+        if reason := refuse():
+            raise TryRefusedError(reason)
+
     has_reply = False
-    with log_requests() as requests:
+    with log_requests(_before_another) as requests:
         try:
             yield requests
             has_reply = True
         finally:
-            if record is not None:
-                for call in unfinished_calls(requests[:-1] if has_reply else requests):
-                    record(call.model, estimate(call))
+            _record_up_to(len(requests) - has_reply)
 
 
 class ChatCalls:
@@ -63,13 +87,20 @@ class ChatCalls:
     one repeats its prompt.
     """
 
-    def __init__(self, get_tracker: Callable[[], CostTracker | None]) -> None:
+    def __init__(
+        self,
+        get_tracker: Callable[[], CostTracker | None],
+        refuse: Callable[[dict[str, Any]], Refusal | None],
+    ) -> None:
         """Start without any call.
 
         Args:
             get_tracker: Returns what counts the loop's spending, if anything does.
+            refuse: Returns the cap that a request doesn't fit under, if any.
         """
+        self._refusal: Refusal | None = None
         self._get_tracker = get_tracker
+        self._refuse = refuse
         self._known: dict[str, KnownCall] = {}
 
     def ask(
@@ -85,8 +116,10 @@ class ChatCalls:
             **request: The other arguments for *send*.
 
         Raises:
-            Exception: Whatever *send* raises before any text has arrived.
+            Exception: Whatever *send* raises before any text has arrived. When a cap has
+                no room for another try, ``take_refusal`` returns it.
         """
+        self._refusal = None
         asked_at = time.monotonic()
         tracker = self._get_tracker()
         record = None if tracker is None else partial(tracker.record, feature="chat")
@@ -97,7 +130,11 @@ class ChatCalls:
                 self._remember(call.model, request, call.usage, asked_at)
             return used
 
-        with count_unfinished_calls(record, _estimate) as requests:
+        def _refuse_another() -> str | None:
+            self._refusal = self._refuse(request)
+            return self._refusal.reason if self._refusal else None
+
+        with count_unfinished_calls(record, _estimate, _refuse_another) as requests:
             response = keep_what_arrived(send, on_delta, **request)
         if response is None:
             return response  # A client can fail without an error, and the loop says so.
@@ -109,6 +146,11 @@ class ChatCalls:
         if requests:
             self._remember(requests[-1].model, request, response.usage, asked_at)
         return response
+
+    def take_refusal(self) -> Refusal | None:
+        """Return the cap that kept the last call from being tried again, once."""
+        refusal, self._refusal = self._refusal, None
+        return refusal
 
     def _remember(
         self, model: str, request: Mapping[str, Any], usage: TokenUsage, asked_at: float

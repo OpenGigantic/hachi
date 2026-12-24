@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import Iterator
+from datetime import UTC, date, datetime
+
 import pytest
 
+from hachi.core.llm import today_utc_str
 from tests.integration.gateway_restarts import CONNECT, run_gateway
 from tests.integration.model_server import ModelServer, configure
 
@@ -69,3 +74,32 @@ def test_a_variable_that_cannot_be_a_cap_is_named_and_the_settings_still_load(
     assert (config.status_code, today.status_code) == (200, 200)
     assert DAILY in today.json()["caps_notice"]
     assert chat.status_code >= 400, "a conversation starts without the cap"
+
+
+@pytest.fixture
+def another_date(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Move this computer to a time zone where today's date isn't the UTC date."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("Windows can't change the time zone of one process")
+    # 14 hours ahead of UTC, or 11 behind it. Etc/GMT names have the opposite sign.
+    monkeypatch.setenv("TZ", "Etc/GMT-14" if datetime.now(UTC).hour >= 12 else "Etc/GMT+11")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.usefixtures("another_date")
+def test_the_day_of_the_page_is_the_day_that_the_cap_counts(chosen: ModelServer) -> None:
+    """BB-675: the page showed $0 while the cap already refused every call."""
+    configure(chosen, "openai-compatible", "gpt-4o")
+
+    with run_gateway() as gateway:
+        gateway.post(gateway.open_session(), "Hello")
+        today = gateway.http.get("/spend/daily").json()
+        overview = gateway.http.get("/spend").json()
+
+    assert date.today().isoformat() != today_utc_str()
+    assert today["date"] == today_utc_str()
+    assert today["spent_usd"] > 0
+    assert overview["cumulative_usd"] == pytest.approx(today["spent_usd"])

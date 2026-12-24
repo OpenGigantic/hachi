@@ -8,6 +8,18 @@ Until 1.0, a minor version can include breaking changes.
 
 ### Fixed
 
+- Chats, `hachi run` processes, and sub-agents that work at the same time share one daily cap: each call counts for all of them as soon as it ends.
+  A call counts on the UTC day on which it ends, no longer on the day its turn ends.
+- A price that you gave a model also counts for titles, facts, and summaries, so a cost cap stops them too.
+- A price that can't be used, such as -1 or `nan`, no longer turns the cost caps off.
+  Hachi ignores the entry and names it in `hachi run`, `hachi config-validate`, and `hachi doctor`.
+- `hachi run` says when a cost cap can't stop the model because Hachi doesn't know its price.
+- A conversation or a day with an impossible saved cost, such as an infinite one, works again after a restart.
+- The Spend page shows what was spent today by the UTC date, which is the day that the daily cap counts.
+  Before, it could show $0 while the cap already refused every call.
+- A cap is checked again before a call that broke off is repeated, and before a fallback model is asked.
+- The spending overview (`GET /spend`) has one row for each turn, with only what that turn cost.
+  Before, a stopped turn's cost was in the next row, and the first row after a restart had the cost of the whole conversation.
 - Ctrl+C, `SIGTERM`, or a closing window in the middle of an answer no longer loses the question, the text, the digest, and the cost of the turn.
   Hachi stops the turn, saves it, and then leaves, most often within a second.
 - After a power cut or a kill, the next start saves the digest of the conversation, so that later chats recall it.

@@ -13,9 +13,15 @@ function runs.
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from typing import Annotated
+
+from pydantic import BaseModel, Field, PositiveInt
 
 from hachi.core.llm._routing.capability import Capability
+
+# No model costs a million dollars for a million tokens. Below that limit, the cost of a
+# call is always a number that a cap can be compared with (BB-672).
+Rate = Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)]
 
 
 class Pricing(BaseModel):
@@ -30,12 +36,12 @@ class Pricing(BaseModel):
     ``long_prompt_mult`` times.
     """
 
-    input_per_mtok: float
-    output_per_mtok: float
-    cache_read_mult: float = 0.1
-    cache_write_mult: float = 1.25
-    long_prompt_tokens: int | None = None
-    long_prompt_mult: float = 1.0
+    input_per_mtok: Rate
+    output_per_mtok: Rate
+    cache_read_mult: Rate = 0.1
+    cache_write_mult: Rate = 1.25
+    long_prompt_tokens: PositiveInt | None = None
+    long_prompt_mult: Rate = 1.0
 
 
 class ModelDescriptor(BaseModel):
@@ -64,8 +70,8 @@ class ModelDescriptor(BaseModel):
     id: str
     provider: str
     capabilities: frozenset[Capability]
-    context_window: int
-    max_output: int
+    context_window: PositiveInt
+    max_output: PositiveInt
     pricing: Pricing | None = None
     supports_tools: bool = True
     supports_streaming: bool = True

@@ -197,7 +197,7 @@ def forget_conversations_before(stores: Stores, cutoff_iso: str) -> int:
     Returns:
         How many conversations were deleted.
     """
-    session_ids = stores.sessions.read_ids_before(cutoff_iso)
+    session_ids = stores.sessions.links.find_started_before(cutoff_iso)
     stores.sessions.turns.drop_replies(session_ids)
     deleted = stores.sessions.delete_sessions_before(cutoff_iso)
     _forget_leftovers(stores, session_ids, with_facts=False)

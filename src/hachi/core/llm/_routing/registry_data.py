@@ -18,10 +18,15 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from pydantic import ValidationError
 
 from hachi.core.llm._routing.capability import Capability
 from hachi.core.llm._routing.descriptor import ModelDescriptor, Pricing
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -32,15 +37,27 @@ _CAPABILITY_MAP: dict[str, Capability] = {c.name: c for c in Capability}
 _DEPRECATED_TIER_PENALTY = 200
 
 
+# What an entry can also hold, for people and for routing.
+_OTHER_KEYS = {"status", "display_name", "supports_prompt_caching"}
+_MODEL_KEYS = ModelDescriptor.model_fields.keys() - {"pricing"}
+_KNOWN_KEYS = _MODEL_KEYS | Pricing.model_fields.keys() | _OTHER_KEYS
+
+
 def parse_entry(
-    entry: dict[str, Any], source: str = "model-registry.json"
+    entry: dict[str, Any],
+    source: str = "model-registry.json",
+    warn: Callable[[str], None] = logger.warning,
 ) -> ModelDescriptor | None:
-    """Return the model that an entry describes, or None with a warning if it can't be read.
+    """Return the model that an entry describes, or None with a warning if it can't be used.
 
     Args:
         entry: One entry of the list in ``model-registry.json``.
         source: Where the entry comes from, for the warning.
+        warn: Takes one line for each mistake.
     """
+    about = f"{source}: the entry for {entry.get('id')!r}"
+    if unknown := sorted(entry.keys() - _KNOWN_KEYS):
+        warn(f"{about} has keys that Hachi doesn't know: {', '.join(unknown)}")
     try:
         raw_caps: list[str] = entry.get("capabilities", [])
         caps: frozenset[Capability] = frozenset(
@@ -48,42 +65,42 @@ def parse_entry(
         )
         if len(caps) != len(raw_caps):
             unknown = [c for c in raw_caps if c not in _CAPABILITY_MAP]
-            logger.warning("%s: unknown capabilities %s in %s", source, unknown, entry.get("id"))
+            warn(f"{about} has unknown capabilities: {unknown}")
 
-        pricing: Pricing | None = None
-        if "input_per_mtok" in entry and "output_per_mtok" in entry:
-            pricing = Pricing(
-                input_per_mtok=float(entry["input_per_mtok"]),
-                output_per_mtok=float(entry["output_per_mtok"]),
-                cache_read_mult=float(entry.get("cache_read_mult", 0.1)),
-                cache_write_mult=float(entry.get("cache_write_mult", 1.25)),
-                long_prompt_tokens=entry.get("long_prompt_tokens"),
-                long_prompt_mult=float(entry.get("long_prompt_mult", 1.0)),
-            )
-
-        tier_rank: int = int(entry.get("tier_rank", 50))
-        status: str = str(entry.get("status", "active")).lower()
-        if status == "deprecated":
-            tier_rank += _DEPRECATED_TIER_PENALTY
-
-        return ModelDescriptor(
-            id=str(entry["id"]),
-            provider=str(entry.get("provider", "")),
-            capabilities=caps,
-            context_window=int(entry.get("context_window", 128_000)),
-            max_output=int(entry.get("max_output", 4_096)),
-            pricing=pricing,
-            supports_tools=bool(entry.get("supports_tools", True)),
-            supports_streaming=bool(entry.get("supports_streaming", True)),
-            tier_rank=tier_rank,
+        given = {key: value for key, value in entry.items() if key in _KNOWN_KEYS}
+        has_price = "input_per_mtok" in entry and "output_per_mtok" in entry
+        described = ModelDescriptor.model_validate(
+            {
+                "provider": "",
+                "context_window": 128_000,
+                "max_output": 4_096,
+                **given,
+                "id": str(entry["id"]),
+                "capabilities": caps,
+                "pricing": Pricing.model_validate(given) if has_price else None,
+            }
         )
     except (KeyError, TypeError, ValueError) as exc:
-        logger.warning("%s: skipping malformed entry %r: %s", source, entry.get("id"), exc)
+        warn(f"{about} has no effect. {_explain(exc)}")
         return None
+    if str(entry.get("status", "active")).lower() == "deprecated":
+        rank = described.tier_rank + _DEPRECATED_TIER_PENALTY
+        return described.model_copy(update={"tier_rank": rank})
+    return described
+
+
+def _explain(exc: Exception) -> str:
+    """Name each value that Hachi can't use, and say why."""
+    if not isinstance(exc, ValidationError):
+        return str(exc)
+    return ". ".join(
+        f"{error['loc'][0]}: {error['msg']}" for error in exc.errors(include_url=False)
+    )
 
 
 def load_model_registry_json(
     override_path: Path | None = None,
+    warn: Callable[[str], None] = logger.warning,
 ) -> list[ModelDescriptor]:
     """Return a list of :class:`ModelDescriptor` objects from the bundled JSON + user override.
 
@@ -92,38 +109,35 @@ def load_model_registry_json(
             ``None``, ``config_dir/model-registry.json`` is NOT loaded (pure bundled).
             Pass ``get_hachi_paths().config_dir / "model-registry.json"`` at call sites
             that want the full merge.
+        warn: Takes one line for each mistake in the files.
 
     Returns:
         A list of descriptors, with ``status="disabled"`` entries excluded.  Within the
-        list, later entries (user overrides) shadow bundled entries with the same ``id``.
+        list, later entries (user overrides) shadow bundled entries with the same ``id``,
+        unless they can't be used.
     """
-    by_id: dict[str, dict[str, Any]] = {}
+    by_id: dict[str, ModelDescriptor] = {}
 
-    def _load(path: Path) -> None:
+    def _load(path: Path, source: str) -> None:
         if not path.exists():
             return
         try:
             entries = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(entries, list):
-                logger.warning("model-registry.json at %s is not a JSON array; skipped", path)
-                return
-            for entry in entries:
-                if isinstance(entry, dict) and "id" in entry:
-                    by_id[str(entry["id"])] = entry
-        except (json.JSONDecodeError, OSError) as exc:
-            logger.warning("Failed to load model-registry.json from %s: %s", path, exc)
+        except (ValueError, OSError) as exc:
+            warn(f"Failed to load model-registry.json from {path}: {exc}")
+            return
+        if not isinstance(entries, list):
+            warn(f"model-registry.json at {path} is not a JSON array; skipped")
+            return
+        for entry in entries:
+            if not isinstance(entry, dict) or "id" not in entry:
+                warn(f"{source}: skipping an entry, because it needs an id")
+            elif str(entry.get("status", "active")).lower() == "disabled":
+                by_id.pop(str(entry["id"]), None)
+            elif (described := parse_entry(entry, source, warn)) is not None:
+                by_id[described.id] = described
 
-    _load(_BUNDLED_JSON)
+    _load(_BUNDLED_JSON, _BUNDLED_JSON.name)
     if override_path is not None:
-        _load(override_path)
-
-    result: list[ModelDescriptor] = []
-    for entry in by_id.values():
-        status = str(entry.get("status", "active")).lower()
-        if status == "disabled":
-            continue
-        desc = parse_entry(entry)
-        if desc is not None:
-            result.append(desc)
-
-    return result
+        _load(override_path, str(override_path))
+    return list(by_id.values())

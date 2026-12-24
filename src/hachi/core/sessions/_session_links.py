@@ -116,6 +116,18 @@ class SessionLinks:
             self._runs[saved_id] = 1
         return 1
 
+    def find_started_before(self, cutoff_iso: str) -> list[str]:
+        """Return the saved ids of the conversations that started before a time.
+
+        Args:
+            cutoff_iso: The time in ISO format, as for ``SessionStore.delete_sessions_before``.
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id FROM sessions WHERE started_at < ?", (cutoff_iso,)
+            ).fetchall()
+        return [str(row[0]) for row in rows]
+
     def save_surface(self, gateway_id: str, surface: str) -> None:
         """Save where the messages of a gateway session are sent from.
 

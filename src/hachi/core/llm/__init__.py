@@ -74,7 +74,7 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.classifier import classify_turn_capability
     from hachi.core.llm._routing.descriptor import BUNDLED_MODEL_DEFAULTS, ModelDescriptor
     from hachi.core.llm._routing.policy import RoutingPolicy
-    from hachi.core.llm._routing.registry import ModelRegistry
+    from hachi.core.llm._routing.registry import ModelRegistry, find_model_mistakes
     from hachi.core.llm._routing.router import (
         CLIENT_ERRORS,
         ModelRouter,
@@ -83,10 +83,12 @@ if TYPE_CHECKING:
     )
     from hachi.core.llm._routing.snapshot import RoutingSnapshot
     from hachi.core.llm._routing.validate import validate_routing
+    from hachi.core.llm._saved_prices import SavedPrices
     from hachi.core.llm._session_spend import (
         record_last_spend,
         record_late_spend,
         record_session_spend,
+        save_each_call,
     )
     from hachi.core.llm._spend_scope import DailyBudget, SpendScope
     from hachi.core.llm._stop_signal import (
@@ -142,9 +144,11 @@ _EXPORTS = {
     "record_background_usage": "_cost",
     "record_voice_usage": "_cost",
     "today_utc_str": "_cost",
+    "SavedPrices": "_saved_prices",
     "record_last_spend": "_session_spend",
     "record_late_spend": "_session_spend",
     "record_session_spend": "_session_spend",
+    "save_each_call": "_session_spend",
     "DailyBudget": "_spend_scope",
     "SpendScope": "_spend_scope",
     "tool_use_history_block": "_tool_call_metadata",
@@ -161,6 +165,7 @@ _EXPORTS = {
     "ModelDescriptor": "_routing.descriptor",
     "RoutingPolicy": "_routing.policy",
     "ModelRegistry": "_routing.registry",
+    "find_model_mistakes": "_routing.registry",
     "CLIENT_ERRORS": "_routing.router",
     "ModelRouter": "_routing.router",
     "NoRouteError": "_routing.router",
@@ -200,6 +205,7 @@ __all__ = [
     "RouteConstraints",
     "RoutingPolicy",
     "RoutingSnapshot",
+    "SavedPrices",
     "SpendScope",
     "TokenUsage",
     "ToolCall",
@@ -213,6 +219,7 @@ __all__ = [
     "current_stops",
     "explain_address_mistake",
     "filled_window",
+    "find_model_mistakes",
     "find_provider_access",
     "has_logged_requests",
     "identify_provider",
@@ -235,6 +242,7 @@ __all__ = [
     "repair_json",
     "repair_text",
     "resolve_available_models",
+    "save_each_call",
     "server_of",
     "session_background_client",
     "set_chat_model",

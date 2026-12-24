@@ -35,9 +35,9 @@ class DailyBudget:
     read_recorded: Callable[[], float]
 
     def spent_usd(self, session_cost_usd: float) -> float:
-        """Return what has been spent today, including the turn in progress.
+        """Return what has been spent today, in every session and every process.
 
-        A session writes to the ledger when a turn ends, so its cost since then is added
+        A session writes to the ledger when a call ends. What it couldn't write yet is added
         here. If the ledger can't be read, only that cost counts, because a database
         problem shouldn't stop every turn.
 
@@ -73,7 +73,19 @@ class SpendScope:
         self.earlier_usd = 0.0
         self._turn_start: CostSnapshot | None = None
         self._shown_warnings: set[str] = set()
-        self._lock = threading.Lock()
+        # Saves what the session has spent. A session with a database sets it.
+        self.save: Callable[[], None] | None = None
+        # Held while the ledger and ``recorded_usd`` change, so that a reader who holds it
+        # doesn't count a call that is being saved twice, or not at all.
+        self.saving = threading.RLock()
+
+    def save_call(self) -> None:
+        """Save what the session has spent, now that a call has ended.
+
+        The daily cap of every other session, also in another process, then counts it.
+        """
+        if self.save is not None:
+            self.save()
 
     def begin_turn(self, spent: CostSnapshot) -> CostSnapshot:
         """Start a session turn at *spent*, and return it.
@@ -111,7 +123,7 @@ class SpendScope:
             read_total_usd: Returns the session's total cost.
             write: Adds an amount in USD to the ledger.
         """
-        with self._lock:
+        with self.saving:
             total_usd = read_total_usd()
             if total_usd > self.recorded_usd:
                 write(total_usd - self.recorded_usd)
@@ -119,7 +131,7 @@ class SpendScope:
 
     def claim_warning(self, message: str) -> bool:
         """Return whether the session has not shown *message* yet, and mark it as shown."""
-        with self._lock:
+        with self.saving:
             is_first = message not in self._shown_warnings
             self._shown_warnings.add(message)
             return is_first

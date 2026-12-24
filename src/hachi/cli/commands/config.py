@@ -28,6 +28,7 @@ from hachi.core.config import (
     save_permission_tier,
     use_provider_in_force,
 )
+from hachi.core.llm import find_model_mistakes
 from hachi.gateway.workspace import get_workspace_dir
 
 if TYPE_CHECKING:
@@ -135,7 +136,10 @@ def _check_effective_config(paths: HachiPaths) -> list[dict[str, Any]]:
         key_ok, key_msg = True, "A key was found, or this server needs none."
     report = validate_config(cfg, provider_key_ok=key_ok, provider_key_detail=key_msg)
     checks: list[dict[str, Any]] = report["checks"]
-    return checks
+    return checks + [
+        {"name": "model_descriptions", "ok": False, "detail": mistake}
+        for mistake in find_model_mistakes(cfg)
+    ]
 
 
 def config_validate(

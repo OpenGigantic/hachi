@@ -15,9 +15,11 @@ import pytest
 from hachi.core.agent import (
     DirectSpending,
     ExecutionLoop,
+    SpendCapReachedError,
     SubAgentMemory,
     ToolRegistry,
     TurnContext,
+    cap_title_client,
 )
 from hachi.core.llm import (
     AnthropicClient,
@@ -399,6 +401,48 @@ def test_an_answer_that_a_second_try_replaces_is_counted_too(
     assert (len(provider.asked), tracker.snapshot().call_count) == (2, 2)
 
 
+@both_protocols
+def test_a_cap_that_fits_one_try_allows_no_second_one(
+    provider: _Provider, build: Callable[[_Provider], BaseLLMClient]
+) -> None:
+    """BB-676: the cap was checked once for a step, and three tries went out."""
+    tracker = CostTracker()
+    provider.steps = [_begin("thinking"), _begin("thinking")]
+    loop = _loop(build(provider), tracker)
+    loop.max_tokens = 8_000  # A try can use 1,600 tokens of the prompt and 4,096 of output.
+
+    answer = loop.run()
+    loop.shutdown()
+
+    assert answer.startswith("[BUDGET LIMIT REACHED] session token cap of 8,000 tokens")
+    assert (len(provider.asked), tracker.snapshot().call_count) == (1, 1)
+
+
+def test_a_cap_that_fits_one_try_allows_no_fallback(provider: _Provider) -> None:
+    tracker = CostTracker()
+    provider.steps = [_begin("thinking")]
+    loop = _loop(_chain(_openai(provider, CHEAP), _openai(provider, DEAR)), tracker)
+    loop.max_tokens = 8_000
+
+    answer = loop.run()
+    loop.shutdown()
+
+    assert "session token cap" in answer
+    assert _calls(tracker) == {CHEAP: 1}
+
+
+def test_a_failure_that_costs_nothing_leaves_room_for_the_next_try(provider: _Provider) -> None:
+    tracker = CostTracker()
+    provider.steps = [_fail]
+    loop = _loop(_openai(provider), tracker)
+    loop.max_tokens = 8_000
+
+    assert loop.run() == "Noted."
+    loop.shutdown()
+
+    assert len(provider.asked) == 2
+
+
 def test_the_first_model_and_its_fallback_are_both_counted(provider: _Provider) -> None:
     """BB-556: the first model had thought for a while before its connection broke."""
     tracker = CostTracker()
@@ -481,6 +525,21 @@ def test_an_answer_in_one_piece_that_breaks_off_is_counted_each_time(
         _look(DirectSpending(tracker), build(provider))
 
     assert tracker.snapshot().call_count == len(provider.asked)
+
+
+def test_a_cap_is_checked_before_each_try_of_a_call_outside_a_turn(provider: _Provider) -> None:
+    """BB-676: a call for a title or for facts could go out three times under one check."""
+    provider.steps = [_begin(), _begin()]
+    tracker = CostTracker()
+    policy = RetryPolicy(max_attempts=3, backoff_base_s=0.0)
+    client = ResilientClient(_openai(provider), policy, HealthRecorder("first", policy), [])
+    capped = cap_title_client(client, tracker, (8_000, 0.0))
+
+    with pytest.raises(SpendCapReachedError, match="session token cap"):
+        capped.generate([Message(role="user", content=QUESTION * 2)])
+
+    assert (len(provider.asked), tracker.snapshot().call_count) == (1, 1)
+    assert capped.refusal is not None
 
 
 @both_protocols

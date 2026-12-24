@@ -7145,3 +7145,98 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The one function that answers for a failed turn takes them out for the log and the client alike.
 - Avoid: Clean a message where it leaves the process, not in each place that writes one.
 - Locked by: `test_a_key_that_hachi_did_not_send_is_not_shown_either`.
+### BB-670: Turns that ran at once could each spend the whole daily cap
+
+- Symptom: With a daily cap of $5, one chat stopped at $3.85, four chats of one gateway spent $15.42, and three `hachi run` processes $11.44.
+- Root cause: A session wrote to the daily ledger when a turn ended.
+  `DailyBudget.spent_usd` added only the session's own open turn, so nobody counted the open turns of the others.
+- Fix: `save_each_call` makes the cost tracker save the session's total after each call, with the same `record_session_spend` that ran at the end of a turn.
+  It writes only what is new, so nothing counts twice.
+  `SpendScope.saving` keeps a sub-agent from reading the ledger in the middle of a save.
+- Avoid: A limit that several workers share must read what all of them have used, not only what they reported when they finished.
+- Locked by: `tests/integration/test_spending_side_by_side.py`, `tests/unit/core/llm/test_session_spend.py`.
+
+### BB-671: Titles, facts, and summaries ignored the price that people gave a model
+
+- Symptom: With a price in `[[routing.model_overrides]]` or in `model-registry.json`, calls outside of a turn counted as $0.
+  `hachi session retitle --force` spent $1.54 under a daily cap of $0.50, and nothing of it was in the ledger.
+- Root cause: BB-598 gave the prices to the model registry of a session.
+  `cap_job_client` and `record_background_usage` had no registry and used the bundled prices.
+- Fix: `SavedPrices` reads both places, and is what a call outside a session is priced by.
+  A session's background calls are counted at the price that its caps used.
+- Avoid: When you price a call, say whose prices count.
+  Check that the refusal and the ledger use the same ones.
+- Locked by: `tests/integration/test_prices_of_background_calls.py`.
+
+### BB-672: A price of -1 or nan turned the cost caps off
+
+- Symptom: With `input_per_mtok = -1` or `nan` in `[[routing.model_overrides]]`, no cost cap stopped the model, and nothing said so.
+  With `1e308`, the day's total became infinite.
+  A mistake in `model-registry.json` also took away the price that Hachi knows for that model.
+- Root cause: `parse_entry` only checked that a price is a number.
+  A negative price lowers the total with each call, and no comparison with NaN is true.
+- Fix: `Pricing` and `ModelDescriptor` accept only prices and factors from 0 to 1,000,000 and sizes above 0.
+  An entry with another value has no effect, so what Hachi knew before still counts.
+- Avoid: Check the range of each number that a limit is compared with where it enters, not only its type.
+- Locked by: `test_an_entry_with_an_unusable_value_has_no_effect` and `test_a_mistake_in_the_registry_file_leaves_the_known_price`.
+
+### BB-673: Only the log named a price that had no effect
+
+- Symptom: A typo in a price, or a cap that can't stop a model without a price, showed up in the log and the web UI.
+  `hachi run` said nothing, and `hachi config-validate` and `hachi doctor` said that everything was fine.
+- Root cause: The mistakes went straight to a logger, and the event `budget.unenforced` went to a listener that drops it.
+- Fix: `find_model_mistakes` returns the same lines, and the three commands show them.
+  `hachi run` also prints the message of the event.
+- Avoid: When a setting has no effect, say so on each surface that the user starts Hachi from.
+- Locked by: `tests/integration/test_mistakes_in_prices.py`.
+
+### BB-674: One impossible cost in the database broke the caps from then on
+
+- Symptom: After a price such as `1e308` was corrected, every chat was still refused with "~$inf".
+  After a negative price, a chat could spend more than its cap.
+- Root cause: The totals in `sessions.db` were added to and compared as they were.
+- Fix: `repair_saved_costs` sets a cost that is negative, infinite, or beyond any price to $0 when the database is opened, and logs it.
+- Avoid: When you stop accepting a bad value, also look at the places where it was saved before.
+- Locked by: `tests/unit/core/sessions/test_saved_costs.py`.
+
+### BB-675: The web UI showed $0 while the daily cap refused every call
+
+- Symptom: Where the local date isn't the UTC date, `GET /spend/daily` and the web UI said that nothing was spent today.
+  The daily cap counted the right amount and stopped the chats.
+- Root cause: `get_spend_daily` looked up the local date, and the ledger is kept by the UTC date (BB-56).
+- Fix: It uses `today_utc_str`, like every other reader of the ledger.
+- Avoid: Get the day of the ledger from `today_utc_str` only.
+  To test a date, use a time zone in which it differs.
+- Locked by: `test_the_day_of_the_page_is_the_day_that_the_cap_counts`.
+
+### BB-676: A cap that fits one call let three tries go out
+
+- Symptom: When an answer broke off before its text, Hachi tried the call up to three times.
+  With a cap of $1.50, that was billed at $1.87.
+- Root cause: The caps were checked once for each step, and the tries are repeated below that check: in the loop, in `ResilientClient`, and in the provider's SDK.
+- Fix: `log_requests` sees every request, so it asks before each one after the first.
+  `count_unfinished_calls` records the broken tries at that point and checks the caps again.
+  `TryRefusedError` is a `ModelCallStoppedError`, which no layer repeats.
+- Avoid: Put a limit on paid requests where every request passes, not above the code that repeats them.
+- Locked by: `test_a_cap_that_fits_one_try_allows_no_second_one`, `test_a_cap_that_fits_one_try_allows_no_fallback`, and `test_a_cap_is_checked_before_each_try_of_a_call_outside_a_turn`.
+
+### BB-677: The guide offered a setting that does nothing
+
+- Symptom: With `supports_tools = false` for a model in `[[routing.model_overrides]]`, Hachi still sent all its tools to that model.
+- Root cause: Only the router's filter reads the field, for a constraint that no caller sets.
+  The guide listed it next to the keys that work.
+- Fix: The guide says that it doesn't change a chat, and why.
+  Without tools, Hachi can't do its work: its instructions, its skills, and its memory use them.
+- Avoid: Before you document a setting, follow it to the code that acts on it.
+- Locked by: Nothing, because only the guide changed.
+
+### BB-678: A turn's row in the spending overview held the cost of other turns
+
+- Symptom: `GET /spend` added the cost of a stopped turn to the next turn's row.
+  After a restart, the first row held the cost of the whole conversation.
+  A turn with several model calls had several rows.
+- Root cause: Each row was the difference between two `usage.updated` events, starting from 0.
+  A call that is cut off has no such event, and a reopened session starts with its earlier total.
+- Fix: The events that start and end a turn say what the session has used by then, and `read_turn_costs` adds up what each turn used.
+- Avoid: To show a part of a running total, record the total where the part begins and where it ends.
+- Locked by: `tests/integration/test_costs_of_turns.py`, `tests/unit/cli/test_turn_costs.py`.

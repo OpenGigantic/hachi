@@ -2878,3 +2878,23 @@ Why.
 Hachi can't know which provider the person chose, or what they allow it to spend, while the file can't be read.
 Not answering costs a minute, and a private text sent to the wrong company can't be taken back.
 A value of the wrong kind stopped these calls before this decision (BB-373), so both kinds of mistakes now act the same.
+
+## The daily ledger gets each call when it ends (2026-12-24)
+
+Found.
+A session wrote its cost to the daily ledger at the end of a turn, and the daily cap added only the session's own open turn.
+Four chats that ran at once spent $15.42 under a cap of $5, and three `hachi run` processes $11.44 (BB-670).
+
+Decided.
+The session's cost tracker saves the total after each call, in the session's row and in the ledger.
+The end of the turn saves the same total again, which adds nothing.
+A call now counts on the UTC day on which it ends, so a turn that goes on past midnight counts on both days.
+Before, all of it counted on the day the turn ended.
+The database keeps its tables, so an older Hachi can still open it.
+
+A call that is still running isn't counted.
+Each chat, and each sub-agent, that works at the same time can pass a cap by one call.
+
+Why.
+A reservation of the worst case before each call would close that gap.
+It would refuse calls that fit, because the estimate for a call with 8,192 tokens of output is many times its usual cost, and a crash would leave reservations behind that something has to remove.

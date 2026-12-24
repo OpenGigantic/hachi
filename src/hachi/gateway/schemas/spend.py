@@ -11,10 +11,10 @@ class DailySpendResponse(BaseModel):
     """Today's spending and the caps in force for new conversations.
 
     Attributes:
-        spent_usd: What Hachi spent today, by the local date.
+        spent_usd: What Hachi spent today, by the UTC date.
         daily_cap_usd: The cap for one day, or None without one.
         task_cap_usd: The cap for one task, or None without one.
-        date: Today's date in ISO format.
+        date: Today's UTC date in ISO format.
         caps: Every cap in force, by its name in ``[limits]``.
         cap_variables: The environment variable behind each cap that the settings don't have.
         caps_notice: Why a variable can't be used, or None.

@@ -84,6 +84,7 @@ from hachi.core.llm import (
     CostTracker,
     DailyBudget,
     Message,
+    SavedPrices,
     UnconfiguredLLMClient,
     clamp_nonnegative_cost_delta,
     create_llm_client,
@@ -92,6 +93,7 @@ from hachi.core.llm import (
     record_last_spend,
     record_session_spend,
     repair_text,
+    save_each_call,
     session_background_client,
     small_model,
     stoppable_by,
@@ -133,6 +135,7 @@ from hachi.core.storage import CheckpointManager
 from hachi.gateway._running_turns import report_failure, start_turn
 from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn
+from hachi.gateway._turn_totals import read_totals
 from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
 from hachi.gateway.schedule_runs import run_in_chat
@@ -1336,7 +1339,7 @@ class AgentSession:
                 session_id=self._session_id or "unknown",
                 surface=surface,
             ),
-            report_failure(self._emit_event, turn_id),
+            report_failure(self._emit_event, turn_id, lambda: read_totals(self.loop)),
         ):
             try:
                 return self._chat_impl_inner(user_input, turn_id=turn_id, surface=surface)
@@ -1475,6 +1478,7 @@ class AgentSession:
                 "request_id": start_turn(turn_id),
                 "user_input": user_input,
                 "prompt_preview": user_input[:140],
+                **read_totals(self.loop),
             },
         )
 
@@ -1582,8 +1586,8 @@ class AgentSession:
                     "_chat_impl: failed to log turn %s to session store", turn_id, exc_info=True
                 )
 
-            # Persist cumulative cost/token totals for this session and update the
-            # rolling daily spend ledger with the per-turn delta.
+            # Save the session's totals once more, with what a tool or a sub-agent spent
+            # after the last call, and work out what this turn used.
             _turn_cost_usd = 0.0
             _turn_tokens = 0
             try:
@@ -1644,16 +1648,6 @@ class AgentSession:
 
     def _complete_turn(self, turn_id: str, response: str) -> str:
         """Report the end of a turn, and return its *response*."""
-        # Populate the ``model`` field so the frontend
-        # can display the "last used model" badge without a separate API call.
-        _cost_snap = None
-        try:
-            _tracker = getattr(self.loop, "cost_tracker", None)
-            if _tracker is not None:
-                _cost_snap = _tracker.snapshot()
-        except Exception:
-            pass
-
         self._emit_event(
             SESSION_CHAT_COMPLETED,
             {
@@ -1661,15 +1655,10 @@ class AgentSession:
                 "session_id": self._session_id,
                 "response_preview": (response or "")[:180],
                 **ending_fields(read_ending(response)),
-                # C-MODEL: actual model id for the last turn (None before first turn).
+                # C-MODEL: actual model id for the last turn (None before first turn), so the
+                # frontend can show the last used model without a separate API call.
                 "model": self._answered_by or None,
-                # Token split for per-turn usage display.
-                "input_tokens": _cost_snap.input_tokens if _cost_snap else None,
-                "output_tokens": _cost_snap.output_tokens if _cost_snap else None,
-                "total_tokens": _cost_snap.total_tokens if _cost_snap else None,
-                "estimated_cost_usd": (
-                    round(_cost_snap.estimated_cost_usd, 6) if _cost_snap else None
-                ),
+                **read_totals(self.loop),
             },
         )
 
@@ -2797,7 +2786,7 @@ def boot_agent(
         if _model_router is not None
         else None
     )
-    cost_tracker = CostTracker(registry=_registry_for_cost)
+    cost_tracker = CostTracker(registry=_registry_for_cost or SavedPrices())
 
     emit_runtime_event(
         BOOT_PROGRESS,
@@ -3055,6 +3044,8 @@ def boot_agent(
     )
     session.action_approver = action_approver
     open_conversation(session, session_store, gateway_id=session_id, saved_id=resume_session_id)
+    if session._session_id is not None:
+        save_each_call(cost_tracker, session_store, session._session_id)
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.
     if max_daily_cost_usd:
         session._max_daily_cost_usd = max_daily_cost_usd
