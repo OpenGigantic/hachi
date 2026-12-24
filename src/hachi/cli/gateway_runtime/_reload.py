@@ -23,7 +23,8 @@ def reload_agents(runtime: _RuntimeBase) -> None:
     Args:
         runtime: The runtime that has the agents.
     """
-    with runtime._agents_lock:
+    with runtime._agents_lock:  # An agent that still starts isn't here. It sees the number.
+        runtime.settings_number += 1
         sessions = list(runtime._agents.items())
     for session_id, old in sessions:
         _reload_agent(runtime, session_id, old)
@@ -64,4 +65,11 @@ def _discard(runtime: _RuntimeBase, session_id: str, agent: AgentSession, saved_
     if new_id != saved_id:  # The chat was deleted, so the agent has started a new conversation.
         runtime._with_session_store(
             lambda store: store.links.close(new_id), create_if_missing=False
+        )
+        return
+    with runtime._agents_lock:
+        is_open = session_id in runtime._agents
+    if is_open:  # It came back before this agent started, whose end ended it (BB-720).
+        runtime._with_session_store(
+            lambda store: store.links.undo_end(saved_id), create_if_missing=False
         )

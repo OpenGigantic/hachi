@@ -7508,3 +7508,25 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A chat counts as saved as soon as it has a row in `sessions.db`.
 - Avoid: Ask the table of the chats whether a chat exists, not the table of the messages.
 - Locked by: `test_a_chat_that_rests_unused_is_not_unknown`.
+
+### BB-719: A chat that opened while a stricter tier was saved kept the old one
+
+- Symptom: You saved the tier `sandbox` in the moment in which a chat opened, came back from rest, or went on with a task that waited.
+  That chat kept the old tier, such as `unrestricted`, until the next change of a setting, and could still write files.
+  It kept an old model or provider in the same way.
+- Root cause: A saved setting replaces the agents of the open chats.
+  An agent that was still starting had read the old settings, and wasn't in that list yet.
+- Fix: Each save raises a number in the same step that lists the agents.
+  `start_agent` compares it before the chat gets its agent, and starts another one if a setting was saved in the meantime.
+  New chats and chats that come back now start in the same function.
+- Avoid: When you update everything that exists, think of what is being made at that moment.
+- Locked by: `test_a_chat_that_opens_while_the_tier_is_saved_has_the_new_one`.
+
+### BB-720: A saved setting could mark an open chat as ended
+
+- Symptom: `hachi session list` showed an end for a chat that was open.
+- Root cause: The chat rested and came back while the agent for the new setting was about to start.
+  That agent was then the newest one of the conversation, wasn't needed, and its end counted as the end of the chat.
+- Fix: After such an agent has ended, an open chat counts as open again.
+- Avoid: An agent that never served a chat must not leave a mark on it.
+- Locked by: `test_a_chat_that_came_back_while_a_setting_is_saved_does_not_count_as_ended`.

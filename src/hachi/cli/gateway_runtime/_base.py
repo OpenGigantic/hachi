@@ -15,6 +15,7 @@ from hachi.cli.gateway_runtime._conversation import catch_up, session_state_of, 
 from hachi.cli.gateway_runtime._deleted_session import forget_late_writes, forget_session
 from hachi.cli.gateway_runtime._ownership import run_with_session_store
 from hachi.cli.gateway_runtime._reload import reload_agents
+from hachi.cli.gateway_runtime._start import start_agent
 from hachi.cli.gateway_runtime._turn_gate import TurnGate
 from hachi.core.config import get_hachi_paths
 from hachi.core.security import get_approval_registry
@@ -102,6 +103,7 @@ class _RuntimeBase:
         self._resuming: dict[str, Future[AgentSession | None]] = {}  # Same guard.
         self._retiring_agents: dict[object, list[tuple[AgentSession, str, str]]] = {}
         self._reload_lock = threading.Lock()
+        self.settings_number = 0  # Of the settings in force. Changed under _agents_lock.
         # Opens the chat of a task that waited. The control plane sets it, so that the chat
         # counts as open (BB-708).
         self.open_for_task: Callable[[str], AbstractContextManager[str]] | None = None
@@ -173,32 +175,6 @@ class _RuntimeBase:
         for agent, session_id, reason in retired:
             _shutdown_agent(agent, session_id, reason)
 
-    def _remove_failed_boot_state(
-        self,
-        session_id: str,
-        lifecycle_token: object,
-        session_lock: threading.Lock,
-        *,
-        created_lifecycle_token: bool,
-        created_session_lock: bool,
-    ) -> None:
-        """Remove this boot's unpublished session state after a failed boot."""
-        if not created_lifecycle_token and not created_session_lock:
-            return
-
-        with self._agents_lock:
-            if (
-                session_id in self._agents
-                or self._session_lifecycle_tokens.get(session_id) is not lifecycle_token
-                or self._chat_locks.get(session_id) is not session_lock
-            ):
-                return
-
-            if created_lifecycle_token:
-                self._session_lifecycle_tokens.pop(session_id, None)
-            if created_session_lock:
-                self._chat_locks.pop(session_id, None)
-
     def _boot_session_agent(
         self, session_id: str, resume_session_id: str | None = None
     ) -> AgentSession:
@@ -251,47 +227,8 @@ class _RuntimeBase:
                     self._pending_resume_session_id = None
                     resume_session_id = pending
 
-            lifecycle_token = self._session_lifecycle_tokens.get(session_id)
-            created_lifecycle_token = lifecycle_token is None
-            if lifecycle_token is None:
-                lifecycle_token = object()
-                self._session_lifecycle_tokens[session_id] = lifecycle_token
-            previous_agent = self._agents.get(session_id)
-            session_lock = self._chat_locks.get(session_id)
-            created_session_lock = session_lock is None
-            if session_lock is None:
-                session_lock = threading.Lock()
-                self._chat_locks[session_id] = session_lock
-
-        try:
-            agent = self._boot_session_agent(session_id, resume_session_id=resume_session_id)
-            agent.surface = req.surface if req else "cli"
-        except Exception:
-            self._remove_failed_boot_state(
-                session_id,
-                lifecycle_token,
-                session_lock,
-                created_lifecycle_token=created_lifecycle_token,
-                created_session_lock=created_session_lock,
-            )
-            raise
-
-        with self._agents_lock:
-            installed = (
-                self._session_lifecycle_tokens.get(session_id) is lifecycle_token
-                and self._agents.get(session_id) is previous_agent
-                and self._chat_locks.get(session_id) is session_lock
-                and not self.gate.is_closed
-            )
-            if installed:
-                self._replace_agent(
-                    session_id, agent, previous_agent, session_lock, "connection replacement"
-                )
-
-        if installed:
-            self._shut_down_idle_agents(session_lock)
-        else:
-            _shutdown_agent(agent, session_id, "stale connection registration")
+        surface = req.surface if req else "cli"
+        if start_agent(self, session_id, resume_session_id, surface) is None:
             self.gate.check()
 
     def close_connection(self, session_id: str) -> None:
@@ -343,55 +280,18 @@ class _RuntimeBase:
             GatewayUnavailableError: If Hachi is stopping, or began to while the agent booted.
         """
         self.gate.check()
-        with self._agents_lock:
-            lifecycle_token = self._session_lifecycle_tokens.get(session_id)
-            created_lifecycle_token = lifecycle_token is None
-            if lifecycle_token is None:
-                lifecycle_token = object()
-                self._session_lifecycle_tokens[session_id] = lifecycle_token
-            previous_agent = self._agents.get(session_id)
-            session_lock = self._chat_locks.get(session_id)
-            created_session_lock = session_lock is None
-            if session_lock is None:
-                session_lock = threading.Lock()
-                self._chat_locks[session_id] = session_lock
-
         try:
-            agent = self._boot_session_agent(session_id, resume_session_id=session_id)
+            agent = start_agent(self, session_id, session_id)
         except Exception:  # Boot failures are logged and returned to the caller.
-            self._remove_failed_boot_state(
-                session_id,
-                lifecycle_token,
-                session_lock,
-                created_lifecycle_token=created_lifecycle_token,
-                created_session_lock=created_session_lock,
-            )
             _logger.warning(
                 "rehydrate_session: failed to boot agent for session %r",
                 session_id,
                 exc_info=True,
             )
             return None
-
-        with self._agents_lock:
-            installed = (
-                self._session_lifecycle_tokens.get(session_id) is lifecycle_token
-                and self._agents.get(session_id) is previous_agent
-                and self._chat_locks.get(session_id) is session_lock
-                and not self.gate.is_closed
-            )
-            if installed:
-                self._replace_agent(
-                    session_id, agent, previous_agent, session_lock, "rehydration replacement"
-                )
-
-        if installed:
-            self._shut_down_idle_agents(session_lock)
-            return agent
-
-        _shutdown_agent(agent, session_id, "stale session rehydration")
-        self.gate.check()
-        return None
+        if agent is None:
+            self.gate.check()
+        return agent
 
     def _reload_agents(self) -> None:
         """Reboot cached agents so provider changes apply to live sessions.
