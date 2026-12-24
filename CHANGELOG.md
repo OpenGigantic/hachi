@@ -94,6 +94,7 @@ Until 1.0, a minor version can include breaking changes.
 - While `settings.toml` can't be read, Hachi calls no model, and says which line is wrong.
   Before, new chats in a running gateway, schedules, and channels went to the default provider, without your spending caps.
 - `hachi permissions` applies `--tier`, `--allow`, and `--block` together, and exits with status 1 when a folder isn't saved.
+  It refuses a folder with a comma in its name, which it used to add as two others.
   Stopping `hachi permissions --reset` halfway keeps your rules.
 - `hachi mcp add` says when the server is turned off, and `hachi mcp remove` no longer leaves it turned off for later.
 - The guide no longer says that Hachi reads a `.hachi/settings.toml` in a project folder, or that `memory.enable_session_history = false` stops it from saving conversations.

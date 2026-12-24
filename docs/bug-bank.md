@@ -6848,3 +6848,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   Nothing is saved when a value is refused.
 - Avoid: Check a value where it enters, and refuse an option that you would ignore.
 - Locked by: `tests/unit/cli/test_refused_values.py`.
+
+### BB-648: `hachi permissions --block` confirmed a folder that it didn't block
+
+- Symptom: After `hachi permissions --block "Taxes, 2026"`, Hachi could still open that folder.
+  With `--allow`, it could open a folder `Taxes` instead, which nobody chose.
+  With every folder allowed, `--allow` for one more closed all the others.
+- Root cause: The command added the text to a list that is separated by commas, and to a `*` that only counts alone.
+- Fix: The command refuses such a name, as the web UI does (BB-632), and leaves a `*` as it is.
+- Avoid: Before you add an item to a list in a file, check that the file gives the same item back.
+- Locked by: `tests/unit/cli/test_permissions_command.py`.

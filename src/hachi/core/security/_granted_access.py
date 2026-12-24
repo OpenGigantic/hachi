@@ -69,6 +69,19 @@ def describe_access(gate: PermissionGate) -> GrantedAccess:
     )
 
 
+def require_one_item(item: str) -> None:
+    """Check that the permissions file would read *item* as one item.
+
+    Raises:
+        GrantError: If it wouldn't.
+    """
+    if "," in item or len(item.splitlines()) != 1:
+        raise GrantError(
+            f"Hachi can't save {item!r}: the permissions file separates its entries with "
+            "commas, so each part would count by itself."
+        )
+
+
 def grant(path: Path, kind: GrantKind, item: str) -> bool:
     """Allow a folder or a command in the permissions file at *path*.
 
@@ -80,11 +93,7 @@ def grant(path: Path, kind: GrantKind, item: str) -> bool:
     """
     if item == _EVERYTHING:
         raise GrantError(f"Choose the Open safety level to allow every {kind}.")
-    if "," in item or len(item.splitlines()) != 1:
-        raise GrantError(
-            f"Hachi can't allow {item!r}: the permissions file separates its entries with "
-            "commas, so it would allow each part."
-        )
+    require_one_item(item)
     wanted = str(_resolve_path(item)) if kind == "folder" else item
     with _changing:
         allowed = _read_items(path, kind)

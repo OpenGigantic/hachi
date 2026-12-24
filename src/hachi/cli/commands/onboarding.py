@@ -32,7 +32,7 @@ from hachi.core.config import (
     permissions_in_force,
     save_permission_tier,
 )
-from hachi.core.security import CredentialVault
+from hachi.core.security import CredentialVault, GrantError, require_one_item
 from hachi.gateway.workspace import (
     ensure_workspace,
     get_permissions_file,
@@ -318,12 +318,20 @@ def _modify_permissions_path(
 
     # Find the filesystem node's field and append the path
     resolved = str(Path(path).expanduser().resolve())
+    try:
+        require_one_item(resolved)
+    except GrantError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(1) from exc
     lines = content.splitlines()
     modified = False
 
     for i, line in enumerate(lines):
         if line.strip().startswith(f"{field}="):
             current_value = line.split("=", 1)[1].strip()
+            if current_value == "*":
+                console.print(f"[yellow]{field} already holds every folder.[/yellow]")
+                return
             # Compare exact comma-separated tokens, not a substring (otherwise
             # adding 'C:\\a' is wrongly rejected when 'C:\\abc' is already present).
             existing = [token.strip() for token in current_value.split(",") if token.strip()]

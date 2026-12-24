@@ -38,6 +38,7 @@ if TYPE_CHECKING:
         GrantKind,
         describe_access,
         grant,
+        require_one_item,
         revoke,
     )
     from hachi.core.security._memory_guard import scan
@@ -150,6 +151,7 @@ _EXPORTS = {
     "GrantedAccess": "_granted_access",
     "describe_access": "_granted_access",
     "grant": "_granted_access",
+    "require_one_item": "_granted_access",
     "revoke": "_granted_access",
     "TierChange": "_permissions_file",
     "read_permissions_tier": "_permissions_file",
@@ -254,6 +256,7 @@ __all__ = [
     "refuse_command",
     "refuse_launch",
     "remove_dotenv_value",
+    "require_one_item",
     "revoke",
     "run_contained",
     "safe_extract",
