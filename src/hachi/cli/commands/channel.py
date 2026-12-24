@@ -9,6 +9,7 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 
+from hachi.cli.commands._refused_saves import explaining_refused_saves
 from hachi.cli.stop_signals import ignore_repeats, stop_as_with_ctrl_c
 
 if TYPE_CHECKING:
@@ -97,7 +98,8 @@ def channel_telegram(
                 "[yellow]Warning:[/yellow] that doesn't look like a bot token "
                 "(expected '<digits>:<letters>'). Saving it anyway."
             )
-        save_token(entered)
+        with explaining_refused_saves(console):
+            save_token(entered)
         token = entered
 
         console.print(

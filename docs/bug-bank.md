@@ -8225,3 +8225,28 @@ The agent pays far more attention to a comment beside the function than to a doc
   A line break in a cell of a workbook no longer looks like the next row.
 - Avoid: When a rule refuses the usual way to do a common task, offer a safe way, and name it in the refusal.
 - Locked by: `tests/unit/tools/test_file_query.py`
+
+### BB-784: Without a keychain, several ways of saving a key still hid why they failed
+
+- Symptom: The web form for another provider answered "An unexpected error occurred", and `hachi channel telegram --setup` ended in a traceback.
+  With a wrong `HACHI_SECRET_PASSPHRASE`, saving ended in a traceback or a 500, and `hachi get` said "[not set]".
+  `POST /runtime/secrets` sent the full path of the `.env` file to the client.
+- Root cause: BB-780 explained the refusal in two commands, not where the stores raise it.
+  A wrong passphrase raised `InvalidToken`, which has no text, and `get` took it for a missing key.
+- Fix: The stores raise `KeyStoreError`, which holds the reason without the path.
+  One gateway handler answers every route, `explaining_refused_saves` covers Telegram setup, and `hachi get` asks `check_secret_readable` why a saved key reads as missing.
+- Avoid: When you explain an error, raise the explanation at its source and search for every caller.
+  An HTTP answer leaves out paths.
+- Locked by: `test_keys_without_a_keychain.py`.
+
+### BB-785: A key couldn't be deleted without a keychain or without a passphrase
+
+- Symptom: `hachi unset` warned, exited 0, and left the key, `hachi secrets --delete` ended in a traceback, and `DELETE /runtime/secrets/X` answered 500.
+  With a keychain and no passphrase, the key was deleted and the command still reported a failure.
+  A keychain that refused the delete was reported as done.
+- Root cause: The delete ran through the keychain and then the encrypted file, and either one raised when it wasn't in use.
+  `KeyringSecretStore` also ignored every error from the delete.
+- Fix: `delete_from_stores` counts a closed store as a failure only if the key was last saved there, and tries that store first.
+  The keychain store reads the entry back after it deletes it.
+- Avoid: Test a delete with each store absent, and check afterwards that the key is gone.
+- Locked by: `test_keys_without_a_keychain.py`.

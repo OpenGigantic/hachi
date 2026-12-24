@@ -9,12 +9,19 @@ from pathlib import Path
 from typing import Literal, Protocol, TypedDict, cast
 
 import keyring
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from hachi.core.config import HachiPaths, ensure_directories, get_hachi_paths, read_env
 from hachi.core.errors import ConfigError
+from hachi.core.security._key_deletion import delete_from_stores, explaining_keychain_refusals
+from hachi.core.security._key_store_errors import (
+    ClosedKeyStoreError,
+    KeyStoreError,
+    NoKeyStoreError,
+    WrongPassphraseError,
+)
 from hachi.core.storage import atomic_write_json, quarantine_corrupt_file
 
 logger = logging.getLogger(__name__)
@@ -280,15 +287,28 @@ class KeyringSecretStore:
             self._metadata.upsert(name, item)
 
     def delete(self, name: str) -> None:
-        """Delete *name* and any associated chunk entries."""
-        raw = self._kget(name)
-        if raw is not None:
-            chunk_count = _parse_manifest(raw)
-            if chunk_count is not None:
-                self._delete_all_chunks(name, chunk_count)
-        self._kdel(name)
+        """Delete *name* and any associated chunk entries.
+
+        Raises:
+            ClosedKeyStoreError: There is no keychain to delete it from.
+            KeyStoreError: The keychain refused, so it may still hold the key.
+        """
+        with explaining_keychain_refusals():
+            self._delete_entries(name)
         if self._metadata is not None:
             self._metadata.delete(name)
+
+    def _delete_entries(self, name: str) -> None:
+        raw = self._kget(name)
+        if raw is None:
+            return
+        chunk_count = _parse_manifest(raw)
+        if chunk_count is not None:
+            self._delete_all_chunks(name, chunk_count)
+        self._kdel(name)
+        # _kdel swallows every refusal, so only reading it back shows that it is gone.
+        if self._kget(name) is not None:
+            raise KeyStoreError("The keychain still holds it. Unlock it and try again.")
 
     def list_metadata(self) -> list[SecretMetadata]:
         """Return stored metadata rows (empty if no metadata store configured)."""
@@ -311,14 +331,8 @@ class KeyringSecretStore:
             return {"status": "unavailable", "backend": "keyring", "reason": str(exc)}
 
 
-def _no_store_error() -> RuntimeError:
-    """Tell the user how to keep keys on a computer without a keychain."""
-    return RuntimeError(
-        "Hachi found no keychain that it can use on this computer. To keep keys in Hachi's own "
-        "file, add the line HACHI_SECRET_STORE=dotenv to "
-        f"{get_hachi_paths().config_dir / '.env'} and start Hachi again. To keep them "
-        "encrypted, set HACHI_SECRET_PASSPHRASE each time you start Hachi."
-    )
+def _no_store_error() -> NoKeyStoreError:
+    return NoKeyStoreError(get_hachi_paths().config_dir / ".env")
 
 
 class EncryptedFileSecretStore:
@@ -364,7 +378,11 @@ class EncryptedFileSecretStore:
         salt = base64.b64decode(salt_b64.encode("utf-8"))
         key = self._derive_key(self._passphrase, salt)
         cipher = Fernet(key)
-        plaintext = cipher.decrypt(payload_b64.encode("utf-8")).decode("utf-8")
+        try:
+            plaintext = cipher.decrypt(payload_b64.encode("utf-8")).decode("utf-8")
+        except InvalidToken as exc:
+            # Never an empty result: the next write would replace every saved key.
+            raise WrongPassphraseError from exc
         data = json.loads(plaintext)
         if isinstance(data, dict):
             return {str(k): str(v) for k, v in data.items()}
@@ -392,7 +410,18 @@ class EncryptedFileSecretStore:
             },
         )
 
+    def _require_passphrase_for_saved_keys(self) -> bool:
+        """Return whether the file holds keys, and refuse to go on without their passphrase."""
+        has_keys = bool(self._read_blob().get("payload"))
+        if has_keys and not self._passphrase:
+            raise ClosedKeyStoreError(
+                "It's in the encrypted file. Set HACHI_SECRET_PASSPHRASE to the passphrase "
+                "that you saved it with."
+            )
+        return has_keys
+
     def get(self, name: str) -> str | None:
+        self._require_passphrase_for_saved_keys()
         return self._decrypt_all().get(name)
 
     def set(self, name: str, value: str, metadata: SecretMetadata | None = None) -> None:
@@ -408,9 +437,11 @@ class EncryptedFileSecretStore:
             self._metadata.upsert(name, item)
 
     def delete(self, name: str) -> None:
-        payload = self._decrypt_all()
-        payload.pop(name, None)
-        self._encrypt_all(payload)
+        # Without a passphrase and without saved keys, there is nothing to rewrite.
+        if self._require_passphrase_for_saved_keys() or self._passphrase:
+            payload = self._decrypt_all()
+            payload.pop(name, None)
+            self._encrypt_all(payload)
         if self._metadata is not None:
             self._metadata.delete(name)
 
@@ -484,8 +515,18 @@ class CompositeSecretStore:
         self._fallback.set(name, value, metadata)
 
     def delete(self, name: str) -> None:
-        self._primary.delete(name)
-        self._fallback.delete(name)
+        """Delete *name* from both stores, as ``delete_from_stores`` describes."""
+        stores = {"keyring": self._primary, "encrypted_file": self._fallback}
+        delete_from_stores(name, stores, self._saved_backend(name))
+
+    def check_readable(self, name: str) -> None:
+        """Raise the reason if *name* was saved encrypted and the file can't be opened."""
+        if self._saved_backend(name) == "encrypted_file":
+            self._fallback.get(name)
+
+    def _saved_backend(self, name: str) -> str | None:
+        rows = self.list_metadata()
+        return next((row.get("backend") for row in rows if row.get("name") == name), None)
 
     def list_metadata(self) -> list[SecretMetadata]:
         metadata: dict[str, SecretMetadata] = {}
@@ -539,3 +580,14 @@ def create_default_secret_store(paths: HachiPaths | None = None) -> SecretStore:
         metadata_store=metadata,
     )
     return CompositeSecretStore(keyring_store, fallback)
+
+
+def check_secret_readable(name: str) -> None:
+    """Say why *name* can't be read, for a key that reads as missing.
+
+    Raises:
+        KeyStoreError: The key is saved, and its store can't be opened.
+    """
+    store = create_default_secret_store()
+    if isinstance(store, CompositeSecretStore):
+        store.check_readable(name)

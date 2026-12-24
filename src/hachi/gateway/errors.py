@@ -20,7 +20,7 @@ from hachi.core.llm import (
     explain_address_mistake,
     server_of,
 )
-from hachi.core.security import redact_secrets
+from hachi.core.security import KeyStoreError, redact_secrets
 from hachi.gateway.schemas.errors import ErrorResponse
 
 if TYPE_CHECKING:
@@ -93,6 +93,14 @@ async def cap_error_handler(_request: Request, exc: InvalidCostCapError) -> JSON
     return error_response(status_code=500, code="invalid_settings", message=message)
 
 
+async def key_store_error_handler(request: Request, exc: KeyStoreError) -> JSONResponse:
+    """Say why a key wasn't saved or deleted. The answer leaves out the path (BB-784)."""
+    outcome = "deleted" if request.method == "DELETE" else "saved"
+    logger.error("A key wasn't %s: %s", outcome, exc.detail)
+    message = f"The key wasn't {outcome}. {exc.detail}"
+    return error_response(status_code=exc.http_status, code=exc.code, message=message)
+
+
 async def storage_error_handler(
     _request: Request, exc: OSError | sqlite3.OperationalError
 ) -> JSONResponse:
@@ -123,6 +131,7 @@ def register_local_error_handlers(app: FastAPI) -> None:
     """Register the handlers for Hachi's own settings, files, and databases."""
     app.exception_handler(SettingsFileError)(settings_error_handler)
     app.exception_handler(InvalidCostCapError)(cap_error_handler)
+    app.exception_handler(KeyStoreError)(key_store_error_handler)
     app.exception_handler(OSError)(storage_error_handler)
     app.exception_handler(sqlite3.OperationalError)(storage_error_handler)
 
