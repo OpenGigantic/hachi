@@ -39,22 +39,28 @@ _USUAL = {1: "one day", 2: "two days", 3: "three days", 7: "one week", 14: "two 
 def describe_distances(day: date, text: str) -> str:
     """Return how many days *day* is from each other date in *text*, or an empty text.
 
-    A model that works out "one week before 1 March" is often wrong by some days. It sees that
-    when it reads the number of days, and copies the right date from here (BB-853).
+    A model that works out "one week before 1 March" is often wrong by some days. It and the user
+    see that when they read the number of days (BB-853).
     """
-    named = sorted(set(_find_dates(text, day)) - {day})
-    return " ".join(_describe(day, other) for other in named)
+    return " and ".join(
+        f"{_count_days(other - day)} {'before' if other > day else 'after'} {other:%A, %Y-%m-%d}"
+        for other in sorted(set(_find_dates(text, day)) - {day})
+    )
 
 
-def _describe(day: date, other: date) -> str:
-    distance = (other - day).days
-    count = _count_days(other - day)
-    side = "before" if distance > 0 else "after"
-    described = f"This is {count} {side} {other:%A, %Y-%m-%d}."
-    if distance < 0 or distance in _USUAL:
-        return described
-    dates = (f"{name} before is {other - timedelta(days=days)}" for days, name in _USUAL.items())
-    return f"{described} For that date, {', '.join(dates)}."
+def name_usual_dates(day: date, text: str) -> str:
+    """Return the dates one day up to two weeks before each later date in *text*, to copy.
+
+    A date is left out if *day* is already one of them.
+    """
+    later = sorted(other for other in set(_find_dates(text, day)) if other > day)
+    return " ".join(
+        f"For {other}, "
+        + ", ".join(f"{name} before is {other - timedelta(days=n)}" for n, name in _USUAL.items())
+        + "."
+        for other in later
+        if (other - day).days not in _USUAL
+    )
 
 
 def find_contradiction(day: date, text: str, today: date) -> str:

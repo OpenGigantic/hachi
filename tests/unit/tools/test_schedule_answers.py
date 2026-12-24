@@ -113,15 +113,11 @@ def test_a_reminder_for_a_time_that_is_over_is_refused(scheduler: Scheduler) -> 
 @pytest.mark.parametrize(
     ("task", "distance"),
     [
-        ("Their visa ends on 1 March {year}.", "This is 5 days before Tuesday, {year}-03-01."),
-        ("The visa ends on March 1st, {year}, in Goa.", "5 days before Tuesday, {year}-03-01."),
-        (
-            "Visa: {year}-03-01.",
-            "one week before is {year}-02-22, two weeks before is {year}-02-15",
-        ),
-        ("The birthday is on Mar 3.", "7 days before Thursday, {year}-03-03."),
-        ("Ask how 23 February went.", "1 day after Wednesday, {year}-02-23."),
-        ("Due 25 February, the visa on 1 March.", "1 day before Friday, {year}-02-25. This is 5"),
+        ("Their visa ends on 1 March {year}.", ", 5 days before Tuesday, {year}-03-01"),
+        ("The visa ends on March 1st, {year}, in Goa.", "5 days before Tuesday, {year}-03-01"),
+        ("The birthday is on Mar 3.", "7 days before Thursday, {year}-03-03"),
+        ("Ask how 23 February went.", "1 day after Wednesday, {year}-02-23"),
+        ("Due 25 February, the visa on 1 March.", "1 day before Friday, {year}-02-25 and 5 days"),
     ],
 )
 def test_the_answer_tells_how_far_a_named_date_is(
@@ -134,8 +130,19 @@ def test_the_answer_tells_how_far_a_named_date_is(
     text = _call(scheduler, "create_schedule", **asked, run_at=f"{year}-02-24T09:00:00")
 
     answer = json.loads(text)
-    assert distance.format(year=year) in answer["check"]
+    assert distance.format(year=year) in answer["next_run"]
     assert "cancel_schedule" in answer["check"]
+
+
+def test_the_answer_names_the_usual_dates_to_copy(scheduler: Scheduler) -> None:
+    asked = {"name": "visa", "task": "The visa ends on 2050-03-01.", "kind": "once"}
+
+    wrong = _call(scheduler, "create_schedule", **asked, run_at="2050-02-24T09:00:00")
+    right = _call(scheduler, "create_schedule", **asked, run_at="2050-02-22T09:00:00")
+
+    assert "one week before is 2050-02-22, two weeks before is 2050-02-15" in wrong
+    assert "one week before is" not in right
+    assert "7 days before Tuesday, 2050-03-01" in right
 
 
 @pytest.mark.parametrize(

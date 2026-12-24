@@ -16,7 +16,7 @@ from hachi.core.agent import ToolRegistry
 from hachi.core.config import resolve_tzinfo
 from hachi.core.memory import note_reminder
 from hachi.jobs.scheduler import Schedule, ScheduleKind, Scheduler
-from hachi.tools._named_dates import describe_distances, find_contradiction
+from hachi.tools._named_dates import describe_distances, find_contradiction, name_usual_dates
 
 # The model can't know this, and promises a reminder that nothing is left to send (BB-487).
 _WHEN_IT_RUNS = (
@@ -32,8 +32,7 @@ _WHERE_THE_RESULT_IS = {
 
 _A_MOMENT = timedelta(minutes=2)
 _IF_IT_DIFFERS = (
-    "If the user asked for another distance, such as one week, call cancel_schedule for this one "
-    "and create it again."
+    "If the user asked for another distance, call cancel_schedule for this one and create it again."
 )
 _NOT_SET = (
     "Nothing was scheduled. Call this again with the time that the user asked for. If the time is "
@@ -63,13 +62,19 @@ def _with_offset(run_at: str, text: str) -> str:
     return run_at if moment.tzinfo else here.isoformat()
 
 
-def _check_distance(schedule: Schedule) -> dict[str, str]:
-    """Return how far a single run is from the dates that its task names, for the answer."""
+def _describe_single_run(schedule: Schedule) -> dict[str, str]:
+    """Return the time of a run, with how far it is from the dates that its task names."""
     if schedule.kind is not ScheduleKind.ONCE or schedule.next_run is None:
         return {}
     day = datetime.fromisoformat(schedule.next_run).astimezone(resolve_tzinfo()).date()
-    distances = describe_distances(day, f"{schedule.name}. {schedule.task}")
-    return {"check": f"{distances} {_IF_IT_DIFFERS}"} if distances else {}
+    text = f"{schedule.name}. {schedule.task}"
+    if not (distances := describe_distances(day, text)):
+        return {}
+    check = f"{_IF_IT_DIFFERS} {name_usual_dates(day, text)}".rstrip()
+    return {
+        "next_run": f"{_describe_next_run(schedule.next_run)}, {distances}",
+        "check": check,
+    }
 
 
 def _describe_next_run(next_run: str | None) -> str | None:
@@ -114,7 +119,7 @@ def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
                 "schedule_id": schedule.schedule_id,
                 "name": schedule.name,
                 "next_run": _describe_next_run(schedule.next_run),
-                **_check_distance(schedule),
+                **_describe_single_run(schedule),
                 "note": f"{_WHEN_IT_RUNS} {_WHERE_THE_RESULT_IS.get(schedule.deliver_to, '')}",
             },
             indent=2,

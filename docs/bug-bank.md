@@ -8996,9 +8996,9 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: In 7 of 8 chats, a reminder one week before 1 March 2027 was set for 24 or 25 February, and the answer said that this was one week before.
 - Root cause: The model counted the days by itself, and the answer of the tool gave it nothing to compare with.
   An input for the number of days didn't help, because the model never used it.
-- Fix: If the task names a date in English or in ISO form, the answer says how many days before it the reminder comes, and gives the dates for one day up to two weeks before.
+- Fix: If the task names a date in English or in ISO form, the answer says beside the time how many days before that date the reminder comes, and gives the dates for one day up to two weeks before.
 - Avoid: Give a model a result that it can check against the request, such as "5 days before Monday, 2027-03-01".
-- Locked by: `test_the_answer_tells_how_far_a_named_date_is` and `test_a_task_without_another_date_needs_no_check`.
+- Locked by: `test_the_answer_tells_how_far_a_named_date_is`, `test_the_answer_names_the_usual_dates_to_copy`, and `test_a_task_without_another_date_needs_no_check`.
 
 ### BB-854: Asked to forget a phone number, the model also deleted an allergy
 
