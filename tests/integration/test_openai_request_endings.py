@@ -211,6 +211,35 @@ def test_an_answer_that_the_output_limit_cut_off_says_so(
     assert json.loads(body)["choices"][0]["finish_reason"] == "length"
 
 
+@pytest.mark.parametrize("finish", ["length", "model_context_window_exceeded"])
+def test_a_limit_that_left_no_room_for_an_answer_is_named(
+    script: _Script, gateway: Gateway, finish: str
+) -> None:
+    """BB-651: it was the error for an empty reply. OpenAI answers with this finish reason."""
+    script.steps = [_Step(finish=finish)]
+
+    response = _post(gateway, stream=False)
+
+    assert response.status_code == 200
+    [choice] = response.json()["choices"]
+    assert choice["finish_reason"] == "length"
+
+
+@_BOTH_MODES
+def test_a_declined_request_is_an_error_not_to_repeat(
+    script: _Script, gateway: Gateway, stream: bool
+) -> None:
+    """BB-650: half an answer, or an empty reply to send again."""
+    script.steps = [_Step(finish="content_filter")]
+
+    response = _post(gateway, stream)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "content_filter"
+    assert response.headers["x-should-retry"] == "false"
+    assert script.asked == 1
+
+
 @pytest.mark.parametrize(
     ("stream", "text"),
     [(False, ""), (True, ""), (True, "Working on it.")],

@@ -108,7 +108,7 @@ The exit status says whether the task was finished:
 | 0 | The task is finished. |
 | 1 | The task failed: Hachi couldn't start, the model sent an error, a web page, or an empty reply, the model declined the task, or the reply broke off. |
 | 2 | The command was used the wrong way, for example without a prompt. |
-| 3 | Hachi stopped before the task was finished: at a spending, step, or time limit, or at the model's output limit. |
+| 3 | Hachi stopped before the task was finished: at a spending, step, or time limit, or at a limit of the model for its output or its context window. |
 | 130 | You pressed Ctrl+C, or another program stopped Hachi. The conversation keeps the part that arrived. |
 
 ```bash

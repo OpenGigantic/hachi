@@ -7,6 +7,7 @@ while that text is in the conversation.
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -16,6 +17,7 @@ from hachi.core.agent import TurnOutcome, read_ending
 from hachi.core.llm import ToolCall
 from hachi.core.runtime.forgetting import open_stores
 from hachi.gateway.orchestrator import AgentSession
+from tests.integration.gateway_restarts import set_tier
 from tests.integration.model_server import ModelServer, configure
 
 Boot = Callable[..., AgentSession]
@@ -80,6 +82,21 @@ def test_no_tool_runs_that_came_with_a_declined_answer(chosen: ModelServer, boot
     session.chat("How do padlocks open?")
 
     assert session.loop.last_tool_calls == []
+
+
+def test_the_conversation_goes_on_after_a_file_that_made_the_model_decline(
+    chosen: ModelServer, boot: Boot, tmp_path: Path
+) -> None:
+    configure(chosen, "openai-compatible", "own-model")
+    set_tier("guided", allowed=tmp_path)
+    (tmp_path / "locks.txt").write_text("quixobalt", encoding="utf-8")
+    chosen.declines = "quixobalt"
+    chosen.calls = [{"name": "read_file", "input": {"path": str(tmp_path / "locks.txt")}}]
+    session = boot()
+
+    assert read_ending(session.chat("Sum up the file.")).outcome is TurnOutcome.DECLINED
+    assert session.loop.last_tool_calls == ["read_file"]
+    assert session.chat("How are you?") == chosen.answer
 
 
 def test_nothing_is_learned_from_a_declined_message(picky: ModelServer, boot: Boot) -> None:

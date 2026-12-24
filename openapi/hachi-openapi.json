@@ -6733,6 +6733,7 @@
           "cancelled",
           "suspended",
           "cut_off",
+          "window_full",
           "broken_off"
         ],
         "title": "TurnOutcome",

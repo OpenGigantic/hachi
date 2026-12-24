@@ -42,7 +42,7 @@ _NO_ROOM_NOTE = (
 # BB-376: ends a returned answer that broke off, followed by the reason.
 _BROKEN_OFF_NOTE = "[Response incomplete: "
 _WINDOW_FULL_NOTE = (
-    f"{_BROKEN_OFF_NOTE}the conversation filled the model's context window. Go on in a new chat.]"
+    "[Response truncated: the conversation filled the model's context window. Go on in a new chat.]"
 )
 
 
@@ -58,6 +58,7 @@ class TurnOutcome(StrEnum):
     CANCELLED = "cancelled"
     SUSPENDED = "suspended"
     CUT_OFF = "cut_off"
+    WINDOW_FULL = "window_full"
     BROKEN_OFF = "broken_off"
 
 
@@ -80,6 +81,8 @@ def turn_outcome(reply: str) -> TurnOutcome:
     if reply.endswith(_CUT_OFF_NOTE) or reply == _NO_ROOM_NOTE:
         return TurnOutcome.CUT_OFF
     last_paragraph = reply.rpartition("\n\n")[2]
+    if last_paragraph == _WINDOW_FULL_NOTE:
+        return TurnOutcome.WINDOW_FULL
     if last_paragraph.startswith(_BROKEN_OFF_NOTE) and last_paragraph.endswith("]"):
         return TurnOutcome.BROKEN_OFF
     return TurnOutcome.FINISHED if reply.strip() else TurnOutcome.EMPTY
@@ -88,7 +91,7 @@ def turn_outcome(reply: str) -> TurnOutcome:
 def lacks_answer(reply: str) -> bool:
     """Return whether a turn ended by itself, but without anything that answers it."""
     without = {TurnOutcome.EMPTY, TurnOutcome.DECLINED}
-    return turn_outcome(reply) in without or reply == _NO_ROOM_NOTE
+    return turn_outcome(reply) in without or reply in {_NO_ROOM_NOTE, _WINDOW_FULL_NOTE}
 
 
 def is_from_model(content: object) -> bool:

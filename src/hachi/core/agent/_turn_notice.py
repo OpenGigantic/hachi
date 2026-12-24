@@ -23,13 +23,19 @@ _HAPPENED = {
     TurnOutcome.CANCELLED: "The task was stopped before it was finished.",
     TurnOutcome.SUSPENDED: "The task is waiting for something before it can go on.",
     TurnOutcome.CUT_OFF: "The reply is cut off, because the model reached its output limit.",
+    TurnOutcome.WINDOW_FULL: (
+        "The reply is cut off, because the conversation filled the model's context window."
+    ),
     TurnOutcome.BROKEN_OFF: "The reply is incomplete, because it broke off before the end.",
 }
 
 # What to do next in a chat. A reply that is cut off or broke off says it itself.
 _NEXT_IN_A_CHAT = {
     TurnOutcome.EMPTY: "Send the message again, or choose another model in the settings.",
-    TurnOutcome.DECLINED: "Say it in other words, or choose another model in the settings.",
+    TurnOutcome.DECLINED: (
+        "Say it in other words, or choose another model in the settings. "
+        "If it declines the next message too, start a new chat."
+    ),
     TurnOutcome.SPENDING_LIMIT: "",  # The detail says which limit to raise.
     TurnOutcome.STEP_LIMIT: "Reply 'continue' to go on from there, or give it a smaller task.",
     TurnOutcome.TIME_LIMIT: "Reply 'continue' to go on from there, or give it a smaller task.",

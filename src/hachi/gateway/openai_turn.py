@@ -219,7 +219,8 @@ def _read_answer(work: asyncio.Task[dict[str, Any]], events: _TurnEvents) -> Ans
         reason = result.get("notice") if is_limit else what_happened(outcome)
         raise ChatCompletionError(str(reason), http_status=status, code=code, may_retry=False)
     text = str(result.get("response") or "")
-    return Answer(text, outcome is TurnOutcome.CUT_OFF, openai_usage(events.counts))
+    is_cut_off = outcome in {TurnOutcome.CUT_OFF, TurnOutcome.WINDOW_FULL}
+    return Answer(text, is_cut_off, openai_usage(events.counts))
 
 
 async def _stop(

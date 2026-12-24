@@ -2846,7 +2846,7 @@ export interface components {
          * @description How a turn ended.
          * @enum {string}
          */
-        TurnOutcome: "finished" | "empty" | "declined" | "spending_limit" | "step_limit" | "time_limit" | "cancelled" | "suspended" | "cut_off" | "broken_off";
+        TurnOutcome: "finished" | "empty" | "declined" | "spending_limit" | "step_limit" | "time_limit" | "cancelled" | "suspended" | "cut_off" | "window_full" | "broken_off";
         /** ValidationError */
         ValidationError: {
             /** Location */

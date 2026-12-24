@@ -246,6 +246,7 @@ def test_a_stream_starts_without_text_when_the_model_takes_long(
 
 @pytest.mark.parametrize("outcome", list(TurnOutcome))
 def test_every_ending_is_an_answer_or_an_error(outcome: TurnOutcome) -> None:
-    is_answer = outcome in {TurnOutcome.FINISHED, TurnOutcome.CUT_OFF}
+    answers = {TurnOutcome.FINISHED, TurnOutcome.CUT_OFF, TurnOutcome.WINDOW_FULL}
+    is_answer = outcome in answers
 
     assert is_answer is (outcome not in UNANSWERED)

@@ -105,6 +105,7 @@ Until 1.0, a minor version can include breaking changes.
   Before, Hachi called it an empty reply and told you to send the same message again.
 - When a model's thinking uses up `agent.max_tokens`, Hachi names that limit instead of saying that the reply was empty, and it says when a conversation has filled the model's context window.
 - A skill edit that the model didn't finish is refused, instead of being offered as the whole new file.
+- The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
 
 ## 0.4.0 - 2026-12-23

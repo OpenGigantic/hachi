@@ -35,6 +35,7 @@ _OUTCOMES = {
     TurnOutcome.CANCELLED: RunOutcome.INTERRUPTED,
     TurnOutcome.SUSPENDED: RunOutcome.WAITING,
     TurnOutcome.CUT_OFF: RunOutcome.FAILED,
+    TurnOutcome.WINDOW_FULL: RunOutcome.FAILED,
     TurnOutcome.BROKEN_OFF: RunOutcome.FAILED,
 }
 _NOT_FAILED = frozenset({RunOutcome.COMPLETED, RunOutcome.WAITING})
