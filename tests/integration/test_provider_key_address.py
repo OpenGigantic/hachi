@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import socket
 from collections.abc import Callable
 from pathlib import Path
@@ -18,7 +19,11 @@ from typer.testing import CliRunner
 from hachi.cli.main import app
 from hachi.cli.wizard import run_guided_setup
 from hachi.core.agent import SubAgentRuntime
-from hachi.core.config import get_hachi_paths, probe_provider_connection
+from hachi.core.config import (
+    get_hachi_paths,
+    load_effective_config,
+    probe_provider_connection,
+)
 from hachi.core.llm import LLMNotConfiguredError, ToolCall, create_llm_client
 from hachi.core.security import create_default_secret_store
 from hachi.gateway import provider_admin
@@ -334,9 +339,32 @@ def test_a_key_for_another_server_does_not_replace_the_vendors_key(
         save(gateway.http, {**provider, "api_key": "typed-key"})
 
     assert vendor_key() == ("key-for-openai", "key-for-openai")
-    monkeypatch.delenv("HACHI_PROVIDER_API_KEY")  # As after a restart.
+    _forget_typed_keys(monkeypatch)
     boot().chat("Hello")
     assert {key for _model, key in chosen.chats} == {"typed-key"}
+
+
+def _run_wizard(
+    monkeypatch: pytest.MonkeyPatch, provider: str, *steps: str | Callable[[], str]
+) -> str:
+    """Answer the questions of the terminal wizard, the last ones with their defaults."""
+    answers = iter(steps)
+
+    def _answer(*_args: object, **_options: object) -> str:
+        step = next(answers, "")
+        return step if isinstance(step, str) else step()
+
+    monkeypatch.setattr("rich.prompt.Prompt.ask", _answer)
+    monkeypatch.setattr("rich.prompt.Confirm.ask", lambda *_args, **_options: True)
+    output = io.StringIO()
+    run_guided_setup(
+        console=Console(file=output, width=200),
+        provider=provider,
+        model="m",
+        tier="sandbox",
+        interactive_arrows=False,
+    )
+    return output.getvalue()
 
 
 def test_the_wizard_keeps_the_vendors_key_when_another_server_rejects_one(
@@ -353,23 +381,78 @@ def test_the_wizard_keeps_the_vendors_key_when_another_server_rejects_one(
         chosen.raw = None
         return "good-key"
 
-    # The address, the model, a wrong key, "Try again", a good key, and the defaults.
-    steps = [f"{chosen.url}/v1", "m", "wrong-key", "1", _accept_from_now_on]
-    answers = iter(steps)
-
-    def _answer(*_args: object, **_options: object) -> str:
-        step = next(answers, "")
-        return step if isinstance(step, str) else step()
-
-    monkeypatch.setattr("rich.prompt.Prompt.ask", _answer)
-    output = io.StringIO()
-
-    run_guided_setup(
-        console=Console(file=output), provider="custom", tier="sandbox", interactive_arrows=False
+    # The address, the model, a wrong key, "Try again", and a good key.
+    output = _run_wizard(
+        monkeypatch, "custom", f"{chosen.url}/v1", "m", "wrong-key", "1", _accept_from_now_on
     )
 
     assert vendor_key() == ("key-for-openai", "key-for-openai")
-    assert "OPENAI_API_KEY" not in output.getvalue()
-    monkeypatch.delenv("HACHI_PROVIDER_API_KEY")
+    assert "OPENAI_API_KEY" not in output
+    _forget_typed_keys(monkeypatch)
     boot().chat("Hello")
     assert {key for _model, key in chosen.chats} == {"good-key"}
+
+
+def _forget_typed_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Empty the environment of the keys that Hachi saved, as a restart does."""
+    for name in [name for name in os.environ if name.startswith("HACHI_SERVER_")]:
+        monkeypatch.delenv(name)
+
+
+def _save_key_of(server: ModelServer) -> str:
+    """Set up *server* with a key, and return the name that the key was saved under."""
+    provider = {"kind": "openai-compatible", "model": "m", "base_url": f"{server.url}/v1"}
+    with run_gateway() as gateway:
+        _change_provider(gateway.http, {**provider, "api_key": "key-of-the-first"})
+    name = load_effective_config().provider.api_key_env
+    assert name
+    return name
+
+
+def test_a_server_never_gets_the_key_of_another_one(
+    chosen: ModelServer,
+    start_server: Callable[[], ModelServer],
+    boot: Boot,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """You skipped the key in the wizard, and the second server got the one for the first."""
+    second = start_server()
+    name = _save_key_of(chosen)
+
+    output = _run_wizard(monkeypatch, "openai-compatible", f"{second.url}/v1", "", "")
+
+    assert "Skipped key entry" in output
+    assert os.environ[name] == "key-of-the-first"
+    boot().chat("Hello")
+    assert {key for _model, key in second.chats} == {""}
+
+
+def test_a_rejected_key_deletes_no_key_of_another_server(
+    chosen: ModelServer,
+    start_server: Callable[[], ModelServer],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    second = start_server()
+    second.raw = (401, {}, "{}")
+    name = _save_key_of(chosen)
+
+    # The address, the model, a wrong key, "Try again", no key, and "Continue without checking".
+    _run_wizard(monkeypatch, "custom", f"{second.url}/v1", "m", "wrong-key", "1", "", "3")
+
+    assert create_default_secret_store().get(name) == "key-of-the-first"
+
+
+def test_a_key_that_you_set_as_the_wizard_says_is_used(
+    chosen: ModelServer, boot: Boot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hachi never read it from the keychain, because the settings didn't refer to it."""
+    output = _run_wizard(monkeypatch, "openai-compatible", f"{chosen.url}/v1", "", "")
+    advice = re.search(r"hachi secrets --set (\w+)=", output)
+    assert advice
+
+    result = CliRunner().invoke(app, ["secrets", "--set", f"{advice[1]}=set-later"])
+
+    assert result.exit_code == 0
+    _forget_typed_keys(monkeypatch)
+    boot().chat("Hello")
+    assert {key for _model, key in chosen.chats} == {"set-later"}

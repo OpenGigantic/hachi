@@ -205,12 +205,14 @@ def is_own_server(kind: str, base_url: str | None) -> bool:
 def key_variable_for(kind: str, base_url: str | None) -> str:
     """Return the variable that a key is saved under when the user types it for a provider.
 
-    A key for another server than the vendor's has a name of its own, so that it doesn't
-    replace the vendor's key. It is empty for a provider without a key.
+    Each server besides the vendor's has a name of its own, so that no key replaces another
+    one or goes to the wrong server. It is empty for a provider without a key.
     """
     vendor = default_api_key_env_for(kind)
-    is_vendors = not vendor or not base_url or is_own_server(kind, base_url)
-    return vendor if is_vendors else "HACHI_PROVIDER_API_KEY"
+    if not vendor or not base_url or is_own_server(kind, base_url):
+        return vendor
+    server = re.sub(r"[^A-Z0-9]+", "_", urlparse(base_url).netloc.rpartition("@")[2].upper())
+    return f"HACHI_SERVER_{server.strip('_')}_API_KEY"
 
 
 def _persist_to_dotenv(paths: HachiPaths, env_name: str, key: str) -> KeyPersistResult:

@@ -7854,10 +7854,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   Hachi showed it as canceled, and the model went on, with its tools and its cost.
   Since BB-738, the Work page didn't list its job any more either.
 - Root cause: `DELETE /runs/{id}` only changed the status.
-- Fix: It also stops the turn of the task, as the Stop button does.
+- Fix: `stop_when_canceled` watches the run during its turn, and stops this turn once the run is canceled, also by another Hachi process.
+  A first fix stopped whatever the chat was doing, which could be your own answer while the task waited for its place.
   The Work page leaves out the job of a woken task only if the task has a row of its own there.
-- Avoid: Canceling something has to stop its work, not only its record.
-- Locked by: `test_canceling_a_task_stops_its_turn`, `test_canceling_a_task_that_waits_leaves_the_answer_in_progress`, and `work.test.ts`.
+- Avoid: Canceling something has to stop its work, not only its record, and nothing else that runs in the same place.
+- Locked by: `test_canceling_a_task_stops_its_turn`, `test_canceling_a_task_that_waits_leaves_the_answer_in_progress`, `test_canceling_a_woken_task_that_queues_leaves_the_answer_in_progress`, `test_canceling_a_task_in_another_program_stops_its_turn`, and `work.test.ts`.
 
 ### BB-751: A paid model that stood in for a local one could spend far more than the caps
 
@@ -7906,10 +7907,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: You set up a server of your own with a key, in the terminal wizard or through the API.
   Hachi saved the key as `OPENAI_API_KEY`, in place of the one for OpenAI, which was gone.
   If the server rejected the key, "Try again" in the wizard deleted the one for OpenAI.
+  With two servers of your own, the second one could get or delete the key of the first.
 - Root cause: A typed key was saved under the variable of the provider's kind, whatever the address was.
-- Fix: `key_variable_for` gives a key for another server the name `HACHI_PROVIDER_API_KEY`.
+- Fix: `key_variable_for` gives the key of each other server a name with its address, such as `HACHI_SERVER_LLM_EXAMPLE_COM_API_KEY`.
+  The settings refer to that name even if you skip the key, so that one you set later is used.
 - Avoid: Before you save or delete a secret under a name, check who else uses that name.
-- Locked by: `test_a_key_for_another_server_does_not_replace_the_vendors_key` and `test_the_wizard_keeps_the_vendors_key_when_another_server_rejects_one`.
+- Locked by: `test_a_key_for_another_server_does_not_replace_the_vendors_key`, `test_the_wizard_keeps_the_vendors_key_when_another_server_rejects_one`, `test_a_server_never_gets_the_key_of_another_one`, `test_a_rejected_key_deletes_no_key_of_another_server`, and `test_a_key_that_you_set_as_the_wizard_says_is_used`.
 
 ### BB-756: Tool calls of some servers never ran
 
@@ -7917,11 +7920,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   Two calls without a number of their own became one, with the arguments of both.
   An empty `delta` or `null` as the arguments ended the turn with an internal error.
 - Root cause: The code expected exactly what OpenAI sends.
-- Fix: `read_arguments` takes missing arguments for none, unless a limit ended the answer.
-  `_find_call` begins a new call when another id comes with a name.
+- Fix: `read_arguments` takes missing arguments for none if the server says that the model had finished.
+  `_find_call` begins a new call when a name comes with another id, or after complete arguments.
 - Avoid: Compatible servers leave fields out or set them to `null`.
   Test what Hachi does without each one.
-- Locked by: `test_a_tool_that_takes_no_arguments_runs_without_them`, `test_a_tool_call_that_a_limit_cut_off_before_its_arguments_is_marked`, and `test_two_tool_calls_without_a_number_of_their_own_stay_two`.
+- Locked by: `test_a_tool_that_takes_no_arguments_runs_without_them`, `test_a_tool_call_that_was_cut_off_before_its_arguments_is_marked`, `test_two_tool_calls_without_a_number_of_their_own_stay_two`, and `test_two_tool_calls_without_an_id_stay_two`.
 
 ### BB-757: A broken connection was called an empty reply
 

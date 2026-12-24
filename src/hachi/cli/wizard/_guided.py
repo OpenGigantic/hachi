@@ -467,8 +467,9 @@ def _build_provider_payload(choice: _ProviderChoice, connection: _Connection) ->
         "kind": connection.kind,
         "model": connection.model,
         "api_key_env": key_variable,
-        # A key for any address but the provider's own is found only by reference.
-        "api_key_ref": key_variable if connection.entered_key else None,
+        # A key for any address but the provider's own is found only by reference, also one
+        # that the user sets later.
+        "api_key_ref": key_variable if connection.entered_key or connection.base_url else None,
         "base_url": connection.base_url,
     }
 

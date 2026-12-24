@@ -640,7 +640,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         return headers, follow_provider_rules(payload, self.base_url)
 
     @staticmethod
-    def _parse_tool_calls(raw_calls: list[Any], *, is_cut: bool = False) -> list[ToolCall]:
+    def _parse_tool_calls(raw_calls: list[Any], stop_reason: str | None = None) -> list[ToolCall]:
         """Parse OpenAI-format tool_calls into ``ToolCall`` objects.
 
         BB-54: malformed/truncated argument JSON (e.g. a max_tokens cutoff
@@ -656,7 +656,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         for raw_call in raw_calls or []:
             fn = raw_call.get("function", {})
             name = str(fn.get("name", "unknown_tool"))
-            args, parse_error = _tc_meta.read_arguments(name, fn.get("arguments"), is_cut=is_cut)
+            args, parse_error = _tc_meta.read_arguments(name, fn.get("arguments"), stop_reason)
             call_id = str(raw_call.get("id") or "") or new_tool_call_id()
             tool_calls.append(
                 ToolCall(
@@ -713,13 +713,13 @@ class OpenAICompatibleClient(BaseLLMClient):
 
         message = choices[0].get("message", {})
         content = message.get("content") or ""
-        is_cut = choices[0].get("finish_reason") == "length"
-        tool_calls = self._parse_tool_calls(message.get("tool_calls", []), is_cut=is_cut)
+        stop_reason = choices[0].get("finish_reason")
+        tool_calls = self._parse_tool_calls(message.get("tool_calls", []), stop_reason)
         return LLMResponse(
             content=str(content).strip(),
             tool_calls=tool_calls,
             usage=self._usage_from_openai(data.get("usage", {}) or {}),
-            stop_reason=choices[0].get("finish_reason"),
+            stop_reason=stop_reason,
         )
 
     def generate_stream(
@@ -789,7 +789,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         for idx in sorted(tc_acc):
             acc = tc_acc[idx]
             args, parse_error = _tc_meta.read_arguments(
-                acc["name"], "".join(acc["args"]), is_cut=final_stop_reason == "length"
+                acc["name"], "".join(acc["args"]), final_stop_reason
             )
             call_id = str(acc["id"] or "") or new_tool_call_id()
             tool_calls.append(

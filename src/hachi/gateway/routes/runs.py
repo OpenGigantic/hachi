@@ -54,23 +54,6 @@ def _read_run(store: RunStateStore, run_id: str) -> RunState:
     return run
 
 
-def _stop_turn(control_plane: GatewayControlPlane, run: RunState, caller_hash: str | None) -> None:
-    """Stop the turn of a run that was canceled, because it would go on and cost money.
-
-    Args:
-        control_plane: Knows the chat of the run.
-        run: The run as it was before. It has a turn only if it was running.
-        caller_hash: The digest of the caller's token, if the gateway uses one.
-    """
-    from hachi.core.runtime.state import RunStatus
-
-    if run.status is not RunStatus.RUNNING:
-        return
-    sessions = control_plane.saved_sessions
-    chat = sessions.message_target(run.session_id, caller_hash) if sessions else run.session_id
-    control_plane.interrupt(chat)
-
-
 def _add_read_routes(
     runs_router: APIRouter,
     control_plane: GatewayControlPlane,
@@ -252,7 +235,6 @@ def _add_control_routes(
                     raise HTTPException(
                         status_code=409, detail=f"Run {run_id!r} just changed. Look at it again."
                     )
-                _stop_turn(control_plane, run, caller_hash)
                 return {"run_id": run_id, "status": RunStatus.CANCELLED.value}
 
         return await anyio.to_thread.run_sync(_cancel_run)

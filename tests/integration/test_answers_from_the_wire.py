@@ -171,11 +171,13 @@ def test_a_character_that_can_end_a_line_loses_no_text(
     assert boot().chat("Hello") == "".join(texts)
 
 
-def _stream_calls(chosen: ModelServer, *fragments: dict[str, object], ends: str) -> LLMResponse:
+def _stream_calls(
+    chosen: ModelServer, *fragments: dict[str, object], ends: str | None
+) -> LLMResponse:
     """Answer with *fragments* of tool calls, one in each part, and read the answer."""
     parts = [{"choices": [{"delta": {"tool_calls": [fragment]}}]} for fragment in fragments]
     last = {"choices": [{"delta": None, "finish_reason": ends}]}
-    chosen.raw = (200, EVENTS, [_event(part) for part in [*parts, last]])
+    chosen.raw = (200, EVENTS, [*(_event(part) for part in [*parts, last]), b"data: [DONE]\n\n"])
     client = OpenAICompatibleClient(f"{chosen.url}/v1", "m", api_key="k")
     return drain_stream(client.generate_stream([Message(role="user", content="Hello")]))[1]
 
@@ -199,12 +201,13 @@ def test_a_tool_that_takes_no_arguments_runs_without_them(
     assert (plain.input, plain.parse_error) == ({}, None)
 
 
-def test_a_tool_call_that_a_limit_cut_off_before_its_arguments_is_marked(
-    chosen: ModelServer,
+@pytest.mark.parametrize("ends", ["length", "max_tokens", "insufficient_system_resource", None])
+def test_a_tool_call_that_was_cut_off_before_its_arguments_is_marked(
+    chosen: ModelServer, ends: str | None
 ) -> None:
     call = {"index": 0, "id": "c1", "function": {"name": "write_file", "arguments": ""}}
 
-    [cut_off] = _stream_calls(chosen, call, ends="length").tool_calls
+    [cut_off] = _stream_calls(chosen, call, ends=ends).tool_calls
 
     assert cut_off.parse_error
 
@@ -226,6 +229,20 @@ def test_two_tool_calls_without_a_number_of_their_own_stay_two(
         ("c1", "read_file", {"path": "a.txt"}),
         ("c2", "list_files", {"path": "b"}),
     ]
+
+
+@pytest.mark.parametrize("index", [{}, {"index": 0}], ids=["no index", "same index"])
+def test_two_tool_calls_without_an_id_stay_two(chosen: ModelServer, index: dict[str, int]) -> None:
+    """A server may repeat the name with each piece of the arguments, so the name isn't enough."""
+    fragments = [
+        {**index, "function": {"name": "read_file", "arguments": '{"path": '}},
+        {**index, "function": {"name": "read_file", "arguments": '"a.txt"}'}},
+        {**index, "function": {"name": "read_file", "arguments": '{"path": "b.txt"}'}},
+    ]
+
+    calls = _stream_calls(chosen, *fragments, ends="tool_calls").tool_calls
+
+    assert [call.input for call in calls] == [{"path": "a.txt"}, {"path": "b.txt"}]
 
 
 def test_a_stream_that_ends_after_its_comments_was_broken_off(

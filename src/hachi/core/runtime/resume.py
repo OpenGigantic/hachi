@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent import TurnOutcome, read_ending
 from hachi.core.events import RUN_RESUMED
+from hachi.core.runtime.cancellation import stop_when_canceled
 from hachi.core.runtime.state import RunState, RunStatus, ScheduledRun
 from hachi.core.security import redact_secrets
 from hachi.core.sessions import RESUMED_TASK, SessionStore
@@ -91,7 +92,8 @@ def resume_run(run_id: str, result: dict[str, Any], retry_of: str = "") -> str:
         if not store.replace(run, running):
             return no_op
         try:
-            reply = _do_resume(run.session_id, _wake_message(run, result), run.scheduled)
+            with stop_when_canceled(store, run_id):
+                reply = _do_resume(run.session_id, _wake_message(run, result), run.scheduled)
         except HonestResumeError:
             store.replace(running, run)
             if cancel_in_closed_chat(store, run):

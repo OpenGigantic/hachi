@@ -240,6 +240,46 @@ def test_canceling_a_task_that_waits_leaves_the_answer_in_progress(
         assert answer.result(timeout=30) == "RESULT hello"
 
 
+def test_canceling_a_woken_task_that_queues_leaves_the_answer_in_progress(
+    world: World, gateway: Gateway
+) -> None:
+    """The user's own answer was stopped, and the canceled task ran after it."""
+    session = gateway.open_session()
+    run = suspend(gateway, session)
+    asked = len(world.model.requests)
+    world.model.hold = threading.Event()
+    with ThreadPoolExecutor(1) as pool:
+        answer = pool.submit(gateway.say, session, "hello")
+        wait_for(lambda: len(world.model.requests) > asked, "the chat asks")
+        wake(gateway, run)
+        wait_for_status(gateway, run, "running")
+
+        gateway.http.delete(f"/runs/{run}").raise_for_status()
+        time.sleep(1)  # Long enough for a stop to reach the wrong turn.
+        world.model.hold.set()
+
+        assert answer.result(timeout=30) == "RESULT hello"
+    wait_for(lambda: job_statuses() == ["completed"], "the woken turn ends")
+    assert len(world.model.requests) == asked + 1
+    assert read_run(gateway, run)["status"] == "cancelled"
+
+
+def test_canceling_a_task_in_another_program_stops_its_turn(world: World, gateway: Gateway) -> None:
+    """Another Hachi on the same computer shows the task too, and can only save the change."""
+    run = suspend(gateway, gateway.open_session())
+    release = hold_the_model(world, gateway, run)
+    canceled_at = time.monotonic()
+    with closing(RunStateStore()) as store:
+        running = store.get(run)
+        assert running is not None
+
+        assert store.replace(running, running.moved_to(RunStatus.CANCELLED))
+
+    wait_for(lambda: job_statuses() == ["completed"], "the turn ends")
+    assert time.monotonic() - canceled_at < 15  # The model gives up after 20 seconds.
+    release.set()
+
+
 def test_a_task_of_a_closed_chat_is_not_woken(world: World, gateway: Gateway) -> None:
     session = gateway.open_session()
     run = suspend(gateway, session)
