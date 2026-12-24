@@ -22,7 +22,9 @@ _SHEET = "# Sheet: "
 _SEPARATORS = "\t;|,"  # The first one wins if several fit, because 1,5 can be a number.
 _NUMBER = re.compile(r"-?(?:0|[1-9][0-9]{0,17})(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,2})?")
 _THOUSANDS = re.compile(r"-?[1-9][0-9]{0,2}(?:\.[0-9]{3})+")
-_VERSION = re.compile(r"\b(?:version|release)\b", re.IGNORECASE)
+_VERSION = re.compile(
+    r"(?i:(?<![a-z])(?:versions?|releases?|ver)(?![a-z]))|(?<=[a-z])(?:Version|Release)(?![a-z])"
+)
 _YEAR = re.compile(r"(?:19|20)[0-9]{2}")
 _DATE = re.compile(r"[0-9][-/:][0-9]|[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{2,4}")
 _PLAIN_NAME = re.compile(r"[^\W\d]\w*")
@@ -63,13 +65,18 @@ class Column:
     def is_number(self) -> bool:
         return 0 < self.numbers == self.values and not self.is_code
 
+    @property
+    def seems_a_number(self) -> bool:
+        """Whether it counts as text, although some of its values are numbers or amounts."""
+        return bool(self.numbers or self.amount) and not self.is_number and not self.is_code
+
     def finish(self, name: str, separator: str) -> None:
         """Name the column, and look again at what seems to be a number.
 
         A file with semicolons comes from a country that writes 1,5 and 1.200.
         """
         self.name = name
-        self.is_code = bool(_VERSION.search(name))
+        self.is_code = self.points > 0 and bool(_VERSION.search(name))
         if separator == ";" and 0 < self.points == self.groups:
             self.amount, self.numbers = self.grouped, 0
 
@@ -130,15 +137,17 @@ def find_tables(text: str, kind: str, name: str) -> list[Table]:
 
     Args:
         text: The text of a file.
-        kind: ``"csv"``, ``"sheets"`` for the text of a workbook, or ``""`` for other text.
+        kind: ``"csv"``, ``"tsv"``, ``"sheets"`` for the text of a workbook, or ``""`` for other
+            text.
         name: The name for the first table. The next one is called ``name_2``, and so on.
     """
     return [table for table in _find_tables(text, kind, name) if _measure(table)]
 
 
 def _find_tables(text: str, kind: str, name: str) -> Iterator[Table]:
-    if kind == "csv":
-        separator = _find_separator(text)
+    if kind in ("csv", "tsv"):
+        head = text[:_CHARS_TO_COMPARE].lstrip("\r\n")
+        separator = "\t" if kind == "tsv" and "\t" in head else _find_separator(head)
         yield Table(name, lambda: _read_records(text, separator), separator=separator)
     if kind == "sheets":
         for number, sheet in enumerate(text.removeprefix(_SHEET).split(f"\n{_SHEET}"), 1):
@@ -148,20 +157,26 @@ def _find_tables(text: str, kind: str, name: str) -> Iterator[Table]:
             yield Table(sheet_name, lambda rows=rows: iter(rows), title)  # type: ignore[misc]
 
 
-def _find_separator(text: str) -> str:
-    """Return the separator that divides the first rows into equally many cells."""
-    head = text[:_CHARS_TO_COMPARE].lstrip("\r\n")
+def _find_separator(head: str) -> str:
+    """Return the separator that divides the first rows of a text into equally many cells.
 
-    def _count_fits(separator: str) -> tuple[int, int]:
+    If several do so in every row, the first one of ``_SEPARATORS`` is right, because a comma can
+    be in every number. Otherwise, it's the one that fits most rows.
+    """
+    best, best_fit = ",", (0, 0)
+    for separator in _SEPARATORS:
         reader = csv.reader(io.StringIO(head, newline=""), delimiter=separator)
+        widths = []
         with suppress(csv.Error):
             widths = [len(cells) for cells in islice(reader, _ROWS_TO_COMPARE)]
-            if widths and widths[0] > 1:
-                return widths.count(widths[0]), widths[0]
-        return 0, 0
-
-    best = max(_SEPARATORS, key=_count_fits)
-    return best if _count_fits(best)[0] else ","
+        if not widths or widths[0] == 1:
+            continue
+        fit = (widths.count(widths[0]), widths[0])
+        if fit[0] == len(widths):
+            return separator
+        if fit > best_fit:
+            best, best_fit = separator, fit
+    return best
 
 
 def _read_records(text: str, separator: str) -> Iterator[Row]:
@@ -219,17 +234,17 @@ def _count_row(table: Table, cells: Sequence[str]) -> None:
 def _holds_names(cells: Sequence[str], columns: Sequence[Column]) -> bool:
     """Return whether the first row names the columns, by what is below it.
 
-    A cell that isn't a number above numbers is a name, such as ``2026-10``. Otherwise, a date
-    or a number tells that the row has no names, except a year.
+    A number or an amount tells that the row has no names, except a year. So does a date, unless
+    a cell above numbers is something else, such as ``2026-10``.
     """
     if any(
-        column.is_number and not _is_missing(cell) and not _NUMBER.fullmatch(cell)
-        for cell, column in zip(cells, columns, strict=False)
-    ):
-        return True
-    return not any(
-        (_NUMBER.fullmatch(cell) and not _YEAR.fullmatch(cell)) or _DATE.search(cell)
+        (_NUMBER.fullmatch(cell) or _is_amount(cell)) and not _YEAR.fullmatch(cell)
         for cell in cells
+    ):
+        return False
+    return not any(_DATE.search(cell) for cell in cells) or any(
+        column.is_number and not _is_missing(cell) and not _YEAR.fullmatch(cell)
+        for cell, column in zip(cells, columns, strict=False)
     )
 
 

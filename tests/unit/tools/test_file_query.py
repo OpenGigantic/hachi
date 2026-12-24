@@ -391,3 +391,69 @@ def test_the_definition_says_when_to_use_it() -> None:
     schema: dict[str, Any] = file_query.QUERY_FILE_SCHEMA
 
     assert schema["input_schema"]["required"] == ["path", "sql"]
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "row"),
+    [
+        ("t.tsv", "Revenue, net\tRevenue, gross\n1,200\t1,300\n2,500\t9,000\n", "1,200 | 1,300"),
+        ("m.csv", "1,5;2,5\n3,5;4,5\n", "1,5 | 2,5"),
+        ("u.csv", "Umsatz, netto;Umsatz, brutto\n1,5;2,5\n3,5;4,5\n", "1,5 | 2,5"),
+        ("p.csv", "a|b, c\n1|2, 3\n", "1 | 2, 3"),
+        ("c.csv", "id,tags\n1,a;b\n2,c;d\n3,e\n", "1 | a;b"),
+    ],
+)
+def test_regular_commas_in_the_cells_do_not_divide_them(
+    files: _Files, name: str, content: str, row: str
+) -> None:
+    assert _rows(files.ask(name, content, "SELECT * FROM data"))[1] == row
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '"1,200",3\n950,4\n800,5\n',
+        "10:00,ERR,5\n10:01,20,6\n10:02,21,7\n",
+        "+3,3\n5,4\n-2,5\n",
+        "1.200,x\n5,y\n6,z\n",
+    ],
+)
+def test_a_first_row_of_values_is_not_taken_for_names(files: _Files, content: str) -> None:
+    assert "data has 3 rows" in files.ask("a.csv", content, "SELECT COUNT(*) FROM data")
+
+
+@pytest.mark.parametrize("name", ["app_version", "python_version", "versions", "ver", "appVersion"])
+def test_versions_are_counted_apart(files: _Files, name: str) -> None:
+    content = f"id,{name}\n1,3.1\n2,3.10\n3,3.10\n"
+    sql = f"SELECT {name}, COUNT(*) AS n FROM data GROUP BY 1 ORDER BY 2"
+
+    assert _rows(files.ask("a.csv", content, sql))[1:] == ["3.1 | 1", "3.10 | 2"]
+
+
+def test_a_conversion_is_no_version(files: _Files) -> None:
+    sql = "SELECT COUNT(*) AS n FROM data WHERE conversion > 9"
+
+    assert _rows(files.ask("a.csv", "conversion\n10.5\n9.5\n8\n", sql))[1:] == ["2"]
+
+
+@pytest.mark.parametrize(
+    ("sql", "is_mentioned"),
+    [
+        ("SELECT name, passed / total AS rate FROM data", True),
+        ("SELECT name, SUM(passed) / COUNT(*) AS avg FROM data GROUP BY name", True),
+        ("SELECT AVG(passed) / 2 AS half FROM data", False),
+        ('SELECT "km/h" FROM data', False),
+        ("SELECT name /* all */ FROM data -- a/b", False),
+    ],
+)
+def test_only_a_division_is_a_division(files: _Files, sql: str, is_mentioned: bool) -> None:
+    answer = files.ask("a.csv", "name,passed,total,km/h\nx,1,2,3\nx,0,4,5\n", sql)
+
+    assert ("drops the rest" in answer) == is_mentioned
+
+
+def test_equal_texts_in_a_column_are_not_called_different(files: _Files) -> None:
+    content = "id,text\n" + "".join(f"{number},same\n" for number in range(30))
+    sql = "SELECT text, COUNT(*) AS lines FROM data GROUP BY text"
+
+    assert "Almost" not in files.ask("a.csv", content, sql)

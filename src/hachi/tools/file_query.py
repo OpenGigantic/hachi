@@ -76,7 +76,7 @@ QUERY_FILE_SCHEMA: dict[str, Any] = {
 
 _CSV = "text/csv"
 _NEW_ENCODING = " The old file has another encoding. This one is UTF-8."
-_TABLE_KINDS = {".csv": "csv", ".tsv": "csv", ".xlsx": "sheets"}
+_TABLE_KINDS = {".csv": "csv", ".tsv": "tsv", ".xlsx": "sheets"}
 
 
 def query_file(gate: PermissionGate | InteractivePermissionGate, path: str, sql: str) -> str:
@@ -185,7 +185,7 @@ def _save_answer(desk: _Desk, path: str, sql: str, save_as: str) -> str:
         )
         with open_question(first, sql, files.find) as finding:
             result = export(finding, layout)
-            remarks = count_source(finding) + finding.warn()
+            remarks = count_source(finding) + finding.warn() + finding.describe_texts()
         if (refusal := find_write_refusal(desk.gate, target)) is not None:
             return refusal
         data = _find_mark(source) + result.text.encode("utf-8")
@@ -244,7 +244,10 @@ def _is_document(source: Path) -> bool:
 
 def _find_line_end(source: Path, text: str) -> str:
     """Return the usual line end of *text*, or a line feed if it comes from a document."""
-    is_windows = text.count("\r\n") * 2 > text.count("\n")
+    if _find_kind(source):  # Cells can have line breaks of their own.
+        is_windows = 0 < text.find("\r\n") < text.find("\n")
+    else:
+        is_windows = text.count("\r\n") * 2 > text.count("\n")
     return "\r\n" if is_windows and not _is_document(source) else "\n"
 
 

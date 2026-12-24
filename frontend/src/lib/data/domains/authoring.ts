@@ -358,6 +358,8 @@ export async function rejectAuthoring(name: string, patch: DiffLine[]): Promise<
     showToast(error?.message ?? 'Reject failed. Try again.', 'blocked');
     return false;
   }
+  useStore.getState().revertPatch(name);
+  await loadAuthoring();
   if (!holds(after.source, patch, 'before')) {
     showToast(CHANGED_SINCE, 'blocked');
   } else if (error) {

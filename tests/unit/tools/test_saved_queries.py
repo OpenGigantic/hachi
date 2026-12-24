@@ -385,3 +385,115 @@ def test_a_full_disk_says_how_to_get_the_file_back(
     assert "rollback_changes" in answer
     desk.call("rollback_changes")
     assert source.read_text("utf-8") == _SALES
+
+
+_PRICES = "id,name,price\n1,Pen,1.50\n2,Ink,n/a\n3,Pad,2.00\n4,Fee,0.12345678901234567\n"
+
+
+@pytest.mark.parametrize(
+    ("price", "changes"),
+    [
+        ("CASE WHEN id = 1 THEN 1.75 ELSE price END AS price", ("1.50", "1.75")),
+        ("COALESCE(price, 0) AS price", ("n/a", "0")),
+        ("COALESCE(price, 0) price", ("n/a", "0")),
+    ],
+)
+def test_a_changed_value_leaves_the_others_as_they_are(
+    desk: _Desk, price: str, changes: tuple[str, str]
+) -> None:
+    source = desk.put("prices.csv", _PRICES)
+
+    desk.save(source, f"SELECT id, name, {price} FROM data", source)
+
+    assert source.read_text("utf-8") == _PRICES.replace(*changes)
+
+
+@pytest.mark.parametrize(
+    ("name", "sql"),
+    [
+        ("t", "SELECT * FROM data AS t ORDER BY t.id"),
+        ("order", "SELECT * FROM data WHERE id < (SELECT MAX(id) + 1 FROM data) ORDER BY id"),
+        ("integer", "SELECT * FROM data ORDER BY CAST(id AS INTEGER)"),
+        ("b", "SELECT * FROM data -- as b"),
+    ],
+)
+def test_a_column_can_be_called_like_a_word_of_the_question(
+    desk: _Desk, name: str, sql: str
+) -> None:
+    text = f"id,{name}\n1,20.50\n2,n/a\n3,0.12345678901234567\n"
+    source = desk.put("a.csv", text)
+
+    desk.save(source, sql, source)
+
+    assert source.read_text("utf-8") == text
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT text FROM lines WHERE number = 1 OR number IN "
+        "(SELECT rowid + 1 FROM data WHERE cost > 4)",
+        "SELECT l.text FROM lines l LEFT JOIN data d ON d.rowid + 1 = l.number "
+        "WHERE d.cost > 4 OR l.number = 1",
+    ],
+)
+def test_whole_lines_can_be_chosen_by_a_column(desk: _Desk, sql: str) -> None:
+    source = desk.put("s.csv", 'id,name,cost\n1,"a, b",5\n2,c,80.50\n3,d,1\n')
+
+    desk.save(source, sql, source)
+
+    assert source.read_text("utf-8") == 'id,name,cost\n1,"a, b",5\n2,c,80.50\n'
+
+
+def test_a_file_that_is_no_table_is_not_saved_as_one(desk: _Desk) -> None:
+    names = ",".join(f"q{number}" for number in range(501))
+    text = f"{names}\n{names}\n"
+    source = desk.put("wide.csv", text)
+
+    answer = desk.save(source, "SELECT DISTINCT * FROM data", source)
+
+    assert "can't be read as a table" in answer
+    assert source.read_text("utf-8") == text
+    assert "Saved 1 line " in desk.save(source, "SELECT DISTINCT text FROM lines", source)
+
+
+def test_a_saved_comparison_with_a_text_is_mentioned(desk: _Desk) -> None:
+    source = desk.put("a.csv", 'id,amount,note\n1,"1,200",7\n2,900,x\n3,50,y\n')
+    target = desk.folder / "big.csv"
+
+    answer = desk.save(source, "SELECT * FROM data WHERE amount > 100", target)
+
+    assert "amount (text, because only 2 of 3 are numbers)" in answer
+    assert "note (" not in answer
+    assert "text, because" not in desk.save(source, "SELECT * FROM data ORDER BY id", target)
+
+
+@pytest.mark.parametrize("name", ["s.tsv", "s.csv"])
+def test_lines_with_another_separator_are_not_saved_as_a_table(desk: _Desk, name: str) -> None:
+    source = desk.put(name, "a\tb\n1\t2\n1\t2\n")
+    target = desk.folder / ("b.csv" if name == "s.tsv" else "b.tsv")
+
+    answer = desk.save(source, "SELECT DISTINCT text FROM lines", target)
+
+    if name == "s.tsv":
+        assert "SELECT DISTINCT * FROM data" in answer
+        assert not target.exists()
+    else:
+        assert target.read_text("utf-8") == "a\tb\n1\t2\n"
+
+
+def test_line_breaks_in_cells_do_not_decide_the_line_ends(desk: _Desk) -> None:
+    text = 'id,note\r\n1,"x\ny"\r\n2,"a\nb\nc\nd"\r\n'
+    source = desk.put("a.csv", text)
+
+    desk.save(source, "SELECT * FROM data ORDER BY id", source)
+
+    assert source.read_bytes().decode() == text
+
+
+def test_removing_double_lines_gets_no_advice_to_group(desk: _Desk) -> None:
+    lines = "".join(f"Street {number}\n" for number in range(30))
+    source = desk.put("a.txt", f"{lines}Street 1\n")
+    sql = "SELECT text FROM lines GROUP BY text ORDER BY MIN(number)"
+
+    assert "Almost" not in desk.save(source, sql, source)

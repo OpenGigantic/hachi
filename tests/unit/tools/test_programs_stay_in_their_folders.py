@@ -712,6 +712,8 @@ def test_another_refused_command_names_the_tool_that_calculates(computer: _Compu
     assert "query_file counts" in computer.run("sort note.txt | uniq -c")
     assert "query_file counts" in computer.run("python3 -c 'print(1)'")
     assert "save_as" in computer.run("awk -F, '$2 == 7' a.csv > b.csv")
+    assert "query_file counts" in computer.run("cd sub && LC_ALL=C sort a.txt | uniq -c")
+    assert "query_file counts" in computer.run("for f in *.txt; do wc -l $f; done")
 
 
 @pytest.mark.parametrize(
@@ -720,6 +722,10 @@ def test_another_refused_command_names_the_tool_that_calculates(computer: _Compu
         ("ls *.pdf | wc -l", "find_files finds files by name"),
         ("find . -name '*.docx' | head", "find_files finds files by name"),
         ("npm install && npm test", ""),
+        ("docker ps | grep web", ""),
+        ("git log --oneline | head -5", ""),
+        ("node server.js &", ""),
+        ("rm a.pdf && rm b.pdf", ""),
     ],
 )
 def test_advice_fits_the_refused_command(computer: _Computer, command: str, expected: str) -> None:

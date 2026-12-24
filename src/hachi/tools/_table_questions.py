@@ -41,13 +41,21 @@ MIXED_COLUMNS = (
     "order. Name the columns in each SELECT, in the same order."
 )
 
-_TEXT_IN_SQL = re.compile(r"'(?:[^']|'')*'")
 _IN_QUOTES = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\""
+_NOT_CODE = re.compile(rf"{_IN_QUOTES}|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
 _UNION = re.compile(r"\b(?:union|except|intersect)\b", re.IGNORECASE)
 _ALL_COLUMNS = re.compile(r"\bselect\s+(?:distinct\s+)?(?:[^\s,]+\.)?\*", re.IGNORECASE)
-_DECIMALS = re.compile(r"[0-9]\.[0-9]|\b(?:real|float|avg|total)\b|[0-9]e[0-9]", re.IGNORECASE)
+_COUNTS = re.compile(r"\bcount\s*\(", re.IGNORECASE)
+_COMPARES = re.compile(r"\b(?:where|having|order\s+by)\b.*", re.IGNORECASE | re.DOTALL)
+_DECIMALS = re.compile(
+    r"[0-9]\.[0-9]|\b(?:real|float)\b|\b(?:avg|total)\s*\(|[0-9]e[0-9]", re.IGNORECASE
+)
 _MISSING_TABLE = "no such table: "
+_NO_TABLE = (
+    "can't be read as a table. It is empty, it has over 500 columns, or a cell is too long, for "
+    "example because its quote never ends. SELECT text FROM lines reads the lines of a file."
+)
 _LINES = "lines"
 _ALLOWED_ACTIONS = frozenset({sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_RECURSIVE})
 _MOSTLY = 0.9
@@ -71,7 +79,8 @@ class Source:
 
     Attributes:
         text: Its text.
-        kind: ``"csv"``, ``"sheets"`` for the text of a workbook, or ``""`` for other text.
+        kind: ``"csv"``, ``"tsv"``, ``"sheets"`` for the text of a workbook, or ``""`` for other
+            text.
         names: What a question may call it. The first name is that of its table.
     """
 
@@ -128,7 +137,7 @@ class Finding:
         ``UNION`` goes by the place of a column, so a ``*`` for tables with their columns in
         another order puts the names of one below the prices of the other.
         """
-        code = _TEXT_IN_SQL.sub("", self.sql)
+        code = _NOT_CODE.sub("''", self.sql)
         if not _UNION.search(code) or not _ALL_COLUMNS.search(code):
             return False
         columns = [[column.name.lower() for column in t.columns] for t in self.used_tables]
@@ -147,7 +156,7 @@ class Finding:
 
     def warn(self) -> str:
         """Return a sentence about a question that easily misleads, or an empty text."""
-        code = _TEXT_IN_SQL.sub("", self.sql)
+        code = _NOT_CODE.sub("''", self.sql)
         if "/" in code and not _DECIMALS.search(code):
             return (
                 " A division of two whole numbers drops the rest, so 1 / 2 is 0. "
@@ -155,7 +164,11 @@ class Finding:
             )
         if self.mixes_columns:
             return f" {MIXED_COLUMNS}"
-        if _GROUPS_BY_LINE.search(code) and len(self.used_line_tables) == 1:
+        if (
+            _GROUPS_BY_LINE.search(code)
+            and _COUNTS.search(code)
+            and len(self.used_line_tables) == 1
+        ):
             lines, different = self.count_lines(self.used_line_tables[0])
             if different > lines * _MOSTLY:
                 return (
@@ -164,6 +177,21 @@ class Finding:
                     "split_part(text, ' ', 3)."
                 )
         return ""
+
+    def describe_texts(self) -> str:
+        """Return a sentence about each text that a question compares or sorts like numbers."""
+        found = _COMPARES.search(self.sql)
+        texts = [
+            column.describe()
+            for table in self.used_tables
+            for column in table.columns
+            if found and column.seems_a_number and _is_word_in(column.name, found[0])
+        ]
+        return f" Compared letter by letter: {', '.join(texts)}." if texts else ""
+
+
+def _is_word_in(word: str, sql: str) -> bool:
+    return bool(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", sql, re.IGNORECASE))
 
 
 def ask(source: Source, sql: str, find_other: FindOther = _find_no_file) -> str:
@@ -213,6 +241,7 @@ class _Desk:
     tables: list[Table] = field(default_factory=list)
     line_tables: list[str] = field(default_factory=list)
     names: set[str] = field(default_factory=set)
+    unreadable: set[str] = field(default_factory=set)  # Names of files that should be tables.
     size: int = 0
 
     def add_first(self, source: Source, *, needs_lines: bool) -> None:
@@ -223,13 +252,19 @@ class _Desk:
         if not tables or needs_lines:
             self._add_lines(_LINES, read_lines(text, tables[0] if tables else None))
         self.line_tables.append(_LINES)
-        self._add_names(tables[0].name if tables else _LINES, ("data", *source.names))
+        names = ("data", *source.names)
+        if source.kind and not tables:
+            self.unreadable.update(name.lower() for name in names)
+        else:
+            self._add_names(tables[0].name if tables else _LINES, names)
 
     def add_other(self, source: Source) -> None:
         """Add another file as a table with its first name."""
         text = source.text.removeprefix("\ufeff")
         name = source.names[0]
         if not self._add_tables(text, source.kind, name):
+            if source.kind:
+                raise QueryError(f"{quote(name)} {_NO_TABLE}", self.describe())
             columns = "(number INTEGER PRIMARY KEY, text TEXT)"
             self.db.execute(f"CREATE TABLE {quote(name)} {columns}")
             self._add_lines(name, read_lines(text, None))
@@ -267,6 +302,8 @@ class _Desk:
                 _, is_missing, name = str(exc).partition(_MISSING_TABLE)
                 if not is_missing or name.lower() in tried:
                     raise
+                if name.lower() in self.unreadable:
+                    raise QueryError(f"The file {_NO_TABLE}", self.describe()) from exc
                 _lift_limits(self.db)
                 if name.lower() not in self.names:
                     other = find_other(name)

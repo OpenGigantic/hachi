@@ -35,12 +35,13 @@ export function usePatchDraft(target: string): PatchDraft {
   const [generatedDiff, setGeneratedDiff] = useState<DiffLine[] | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
-  // Counts target changes, so a generate call can tell whether its target is still selected.
+  // Counts targets and patches, so a call that ends late can tell whether its patch is still here.
   const draftFor = useRef(0);
   // Whether applying this draft failed. The file can have the change all the same.
   const hasFailed = useRef(false);
   // The apply that still runs. The gateway writes the file before it answers.
   const applying = useRef<Promise<void> | null>(null);
+  const isRejecting = useRef(false);
 
   // Reset prompt and stale patch when the selected target changes.
   // Clearing generatedDiff prevents a prior target's diff from appearing under
@@ -63,6 +64,8 @@ export function usePatchDraft(target: string): PatchDraft {
     setGenerateError(null);
     setGeneratedDiff(null);
     hasFailed.current = false;
+    applying.current = null;
+    draftFor.current += 1;
     const draft = draftFor.current;
     const result = await generateAuthoring(target, prompt.trim());
     // BB-202: the target changed while this generated, so the result is the old
@@ -85,12 +88,17 @@ export function usePatchDraft(target: string): PatchDraft {
     isGenerating,
     generate,
     reject: () => {
+      if (isRejecting.current) return;
       if ((applying.current || hasFailed.current) && generatedDiff) {
         const draft = draftFor.current;
+        isRejecting.current = true;
         void Promise.resolve(applying.current)
           .then(() => rejectAuthoring(target, generatedDiff))
           .then((rejected) => {
             if (rejected && draft === draftFor.current) setGeneratedDiff(null);
+          })
+          .finally(() => {
+            isRejecting.current = false;
           });
         return;
       }

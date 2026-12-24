@@ -9,9 +9,13 @@ _DOCUMENT_WORDS = re.compile(
     re.IGNORECASE,
 )
 _PROGRAMS_THAT_LIST = re.compile(r"\s*(?:ls|find|dir|tree|du|stat|locate|mdfind)\b")
+_PROGRAMS_FOR_FILES = re.compile(r"\s*(?:rm|mv|cp|open|git|mkdir|rmdir|chmod|trash)\b")
+# The program that a command starts with, also after another command, but not behind a pipe.
 _PROGRAMS_FOR_TEXT = re.compile(
-    r"\b(?:awk|sed|sort|uniq|wc|cut|tr|grep|egrep|cat|head|tail|comm|diff|join|paste|jq|perl|ruby|node|python[0-9.]*|"
-    r"csvsql|sqlite3)\b"
+    r"(?:^|&&|\|\||[;(]|\bdo\b)\s*(?:\w+=\S*\s+)*(?:\S*/)?"
+    r"(?:awk|sed|sort|uniq|wc|cut|tr|grep|egrep|cat|head|tail|comm|diff|join|paste|jq|perl|ruby|"
+    r"python[0-9.]*|csvsql|sqlite3)\b",
+    re.MULTILINE,
 )
 _LIST = "find_files finds files by name, or by words in them."
 _CALCULATE = (
@@ -34,6 +38,8 @@ def suggest_file_tool(command: str) -> str:
     """
     if _PROGRAMS_THAT_LIST.match(command):
         return _LIST
+    if _PROGRAMS_FOR_FILES.match(command):
+        return ""
     if _DOCUMENT_WORDS.search(command):
         return _WRITE_DOCUMENT
     return _CALCULATE if _PROGRAMS_FOR_TEXT.search(command) else ""

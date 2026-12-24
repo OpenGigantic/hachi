@@ -69,6 +69,29 @@ describe('rejecting a patch after applying it failed', () => {
     expect(result.current.diff).toBeNull();
   });
 
+  it('asks once when Reject is clicked twice', async () => {
+    data.rejectAuthoring.mockResolvedValue(true);
+    const result = await draftThatFailed();
+    await act(async () => {
+      result.current.reject();
+      result.current.reject();
+    });
+    expect(data.rejectAuthoring).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a newer patch when the apply of an older one ends', async () => {
+    let finish: (applied: boolean) => void = () => undefined;
+    data.applyAuthoring.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const result = await draftThatFailed();
+    await act(() => result.current.generate());
+    await act(async () => finish(true));
+    expect(result.current.diff).toEqual(DIFF);
+  });
+
   it('starts over with the next patch', async () => {
     const result = await draftThatFailed();
     await act(() => result.current.generate());

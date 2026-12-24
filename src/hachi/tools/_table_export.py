@@ -94,7 +94,11 @@ def export(finding: Finding, layout: Layout) -> Export:
     """
     if finding.mixes_columns:
         raise QueryError(f"{MIXED_COLUMNS} Nothing was saved.", finding.described)
-    if layout.suffix in _TABLE_SUFFIXES and not _holds_lines(finding):
+    has_columns = layout.suffix in _TABLE_SUFFIXES
+    if has_columns and _holds_lines(finding, layout):
+        _check_separators(finding, layout)
+        has_columns = False
+    if has_columns:
         result = _export_table(finding, layout)
     elif len(finding.columns) == 1:
         lines = (f"{write_value(value)}{layout.line_end}" for (value,) in finding.cursor)
@@ -120,10 +124,25 @@ def count_source(finding: Finding) -> str:
     return f" The source has {sizes[0]}." if sizes else ""
 
 
-def _holds_lines(finding: Finding) -> bool:
+def _holds_lines(finding: Finding, layout: Layout) -> bool:
     """Return whether the answer is lines of a table, which hold their separators already."""
-    reads_lines = bool(finding.used_line_tables) and not finding.used_tables
-    return bool(finding.tables) and reads_lines and len(finding.columns) == 1
+    comes_from_a_table = bool(finding.tables) or layout.old_suffix in _TABLE_SUFFIXES
+    if len(finding.columns) != 1 or not comes_from_a_table or not finding.used_line_tables:
+        return False
+    name = finding.columns[0].lower()
+    columns = {column.name.lower() for table in finding.used_tables for column in table.columns}
+    return not finding.used_tables or (name == "text" and name not in columns)
+
+
+def _check_separators(finding: Finding, layout: Layout) -> None:
+    """Refuse to save lines in a table with other separators, such as those of a workbook."""
+    tables = finding.tables
+    if tables and layout.choose_separator(tables) != tables[0].separator:
+        raise QueryError(
+            "The lines have other separators than such a file. SELECT * FROM data takes the rows "
+            "instead, and SELECT DISTINCT * FROM data each one once. Nothing was saved.",
+            finding.described,
+        )
 
 
 def _export_table(finding: Finding, layout: Layout) -> Export:

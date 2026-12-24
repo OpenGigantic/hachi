@@ -160,6 +160,16 @@ describe('rejectAuthoring', () => {
     );
   });
 
+  it('does not call a patch applied after taking it back', async () => {
+    useStore.setState({ authAppliedTarget: 'a.og' });
+    apiGetMock
+      .mockResolvedValueOnce({ name: 'a.og', source: 'node a\ntier=unrestricted\n' })
+      .mockResolvedValue({ name: 'a.og', source: 'node a\ntier=guided\n' });
+    apiSendMock.mockResolvedValue({ ok: true });
+    await rejectAuthoring('a.og', PATCH);
+    expect(useStore.getState().authAppliedTarget).toBeNull();
+  });
+
   it('changes nothing when the patch never reached the file', async () => {
     apiGetMock.mockResolvedValue({ name: 'a.og', source: 'node a\ntier=guided\n' });
     expect(await rejectAuthoring('a.og', PATCH)).toBe(true);
