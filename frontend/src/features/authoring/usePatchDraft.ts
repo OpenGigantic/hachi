@@ -39,6 +39,8 @@ export function usePatchDraft(target: string): PatchDraft {
   const draftFor = useRef(0);
   // Whether applying this draft failed. The file can have the change all the same.
   const hasFailed = useRef(false);
+  // The apply that still runs. The gateway writes the file before it answers.
+  const applying = useRef<Promise<void> | null>(null);
 
   // Reset prompt and stale patch when the selected target changes.
   // Clearing generatedDiff prevents a prior target's diff from appearing under
@@ -47,6 +49,7 @@ export function usePatchDraft(target: string): PatchDraft {
   useEffect(() => {
     draftFor.current += 1;
     hasFailed.current = false;
+    applying.current = null;
     setPrompt('');
     setGeneratedDiff(null);
     setGenerateError(null);
@@ -82,11 +85,13 @@ export function usePatchDraft(target: string): PatchDraft {
     isGenerating,
     generate,
     reject: () => {
-      if (hasFailed.current && generatedDiff) {
+      if ((applying.current || hasFailed.current) && generatedDiff) {
         const draft = draftFor.current;
-        void rejectAuthoring(target, generatedDiff).then((rejected) => {
-          if (rejected && draft === draftFor.current) setGeneratedDiff(null);
-        });
+        void Promise.resolve(applying.current)
+          .then(() => rejectAuthoring(target, generatedDiff))
+          .then((rejected) => {
+            if (rejected && draft === draftFor.current) setGeneratedDiff(null);
+          });
         return;
       }
       rejectPatch();
@@ -98,8 +103,9 @@ export function usePatchDraft(target: string): PatchDraft {
       const draft = draftFor.current;
       // BB-202: once the target has changed, the diff on screen is the new target's.
       // BB-203: a failed apply keeps the patch, which the gateway still holds, to retry.
-      void applyAuthoring(target).then((applied) => {
+      applying.current = applyAuthoring(target).then((applied) => {
         if (draft !== draftFor.current) return;
+        applying.current = null;
         hasFailed.current = !applied;
         if (applied) setGeneratedDiff(null);
       });

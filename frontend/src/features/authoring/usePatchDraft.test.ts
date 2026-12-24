@@ -51,6 +51,24 @@ describe('rejecting a patch after applying it failed', () => {
     expect(result.current.diff).toEqual(DIFF);
   });
 
+  // BB-815: the page said "Nothing was written" and then "Patch applied".
+  it('waits for an apply that still runs', async () => {
+    let finish: (applied: boolean) => void = () => undefined;
+    data.applyAuthoring.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    data.rejectAuthoring.mockResolvedValue(true);
+    const result = await draftThatFailed();
+    await act(async () => result.current.reject());
+    expect(rejectPatch).not.toHaveBeenCalled();
+    expect(data.rejectAuthoring).not.toHaveBeenCalled();
+    await act(async () => finish(true));
+    expect(data.rejectAuthoring).toHaveBeenCalledWith('a.og', DIFF);
+    expect(result.current.diff).toBeNull();
+  });
+
   it('starts over with the next patch', async () => {
     const result = await draftThatFailed();
     await act(() => result.current.generate());

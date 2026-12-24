@@ -127,6 +127,25 @@ class TestAuthoringGenerate:
         # Pending proposal stored for apply (implementation strips trailing whitespace).
         assert rt._pending_proposals.get("test-skill.og") == proposed.strip()
 
+    def test_the_patch_has_every_character_of_the_old_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """BB-815: a line with a form feed was two lines, so Reject changed the file."""
+        original = "node hello\n  say: a\x0cb\u2028c\n\n\n"
+        rt, _ = _make_runtime_with_temp_skill(tmp_path, original)
+        _patch_runtime_paths(rt, monkeypatch)
+        client = MagicMock()
+        client.generate.return_value = LLMResponse(content="node hello\n  say: hello\n")
+        monkeypatch.setattr("hachi.core.llm._client.create_llm_client", lambda *_a, **_k: client)
+        module = "hachi.cli.gateway_runtime._authoring"
+        monkeypatch.setattr(f"{module}.load_usable_config", MagicMock)
+        monkeypatch.setattr(f"{module}.create_default_secret_store", MagicMock)
+
+        diff = rt.authoring_generate("test-skill.og", "change greeting")["diff"]
+
+        old_lines = [line for tag, line in diff if tag != "add"]
+        assert "\n".join(old_lines) + "\n" == original
+
     def test_a_file_that_the_model_did_not_finish_is_not_offered(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):

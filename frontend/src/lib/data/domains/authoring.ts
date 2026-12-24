@@ -294,17 +294,30 @@ export async function revertAuthoring(name: string): Promise<void> {
 function readPatch(patch: DiffLine[], side: 'before' | 'after'): string {
   const other = side === 'before' ? 'add' : 'del';
   const lines = patch.filter(([kind]) => kind !== other).map(([, text]) => text);
-  return `${lines.join('\n').trimEnd()}\n`;
+  return `${lines.join('\n')}\n`;
+}
+
+const CHANGED_SINCE =
+  'The file has changed since then, so Hachi left it as it is. Check it for this change';
+
+/** Whether a file has the text from before a patch, or the text with it. */
+function holds(source: string, patch: DiffLine[], side: 'before' | 'after'): boolean {
+  return source.trimEnd() === readPatch(patch, side).trimEnd();
 }
 
 /** Take a patch out of a file that has it, and return the gateway's error, if any. */
-async function takeBack(name: string, patch: DiffLine[], source: string): Promise<unknown> {
+async function takeBack(
+  name: string,
+  patch: DiffLine[],
+  source: string,
+): Promise<Error | undefined> {
   try {
     await apiSend('POST', `/authoring/targets/${encodeURIComponent(name)}/revert`, {});
     return undefined;
   } catch (err: unknown) {
     // After a restart, the gateway no longer has the old text. The patch still does.
-    if (!(err instanceof ApiError) || err.status !== 400) return err;
+    if (!(err instanceof ApiError)) return new Error('Reject failed. Try again.');
+    if (err.status !== 400) return err;
   }
   const saved = await saveAuthoringSource(name, readPatch(patch, 'before'), source);
   return saved.ok ? undefined : new Error(saved.message);
@@ -325,35 +338,34 @@ async function takeBack(name: string, patch: DiffLine[], source: string): Promis
  */
 export async function rejectAuthoring(name: string, patch: DiffLine[]): Promise<boolean> {
   const { rejectPatch, showToast } = useStore.getState();
-  const isIn = (source: string) => source.trimEnd() === readPatch(patch, 'after').trimEnd();
   const before = await loadAuthoringSource(name);
   if (before.fetchError) {
     showToast(before.fetchError, 'blocked');
     return false;
   }
-  if (before.source.trimEnd() === readPatch(patch, 'before').trimEnd()) {
+  if (holds(before.source, patch, 'before')) {
     rejectPatch();
     return true;
   }
-  if (!isIn(before.source)) {
-    showToast(
-      'The file has changed since then, so Hachi left it as it is. Check it for this change',
-      'blocked',
-    );
+  if (!holds(before.source, patch, 'after')) {
+    showToast(CHANGED_SINCE, 'blocked');
     return true;
   }
   const error = await takeBack(name, patch, before.source);
   // The gateway can restore the file and still fail, just like when it applied the patch.
   const after = await loadAuthoringSource(name);
-  if (after.fetchError || isIn(after.source)) {
-    showToast(error instanceof Error ? error.message : 'Reject failed. Try again.', 'blocked');
+  if (after.fetchError || holds(after.source, patch, 'after')) {
+    showToast(error?.message ?? 'Reject failed. Try again.', 'blocked');
     return false;
   }
-  if (error) {
-    showToast(
-      "Rejected, and the file is as before. An open chat couldn't restart, so restart Hachi",
-      'blocked',
-    );
+  if (!holds(after.source, patch, 'before')) {
+    showToast(CHANGED_SINCE, 'blocked');
+  } else if (error) {
+    const reason =
+      error instanceof ApiError && error.status === 503
+        ? "An open chat couldn't restart, so restart Hachi"
+        : `Hachi also reported: ${error.message}`;
+    showToast(`Rejected, and the file is as before. ${reason}`, 'blocked');
   } else {
     showToast('Rejected. The change was already in the file, and Hachi took it back', 'success');
   }

@@ -300,8 +300,9 @@ class _AuthoringMixin(_RuntimeBase):
             self._patched_sources[name] = original
 
         # Build unified diff as list of ["" | "add" | "del", line] pairs.
-        orig_lines = original.splitlines()
-        prop_lines = proposed.splitlines()
+        # splitlines() also splits at characters that aren't line feeds, and drops them.
+        orig_lines = original.removesuffix("\n").split("\n")
+        prop_lines = proposed.removesuffix("\n").split("\n")
         diff_lines: list[tuple[str, str]] = []
         for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
             None, orig_lines, prop_lines, autojunk=False

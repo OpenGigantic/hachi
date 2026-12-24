@@ -8423,3 +8423,18 @@ The agent pays far more attention to a comment beside the function than to a doc
   After that, 5 of 6 runs named the right error, and the file tasks took 2 to 4 calls.
 - Avoid: Read the real calls of a model after a tool worked, and not only after it failed.
 - Locked by: `test_lines_that_are_all_different_need_another_question`, `test_columns_are_not_glued_together_for_a_table`, `test_a_list_is_sorted_in_its_own_file_and_can_be_put_back`.
+
+### BB-815: Reject in the skill editor said things about the file that weren't true
+
+- Symptom: If somebody changed the file while Hachi took a patch back, the page said "the file is as before".
+  If only the gateway's answer got lost, the page said that a chat couldn't restart.
+  Reject while Apply still ran said "Nothing was written", although the file had the change.
+  After a restart, a line with a form feed came back as two lines.
+- Root cause: After BB-781, any text other than the patch's counted as the old one, and any error as a chat that couldn't restart.
+  The page didn't wait for an apply that was still running.
+  The gateway split lines at more characters than a line feed, and the patch didn't show which one it was.
+- Fix: `rejectAuthoring` compares the file with the old text, and repeats the error that it got.
+  Reject waits for a running apply, and then takes the change back.
+  `authoring_generate` splits a text at line feeds only, so the patch has every other character of it.
+- Avoid: Say what you have compared, and not what is left when other cases are ruled out.
+- Locked by: `rejectAuthoring` in `authoring.test.ts`, `waits for an apply that still runs` in `usePatchDraft.test.ts`, and `test_the_patch_has_every_character_of_the_old_text`.
