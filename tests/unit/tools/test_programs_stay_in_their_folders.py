@@ -714,12 +714,18 @@ def test_another_refused_command_names_the_tool_that_calculates(computer: _Compu
     assert "save_as" in computer.run("awk -F, '$2 == 7' a.csv > b.csv")
     assert "query_file counts" in computer.run("cd sub && LC_ALL=C sort a.txt | uniq -c")
     assert "query_file counts" in computer.run("for f in *.txt; do wc -l $f; done")
+    assert "query_file counts" in computer.run("sed -n '1,3p' note.txt | sort -i")
 
 
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
         ("ls *.pdf | wc -l", "find_files finds files by name"),
+        # BB-832: without this, the model wrote the files again, and lost their empty lines.
+        ("sed -i 's/a/b/g' note.txt", "edit_file replaces"),
+        ("find . -type f -exec sed -i 's/a/b/g' {} +", "edit_file replaces"),
+        ("for f in *.txt; do sed -i '' 's/a/b/' $f; done", "edit_file replaces"),
+        ("perl -pi -e 's/a/b/' note.txt", "edit_file replaces"),
         ("find . -name '*.docx' | head", "find_files finds files by name"),
         ("npm install && npm test", ""),
         ("docker ps | grep web", ""),

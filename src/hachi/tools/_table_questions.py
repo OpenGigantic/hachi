@@ -78,6 +78,7 @@ _DECIMALS = re.compile(
     r"[0-9]\.[0-9]|\b(?:real|float)\b|\b(?:avg|total)\s*\(|[0-9]e[0-9]", re.IGNORECASE
 )
 _MISSING_TABLE = "no such table: "
+_MISSING_COLUMN = re.compile(r"no such column: \"?(?:\w+\.)?([^\"]+?)\"?(?: - .*)?$")
 _NO_TABLE = (
     "can't be read as a table. It is empty, it has over 500 columns, or a cell is too long, for "
     "example because its quote never ends. SELECT text FROM lines reads the lines of a file."
@@ -278,7 +279,7 @@ def open_question(
             yield finding
         # Before Python 3.12, a second statement is a warning.
         except (sqlite3.Error, sqlite3.Warning, OverflowError, ValueError) as exc:
-            raise QueryError(_explain(exc), desk.describe()) from exc
+            raise QueryError(_explain(exc), desk.describe() + desk.find_value(exc)) from exc
 
 
 @dataclass(slots=True)
@@ -318,6 +319,22 @@ class _Desk:
             self._add_lines(name, read_lines(text, None))
             self.line_tables.append(name)
         self._add_names(name, source.names)
+
+    def find_value(self, mistake: Exception) -> str:
+        """Return where a value is that the question takes for the name of a column."""
+        found = _MISSING_COLUMN.match(str(mistake))
+        if not found:
+            return ""
+        places = [(table.name, column.name) for table in self.tables for column in table.columns]
+        for table_name, column_name in places:
+            name = quote(column_name)
+            where = f"FROM {quote(table_name)} WHERE {name} = ? COLLATE NOCASE LIMIT 1"
+            with suppress(sqlite3.Error):
+                row = self.db.execute(f"SELECT {name} {where}", (found[1],)).fetchone()  # noqa: S608 (quoted)
+                if row:
+                    value = str(row[0]).replace("'", "''")
+                    return f"\nFor the rows of {value}: WHERE {show_name(column_name)} = '{value}'"
+        return ""
 
     def _add_tables(self, text: str, kind: str, name: str) -> list[Table]:
         tables = find_tables(text, kind, name)

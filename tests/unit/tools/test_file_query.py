@@ -552,3 +552,15 @@ def test_other_questions_about_amounts_are_answered(files: _Files, sql: str, tot
     content = 'Amount,Note,Qty\n"1,200.00 Cr",5%,1\n200.00 Dr,zoo,2\n300.00 Cr,ape,3\n'
 
     assert _rows(files.ask("bank.csv", content, sql))[1] == total
+
+
+@pytest.mark.parametrize("sql", ["SUM(Dalia)", 'SUM("dalia")', "SUM(data.Dalia)"])
+def test_a_value_that_is_taken_for_a_column_is_named(files: _Files, sql: str) -> None:
+    """BB-832: the model asked for the column Dalia, and then gave the total of everybody."""
+    content = "date,customer,amount\n2026-01-01,Ann,5\n2026-01-02,Dalia,7\n"
+
+    answer = files.ask("a.csv", content, f"SELECT {sql} FROM data")
+
+    assert answer.startswith("Error: no such column")
+    assert "WHERE customer = 'Dalia'" in answer
+    assert "WHERE" not in files.ask("a.csv", content, "SELECT SUM(Goran) FROM data")

@@ -8730,3 +8730,26 @@ The agent pays far more attention to a comment beside the function than to a doc
   If a mark still can't be kept, the answer says so.
 - Avoid: Test what is saved with random tables whose ids tell where each cell comes from.
 - Locked by: `test_joined_tables_keep_how_they_are_written`, `test_a_column_can_have_another_name_in_each_file`, `test_a_row_without_a_partner_has_no_mark`, and `test_a_mark_alone_in_its_row_stays`.
+
+### BB-831: A turn ended without an answer, because the model thought too long
+
+- Symptom: "Split this table into one file for each customer" ended with "the model reached its output-token limit before it wrote one", in 2 of 4 tries.
+- Root cause: The model wrote all rows of the table in its thoughts, until the output limit ended the call.
+  Hachi ended the turn there.
+- Fix: `AnswerRoom` asks once more in the same turn, and tells the model why.
+  The note is in the part of the system prompt that isn't cached, and not in the history.
+- Avoid: An empty answer has a cause.
+  Tell the model the cause before you tell the user.
+- Locked by: `test_thinking_that_left_no_room_gets_another_try`, `test_there_is_only_one_more_try`, and `test_the_last_step_names_the_output_limit`.
+
+### BB-832: Advice after a refusal named the wrong tool
+
+- Symptom: "Replace this name in all letters" took the empty lines out of six letters.
+  "What is the total of Dalia in both files?" gave the total of everybody.
+- Root cause: The refusal of `sed -i` named `query_file`, so the model wrote each letter again from its memory.
+  "No such column: Dalia" didn't say that Dalia is a value of the column `customer`.
+- Fix: `suggest_file_tool` names `edit_file` for a command that replaces text in files.
+  `find_value` looks up a missing column among the values, and shows the condition to use.
+- Avoid: Read what the model does after each refusal.
+  The next step follows the words of the message.
+- Locked by: `test_advice_fits_the_refused_command` and `test_a_value_that_is_taken_for_a_column_is_named`.

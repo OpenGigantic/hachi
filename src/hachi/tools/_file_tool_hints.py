@@ -17,6 +17,12 @@ _PROGRAMS_FOR_TEXT = re.compile(
     r"python[0-9.]*|csvsql|sqlite3)\b",
     re.MULTILINE,
 )
+# Such as sed -i and perl -pi, also behind find -exec or in a loop.
+_REPLACES = re.compile(r"\b(?:sed|perl)\b(?:\s+-\w+)*?\s+(?:-\w*i|--in-place)")
+_REPLACE = (
+    "edit_file replaces a text in a file and leaves everything else as it is, with replace_all "
+    "in every place. Call it once for each file."
+)
 _LIST = "find_files finds files by name, or by words in them."
 _CALCULATE = (
     "query_file counts, sums, sorts, filters, and compares what is in files, and finds "
@@ -36,6 +42,8 @@ def suggest_file_tool(command: str) -> str:
 
     A model that isn't told gives up, or tries one program after the other (BB-791).
     """
+    if _REPLACES.search(command):
+        return _REPLACE
     if _PROGRAMS_THAT_LIST.match(command):
         return _LIST
     if _PROGRAMS_FOR_FILES.match(command):
