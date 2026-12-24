@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.events import EVENTS_PER_RUN, SESSION_CHAT_STARTED, SESSION_PERSISTED
-from hachi.gateway.control_plane import GatewayEvent
+from hachi.gateway.control_plane import GatewayEvent, GatewayUnavailableError
 from hachi.gateway.conversation_search import find_conversations
 
 if TYPE_CHECKING:
@@ -16,6 +16,33 @@ if TYPE_CHECKING:
     from hachi.gateway.orchestrator import AgentSession
     from hachi.gateway.schemas.sessions import ConversationMatch
     from hachi.gateway.session_view import SessionFilter
+
+
+def continue_task(runtime: _RuntimeBase, session_id: str, prompt: str) -> str | None:
+    """Run the next turn of a task that waited, like a message in its conversation.
+
+    Args:
+        runtime: The runtime that has the conversation's agent, or can start it.
+        session_id: The session of the task, by its gateway id or its saved id.
+        prompt: What the task waited for.
+
+    Returns:
+        The reply, or None if nothing was started, because the agent can't boot or Hachi is
+        stopping.
+    """
+    try:
+        with runtime._agents_lock:
+            is_live = session_id in runtime._agents
+        if not is_live:
+            agent = runtime.rehydrate_session(session_id)
+            if agent is None:
+                return None
+            with runtime._agents_lock:
+                ids = [live for live, one in runtime._agents.items() if one is agent]
+            session_id = ids[0] if ids else session_id
+        return runtime.chat(session_id, prompt)
+    except GatewayUnavailableError:
+        return None
 
 
 class _ResumeMixin(_RuntimeBase):

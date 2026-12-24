@@ -91,6 +91,7 @@ Until 1.0, a minor version can include breaking changes.
   Saving another setting no longer writes them into `settings.toml`.
 - `hachi setup` and `hachi quickstart --yes` keep the provider you chose, with its model, address, key, and headers.
   Before, `hachi setup --permission-tier sandbox` could replace a server of your own with Anthropic.
+- Saving a setting no longer cuts off a task that goes on after an approval or another wait, and stopping Hachi at that moment keeps the task waiting.
 - While `settings.toml` can't be read, Hachi calls no model, and says which line is wrong.
   Before, new chats in a running gateway, schedules, and channels went to the default provider, without your spending caps.
 - `hachi permissions` applies `--tier`, `--allow`, and `--block` together, and exits with status 1 when a folder isn't saved.

@@ -6858,3 +6858,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The command refuses such a name, as the web UI does (BB-632), and leaves a `*` as it is.
 - Avoid: Before you add an item to a list in a file, check that the file gives the same item back.
 - Locked by: `tests/unit/cli/test_permissions_command.py`.
+
+### BB-649: Saving a setting cut off a task that had just stopped waiting
+
+- Symptom: A task that waited for a decision ended with `[CANCELLED]` when a setting was saved while it went on.
+  One that woke up while Hachi was stopping counted as failed.
+- Root cause: The task called its agent directly, past the lock that shows that a turn is running and past the check for a shutdown.
+- Fix: It goes on through the gateway's own way to send a message.
+  If Hachi is stopping, the task goes on waiting.
+- Avoid: Start each turn of a conversation the same way, whoever asks for it.
+- Locked by: `tests/integration/test_resumed_runs.py`.

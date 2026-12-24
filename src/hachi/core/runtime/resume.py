@@ -110,20 +110,15 @@ def resume_run(run_id: str, result: dict[str, Any]) -> str:
 def _do_resume(session_id: str, context: dict[str, Any], cursor: int) -> str:
     """Internal: find or rehydrate the gateway session and start a new turn.
 
-    Hot path: the session is live in the active runtime → chat() directly.
-    Cold path: the session is GONE (gateway restarted) → rehydrate from the
-    SQLite transcript via the runtime's ``rehydrate_session`` (see
-    :class:`~hachi.cli.gateway_runtime._InProcessGatewayRuntime`), then inject the
-    wait result and run a new turn.  The rehydration reuses
-    the same ``boot_agent(resume_session_id=…)`` machinery as a normal session
-    resume so the transcript replay is REAL, not faked.
+    ``continue_task`` runs the turn like a message in the conversation, and
+    starts its agent from the saved transcript if the gateway was restarted.
 
     No-runtime path: no active runtime is attached (standalone CLI) →
     ``HonestResumeError`` so callers get a clear, explicit failure.
     """
     # Resolve the runtime the running gateway serves (set when the gateway starts).
     try:
-        from hachi.cli.gateway_runtime import active_runtime
+        from hachi.cli.gateway_runtime import active_runtime, continue_task
 
         runtime = active_runtime()
     except ImportError as exc:
@@ -143,33 +138,14 @@ def _do_resume(session_id: str, context: dict[str, Any], cursor: int) -> str:
     wait_result = context.get("wait_result", {})
     inject_text = f"{RESUMED_TASK}Wait condition satisfied. Result: {wait_result}"
 
-    # --- Hot path: session is already live ---
-    with runtime._agents_lock:
-        agent_session = runtime._agents.get(session_id)
-
-    if agent_session is not None:
-        logger.info("_do_resume: hot path; session %r is live, injecting turn", session_id)
-        response: str = agent_session.chat(inject_text)
-        return response
-
-    # --- Cold path: session not live (gateway restarted) → rehydrate ---
-    logger.info(
-        "_do_resume: cold path; session %r not in live map, rehydrating from transcript",
-        session_id,
-    )
-    rehydrated = runtime.rehydrate_session(session_id)
-    if rehydrated is None:
+    response: str | None = continue_task(runtime, session_id, inject_text)
+    if response is None:
         raise HonestResumeError(
             f"resume_run: cold-start rehydration failed for session_id={session_id!r}. "
-            "The transcript may be empty or the agent boot may have errored. "
+            "Hachi may be stopping, the transcript may be empty, or the agent boot may "
+            "have errored. "
             "Check gateway logs for details."
         )
-
-    logger.info(
-        "_do_resume: rehydration succeeded for session %r; injecting resumed turn",
-        session_id,
-    )
-    response = rehydrated.chat(inject_text)
     return response
 
 
