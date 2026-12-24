@@ -7030,3 +7030,75 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Both keep the same text, and erasing also finds the whole text that older versions logged.
 - Avoid: When two tables keep the same text, cut it in the same way.
 - Locked by: `test_no_digest_holds_a_declined_message` and `test_erasing_a_long_message_finds_the_log_of_an_older_version`.
+### BB-660: A tool server was deleted although the request was refused
+
+- Symptom: With a typo in `settings.toml`, removing a tool server in the web UI answered with an error.
+  Its skill file was deleted all the same, and the open chats had lost the server.
+  `hachi mcp remove` also deleted the file when it couldn't save the settings.
+- Root cause: The removal stopped the server and deleted the file first, and changed the settings, which can fail, last.
+- Fix: `deleting` in `core/storage` moves the file out of the way while the settings change, and puts it back if that fails.
+  The open chats lose the server only after both are saved.
+- Avoid: Do the step that can be refused first, and the one that you can't take back last.
+- Locked by: `test_a_refused_removal_removes_nothing`, `test_a_command_that_cannot_save_says_why`, and `tests/unit/core/test_atomic_io.py`.
+
+### BB-661: New chats started a tool server that was removed
+
+- Symptom: After a tool server was removed in the web UI, each new chat started its process again and got its tools, until the gateway restarted.
+  After `hachi mcp remove` of a server that was turned off, new chats of a running gateway turned it on.
+- Root cause: The sessions of a process share one skill library, which is loaded once.
+  A new chat took its servers from there, so it never saw that a file was gone.
+  Removing the switch along with the file (BB-638) then took away the only thing that kept the server off.
+- Fix: Each new chat reads the files again that declare tool servers (`reload_tool_servers`).
+  A server from a skill file that stays gets a switch that turns it off, also when it was turned off and on before.
+- Avoid: Before you start something that a file declares, check that the file still says so.
+- Locked by: `tests/integration/test_removed_tool_servers.py`.
+
+### BB-662: A folder with a space at the end blocked or opened the one next to it
+
+- Symptom: `hachi permissions --block "/data/trail "` said that it worked, blocked `/data/trail`, and left `/data/trail ` open.
+  `--allow`, the web UI, and setup opened `/data/trail`, which nobody chose.
+- Root cause: The check looked for commas and line breaks, but the file also drops spaces at the ends of a name.
+  The web UI, its route, and setup trimmed the name before any check.
+- Fix: `require_one_item` puts the name through the parser of the file and refuses it unless the same name comes back.
+  Every way in passes the name on as it is, and `hachi permissions` checks all folders before it changes the tier.
+- Avoid: Check a round trip with the real parser, not a list of characters, and don't trim the name of a file or folder.
+- Locked by: `tests/unit/cli/test_permissions_command.py` and `tests/integration/test_granted_access.py`.
+
+### BB-663: Hachi didn't start with a settings folder that it can't write to
+
+- Symptom: With a read-only settings folder, `hachi run` exited with status 1, and the web chat said that an unexpected error occurred.
+  A command that saves a setting there ended in a traceback.
+- Root cause: Every start took the lock of `settings.toml` to check whether the file exists, and the lock is a file in that folder.
+- Fix: A start takes the lock only when it has to create the file.
+  Both locks refuse a folder that can't be written, before anything changes, with an error that names the file and the reason.
+- Avoid: Take a lock only to change something, never to read.
+- Locked by: `tests/integration/test_settings_folder_read_only.py`.
+
+### BB-664: Changes of the permissions at the same moment got lost
+
+- Symptom: When the terminal and the web UI changed the permissions at once, about one change in 60 was lost, such as a blocked folder.
+  Two requests of the web UI at once could both get an error.
+- Root cause: Each change reads `device-permissions.og` and writes it back, and only the threads of one process waited for each other.
+  All of them also wrote the same temporary file, and checked the new text by reading the real file again.
+- Fix: Every change holds `lock_permissions` from the first read to the write, also the web UI's editor.
+  The new text is checked in memory and written once, through a temporary file of its own.
+  A change of both files takes this lock before the one of the settings, so that two changes can't wait for each other.
+- Avoid: Put the read and the write of a file that several programs change under one lock that works across processes.
+- Locked by: `tests/integration/test_permission_changes_together.py`.
+
+### BB-665: A new permission tier let every user of the computer read the permissions
+
+- Symptom: `hachi permissions --tier` changed the mode of `device-permissions.og` from 0600 to 0644, and a new file got 0644.
+  It also replaced a symbolic link with a file.
+- Root cause: The file was replaced with a temporary one that had the default mode.
+- Fix: `write_permissions` keeps the mode of the file, creates a new one with 0600, and writes to the file that a link names.
+- Avoid: When you replace a file, carry its mode over.
+- Locked by: `test_a_change_keeps_the_mode_of_the_file`, `test_a_new_file_is_only_for_its_owner`, and `test_a_linked_file_changes_where_it_is`.
+
+### BB-666: The summary of `hachi setup` named no setup tier
+
+- Symptom: Without `--tier`, the summary said "Tier: None".
+- Root cause: It printed the option instead of the tier that was saved.
+- Fix: It prints the saved tier.
+- Avoid: In a summary, show what was saved, not what was asked for.
+- Locked by: `test_setup_names_the_tier_in_force`.

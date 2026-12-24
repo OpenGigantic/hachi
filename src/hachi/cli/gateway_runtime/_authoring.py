@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import stat
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.config import (
+    SettingsFileError,
     get_hachi_paths,
     load_usable_config,
+    lock_settings,
 )
-from hachi.core.security import create_default_secret_store
+from hachi.core.security import (
+    GrantError,
+    create_default_secret_store,
+    lock_permissions,
+    write_permissions,
+)
+from hachi.core.storage import atomic_write_text
 from hachi.gateway.control_plane import GatewayProtocolError, GatewayUnavailableError
 
 if TYPE_CHECKING:
@@ -34,6 +44,30 @@ def _read_whole_file(response: LLMResponse) -> str:
     if not written:
         raise GatewayUnavailableError("LLM returned an empty response; cannot produce a diff.")
     return written
+
+
+def _replace_source(file_path: Path, text: str) -> str:
+    """Replace a target's text, and return the text that it had.
+
+    The permissions and the settings change under their locks, so that this can't undo a
+    change that another program is making (BB-664).
+
+    Raises:
+        GatewayProtocolError: If the file can't be changed.
+    """
+    paths = get_hachi_paths()
+    try:
+        if file_path == paths.permissions_file:
+            with lock_permissions(file_path):
+                prior = file_path.read_text(encoding="utf-8")
+                write_permissions(file_path, text)
+            return prior
+        with lock_settings(paths) if file_path == paths.global_config_toml else nullcontext():
+            prior = file_path.read_text(encoding="utf-8")
+            atomic_write_text(file_path, text, mode=stat.S_IMODE(file_path.stat().st_mode))
+        return prior
+    except (GrantError, SettingsFileError) as exc:
+        raise GatewayProtocolError(exc.detail) from exc
 
 
 class _AuthoringMixin(_RuntimeBase):
@@ -257,16 +291,7 @@ class _AuthoringMixin(_RuntimeBase):
             raise GatewayProtocolError(f"No pending proposal for '{name}'. Call /generate first.")
 
         file_path = self._resolve_authoring_target_path(name)
-        prior = file_path.read_text(encoding="utf-8")
-
-        # Atomic write: write to a sibling temp file then replace.
-        tmp_path = file_path.with_suffix(file_path.suffix + ".tmp")
-        try:
-            tmp_path.write_text(proposed, encoding="utf-8")
-            tmp_path.replace(file_path)
-        except Exception:
-            tmp_path.unlink(missing_ok=True)
-            raise
+        prior = _replace_source(file_path, proposed)
 
         # Store revert snapshot AFTER successful write.
         with self._authoring_lock:
@@ -342,14 +367,7 @@ class _AuthoringMixin(_RuntimeBase):
                     except Exception:
                         pass
 
-        # Atomic write: write to sibling temp file then replace.
-        tmp_path = file_path.with_suffix(file_path.suffix + ".tmp")
-        try:
-            tmp_path.write_text(content, encoding="utf-8")
-            tmp_path.replace(file_path)
-        except Exception:
-            tmp_path.unlink(missing_ok=True)
-            raise
+        _replace_source(file_path, content)
 
         # Trigger skill-engine re-index for .og files.
         if name.endswith(".og"):
@@ -390,13 +408,7 @@ class _AuthoringMixin(_RuntimeBase):
             )
 
         file_path = self._resolve_authoring_target_path(name)
-        tmp_path = file_path.with_suffix(file_path.suffix + ".tmp")
-        try:
-            tmp_path.write_text(snapshot, encoding="utf-8")
-            tmp_path.replace(file_path)
-        except Exception:
-            tmp_path.unlink(missing_ok=True)
-            raise
+        _replace_source(file_path, snapshot)
 
         with self._authoring_lock:
             self._revert_snapshots.pop(name, None)

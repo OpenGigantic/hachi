@@ -22,7 +22,9 @@ from hachi.core.config._settings_problems import SettingsFileError
 from hachi.core.security import (
     AskBefore,
     PermissionGate,
+    lock_permissions,
     read_permissions_tier,
+    require_one_item,
     set_permissions_tier,
 )
 
@@ -99,12 +101,27 @@ def permissions_in_force(
     )
 
 
+def read_folder_answer(answer: object) -> list[str] | None:
+    """Return the allowed folders that a setup plan names, or None if it names none.
+
+    Raises:
+        GrantError: If the permissions file can't hold one of them.
+    """
+    if not isinstance(answer, list):
+        return None
+    folders = [str(folder) for folder in answer if str(folder).strip()]
+    for folder in folders:
+        require_one_item(folder)
+    return folders or None
+
+
 def save_permission_tier(
     tier: str,
     folders: Sequence[str] | None = None,
     *,
     permissions_file: Path | None = None,
     paths: HachiPaths | None = None,
+    from_scratch: bool = False,
 ) -> TierChange:
     """Save the tier the user chose in the permissions file and in settings.toml.
 
@@ -113,17 +130,22 @@ def save_permission_tier(
         folders: The allowed folders, if the user chose them too.
         permissions_file: The permissions file, if it isn't the one in *paths*.
         paths: The Hachi folders to use. Defaults to the platform folders.
+        from_scratch: Whether to drop the user's earlier rules.
 
     Returns:
         Which of the user's earlier rules were kept.
 
     Raises:
         SettingsFileError: If settings.toml can't be read. Nothing is saved then.
+        GrantError: If the permissions file can't be changed. Nothing is saved then.
     """
     paths = paths or get_hachi_paths()
-    _read_table(paths.global_config_toml)
-    change = set_permissions_tier(permissions_file or paths.permissions_file, tier, folders)
-    write_tier_setting(tier, paths)
+    path = permissions_file or paths.permissions_file
+    # Both files change under the lock, so that two choices at once can't leave them different.
+    with lock_permissions(path):
+        _read_table(paths.global_config_toml)
+        change = set_permissions_tier(path, tier, folders, from_scratch=from_scratch)
+        write_tier_setting(tier, paths)
     return change
 
 

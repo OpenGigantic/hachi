@@ -463,8 +463,8 @@ class TestTheTierInForce:
 
     def test_a_tier_that_cannot_be_saved_is_an_error(self) -> None:
         _write_rules("guided")
-        # A folder where Hachi writes the new file makes the save fail.
-        get_hachi_paths().config_dir.joinpath("device-permissions.og.tmp").mkdir()
+        # A folder in place of the lock file makes the save fail.
+        get_hachi_paths().config_dir.joinpath("device-permissions.og.lock").mkdir()
 
         response = _gateway().put("/config/permissions", json={"permissions": {"tier": "sandbox"}})
 

@@ -17,10 +17,10 @@ from tomlkit.exceptions import TOMLKitError
 
 from hachi.core.config._first_start import _read_table, load_saved_settings
 from hachi.core.config._loader import detect_provider, write_global_config
-from hachi.core.config._paths import ensure_directories, get_hachi_paths
+from hachi.core.config._paths import get_hachi_paths
 from hachi.core.config._settings import ProviderSettings
 from hachi.core.config._settings_problems import SettingsFileError
-from hachi.core.storage import atomic_write_text, file_lock
+from hachi.core.storage import NotWritableError, atomic_write_text, lock_to_replace
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -34,13 +34,22 @@ if TYPE_CHECKING:
 def lock_settings(paths: HachiPaths | None = None) -> Iterator[None]:
     """Keep everyone else from saving settings until the block ends.
 
+    Only a change needs this. To read the settings, nobody has to wait or to write anything,
+    so Hachi also runs with a settings folder that it can't write to (BB-663). A change that
+    also needs ``lock_permissions`` takes that one first.
+
     Args:
         paths: The Hachi folders to use. Defaults to the platform folders.
+
+    Raises:
+        SettingsFileError: If the file can't be changed. The block doesn't run then.
     """
     paths = paths or get_hachi_paths()
-    ensure_directories(paths)
-    with file_lock(paths.global_config_toml):
-        yield
+    try:
+        with lock_to_replace(paths.global_config_toml):
+            yield
+    except NotWritableError as exc:
+        raise SettingsFileError(exc.detail) from exc
 
 
 @contextmanager

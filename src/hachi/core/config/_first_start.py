@@ -13,7 +13,7 @@ from hachi.core.config._loader import _deep_merge, load_effective_config
 from hachi.core.config._paths import get_hachi_paths
 from hachi.core.config._settings import ProviderSettings, default_config
 from hachi.core.config._settings_problems import SettingsFileError, load_settings
-from hachi.core.security import generate_permissions_og
+from hachi.core.security import generate_permissions_og, lock_permissions, write_permissions
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -122,8 +122,9 @@ def write_first_permissions(paths: HachiPaths, tier: PermissionTier) -> None:
     """
     if paths.permissions_file.exists() or paths.onboarding_state_file.exists():
         return
-    paths.permissions_file.parent.mkdir(parents=True, exist_ok=True)
-    paths.permissions_file.write_text(generate_permissions_og(tier), encoding="utf-8")
+    with lock_permissions(paths.permissions_file):
+        if not paths.permissions_file.exists():  # Another program may have been first.
+            write_permissions(paths.permissions_file, generate_permissions_og(tier))
 
 
 def _is_written_by_default(provider: object) -> bool:

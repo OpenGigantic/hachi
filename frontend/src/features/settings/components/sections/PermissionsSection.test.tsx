@@ -168,6 +168,25 @@ describe('PermissionsSection folders and commands (BB-631)', () => {
     expect(screen.queryByRole('button', { name: 'folder' })).toBeNull();
   });
 
+  it('sends a folder as it was typed, and a command without spaces around it (BB-662)', async () => {
+    const send = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(() => Promise.resolve(new Response('{"ok":true}')));
+    await show(guided);
+
+    fireEvent.click(screen.getByRole('button', { name: 'folder' }));
+    const folder = screen.getByPlaceholderText('~/path/to/folder');
+    fireEvent.change(folder, { target: { value: '/data/trail ' } });
+    fireEvent.keyDown(folder, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: 'command' }));
+    fireEvent.change(screen.getByPlaceholderText('command name'), { target: { value: ' uname ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    const sent = send.mock.calls.map(([, request]) => String(request?.body));
+    expect(sent).toEqual(['{"path":"/data/trail "}', '{"command":"uname"}']);
+    send.mockRestore();
+  });
+
   it('says when Hachi runs no commands, and when nothing is loaded', async () => {
     await show({ ...guided, commands: [], runs_commands: false });
     expect(screen.getByText("Hachi can't run commands at this safety level.")).toBeTruthy();

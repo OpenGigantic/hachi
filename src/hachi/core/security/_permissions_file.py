@@ -1,23 +1,33 @@
-"""Change one thing in the user's permissions file, and nothing else that they wrote."""
+"""Change one thing in the user's permissions file, and nothing else that they wrote.
+
+The file keeps each list on one line, separated by commas.
+"""
 
 from __future__ import annotations
 
 import logging
 import re
+import shutil
+import stat
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from hachi.core.errors import HachiError
 from hachi.core.security._permissions import _TIER_DEFAULTS, generate_permissions_og
 from hachi.core.security._tier_rules import (
     TIER_SECTION,
     PermissionNode,
     add_items,
+    parse_rules,
+    read_back,
     read_rules,
     rules_for_tier,
     set_by_user,
     tier_of,
     user_rules,
 )
+from hachi.core.storage import NotWritableError, atomic_write_text, lock_to_replace
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -59,6 +69,70 @@ class TierChange:
     backup: Path | None = None
 
 
+class GrantError(HachiError, ValueError):
+    """A change of the permissions file was refused, and nothing was changed."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail, code="security.grant", http_status=400)
+
+
+@contextmanager
+def lock_permissions(path: Path) -> Iterator[None]:
+    """Keep everyone else from changing the permissions file at *path* until the block ends.
+
+    A change reads the file and writes it back, and both belong in one block. Otherwise a
+    change that another program makes in between is lost, such as a blocked folder (BB-664).
+    To read the file, nobody needs this.
+
+    A new tier changes settings.toml too. Take this lock first, and ``lock_settings`` inside
+    it. In the other order, two changes could wait for each other forever. The lock isn't
+    reentrant, so the block must not call anything else that takes it.
+
+    Raises:
+        GrantError: If the file can't be changed. The block doesn't run then.
+    """
+    try:
+        with lock_to_replace(path):
+            yield
+    except NotWritableError as exc:
+        raise GrantError(exc.detail) from exc
+
+
+def write_permissions(path: Path, text: str) -> None:
+    """Replace the whole permissions file at *path* with *text*, inside ``lock_permissions``.
+
+    The file keeps its mode, and a new one is only for its owner. If *path* is a link, it
+    stays one, and the file that it names changes.
+
+    Raises:
+        GrantError: If the file can't be replaced. It stays as it was then.
+    """
+    file = path.resolve()
+    try:
+        mode = stat.S_IMODE(file.stat().st_mode) if file.exists() else 0o600
+        atomic_write_text(file, text, mode=mode)
+    except OSError as exc:
+        raise GrantError(NotWritableError(file, exc.strerror or str(exc)).detail) from exc
+
+
+def require_one_item(item: str) -> None:
+    """Check that the permissions file gives *item* back exactly as it is.
+
+    A rule for ``/data/trail `` would count for ``/data/trail``, so it would open or block a
+    folder that nobody chose (BB-632, BB-662).
+
+    Raises:
+        GrantError: If it doesn't.
+    """
+    found = read_back(item)
+    if found != [item]:
+        read_as = " and ".join(repr(each) for each in found) or "nothing"
+        raise GrantError(
+            f"Hachi can't save {item!r}, because the permissions file would read it as "
+            f"{read_as}. Use a name without commas, line breaks, and spaces at its ends."
+        )
+
+
 def read_permissions_tier(path: Path) -> str | None:
     """Return the tier that the permissions file names, or None if it names none."""
     rules = read_rules(path)
@@ -67,37 +141,53 @@ def read_permissions_tier(path: Path) -> str | None:
     return rules[TIER_SECTION].config["tier"]
 
 
-def set_permissions_tier(path: Path, tier: str, folders: Sequence[str] | None = None) -> TierChange:
+def set_permissions_tier(
+    path: Path,
+    tier: str,
+    folders: Sequence[str] | None = None,
+    *,
+    from_scratch: bool = False,
+) -> TierChange:
     """Put *tier* into the permissions file at *path*, and keep the user's own rules.
 
     Comments, extra sections, and every value the user changed stay as they are. A folder
     that was blocked is still blocked afterward. A file that can't be read is kept as a copy.
+    Call this inside ``lock_permissions``.
 
     Args:
         path: The permissions file. It is created if it doesn't exist.
         tier: ``sandbox``, ``guided``, or ``unrestricted``.
         folders: The allowed folders, if the user chose them too.
+        from_scratch: Whether to drop the user's rules and comments instead.
 
     Returns:
         What was kept, so that the caller can say so.
+
+    Raises:
+        GrantError: If the file can't hold one of the folders.
     """
     chosen = list(folders) if folders else None
-    if not path.exists():
-        _write(path, generate_permissions_og(tier, chosen))
+    for folder in chosen or ():
+        require_one_item(folder)
+    if from_scratch or not path.exists():
+        write_permissions(path, generate_permissions_og(tier, chosen))
         return TierChange()
     saved = read_rules(path)
     if "tier" in saved.get(TIER_SECTION, PermissionNode()).config:
         rules = rules_for_tier(saved, tier, _TIER_DEFAULTS)
         if chosen:
             rules = set_by_user(rules, _ALLOWED_FOLDERS, ", ".join(chosen))
-        _write(path, _with_rules(path.read_text(encoding="utf-8"), saved, rules))
-        if _says(read_rules(path), rules):
+        text = _with_rules(path.read_text(encoding="utf-8"), saved, rules)
+        if _says(parse_rules(text), rules):
+            write_permissions(path, text)
             return TierChange(kept=_describe(rules))
     return _replace_unreadable(path, tier, chosen)
 
 
 def save_user_rule(path: Path, name: str, value: str) -> bool:
     """Set one rule in the permissions file at *path* to a value that the user chose.
+
+    Call this inside ``lock_permissions``.
 
     Args:
         path: The permissions file.
@@ -108,29 +198,28 @@ def save_user_rule(path: Path, name: str, value: str) -> bool:
         Whether the file holds the rule now. If its layout doesn't allow that, the file is
         left as it was.
     """
-    text = path.read_text(encoding="utf-8")
     saved = read_rules(path)
     rules = set_by_user(saved, name, value)
-    _write(path, _with_rules(text, saved, rules))
-    if _says(read_rules(path), rules):
-        return True
-    _write(path, text)
-    return False
+    text = _with_rules(path.read_text(encoding="utf-8"), saved, rules)
+    if not _says(parse_rules(text), rules):
+        return False
+    write_permissions(path, text)
+    return True
 
 
 def _replace_unreadable(path: Path, tier: str, folders: list[str] | None) -> TierChange:
     """Write a new file, and keep the old one next to it and its blocked folders in force."""
     old_text = path.read_text(encoding="utf-8", errors="replace")
     backup = path.with_name(f"{path.name}.bak")
-    path.replace(backup)
+    shutil.copy2(path, backup)
     logger.warning("Hachi couldn't read %s, so it kept a copy at %s.", path, backup)
     text = generate_permissions_og(tier, folders)
-    _write(path, text)
-    saved = read_rules(path)
+    saved = parse_rules(text)
     blocked = saved["filesystem"].config["blocked_paths"]
     for match in _BLOCKED_FOLDERS.finditer(old_text):
         blocked = add_items(blocked, match[1])
-    _write(path, _with_rules(text, saved, set_by_user(saved, "filesystem.blocked_paths", blocked)))
+    rules = set_by_user(saved, "filesystem.blocked_paths", blocked)
+    write_permissions(path, _with_rules(text, saved, rules))
     return TierChange(backup=backup)
 
 
@@ -190,10 +279,3 @@ def _says(saved: Rules, rules: Rules) -> bool:
 def _describe(rules: Rules) -> tuple[str, ...]:
     users = user_rules(rules)
     return tuple(words for name, words in _RULE_NAMES.items() if name in users)
-
-
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    unfinished = path.with_name(f"{path.name}.tmp")
-    unfinished.write_text(text, encoding="utf-8")
-    unfinished.replace(path)

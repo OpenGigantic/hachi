@@ -30,13 +30,14 @@ import logging
 import os
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.errors import HachiError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,9 @@ class ChecksumError(HachiError):
         super().__init__(f"{path} doesn't match its expected SHA-256 hash", code="io.checksum")
 
 
-def atomic_write_chunks(path: Path, chunks: Iterable[bytes], *, sha256: str) -> None:
+def atomic_write_chunks(
+    path: Path, chunks: Iterable[bytes], *, sha256: str, mode: int = 0o600
+) -> None:
     """Write a stream of bytes to *path* atomically, if its SHA-256 hash matches.
 
     The bytes go to a temp file alongside *path*, which replaces *path* only when the
@@ -98,6 +101,7 @@ def atomic_write_chunks(path: Path, chunks: Iterable[bytes], *, sha256: str) -> 
         path: Destination file path. Parent directory is created if missing.
         chunks: The bytes to write, in order.
         sha256: The expected hash, as lowercase hex.
+        mode: The permission bits of the written file.
 
     Raises:
         ChecksumError: When the hash doesn't match.
@@ -113,13 +117,14 @@ def atomic_write_chunks(path: Path, chunks: Iterable[bytes], *, sha256: str) -> 
                 fh.write(chunk)
         if digest.hexdigest() != sha256:
             raise ChecksumError(path)
+        Path(tmp_name).chmod(mode)
         Path(tmp_name).replace(path)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
 
 
-def atomic_write_text(path: Path, text: str, *, errors: str = "strict") -> None:
+def atomic_write_text(path: Path, text: str, *, errors: str = "strict", mode: int = 0o600) -> None:
     """Write UTF-8 *text* to *path* atomically.
 
     Args:
@@ -127,9 +132,40 @@ def atomic_write_text(path: Path, text: str, *, errors: str = "strict") -> None:
         text: The new contents.
         errors: How to encode what UTF-8 can't hold. ``surrogateescape`` writes back the
             bytes of a file that was read with it.
+        mode: The permission bits of the written file.
     """
     data = text.encode("utf-8", errors)
-    atomic_write_chunks(path, [data], sha256=hashlib.sha256(data).hexdigest())
+    atomic_write_chunks(path, [data], sha256=hashlib.sha256(data).hexdigest(), mode=mode)
+
+
+@contextmanager
+def deleting(path: Path) -> Iterator[bool]:
+    """Delete the file at *path* together with a change that can fail.
+
+    The file is out of the way while the block runs. If the block raises an exception, the
+    file comes back.
+
+    Args:
+        path: The file to delete.
+
+    Yields:
+        Whether there was a file.
+
+    Raises:
+        OSError: If the file can't be moved. The block doesn't run then.
+    """
+    aside = path.with_name(f"{path.name}.removed")
+    try:
+        path.replace(aside)
+    except FileNotFoundError:
+        yield False
+        return
+    try:
+        yield True
+    except BaseException:
+        aside.replace(path)
+        raise
+    aside.unlink()
 
 
 def quarantine_corrupt_file(path: Path) -> Path | None:

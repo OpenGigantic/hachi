@@ -497,3 +497,6 @@ tests/integration/test_schedule_commands.py,Jobs & Scheduling
 tests/integration/test_schedules_in_the_gateway.py,Jobs & Scheduling
 tests/unit/gateway/test_schedule_runs.py,Jobs & Scheduling
 tests/unit/core/security/test_ask_before.py,Security & Trust
+tests/integration/test_permission_changes_together.py,Security & Trust
+tests/integration/test_removed_tool_servers.py,Tools & Integrations
+tests/integration/test_settings_folder_read_only.py,Persistence & Data Integrity

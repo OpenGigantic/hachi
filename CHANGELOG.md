@@ -99,6 +99,15 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi permissions` applies `--tier`, `--allow`, and `--block` together, and exits with status 1 when a folder isn't saved.
   It refuses a folder with a comma in its name, which it used to add as two others.
   Stopping `hachi permissions --reset` halfway keeps your rules.
+- A folder whose name ends in a space is refused too, in the terminal, the web UI, and setup.
+  Before, `hachi permissions --block "trail "` said that it worked, blocked `trail`, and left the folder itself open.
+- Changes of the permissions that the terminal and the web UI make at the same moment are all kept.
+  Before, a blocked folder could get lost.
+- `hachi permissions` keeps the file mode of `device-permissions.og`, and Hachi creates the file for its owner only.
+- Hachi starts again when it can't write to the settings folder, and says so when it can't save something there.
+- A tool server that you removed or turned off no longer starts in new chats of a running gateway.
+  When a removal is refused, for example because of a typo in `settings.toml`, nothing is removed.
+- `hachi setup` without `--tier` names the setup tier instead of `None`.
 - `hachi mcp add` says when the server is turned off, and `hachi mcp remove` no longer leaves it turned off for later.
 - The guide no longer says that Hachi reads a `.hachi/settings.toml` in a project folder, or that `memory.enable_session_history = false` stops it from saving conversations.
   Neither ever had an effect, and the agent and the terminal UI no longer offer the second one.
