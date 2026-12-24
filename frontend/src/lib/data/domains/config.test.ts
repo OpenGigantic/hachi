@@ -155,6 +155,20 @@ describe('removeFolderLive: persist to gateway (BB-78)', () => {
     expect(useStore.getState().allowedFolders).not.toContain('/home/user/projects');
   });
 
+  it('says so when the file had no such folder (BB-768)', async () => {
+    const granted = {
+      folders: ['/tmp'],
+      commands: [],
+      all_folders: false,
+      all_commands: false,
+      runs_commands: true,
+    };
+    apiSendMock.mockResolvedValue({ ok: true, path: '/Tmp', modified: false, granted });
+    await removeFolderLive('/Tmp');
+    expect(useStore.getState().allowedFolders).toEqual(['/tmp']);
+    expect(useStore.getState().toasts.at(-1)?.message).toBe('That folder was not on the list.');
+  });
+
   it('keeps folder in store on failure', async () => {
     apiSendMock.mockRejectedValue(new Error('server error'));
     await removeFolderLive('/home/user/projects');

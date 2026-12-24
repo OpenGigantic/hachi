@@ -448,7 +448,9 @@ export async function removeFolderLive(path: string): Promise<void> {
   }
   try {
     const answer = await apiSend<FolderAnswer>('DELETE', '/config/permissions/folders', { path });
-    removeFolder(path);
+    // BB-768: the list on the page can be older than the file.
+    if (answer?.modified === false) showToast('That folder was not on the list.', 'blocked');
+    else removeFolder(path);
     showGranted(answer?.granted);
   } catch {
     showToast('Could not update permissions. Nothing was changed.', 'blocked');

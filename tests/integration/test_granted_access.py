@@ -138,6 +138,30 @@ def test_an_item_with_a_comma_from_before_can_be_removed(folder: Path) -> None:
     assert (removed["modified"], removed["granted"]["folders"]) == (True, [str(folder)])
 
 
+def test_a_folder_is_removed_by_each_name_that_means_it(folder: Path) -> None:
+    """BB-768: with other capitalization, nothing happened, and the folder stayed open."""
+    other = folder.with_name("WORK")
+    is_same = other.exists()  # As on most Macs and on Windows.
+
+    with run_gateway() as gateway:
+        removed = _change(gateway, "DELETE", "folders", str(other)).json()
+
+    assert removed["modified"] is is_same
+    assert removed["granted"]["folders"] == ([] if is_same else [str(folder)])
+    assert _gate().check_path(str(folder / "note.txt"), "read").allowed is not is_same
+
+
+def test_another_folder_that_looks_alike_stays(folder: Path) -> None:
+    gone = folder.with_name("Gone")
+
+    with run_gateway() as gateway:
+        _change(gateway, "POST", "folders", str(gone)).raise_for_status()
+        for item in (gone.with_name("gone"), folder.with_name("worker"), folder / "inside"):
+            answer = _change(gateway, "DELETE", "folders", str(item)).json()
+            assert answer["modified"] is False
+        assert _granted(gateway)["folders"] == [str(folder), str(gone)]
+
+
 def test_changes_at_the_same_time_are_all_kept(folder: Path) -> None:
     names = [f"tool{number}" for number in range(12)]
 

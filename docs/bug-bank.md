@@ -7952,3 +7952,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   If the file can't hold the change, the command says so and ends with exit status 1.
 - Avoid: Say that a rule was saved only after the code that enforces it has read it back.
 - Locked by: `test_a_folder_goes_into_the_section_that_the_gate_reads` and `test_a_folder_that_no_list_can_take_is_a_failure`.
+
+### BB-768: Removing an allowed folder with other capitalization did nothing
+
+- Symptom: The file allowed `/Users/you/Work`, and you removed `/Users/you/work`.
+  The answer was `ok`, and Hachi could still use the folder.
+- Root cause: The names were compared as text, and on most Macs and on Windows both mean the same folder.
+- Fix: A folder is also removed if the disk says that both names are the same folder.
+  If nothing matches, the answer has `modified: false`, and the web UI says that the folder wasn't on the list.
+- Avoid: Ask the file system whether two paths are the same, and tell the person when a change found nothing to change.
+- Locked by: `test_a_folder_is_removed_by_each_name_that_means_it`, `test_another_folder_that_looks_alike_stays`, and `config.test.ts`.
