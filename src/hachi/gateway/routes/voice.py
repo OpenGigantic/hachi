@@ -7,11 +7,12 @@ from collections.abc import Sequence
 from typing import Any
 
 import anyio
-from fastapi import APIRouter, File, HTTPException, UploadFile, params
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, params
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from hachi.core.agent import SpendCapReachedError
 from hachi.gateway.errors import error_response
+from hachi.gateway.readable_settings import require_readable_settings
 from hachi.gateway.schemas.voice import VoiceConfigBody, VoiceConfigResponse, VoiceSpeakBody
 
 _log = logging.getLogger(__name__)
@@ -123,14 +124,20 @@ def _add_config_routes(voice_router: APIRouter) -> None:
     )
 
     @voice_router.get(
-        "/config", summary="Get voice configuration", response_model=VoiceConfigResponse
+        "/config",
+        summary="Get voice configuration",
+        response_model=VoiceConfigResponse,
+        dependencies=[Depends(require_readable_settings)],
     )
     async def route_voice_config() -> Any:
         """Return the current voice provider config summary for the UI."""
         return await anyio.to_thread.run_sync(_voice_config)
 
     @voice_router.put(
-        "/config", summary="Update voice configuration", response_model=VoiceConfigResponse
+        "/config",
+        summary="Update voice configuration",
+        response_model=VoiceConfigResponse,
+        dependencies=[Depends(require_readable_settings)],
     )
     async def route_voice_set_config(body: VoiceConfigBody) -> Any:
         """Persist voice config fields and return the updated summary."""

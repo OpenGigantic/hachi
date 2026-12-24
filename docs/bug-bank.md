@@ -6427,3 +6427,22 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The text says that.
 - Avoid: Before a text says what a setting does, find the code that reads it.
 - Locked by: `GeneralSection.test.tsx`.
+
+### BB-638: A tool server that you removed and added again stayed off
+
+- Symptom: After you turned off a tool server with a skill file of its own, removed it in the web UI, and added it again, it worked until the next start and was off from then on.
+- Root cause: The switch is in `settings.toml`, and `delete_mcp_server` keeps a table that holds only a switch, because it keeps a built-in server away.
+  For a server whose own file is deleted, nothing is left to keep away, and a new registration keeps the switch (BB-19).
+- Fix: Deleting the server's own skill file removes the switch too.
+- Avoid: When you delete a thing, delete the settings that name it, unless they are what keeps it deleted.
+- Locked by: `tests/test_mcp_lifecycle.py::TestRuntimeDelete::test_a_server_that_was_off_is_on_when_it_is_added_again`.
+
+### BB-639: The settings showed a provider that nobody chose while the file was broken
+
+- Symptom: With a typo in `settings.toml`, the web UI showed Claude and no spending caps, and a save ended in "An unexpected error occurred".
+- Root cause: `load_effective_config` goes on with the defaults when the file can't be parsed, and the routes for the settings, the caps, and the voice answered with those.
+- Fix: These routes depend on `require_readable_settings`, so they answer `invalid_settings` with the file and the reason (BB-373).
+  The page shows that instead of the section, with a button to try again.
+  The routes for allowed folders and commands use another file and keep working.
+- Avoid: Never show a default as if it were the user's setting.
+- Locked by: `tests/integration/test_unreadable_settings_pages.py`, `Settings.test.tsx`, `config.unusableSettings.test.ts`.

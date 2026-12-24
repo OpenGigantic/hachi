@@ -6,11 +6,12 @@ from collections.abc import Sequence
 from typing import Any
 
 import anyio
-from fastapi import APIRouter, HTTPException, params
+from fastapi import APIRouter, Depends, HTTPException, params
 
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.errors import error_response
 from hachi.gateway.masked_settings import hide_secrets
+from hachi.gateway.readable_settings import require_readable_settings
 from hachi.gateway.schemas.config import (
     AllowedCommandRequest,
     AllowedCommandResponse,
@@ -29,12 +30,19 @@ def build_config_router(
     control_plane: GatewayControlPlane, protected_dependencies: Sequence[params.Depends]
 ) -> APIRouter:
     """Build the config router, with its handlers bound to what create_gateway_app passes in."""
-    config = APIRouter(prefix="/config", tags=["config"], dependencies=protected_dependencies)
-    _add_settings_routes(config, control_plane)
-    _add_permission_list_routes(config, control_plane)
-    _add_named_provider_routes(config, control_plane)
-    _add_provider_check_routes(config, control_plane)
-    _add_routing_routes(config, control_plane)
+    readable = [*protected_dependencies, Depends(require_readable_settings)]
+    config = APIRouter()
+    for add_routes, dependencies in (
+        (_add_settings_routes, readable),
+        # The permissions have a file of their own, so a person can always take access back.
+        (_add_permission_list_routes, protected_dependencies),
+        (_add_named_provider_routes, readable),
+        (_add_provider_check_routes, readable),
+        (_add_routing_routes, readable),
+    ):
+        router = APIRouter(prefix="/config", tags=["config"], dependencies=dependencies)
+        add_routes(router, control_plane)
+        config.include_router(router)
     return config
 
 

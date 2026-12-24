@@ -205,13 +205,17 @@ async function _loadConfigImpl(): Promise<void> {
       dailyCap,
       budget: dailyCap,
       configLoaded: true,
+      settingsProblem: null,
     });
     showGranted(rawConfig?.permissions?.granted);
 
     _hasEverSucceeded = true;
   } catch (err) {
     const refusal = settingsRefusal(err);
-    if (refusal) useStore.getState().showToast(refusal, 'blocked');
+    if (refusal) {
+      useStore.getState().showToast(refusal, 'blocked');
+      useStore.getState().hydrate({ settingsProblem: refusal });
+    }
     if (!_hasEverSucceeded) {
       // First-load failure: reset to safe defaults so we never present
       // the fixture provider/safety config as if it were real gateway data.

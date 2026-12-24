@@ -79,3 +79,23 @@
     gap: 8px;
   }
 }
+
+.problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.problemTitle {
+  margin: 0;
+  font-weight: 500;
+  font-size: 16px;
+}
+
+.problemDetail {
+  color: var(--hachi-danger);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from fastapi import APIRouter, Query, params
+from fastapi import APIRouter, Depends, Query, params
 
 from hachi.gateway.control_plane import GatewayControlPlane
+from hachi.gateway.readable_settings import require_readable_settings
 from hachi.gateway.schemas.spend import DailySpendResponse
 
 
@@ -22,7 +23,11 @@ def build_spend_router(
         """Return per-turn token/cost rows, compaction events, and model totals."""
         return control_plane.spend(session_id=session_id)
 
-    @spend_router.get("/spend/daily", response_model=DailySpendResponse)
+    @spend_router.get(
+        "/spend/daily",
+        response_model=DailySpendResponse,
+        dependencies=[Depends(require_readable_settings)],
+    )
     async def get_spend_daily() -> Any:
         """Return today's accumulated spend from the daily ledger plus the caps in force."""
         return control_plane.spend_daily()

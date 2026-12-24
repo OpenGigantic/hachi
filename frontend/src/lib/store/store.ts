@@ -164,6 +164,8 @@ interface State extends ConversationHistory {
   grantedAccess?: GrantedAccess;
   opTools: OpTool[];
   provider: Provider;
+  /** Why the gateway can't read the settings file, while that is so. */
+  settingsProblem?: string | null;
   /** True once loadConfig has received a real response (success or error-with-defaults). */
   configLoaded: boolean;
   /** Per-domain settled flags: true once the first load completes (success or error). */

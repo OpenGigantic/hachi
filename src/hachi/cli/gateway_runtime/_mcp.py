@@ -328,6 +328,8 @@ class _MCPMixin(_RuntimeBase):
             if og_file.exists():
                 og_file.unlink()
                 removed_og = True
+                # A switch left behind would keep a new server with this name off (BB-638).
+                removed_toml = mcp_section.pop(name, None) is not None or removed_toml
                 from hachi.tools.config_tools import _invalidate_skill_engine_cache
 
                 _invalidate_skill_engine_cache(skills_dir)
