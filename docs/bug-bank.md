@@ -6281,3 +6281,25 @@ The agent pays far more attention to a comment beside the function than to a doc
   One failed try after the cooldown opens the breaker again.
 - Avoid: A state that ends after some time must not need an event to end.
 - Locked by: `test_a_provider_that_is_back_is_used_again_in_the_same_session`.
+
+### BB-594: The estimate of a stopped call took the size of a prompt for what a cache holds
+
+- Symptom: A chat with 150,000 tokens was stopped before Claude had said anything.
+  If the turn had just unlocked more tools, Hachi counted 5% of what such a call costs.
+  If less had been recalled from memory than the turn before, a call to `gpt-4o` counted twice, and a call to Claude in a short chat up to 7 times.
+- Root cause: `best_estimate` compared only the sizes of the two prompts.
+  A longer prompt passed for the last one with something added, and a shorter one for a new conversation.
+- Fix: `_prompt_cache.py` keeps the size and a fingerprint of each part of the last prompt, and counts as cached only the beginning that both prompts share, in the order in which the provider reads the parts.
+- Avoid: What a cache holds depends on the text and its order, not on its length.
+  Whoever moves a part of the prompt in a client must move it in `KnownCall` too.
+- Locked by: `test_a_stop_after_less_was_recalled_costs_no_more_than_the_call_before`, `test_a_stop_after_the_tools_changed_counts_the_whole_prompt_again`, `test_a_provider_that_used_its_cache_once_uses_it_again`.
+
+### BB-595: What Claude reported about a stopped call was forgotten
+
+- Symptom: The first two answers of a long chat were stopped while Claude was writing.
+  A Stop during the third call, before Claude had said anything, counted 28 times its cost.
+- Root cause: `ChatCalls` kept the counts of finished calls only.
+  Claude reports the size of a prompt and its cached part at the start of an answer, so a stopped call has them too.
+- Fix: `ChatCalls` keeps the counts of each call that has them, finished or not.
+- Avoid: Keep a fact when it arrives, not when the operation that it belongs to succeeds.
+- Locked by: `test_what_claude_said_about_a_stopped_call_counts_for_the_next_one`.

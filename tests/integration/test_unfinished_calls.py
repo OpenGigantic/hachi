@@ -12,7 +12,13 @@ from typing import Any
 import httpx
 import pytest
 
-from hachi.core.agent import DirectSpending, ExecutionLoop, SubAgentMemory, ToolRegistry
+from hachi.core.agent import (
+    DirectSpending,
+    ExecutionLoop,
+    SubAgentMemory,
+    ToolRegistry,
+    TurnContext,
+)
 from hachi.core.llm import (
     AnthropicClient,
     BaseLLMClient,
@@ -84,10 +90,10 @@ def _line(event: dict[str, Any]) -> bytes:
     return f"{kind}data: {json.dumps(event)}\n\n".encode()
 
 
-def _start(cached: int) -> dict[str, Any]:
+def _start(cached: int, prompt: int = PROMPT) -> dict[str, Any]:
     """Claude's first event, which says what the prompt used."""
     usage = {
-        "input_tokens": PROMPT - cached,
+        "input_tokens": prompt - cached,
         "cache_read_input_tokens": cached,
         "cache_creation_input_tokens": 0,
         "output_tokens": 1,
@@ -124,13 +130,13 @@ def _piece(handler: _Handler, part: str) -> list[dict[str, Any]]:
     ]
 
 
-def _begin(*parts: str, cached: int = 0) -> Callable[[_Handler], None]:
+def _begin(*parts: str, cached: int = 0, prompt: int = PROMPT) -> Callable[[_Handler], None]:
     """Begin an answer with *parts*, and break it off."""
 
     def _step(handler: _Handler) -> None:
         handler.open()
         if parts and handler.is_claude:
-            handler.send(_start(cached))
+            handler.send(_start(cached, prompt))
         for part in parts:
             handler.send(*_piece(handler, part))
 
@@ -520,3 +526,60 @@ def test_what_claude_says_at_the_start_of_an_answer_is_what_counts(provider: _Pr
     prompt = (100 + (PROMPT - 100) * pricing[2]) * pricing[0]
     word = 3 * pricing[1]
     assert stopped * 1_000_000 == pytest.approx(prompt + word)
+
+
+def _ask(loop: ExecutionLoop, recalled: str = "") -> float:
+    """Ask one more question, and return what the call cost."""
+    assert loop.cost_tracker is not None
+    before = loop.cost_tracker.snapshot().estimated_cost_usd
+    loop.add_user_message("Go on.")
+    turn = TurnContext.build("t", "s", "Go on.", "Be brief.", recalled_context=recalled)
+    loop.run(turn_context=turn)
+    return loop.cost_tracker.snapshot().estimated_cost_usd - before
+
+
+def test_a_stop_after_less_was_recalled_costs_no_more_than_the_call_before(
+    provider: _Provider,
+) -> None:
+    """BB-594: a shorter request passed for a new conversation, which no cache holds."""
+    loop = _loop(_openai(provider), CostTracker())
+    provider.steps = [_finish(prompt=1_000, cached=990), _stay_silent_after(loop.cancel)]
+
+    finished = _ask(loop, recalled="A fact from memory. " * 100)
+    stopped = _ask(loop)
+    loop.shutdown()
+
+    assert 0.5 * finished < stopped < finished
+
+
+def test_a_stop_after_the_tools_changed_counts_the_whole_prompt_again(
+    provider: _Provider,
+) -> None:
+    """BB-594: tools stand first in a prompt, so the cache holds nothing that follows a new one."""
+    loop = _loop(_openai(provider), CostTracker())
+    provider.steps = [_finish(prompt=1_000, cached=990), _stay_silent_after(loop.cancel)]
+    look = {"name": "look", "description": "Look.", "input_schema": {"type": "object"}}
+    loop.registry.register(look, lambda: "")
+
+    finished = _ask(loop)
+    loop.registry.register({**look, "name": "listen"}, lambda: "")
+    stopped = _ask(loop)
+    loop.shutdown()
+
+    assert stopped > 1.5 * finished
+
+
+def test_what_claude_said_about_a_stopped_call_counts_for_the_next_one(
+    provider: _Provider,
+) -> None:
+    """BB-595: only a finished call told how large the prompt is and what the cache holds."""
+    loop = _loop(_claude(provider), CostTracker())
+    loop.on_event = _stop_at_the_first_word(loop)
+    begun = _begin("word", cached=990, prompt=1_000)
+    provider.steps = [begun, _stay_silent_after(loop.cancel)]
+
+    told = _ask(loop)
+    silent = _ask(loop)
+    loop.shutdown()
+
+    assert told < silent < 3 * told
