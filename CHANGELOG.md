@@ -217,6 +217,11 @@ Until 1.0, a minor version can include breaking changes.
 - In the skill editor, Reject takes a change back if it reached the file before an error.
 - Hachi can count, sum, sort, and filter what is in a text, CSV, or Excel file with the new tool `query_file`.
   Before, the model did that in its head, and the figures were often wrong.
+- A turn waits for an overloaded Claude server at least as long as before, unless that would take more than about a minute.
+- With a list of models, a Stop ends every wait, and a second model that is down or refuses its key no longer ends the wait for the first.
+- The waits for one model call take about a minute at most.
+  When a wait doesn't fit in the turn's time, the answer names the provider's limit.
+- `/v1/chat/completions` tells a client not to repeat a request after Hachi's own waits.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

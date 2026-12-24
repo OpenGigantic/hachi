@@ -7,7 +7,8 @@ answer, a model may think for minutes before the next word, so the wait is long 
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 import anthropic
@@ -50,6 +51,21 @@ CONNECT_SECONDS = 10.0
 FIRST_ANSWER_SECONDS = 60.0
 # The read timeout that the Anthropic and OpenAI SDKs use.
 SILENCE_SECONDS = 600.0
+
+_caller_repeats: ContextVar[bool] = ContextVar("hachi.model_caller_repeats", default=False)
+
+
+@contextmanager
+def leave_waits_to_caller() -> Iterator[None]:
+    """Keep the SDK from waiting inside this block, where the caller repeats a failed call.
+
+    The SDK's wait for a busy server ends only when the time is over, also after a Stop.
+    """
+    token = _caller_repeats.set(True)
+    try:
+        yield
+    finally:
+        _caller_repeats.reset(token)
 
 
 class _WatchedStream(httpx.SyncByteStream):
@@ -233,12 +249,15 @@ class AnthropicHttpClient(ModelHttpClient, anthropic.DefaultHttpxClient):
     ) -> httpx.Response:
         """Send *request*, and keep the SDK from a wait that no Stop can end.
 
-        The loop repeats a stream itself. The SDK would sleep for as long as the server asks.
+        The loop repeats a stream itself, and so does who calls inside
+        ``leave_waits_to_caller``. The SDK would sleep for as long as the server asks.
         """
         response = super().send(
             request, stream=stream, auth=auth, follow_redirects=follow_redirects
         )
-        if stream and (response.status_code == 429 or "retry-after" in response.headers):
+        is_repeated = stream or _caller_repeats.get()
+        asks = "retry-after" in response.headers or "retry-after-ms" in response.headers
+        if is_repeated and (response.status_code == 429 or asks):
             response.headers["x-should-retry"] = "false"
         return response
 

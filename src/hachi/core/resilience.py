@@ -29,8 +29,11 @@ from hachi.core.llm import (
     LLMResponse,
     Message,
     ModelCallStoppedError,
+    is_limited_for_a_time,
+    leave_waits_to_caller,
     limit_first_answer,
     pause,
+    read_retry_after,
 )
 
 logger = logging.getLogger(__name__)
@@ -185,6 +188,9 @@ class HealthRecorder:
         self._consecutive_failures = 0
         self._breaker: Literal["closed", "open", "half_open"] = "closed"
         self._breaker_opened_at: float = 0.0
+        #: The last failure, if it was a limit that a wait ends. It stays while the breaker
+        #: keeps the provider from being asked.
+        self.limit: Exception | None = None
         # H7: optional sink invoked after every outcome so a caller (the model
         # router) can wire real call results into its own provider-health view
         # instead of that view staying permanently at its boot-time default.
@@ -204,13 +210,15 @@ class HealthRecorder:
             if len(self._latencies_ms) > self._WINDOW:
                 self._latencies_ms.pop(0)
             self._consecutive_failures = 0
+            self.limit = None
             # Close breaker on success (even from half-open).
             self._breaker = "closed"
         self._notify()
 
-    def record_failure(self) -> None:
+    def record_failure(self, error: Exception | None = None) -> None:
         """Record a failed call and potentially open the circuit breaker."""
         with self._lock:
+            self.limit = error if error and is_limited_for_a_time(error) else None
             self._end_cooldown()
             self._outcomes.append(False)
             if len(self._outcomes) > self._WINDOW:
@@ -314,7 +322,7 @@ def resilient_call(
             raise  # A Stop says nothing about the provider's health.
         except Exception as exc:
             last_exc = exc
-            recorder.record_failure()
+            recorder.record_failure(exc)
             if not _is_transient(exc) or attempt >= policy.max_attempts:
                 raise
             wait = policy.backoff_base_s * (2 ** (attempt - 1))
@@ -332,6 +340,17 @@ def resilient_call(
     if last_exc is not None:
         raise last_exc
     raise RuntimeError("resilient_call: no attempts made")  # pragma: no cover
+
+
+def _worth_waiting_for(errors: list[Exception]) -> Exception:
+    """Return the error that tells the caller of a fallback chain what to do.
+
+    A model that is only limited for a time answers later, whatever is wrong with the others.
+    """
+    limited = [error for error in errors if is_limited_for_a_time(error)]
+    if not limited:
+        return errors[-1]
+    return min(limited, key=lambda error: read_retry_after(error) or 0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -377,6 +396,7 @@ class ResilientClient(BaseLLMClient):
         fn_builder: Callable[[BaseLLMClient], Callable[[], LLMResponse]],
         *,
         include_primary: bool = True,
+        earlier: Exception | None = None,
     ) -> LLMResponse:
         """Drive the fallback chain for a given operation.
 
@@ -387,11 +407,16 @@ class ResilientClient(BaseLLMClient):
                 ``generate_stream`` must not re-invoke the same primary that just
                 failed; that risks a double-print/double-bill of a stream that
                 already emitted partial output before it broke.
+            earlier: Why the primary failed, when it was tried before this call.
+
+        Raises:
+            Exception: If no client answers: the error of one that is limited for a time,
+                or else the last one.
         """
         chain = [(self._inner, self._recorder)] + self._fallbacks
         if not include_primary:
             chain = chain[1:]
-        last_exc: BaseException | None = None
+        errors: list[Exception] = [earlier] if earlier else []
 
         for idx, (client, recorder) in enumerate(chain):
             if idx > 0:
@@ -410,7 +435,7 @@ class ResilientClient(BaseLLMClient):
             except ModelCallStoppedError:
                 raise
             except Exception as exc:
-                last_exc = exc
+                errors.append(recorder.limit or exc)
                 logger.error(
                     "ResilientClient: fallback[%d] (model=%s) failed: %s",
                     idx,
@@ -418,7 +443,7 @@ class ResilientClient(BaseLLMClient):
                     exc,
                 )
 
-        raise last_exc or RuntimeError("ResilientClient: all fallbacks exhausted")
+        raise _worth_waiting_for(errors)
 
     # ------------------------------------------------------------------
     # BaseLLMClient interface
@@ -492,7 +517,7 @@ class ResilientClient(BaseLLMClient):
         except ModelCallStoppedError:
             raise
         except Exception as exc:
-            self._recorder.record_failure()
+            self._recorder.record_failure(exc)
             if emitted:
                 # BB-118: mid-stream failure; never retry/fail over (matches
                 # ExecutionLoop._stream_generate).
@@ -503,17 +528,20 @@ class ResilientClient(BaseLLMClient):
                     "falling back to generate() via chain",
                     type(exc).__name__,
                 )
-                response = self._call_with_chain(
-                    lambda c: (
-                        lambda: c.generate(  # noqa: E731
-                            messages=messages,
-                            system_prompt=system_prompt,
-                            tools=tools,
-                            dynamic_system=dynamic_system,
-                        )
-                    ),
-                    include_primary=False,
-                )
+                # The loop repeats this call, so no fallback waits by itself (BB-787).
+                with leave_waits_to_caller():
+                    response = self._call_with_chain(
+                        lambda c: (
+                            lambda: c.generate(  # noqa: E731
+                                messages=messages,
+                                system_prompt=system_prompt,
+                                tools=tools,
+                                dynamic_system=dynamic_system,
+                            )
+                        ),
+                        include_primary=False,
+                        earlier=exc,
+                    )
                 if response.content:
                     yield response.content
                 return response

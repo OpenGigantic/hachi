@@ -16,6 +16,7 @@ from fastapi.routing import APIRoute
 
 from hachi.core.agent import TurnOutcome
 from hachi.core.errors import HachiError
+from hachi.core.llm import was_given_up
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -59,6 +60,8 @@ async def error_response(request: Request, error: Exception) -> JSONResponse:
     may_retry = not isinstance(error, FailedAfterToolError)
     if isinstance(error, FailedAfterToolError) and isinstance(error.__cause__, Exception):
         error = error.__cause__
+    # Hachi has waited for the provider. A client that repeats would wait all over again.
+    may_retry = may_retry and not was_given_up(error)
     if isinstance(error, ChatCompletionError):
         status, headers = error.http_status, {}
         body: dict[str, Any] = {"code": error.code, "message": error.detail}

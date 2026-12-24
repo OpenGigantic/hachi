@@ -54,6 +54,7 @@ from hachi.core.llm import (
     ModelCallStoppedError,
     ToolCall,
     pause,
+    read_retry_after,
     repair_json,
     repair_text,
     stop_requested,
@@ -113,7 +114,8 @@ def _is_retryable_llm_error(exc: Exception) -> bool:
         response = getattr(exc, "response", None)
         status = getattr(response, "status_code", None)
     if isinstance(status, int):
-        return status in _RETRYABLE_STATUS
+        # The SDK repeats every server error, and leaves the ones that name a wait to the loop.
+        return status in _RETRYABLE_STATUS or (status >= 500 and read_retry_after(exc) is not None)
     message = str(exc).lower()
     return any(hint in message for hint in _RETRYABLE_HINTS)
 
@@ -682,7 +684,7 @@ class ExecutionLoop:
         caught immediately in ``run()``) when interrupted mid-stream so the caller
         can commit partial text and return a clean result without touching LLMResponse.
         """
-        delay = 0.0
+        delay = waited = 0.0
         for attempt in itertools.count(1):
             chunks_yielded = 0
             streamed_parts: list[str] = []
@@ -706,10 +708,10 @@ class ExecutionLoop:
                 raise  # propagate to run() without retry
             except Exception as exc:
                 self._raise_if_over(streamed_parts, sent, exc)
-                wait = plan_retry(exc, attempt, _LLM_RETRY_BASE_DELAY)
+                wait = plan_retry(exc, attempt, _LLM_RETRY_BASE_DELAY, waited)
                 if chunks_yielded > 0 or wait is None or not _is_retryable_llm_error(exc):
                     raise
-                delay = wait
+                delay, waited = wait, waited + wait
                 logger.warning(
                     "LLM stream failed pre-output (attempt %d): %s; retrying in %.1fs",
                     attempt,
