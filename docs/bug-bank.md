@@ -3691,6 +3691,13 @@ for (const logo of logos) {
 - Fix: added `build_action_approver`, `sync_permissions_og_tier`, `read_explicit_settings_tier`, `reconcile_permissions_gate`, `AskBeforePolicy`, `check_tool_ask_before`, and `confirm_spend_over_threshold` in `src/hachi/core/security/_policy_wiring.py`, wired `AskBeforeGuard` into `src/hachi/core/agent/_safety_guards.py` and `src/hachi/core/agent/_loop.py`, updated `boot_agent` in `src/hachi/gateway/orchestrator.py`, and called `sync_permissions_og_tier` from both `src/hachi/cli/gateway_runtime/_config.py` and `src/hachi/cli/commands/config.py`.
 - Avoid: select `RegistryApprover` whenever `session_id` is present without an in-process handler, enforce persisted permission toggles in the execution loop, and rewrite `device-permissions.og` atomically whenever an explicit `settings.toml` tier changes or drifts.
 - Locked by: `tests/test_permission_approver_and_tier_sync.py`.
+### BB-354: Closing the first session permanently stopped scheduled tasks
+
+- Symptom: after the first gateway session shut down (or sessions were replaced after a provider change), scheduled tasks stopped firing until the gateway process restarted.
+- Root cause: `boot_agent` set `ProcessSharedServices.scheduler_runner_started = True` when starting the first session's `ScheduleRunner`, and `AgentSession.shutdown()` stopped that runner without clearing the flag or promoting another live session's waiting runner.
+- Fix: added `ProcessSharedServices.register_schedule_runner()` and `release_schedule_runner()` (guarded by `_schedule_runner_lock`) to track waiting runners, hand off execution to the next unstopped sibling on shutdown after stopping the departing runner outside the lock, reset `scheduler_runner_started` when none remain, and stop any active runner in `_shutdown_shared_queues()`.
+- Avoid: always pair process-wide runner start flags with a shutdown release/handoff path, stopping the departing thread before acquiring the handoff lock.
+- Locked by: `tests/test_agent_session_shutdown.py::TestScheduleRunnerHandoff`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

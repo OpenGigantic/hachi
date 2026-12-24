@@ -456,6 +456,7 @@ class AgentSession(TurnRewindMixin):
 
         # Scheduler reference, set by boot_agent after ScheduleRunner starts.
         self._scheduler: Any = None
+        self._shared_services: ProcessSharedServices | None = None
 
         # When True, _enqueue_title_job uses handler_name= instead of
         # func= so the job survives a restart.  Set by boot_agent when
@@ -1617,11 +1618,18 @@ class AgentSession(TurnRewindMixin):
 
         return response  # guaranteed str by the `or ""` normalization above
 
+    def _stop_schedule_runner(self) -> None:
+        runner = getattr(self, "_schedule_runner", None)
+        if runner is None:
+            return
+        runner.stop()
+        shared = getattr(self, "_shared_services", None)
+        if shared is not None:
+            shared.release_schedule_runner(runner)
+
     def shutdown(self) -> None:
         """Gracefully close all persistent connections, MCP servers, and session store."""
-        runner = getattr(self, "_schedule_runner", None)
-        if runner is not None:
-            runner.stop()
+        self._stop_schedule_runner()
 
         if self._resident_worker:
             self._resident_worker.stop()
@@ -3191,13 +3199,11 @@ def boot_agent(
             )
 
     _schedule_runner = ScheduleRunner(scheduler, fire=_fire_schedule)
-    # The shared Scheduler object still races if two independent runner
-    # threads tick it concurrently, so only the first session in this process
-    # starts the runner; later sessions reuse it without a second thread.
-    if not getattr(_shared, "scheduler_runner_started", False):
-        _schedule_runner.start()
-        _shared.scheduler_runner_started = True
-    session._schedule_runner = _schedule_runner  # stopped in shutdown()
+    # Only one runner ticks the shared Scheduler at a time; on shutdown, a live
+    # waiting sibling takes over (or the next booted session starts a new one).
+    _shared.register_schedule_runner(_schedule_runner)
+    session._shared_services = _shared
+    session._schedule_runner = _schedule_runner  # stopped & handed off in shutdown()
     session._scheduler = scheduler  # exposed for the companion web UI
 
     # ------------------------------------------------------------------
