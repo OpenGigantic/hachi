@@ -21,7 +21,8 @@ WRONG = "another-passphrase"
 
 
 @pytest.fixture
-def no_keychain(isolated_hachi_home: object) -> Iterator[None]:
+def no_keychain(isolated_hachi_home: object, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.delenv("HACHI_SECRET_PASSPHRASE", raising=False)
     usual = keyring.get_keyring()
     keyring.set_keyring(fail.Keyring())
     yield
@@ -236,3 +237,22 @@ def test_a_key_in_the_env_file_isnt_reported_as_deleted_without_that_setting(
     assert ended_with_a_message(result), result.output
     assert "HACHI_SECRET_STORE=dotenv" in shown(result)
     assert KEY in (get_hachi_paths().config_dir / ".env").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("command", [["unset", "MY_KEY"], ["secrets", "--delete", "MY_KEY"]])
+def test_a_locked_keychain_doesnt_fail_the_delete_of_an_encrypted_key(
+    isolated_hachi_home: object, monkeypatch: pytest.MonkeyPatch, command: list[str]
+) -> None:
+    """BB-785: over SSH the keychain is locked, and the key is in the encrypted file."""
+
+    def refuse(*_args: object) -> None:
+        raise KeyringLocked("locked")
+
+    for operation in ("get_password", "set_password", "delete_password"):
+        monkeypatch.setattr(keyring, operation, refuse)
+    save_encrypted(monkeypatch)
+
+    result = run(*command)
+
+    assert result.exit_code == 0, result.output
+    assert not is_kept(monkeypatch)

@@ -17,8 +17,8 @@ from hachi.core.config import HachiPaths, ensure_directories, get_hachi_paths, r
 from hachi.core.errors import ConfigError
 from hachi.core.security._key_deletion import delete_from_stores, explaining_keychain_refusals
 from hachi.core.security._key_store_errors import (
-    ClosedKeyStoreError,
-    KeyStoreError,
+    KeyKeptError,
+    LockedFileError,
     NoKeyStoreError,
     WrongPassphraseError,
 )
@@ -290,8 +290,8 @@ class KeyringSecretStore:
         """Delete *name* and any associated chunk entries.
 
         Raises:
-            ClosedKeyStoreError: There is no keychain to delete it from.
-            KeyStoreError: The keychain refused, so it may still hold the key.
+            ClosedKeychainError: The keychain is missing or locked.
+            KeyKeptError: The keychain still holds the key.
         """
         with explaining_keychain_refusals():
             self._delete_entries(name)
@@ -308,7 +308,7 @@ class KeyringSecretStore:
         self._kdel(name)
         # _kdel swallows every refusal, so only reading it back shows that it is gone.
         if self._kget(name) is not None:
-            raise KeyStoreError("The keychain still holds it. Unlock it and try again.")
+            raise KeyKeptError
 
     def list_metadata(self) -> list[SecretMetadata]:
         """Return stored metadata rows (empty if no metadata store configured)."""
@@ -414,10 +414,7 @@ class EncryptedFileSecretStore:
         """Return whether the file holds keys, and refuse to go on without their passphrase."""
         has_keys = bool(self._read_blob().get("payload"))
         if has_keys and not self._passphrase:
-            raise ClosedKeyStoreError(
-                "It's in the encrypted file. Set HACHI_SECRET_PASSPHRASE to the passphrase "
-                "that you saved it with."
-            )
+            raise LockedFileError
         return has_keys
 
     def get(self, name: str) -> str | None:

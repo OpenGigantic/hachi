@@ -8247,6 +8247,8 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: The delete ran through the keychain and then the encrypted file, and either one raised when it wasn't in use.
   `KeyringSecretStore` also ignored every error from the delete.
 - Fix: `delete_from_stores` counts a closed store as a failure only if the key was last saved there, and tries that store first.
+  A locked keychain is a closed store, so it doesn't fail the delete of a key in the encrypted file.
+  A key in the `.env` file is refused without `HACHI_SECRET_STORE=dotenv`.
   The keychain store reads the entry back after it deletes it.
 - Avoid: Test a delete with each store absent, and check afterwards that the key is gone.
 - Locked by: `test_keys_without_a_keychain.py`.

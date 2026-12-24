@@ -5,9 +5,13 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
-from keyring.errors import KeyringError, NoKeyringError
+from keyring.errors import KeyringError
 
-from hachi.core.security._key_store_errors import ClosedKeyStoreError, KeyStoreError
+from hachi.core.security._key_store_errors import (
+    ClosedKeychainError,
+    ClosedKeyStoreError,
+    KeyInEnvFileError,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -31,9 +35,7 @@ def delete_from_stores(name: str, stores: dict[str, SecretStore], saved_in: str 
         KeyStoreError: A store that holds, or may hold, the key didn't delete it.
     """
     if saved_in == "dotenv":
-        raise KeyStoreError(
-            "It's in Hachi's .env file. Set HACHI_SECRET_STORE=dotenv and delete it again."
-        )
+        raise KeyInEnvFileError
     # The store that holds the key goes first, so a failure leaves its record in place.
     for backend in sorted(stores, key=lambda backend: backend != saved_in):
         try:
@@ -45,10 +47,11 @@ def delete_from_stores(name: str, stores: dict[str, SecretStore], saved_in: str 
 
 @contextmanager
 def explaining_keychain_refusals() -> Iterator[None]:
-    """Turn what the keychain raises into a reason for the user."""
+    """Turn an error of the keychain into a keychain that can't be used.
+
+    Only a read raises here, because the delete itself ignores what the keychain answers.
+    """
     try:
         yield
-    except NoKeyringError as exc:
-        raise ClosedKeyStoreError("Hachi can't reach the keychain that holds it.") from exc
     except KeyringError as exc:
-        raise KeyStoreError("The keychain refused. Unlock it and try again.") from exc
+        raise ClosedKeychainError from exc

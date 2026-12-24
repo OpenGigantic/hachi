@@ -43,6 +43,39 @@ class NoKeyStoreError(ClosedKeyStoreError):
         return _advise_without_keychain(str(self._env_file))
 
 
+class LockedFileError(ClosedKeyStoreError):
+    """The encrypted file holds keys, and there is no passphrase."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "It's in the encrypted file. Set HACHI_SECRET_PASSPHRASE to the passphrase "
+            "that you saved it with."
+        )
+
+
+class ClosedKeychainError(ClosedKeyStoreError):
+    """The keychain is missing or locked, so nothing can be read from it."""
+
+    def __init__(self) -> None:
+        super().__init__("Hachi can't use the keychain that holds it. Unlock it and try again.")
+
+
+class KeyKeptError(KeyStoreError):
+    """The keychain still holds a key after it was told to delete it."""
+
+    def __init__(self) -> None:
+        super().__init__("The keychain still holds it. Unlock it and try again.")
+
+
+class KeyInEnvFileError(KeyStoreError):
+    """The key is in Hachi's ``.env`` file, which isn't the store in use."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "It's in Hachi's .env file. Set HACHI_SECRET_STORE=dotenv and delete it again."
+        )
+
+
 class WrongPassphraseError(ClosedKeyStoreError):
     """``HACHI_SECRET_PASSPHRASE`` doesn't decrypt the saved keys."""
 
