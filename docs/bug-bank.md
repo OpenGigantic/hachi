@@ -7934,10 +7934,10 @@ The agent pays far more attention to a comment beside the function than to a doc
   An empty `delta` or `null` as the arguments ended the turn with an internal error.
 - Root cause: The code expected exactly what OpenAI sends.
 - Fix: `read_arguments` takes missing arguments for none if the server says that the model had finished.
-  `_find_call` begins a new call when the arguments of the last one are complete, or missing, and another id, another name, or more arguments come.
+  `_find_call` begins a new call when another name comes, or when another id or more arguments come after complete ones.
 - Avoid: Compatible servers leave fields out or set them to `null`.
   Test what Hachi does without each one.
-- Locked by: `test_a_tool_that_takes_no_arguments_runs_without_them`, `test_a_tool_call_that_was_cut_off_before_its_arguments_is_marked`, `test_two_tool_calls_without_a_number_of_their_own_stay_two`, `test_two_tool_calls_without_an_id_stay_two`, `test_a_new_id_for_each_piece_does_not_split_a_tool_call`, and `test_a_tool_without_arguments_does_not_get_those_of_another_one`.
+- Locked by: `test_a_tool_that_takes_no_arguments_runs_without_them`, `test_a_tool_call_that_was_cut_off_before_its_arguments_is_marked`, `test_two_tool_calls_without_a_number_of_their_own_stay_two`, `test_two_tool_calls_without_an_id_stay_two`, `test_one_tool_call_in_odd_pieces_stays_one`, `test_a_broken_tool_call_does_not_spoil_the_next_one`, and `test_a_tool_without_arguments_does_not_get_those_of_another_one`.
 
 ### BB-757: A broken connection was called an empty reply
 
@@ -7953,7 +7953,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 ### BB-758: The web UI said that a saved change of the permissions wasn't saved
 
-- Symptom: You chose a stricter tier, or removed a folder or a command, while an open chat couldn't restart.
+- Symptom: You chose a stricter tier, removed a folder or a command, or changed an "Ask before" switch while an open chat couldn't restart.
   The page said "Permissions not saved" or "Nothing was changed", and showed the old state.
   The change was saved, and that one chat could still do what was allowed before.
 - Root cause: BB-738 made the gateway answer with an error that explains this, but the page replaced each error with a sentence of its own.
@@ -8021,7 +8021,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Saving, applying, or undoing a change of `device-permissions.og` in the editor reloads the agents of the open chats too.
   If one can't restart, the answer says so, and saving again tries it again.
 - Avoid: When a file decides what Hachi may do, let each way to save it take the same last step.
-- Locked by: `test_a_change_in_the_editor_counts_in_a_chat_that_is_already_open`, `test_saving_in_the_editor_again_reaches_the_chat_that_could_not_restart`, and `test_a_generated_change_can_be_applied_again_and_undone_after_a_chat_could_not_restart`.
+- Locked by: `test_a_change_in_the_editor_counts_in_a_chat_that_is_already_open`, `test_saving_in_the_editor_again_reaches_the_chat_that_could_not_restart`, `test_a_generated_change_can_be_applied_again_and_undone_after_a_chat_could_not_restart`, and `test_undoing_a_change_that_was_in_the_file_already_keeps_the_file`.
 
 ### BB-765: Erasing a message left what a sub-agent was asked and answered
 
@@ -8033,10 +8033,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: An entry names the turn that asked for it.
   Erasing a message deletes the entries of its turn, and the facts that were made of their answers.
   An entry from an older version is found by its time: after the turn before, and until the end of this one.
-  In 0.4.0 it didn't name its conversation either, so it belongs to the next turn that ended in any conversation.
-  A fact stays if another sub-agent found the same.
+  In 0.4.0 it didn't name its conversation either, so it counts as one of the next turn that ended in any conversation within an hour.
+  A fact stays if another sub-agent found the same, or if nobody knows which conversation taught it.
 - Avoid: When a store keeps text that comes from a message, keep with it which turn it is from.
-- Locked by: `test_an_erased_message_takes_the_tasks_of_its_sub_agents_with_it`, `test_erasing_finds_a_sub_agents_task_of_an_older_version_by_its_time`, `test_erasing_finds_a_sub_agents_task_of_0_4_0`, `test_a_fact_that_another_sub_agent_found_too_stays`, and `test_the_records_of_an_older_version_stay_readable`.
+  When you have to guess, don't delete what a person may still want.
+- Locked by: `test_an_erased_message_takes_the_tasks_of_its_sub_agents_with_it`, `test_erasing_finds_a_sub_agents_task_of_an_older_version_by_its_time`, `test_erasing_finds_a_sub_agents_task_of_0_4_0`, `test_erasing_leaves_the_sub_agents_tasks_of_deleted_conversations`, `test_a_fact_that_another_sub_agent_found_too_stays`, and `test_the_records_of_an_older_version_stay_readable`.
 
 ### BB-766: Erasing a message left the reason of a task that waits
 
@@ -8086,14 +8087,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   A new chat obeyed, but an open one still wrote files.
 - Root cause: BB-764 covered `device-permissions.og` only, and both files hold the tier.
 - Fix: If the `permissions` section of the settings changes in the editor, the open chats restart with it too.
+  Settings that Hachi can't use aren't saved, and the answer names the mistake.
 - Avoid: When two files decide the same thing, handle both in the same place.
-- Locked by: `test_a_tier_that_is_saved_in_the_settings_file_counts_in_an_open_chat`.
+- Locked by: `test_a_tier_that_is_saved_in_the_settings_file_counts_in_an_open_chat` and `test_the_editor_does_not_save_settings_that_hachi_cannot_use`.
 
 ### BB-771: A canceled task could begin to wait again
 
 - Symptom: You canceled a task just as its turn began to wait for another time.
   The task was shown as canceled, and went on at that time all the same.
 - Root cause: A turn that waits again saves a new run, and nothing asked whether the run that it carries on was canceled.
-- Fix: The turn of a woken task looks at its own run right before it saves the next one.
+- Fix: The turn of a woken task looks at its own run right before it saves the next one, and ends as a canceled turn.
 - Avoid: When a piece of work can start its successor, check the stop signal at that point too.
 - Locked by: `test_a_canceled_task_does_not_begin_to_wait_again`.

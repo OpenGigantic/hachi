@@ -29,6 +29,7 @@ import {
   getAvailableModels,
   removeFolderLive,
   removeCommandLive,
+  setAskRuleLive,
   setSafetyLive,
   toggleOpToolLive,
 } from './config';
@@ -272,9 +273,10 @@ describe('a change that is saved but does not reach an open chat (BB-758)', () =
 
   beforeEach(() => {
     const answer = Object.assign(new Error(SAID), { status: 503, code: 'service_unavailable' });
+    const permissions = { tier: 'sandbox', granted, ask_before: { delete_files: false } };
     apiSendMock.mockReset().mockRejectedValue(answer);
     apiGetMock.mockImplementation((path: string) =>
-      Promise.resolve(path === '/config' ? { permissions: { tier: 'sandbox', granted } } : []),
+      Promise.resolve(path === '/config' ? { permissions } : []),
     );
     useStore.getState().hydrate({
       safety: 'open',
@@ -287,6 +289,7 @@ describe('a change that is saved but does not reach an open chat (BB-758)', () =
     ['a folder', () => removeFolderLive('/work')],
     ['a command', () => removeCommandLive('git')],
     ['a tier', () => setSafetyLive('guarded')],
+    ['a question', () => setAskRuleLive('delete_files', false)],
   ])('says so, and shows what is saved: %s', async (_what, change) => {
     await change();
 
@@ -294,5 +297,7 @@ describe('a change that is saved but does not reach an open chat (BB-758)', () =
     expect(useStore.getState().safety).toBe('guarded');
     expect(useStore.getState().allowedFolders).toEqual([]);
     expect(useStore.getState().allowedCommands).toEqual([]);
+    const { askRules } = useStore.getState();
+    expect(askRules.find((rule) => rule.id === 'delete_files')?.on).toBe(false);
   });
 });

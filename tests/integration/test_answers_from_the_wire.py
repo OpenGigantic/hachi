@@ -246,15 +246,39 @@ def test_two_tool_calls_without_an_id_stay_two(chosen: ModelServer, index: dict[
     assert [call.input for call in calls] == [{"path": "a.txt"}, {"path": "b.txt"}]
 
 
-def test_a_new_id_for_each_piece_does_not_split_a_tool_call(chosen: ModelServer) -> None:
-    fragments = [
-        {"id": "c1", "function": {"name": "read_file", "arguments": '{"path": '}},
-        {"id": "c2", "function": {"name": "read_file", "arguments": '"a.txt"}'}},
-    ]
-
+@pytest.mark.parametrize(
+    "fragments",
+    [
+        [
+            {"id": "c1", "function": {"name": "read_file", "arguments": '{"path": '}},
+            {"id": "c2", "function": {"name": "read_file", "arguments": '"a.txt"}'}},
+        ],
+        [
+            {"id": "c1", "function": {"arguments": ""}},
+            {"function": {"name": "read_file"}},
+            {"function": {"arguments": '{"path": "a.txt"}'}},
+        ],
+    ],
+    ids=["a new id for each piece", "the name after the id"],
+)
+def test_one_tool_call_in_odd_pieces_stays_one(
+    chosen: ModelServer, fragments: list[dict[str, object]]
+) -> None:
     [call] = _stream_calls(chosen, *fragments, ends="tool_calls").tool_calls
 
-    assert call.input == {"path": "a.txt"}
+    assert (call.name, call.input) == ("read_file", {"path": "a.txt"})
+
+
+def test_a_broken_tool_call_does_not_spoil_the_next_one(chosen: ModelServer) -> None:
+    fragments = [
+        {"index": 0, "id": "c1", "function": {"name": "read_file", "arguments": '{"path": '}},
+        {"index": 0, "id": "c2", "function": {"name": "list_files", "arguments": '{"path": "b"}'}},
+    ]
+
+    broken, whole = _stream_calls(chosen, *fragments, ends="tool_calls").tool_calls
+
+    assert broken.parse_error
+    assert (whole.name, whole.input, whole.parse_error) == ("list_files", {"path": "b"}, None)
 
 
 @pytest.mark.parametrize("first", [None, "", '{"path": "a.txt"}'])

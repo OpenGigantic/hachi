@@ -243,6 +243,7 @@ def test_a_canceled_task_does_not_begin_to_wait_again(world: World, gateway: Gat
     wait_for(lambda: job_statuses() == ["completed"], "the turn ends")
     statuses = [run["status"] for run in gateway.http.get("/runs").json()["runs"]]
     assert statuses == ["cancelled"]
+    assert sql("SELECT content FROM messages ORDER BY id DESC LIMIT 1") == [("[CANCELLED]",)]
 
 
 def test_canceling_a_task_that_waits_leaves_the_answer_in_progress(

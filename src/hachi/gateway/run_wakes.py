@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.events import RUN_SUSPENDED, now_iso
 from hachi.core.runtime import store, waits
-from hachi.core.runtime.cancellation import is_task_canceled
 from hachi.core.runtime.resume import can_resume
 from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
 from hachi.gateway._waiting_runs import run_so_far
@@ -35,11 +34,9 @@ def save_wait(session: AgentSession, turn_id: str, wait: SuspendWorkflow) -> str
         wait: What the task waits for.
 
     Returns:
-        What to add to the turn's reply: when the task goes on by itself, or that it won't. It
-        is empty for a task that waits for something else than a time.
+        What to add to the turn's reply: when the task goes on by itself, or that it couldn't
+        be saved. It is empty for a task that waits for something else than a time.
     """
-    if is_task_canceled():
-        return "\n\n[Hachi won't go on with this task, because it was canceled.]"
     try:
         run = _build_run(session, turn_id, wait)
         store.RunStateStore().upsert(run)

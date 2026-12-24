@@ -126,6 +126,7 @@ What you make Hachi forget is overwritten in Hachi's own files on this computer,
 - Erase those messages: turn on the option when you delete the fact on the Memory screen, run `hachi memory erase-forgotten`, which lists them and asks first, or use `GET` and `DELETE /memory/forgotten`.
   This replaces their text, and that of the answers to them, with a note that it was erased.
   The tasks that those messages gave to sub-agents go too, with what Hachi learned from the answers.
+  A fact that a sub-agent found in version 0.4.0 stays, because Hachi doesn't know which message led to it; delete it on the Memory screen.
   A task that waits still goes on, but Hachi no longer keeps the reason why it waits.
   `hachi memory forget <id> --erase` erases only the messages that taught the fact.
   Only a person can do this, not the agent.

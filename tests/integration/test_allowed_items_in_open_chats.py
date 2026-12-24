@@ -247,6 +247,51 @@ def test_a_tier_that_is_saved_in_the_settings_file_counts_in_an_open_chat(
     assert not (tmp_path / "new.txt").exists()
 
 
+@pytest.mark.parametrize(
+    ("mistake", "named"),
+    [("[permissions\n", "line"), ('[permissions]\ntier = "strict"\n', "permissions.tier")],
+    ids=["not TOML", "unknown tier"],
+)
+def test_the_editor_does_not_save_settings_that_hachi_cannot_use(
+    chosen: ModelServer, tmp_path: Path, mistake: str, named: str
+) -> None:
+    """They were saved, no new chat could start, and the message didn't name the mistake."""
+    configure(chosen, "openai-compatible", "mine")
+    set_tier("guided", tmp_path)
+    file = get_hachi_paths().global_config_toml
+    before = file.read_text(encoding="utf-8")
+
+    with run_gateway() as gateway:
+        gateway.open_session()
+        body = {"content": f"{before}\n{mistake}", "original": before}
+        answer = gateway.http.post(f"/authoring/targets/{file.name}/source", json=body)
+
+    assert answer.status_code == 400
+    assert "nothing was saved" in answer.json()["message"]
+    assert named in answer.json()["message"]
+    assert file.read_text(encoding="utf-8") == before
+
+
+def test_undoing_a_change_that_was_in_the_file_already_keeps_the_file(
+    chosen: ModelServer, tmp_path: Path
+) -> None:
+    """It went back to the text from before an earlier change, without a later edit."""
+    configure(chosen, "openai-compatible", "mine")
+    set_tier("guided", tmp_path)
+    file = get_hachi_paths().permissions_file
+    first = file.read_text(encoding="utf-8")
+
+    with run_gateway() as gateway:
+        _generate_and_apply(gateway, chosen, f"{first}\n# One.\n").raise_for_status()
+        edited = f"{first}\n# Two, by hand."  # The way that Hachi saves a model's answer.
+        file.write_text(edited, encoding="utf-8")
+        _generate_and_apply(gateway, chosen, edited).raise_for_status()
+
+        gateway.http.post(f"{_EDITOR}/revert", json={}).raise_for_status()
+
+    assert file.read_text(encoding="utf-8") == edited
+
+
 def test_a_skill_saved_in_the_editor_leaves_the_open_chats_alone(chosen: ModelServer) -> None:
     configure(chosen, "openai-compatible", "mine")
     set_tier("guided")

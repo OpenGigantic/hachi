@@ -52,12 +52,29 @@ def load_saved_settings(
         SettingsFileError: If the file can't be parsed or holds an invalid value.
     """
     settings_file = (paths or get_hachi_paths()).global_config_toml
-    saved = _read_table(settings_file)
+    return _build_settings(settings_file, _read_table(settings_file), overrides or {})
+
+
+def check_settings_text(text: str) -> None:
+    """Check that Hachi can use a text as the user's settings file.
+
+    Raises:
+        SettingsFileError: If the text can't be parsed or holds an invalid value.
+    """
+    settings_file = get_hachi_paths().global_config_toml
+    try:
+        saved = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise SettingsFileError(f"{settings_file}: {exc}") from exc
+    _build_settings(settings_file, saved, {})
+
+
+def _build_settings(
+    settings_file: Path, saved: dict[str, Any], overrides: Mapping[str, Any]
+) -> ResolvedConfig:
     defaults = default_config().model_dump(include={"capabilities"})
-    merged = _deep_merge(_deep_merge(defaults, saved), dict(overrides or {}))
-    return load_settings(
-        merged, {str(settings_file): saved, "The command's options": overrides or {}}
-    )
+    merged = _deep_merge(_deep_merge(defaults, saved), dict(overrides))
+    return load_settings(merged, {str(settings_file): saved, "The command's options": overrides})
 
 
 def load_usable_config(paths: HachiPaths | None = None) -> ResolvedConfig:
