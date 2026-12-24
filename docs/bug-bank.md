@@ -6344,3 +6344,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `explain_address_mistake` names `base_url` and shows how an address looks, in the terminal, the web chat, and at the start.
 - Avoid: An error that the user's own setting causes names that setting.
 - Locked by: `test_an_address_with_a_mistake_is_explained`, `test_the_gateway_explains_an_address_with_a_mistake`.
+
+### BB-600: A failed turn was missing from today's spending
+
+- Symptom: When the model failed in the middle of a turn, today's sum stayed the same until the conversation ended.
+  Other conversations could then go over the daily cap.
+- Root cause: The daily sum got a turn's cost only after an answer.
+- Fix: A turn that ends with an error saves what its calls cost, before the error goes on.
+- Avoid: Save spending on every way out of a turn, not only on the successful one.
+- Locked by: `test_a_turn_that_fails_counts_at_once`.

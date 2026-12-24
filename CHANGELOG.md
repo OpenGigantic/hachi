@@ -19,6 +19,7 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi quickstart --base-url` works with `openai-compatible` and `ollama` too, and isn't ignored any more.
 - The last extra provider can be removed in the web UI, and chats no longer go to a removed provider.
 - The key and the headers of a provider stay with its server: an address that you set with `hachi config-set` or `hachi quickstart` doesn't get them, and saving the provider in the web UI keeps their values.
+- What a turn cost before an error counts toward the daily cap at once, not only when the conversation ends.
 - When the address in `base_url` has a mistake, such as a missing `http://`, Hachi says so and names the setting.
 - `[[routing.model_overrides]]` works: give a model that Hachi doesn't know a price, so that cost caps can stop it.
 - A Gemini provider with your own server in `base_url` no longer gets the Google key from the environment.

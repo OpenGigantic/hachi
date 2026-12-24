@@ -1317,7 +1317,12 @@ class AgentSession:
             ),
             report_failure(self._emit_event, turn_id),
         ):
-            return self._chat_impl_inner(user_input, turn_id=turn_id, surface=surface)
+            try:
+                return self._chat_impl_inner(user_input, turn_id=turn_id, surface=surface)
+            except BaseException:
+                # The model calls before the error cost money too (BB-600).
+                self._record_last_spend()
+                raise
 
     def _write_interaction_log(
         self,
@@ -1645,6 +1650,11 @@ class AgentSession:
 
         return response
 
+    def _record_last_spend(self) -> None:
+        """Save what the session spent since its last finished turn."""
+        tracker = getattr(self.loop, "cost_tracker", None)
+        record_last_spend(tracker, self._session_store, self._session_id)
+
     def shutdown(self) -> None:
         """Stop the running turn, save the session, and close everything that it holds."""
         self.end_turns()
@@ -1666,8 +1676,7 @@ class AgentSession:
             except Exception:
                 logger.warning("shutdown: failed to capture episodic summary", exc_info=True)
 
-        tracker = getattr(self.loop, "cost_tracker", None)
-        record_last_spend(tracker, self._session_store, self._session_id)
+        self._record_last_spend()
         # End the persistent session
         if self._session_store and self._session_id:
             try:
