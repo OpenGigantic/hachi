@@ -14,7 +14,7 @@ _PROGRAMS_FOR_FILES = re.compile(r"\s*(?:rm|mv|cp|open|git|mkdir|rmdir|chmod|tra
 _PROGRAMS_FOR_TEXT = re.compile(
     r"(?:^|&&|\|\||[;(]|\bdo\b)\s*(?:\w+=\S*\s+)*(?:\S*/)?"
     r"(?:awk|sed|sort|uniq|wc|cut|tr|grep|egrep|cat|head|tail|comm|diff|join|paste|jq|perl|ruby|"
-    r"python[0-9.]*|csvsql|sqlite3)\b",
+    r"python[0-9.]*(?!\S*\s+-m\b)|csvsql|sqlite3)\b",
     re.MULTILINE,
 )
 # Such as sed -i and perl -pi, also behind find -exec or in a loop, but not perl -MList::Util.

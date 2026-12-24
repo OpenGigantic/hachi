@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -54,6 +55,11 @@ _COUNT = re.compile(r"\+?\d+")
 _SHELL_OPERATORS: tuple[str, ...] = ("&&", "||", "|", ";", "`", "$(", ">", "<")
 if os.name == "nt":
     _SHELL_OPERATORS += ("^", "%")  # cmd.exe reads these when it starts a `.cmd` file.
+# A command that only goes into a folder first, and one that only hides its errors.
+_ENTERS_A_FOLDER = re.compile(r"\s*cd\b[^&|;<>]*(?:&&|;)[^&|;<>]+")
+_HIDES_ERRORS = re.compile(r"[^&|;<>]+\b2>\s*(?:/dev/null|&1)\s*")
+# Programs that are often installed under one of two names.
+_OTHER_NAMES = {"python": "python3", "python3": "python", "pip": "pip3", "pip3": "pip"}
 _LONE_AMPERSAND = re.compile(r"(?:^|\s)&(?:\s|$)|&$")
 _QUOTED = re.compile(
     r""""[^"]*"|'[^']*'""" if os.name == "nt" else r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\""""
@@ -123,9 +129,32 @@ def find_mistake(command: str) -> str | None:
     if _LONE_AMPERSAND.search(bare) or any(sign in text for sign in _SHELL_OPERATORS):
         return (
             "Shell operators are not allowed in run_terminal_command. "
-            f"Provide a single executable with arguments only. {suggest_file_tool(command)}"
+            f"{_name_way_out(bare)} {suggest_file_tool(command)}"
         ).rstrip()
     return None
+
+
+def _name_way_out(bare: str) -> str:
+    """Return how to write a command without its shell operators, for its text without quotes."""
+    if _ENTERS_A_FOLDER.fullmatch(bare):
+        return "Give the folder as cwd, and only the rest as the command."
+    if _HIDES_ERRORS.fullmatch(bare):
+        return "Leave out 2>&1 or 2>/dev/null. The answer shows errors apart from the output."
+    return "Provide a single executable with arguments only."
+
+
+def explain_missing_program(name: str, folder: Path) -> str:
+    """Return what to tell a model whose command starts a program that isn't there (BB-847).
+
+    Args:
+        name: The program, as the command names it.
+        folder: Where the command runs.
+    """
+    if (folder / name).is_file():  # A script, so the system means what runs it.
+        return f"The program in the first line of '{name}' isn't on this computer."
+    other = _OTHER_NAMES.get(name, "")
+    way_out = f" Use {other}." if other and shutil.which(other) else ""
+    return f"There is no program '{name}' on this computer.{way_out}"
 
 
 def program_name(word: str) -> str:

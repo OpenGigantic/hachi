@@ -45,6 +45,7 @@ from hachi.tools._file_reading import (
 from hachi.tools._folder_commands import format_listing, run_native
 from hachi.tools._native_commands import (
     NativeCommandError,
+    explain_missing_program,
     find_mistake,
     is_native,
     program_name,
@@ -207,6 +208,8 @@ def _raw_run_terminal_command(
 
     except NativeCommandError as e:
         return f"Error: {e}"
+    except FileNotFoundError as e:
+        return f"Error: {explain_missing_program(str(e.filename), target_cwd)}"
     except Exception as e:
         return f"Error executing command: {str(e)}"
 

@@ -8922,3 +8922,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: If a passage fits one place apart from empty lines or spaces at the end of a line, the refusal says what differs, and after which line of `old_text`.
 - Avoid: If a program knows what is wrong, it should say so instead of repeating the rule.
 - Locked by: `test_a_passage_with_other_empty_lines_is_explained`.
+
+### BB-847: A refused or failed command didn't say what would work
+
+- Symptom: `cd shop && python -m pytest` was refused with advice about calculations, and `ls notes 2>&1` with none that fits.
+  On a Mac, `python` ended with "No such file or directory: 'python'", although `python3` is there.
+- Root cause: The refusal had one sentence for every command with a shell operator, and the error of the system went to the model as it is.
+  Of 540 refused commands in the recorded chats, 78 only entered a folder first or hid their errors.
+- Fix: The refusal says to use `cwd`, or to leave out the redirection.
+  A missing program is named, with the other name under which it is installed.
+- Avoid: Read what models try, and answer the frequent cases with what works.
+- Locked by: `test_a_refused_shell_command_names_the_way_out`, `test_a_program_under_another_name_is_named`, `test_a_script_that_nothing_can_run_is_explained`, and `test_a_missing_program_is_named`.
