@@ -153,6 +153,7 @@ Until 1.0, a minor version can include breaking changes.
 - A task that goes on in a resting chat, or after a restart, shows its progress there, and you can stop it.
   If you delete the chat in the meantime, nothing of the task stays on the disk.
 - A setting that you save while a resting chat opens again no longer makes that chat start with an empty conversation.
+- After a restart, a long chat still knows how it began, and not only its last 40 messages.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

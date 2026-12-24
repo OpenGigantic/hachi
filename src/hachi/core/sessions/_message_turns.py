@@ -15,6 +15,13 @@ _SCHEMA = (
     "CREATE TRIGGER IF NOT EXISTS message_turns_drop AFTER DELETE ON messages BEGIN"
     " DELETE FROM message_turns WHERE id = old.id; END",
 )
+_READ = """
+SELECT role, content, tool_name, timestamp, model, turn_id
+FROM messages LEFT JOIN message_turns USING (id)
+WHERE id IN (SELECT id FROM messages WHERE session_id = ?1 ORDER BY id DESC LIMIT ?2)
+    OR id IN (SELECT id FROM messages WHERE session_id = ?1 ORDER BY id LIMIT ?3)
+ORDER BY id
+"""
 
 
 class MessageTurns:
@@ -33,6 +40,18 @@ class MessageTurns:
             for statement in _SCHEMA:
                 conn.execute(statement)
             conn.commit()
+
+    def read_messages(self, session_id: str, limit: int, opening: int) -> list[dict[str, Any]]:
+        """Return a session's newest messages, oldest first, each with its turn and its tools.
+
+        Args:
+            session_id: The session.
+            limit: The most messages to return.
+            opening: How many of its oldest messages to return before them.
+        """
+        with self._lock:
+            rows = self._conn.execute(_READ, (session_id, limit, opening)).fetchall()
+        return self.with_tools(session_id, rows)
 
     def with_tools(
         self, session_id: str, messages: Iterable[Mapping[str, Any]]

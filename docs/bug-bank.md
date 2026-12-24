@@ -7416,3 +7416,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The reload skips a chat whose agent has changed, names the saved conversation when it starts an agent, and waits for another reload to end.
 - Avoid: Check again before you act on a list that was made before a slow step.
 - Locked by: `tests/integration/test_reload_races.py`.
+
+### BB-710: A long chat forgot its beginning after a rest or a restart
+
+- Symptom: You told Hachi a rule at the start of a chat, and it kept to it for 100 messages.
+  After a restart, or after a rest since BB-702, it no longer knew the rule.
+- Root cause: An agent that carries on a conversation loaded its last 40 messages.
+  An open chat keeps up to 200, and also its beginning and a list of what it dropped.
+- Fix: The agent loads what an open chat keeps.
+  A conversation that is too long for that starts with its beginning and a list of what was said in the middle, which takes no call to the model.
+- Avoid: What a chat knows must not depend on whether its agent ended in the meantime.
+- Locked by: `tests/integration/test_long_resting_chats.py`, `tests/unit/core/memory/test_restored_conversation.py`.

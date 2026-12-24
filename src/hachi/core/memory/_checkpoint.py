@@ -6,13 +6,13 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.llm import Message
+from hachi.core.memory._history_window import count_opening, count_recent, count_tokens
 from hachi.core.memory._open_questions import place_checkpoint
 from hachi.core.security import truncate_guarded
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
-
-    from hachi.core.llm import Message
 
 # prose: off
 HEADER = "[CONTEXT CHECKPOINT — REFERENCE ONLY, DO NOT RESPOND TO THIS]"
@@ -31,6 +31,7 @@ _NOTED_HEADER = (
     "findings below, so there is no need to repeat them. Go on from here.]"
 )
 _FINDINGS = "Findings from their results:"
+_NOT_SUMMED_UP = "[The middle of this conversation, which was too long to load again.]"
 # prose: on
 _STEPS_HEADER = "What was said and done, shortened. You saw every result in full at the time:"
 PREVIOUS_TASK_HEADER = "[System: Previous task context compacted]"
@@ -72,6 +73,28 @@ def fill_placeholder(checkpoint: str, summary: str) -> str:
 def clear_result(content: str | list[dict[str, Any]]) -> str:
     """Return a remark that a tool result is shortened, and the beginning of the result."""
     return f"{CLEARED_RESULT}\n{_shorten_result(content, BRIEF.result)}".rstrip("\n")
+
+
+def shorten_saved(messages: Sequence[Message], max_messages: int, max_tokens: int) -> list[Message]:
+    """Return a saved conversation with as much of it as an open chat keeps.
+
+    A long one keeps its beginning, its newest messages, and a list of what was said between
+    them. A summary is missing, because the model would have to write it first.
+
+    Args:
+        messages: What the user and Hachi said to each other, oldest first.
+        max_messages: The most messages that the history may have.
+        max_tokens: The most tokens that it may take.
+    """
+    if len(messages) <= max_messages and count_tokens(messages) <= max_tokens:
+        return list(messages)
+    start = count_opening(messages, max_tokens)
+    cut = max(start, len(messages) - count_recent(messages, max_messages, max_tokens))
+    steps = list_steps(messages[start:cut], BRIEF, max_tokens // 2)
+    if not steps:
+        return list(messages)
+    checkpoint = Message(role="user", content=write_checkpoint(_NOT_SUMMED_UP, steps))
+    return place_checkpoint(messages[:start], checkpoint, messages[cut:])
 
 
 def replace_noted_steps(history: Sequence[Message], limit: int) -> list[Message]:

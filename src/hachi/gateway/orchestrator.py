@@ -178,6 +178,9 @@ logger = logging.getLogger(__name__)
 
 # A stopped turn that is still connecting to its model ends after up to 10 seconds.
 LAST_TURN_SECONDS = 12.0
+# How many saved messages an agent looks at when it carries on a conversation. A model's
+# context window has room for fewer, and the list of the others doesn't get longer.
+_MOST_LOADED = 1_000
 
 
 @dataclass(slots=True)
@@ -578,17 +581,18 @@ class AgentSession:
         self._session_store = store
         self._session_id = store.start_session(model=model)
 
-    def resume_from_session(self, source_session_id: str, max_messages: int = 40) -> int:
+    def resume_from_session(self, source_session_id: str, max_messages: int | None = None) -> int:
         """Replay a prior session's transcript into active memory (full context reload).
 
-        The bound SessionStore must already be set. Prior user/assistant turns are
-        seeded into the MemoryManager so the next LLM call sees the earlier
-        conversation, and cached as ``resumed_transcript`` for the UI to render.
+        The bound SessionStore must already be set. The MemoryManager gets as much of the
+        prior user/assistant turns as an open chat keeps, so the next LLM call sees the
+        earlier conversation. They are cached as ``resumed_transcript`` for the UI to render.
         Tool rows are skipped; only the visible dialogue is restored.
 
         Args:
             source_session_id: The session whose transcript to load.
-            max_messages: Cap on how many recent messages to carry over.
+            max_messages: Cap on how many recent messages to carry over, or None to let
+                the size of the model's context window decide.
 
         Returns:
             The number of messages seeded into memory.
@@ -596,7 +600,9 @@ class AgentSession:
         if not self._session_store:
             return 0
 
-        rows = self._session_store.get_session_messages(source_session_id, limit=max_messages)
+        rows = self._session_store.get_session_messages(
+            source_session_id, max_messages or _MOST_LOADED, opening=0 if max_messages else 2
+        )
         seeded: list[Message] = []
         transcript: list[tuple[str, str]] = []
         for row in rows:
@@ -608,7 +614,7 @@ class AgentSession:
             transcript.append((role, content))
 
         self._resumed_transcript = transcript
-        return self.memory.seed_history(separate_questions(without_declined(seeded)))
+        return self.memory.restore_conversation(separate_questions(without_declined(seeded)))
 
     # ==========================================
     # TUI Read-Model Snapshots
