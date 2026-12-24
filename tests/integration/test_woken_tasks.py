@@ -8,7 +8,9 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
@@ -202,6 +204,40 @@ def test_a_run_that_was_cancelled_while_it_went_on_stays_cancelled(
 
     wait_for(lambda: job_statuses() == ["completed"], "the woken task ends")
     assert read_run(gateway, run)["status"] == "cancelled"
+
+
+def test_canceling_a_task_stops_its_turn(world: World, gateway: Gateway) -> None:
+    """The turn went on, with its tools and its cost."""
+    session = gateway.open_session()
+    run = suspend(gateway, session)
+    release = hold_the_model(world, gateway, run)
+    canceled_at = time.monotonic()
+
+    gateway.http.delete(f"/runs/{run}").raise_for_status()
+
+    wait_for(lambda: job_statuses() == ["completed"], "the turn ends")
+    assert time.monotonic() - canceled_at < 15  # The model gives up after 20 seconds.
+    assert read_run(gateway, run)["status"] == "cancelled"
+    release.set()
+    world.model.hold = None
+    assert gateway.say(session, "hello") == "RESULT hello"
+
+
+def test_canceling_a_task_that_waits_leaves_the_answer_in_progress(
+    world: World, gateway: Gateway
+) -> None:
+    session = gateway.open_session()
+    run = suspend(gateway, session)
+    asked = len(world.model.requests)
+    world.model.hold = threading.Event()
+    with ThreadPoolExecutor(1) as pool:
+        answer = pool.submit(gateway.say, session, "hello")
+        wait_for(lambda: len(world.model.requests) > asked, "the chat asks")
+
+        gateway.http.delete(f"/runs/{run}").raise_for_status()
+        world.model.hold.set()
+
+        assert answer.result(timeout=30) == "RESULT hello"
 
 
 def test_a_task_of_a_closed_chat_is_not_woken(world: World, gateway: Gateway) -> None:

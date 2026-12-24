@@ -4451,7 +4451,7 @@
           "runs"
         ],
         "summary": "Cancel a durable run",
-        "description": "Cancel a durable run (sets status to CANCELLED and disarms its wait).\n\nIdempotent: cancelling an already-terminal run returns 200 with the\ncurrent status.",
+        "description": "Cancel a durable run: set its status, disarm its wait, and stop the turn it is in.\n\nIdempotent: cancelling an already-terminal run returns 200 with the\ncurrent status.",
         "operationId": "delete_run_runs__run_id__delete",
         "parameters": [
           {

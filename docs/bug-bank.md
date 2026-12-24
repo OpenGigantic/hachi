@@ -7803,9 +7803,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   Text of one of them was still in the log of a chat that had recalled both.
 - Root cause: Since BB-740, a deletion read the log, took its texts out, and wrote the rows back.
   The transaction began only with the first write, so each deletion could write back what the other one had removed.
-- Fix: The transaction begins before the deletion reads the log.
-- Avoid: When you replace one SQL statement with a read and a write, begin the transaction before the read.
-- Locked by: `test_deletions_at_the_same_time_all_clean_the_log`.
+  A first fix began the transaction before the read.
+  Then no chat could save anything while a cleanup of thousands of conversations went through the log.
+- Fix: The deletion reads without a transaction, and changes a row only if it still holds what was read.
+  Rows that changed meanwhile are read again.
+- Avoid: When you replace one SQL statement with a read and a write, either begin the transaction before the read or check in the write that nothing changed.
+  Don't do slow work inside a transaction.
+- Locked by: `test_deletions_at_the_same_time_all_clean_the_log` and `test_others_can_write_while_a_deletion_looks_through_the_log`.
 
 ### BB-746: A schedule that was deleted while its run started was listed as running until a restart
 
@@ -7823,3 +7827,34 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: That event ends the activity too.
 - Avoid: When you add an event that ends something, look for every place that handles the others.
 - Locked by: `test_job_failed_returns_to_idle_not_failed`.
+
+### BB-748: Erasing the same message twice at once damaged the search index
+
+- Symptom: Two requests erased the same forgotten message at the same moment, and both reported success.
+  Later, deleting other conversations failed with "database disk image is malformed", and they stayed.
+- Root cause: To take a text out of the word index, SQLite has to be told exactly the text that the index holds.
+  `forget_turn` read the message before its transaction began.
+  The second request waited, and then took the old text out again.
+- Fix: The transaction begins before the message is read.
+- Avoid: Read the text for a `delete` command of an FTS5 index inside the transaction that sends it.
+- Locked by: `test_erasing_the_same_messages_twice_at_once_keeps_the_search_index_right`.
+
+### BB-749: Erasing a long message left its beginning in the logs of other chats
+
+- Symptom: You erased a message, or deleted the conversation of an empty one.
+  The digest of that conversation, with the first 120 characters of the message, stayed in the log of a chat that had recalled it.
+- Root cause: BB-742 looked for digests only when a whole conversation was deleted, and skipped an empty message.
+- Fix: Erasing a message looks for its digest too, and an empty message counts.
+- Avoid: When one way to remove a text has to look for its short form, look for every other way that removes it.
+- Locked by: `test_erasing_a_long_message_removes_the_digest_that_shortens_it` and `test_the_digest_of_an_unusual_message_leaves_the_log`.
+
+### BB-750: A canceled task went on working
+
+- Symptom: You canceled a woken task while it was working.
+  Hachi showed it as canceled, and the model went on, with its tools and its cost.
+  Since BB-738, the Work page didn't list its job any more either.
+- Root cause: `DELETE /runs/{id}` only changed the status.
+- Fix: It also stops the turn of the task, as the Stop button does.
+  The Work page leaves out the job of a woken task only if the task has a row of its own there.
+- Avoid: Canceling something has to stop its work, not only its record.
+- Locked by: `test_canceling_a_task_stops_its_turn`, `test_canceling_a_task_that_waits_leaves_the_answer_in_progress`, and `work.test.ts`.

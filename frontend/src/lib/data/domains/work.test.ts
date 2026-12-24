@@ -230,8 +230,12 @@ describe('loadWork: a task that was woken (BB-742)', () => {
       }
       if (path === '/runs') {
         const run_id = '7f98ead7-1111-4222-8333-444455556666';
+        const canceled = '00000000-1111-4222-8333-444455556666';
         return Promise.resolve({
-          runs: [{ run_id, session_id: 's1', status: 'running', updated_at }],
+          runs: [
+            { run_id, session_id: 's1', status: 'running', updated_at },
+            { run_id: canceled, session_id: 's1', status: 'cancelled', updated_at },
+          ],
         });
       }
       return Promise.resolve(path === '/schedules' ? { schedules: [] } : []);
@@ -239,7 +243,7 @@ describe('loadWork: a task that was woken (BB-742)', () => {
 
     await loadWork();
 
-    // The run of the second wake isn't in the list, so its job is the only sign of it.
+    // The second run was canceled, so its job is the only sign that its turn still ends.
     expect(useStore.getState().runs.map((r) => r.title)).toEqual(['wake:00000000', 'Run 7f98ead7']);
   });
 });

@@ -1798,7 +1798,7 @@ export interface paths {
         post?: never;
         /**
          * Cancel a durable run
-         * @description Cancel a durable run (sets status to CANCELLED and disarms its wait).
+         * @description Cancel a durable run: set its status, disarm its wait, and stop the turn it is in.
          *
          *     Idempotent: cancelling an already-terminal run returns 200 with the
          *     current status.

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -162,8 +165,8 @@ def test_deletions_at_the_same_time_all_clean_the_log(stores: Stores) -> None:
 
 @pytest.mark.parametrize(
     "said",
-    ["  \n ", "Look:" + " " * 220 + "my address is Main Street 5." + "x" * 90],
-    ids=["blank", "long gap"],
+    ["", "  \n ", "Look:" + " " * 220 + "my address is Main Street 5." + "x" * 90],
+    ids=["empty", "blank", "long gap"],
 )
 def test_the_digest_of_an_unusual_message_leaves_the_log(stores: Stores, said: str) -> None:
     source, kept = _say(stores, said), _say(stores, "Hello.")
@@ -171,6 +174,72 @@ def test_the_digest_of_an_unusual_message_leaves_the_log(stores: Stores, said: s
     _log_what_was_recalled(stores, kept.session_id, [digest, "The user likes tea."])
 
     forget_conversations(stores, [source.session_id])
+
+    [logged] = stores.sessions.get_interactions(kept.session_id)
+    assert logged["memory_hits"] == ["The user likes tea."]
+
+
+@pytest.mark.parametrize("moment", ["SELECT id, memory_hits", "BEGIN"])
+def test_others_can_write_while_a_deletion_looks_through_the_log(
+    stores: Stores, moment: str
+) -> None:
+    """BB-740: a chat couldn't save its answer meanwhile. BB-745: its change got lost."""
+    kept = _say(stores, "Hello.")
+    _log_what_was_recalled(stores, kept.session_id, [f"The word is {SECRET}.", "One", "Two"])
+    changes = []
+
+    def _write(statement: str) -> None:
+        if statement.startswith(moment) and not changes:
+            with closing(sqlite3.connect(get_hachi_paths().sessions_db, timeout=0)) as other:
+                hits = json.dumps([f"The word is {SECRET}.", "Two"])
+                changes.append(other.execute("UPDATE interaction_log SET memory_hits = ?", (hits,)))
+                other.commit()
+
+    stores.sessions._conn.set_trace_callback(_write)
+    stores.sessions.turns.drop_recalled([SECRET])
+
+    assert len(changes) == 1
+    [logged] = stores.sessions.get_interactions(kept.session_id)
+    assert logged["memory_hits"] == ["Two"]
+
+
+def test_erasing_the_same_messages_twice_at_once_keeps_the_search_index_right(
+    stores: Stores,
+) -> None:
+    """The second one took words out of the index that weren't in it any more."""
+    said = [_say(stores, f"{SECRET} {number} " * 2_000) for number in range(5)]
+    others = [_say(stores, "The weather is nice. " * 300) for _ in range(5)]
+    for source in said:
+        stores.sessions.turns.forget(source.session_id, source.message_id)
+    all_ready = threading.Barrier(3)
+
+    def _erase(_number: int) -> None:
+        with open_stores() as own:
+            all_ready.wait(timeout=30)
+            erase_forgotten(own)
+
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(_erase, range(3)))
+
+    with open_stores() as later:  # As after a restart.
+        assert forget_conversations(later, [source.session_id for source in others]) == 5
+
+
+@pytest.mark.parametrize("erased", ["one message", "all forgotten"])
+def test_erasing_a_long_message_removes_the_digest_that_shortens_it(
+    stores: Stores, erased: str
+) -> None:
+    text = f"My locker word is {SECRET}. " + "I use it every day. " * 20
+    said, kept = _say(stores, text), _say(stores, "Hello.")
+    digest = build_episode_summary([{"user_input": text, "agent_output": "Noted."}])
+    _log_what_was_recalled(stores, kept.session_id, [digest, "The user likes tea."])
+
+    if erased == "one message":
+        _learn(said, "word", f"The locker word is {SECRET}.")
+        forget_fact(stores, "profile:word", erase=True)
+    else:
+        stores.sessions.turns.forget(said.session_id, said.message_id)
+        erase_forgotten(stores)
 
     [logged] = stores.sessions.get_interactions(kept.session_id)
     assert logged["memory_hits"] == ["The user likes tea."]
