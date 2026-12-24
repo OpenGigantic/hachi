@@ -111,6 +111,15 @@ class SpendScope:
         """Return the fresh tokens that the session used since a person last asked."""
         return _count_fresh(spent) - self._fresh_at_request
 
+    def carry_over_request(self, spent: CostSnapshot, used: int) -> None:
+        """Go on with the count of a person's last request in an agent that carries on a session.
+
+        Args:
+            spent: What the session has used so far, as this agent's tracker counts it.
+            used: The fresh tokens that the session had used since the request.
+        """
+        self._fresh_at_request = _count_fresh(spent) - used
+
     def join_turn(self, spent: CostSnapshot) -> CostSnapshot:
         """Return where the session's turn started, or *spent* outside a session turn.
 

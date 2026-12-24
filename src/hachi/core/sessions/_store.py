@@ -348,7 +348,7 @@ class SessionStore:
         logger.debug("Session titled: %s -> %r", session_id, title)
 
     def record_session_cost(
-        self, session_id: str, total_tokens: int, total_cost_usd: float
+        self, session_id: str, total_tokens: int, total_cost_usd: float, request_tokens: int = 0
     ) -> None:
         """Persist cumulative token and cost totals for a session.
 
@@ -359,11 +359,14 @@ class SessionStore:
             session_id: The session to update.
             total_tokens: Cumulative token count for the session so far.
             total_cost_usd: Cumulative estimated cost in US dollars.
+            request_tokens: The tokens used since a person last sent a message, without
+                those that the provider read from its cache.
         """
         with self._lock:
             self._conn.execute(
-                "UPDATE sessions SET total_tokens = ?, total_cost_usd = ? WHERE id = ?",
-                (total_tokens, total_cost_usd, session_id),
+                "UPDATE sessions SET total_tokens = ?, total_cost_usd = ?, request_tokens = ?"
+                " WHERE id = ?",
+                (total_tokens, total_cost_usd, request_tokens, session_id),
             )
             self._conn.commit()
 

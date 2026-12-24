@@ -7427,3 +7427,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   A conversation that is too long for that starts with its beginning and a list of what was said in the middle, which takes no call to the model.
 - Avoid: What a chat knows must not depend on whether its agent ended in the meantime.
 - Locked by: `tests/integration/test_long_resting_chats.py`, `tests/unit/core/memory/test_restored_conversation.py`.
+
+### BB-711: A woken task in a long chat stopped at the token ceiling before its first step
+
+- Symptom: A task woke in a chat that had used more than 2,000,000 tokens in its life.
+  If the chat had rested, or a setting was saved, or Hachi was restarted before, the task stopped with "It has used 2,310,000 tokens since your last message", which wasn't true.
+- Root cause: The count since the last message of a person was in the agent's memory only.
+  A new agent takes over the total of the chat, and counted all of it as the task's.
+- Fix: The count is saved with the total of the chat, in the column `request_tokens`, and a new agent goes on with it.
+  To start it at 0 in each agent would give a task that wakes itself a new allowance each time.
+- Avoid: A count that a new agent has to go on with is saved with the chat.
+- Locked by: `test_a_woken_task_does_not_pay_for_what_the_chat_used_before`, `test_a_task_does_not_get_a_new_allowance_with_a_new_agent`.

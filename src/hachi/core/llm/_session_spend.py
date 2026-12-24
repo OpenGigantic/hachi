@@ -39,6 +39,7 @@ def record_session_spend(
             session_id,
             scope.earlier_tokens + spent.total_tokens,
             scope.earlier_usd + spent.estimated_cost_usd,
+            scope.fresh_since_request(spent),
         )
         scope.record_new_spend(
             lambda: spent.estimated_cost_usd,
