@@ -34,7 +34,6 @@ from hachi.core.memory._fact_sources import (
     read_facts_of,
     with_source,
     without_fact,
-    without_message,
     without_sessions,
 )
 from hachi.core.memory._validity import has_ended, read_node_edges
@@ -284,10 +283,6 @@ class MemoryWriter:
                 _read_file(path), session_ids, with_ended=with_ended
             ).items()
         }
-
-    def forget_message(self, message: FactSource) -> None:
-        """Remove the facts that only one message taught."""
-        self._rewrite(lambda text: (without_message(text, message), []))
 
     def _rewrite(self, change: Callable[[str], tuple[str, list[str]]]) -> int:
         """Apply *change* to every memory file, and count the names it returns."""

@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 from hachi.cli.gateway_runtime import set_active_runtime
 from hachi.cli.main import app
 from hachi.core.config import get_hachi_paths
-from hachi.core.runtime.forgetting import Stores, open_stores
+from hachi.core.runtime.forgetting import Stores, forget_fact, open_stores
 from hachi.core.runtime.store import RunStateStore
 from hachi.core.sessions import ERASED
 from tests.integration.gateway_restarts import OTHER_TOKEN, Gateway, run_gateway
@@ -290,6 +290,25 @@ def test_a_message_taken_back_while_the_model_reads_it_teaches_nothing(
     with run_gateway() as gateway:
         _tell(gateway)
     assert stores.memory.search(SECRET) == []
+
+
+def test_a_fact_forgotten_while_the_model_reads_leaves_the_others(
+    model: ModelServer, stores: Stores
+) -> None:
+    """BB-851: everything else that a tool had saved from the message went too."""
+    facts = [MESSAGE, "The user's sister Tara plays chess in Goa."]
+    saved = [{"content": fact, "category": "preference"} for fact in facts]
+    model.calls = [{"name": "core_save_memory", "input": {"facts": saved}}]
+
+    def _forget_one() -> None:
+        [found] = stores.memory.search(SECRET)
+        assert forget_fact(stores, str(found["id"])) is not None
+
+    model.before_facts = _forget_one
+    with run_gateway() as gateway:
+        _tell(gateway, " ".join(facts))
+    assert stores.memory.search(SECRET) == []
+    assert stores.memory.search("sister Tara chess")
 
 
 def test_a_fact_that_is_told_again_is_learned_again(model: ModelServer, stores: Stores) -> None:

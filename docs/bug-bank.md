@@ -8970,3 +8970,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   A look that isn't finished is an error.
 - Avoid: Check a check with generated questions whose right answers a program knows, and count both the wrong answers and the needless refusals.
 - Locked by: the tests in `tests/unit/tools/test_questions_about_amounts.py`.
+
+### BB-851: Forgetting a fact within seconds removed everything else from its message
+
+- Symptom: After a message about a dentist's phone number and a daughter's allergy, and then "Please forget the phone number of my dentist", the next chat knew nothing about the allergy.
+  It happened in 2 of 8 chats.
+- Root cause: The search for facts was still reading the message.
+  When it was done, it saw that the message must not be used any more and removed each fact from it, also those that a tool had saved.
+- Fix: The search looks again before it saves something, and then saves nothing.
+  If the message is taken back during the saving itself, only what the search has just saved goes.
+- Avoid: Undo only what the same step has done.
+- Locked by: `test_a_fact_forgotten_while_the_model_reads_leaves_the_others`.

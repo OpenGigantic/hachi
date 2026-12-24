@@ -124,11 +124,6 @@ def without_sessions(
     return _without(text, lambda source: source.session_id in session_ids, session_ids)
 
 
-def without_message(text: str, message: FactSource) -> str:
-    """Take what only one message taught out of a file's text."""
-    return _without(text, lambda source: source == message)[0]
-
-
 def _without(
     text: str, is_gone: Callable[[FactSource], bool], session_ids: Collection[str] = ()
 ) -> tuple[str, list[str]]:
