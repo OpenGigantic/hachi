@@ -51,6 +51,11 @@ def _pictures(server: ModelServer) -> list[int]:
     return [_count(request) for request in server.requests if request["stream"]]
 
 
+def _last_chat(server: ModelServer) -> str:
+    """Return the last request of the chat, and not one that saves memories."""
+    return str([request["body"] for request in server.requests if request["stream"]][-1])
+
+
 def _fail(server: ModelServer, answers: Iterable[Raw]) -> None:
     """Make the next chat calls get *answers*, and the ones after them a reply."""
     waiting = iter(answers)
@@ -95,7 +100,7 @@ def test_a_picture_that_was_answered_outlasts_the_failures_of_the_server(
 
     assert answer == "Noted."
     assert set(_pictures(chosen)[asked:]) == {1}
-    assert "refused this picture" not in chosen.requests[-1]["body"]
+    assert "refused this picture" not in _last_chat(chosen)
 
 
 def test_two_pictures_outlast_the_failures_of_the_server(
@@ -108,7 +113,7 @@ def test_two_pictures_outlast_the_failures_of_the_server(
 
     assert session.chat("Compare them.") == "Noted."
     assert _pictures(chosen)[-1] == 2
-    assert _ONE_AT_A_TIME not in chosen.requests[-1]["body"]
+    assert _ONE_AT_A_TIME not in _last_chat(chosen)
 
 
 def test_a_new_picture_comes_back_after_the_failures_of_the_server(
@@ -118,8 +123,8 @@ def test_a_new_picture_comes_back_after_the_failures_of_the_server(
     session = _start(chosen, boot)
     chosen.scripted = lambda request: _error(500) if _count(request) else None
     assert _look(session, chosen, image) == "Noted."
-    assert "refused this picture" in chosen.requests[-1]["body"]
-    assert "Internal error" in chosen.requests[-1]["body"]
+    assert "refused this picture" in _last_chat(chosen)
+    assert "Internal error" in _last_chat(chosen)
 
     chosen.scripted = lambda request: None
     session.chat("And now?")
@@ -191,7 +196,7 @@ def test_an_unreadable_picture_does_not_limit_the_later_ones(
         assert _look(session, chosen, path) == "Noted."
     session.chat("Compare them all.")
 
-    body = chosen.requests[-1]["body"]
+    body = _last_chat(chosen)
     assert body.count("refused this picture") >= kinds.count("bad")
     assert _ONE_AT_A_TIME not in body
     assert len(set(_urls(body))) == 1 + kinds.count("good")
@@ -270,4 +275,4 @@ def test_an_error_in_the_stream_of_claude_can_refuse_a_picture(chosen: ModelServ
 
     assert _loop(_claude(chosen), pictures=1).run() == "Noted."
     assert _pictures(chosen) == [1, 0]
-    assert "The reason: Could not process image" in chosen.requests[-1]["body"]
+    assert "The reason: Could not process image" in _last_chat(chosen)
