@@ -1,135 +1,37 @@
 module,reviewed_primary_category
-tests/integration/test_allowed_items_in_open_chats.py,Security & Trust
-tests/integration/test_answers_from_the_wire.py,LLM & Providers
-tests/integration/test_answers_like_markers.py,LLM & Providers
-tests/integration/test_answers_without_room.py,LLM & Providers
-tests/integration/test_ask_before_switches.py,Security & Trust
-tests/integration/test_attached_files.py,Files & Workspace
 tests/integration/test_background_model_calls.py,LLM & Providers
-tests/integration/test_background_model_lists.py,LLM & Providers
-tests/integration/test_background_service.py,Core Runtime & Lifecycle
 tests/integration/test_background_spending.py,LLM & Providers
-tests/integration/test_background_work_at_the_end.py,Core Runtime & Lifecycle
-tests/integration/test_broken_settings_file.py,Configuration & Onboarding
-tests/integration/test_caps_in_force.py,Configuration & Onboarding
-tests/integration/test_channel_stops.py,Messaging & Channels
-tests/integration/test_chat_channels.py,Messaging & Channels
 tests/integration/test_chat_provider.py,LLM & Providers
-tests/integration/test_command_containment.py,Security & Trust
-tests/integration/test_conversation_search.py,Search & Retrieval
-tests/integration/test_costs_of_turns.py,LLM & Providers
-tests/integration/test_damaged_database_start.py,Persistence & Data Integrity
-tests/integration/test_data_from_0_4_0.py,Persistence & Data Integrity
-tests/integration/test_databases_opened_together.py,Persistence & Data Integrity
-tests/integration/test_declined_answers.py,LLM & Providers
-tests/integration/test_delegated_results.py,Agent Orchestration
-tests/integration/test_diagnosis.py,Configuration & Onboarding
-tests/integration/test_digests_after_a_kill.py,Memory & Context
-tests/integration/test_edits_in_a_chat.py,Files & Workspace
-tests/integration/test_ended_commands.py,Core Runtime & Lifecycle
-tests/integration/test_endings_after_a_settings_change.py,Core Runtime & Lifecycle
-tests/integration/test_episodes_from_files.py,Memory & Context
-tests/integration/test_facts_from_the_user.py,Memory & Context
-tests/integration/test_failed_fact_jobs.py,Memory & Context
-tests/integration/test_failed_model_calls.py,LLM & Providers
-tests/integration/test_fallback_spending.py,LLM & Providers
-tests/integration/test_file_extracted_event.py,Observability
-tests/integration/test_finding_tools.py,Tools & Integrations
-tests/integration/test_forgetting.py,Memory & Context
-tests/integration/test_full_disk.py,API & Gateway
-tests/integration/test_gateway_approvals.py,API & Gateway
-tests/integration/test_granted_access.py,Security & Trust
-tests/integration/test_integration_result_labels.py,Security & Trust
+tests/integration/test_speech_provider.py,LLM & Providers
+tests/integration/test_provider_key_address.py,LLM & Providers
+tests/integration/test_paid_tool_spending.py,LLM & Providers
 tests/integration/test_late_spending.py,LLM & Providers
+tests/integration/test_command_containment.py,Security & Trust
+tests/integration/test_damaged_database_start.py,Persistence & Data Integrity
+tests/integration/test_episodes_from_files.py,Memory & Context
+tests/integration/test_file_extracted_event.py,Observability
 tests/integration/test_lone_surrogates.py,API & Gateway
-tests/integration/test_long_resting_chats.py,API & Gateway
-tests/integration/test_long_tasks.py,Agent Orchestration
-tests/integration/test_mcp_server_changes.py,Tools & Integrations
-tests/integration/test_mcp_server_start.py,Tools & Integrations
-tests/integration/test_mcp_servers_from_the_web_ui.py,Tools & Integrations
 tests/integration/test_memory_api_without_vault.py,Memory & Context
 tests/integration/test_memory_cli_without_vault.py,Memory & Context
-tests/integration/test_memory_files_shared.py,Memory & Context
 tests/integration/test_memory_snapshot_from_files.py,Memory & Context
-tests/integration/test_mistakes_in_prices.py,Configuration & Onboarding
-tests/integration/test_model_changes.py,LLM & Providers
-tests/integration/test_model_overrides.py,LLM & Providers
 tests/integration/test_native_integration_tools.py,Tools & Integrations
-tests/integration/test_openai_request_endings.py,API & Gateway
-tests/integration/test_openai_requests.py,API & Gateway
-tests/integration/test_paid_tool_spending.py,LLM & Providers
 tests/integration/test_past_conversation_recall.py,Memory & Context
-tests/integration/test_permission_changes_together.py,Security & Trust
-tests/integration/test_permission_tier_choice.py,Security & Trust
-tests/integration/test_permission_tier_texts.py,Security & Trust
-tests/integration/test_pictures_for_models.py,LLM & Providers
-tests/integration/test_prices_of_background_calls.py,LLM & Providers
-tests/integration/test_project_settings_file.py,Files & Workspace
-tests/integration/test_provider_address.py,Configuration & Onboarding
 tests/integration/test_provider_change.py,API & Gateway
-tests/integration/test_provider_edits.py,Configuration & Onboarding
-tests/integration/test_provider_key_address.py,LLM & Providers
-tests/integration/test_provider_kind_change.py,Configuration & Onboarding
-tests/integration/test_provider_recovery.py,Configuration & Onboarding
-tests/integration/test_provider_removal.py,Configuration & Onboarding
-tests/integration/test_provider_settings_everywhere.py,Configuration & Onboarding
-tests/integration/test_provider_test_button.py,Configuration & Onboarding
-tests/integration/test_quiet_chats.py,API & Gateway
-tests/integration/test_rate_limits.py,LLM & Providers
-tests/integration/test_refused_sub_agent.py,Agent Orchestration
-tests/integration/test_reload_races.py,API & Gateway
-tests/integration/test_removed_tool_servers.py,Tools & Integrations
-tests/integration/test_replaced_database.py,Persistence & Data Integrity
-tests/integration/test_reports_of_every_session.py,Persistence & Data Integrity
-tests/integration/test_requests_while_the_gateway_stops.py,API & Gateway
-tests/integration/test_resumed_runs.py,Jobs & Scheduling
 tests/integration/test_run_exit_status.py,CLI & Terminal UI
-tests/integration/test_sandbox_tier_session.py,Security & Trust
-tests/integration/test_saved_key_in_use.py,Configuration & Onboarding
-tests/integration/test_saving_settings.py,Configuration & Onboarding
-tests/integration/test_schedule_commands.py,Jobs & Scheduling
-tests/integration/test_scheduled_waits.py,Jobs & Scheduling
-tests/integration/test_schedules_in_the_gateway.py,Jobs & Scheduling
 tests/integration/test_serve_api_prefix.py,API & Gateway
 tests/integration/test_serve_page_navigation.py,API & Gateway
 tests/integration/test_session_resume.py,API & Gateway
 tests/integration/test_session_resume_access.py,Security & Trust
 tests/integration/test_session_spend_caps.py,Agent Orchestration
-tests/integration/test_settings_answers.py,Configuration & Onboarding
 tests/integration/test_settings_file_problems.py,Configuration & Onboarding
-tests/integration/test_settings_folder_read_only.py,Persistence & Data Integrity
-tests/integration/test_setup_keeps_the_provider.py,Configuration & Onboarding
-tests/integration/test_setup_run_again.py,Configuration & Onboarding
 tests/integration/test_shared_memory_provider.py,Memory & Context
 tests/integration/test_silent_model_server.py,LLM & Providers
-tests/integration/test_speech_provider.py,LLM & Providers
-tests/integration/test_speech_settings.py,Voice & Multimodal
-tests/integration/test_spending_side_by_side.py,LLM & Providers
 tests/integration/test_sqlite_memory_session.py,Memory & Context
-tests/integration/test_stop_after_a_failed_turn.py,Agent Orchestration
 tests/integration/test_stop_during_a_model_wait.py,Agent Orchestration
-tests/integration/test_stop_signals.py,Core Runtime & Lifecycle
-tests/integration/test_sub_agent_model.py,Agent Orchestration
-tests/integration/test_sub_agent_tools.py,Security & Trust
-tests/integration/test_timed_waits.py,Jobs & Scheduling
-tests/integration/test_token_ceiling.py,LLM & Providers
-tests/integration/test_tools_of_saved_chats.py,Tools & Integrations
-tests/integration/test_tui_resume.py,CLI & Terminal UI
-tests/integration/test_tui_stop_and_quit.py,CLI & Terminal UI
-tests/integration/test_tui_turns.py,CLI & Terminal UI
-tests/integration/test_turn_events.py,API & Gateway
-tests/integration/test_turn_time_limit.py,Agent Orchestration
-tests/integration/test_unanswered_questions.py,Memory & Context
-tests/integration/test_unfinished_calls.py,LLM & Providers
-tests/integration/test_unreadable_settings_pages.py,API & Gateway
 tests/integration/test_unusable_spending_caps.py,Configuration & Onboarding
-tests/integration/test_wakes_in_two_processes.py,Jobs & Scheduling
-tests/integration/test_woken_quiet_chats.py,API & Gateway
-tests/integration/test_woken_tasks.py,Jobs & Scheduling
 tests/test_action_approval.py,Routing & Permissions
 tests/test_agent_session_shutdown.py,Core Runtime & Lifecycle
 tests/test_anthropic_truncated_tool_call.py,LLM & Providers
-tests/test_approval_session_ownership.py,API & Gateway
 tests/test_archive_safety.py,Security & Trust
 tests/test_assertion_eval.py,AI Evaluation
 tests/test_atomic_state_writes.py,Persistence & Data Integrity
@@ -471,92 +373,44 @@ tests/test_web_gui_diag.py,API & Gateway
 tests/test_webhook_guard.py,API & Gateway
 tests/test_workspace_brand_heal.py,Files & Workspace
 tests/test_zero_config_onboarding.py,Configuration & Onboarding
-tests/unit/benchmarks/longmemeval/test_answer.py,AI Evaluation
-tests/unit/benchmarks/longmemeval/test_code_version.py,AI Evaluation
-tests/unit/benchmarks/longmemeval/test_dataset.py,AI Evaluation
-tests/unit/benchmarks/longmemeval/test_ingest.py,AI Evaluation
-tests/unit/benchmarks/longmemeval/test_model.py,AI Evaluation
-tests/unit/benchmarks/longmemeval/test_reports.py,AI Evaluation
-tests/unit/benchmarks/longmemeval/test_scoring.py,AI Evaluation
-tests/unit/channels/test_answers_in_each_channel.py,Messaging & Channels
+tests/unit/cli/test_first_run_setup.py,Configuration & Onboarding
 tests/unit/channels/test_channel_registry.py,Messaging & Channels
 tests/unit/channels/test_failure_reporting.py,Messaging & Channels
 tests/unit/channels/test_polling.py,Messaging & Channels
+tests/unit/channels/test_answers_in_each_channel.py,Messaging & Channels
 tests/unit/channels/test_turns.py,Messaging & Channels
-tests/unit/channels/test_whatsapp_answers.py,Messaging & Channels
-tests/unit/cli/test_activity_log.py,CLI & Terminal UI
-tests/unit/cli/test_ask_before_settings.py,Security & Trust
-tests/unit/cli/test_bracketed_text.py,CLI & Terminal UI
-tests/unit/cli/test_cockpit_demo.py,CLI & Terminal UI
-tests/unit/cli/test_disabled_mcp_server.py,Tools & Integrations
-tests/unit/cli/test_doctor_readable_files.py,Files & Workspace
-tests/unit/cli/test_exit_with_running_command.py,CLI & Terminal UI
+tests/unit/gateway/test_inbound_messages.py,Messaging & Channels
+tests/unit/integrations/messaging/test_chat_text.py,Messaging & Channels
+tests/unit/integrations/messaging/test_inbox.py,Messaging & Channels
+tests/integration/test_chat_channels.py,Messaging & Channels
 tests/unit/cli/test_first_run_provider_menu.py,Configuration & Onboarding
-tests/unit/cli/test_first_run_setup.py,Configuration & Onboarding
-tests/unit/cli/test_library_without_a_session.py,CLI & Terminal UI
-tests/unit/cli/test_open_files.py,CLI & Terminal UI
-tests/unit/cli/test_permissions_command.py,Security & Trust
-tests/unit/cli/test_refused_values.py,Configuration & Onboarding
-tests/unit/cli/test_schedule_names.py,Jobs & Scheduling
-tests/unit/cli/test_skill_library_commands.py,CLI & Terminal UI
-tests/unit/cli/test_turn_costs.py,CLI & Terminal UI
-tests/unit/cli/test_unchecked_key.py,Configuration & Onboarding
 tests/unit/cli/test_waiting_notice.py,CLI & Terminal UI
 tests/unit/client/test_gateway_error_parsing.py,API & Gateway
 tests/unit/client/test_gateway_request_failures.py,API & Gateway
 tests/unit/client/test_gateway_runtime_calls.py,API & Gateway
 tests/unit/core/agent/test_broken_reply.py,Agent Orchestration
-tests/unit/core/agent/test_calls_of_one_step.py,Agent Orchestration
-tests/unit/core/agent/test_long_turns.py,Agent Orchestration
-tests/unit/core/agent/test_null_arguments.py,Agent Orchestration
 tests/unit/core/agent/test_spend_caps.py,Agent Orchestration
-tests/unit/core/agent/test_tool_arguments.py,Agent Orchestration
 tests/unit/core/agent/test_tool_result_text.py,Agent Orchestration
 tests/unit/core/agent/test_turn_outcome.py,Agent Orchestration
-tests/unit/core/agent/test_unfinished_calls.py,LLM & Providers
-tests/unit/core/config/test_install_command.py,Configuration & Onboarding
 tests/unit/core/llm/test_background_client.py,LLM & Providers
 tests/unit/core/llm/test_claude_models.py,LLM & Providers
-tests/unit/core/llm/test_context_windows.py,LLM & Providers
-tests/unit/core/llm/test_current_models.py,LLM & Providers
-tests/unit/core/llm/test_ollama_context.py,LLM & Providers
 tests/unit/core/llm/test_serving_provider.py,LLM & Providers
-tests/unit/core/llm/test_session_spend.py,LLM & Providers
 tests/unit/core/llm/test_spend_scope.py,LLM & Providers
 tests/unit/core/llm/test_stoppable_connections.py,LLM & Providers
-tests/unit/core/llm/test_unfinished_answers.py,LLM & Providers
 tests/unit/core/llm/test_well_formed_text.py,Agent Orchestration
-tests/unit/core/memory/test_dropped_turn.py,Memory & Context
-tests/unit/core/memory/test_history_window.py,Memory & Context
-tests/unit/core/memory/test_restored_conversation.py,Memory & Context
-tests/unit/core/providers/test_tavily_key.py,Tools & Integrations
 tests/unit/core/runtime/test_file_text_extraction.py,Files & Workspace
-tests/unit/core/runtime/test_forgetting.py,Memory & Context
 tests/unit/core/runtime/test_job_handlers.py,Jobs & Scheduling
-tests/unit/core/runtime/test_wake_times.py,Jobs & Scheduling
-tests/unit/core/security/test_ask_before.py,Security & Trust
 tests/unit/core/security/test_command_policy.py,Security & Trust
-tests/unit/core/security/test_permission_approvals.py,Security & Trust
 tests/unit/core/security/test_process_containment.py,Security & Trust
-tests/unit/core/security/test_read_only_tier.py,Security & Trust
-tests/unit/core/sessions/test_failed_writes.py,Persistence & Data Integrity
-tests/unit/core/sessions/test_saved_costs.py,Persistence & Data Integrity
 tests/unit/core/sessions/test_session_links.py,Persistence & Data Integrity
-tests/unit/core/sessions/test_store_closes.py,Persistence & Data Integrity
 tests/unit/core/sessions/test_turn_search.py,Memory & Context
 tests/unit/core/storage/test_document_extraction.py,Files & Workspace
-tests/unit/core/storage/test_file_text.py,Files & Workspace
 tests/unit/core/storage/test_full_text.py,Memory & Context
-tests/unit/core/storage/test_live_marks.py,Persistence & Data Integrity
 tests/unit/core/test_atomic_io.py,Persistence & Data Integrity
 tests/unit/core/test_damaged_databases.py,Persistence & Data Integrity
-tests/unit/core/test_memory_bad_bytes.py,Memory & Context
-tests/unit/core/test_memory_changed_facts.py,Memory & Context
-tests/unit/core/test_memory_damaged_files.py,Memory & Context
 tests/unit/core/test_memory_delegations.py,Memory & Context
 tests/unit/core/test_memory_embeddings.py,Memory & Context
 tests/unit/core/test_memory_episodes.py,Memory & Context
-tests/unit/core/test_memory_fact_extraction.py,Memory & Context
 tests/unit/core/test_memory_index_languages.py,Memory & Context
 tests/unit/core/test_memory_listing.py,Memory & Context
 tests/unit/core/test_memory_profiles.py,Memory & Context
@@ -576,21 +430,15 @@ tests/unit/core/test_skills_paths.py,Agent Orchestration
 tests/unit/gateway/test_api_prefix_middleware.py,API & Gateway
 tests/unit/gateway/test_connector_credentials_service.py,Security & Trust
 tests/unit/gateway/test_error_response.py,API & Gateway
-tests/unit/gateway/test_inbound_messages.py,Messaging & Channels
 tests/unit/gateway/test_json_text_middleware.py,API & Gateway
-tests/unit/gateway/test_mcp_boot.py,Tools & Integrations
 tests/unit/gateway/test_mcp_registration_checks.py,Tools & Integrations
 tests/unit/gateway/test_openai_chat.py,API & Gateway
-tests/unit/gateway/test_openai_messages.py,API & Gateway
 tests/unit/gateway/test_provider_reply_errors.py,API & Gateway
-tests/unit/gateway/test_schedule_runs.py,Jobs & Scheduling
 tests/unit/gateway/test_session_stream.py,API & Gateway
-tests/unit/gateway/test_slash_commands.py,API & Gateway
 tests/unit/gateway/test_spend_limits_update.py,API & Gateway
+tests/unit/gateway/test_slash_commands.py,API & Gateway
 tests/unit/gateway/test_unanswered_turn_fields.py,API & Gateway
 tests/unit/gateway/test_unusable_settings_reply.py,API & Gateway
-tests/unit/integrations/messaging/test_chat_text.py,Messaging & Channels
-tests/unit/integrations/messaging/test_inbox.py,Messaging & Channels
 tests/unit/integrations/test_calendar_free_slot.py,Jobs & Scheduling
 tests/unit/integrations/test_google_client.py,Tools & Integrations
 tests/unit/integrations/test_google_drive_upload.py,Files & Workspace
@@ -608,22 +456,168 @@ tests/unit/og_engine/test_engine_passes.py,Agent Orchestration
 tests/unit/og_engine/test_parse_node_blocks.py,Agent Orchestration
 tests/unit/og_engine/test_search_order.py,Search & Retrieval
 tests/unit/og_engine/test_serialize_blocks.py,Agent Orchestration
-tests/unit/test_network_guard.py,QA Infrastructure
 tests/unit/test_sdk_imports.py,API & Gateway
-tests/unit/tools/test_attachment_permissions.py,Security & Trust
+tests/unit/tools/test_delegation_log.py,Agent Orchestration
+tests/unit/tools/test_guided_command_execution.py,Security & Trust
+tests/unit/tools/test_keyword_memory_tools.py,Memory & Context
+tests/unit/tui/cockpit/test_chat_approval_modal.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_chat_default_view.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_chat_history.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_chat_scrolling.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_keys_and_help.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_real_values.py,CLI & Terminal UI
+tests/unit/cli/test_cockpit_demo.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_chat_stop.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_chat_unanswered_turn.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_cockpit_data_dashboard.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_cockpit_data_fallback.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_cockpit_screen_boundaries.py,CLI & Terminal UI
+tests/unit/cli/test_activity_log.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_composer.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_memory_view_actions.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_spend_cap_display.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_transcript.py,CLI & Terminal UI
+tests/unit/tui/cockpit/test_tui_error_boundaries.py,CLI & Terminal UI
+tests/integration/test_tui_resume.py,CLI & Terminal UI
+tests/integration/test_tui_stop_and_quit.py,CLI & Terminal UI
+tests/integration/test_tui_turns.py,CLI & Terminal UI
+tests/unit/cli/test_exit_with_running_command.py,CLI & Terminal UI
+tests/unit/webui/test_webui_assets.py,CLI & Terminal UI
+tests/integration/test_sandbox_tier_session.py,Security & Trust
+tests/unit/core/security/test_read_only_tier.py,Security & Trust
+tests/unit/tools/test_file_content_labels.py,Security & Trust
+tests/integration/test_permission_tier_choice.py,Security & Trust
+tests/unit/tui/cockpit/test_permission_tier_display.py,CLI & Terminal UI
+tests/integration/test_permission_tier_texts.py,Security & Trust
+tests/integration/test_integration_result_labels.py,Security & Trust
 tests/unit/tools/test_code_and_image_labels.py,Security & Trust
+tests/integration/test_sub_agent_tools.py,Security & Trust
+tests/integration/test_ask_before_switches.py,Security & Trust
+tests/integration/test_schedule_commands.py,Jobs & Scheduling
+tests/integration/test_schedules_in_the_gateway.py,Jobs & Scheduling
+tests/unit/gateway/test_schedule_runs.py,Jobs & Scheduling
+tests/unit/core/security/test_ask_before.py,Security & Trust
+tests/integration/test_permission_changes_together.py,Security & Trust
+tests/integration/test_removed_tool_servers.py,Tools & Integrations
+tests/integration/test_settings_folder_read_only.py,Persistence & Data Integrity
+tests/integration/test_allowed_items_in_open_chats.py,Security & Trust
+tests/integration/test_answers_from_the_wire.py,LLM & Providers
+tests/integration/test_answers_like_markers.py,LLM & Providers
+tests/integration/test_answers_without_room.py,LLM & Providers
+tests/integration/test_attached_files.py,Files & Workspace
+tests/integration/test_background_model_lists.py,LLM & Providers
+tests/integration/test_background_service.py,Core Runtime & Lifecycle
+tests/integration/test_background_work_at_the_end.py,Core Runtime & Lifecycle
+tests/integration/test_broken_settings_file.py,Configuration & Onboarding
+tests/integration/test_caps_in_force.py,Configuration & Onboarding
+tests/integration/test_channel_stops.py,Messaging & Channels
+tests/integration/test_conversation_search.py,Search & Retrieval
+tests/integration/test_costs_of_turns.py,LLM & Providers
+tests/integration/test_data_from_0_4_0.py,Persistence & Data Integrity
+tests/integration/test_databases_opened_together.py,Persistence & Data Integrity
+tests/integration/test_declined_answers.py,LLM & Providers
+tests/integration/test_delegated_results.py,Agent Orchestration
+tests/integration/test_diagnosis.py,Configuration & Onboarding
+tests/integration/test_digests_after_a_kill.py,Memory & Context
+tests/integration/test_ended_commands.py,Core Runtime & Lifecycle
+tests/integration/test_endings_after_a_settings_change.py,Core Runtime & Lifecycle
+tests/integration/test_facts_from_the_user.py,Memory & Context
+tests/integration/test_failed_fact_jobs.py,Memory & Context
+tests/integration/test_failed_model_calls.py,LLM & Providers
+tests/integration/test_fallback_spending.py,LLM & Providers
+tests/integration/test_forgetting.py,Memory & Context
+tests/integration/test_gateway_approvals.py,API & Gateway
+tests/integration/test_granted_access.py,Security & Trust
+tests/integration/test_long_tasks.py,Agent Orchestration
+tests/integration/test_mcp_server_changes.py,Tools & Integrations
+tests/integration/test_mcp_server_start.py,Tools & Integrations
+tests/integration/test_mcp_servers_from_the_web_ui.py,Tools & Integrations
+tests/integration/test_memory_files_shared.py,Memory & Context
+tests/integration/test_mistakes_in_prices.py,Configuration & Onboarding
+tests/integration/test_model_changes.py,LLM & Providers
+tests/integration/test_model_overrides.py,LLM & Providers
+tests/integration/test_openai_request_endings.py,API & Gateway
+tests/integration/test_openai_requests.py,API & Gateway
+tests/integration/test_prices_of_background_calls.py,LLM & Providers
+tests/integration/test_project_settings_file.py,Files & Workspace
+tests/integration/test_provider_address.py,Configuration & Onboarding
+tests/integration/test_provider_edits.py,Configuration & Onboarding
+tests/integration/test_provider_kind_change.py,Configuration & Onboarding
+tests/integration/test_provider_recovery.py,Configuration & Onboarding
+tests/integration/test_provider_removal.py,Configuration & Onboarding
+tests/integration/test_provider_settings_everywhere.py,Configuration & Onboarding
+tests/integration/test_provider_test_button.py,Configuration & Onboarding
+tests/integration/test_refused_sub_agent.py,Agent Orchestration
+tests/integration/test_reports_of_every_session.py,Persistence & Data Integrity
+tests/integration/test_requests_while_the_gateway_stops.py,API & Gateway
+tests/integration/test_resumed_runs.py,Jobs & Scheduling
+tests/integration/test_saved_key_in_use.py,Configuration & Onboarding
+tests/integration/test_saving_settings.py,Configuration & Onboarding
+tests/integration/test_settings_answers.py,Configuration & Onboarding
+tests/integration/test_setup_keeps_the_provider.py,Configuration & Onboarding
+tests/integration/test_setup_run_again.py,Configuration & Onboarding
+tests/integration/test_speech_settings.py,Voice & Multimodal
+tests/integration/test_spending_side_by_side.py,LLM & Providers
+tests/integration/test_stop_after_a_failed_turn.py,Agent Orchestration
+tests/integration/test_stop_signals.py,Core Runtime & Lifecycle
+tests/integration/test_sub_agent_model.py,Agent Orchestration
+tests/integration/test_tools_of_saved_chats.py,Tools & Integrations
+tests/integration/test_turn_events.py,API & Gateway
+tests/integration/test_turn_time_limit.py,Agent Orchestration
+tests/integration/test_unanswered_questions.py,Memory & Context
+tests/integration/test_unfinished_calls.py,LLM & Providers
+tests/integration/test_unreadable_settings_pages.py,API & Gateway
+tests/test_approval_session_ownership.py,API & Gateway
+tests/unit/benchmarks/longmemeval/test_answer.py,AI Evaluation
+tests/unit/benchmarks/longmemeval/test_code_version.py,AI Evaluation
+tests/unit/benchmarks/longmemeval/test_dataset.py,AI Evaluation
+tests/unit/benchmarks/longmemeval/test_ingest.py,AI Evaluation
+tests/unit/benchmarks/longmemeval/test_model.py,AI Evaluation
+tests/unit/benchmarks/longmemeval/test_reports.py,AI Evaluation
+tests/unit/benchmarks/longmemeval/test_scoring.py,AI Evaluation
+tests/unit/channels/test_whatsapp_answers.py,Messaging & Channels
+tests/unit/cli/test_ask_before_settings.py,Security & Trust
+tests/unit/cli/test_bracketed_text.py,CLI & Terminal UI
+tests/unit/cli/test_disabled_mcp_server.py,Tools & Integrations
+tests/unit/cli/test_doctor_readable_files.py,Files & Workspace
+tests/unit/cli/test_library_without_a_session.py,CLI & Terminal UI
+tests/unit/cli/test_permissions_command.py,Security & Trust
+tests/unit/cli/test_refused_values.py,Configuration & Onboarding
+tests/unit/cli/test_schedule_names.py,Jobs & Scheduling
+tests/unit/cli/test_skill_library_commands.py,CLI & Terminal UI
+tests/unit/cli/test_turn_costs.py,CLI & Terminal UI
+tests/unit/cli/test_unchecked_key.py,Configuration & Onboarding
+tests/unit/core/agent/test_calls_of_one_step.py,Agent Orchestration
+tests/unit/core/agent/test_long_turns.py,Agent Orchestration
+tests/unit/core/agent/test_null_arguments.py,Agent Orchestration
+tests/unit/core/agent/test_unfinished_calls.py,LLM & Providers
+tests/unit/core/config/test_install_command.py,Configuration & Onboarding
+tests/unit/core/llm/test_context_windows.py,LLM & Providers
+tests/unit/core/llm/test_current_models.py,LLM & Providers
+tests/unit/core/llm/test_ollama_context.py,LLM & Providers
+tests/unit/core/llm/test_session_spend.py,LLM & Providers
+tests/unit/core/llm/test_unfinished_answers.py,LLM & Providers
+tests/unit/core/memory/test_dropped_turn.py,Memory & Context
+tests/unit/core/memory/test_history_window.py,Memory & Context
+tests/unit/core/providers/test_tavily_key.py,Tools & Integrations
+tests/unit/core/runtime/test_forgetting.py,Memory & Context
+tests/unit/core/security/test_permission_approvals.py,Security & Trust
+tests/unit/core/sessions/test_saved_costs.py,Persistence & Data Integrity
+tests/unit/core/storage/test_file_text.py,Files & Workspace
+tests/unit/core/test_memory_bad_bytes.py,Memory & Context
+tests/unit/core/test_memory_changed_facts.py,Memory & Context
+tests/unit/core/test_memory_damaged_files.py,Memory & Context
+tests/unit/core/test_memory_fact_extraction.py,Memory & Context
+tests/unit/gateway/test_mcp_boot.py,Tools & Integrations
+tests/unit/gateway/test_openai_messages.py,API & Gateway
+tests/unit/test_network_guard.py,QA Infrastructure
+tests/unit/tools/test_attachment_permissions.py,Security & Trust
 tests/unit/tools/test_command_folder.py,Security & Trust
 tests/unit/tools/test_copying_and_moving.py,Files & Workspace
-tests/unit/tools/test_delegation_log.py,Agent Orchestration
 tests/unit/tools/test_everyday_commands.py,Security & Trust
-tests/unit/tools/test_file_content_labels.py,Security & Trust
-tests/unit/tools/test_file_editing.py,Files & Workspace
 tests/unit/tools/test_file_search.py,Files & Workspace
 tests/unit/tools/test_file_search_forms.py,Files & Workspace
-tests/unit/tools/test_guided_command_execution.py,Security & Trust
 tests/unit/tools/test_history_setting_has_no_effect.py,Tools & Integrations
-tests/unit/tools/test_keyword_memory_tools.py,Memory & Context
-tests/unit/tools/test_missing_parts.py,Tools & Integrations
 tests/unit/tools/test_older_text_files.py,Files & Workspace
 tests/unit/tools/test_one_reading_of_commands.py,Security & Trust
 tests/unit/tools/test_programs_stay_in_their_folders.py,Security & Trust
@@ -631,21 +625,27 @@ tests/unit/tools/test_reading_long_files.py,Files & Workspace
 tests/unit/tools/test_schedule_answers.py,Jobs & Scheduling
 tests/unit/tools/test_session_search_tool.py,Search & Retrieval
 tests/unit/tools/test_terminal_approvals.py,Security & Trust
-tests/unit/tui/cockpit/test_chat_approval_modal.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_chat_default_view.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_chat_history.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_chat_scrolling.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_chat_stop.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_chat_unanswered_turn.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_cockpit_data_dashboard.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_cockpit_data_fallback.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_cockpit_screen_boundaries.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_composer.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_keys_and_help.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_memory_view_actions.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_permission_tier_display.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_real_values.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_spend_cap_display.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_transcript.py,CLI & Terminal UI
-tests/unit/tui/cockpit/test_tui_error_boundaries.py,CLI & Terminal UI
-tests/unit/webui/test_webui_assets.py,CLI & Terminal UI
+tests/integration/test_wakes_in_two_processes.py,Jobs & Scheduling
+tests/integration/test_woken_tasks.py,Jobs & Scheduling
+tests/unit/core/storage/test_live_marks.py,Persistence & Data Integrity
+tests/integration/test_timed_waits.py,Jobs & Scheduling
+tests/unit/core/runtime/test_wake_times.py,Jobs & Scheduling
+tests/unit/cli/test_open_files.py,CLI & Terminal UI
+tests/integration/test_quiet_chats.py,API & Gateway
+tests/integration/test_token_ceiling.py,LLM & Providers
+tests/integration/test_full_disk.py,API & Gateway
+tests/integration/test_reload_races.py,API & Gateway
+tests/integration/test_woken_quiet_chats.py,API & Gateway
+tests/integration/test_long_resting_chats.py,API & Gateway
+tests/unit/core/memory/test_restored_conversation.py,Memory & Context
+tests/integration/test_scheduled_waits.py,Jobs & Scheduling
+tests/unit/core/sessions/test_store_closes.py,Persistence & Data Integrity
+tests/integration/test_replaced_database.py,Persistence & Data Integrity
+tests/unit/core/sessions/test_failed_writes.py,Persistence & Data Integrity
+tests/unit/tools/test_file_editing.py,Files & Workspace
+tests/integration/test_edits_in_a_chat.py,Files & Workspace
+tests/integration/test_pictures_for_models.py,LLM & Providers
+tests/unit/tools/test_missing_parts.py,Tools & Integrations
+tests/integration/test_finding_tools.py,Tools & Integrations
+tests/integration/test_rate_limits.py,LLM & Providers
+tests/unit/core/agent/test_tool_arguments.py,Agent Orchestration
