@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -192,6 +193,19 @@ def test_each_sheet_of_a_workbook_is_a_table(files: _Files) -> None:
     assert "data (sheet 'Costs') has 2 rows: item, price (number)" in answer
     assert "data_2 (sheet 'Staff') has 1 row: name" in answer
     assert _rows(answer) == ["s | n | who", "7.5 | 2 | Ann"]
+
+
+def test_a_day_in_a_workbook_has_no_time(files: _Files) -> None:
+    """Excel keeps a day as midnight, so every date ended with 00:00:00."""
+    openpyxl = pytest.importorskip("openpyxl")
+    workbook = openpyxl.Workbook()
+    workbook.active.append(("day", "start"))
+    workbook.active.append((datetime(2026, 1, 2), datetime(2026, 1, 2, 9, 30)))
+    workbook.save(files.folder / "days.xlsx")
+
+    answer = files.ask("days.xlsx", None, "SELECT * FROM data")
+
+    assert _rows(answer) == ["day | start", "2026-01-02 | 2026-01-02 09:30:00"]
 
 
 def test_a_mistake_in_the_question_shows_the_columns(files: _Files) -> None:

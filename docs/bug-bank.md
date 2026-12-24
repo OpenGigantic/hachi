@@ -8201,6 +8201,8 @@ The agent pays far more attention to a comment beside the function than to a doc
   The gateway writes the file first, and then restarts the open chats (BB-764).
 - Fix: After a failed apply, `rejectAuthoring` reads the file, and takes the change back if it's there.
   Taking it back can restore the file and still fail in the same way, so it reads the file once more.
+  After a restart, the gateway no longer has the old text, so the page saves the old lines of the patch.
+  If the file has neither text, the page says so instead of claiming that nothing was written.
 - Avoid: Before a page says what is in a file after an error, read the file.
 - Locked by: `rejectAuthoring` in `authoring.test.ts`, and `usePatchDraft.test.ts`.
 
@@ -8351,3 +8353,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't let a model copy data by hand.
   Tell it the figures that it's likely to report.
 - Locked by: `tests/unit/tools/test_saved_queries.py`, `test_the_answer_counts_the_lines`.
+
+### BB-794: Every date in a workbook ended with 00:00:00
+
+- Symptom: `read_file` and `query_file` showed the day 2 January 2026 in a workbook as `2026-01-02 00:00:00`, and a comparison with `2026-01-02` found nothing.
+- Root cause: Excel keeps a day as midnight of that day, and the cell was turned into text as it came.
+- Fix: `write_cell` leaves midnight out.
+- Avoid: Look at a date from a workbook as the person sees it there.
+- Locked by: `test_a_day_in_a_workbook_has_no_time`.

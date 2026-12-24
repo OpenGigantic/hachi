@@ -9,6 +9,7 @@ from __future__ import annotations
 import codecs
 import io
 import logging
+from datetime import datetime, time
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -212,6 +213,19 @@ def read_lines(data: IO[bytes], media_type: str) -> Iterator[str]:
         for part in iter(lambda: text.readline(_LINE_CHARS), ""):
             yield (end + part).translate(_OLDER_TEXT)
             end = "" if part.endswith("\n") else part[-_OVERLAP_CHARS:]
+
+
+def write_cell(value: object) -> str:
+    """Return a cell of a workbook as text on one line.
+
+    Excel keeps a day as midnight of that day, so midnight is left out. A line break must not
+    look like the next row.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, datetime) and value.time() == time.min:
+        return value.date().isoformat()
+    return " ".join(str(value).split())
 
 
 def read_word_text(document: Document) -> str:
