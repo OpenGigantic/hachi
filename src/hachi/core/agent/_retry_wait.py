@@ -2,19 +2,31 @@
 
 from __future__ import annotations
 
-from typing import Any
+import math
+from typing import TYPE_CHECKING, Any
 
-from hachi.core.llm import give_up, is_rate_limit, read_retry_after, seconds_left
+from hachi.core.llm import (
+    give_up,
+    is_rate_limit,
+    leave_waits_to_caller,
+    pause,
+    read_wait,
+    seconds_left,
+    were_tries_left,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from hachi.core.llm import LLMResponse
 
 # The waits between the tries, in units of the first one. Providers count requests per
 # minute, so the waits after a rate limit last a minute together.
 _USUAL_WAITS = (1.0, 2.0)
 _RATE_LIMIT_WAITS = (5.0, 15.0, 40.0)
-# For a server that names a wait with another status, such as an overloaded one. The
-# Anthropic SDK doesn't wait for it by itself then, so these are as many tries as both made.
+# For another status, such as the one of an overloaded server, when the Anthropic SDK doesn't
+# repeat the call by itself. These are as many tries as both make together.
 _BUSY_WAITS = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0)
-# After a longer wait, the person is no longer there. A limit per day asks for hours.
-_LONGEST_WAIT_SECONDS = 60.0
 # The most that the waits of one call take together, with room for what a provider rounds up.
 _ALL_WAITS_SECONDS = 65.0
 
@@ -38,6 +50,30 @@ def plan_retry(exc: Exception, attempt: int, first_wait: float, waited: float) -
     return wait
 
 
+def outlast_limit(ask: Callable[[], LLMResponse]) -> LLMResponse:
+    """Repeat a call outside the loop while its provider is limited, with the waits of the loop.
+
+    A Stop ends such a wait, and the SDK doesn't wait by itself (BB-813).
+
+    Args:
+        ask: Sends the call.
+
+    Raises:
+        Exception: The error of *ask*, when no wait helps, or when the waits get too long.
+    """
+    attempt, waited = 1, 0.0
+    while True:
+        try:
+            with leave_waits_to_caller():
+                return ask()
+        except Exception as exc:
+            wait = plan_retry(exc, attempt, 1.0, waited)
+            if wait is None or not (is_rate_limit(exc) or read_wait(exc) is not None):
+                raise
+        pause(wait)
+        attempt, waited = attempt + 1, waited + wait
+
+
 def describe_retry(exc: Exception, attempt: int, wait: float) -> dict[str, Any]:
     """Return what the event about a repeated call tells the interfaces."""
     return {
@@ -49,18 +85,11 @@ def describe_retry(exc: Exception, attempt: int, wait: float) -> dict[str, Any]:
 
 
 def _choose_wait(exc: Exception, attempt: int, first_wait: float, waited: float) -> float | None:
-    asked = read_retry_after(exc)
-    waits: tuple[float, ...]
+    asked = read_wait(exc)
+    waits: tuple[float, ...] = _BUSY_WAITS if were_tries_left(exc) else _USUAL_WAITS
     if is_rate_limit(exc):
-        if (asked or 0.0) > _LONGEST_WAIT_SECONDS:
-            return None
         waits = _RATE_LIMIT_WAITS
-    else:
-        waits = _USUAL_WAITS if asked is None else _BUSY_WAITS
-        # An overloaded server is often back much sooner than such a header says.
-        if asked is not None and asked > _LONGEST_WAIT_SECONDS:
-            asked = 0.0
-    if attempt > len(waits):
+    if attempt > len(waits) or asked == math.inf:
         return None
     if asked is not None and attempt == 1:
         return max(asked, first_wait)

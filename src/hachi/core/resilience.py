@@ -18,6 +18,7 @@ import logging
 import math
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any, Literal, TypeVar
@@ -29,11 +30,14 @@ from hachi.core.llm import (
     LLMResponse,
     Message,
     ModelCallStoppedError,
+    PictureRefusedError,
     is_limited_for_a_time,
     leave_waits_to_caller,
     limit_first_answer,
     pause,
-    read_retry_after,
+    pictures_are_required,
+    require_pictures,
+    worth_waiting_for,
 )
 
 logger = logging.getLogger(__name__)
@@ -217,6 +221,8 @@ class HealthRecorder:
 
     def record_failure(self, error: Exception | None = None) -> None:
         """Record a failed call and potentially open the circuit breaker."""
+        if isinstance(error, PictureRefusedError):
+            return  # The provider works, and may answer any call without a picture.
         with self._lock:
             self.limit = error if error and is_limited_for_a_time(error) else None
             self._end_cooldown()
@@ -342,17 +348,6 @@ def resilient_call(
     raise RuntimeError("resilient_call: no attempts made")  # pragma: no cover
 
 
-def _worth_waiting_for(errors: list[Exception]) -> Exception:
-    """Return the error that tells the caller of a fallback chain what to do.
-
-    A model that is only limited for a time answers later, whatever is wrong with the others.
-    """
-    limited = [error for error in errors if is_limited_for_a_time(error)]
-    if not limited:
-        return errors[-1]
-    return min(limited, key=lambda error: read_retry_after(error) or 0.0)
-
-
 # ---------------------------------------------------------------------------
 # ResilientClient
 # ---------------------------------------------------------------------------
@@ -400,6 +395,9 @@ class ResilientClient(BaseLLMClient):
     ) -> LLMResponse:
         """Drive the fallback chain for a given operation.
 
+        A model that refuses a picture answers without it only after all others had the
+        chance to look at it, and never inside ``require_pictures`` (BB-808).
+
         Args:
             fn_builder: Given a client, returns the zero-arg callable to try.
             include_primary: When ``False``, skip ``self._inner`` and start the
@@ -417,33 +415,35 @@ class ResilientClient(BaseLLMClient):
         if not include_primary:
             chain = chain[1:]
         errors: list[Exception] = [earlier] if earlier else []
+        may_be_blind = not pictures_are_required()
+        waiting = deque((*model, True) for model in chain)
+        if isinstance(earlier, PictureRefusedError):
+            waiting.append((self._inner, self._recorder, False))
 
-        for idx, (client, recorder) in enumerate(chain):
-            if idx > 0:
-                logger.warning(
-                    "ResilientClient: failing over to fallback[%d] (model=%s)",
-                    idx,
-                    getattr(client, "model", "unknown"),
-                )
-
-            fn = fn_builder(client)
+        while waiting:
+            client, recorder, looks_first = waiting.popleft()
+            name = getattr(client, "model", "unknown")
+            if errors:
+                logger.warning("ResilientClient: failing over to model=%s", name)
             try:
-                response = resilient_call(fn, self._policy, recorder)
+                with require_pictures(required=looks_first):
+                    response = resilient_call(fn_builder(client), self._policy, recorder)
                 if client is not self._inner:
                     response.model = str(getattr(client, "model", ""))
                 return response
             except ModelCallStoppedError:
                 raise
+            except PictureRefusedError as exc:
+                errors.append(exc)
+                if may_be_blind:
+                    waiting.append((client, recorder, False))
             except Exception as exc:
                 errors.append(recorder.limit or exc)
-                logger.error(
-                    "ResilientClient: fallback[%d] (model=%s) failed: %s",
-                    idx,
-                    getattr(client, "model", "unknown"),
-                    exc,
-                )
+                logger.error("ResilientClient: model=%s failed: %s", name, exc)
 
-        raise _worth_waiting_for(errors)
+        # Why a model refused the picture says the most, unless it was asked again without it.
+        errors.sort(key=lambda exc: isinstance(exc, PictureRefusedError) and not may_be_blind)
+        raise worth_waiting_for(errors)
 
     # ------------------------------------------------------------------
     # BaseLLMClient interface
@@ -497,9 +497,11 @@ class ResilientClient(BaseLLMClient):
                 tools=tools,
                 dynamic_system=dynamic_system,
             )
+            others_look = self._fallbacks_take(messages)
             while True:
                 try:
-                    chunk = next(inner_gen)
+                    with require_pictures(required=others_look):
+                        chunk = next(inner_gen)
                 except StopIteration as stop:
                     response: LLMResponse = stop.value
                     break
@@ -546,6 +548,13 @@ class ResilientClient(BaseLLMClient):
                     yield response.content
                 return response
             raise
+
+    def _fallbacks_take(self, messages: list[Message]) -> bool:
+        """Return whether a fallback that can be asked may look at the pictures of a chat."""
+        return any(
+            recorder.snapshot().is_usable() and client.pictures.takes(messages)
+            for client, recorder in self._fallbacks
+        )
 
     def close(self) -> None:
         """Close the connections of each client in the chain that holds any."""

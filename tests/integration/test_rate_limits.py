@@ -87,8 +87,13 @@ def test_a_turn_waits_as_long_as_the_provider_asks(
 
 @pytest.mark.parametrize(
     ("body", "headers", "tries"),
-    [(_REFUSAL, {"Retry_After": "3600"}, 1), (_NO_CREDIT, {}, 3), (_REFUSAL, {}, 4)],
-    ids=["a limit per day", "no credit", "a limit that stays"],
+    [
+        (_REFUSAL, {"Retry_After": "3600"}, 1),
+        (_NO_CREDIT, {}, 3),
+        (_REFUSAL, {}, 4),
+        (_REFUSAL, {"Retry_After": "Fri, 31 Dec 9999 23:59:59 -1200"}, 4),  # BB-812
+    ],
+    ids=["a limit per day", "no credit", "a limit that stays", "a date that no clock reaches"],
 )
 def test_a_turn_gives_up_when_waiting_does_not_help(
     server: ModelServer, refuse: _Refuse, body: str, headers: dict[str, str], tries: int

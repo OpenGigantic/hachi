@@ -33,6 +33,9 @@ DECOY_KEYS = (
 )
 
 
+Raw = tuple[int, dict[str, str], str | list[bytes]]
+
+
 class ModelServer(ThreadingHTTPServer):
     """Speaks both model protocols, and keeps each request that reaches it."""
 
@@ -59,7 +62,9 @@ class ModelServer(ThreadingHTTPServer):
         self.answer = "Noted."
         # The status, headers, and body that it sends instead of any answer. The parts of a
         # body in several parts arrive one by one.
-        self.raw: tuple[int, dict[str, str], str | list[bytes]] | None = None
+        self.raw: Raw | None = None
+        # Returns the same for one request, or None to answer it as usual.
+        self.scripted: Callable[[dict[str, Any]], Raw | None] = lambda request: None
         self.title = "A short text"
         self.facts = NODES
         # The tool calls it makes, one in each of its next replies to a chat.
@@ -111,17 +116,16 @@ class ModelHandler(BaseHTTPRequestHandler):
             return
         extracts = "extract_memory_nodes" in body
         key = self.headers.get("x-api-key") or self.headers.get("Authorization", "")
-        self.server.keep(
-            {
-                "model": request["model"],
-                "key": key.removeprefix("Bearer "),
-                "tenant": self.headers.get("X-Tenant"),
-                "stream": bool(request.get("stream")),
-                "body": body,
-            }
-        )
-        if self.server.raw:
-            self._send_raw(*self.server.raw)
+        kept = {
+            "model": request["model"],
+            "key": key.removeprefix("Bearer "),
+            "tenant": self.headers.get("X-Tenant"),
+            "stream": bool(request.get("stream")),
+            "body": body,
+        }
+        self.server.keep(kept)
+        if raw := self.server.raw or self.server.scripted(kept):
+            self._send_raw(*raw)
         elif self.server.cuts_off and self.server.cuts_off in body:
             answer = self._openai_reply(request, extracts).encode()
             self.send_response(200)

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import datetime as real_datetime
 import time
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -58,6 +60,28 @@ def test_a_rule_keeps_its_summer_time(set_clock: SetClock, rule: str) -> None:
     set_clock(rule)
 
     assert _follows_the_clock()
+
+
+@pytest.mark.parametrize("rule", ["CET-1CEST", "GMT0BST", "EST5EDT"])
+def test_a_rule_without_dates_gets_a_zone_with_summer_time(
+    set_clock: SetClock, monkeypatch: pytest.MonkeyPatch, rule: str
+) -> None:
+    """BB-814: the C library then uses the dates of the USA, which no zone in Europe has."""
+
+    class _InWinter(datetime):
+        @classmethod
+        def now(cls, tz: real_datetime.tzinfo | None = None) -> _InWinter:
+            return cls(2026, 1, 15, 12, tzinfo=tz)
+
+    clock = SimpleNamespace(datetime=_InWinter, timedelta=timedelta, UTC=real_datetime.UTC)
+    monkeypatch.setattr(_timezones, "datetime", clock)
+    set_clock(rule)
+
+    zone = resolve_tzinfo()
+
+    winter, summer = datetime(2026, 1, 15, 12), datetime(2026, 7, 15, 12)
+    for moment in (winter, summer):
+        assert moment.replace(tzinfo=zone).utcoffset() == moment.astimezone().utcoffset()
 
 
 @pytest.mark.parametrize("prefix", ["", ":"])

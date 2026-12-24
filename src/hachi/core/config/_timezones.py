@@ -176,8 +176,8 @@ def _offset_matched_timezone() -> str | None:
     Israel and India), so a candidate whose abbreviation matches
     :data:`time.tzname` wins; otherwise the first offset match in sorted order
     is used so the result is deterministic.  Today's offset alone would give
-    Berlin a zone without summer time in winter (BB-790), so it only decides
-    when no zone has the same offset all year.
+    Berlin a zone without summer time in winter (BB-790).  When no zone has the
+    same offset all year, the one that differs on the fewest days wins (BB-814).
     """
     try:
         now = datetime.datetime.now()
@@ -191,8 +191,8 @@ def _offset_matched_timezone() -> str | None:
         return None
 
     abbreviations = {name for name in time.tzname if name}
-    fallback: str | None = None
-    whole_year: str | None = None
+    closest: str | None = None
+    fewest = len(coming) + 1
     for name in sorted(available):
         # posix/right are duplicates of the canonical zones (right/ adds a
         # leap-second table); never return them.
@@ -205,14 +205,12 @@ def _offset_matched_timezone() -> str | None:
             continue
         if localised.utcoffset() != local_offset:
             continue
-        if fallback is None:
-            fallback = name
-        if any(moment.astimezone(zone).utcoffset() != offset for moment, offset in coming):
-            continue
-        if localised.tzname() in abbreviations:
+        differing = sum(moment.astimezone(zone).utcoffset() != offset for moment, offset in coming)
+        if not differing and localised.tzname() in abbreviations:
             return name
-        whole_year = whole_year or name
-    return whole_year or fallback
+        if differing < fewest:
+            closest, fewest = name, differing
+    return closest
 
 
 def _read_coming_offsets(

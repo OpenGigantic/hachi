@@ -31,9 +31,20 @@ from urllib.parse import urlparse
 
 import httpx
 
-from hachi.core.agent import DirectSpending, SpendCapReachedError, ToolResultBlocks
+from hachi.core.agent import (
+    DirectSpending,
+    SpendCapReachedError,
+    ToolResultBlocks,
+    outlast_limit,
+)
 from hachi.core.config import read_env
-from hachi.core.llm import Capability, Message, NoRouteError, RouteConstraints
+from hachi.core.llm import (
+    Capability,
+    Message,
+    NoRouteError,
+    RouteConstraints,
+    require_pictures,
+)
 from hachi.core.security import validate_outbound_url
 from hachi.tools._file_labels import label_file_text
 from hachi.tools.os_tools import UnusableNameError, _normalize_user_path
@@ -371,13 +382,16 @@ def _ask_vision_model(
             "You are a vision analysis assistant. "
             "Describe the image and answer the user's question concisely."
         )
-        vision_resp = spending.generate(
-            resolved.client,
-            vision_messages,
-            _vision_sys,
-            purpose="an image analysis",
-            feature="vision",
-        )
+        with require_pictures():  # An answer without the image is no analysis (BB-808).
+            vision_resp = outlast_limit(
+                lambda: spending.generate(
+                    resolved.client,
+                    vision_messages,
+                    _vision_sys,
+                    purpose="an image analysis",
+                    feature="vision",
+                )
+            )
         analysis = (vision_resp.content or "").strip() or "(no analysis returned)"
         return (
             f"[Vision analysis of '{label}' via {vision_provider}]\n"

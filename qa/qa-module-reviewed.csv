@@ -657,3 +657,5 @@ tests/integration/test_rate_limit_waits.py,LLM & Providers
 tests/unit/tools/test_saved_queries.py,Files & Workspace
 tests/integration/test_older_copies_of_a_key.py,Security & Trust
 tests/unit/tools/test_questions_about_several_files.py,Files & Workspace
+tests/integration/test_pictures_after_failures.py,LLM & Providers
+tests/integration/test_pictures_and_fallbacks.py,LLM & Providers

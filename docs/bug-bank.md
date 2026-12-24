@@ -8535,3 +8535,120 @@ The agent pays far more attention to a comment beside the function than to a doc
   Names, texts, and comments are taken out before a question is checked, and a saved answer names the texts that it compared.
 - Avoid: Try a rule about files on files where the exception is in every row.
 - Locked by: `test_regular_commas_in_the_cells_do_not_divide_them`, `test_a_first_row_of_values_is_not_taken_for_names`, `test_versions_are_counted_apart`, `test_only_a_division_is_a_division`, `test_a_saved_comparison_with_a_text_is_mentioned`.
+### BB-805: Two short failures of the server cost a good picture for the rest of the chat
+
+- Symptom: A model had answered with a picture, and its server then failed twice and came back.
+  From then on, the picture was replaced with "The model's provider refused this picture", also after `view_image` loaded it again.
+  A status 500, an error in the stream without a status, and a stream that stopped early all did it.
+- Root cause: `PictureMemory` counted an unclear failure against a picture when it came twice (BB-789), and kept whatever form was answered next.
+  Nothing remembered that the provider had answered with the picture before.
+- Fix: The memory notes which pictures were answered together, and an unclear failure never counts against those.
+  For others, it leaves them out until the next message or until they are loaded again.
+  Only a client error for a picture alone, with an answer without it, counts for the rest of the chat, and the note then holds the provider's reason.
+- Avoid: Keep a conclusion only as long as its evidence lasts.
+  An error that any request can have is no evidence against one part of the request.
+- Locked by: `tests/integration/test_pictures_after_failures.py`.
+
+### BB-806: One unreadable picture limited the chat to one picture at a time
+
+- Symptom: The model opened a picture that the provider couldn't read and a good one in the same step.
+  From then on, each new picture hid the earlier ones, and the model read that the provider takes only one at a time.
+- Root cause: After a refusal, the newest picture alone was answered, and the memory took that for a limit of the provider.
+  The other picture could just as well be the reason.
+- Fix: There is no such mode any more.
+  The pictures that were refused together with others are set aside, and each comes back when it's loaded again.
+  The note about one picture at a time appears only when the provider had answered with each of them before.
+- Avoid: When two explanations fit, don't act on one of them for good.
+- Locked by: `test_an_unreadable_picture_does_not_limit_the_later_ones` and `test_two_pictures_that_do_not_fit_together_do_not_limit_the_later_ones`.
+
+### BB-807: A refused picture multiplied the calls to a busy or broken provider
+
+- Symptom: With two refused pictures and a busy server, each retry made 4 calls.
+  A server that was down got 27 calls from a chat with Claude, and 9 from one without pictures.
+- Root cause: A refusal was forgotten when the smaller form met a 429, 503, 529, or 500, so each retry began with all pictures again.
+  A status 500 also led to a try of each smaller form.
+- Fix: A retry goes on from the form that the provider was busy for.
+  After an unclear failure, there is one smaller form: the pictures that were answered before.
+  If that fails too, the pictures aren't the reason, and the next retry has them again.
+  A server that is down gets one more call for a message than without pictures.
+- Avoid: Count the calls of a retry inside a retry.
+- Locked by: `test_a_refused_picture_is_not_sent_again_to_a_busy_provider` and `test_a_server_that_is_down_gets_one_more_call_at_most_for_each_message`.
+
+### BB-808: A second model that reads pictures wasn't asked when the first one refused
+
+- Symptom: With a fallback model, or a second model in `[routing.capabilities].vision`, a picture that the first model refused was never shown to the second.
+  The first one answered without it, and `view_image` returned "I can't see any picture." as the analysis.
+  Why the provider refused the picture reached nobody.
+- Root cause: `PictureMemory` works inside each client, so `ResilientClient` saw an answer and no failure.
+- Fix: Inside `require_pictures`, a client raises `PictureRefusedError` with the provider's reason instead of leaving a picture out.
+  `ResilientClient` asks all its models that way first, and only then one that refused the picture answers without it.
+  A model that is known to refuse a picture isn't sent it again, and a refusal doesn't count against its provider.
+  `view_image` never takes an answer without the image.
+- Avoid: When a layer turns a failure into a poorer answer, let the layer above say whether it has something better.
+- Locked by: `tests/integration/test_pictures_and_fallbacks.py`.
+
+### BB-809: An error inside Claude's stream ended the turn at once
+
+- Symptom: When Claude's server opened its answer and then sent an `overloaded_error`, the turn failed after one call.
+  The same error with its status 529 gets 9 tries.
+  An `invalid_request_error` about a picture ended each turn too, instead of leaving the picture out.
+- Root cause: The Anthropic SDK raises an error event with the status of the stream, which is 200, and never repeats it.
+  Each rule about failures reads the status.
+- Fix: `give_errors_their_status` raises such an error with the status that Anthropic documents for its type.
+  The loop also makes the tries that the SDK makes for a real status.
+  Nothing is repeated once text has arrived.
+- Avoid: The status of a stream says only that it opened.
+  Read the type of an error that arrives inside it.
+- Locked by: `test_an_error_in_the_stream_of_claude_is_repeated_like_its_status`, `test_nothing_is_repeated_after_text_has_arrived`, and `test_an_error_in_the_stream_of_claude_can_refuse_a_picture`.
+
+### BB-810: Calls without a chance of an answer were repeated
+
+- Symptom: An account without credit was tried 9 times when the answer had `Retry-After`, and 3 times without it.
+  After Hachi had given up on a 503 or 529 without that header, an OpenAI client of `/v1/chat/completions` started all the tries again, twice.
+- Root cause: `plan_retry` took a 429 with `insufficient_quota` for an overloaded server as soon as it named a wait.
+  `give_up` marked only errors that named a wait, although Hachi waits for the others too.
+- Fix: `read_wait` ignores the header of an account without credit, unless it asks for more than a minute, which ends the tries.
+  `give_up` marks each error of a busy provider.
+- Avoid: A status that stands for two causes needs a check of the cause wherever it's read.
+- Locked by: `test_no_wait_helps_an_account_without_credit` and `test_a_client_does_not_repeat_by_itself_a_wait_that_hachi_gave_up`.
+
+### BB-811: A second model ended a wait that would have worked
+
+- Symptom: The first model was overloaded and asked for 120 seconds, the second was limited for 90, and the turn failed at once.
+  With one status 500, 502, or 504 from the first model and a bad key for the second, the turn ended with "401 Unauthorized".
+  Without the second model, both turns were answered.
+- Root cause: `ResilientClient` compared the raw headers, but the loop ignores a long wait that comes with another status than 429.
+  Without a limit, it raised the last error, whatever the first one was.
+- Fix: `read_wait` holds the rule about long waits for both.
+  `worth_waiting_for` prefers the error of a failure that may pass, by the rule of the loop, `may_pass`.
+- Avoid: When one part chooses what another part acts on, both have to use the same rule.
+- Locked by: `test_a_long_limit_of_the_second_model_does_not_end_the_wait_for_the_first` and `test_a_bad_key_of_the_second_model_does_not_hide_a_short_failure`.
+
+### BB-812: A date in the year 9999 replaced the provider's error
+
+- Symptom: With `Retry-After: Fri, 31 Dec 9999 23:59:59 -1200`, the turn ended with an `OverflowError` instead of the provider's error.
+- Root cause: In UTC, that date is in the year 10000, which Python can't hold, and `read_retry_after` caught only `ValueError`.
+- Fix: It takes such a date for a missing one.
+- Avoid: When you read a date from outside, turning it into UTC can fail too, not only reading it.
+- Locked by: `test_a_turn_gives_up_when_waiting_does_not_help`.
+
+### BB-813: view_image slept for up to 6 minutes when the vision model was limited
+
+- Symptom: With a limited Claude vision model, `view_image` waited 181 seconds when the provider asked for 30, and 361 when it asked for 60.
+  No Stop ended the wait, and the turn gives a tool only 120 seconds.
+- Root cause: The Anthropic SDK sleeps for as long as the header asks, twice in each of the 3 tries of `resilient_call`.
+  Only the loop's own calls kept it from that (BB-787).
+- Fix: `outlast_limit` repeats a call outside the loop with the waits of `plan_retry`, so they take about a minute at most.
+  An OpenAI vision model that is limited is now waited for in the same way.
+- Avoid: Look for every caller when you bound a wait, not only the one from the report.
+- Locked by: `test_view_image_waits_about_a_minute_for_a_limited_model` and `test_view_image_outlasts_a_short_limit`.
+
+### BB-814: A rule without dates in TZ gave a zone without summer time
+
+- Symptom: With `TZ=CET-1CEST` or `TZ=GMT0BST`, Hachi took the zone Africa/Algiers or Africa/Abidjan, which differs from the clock of the computer on 238 of 366 days.
+- Root cause: For such a rule, the C library uses the dates of the USA, and no zone in Europe has those.
+  Without a zone that fits all year, the first one with today's offset was taken (BB-790).
+- Fix: `_offset_matched_timezone` takes the zone that differs from the clock on the fewest days, which are 21 for both rules.
+  For `AEST-10AEDT`, it still finds no zone with summer time, because the dates of the USA are in the winter of Australia.
+- Avoid: When nothing fits exactly, take what is closest, and not the first that fits in one respect.
+- Locked by: `test_a_rule_without_dates_gets_a_zone_with_summer_time`.
