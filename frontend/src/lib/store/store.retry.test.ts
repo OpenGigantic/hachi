@@ -63,4 +63,65 @@ describe('retryLastMessage', () => {
     await vi.waitFor(() => expect(sentBody()).toBeDefined());
     expect(sentBody()).not.toHaveProperty('rewind_to_turn_id', expect.anything());
   });
+
+  it('keeps the original attachment ids and clears error when retrying a failed message', async () => {
+    net.apiSend.mockImplementation(async (_method: string, path: string) => {
+      if (path === '/sessions') return { accepted: true, session_id: 'gw-1' };
+      const messageCalls = net.apiSend.mock.calls.filter(([, p]) =>
+        String(p).endsWith('/messages'),
+      ).length;
+      if (messageCalls === 1) throw new Error('provider failed');
+      return { session_id: 'gw-1', response: 'reply', turn_id: 'bbbb0005' };
+    });
+
+    useStore.setState({
+      messages: [],
+      pendingAttachments: [
+        { fileId: 'sha-report', name: 'report.pdf', mediaType: 'application/pdf', size: 120 },
+      ],
+    });
+
+    useStore.getState().startTask('Summarize this');
+    await vi.waitFor(() => expect(useStore.getState().streaming).toBe(false));
+
+    useStore.getState().retryLastMessage();
+
+    await vi.waitFor(() => {
+      const msgCalls = net.apiSend.mock.calls.filter(([, p]) => String(p).endsWith('/messages'));
+      expect(msgCalls).toHaveLength(2);
+    });
+    const retryBody = net.apiSend.mock.calls.filter(([, p]) =>
+      String(p).endsWith('/messages'),
+    )[1]?.[2];
+    expect(retryBody).toMatchObject({
+      prompt: 'Summarize this',
+      attachment_ids: ['sha-report'],
+    });
+    const lastHachi = useStore.getState().messages.find((m) => m.role === 'hachi');
+    expect(lastHachi?.error).not.toBe(true);
+  });
+
+  it('retries an attachment-only message whose text is empty', async () => {
+    useStore.setState({
+      messages: [
+        {
+          id: 7,
+          role: 'you',
+          text: '',
+          cards: [],
+          attachments: [{ fileId: 'sha-img', name: 'chart.png', mediaType: 'image/png', size: 64 }],
+        },
+        failedReply,
+      ],
+    });
+
+    useStore.getState().retryLastMessage();
+
+    await vi.waitFor(() =>
+      expect(sentBody()).toMatchObject({
+        prompt: '',
+        attachment_ids: ['sha-img'],
+      }),
+    );
+  });
 });

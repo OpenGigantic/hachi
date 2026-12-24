@@ -3684,6 +3684,14 @@ for (const logo of logos) {
 - Avoid: encode validation errors with `jsonable_encoder` before putting them in a response.
 - Locked by: `tests/integration/test_session_turn_ids.py::test_a_slash_command_cannot_rewind`.
 
+### BB-354: A failed chat turn left its user message in memory and retry dropped attachments
+
+- Symptom: when a chat turn failed in `ExecutionLoop.run`, the user message stayed in `MemoryManager` with no reply, so retrying sent the same user message twice in a row and dropped any attached file ids.
+- Root cause: `AgentSession._chat_impl_inner` appended the user message before calling `self.loop.run` and never rolled back memory on error, while `startTask` dropped `fileId` from stored message attachments and `retryLastMessage` passed `[]` for `attachmentIds`.
+- Fix: `AgentSession._chat_impl_inner` rolls back the failed turn via `TurnRewindMixin._rollback_failed_turn` (rebuilding from committed transcript rows if mid-turn compaction ran), and `store.ts` keeps `fileId` on message attachments and forwards them on retry.
+- Avoid: roll back `MemoryManager` to its turn checkpoint whenever `ExecutionLoop.run` raises, and preserve attachment file ids across retries.
+- Locked by: `tests/integration/test_session_rewind.py::test_a_failed_turn_is_removed_from_memory_so_retry_sends_it_once` and `frontend/src/lib/store/store.retry.test.ts`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

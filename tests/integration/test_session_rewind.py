@@ -197,9 +197,14 @@ def test_retrying_an_edit_whose_rewind_already_happened_runs_it(tmp_path: Path) 
     reply = _send(session, "q2 edited", "aaaa0004", rewind_to="aaaa0002")
 
     assert reply == "reply to q2 edited"
-    # The failed attempt leaves its message in the model's history (a known bug with any
-    # failed turn), so this checks what the transcript keeps.
+    assert _user_texts(session) == ["q1", "q2 edited"]
     assert _transcript(store, session) == ["q1", "reply to q1", "q2 edited", "reply to q2 edited"]
+    seen_users = [
+        m.content
+        for m in model.calls[-1]["messages"]
+        if m.role == "user" and isinstance(m.content, str)
+    ]
+    assert seen_users == ["q1", "q2 edited"]
 
 
 def test_an_edit_cancels_a_run_waiting_on_a_removed_turn(tmp_path: Path) -> None:
@@ -260,3 +265,110 @@ def test_an_edit_records_a_rewound_event(tmp_path: Path) -> None:
     assert rewound == [
         {"turn_id": "aaaa0002", "session_id": _store_id(session), "removed_turns": 2}
     ]
+
+
+def test_a_failed_turn_is_removed_from_memory_so_retry_sends_it_once(tmp_path: Path) -> None:
+    session, store, model = _session(tmp_path)
+    _send(session, "q1", "aaaa0001")
+    model.fail_on.add("hello")
+
+    with pytest.raises(RuntimeError, match="the model is unavailable"):
+        _send(session, "hello", "aaaa0002")
+
+    assert _user_texts(session) == ["q1"]
+    assert _transcript(store, session) == ["q1", "reply to q1"]
+
+    reply = _send(session, "hello", "aaaa0003")
+
+    assert reply == "reply to hello"
+    assert _user_texts(session) == ["q1", "hello"]
+    seen_users = [
+        m.content
+        for m in model.calls[-1]["messages"]
+        if m.role == "user" and isinstance(m.content, str)
+    ]
+    assert seen_users == ["q1", "hello"]
+
+
+def test_a_failed_turn_rolls_back_partial_tool_history_and_skill_state(tmp_path: Path) -> None:
+    session, _store, model = _session(tmp_path)
+    session.loop.registry.register(
+        {
+            "name": "ping_tool",
+            "description": "Return pong.",
+            "input_schema": {"type": "object", "properties": {}, "required": []},
+        },
+        lambda: "pong",
+    )
+    session.memory.signal_skill_switch("research")
+    _send(session, "q1", "aaaa0001")
+
+    step = {"count": 0}
+
+    def _tool_then_fail(**kwargs: Any) -> Any:
+        step["count"] += 1
+        if step["count"] == 1:
+            response = LLMResponse(
+                content="",
+                tool_calls=[ToolCall(id="call-ping", name="ping_tool", input={})],
+                stop_reason="tool_use",
+            )
+            if False:
+                yield ""
+            return response
+        session.memory.signal_skill_switch("broken_skill")
+        raise RuntimeError("provider failed after tool call")
+
+    session.loop.llm_client.generate_stream.side_effect = _tool_then_fail
+
+    with pytest.raises(RuntimeError, match="provider failed after tool call"):
+        _send(session, "run tool", "aaaa0002")
+
+    assert _user_texts(session) == ["q1"]
+    assert [m.role for m in session.memory.history] == ["user", "assistant"]
+    assert session.memory.active_skill == "research"
+    assert session.memory.apply_pending_compaction() is False
+    # Restore the normal model and confirm the next turn sees a clean history.
+    session.loop.llm_client.generate_stream.side_effect = model.generate_stream
+    assert _send(session, "run tool", "aaaa0003") == "reply to run tool"
+    assert _user_texts(session) == ["q1", "run tool"]
+
+
+def test_a_failed_turn_rebuilds_memory_from_transcript_if_compacted_mid_turn(
+    tmp_path: Path,
+) -> None:
+    session, _store, model = _session(tmp_path)
+    _send(session, "q1", "aaaa0001")
+    _send(session, "q2", "aaaa0002")
+
+    def _compact_then_fail(**_kwargs: Any) -> Any:
+        # Simulate mid-turn compaction evicting the pending user message.
+        session.memory._history = [Message(role="assistant", content="summary")]
+        raise RuntimeError("mid-turn failure after compaction")
+
+    session.loop.llm_client.generate_stream.side_effect = _compact_then_fail
+
+    with pytest.raises(RuntimeError, match="mid-turn failure after compaction"):
+        _send(session, "q3", "aaaa0003")
+
+    assert _user_texts(session) == ["q1", "q2"]
+    session.loop.llm_client.generate_stream.side_effect = model.generate_stream
+    assert _send(session, "q3", "aaaa0004") == "reply to q3"
+    assert _user_texts(session) == ["q1", "q2", "q3"]
+
+
+def test_rollback_failure_does_not_mask_the_original_turn_error(tmp_path: Path) -> None:
+    session, _store, _model = _session(tmp_path)
+    _send(session, "q1", "aaaa0001")
+
+    def _busy_then_fail(**_kwargs: Any) -> Any:
+        session.memory._compaction_in_flight = True
+        session.memory._history.append(
+            Message(role="assistant", content=session.memory._COMPACTION_PLACEHOLDER_SENTINEL)
+        )
+        raise RuntimeError("original provider error")
+
+    session.loop.llm_client.generate_stream.side_effect = _busy_then_fail
+
+    with pytest.raises(RuntimeError, match="original provider error"):
+        _send(session, "q2", "aaaa0002")
