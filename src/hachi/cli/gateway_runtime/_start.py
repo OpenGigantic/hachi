@@ -104,7 +104,8 @@ def start_agent(
             runtime._shut_down_idle_agents(opening.lock)
             return agent
         outdated = agent
-        resume_session_id = agent.snapshot_session_state().session_id or resume_session_id
+        if resume_session_id is None:  # Another conversation to resume stays that one (BB-737).
+            resume_session_id = agent.snapshot_session_state().session_id
 
 
 def _begin(runtime: _RuntimeBase, session_id: str) -> _Opening:

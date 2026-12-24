@@ -7,16 +7,22 @@ servers too, so the chats can change in the meantime.
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 
-from hachi.gateway.orchestrator import AgentSession
-from tests.integration.gateway_restarts import Gateway, World, run_gateway, sql
-from tests.integration.test_woken_tasks import serve, suspend, wait_for_status
+from hachi.core.config import get_hachi_paths
+from hachi.gateway.orchestrator import AgentSession, boot_agent
+from hachi.jobs.scheduler import Schedule, Scheduler, ScheduleStore
+from tests.integration.gateway_restarts import Gateway, World, first_run, run_gateway, sql
+from tests.integration.mcp_server import running_mcp_server
+from tests.integration.test_woken_tasks import serve, suspend, wait_for, wait_for_status
 
 _PLACES = 3
 _WAIT_SECONDS = 20.0
@@ -170,6 +176,109 @@ def test_a_chat_that_came_back_while_a_setting_is_saved_does_not_count_as_ended(
         saving.result(_WAIT_SECONDS)
 
         assert _read_ends("hello again") == [(None,)]
+
+
+def test_a_scheduled_run_that_starts_while_the_tier_is_saved_has_the_new_one(
+    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """BB-734: nobody watches such a run, and it kept the old tier until its end."""
+    note = tmp_path / "note.txt"
+    call = {"name": "write_file", "input": {"path": str(note), "content": "hello"}}
+    ready, may_go_on = threading.Event(), threading.Event()
+
+    def boot_and_wait(**options: Any) -> AgentSession:
+        agent = boot_agent(**options)
+        if not ready.is_set():
+            ready.set()
+            assert may_go_on.wait(_WAIT_SECONDS)
+        return agent
+
+    monkeypatch.setattr("hachi.cli.gateway_runtime._base.boot_agent", boot_and_wait)
+    scheduler = Scheduler(ScheduleStore(get_hachi_paths().schedules_file))
+    schedule = scheduler.add(
+        name="note", task=f"CALL {json.dumps(call)}", kind="interval", interval_seconds=86_400
+    )
+    with serve(world) as gateway:
+        gateway.runtime.update_permissions({"tier": "unrestricted"})
+        gateway.runtime.run_schedule_now(schedule.schedule_id)
+        assert ready.wait(_WAIT_SECONDS)
+
+        gateway.runtime.update_permissions({"tier": "sandbox"})
+        may_go_on.set()
+        wait_for(lambda: _outcomes(scheduler, schedule) not in ([], ["running"]), "the run ended")
+
+    assert len(world.model.requests) > 0
+    assert not note.exists()
+    assert len(sql("SELECT id FROM sessions")) == 1
+
+
+def _outcomes(scheduler: Scheduler, schedule: Schedule) -> list[str]:
+    return [str(run.outcome) for run in scheduler.runs(schedule.schedule_id)]
+
+
+@pytest.mark.usefixtures("world")
+@pytest.mark.parametrize("change", ["turn off", "delete", "add"])
+def test_a_chat_that_opens_while_a_tool_server_changes_has_the_change(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """BB-736: it still had the tools of a server that was turned off or deleted."""
+    with running_mcp_server() as server, run_gateway() as gateway, ThreadPoolExecutor() as pool:
+        shop = {"name": "shop", "transport": "http", "url": server.url}
+        changes: dict[str, Callable[[], httpx.Response]] = {
+            "turn off": lambda: gateway.http.post("/runtime/mcp/shop/disable"),
+            "delete": lambda: gateway.http.delete("/runtime/mcp/shop"),
+            "add": lambda: gateway.http.post("/runtime/mcp/register", json=shop),
+        }
+        gateway.runtime.update_permissions({"tier": "unrestricted"})
+        if change != "add":
+            changes["add"]().raise_for_status()
+        ready, may_go_on = _hold_next_agent(gateway, monkeypatch)
+
+        opening = pool.submit(gateway.open_session)
+        assert ready.wait(_WAIT_SECONDS)
+        changes[change]().raise_for_status()
+        may_go_on.set()
+        chat = opening.result(_WAIT_SECONDS)
+
+        tools = [tool["name"] for tool in gateway.runtime._agents[chat].loop.registry.get_schemas()]
+        assert any(name.startswith("shop_") for name in tools) == (change == "add")
+
+
+def test_the_conversation_to_resume_is_kept_when_a_setting_is_saved_during_the_start(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-737: `hachi run --resume` began a new, empty conversation then."""
+    earlier = first_run("my name is Ada")
+    with run_gateway() as gateway, ThreadPoolExecutor() as pool:
+        gateway.runtime._pending_resume_session_id = earlier.saved
+        ready, may_go_on = _hold_next_agent(gateway, monkeypatch)
+        opening = pool.submit(gateway.open_session)
+        assert ready.wait(_WAIT_SECONDS)
+        gateway.runtime.update_permissions({"tier": "guided"})
+        may_go_on.set()
+
+        gateway.say(opening.result(_WAIT_SECONDS), "what is my name?")
+
+    assert world.model.user_texts() == ["my name is Ada", "what is my name?"]
+
+
+@pytest.mark.usefixtures("world")
+def test_a_tier_that_an_open_chat_did_not_get_is_not_reported_as_saved_for_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BB-738: the answer was 200, and the chat kept its wider tier."""
+
+    def fail(*_args: object) -> AgentSession:
+        raise sqlite3.OperationalError("database is locked")
+
+    with run_gateway() as gateway:
+        gateway.open_chats(1)
+        monkeypatch.setattr(gateway.runtime, "_boot_session_agent", fail)
+
+        answer = gateway.http.put("/config/permissions", json={"permissions": {"tier": "sandbox"}})
+
+    assert answer.status_code == 503
+    assert "1 open chat" in answer.json()["message"]
 
 
 def _read_ends(message: str) -> list[tuple[object, ...]]:

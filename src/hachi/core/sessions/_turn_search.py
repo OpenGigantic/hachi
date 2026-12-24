@@ -20,8 +20,9 @@ from hachi.core.sessions._turn_pieces import add_pieces, create_pieces
 from hachi.core.storage import FTS_TOKENIZER, match_any_word
 
 if TYPE_CHECKING:
-    import threading
     from collections.abc import Collection, Sequence
+
+    from hachi.core.sessions._open import ConnectionLock
 
 # A user's message starts the text of each attached file with this, the file's name, and "]".
 ATTACHED_FILE = "[Attached file: "
@@ -207,7 +208,7 @@ class Turn:
 class TurnStore:
     """What the user and the assistant said in every session, searchable by its words."""
 
-    def __init__(self, conn: sqlite3.Connection, lock: threading.Lock) -> None:
+    def __init__(self, conn: sqlite3.Connection, lock: ConnectionLock) -> None:
         """Use an open ``sessions.db``, and index its messages if that was never done.
 
         Args:

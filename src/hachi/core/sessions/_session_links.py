@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from hachi.core.storage import LiveMarks
 
 if TYPE_CHECKING:
-    import threading
+    from hachi.core.sessions._open import ConnectionLock
 
 _COLUMNS = {
     "gateway_session_id": "TEXT",
@@ -76,7 +76,7 @@ class ReopenedSession:
 class SessionLinks:
     """Which gateway session each saved conversation belongs to."""
 
-    def __init__(self, conn: sqlite3.Connection, lock: threading.Lock) -> None:
+    def __init__(self, conn: sqlite3.Connection, lock: ConnectionLock) -> None:
         """Use an open ``sessions.db``, and add the link's columns if it has none.
 
         Args:
@@ -240,6 +240,10 @@ class SessionLinks:
         """
         saved = self.find(session_id)
         return saved is not None and self._open.is_held_elsewhere(saved.saved_id, least_run)
+
+    def read_open(self) -> set[str]:
+        """Return the saved ids of the conversations that an agent of any process has open."""
+        return self._open.read_held()
 
     def is_carried_on(self, saved_id: str) -> bool:
         """Return whether another agent has carried on a conversation of this store's agent.

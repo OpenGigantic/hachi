@@ -147,6 +147,7 @@ class _MCPMixin(_RuntimeBase):
 
         # --- 2. Hot-reload: connect the server live in every open chat ---
         with self._agents_lock:
+            self.settings_number += 1  # A chat that starts now can't have the server yet (BB-736).
             agents = dict(self._agents)
         live = _connect_live(agents, cfg)
         return {
@@ -219,6 +220,7 @@ class _MCPMixin(_RuntimeBase):
         # Apply live to every agent (tools appear/disappear without a restart).
         applied_live = False
         with self._agents_lock:
+            self.settings_number += 1  # A chat that starts now can still have it (BB-736).
             agents = self._every_agent()
         for agent in agents:
             if hasattr(agent, "set_mcp_tools_active"):
@@ -290,6 +292,7 @@ class _MCPMixin(_RuntimeBase):
         # 2. Tear down the live connection + tools so the inventory drops it now.
         removed_live = False
         with self._agents_lock:
+            self.settings_number += 1  # A chat that starts now can still have it (BB-736).
             agents = self._every_agent()
         for agent in agents:
             if hasattr(agent, "remove_mcp_server_live"):

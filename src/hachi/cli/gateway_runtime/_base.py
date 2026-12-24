@@ -114,7 +114,10 @@ class _RuntimeBase:
         self._revert_snapshots: dict[str, str] = {}
         self._authoring_lock = threading.Lock()
         self._schedules = ScheduleService(
-            boot_agent, on_event, lambda *ended: forget_late_writes([ended])
+            boot_agent,
+            on_event,
+            lambda *ended: forget_late_writes([ended]),
+            lambda: self.settings_number,
         )
         self.gate = TurnGate()
         self._saved_chats = SavedChats(lambda: get_hachi_paths().sessions_db)
@@ -296,14 +299,15 @@ class _RuntimeBase:
             self.gate.check()
         return agent
 
-    def _reload_agents(self) -> None:
+    def _reload_agents(self) -> int:
         """Reboot cached agents so provider changes apply to live sessions.
 
         Replacements keep each session's conversation and chat lock, so queued turns
-        use the current agent. Failed boots leave the current agent in place.
+        use the current agent. Failed boots leave the current agent in place, and are
+        counted in what this returns.
         """
         with self._reload_lock:  # The settings that were saved last win.
-            reload_agents(self)
+            return reload_agents(self)
 
     def chat(self, session_id: str, prompt: str) -> str:
         """Send *prompt* to the session's agent and return the reply.

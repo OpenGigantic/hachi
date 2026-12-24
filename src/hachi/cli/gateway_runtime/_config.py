@@ -7,6 +7,7 @@ from dataclasses import asdict
 from typing import Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
+from hachi.cli.gateway_runtime._reload import reload_for_access
 from hachi.core.config import (
     OnboardingService,
     ProviderSettings,
@@ -304,8 +305,7 @@ class _ConfigMixin(_RuntimeBase):
                 raise GatewayProtocolError(f"the permission tier can't be saved: {exc}") from exc
             _show_tier_in_force(saved)
         if tier or ask_before:
-            # An open session has the gate and the tools of the old tier and switches.
-            self._reload_agents()
+            reload_for_access(self)  # An open session has the old tier's gate and tools.
         return saved
 
     def update_memory(self, payload: dict[str, Any]) -> dict[str, Any]:

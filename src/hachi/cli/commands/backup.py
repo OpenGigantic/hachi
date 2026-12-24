@@ -262,7 +262,8 @@ def restore(
     # Guard: require explicit confirmation before overwriting live data.
     if not yes:
         confirm = typer.confirm(
-            f"This will overwrite your live Hachi data with the backup at:\n  {src}\nContinue?",
+            f"This will overwrite your live Hachi data with the backup at:\n  {src}\n"
+            "Stop every running Hachi first.\nContinue?",
             default=False,
         )
         if not confirm:

@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import sqlite3
-    import threading
     from collections.abc import Iterable, Mapping, Sequence
+
+    from hachi.core.sessions._open import ConnectionLock
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS message_turns (id INTEGER PRIMARY KEY, turn_id TEXT NOT NULL)",
@@ -27,7 +28,7 @@ ORDER BY id
 class MessageTurns:
     """The turns of saved messages. Those saved by older versions have none."""
 
-    def __init__(self, conn: sqlite3.Connection, lock: threading.Lock) -> None:
+    def __init__(self, conn: sqlite3.Connection, lock: ConnectionLock) -> None:
         """Create the table if there is none.
 
         Args:

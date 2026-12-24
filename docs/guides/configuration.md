@@ -167,6 +167,7 @@ Keep files that must stay private out of the allowed folders.
 
 When you choose a tier with `hachi config-set safety_tier`, `hachi permissions --tier`, setup, or either UI, Hachi saves it in both `settings.toml` and `device-permissions.og`.
 A choice in a UI applies to open sessions too, once the turn that is running ends.
+A scheduled run in progress also keeps the tier that it started with, so stop it if it shouldn't go on.
 Every other choice applies to the next session.
 
 If you edit one of the two files by hand and they name different tiers, Hachi uses the stricter one, because it can't tell which one you meant.

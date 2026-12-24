@@ -7655,3 +7655,77 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The commands clean up in the same way.
 - Avoid: Look for every place that starts an agent when you add a step to an agent's end.
 - Locked by: `test_a_conversation_deleted_during_its_run_stays_deleted`.
+
+### BB-732: A chat never saved again after another program had locked the database
+
+- Symptom: Another program wrote to `sessions.db` for a long time.
+  From then on, every answer of a chat ended with "Hachi couldn't save this message", although the lock was gone.
+  The daily spending cap also counted too little.
+- Root cause: A write that failed left its transaction open.
+  Such a transaction keeps the database as it was, and once another connection has written, SQLite refuses each later write.
+- Fix: The lock that guards the connection undoes a change that fails.
+  Messages that wait to be committed stay.
+- Avoid: Whoever starts a transaction ends it, also after an error.
+  Do that in the one place that every write goes through.
+- Locked by: `test_a_store_saves_again_after_the_database_was_locked`, `test_a_write_that_fails_keeps_the_messages_before_it`.
+
+### BB-733: After `hachi restore`, a running gateway kept reading the old database
+
+- Symptom: You restored a backup while the gateway was running.
+  The list still showed the old chats, new chats didn't appear in it, and soon no chat could be opened.
+- Root cause: The gateway keeps its connection to the saved chats open.
+  It opened another one only when the path of the file changed, and a restore puts another file at the same path.
+- Fix: The gateway checks whether it is still the same file.
+  The question before a restore also says to stop Hachi first.
+- Avoid: A path doesn't identify a file.
+  Compare the file itself when you keep it open.
+- Locked by: `test_a_running_gateway_has_the_chats_of_the_backup`, `test_a_running_gateway_starts_a_new_database_when_the_old_one_is_deleted`.
+
+### BB-734: A scheduled run that was starting kept the old permission tier
+
+- Symptom: You chose a stricter tier at the moment when a scheduled run started.
+  The whole run still had the wider one.
+- Root cause: The run's agent had read the settings already.
+  Chats start another agent in that case (BB-719), but schedules didn't.
+- Fix: They do too.
+- Avoid: When you fix a race in one place that starts agents, look at each of the others.
+- Locked by: `test_a_scheduled_run_that_starts_while_the_tier_is_saved_has_the_new_one`.
+
+### BB-735: The cleanup of empty chats deleted an open one
+
+- Symptom: `POST /sessions/cleanup-empty` ran while a chat was open that had no message yet.
+  None of its later answers could be saved, and the chat never appeared in the list.
+- Root cause: The cleanup took every chat without messages for an abandoned one.
+- Fix: It leaves a chat alone that any Hachi process has open.
+- Avoid: "Has no messages" can mean "not yet".
+  Ask who has it open before you delete it.
+- Locked by: `test_the_cleanup_of_empty_chats_spares_an_open_one`.
+
+### BB-736: A chat that was opening missed a change of the tool servers
+
+- Symptom: You turned off or deleted a tool server while a chat was opening.
+  The chat could still use its tools.
+  A server that you added at that moment was missing in the chat.
+- Root cause: The change was applied to the chats that were open, and the agent of this one had read the old settings already.
+- Fix: Such an agent is replaced before a message can reach it, as after any other change of the settings.
+- Avoid: Every change of a setting has to raise the settings number.
+- Locked by: `test_a_chat_that_opens_while_a_tool_server_changes_has_the_change`.
+
+### BB-737: `hachi run --resume` could begin an empty conversation
+
+- Symptom: You resumed a conversation and saved a setting while it opened.
+  Hachi didn't remember anything of the conversation.
+- Root cause: The second agent resumed what the first one had, which was a new conversation without messages.
+- Fix: The second agent resumes the same conversation as the first.
+- Avoid: To repeat a step, use its original input, not what the first try made of it.
+- Locked by: `test_the_conversation_to_resume_is_kept_when_a_setting_is_saved_during_the_start`.
+
+### BB-738: A stricter tier was reported as saved, but an open chat kept the wider one
+
+- Symptom: The agent of an open chat couldn't restart after you chose a stricter tier.
+  The answer was still a success, and the chat could do what it could before.
+- Root cause: A failed restart keeps the old agent, so that the chat stays usable.
+  Only the log said so.
+- Fix: The answer is an error, which says that the change is saved and how many chats didn't get it.
+- Avoid: When a change of what Hachi may do is applied only in part, tell the user.
+- Locked by: `test_a_tier_that_an_open_chat_did_not_get_is_not_reported_as_saved_for_it`.

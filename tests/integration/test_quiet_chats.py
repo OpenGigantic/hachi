@@ -106,6 +106,19 @@ def test_a_client_that_follows_a_resting_chat_misses_nothing() -> None:
     assert started == ["again"]
 
 
+def test_the_cleanup_of_empty_chats_spares_an_open_one(world: World) -> None:
+    """BB-735: none of its later answers could be saved."""
+    with run_gateway() as gateway:
+        chat = gateway.open_session()
+        gateway.http.delete(f"/sessions/{gateway.open_session()}").raise_for_status()
+
+        assert gateway.http.post("/sessions/cleanup-empty").json() == {"removed": 1}
+
+        assert gateway.say(chat, "hello") == "RESULT hello"
+        assert sql("SELECT content FROM messages WHERE role = 'user'") == [("hello",)]
+    assert world.model.user_texts() == ["hello"]
+
+
 @pytest.mark.usefixtures("few_places")
 def test_a_chat_without_a_message_yet_can_rest_too(world: World) -> None:
     with run_gateway() as gateway:
