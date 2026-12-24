@@ -8259,5 +8259,5 @@ The agent pays far more attention to a comment beside the function than to a doc
   The answer lacked `x-should-retry: false`, which the OpenAI SDK obeys.
 - Fix: The loop gives up when a wait doesn't fit in the turn's time, so the provider's error reaches the person.
   `plan_retry` marks an error that asked for a wait when it gives up, and the `/v1` route tells the client not to repeat.
-- Avoid: When Hachi repeats a call, tell the layers above that it did, so that they don't repeat it too.
+- Avoid: When Hachi waits for a provider, tell the layers above that it did, so that they don't wait again.
 - Locked by: `test_a_wait_that_cannot_fit_names_the_limit` and `test_a_client_does_not_repeat_by_itself_a_wait_that_hachi_gave_up`.
