@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -176,6 +177,61 @@ def test_view_image_asks_the_second_vision_model(
 
     assert _SIGHTED in result
     assert [_pictures(server) for server in servers] == [[1], [1]]
+
+
+@pytest.fixture
+def slept(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Add up the waits of Hachi and of the SDK, instead of sleeping."""
+    waits: list[float] = []
+
+    class _Clock:
+        def __getattr__(self, name: str) -> object:
+            return getattr(time, name)
+
+        def sleep(self, seconds: float) -> None:
+            waits.append(seconds)
+
+    monkeypatch.setattr("hachi.core.agent._retry_wait.pause", waits.append, raising=False)
+    monkeypatch.setattr("hachi.core.resilience.pause", waits.append)
+    monkeypatch.setattr("anthropic._base_client.time", _Clock())
+    return waits
+
+
+@pytest.mark.usefixtures("decoy")
+@pytest.mark.parametrize("asked", ["30", "60"])
+def test_view_image_waits_about_a_minute_for_a_limited_model(
+    servers: tuple[ModelServer, ModelServer],
+    chosen: ModelServer,
+    boot: Boot,
+    image: Path,
+    slept: list[float],
+    asked: str,
+) -> None:
+    """BB-813: it slept for up to 6 minutes, and no Stop could end that."""
+    for server in servers:
+        server.raw = _error(429, "Limited", **{"Retry-After": asked})
+    configure(chosen, more=MAY_READ + _name_two_vision_models(*servers))
+
+    result = _use_tool(boot(), "view_image", path=str(image))
+
+    assert "Limited" in result
+    assert int(asked) <= sum(slept) <= 70
+
+
+@pytest.mark.usefixtures("decoy")
+def test_view_image_outlasts_a_short_limit(
+    servers: tuple[ModelServer, ModelServer],
+    chosen: ModelServer,
+    boot: Boot,
+    image: Path,
+    slept: list[float],
+) -> None:
+    second = servers[1]
+    limited = _error(429, "Limited", **{"Retry-After": "20"})
+    second.scripted = lambda request: None if sum(slept) >= 20 else limited
+    configure(chosen, more=MAY_READ + _name_two_vision_models(*servers))
+
+    assert _SIGHTED in _use_tool(boot(), "view_image", path=str(image))
 
 
 @pytest.mark.usefixtures("decoy")

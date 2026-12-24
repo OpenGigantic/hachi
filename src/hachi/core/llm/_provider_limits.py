@@ -38,10 +38,10 @@ def read_retry_after(exc: Exception) -> float | None:
     value = str(headers.get("retry-after", "")).strip()
     if (seconds := _read_number(value)) is None:
         try:
-            until = parsedate_to_datetime(value)
-        except ValueError:
+            until = parsedate_to_datetime(value).astimezone(UTC)
+        except (ValueError, OverflowError):  # The second one for a date after the year 9999.
             return None
-        seconds = (until.astimezone(UTC) - datetime.now(UTC)).total_seconds()
+        seconds = (until - datetime.now(UTC)).total_seconds()
     return max(0.0, seconds)
 
 

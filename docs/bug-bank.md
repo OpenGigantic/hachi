@@ -8450,3 +8450,22 @@ The agent pays far more attention to a comment beside the function than to a doc
   `worth_waiting_for` prefers the error of a failure that may pass, by the rule of the loop, `may_pass`.
 - Avoid: When one part chooses what another part acts on, both have to use the same rule.
 - Locked by: `test_a_long_limit_of_the_second_model_does_not_end_the_wait_for_the_first` and `test_a_bad_key_of_the_second_model_does_not_hide_a_short_failure`.
+
+### BB-812: A date in the year 9999 replaced the provider's error
+
+- Symptom: With `Retry-After: Fri, 31 Dec 9999 23:59:59 -1200`, the turn ended with an `OverflowError` instead of the provider's error.
+- Root cause: In UTC, that date is in the year 10000, which Python can't hold, and `read_retry_after` caught only `ValueError`.
+- Fix: It takes such a date for a missing one.
+- Avoid: When you read a date from outside, turning it into UTC can fail too, not only reading it.
+- Locked by: `test_a_turn_gives_up_when_waiting_does_not_help`.
+
+### BB-813: view_image slept for up to 6 minutes when the vision model was limited
+
+- Symptom: With a limited Claude vision model, `view_image` waited 181 seconds when the provider asked for 30, and 361 when it asked for 60.
+  No Stop ended the wait, and the turn gives a tool only 120 seconds.
+- Root cause: The Anthropic SDK sleeps for as long as the header asks, twice in each of the 3 tries of `resilient_call`.
+  Only the loop's own calls kept it from that (BB-787).
+- Fix: `outlast_limit` repeats a call outside the loop with the waits of `plan_retry`, so they take about a minute at most.
+  An OpenAI vision model that is limited is now waited for in the same way.
+- Avoid: Look for every caller when you bound a wait, not only the one from the report.
+- Locked by: `test_view_image_waits_about_a_minute_for_a_limited_model` and `test_view_image_outlasts_a_short_limit`.

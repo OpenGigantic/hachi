@@ -7,7 +7,8 @@ ended, ``_turn_notice`` says it to a person, ``_prompt_composer`` builds the sys
 prompt, ``_tool_results`` shapes tool output for the model, ``_tool_time`` lets a tool
 take longer than the usual limit, ``_sub_agent`` runs delegated tasks,
 ``_delegation_terms`` holds the limits of one of them, ``_shortened_text`` cuts a long
-answer and says so, ``_background_calls`` keeps titles, summaries, and memory jobs under
+answer and says so, ``_retry_wait`` chooses the waits between the tries of a model call,
+``_background_calls`` keeps titles, summaries, and memory jobs under
 the spending caps, ``_direct_calls`` does so for paid calls that tools and routes make,
 ``_leases`` keeps parallel delegations off each other's write targets,
 ``_workflow_composer`` turns a request into a skill and schedule for the user to approve,
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
     from hachi.core.agent._leases import LeaseManager
     from hachi.core.agent._loop import ExecutionLoop, SuspendWorkflow, ToolRegistry
     from hachi.core.agent._prompt_composer import build_stable_base
+    from hachi.core.agent._retry_wait import outlast_limit
     from hachi.core.agent._shortened_text import fit_in_json
     from hachi.core.agent._sub_agent import (
         DEFAULT_SUB_AGENT_MODEL,
@@ -80,6 +82,7 @@ _EXPORTS = {
     "SuspendWorkflow": "_loop",
     "ToolRegistry": "_loop",
     "build_stable_base": "_prompt_composer",
+    "outlast_limit": "_retry_wait",
     "fit_in_json": "_shortened_text",
     "DEFAULT_SUB_AGENT_MODEL": "_sub_agent",
     "RoleResolver": "_sub_agent",
@@ -133,6 +136,7 @@ __all__ = [
     "delegation_terms",
     "fit_in_json",
     "make_idempotency_key",
+    "outlast_limit",
     "read_ending",
     "reports_failure",
     "seconds_to_work",

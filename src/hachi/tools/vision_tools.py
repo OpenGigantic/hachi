@@ -31,7 +31,12 @@ from urllib.parse import urlparse
 
 import httpx
 
-from hachi.core.agent import DirectSpending, SpendCapReachedError, ToolResultBlocks
+from hachi.core.agent import (
+    DirectSpending,
+    SpendCapReachedError,
+    ToolResultBlocks,
+    outlast_limit,
+)
 from hachi.core.config import read_env
 from hachi.core.llm import (
     Capability,
@@ -378,12 +383,14 @@ def _ask_vision_model(
             "Describe the image and answer the user's question concisely."
         )
         with require_pictures():  # An answer without the image is no analysis (BB-808).
-            vision_resp = spending.generate(
-                resolved.client,
-                vision_messages,
-                _vision_sys,
-                purpose="an image analysis",
-                feature="vision",
+            vision_resp = outlast_limit(
+                lambda: spending.generate(
+                    resolved.client,
+                    vision_messages,
+                    _vision_sys,
+                    purpose="an image analysis",
+                    feature="vision",
+                )
             )
         analysis = (vision_resp.content or "").strip() or "(no analysis returned)"
         return (

@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from hachi.core.llm import (
     give_up,
     is_rate_limit,
+    leave_waits_to_caller,
+    pause,
     read_wait,
     seconds_left,
     were_tries_left,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from hachi.core.llm import LLMResponse
 
 # The waits between the tries, in units of the first one. Providers count requests per
 # minute, so the waits after a rate limit last a minute together.
@@ -41,6 +48,30 @@ def plan_retry(exc: Exception, attempt: int, first_wait: float, waited: float) -
         give_up(exc)
         return None
     return wait
+
+
+def outlast_limit(ask: Callable[[], LLMResponse]) -> LLMResponse:
+    """Repeat a call outside the loop while its provider is limited, with the waits of the loop.
+
+    A Stop ends such a wait, and the SDK doesn't wait by itself (BB-813).
+
+    Args:
+        ask: Sends the call.
+
+    Raises:
+        Exception: The error of *ask*, when no wait helps, or when the waits get too long.
+    """
+    attempt, waited = 1, 0.0
+    while True:
+        try:
+            with leave_waits_to_caller():
+                return ask()
+        except Exception as exc:
+            wait = plan_retry(exc, attempt, 1.0, waited)
+            if wait is None or not (is_rate_limit(exc) or read_wait(exc) is not None):
+                raise
+        pause(wait)
+        attempt, waited = attempt + 1, waited + wait
 
 
 def describe_retry(exc: Exception, attempt: int, wait: float) -> dict[str, Any]:
