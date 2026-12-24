@@ -218,7 +218,7 @@ class Scheduler:
             interval_seconds=interval_seconds,
             cron=cron,
             timezone=timezone,
-            deliver_to=deliver_to,
+            deliver_to=deliver_to.lower(),
             webhook_url=webhook_url,
             condition_skill=condition_skill,
             created_at=now.isoformat(),

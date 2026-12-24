@@ -2866,8 +2866,10 @@ A typo in any section therefore sent the next chat to another company if its key
 
 Decided.
 The decision of Issue 7 stays for commands that only show or check something.
-Nothing that calls a model starts while the file can't be read: no chat in a terminal, a new session in the gateway, a channel, or a schedule, and no background job, title, or skill change.
-Each says which file and line is wrong, and names `hachi config-validate`.
+While the file can't be read, Hachi starts no chat in a terminal, no new session in the gateway or for a channel, and no schedule.
+It also sends nothing to a model for a background job, a title, a skill change, or speech.
+The error or the log says which file and line is wrong.
+A schedule that was due stays due.
 The gateway reports that it isn't ready.
 A session that is already open keeps the settings it started with, so its chat goes on.
 Code that calls a model or spends money reads its settings with `load_usable_config`, and `load_effective_config` stays for the rest.

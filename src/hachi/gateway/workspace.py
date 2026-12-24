@@ -166,7 +166,7 @@ def load_config() -> dict[str, Any]:
         SettingsFileError: If Hachi can't use the settings file.
     """
     ensure_workspace()
-    return load_usable_config().model_dump(mode="python", exclude_none=True)
+    return load_usable_config(get_hachi_paths()).model_dump(mode="python", exclude_none=True)
 
 
 def install_optional_skill_pack(pack_id: str) -> list[Path]:
@@ -289,10 +289,13 @@ def run_permissions_wizard(console: Console, *, from_scratch: bool = False) -> s
     Args:
         console: A rich.console.Console instance for rendering.
         from_scratch: Whether to drop the folders and rules of the current file. It stays
-            as it is until the last question is answered.
+            as it is until the new one is saved.
 
     Returns:
         The tier that was selected ('sandbox', 'guided', 'unrestricted').
+
+    Raises:
+        SettingsFileError: If settings.toml can't be read. Nothing is saved then.
     """
     from rich.panel import Panel
     from rich.prompt import Prompt
@@ -370,8 +373,13 @@ def run_permissions_wizard(console: Console, *, from_scratch: bool = False) -> s
 
     permissions_file = get_permissions_file()
     if from_scratch:
-        permissions_file.unlink(missing_ok=True)
-    save_permission_tier(tier, custom_paths, permissions_file=permissions_file)
+        # The old rules stay if the new ones can't be saved.
+        new_file = permissions_file.with_suffix(".new")
+        new_file.unlink(missing_ok=True)
+        save_permission_tier(tier, custom_paths, permissions_file=new_file)
+        new_file.replace(permissions_file)
+    else:
+        save_permission_tier(tier, custom_paths, permissions_file=permissions_file)
 
     # Confirmation
     info = TIER_INFO[tier]

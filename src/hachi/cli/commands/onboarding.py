@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
@@ -15,6 +17,7 @@ from hachi.cli.commands.gateway import (
     _SERVE_DEFAULT_PORT,
     serve,
 )
+from hachi.cli.first_run import _load_usable_settings
 from hachi.cli.launch import _launch_assistant
 from hachi.core.config import (
     DEFAULT_MODEL,
@@ -37,6 +40,9 @@ from hachi.gateway.workspace import (
     run_permissions_wizard,
     show_current_permissions,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 console = Console()
 
@@ -222,7 +228,8 @@ def permissions(
                 "Run it without other options."
             )
             raise typer.Exit(2)
-        run_permissions_wizard(console, from_scratch=True)
+        with _exit_if_not_saved():
+            run_permissions_wizard(console, from_scratch=True)
         return
 
     # The tier comes first, because it can create the file and change its folders.
@@ -247,6 +254,16 @@ def permissions(
     show_current_permissions(console)
 
 
+@contextmanager
+def _exit_if_not_saved() -> Iterator[None]:
+    """End the command with the reason when the settings file refuses a tier."""
+    try:
+        yield
+    except SettingsFileError as exc:
+        console.print(f"[red]The tier wasn't saved:[/red] {escape(exc.detail)}")
+        raise typer.Exit(1) from exc
+
+
 def _set_tier(permissions_file: Path, tier: str) -> None:
     """Save the tier for ``--tier``, and show the permissions that are now in force."""
     if tier not in ("sandbox", "guided", "unrestricted"):
@@ -255,11 +272,8 @@ def _set_tier(permissions_file: Path, tier: str) -> None:
         )
         raise typer.Exit(1)
 
-    try:
+    with _exit_if_not_saved():
         change = save_permission_tier(tier, permissions_file=permissions_file)
-    except SettingsFileError as exc:
-        console.print(f"[red]The tier wasn't saved:[/red] {escape(exc.detail)}")
-        raise typer.Exit(1) from exc
     console.print(f"[bold green]Permission tier set to:[/] {tier}")
     if change.kept:
         console.print(f"Kept your settings: {', '.join(change.kept)}.")
@@ -359,6 +373,7 @@ def setup(
 
     It keeps the provider you chose. To change it, use hachi quickstart.
     """
+    _load_usable_settings()
     ensure_workspace()
 
     service = OnboardingService()

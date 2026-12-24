@@ -11,6 +11,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile, params
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from hachi.core.agent import SpendCapReachedError
+from hachi.core.config import SettingsFileError
 from hachi.gateway.errors import error_response
 from hachi.gateway.schemas.voice import VoiceSpeakBody
 
@@ -30,6 +31,8 @@ def build_voice_router(protected_dependencies: Sequence[params.Depends]) -> APIR
 
 def _explain_refusal(exc: Exception) -> JSONResponse:
     """Answer a request that was never sent to a speech server."""
+    if isinstance(exc, SettingsFileError):
+        raise exc  # The app's handler says which file and line to fix.
     if isinstance(exc, SpendCapReachedError):
         return error_response(exc.http_status, "spend_cap_reached", str(exc))
     return error_response(503, "voice_not_configured", str(exc))
@@ -64,7 +67,7 @@ def _add_speech_routes(voice_router: APIRouter) -> None:
                     raw, filename=audio.filename or "", content_type=content_type
                 )
             )
-        except (VoiceConfigError, SpendCapReachedError) as exc:
+        except (VoiceConfigError, SpendCapReachedError, SettingsFileError) as exc:
             return _explain_refusal(exc)
         except Exception as exc:  # noqa: BLE001
             _log.warning("STT transcription failed: %s", exc)
@@ -94,7 +97,7 @@ def _add_speech_routes(voice_router: APIRouter) -> None:
                     provider=body.provider,
                 )
             )
-        except (VoiceConfigError, SpendCapReachedError) as exc:
+        except (VoiceConfigError, SpendCapReachedError, SettingsFileError) as exc:
             return _explain_refusal(exc)
         except Exception as exc:  # noqa: BLE001
             _log.warning("TTS synthesis failed: %s", exc)

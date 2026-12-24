@@ -113,6 +113,15 @@ def test_a_schedule_with_a_complete_delivery_is_saved(delivery: tuple[str, ...])
     assert _run(*SCHEDULE, *delivery).exit_code == 0
 
 
+def test_a_delivery_in_capitals_is_the_same_delivery() -> None:
+    """The command's own delivery compares the saved name exactly."""
+    _run(*SCHEDULE, "--deliver-to", "Webhook", "--webhook-url", "https://example.com/hook")
+
+    (saved,) = Scheduler(ScheduleStore(get_hachi_paths().schedules_file)).list_schedules()
+
+    assert saved.deliver_to == "webhook"
+
+
 def test_the_agent_learns_that_a_webhook_needs_an_address() -> None:
     tools = ToolRegistry()
     scheduler = Scheduler(ScheduleStore(get_hachi_paths().schedules_file))

@@ -7,6 +7,8 @@ company, and the key of that company may be in the environment.
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -16,11 +18,14 @@ from hachi.channels.router import ChannelRouter
 from hachi.channels.runner import GatewaySessionRunner
 from hachi.cli.gateway_server import _gateway_readiness_probe
 from hachi.cli.main import app
+from hachi.core.agent import ToolRegistry
 from hachi.core.config import SettingsFileError, get_hachi_paths
+from hachi.core.llm import ToolCall
 from hachi.core.runtime.job_handlers import handle_extract_fact
 from hachi.core.sessions import SessionStore
 from hachi.gateway.orchestrator import AgentSession, boot_agent
 from hachi.jobs.scheduler import Scheduler, ScheduleStore
+from hachi.tools.voice_tools import register_voice_tools
 from tests.integration.gateway_restarts import CONNECT, run_gateway
 from tests.integration.model_server import EXCHANGE, OWN_KEY, ModelServer, configure
 
@@ -154,6 +159,72 @@ def test_facts_are_not_read_by_another_model(decoy: ModelServer, chosen: ModelSe
 
     assert handle_extract_fact(session_id="s1", text=EXCHANGE) == "skipped:no_llm_client"
     assert decoy.requests == []
+
+
+def test_speech_is_not_sent(
+    decoy: ModelServer, chosen: ModelServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The environment can name a speech server, but the daily cap is in the broken file."""
+    for direction in ("STT", "TTS"):
+        monkeypatch.setenv(f"HACHI_{direction}_BASE_URL", f"{decoy.url}/v1")
+        monkeypatch.setenv(f"HACHI_{direction}_API_KEY", "speech-key")
+    recording = tmp_path / "note.wav"
+    recording.write_bytes(b"RIFF" + bytes(3_000))
+    tools = ToolRegistry()
+    register_voice_tools(tools)
+    spoken = {"text": "my private text", "path": str(tmp_path / "reply.mp3")}
+    configure(chosen, "openai-compatible", "mine")
+    with run_gateway() as gateway:
+        _break_settings(chosen)
+
+        answers = [
+            gateway.http.post("/voice/transcribe", files={"audio": recording.open("rb")}),
+            gateway.http.post("/voice/speak", json={"text": "my private text"}),
+        ]
+        said = [
+            tools.execute(ToolCall(id="1", name="speak_text", input=spoken)),
+            tools.execute(
+                ToolCall(id="2", name="transcribe_audio", input={"path": str(recording)})
+            ),
+        ]
+
+    assert decoy.requests == []
+    assert [answer.json()["code"] for answer in answers] == ["invalid_settings"] * 2
+    assert all(_names_the_line(text) for text in map(str, said))
+
+
+def test_a_schedule_that_was_due_once_stays_due(decoy: ModelServer, chosen: ModelServer) -> None:
+    """The task isn't lost: it runs once the file is repaired."""
+    scheduler = Scheduler(ScheduleStore(get_hachi_paths().schedules_file))
+    past = datetime.now(UTC) - timedelta(seconds=5)
+    scheduler.add(name="report", task="Write it.", kind="once", run_at=past.isoformat())
+    _break_settings(chosen)
+
+    result = CliRunner().invoke(app, ["schedule", "run-due"])
+
+    assert _names_the_line(result.output)
+    assert [schedule.name for schedule in scheduler.due()] == ["report"]
+    assert decoy.requests == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [("setup",), ("setup", "--permission-tier", "sandbox"), ("quickstart", "--yes")],
+    ids=" ".join,
+)
+def test_setup_says_what_is_wrong_and_changes_nothing(
+    chosen: ModelServer, command: tuple[str, ...]
+) -> None:
+    """BB-605: ``hachi setup`` ended in a traceback."""
+    _break_settings(chosen)
+    broken = get_hachi_paths().global_config_toml.read_bytes()
+
+    result = CliRunner().invoke(app, list(command))
+
+    assert isinstance(result.exception, SystemExit)
+    assert result.exit_code == 1
+    assert "line 11" in " ".join(result.output.split())
+    assert get_hachi_paths().global_config_toml.read_bytes() == broken
 
 
 def test_a_session_starts_again_once_the_file_is_repaired(

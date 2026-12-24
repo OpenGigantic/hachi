@@ -83,6 +83,21 @@ def test_a_reset_that_was_stopped_changes_nothing(work: Path) -> None:
     assert not _reads(work)
 
 
+def test_a_reset_that_cannot_be_saved_keeps_the_rules(work: Path) -> None:
+    """BB-606: the old rules were gone when settings.toml refused the new tier."""
+    save_permission_tier("unrestricted")
+    _permissions("--block", str(work))
+    before = get_hachi_paths().permissions_file.read_bytes()
+    get_hachi_paths().global_config_toml.write_text("[agent\n", encoding="utf-8")
+
+    result = _permissions("--reset", answers="1\n")
+
+    assert isinstance(result.exception, SystemExit)
+    assert result.exit_code == 1
+    assert "settings.toml" in "".join(result.output.split())
+    assert get_hachi_paths().permissions_file.read_bytes() == before
+
+
 def test_a_finished_reset_starts_from_scratch(work: Path) -> None:
     save_permission_tier("unrestricted")
     _permissions("--block", str(work))

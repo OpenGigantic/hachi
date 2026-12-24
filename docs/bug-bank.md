@@ -6280,7 +6280,8 @@ The agent pays far more attention to a comment beside the function than to a doc
   With an Anthropic key in the environment, private text went there, and without the spending caps in the file.
 - Root cause: `load_effective_config` goes on with the defaults when the file can't be parsed, and only `hachi` and `hachi run` checked the file first.
 - Fix: `load_usable_config` raises a `SettingsFileError` for such a file.
-  Every place that builds a model client or reads the caps uses it.
+  A new session, a background client, a title, a skill change, and the reading of the saved caps all use it.
+  Speech reads those caps first, so it isn't sent either, and `hachi setup` names the line instead of ending in a traceback.
 - Avoid: Read the settings with `load_usable_config` before you call a model or spend money.
 - Locked by: `tests/integration/test_broken_settings_file.py`.
 
@@ -6291,7 +6292,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   `--block` without a permissions file printed a warning and exited with status 0.
 - Root cause: Each option returned from the command after its own work, and the failures only printed a line.
 - Fix: The command applies the tier, then the allowed folder, then the blocked one, and refuses `--reset` together with them.
-  The wizard replaces the file after the last answer, and a folder that isn't saved ends in status 1.
+  The wizard replaces the file when the new one is saved, and a folder that isn't saved ends in status 1.
 - Avoid: Apply every option a person gave, or refuse the command.
   Delete the old state only when the new one is ready.
 - Locked by: `tests/unit/cli/test_permissions_command.py`.
