@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 import pytest
 
@@ -158,6 +159,33 @@ def test_a_resting_chat_still_belongs_to_its_owner() -> None:
         )
 
     assert stranger.status_code in {401, 403, 404}
+
+
+@pytest.mark.usefixtures("world", "few_places")
+def test_a_chat_that_opens_gets_the_place_of_the_one_that_rests_for_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """While that one ended, others took its place, and all the next ones (BB-714)."""
+    ends, may_end = threading.Event(), threading.Event()
+    shutdown = AgentSession.shutdown
+
+    def shut_down_slowly(agent: AgentSession, **options: Any) -> None:
+        if not ends.is_set():
+            ends.set()
+            may_end.wait(30)
+        shutdown(agent, **options)
+
+    with run_gateway() as gateway, ThreadPoolExecutor(1) as other_client:
+        gateway.open_chats(_PLACES)
+        monkeypatch.setattr(AgentSession, "shutdown", shut_down_slowly)
+        slow = other_client.submit(gateway.open_session)
+        assert ends.wait(10)
+        try:
+            gateway.open_chats(_PLACES)
+        finally:
+            may_end.set()
+
+        assert gateway.say(slow.result(timeout=30), "hello") == "RESULT hello"
 
 
 @pytest.mark.usefixtures("few_places")

@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -383,14 +384,13 @@ class GatewayControlPlane:
             history=tuple(history),
         )
 
-        if self.saved_sessions is not None:
-            self.saved_sessions.make_room()
-        with self._connections_lock:
+        session_id = str(uuid.uuid4())
+        sessions = self.saved_sessions
+        with sessions.place(session_id) if sessions else nullcontext(), self._connections_lock:
             if len(self._connections) >= self._max_active_sessions:
                 raise GatewayProtocolError(
                     f"Maximum active sessions reached ({self._max_active_sessions})."
                 )
-            session_id = str(uuid.uuid4())
             self._connections[session_id] = {
                 "client_id": req.client_id,
                 "surface": req.surface,

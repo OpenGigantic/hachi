@@ -7457,3 +7457,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: That recall also leaves out the digest of the conversation that asks.
 - Avoid: Look for every reader of the same files when you fix one of them.
 - Locked by: `test_a_chat_that_goes_on_does_not_find_its_digest_as_related_memory`.
+
+### BB-714: A chat was refused although quiet ones could rest
+
+- Symptom: When several clients opened chats at the same time and every place was taken, some got `Maximum active sessions reached`, although most of the open chats were quiet.
+- Root cause: A new chat let a quiet one rest and then took the free place, in two steps.
+  It takes about 50 ms to end an agent, and another client took the place in that time.
+- Fix: `SavedSessions.place` gives the place of the chat that rests to the one that opens, under one lock.
+- Avoid: Don't free something and take it in two steps if others wait for it too.
+- Locked by: `test_a_chat_that_opens_gets_the_place_of_the_one_that_rests_for_it`.
