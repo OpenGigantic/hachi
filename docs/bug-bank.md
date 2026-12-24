@@ -7928,6 +7928,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: A server sent only comments while it waited for the model, and then closed the connection.
   Hachi said that the model sent an empty reply, and tried neither again nor another model.
 - Root cause: The check for the end of an answer was skipped for one without any part.
-- Fix: An answer without its end was broken off, whether it has a part or not.
+- Fix: An answer that has any line, but not its end, was broken off.
+  Only one without a single line is an empty reply.
 - Avoid: Don't leave the emptiest case out of a check.
 - Locked by: `test_a_stream_that_ends_after_its_comments_was_broken_off`.
