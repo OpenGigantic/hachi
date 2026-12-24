@@ -452,6 +452,31 @@ def test_a_check_for_a_missing_value_compares_nothing(desk: _Desk) -> None:
     assert "CAST" in desk.ask("old.csv", f"SELECT * FROM ({both}) WHERE id = 101")
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH p AS ({both}) SELECT a.id FROM p a LEFT JOIN p b ON a.id = b.id WHERE b.id IS NULL",
+        "SELECT x.id FROM ({both}) x JOIN ({both}) y USING (id)",
+        "SELECT x.id FROM ({both}) x NATURAL JOIN ({both}) y",
+        "SELECT SUM(CASE WHEN id = 101 THEN 1 END) AS found FROM ({both})",
+        "SELECT SUM(101 = p.id) AS found FROM ({both}) p",
+        "SELECT '101' IN ({ids}) AS found FROM lines",
+        "SELECT number FROM lines WHERE text NOT IN ({ids})",
+        "SELECT COUNT(*) OVER (PARTITION BY id) AS found FROM ({both})",
+        "SELECT MAX(p.id) AS found FROM ({both}) p",
+    ],
+)
+def test_each_way_to_compare_is_refused_for_mixed_kinds(desk: _Desk, sql: str) -> None:
+    """BB-849: a join found nothing for 101 in one file and '101' in the other one."""
+    desk.put("old.csv", _OLD)
+    desk.put("new.csv", _NEW)
+    both = 'SELECT * FROM "old.csv" UNION ALL SELECT * FROM "new.csv"'
+
+    answer = desk.ask("old.csv", sql.format(both=both, ids=both.replace("*", "id")))
+
+    assert '"id" has numbers in one SELECT and texts in another' in answer
+
+
 def test_prices_are_compared_as_numbers(desk: _Desk) -> None:
     """BB-838: as texts, 80.50 and 80.5 were different prices."""
     desk.put("old.csv", "sku,price\nA1,80.50\nA2,7.00\n")

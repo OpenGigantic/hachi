@@ -8846,7 +8846,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Each column in a condition counted as compared.
 - Fix: Only two columns of the files with different names count as mixed, also behind a `WITH` inside of brackets, and a check for a missing value isn't a comparison.
   If the values have decimals, the advice is to compare numbers.
-- Avoid: Refuse a question only if its answer is certainly wrong.
+- Avoid: Test a check from both sides: that it refuses wrong answers, and that it lets right ones through.
 - Locked by: `test_only_the_first_select_has_to_name_a_label`, `test_columns_are_not_mixed_by_a_with_inside_of_brackets`, `test_a_check_for_a_missing_value_compares_nothing`, and `test_prices_are_compared_as_numbers`.
 
 ### BB-839: The latest phone number was refused as an amount
@@ -8945,3 +8945,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   The model gets each other fact from the message, and is told to delete those that say what the user wants forgotten.
 - Avoid: Don't guess when the result can't be undone, but show what is left and let the user or the model decide.
 - Locked by: `test_another_fact_of_the_message_stays_and_is_named`, `test_other_facts_that_say_the_same_are_forgotten_too`, and `test_the_model_learns_what_is_left_of_the_message`.
+
+### BB-849: A join of several files missed equal numbers
+
+- Symptom: "Who paid in only one month?" listed people who had paid in both, if one file also had an id such as A-7.
+  A look for a number with `IN (SELECT ... UNION ALL ...)`, with `CASE WHEN id = 101`, or with `MAX(id)` could miss it in the same way.
+- Root cause: In such a file, the ids are texts, and 101 is never the same as '101'.
+  The check looked for the column behind `WHERE` and similar words, but not behind `ON` or `USING`.
+  Until BB-838, `id IS NULL` hid that gap.
+- Fix: The check knows each place where a question compares a column: a join, `IN`, an operator, `MIN`, `MAX`, and `PARTITION BY`.
+- Avoid: Before a check gets less strict, count the wrong answers that it stops, with questions whose right answers a program knows.
+- Locked by: `test_each_way_to_compare_is_refused_for_mixed_kinds`.

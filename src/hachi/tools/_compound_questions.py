@@ -19,11 +19,11 @@ if TYPE_CHECKING:
     from collections.abc import Set as AbstractSet
 
 _OPERATORS = frozenset({"union", "except", "intersect"})
-_COMPARES = re.compile(
-    r"\b(?:distinct|where|having|group\s+by|order\s+by)\b.*", re.IGNORECASE | re.DOTALL
-)
-_ASKS_FOR_NO_VALUE = re.compile(r"\S+\s+is\s+(?:not\s+)?null\b", re.IGNORECASE)
-_ALL_ONCE = re.compile(r"\bdistinct\s+\*", re.IGNORECASE)
+# Behind these words, a question compares each column that it names.
+_COMPARE_ALL = frozenset({"distinct", "where", "having", "by", "on", "using"})
+_COMPARE_ONE = frozenset({"=", "<", ">", "!", "is", "not", "in", "between"})
+_ALL_COLUMNS = re.compile(r"\bdistinct \*|\bnatural\b")
+_ASKS_FOR_NO_VALUE = re.compile(r"\S+ is (?:not )?null\b")
 # A question that calls itself may have no end.
 _FIRST_ROWS = "SELECT * FROM part LIMIT 1000000"
 
@@ -49,12 +49,14 @@ class Compound:
         parts: Each SELECT, as a question of its own.
         columns: The names of the columns of each one, in lower case.
         is_union_all: Whether it only collects the rows, and doesn't look for equal ones.
+        is_searched: Whether a value is looked for in its rows, with ``IN``.
         outside: The question around it, or empty if there is nothing around it.
     """
 
     parts: Sequence[str]
     columns: Sequence[Sequence[str]]
     is_union_all: bool
+    is_searched: bool
     outside: str
 
     def mixes_columns(self, known: AbstractSet[str]) -> bool:
@@ -98,11 +100,22 @@ class Compound:
         return None
 
     def _compares(self, column: str) -> bool:
-        if not self.is_union_all or _ALL_ONCE.search(self.outside):
+        if not self.is_union_all or self.is_searched:
             return True
-        found = _COMPARES.search(_ASKS_FOR_NO_VALUE.sub("", self.outside))
-        words = WORD.findall(found[0]) if found else []
-        return column in {word.strip('"`[]').lower() for word in words}
+        code = " ".join(word for word, _start, _end in _read_words(self.outside))
+        if _ALL_COLUMNS.search(code):
+            return True
+        code = re.sub(r"\S+ \. ", "", code)  # Such as p.id, where p is a table.
+        code = re.sub(r"\b(?:min|max) \( ", "< ", code)  # They compare what they get.
+        words = [word.strip('"`[]') for word in WORD.findall(_ASKS_FOR_NO_VALUE.sub("", code))]
+        first = next(
+            (place for place, word in enumerate(words) if word in _COMPARE_ALL), len(words)
+        )
+        return any(
+            word == column
+            and (place > first or not _COMPARE_ONE.isdisjoint(words[max(0, place - 1) : place + 2]))
+            for place, word in enumerate(words)
+        )
 
 
 def find_compounds(db: sqlite3.Connection, sql: str) -> list[Compound]:
@@ -122,7 +135,7 @@ def find_compounds(db: sqlite3.Connection, sql: str) -> list[Compound]:
                 cursor = db.execute(f"SELECT * FROM ({part}\n) LIMIT 0")  # noqa: S608 (the question)
                 columns.append([str(column[0]).lower() for column in cursor.description])
         if len(columns) == len(parts):
-            found.append(Compound(parts, columns, level.is_union_all, outside))
+            found.append(Compound(parts, columns, level.is_union_all, level.is_searched, outside))
     return found
 
 
@@ -152,6 +165,7 @@ class _Level:
     Attributes:
         start: Where it begins.
         begin: Where the SELECT begins that is being read.
+        is_searched: Whether ``IN`` is before the bracket.
         spans: Where each SELECT before that one begins and ends.
         is_union_all: Whether each word between them was ``UNION ALL``.
         end: Where the ``ORDER BY`` or the ``LIMIT`` for all of them begins.
@@ -160,6 +174,7 @@ class _Level:
 
     start: int
     begin: int
+    is_searched: bool = False
     spans: list[tuple[int, int]] = field(default_factory=list)
     is_union_all: bool = True
     end: int | None = None
@@ -189,7 +204,7 @@ def _read_levels(sql: str) -> Iterator[tuple[_Level, str]]:
     levels = [_Level(0, 0)]
     for word, start, end in _read_words(sql):
         if word == "(":
-            levels.append(_Level(end, end))
+            levels.append(_Level(end, end, is_searched=levels[-1].before == "in"))
         elif word == ")" and len(levels) > 1:
             level = levels.pop()
             if level.close(start):

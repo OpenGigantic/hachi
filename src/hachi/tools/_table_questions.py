@@ -216,7 +216,8 @@ def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     for compound in finding.compounds:
         if mixed := compound.find_mixed_kinds(db):
             amount = "CAST(REPLACE(..., ',', '') AS REAL)"
-            conversion = amount if mixed.has_decimals else "CAST(... AS TEXT)"
+            text = "CAST(... AS TEXT), or CAST(... AS REAL) to sort numbers,"
+            conversion = amount if mixed.has_decimals else text
             message = _MIXED_KINDS.replace("{conversion}", conversion)
             return message.replace("{column}", quote(mixed.column))
     return ""
