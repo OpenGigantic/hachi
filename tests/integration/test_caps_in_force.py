@@ -77,15 +77,16 @@ def test_a_variable_that_cannot_be_a_cap_is_named_and_the_settings_still_load(
 
 
 @pytest.fixture
-def another_date(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def another_date() -> Iterator[None]:
     """Move this computer to a time zone where today's date isn't the UTC date."""
     if not hasattr(time, "tzset"):
         pytest.skip("Windows can't change the time zone of one process")
     # 14 hours ahead of UTC, or 11 behind it. Etc/GMT names have the opposite sign.
-    monkeypatch.setenv("TZ", "Etc/GMT-14" if datetime.now(UTC).hour >= 12 else "Etc/GMT+11")
-    time.tzset()
-    yield
-    monkeypatch.undo()
+    zone = "Etc/GMT-14" if datetime.now(UTC).hour >= 12 else "Etc/GMT+11"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("TZ", zone)
+        time.tzset()
+        yield
     time.tzset()
 
 
