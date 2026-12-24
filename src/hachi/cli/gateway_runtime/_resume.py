@@ -13,10 +13,12 @@ from hachi.core.runtime.resume import HonestResumeError
 from hachi.gateway.control_plane import GatewayEvent, GatewayUnavailableError
 from hachi.gateway.conversation_search import find_conversations
 from hachi.gateway.saved_sessions import NoPlaceError
+from hachi.jobs.scheduler import RunNotStartedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from hachi.core.runtime.state import ScheduledRun
     from hachi.core.sessions import ReopenedSession, SavedSession
     from hachi.gateway.control_plane import ConnectRequest
     from hachi.gateway.orchestrator import AgentSession
@@ -27,26 +29,33 @@ if TYPE_CHECKING:
 _SECONDS_BETWEEN_LOOKS = 2.0  # How often a task without a place looks for one.
 
 
-def continue_task(runtime: _RuntimeBase, session_id: str, prompt: str) -> str | None:
+def continue_task(
+    runtime: _RuntimeBase, session_id: str, prompt: str, scheduled: ScheduledRun | None = None
+) -> str | None:
     """Run the next turn of a task that waited, like a message in its conversation.
 
     Args:
         runtime: The runtime that has the conversation's agent, or can start it.
         session_id: The session of the task, by its gateway id or its saved id.
         prompt: What the task waited for.
+        scheduled: The run of a schedule that the task belongs to, if it isn't a chat's.
 
     Returns:
         The reply, or None if nothing was started, because the agent can't boot or Hachi is
         stopping.
 
     Raises:
-        HonestResumeError: If every place is taken by a chat that answers a message.
+        HonestResumeError: If every place is taken by a chat that answers a message, or
+            another scheduled run is in progress.
     """
     open_chat = runtime.open_for_task or partial(_open_without_clients, runtime)
     try:
+        if scheduled is not None:
+            with runtime.gate.message():
+                return runtime._schedules.continue_run(scheduled, prompt)
         with open_chat(session_id) as gateway_id:
             return runtime.chat(gateway_id, prompt)
-    except NoPlaceError as exc:
+    except (NoPlaceError, RunNotStartedError) as exc:
         raise HonestResumeError(str(exc), _SECONDS_BETWEEN_LOOKS) from exc
     except GatewayUnavailableError:
         return None

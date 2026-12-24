@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import sqlite3
     import threading
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS message_turns (id INTEGER PRIMARY KEY, turn_id TEXT NOT NULL)",
@@ -52,6 +52,22 @@ class MessageTurns:
         with self._lock:
             rows = self._conn.execute(_READ, (session_id, limit, opening)).fetchall()
         return self.with_tools(session_id, rows)
+
+    def read_turns(self, session_id: str, turn_ids: Sequence[str]) -> list[dict[str, Any]]:
+        """Return the messages of some turns of a session, oldest first.
+
+        Args:
+            session_id: The session.
+            turn_ids: The turns.
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT role, content FROM messages JOIN message_turns USING (id)"
+                " WHERE session_id = ? AND turn_id IN (SELECT value FROM json_each(?))"
+                " ORDER BY id",
+                (session_id, json.dumps(list(turn_ids))),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def with_tools(
         self, session_id: str, messages: Iterable[Mapping[str, Any]]

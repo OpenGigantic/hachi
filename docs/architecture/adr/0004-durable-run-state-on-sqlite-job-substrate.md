@@ -87,3 +87,8 @@ Setting `timeout_at` for these runs was the alternative.
 The sweep needs that setting and an open chat, and it queues another job every 30 seconds until the run changes.
 
 Waits for an `event` or a `webhook` still go on only after a wake.
+
+## Amendment: The run of a schedule
+
+Decided with BB-721: the `payload` of such a run names its schedule and its turns, and the schedule service carries it on.
+`docs/DECISIONS.md` has the reasons.

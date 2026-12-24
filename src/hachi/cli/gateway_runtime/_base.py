@@ -113,7 +113,9 @@ class _RuntimeBase:
         self._pending_proposals: dict[str, str] = {}
         self._revert_snapshots: dict[str, str] = {}
         self._authoring_lock = threading.Lock()
-        self._schedules = ScheduleService(boot_agent, on_event)
+        self._schedules = ScheduleService(
+            boot_agent, on_event, lambda *ended: forget_late_writes([ended])
+        )
         self.gate = TurnGate()
 
     def _replace_agent(

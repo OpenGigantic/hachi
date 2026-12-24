@@ -2911,6 +2911,7 @@ Before another one opens, the chat that was quiet the longest rests: its agent e
 That takes less than a tenth of a second, or as long as its tool servers take to start, and the client's event stream goes on where it was.
 A chat that answers a message, waits for an approval, or carries on a task doesn't rest.
 A task that wakes opens its chat like a message does, so a client can follow it and stop it (BB-708).
+If each place is taken by a chat that works, the task waits until one is free (BB-716).
 The new agent loads what an open chat keeps in its context window (BB-710).
 `HACHI_GATEWAY_MAX_SESSIONS` still limits the chats that are open at the same time, so a gateway whose chats all work refuses another one.
 
@@ -2920,3 +2921,25 @@ The same happens when a setting is saved.
 Why.
 A chat that ends after some time needs a timer and a thread, and would still allow 100 chats in one hour.
 A lower limit alone would refuse new chats sooner.
+
+## A scheduled run that waits goes on as a run, not as a chat (2026-12-24)
+
+Found.
+All runs of a schedule are saved in one conversation, and each has an agent that ends with it.
+A run that waited went on like a chat with that conversation.
+Its model got the messages of all runs, the chat stayed open, and a scheduled run at the same time overwrote what it had spent (BB-721).
+
+Decided.
+The schedule service carries on such a run, in an agent of its own that ends with the turn.
+The waiting task names its schedule and the turns of its run, by their ids, and the agent gets only those messages.
+The task doesn't hold their text, so a conversation that is deleted leaves none there.
+At most one run is in progress, a woken one included.
+If another one is, the woken run tries again every two seconds.
+The answer goes where the schedule sends its results.
+If the schedule was deleted, the task doesn't go on, and says why.
+
+What a person starts in a schedule's conversation belongs to their chat, and goes on there.
+
+Why.
+A conversation for each run would also keep the runs apart.
+But the runs of a schedule are read together, and one that runs every five minutes would fill the list of conversations.

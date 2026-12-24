@@ -19,7 +19,7 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -117,6 +117,7 @@ from hachi.core.obs.trace import TraceContext
 from hachi.core.obs.trace import bind as _bind_trace_ctx
 from hachi.core.obs.tracing import configure_from_env, span
 from hachi.core.runtime.forgetting import forget_conversations, open_stores
+from hachi.core.runtime.state import ScheduledRun
 from hachi.core.security import (
     APPROVAL_TIMEOUT_SECONDS,
     ActionApprover,
@@ -138,7 +139,7 @@ from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn, note_unsave
 from hachi.gateway._turn_totals import read_totals
 from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
-from hachi.gateway.run_wakes import timed_wake_job
+from hachi.gateway.run_wakes import timed_wake_job, wait_payload
 from hachi.gateway.schedule_runs import run_in_chat
 from hachi.gateway.shared_services import ProcessSharedServices, close_own_queue
 from hachi.gateway.skill_library import list_skills, reload_tool_servers
@@ -437,6 +438,7 @@ class AgentSession:
     _memory_provider: MemoryProvider | None = None
     surface: str = "cli"  # Where the session's messages are typed.
     _ending_since: float | None = None  # When the session was first told to end.
+    scheduled_run: ScheduledRun | None = None  # The run of a schedule that it does.
 
     def __init__(
         self,
@@ -581,7 +583,9 @@ class AgentSession:
         self._session_store = store
         self._session_id = store.start_session(model=model)
 
-    def resume_from_session(self, source_session_id: str, max_messages: int | None = None) -> int:
+    def resume_from_session(
+        self, source_session_id: str, max_messages: int | None = None, turns: Sequence[str] = ()
+    ) -> int:
         """Replay a prior session's transcript into active memory (full context reload).
 
         The bound SessionStore must already be set. The MemoryManager gets as much of the
@@ -593,6 +597,7 @@ class AgentSession:
             source_session_id: The session whose transcript to load.
             max_messages: Cap on how many recent messages to carry over, or None to let
                 the size of the model's context window decide.
+            turns: The turns to load, or none to load the newest ones.
 
         Returns:
             The number of messages seeded into memory.
@@ -600,8 +605,12 @@ class AgentSession:
         if not self._session_store:
             return 0
 
-        rows = self._session_store.get_session_messages(
-            source_session_id, max_messages or _MOST_LOADED, opening=0 if max_messages else 2
+        rows = (
+            self._session_store.turns.names.read_turns(source_session_id, turns)
+            if turns
+            else self._session_store.get_session_messages(
+                source_session_id, max_messages or _MOST_LOADED, opening=0 if max_messages else 2
+            )
         )
         seeded: list[Message] = []
         transcript: list[tuple[str, str]] = []
@@ -1427,7 +1436,7 @@ class AgentSession:
                 # resume_cursor=0: a warm wake resumes the still-live in-memory session.
                 # Precise cursor + cold-start replay are the separate deferred resume work.
                 resume_cursor=0,
-                payload={"reason": suspend.reason},
+                payload=wait_payload(self, suspend.reason, turn_id),
                 updated_at=now,
             )
             RunStateStore().upsert(run)

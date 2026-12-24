@@ -23,6 +23,7 @@ from hachi.core.runtime.state import RunStatus
 from hachi.core.runtime.store import RunStateStore
 from tests.integration.gateway_restarts import (
     COST_OF_A_TURN,
+    TOKEN,
     Gateway,
     World,
     run_gateway,
@@ -34,9 +35,9 @@ _WAIT_SECONDS = 20.0
 
 
 @contextmanager
-def serve(world: World) -> Iterator[Gateway]:
+def serve(world: World, token: str | None = TOKEN) -> Iterator[Gateway]:
     """Run a gateway that also carries on tasks, as `hachi serve` does."""
-    with run_gateway() as running:
+    with run_gateway(token) as running:
         set_active_runtime(running.runtime)
         yield running
         if world.model.hold is not None:

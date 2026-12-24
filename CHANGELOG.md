@@ -160,6 +160,9 @@ Until 1.0, a minor version can include breaking changes.
   It goes on as soon as one of them is quiet.
 - `GET /spend?session_id=...` answers only a token that may use the chat.
 - A chat that opens at the moment in which you save a stricter permission tier, or another setting, gets the new one.
+- A scheduled run that waits for an approval or a time goes on with its own task only.
+  Its answer goes where the schedule sends its results.
+- You can stop a scheduled run in its conversation, and a conversation that you delete during a run stays deleted.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

@@ -10,7 +10,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from hachi.core.events import now_iso
 
@@ -46,6 +46,20 @@ class WaitCondition(BaseModel):
     timeout_at: str | None = None
 
 
+class ScheduledRun(BaseModel):
+    """Which part of a conversation belongs to one run of a schedule.
+
+    All runs of a schedule are saved in one conversation. A run that waits goes on with its
+    own turns, and not with those of the other runs (BB-721).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    schedule_id: str
+    turns: tuple[str, ...] = Field(default=(), description="Its turns so far, oldest first")
+    request_tokens: int = Field(default=0, description="What it has used of the token ceiling")
+
+
 class RunState(BaseModel):
     """Persisted state of a single durable run."""
 
@@ -57,6 +71,12 @@ class RunState(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     detail: str = Field(default="", description="Why the last attempt didn't finish the task")
     updated_at: str
+
+    @property
+    def scheduled(self) -> ScheduledRun | None:
+        """The run of a schedule that this one carries on, or None for the task of a chat."""
+        saved = self.payload.get("scheduled")
+        return ScheduledRun.model_validate(saved) if saved else None
 
     def moved_to(self, status: RunStatus, detail: str = "") -> RunState:
         """Return this run as it is from now on.

@@ -638,3 +638,4 @@ tests/integration/test_reload_races.py,API & Gateway
 tests/integration/test_woken_quiet_chats.py,API & Gateway
 tests/integration/test_long_resting_chats.py,API & Gateway
 tests/unit/core/memory/test_restored_conversation.py,Memory & Context
+tests/integration/test_scheduled_waits.py,Jobs & Scheduling

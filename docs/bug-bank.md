@@ -7530,3 +7530,29 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: After such an agent has ended, an open chat counts as open again.
 - Avoid: An agent that never served a chat must not leave a mark on it.
 - Locked by: `test_a_chat_that_came_back_while_a_setting_is_saved_does_not_count_as_ended`.
+
+### BB-721: A scheduled run that waited went on without its own task
+
+- Symptom: A scheduled run waited for an approval or a time.
+  After the wake, its model got the tasks and answers of the schedule's other runs too, and couldn't tell which one was meant.
+  The conversation stayed open as a chat.
+  If the schedule ran at the same time, the saved cost of the conversation was too low.
+  The answer didn't go to the schedule's webhook or log.
+- Root cause: All runs of a schedule are saved in one conversation.
+  The task that waited named only that conversation, so it went on like a chat with all of it.
+- Fix: The task names its schedule and the turns of its run.
+  The schedule service carries it on in an agent of its own, one run at a time, with only those messages.
+- Avoid: A conversation can hold the work of several agents.
+  Save which part belongs to a task that goes on later.
+- Locked by: `test_a_run_goes_on_with_its_own_task_and_no_other_run`, `test_a_run_that_waits_twice_still_knows_its_task`, `test_a_woken_run_leaves_no_chat_open`, `test_a_scheduled_run_waits_for_the_woken_run_in_progress`, `test_the_answer_after_the_wake_goes_where_the_schedule_sends_it`.
+
+### BB-722: Nothing could stop a scheduled run, and it saved a deleted conversation again
+
+- Symptom: You deleted the conversation of a schedule while it ran.
+  The run went on, and its text was in the journal and the search index afterwards.
+  "Stop" answered that nothing ran.
+- Root cause: The agent of a scheduled run belongs to no open chat, and both looked only at open chats.
+- Fix: Both ask the schedule service too.
+  After a run, Hachi removes what it saved of a conversation that is gone.
+- Avoid: What stops or deletes a conversation has to reach every agent that writes to it.
+- Locked by: `test_the_stop_button_ends_a_scheduled_run`, `test_a_conversation_deleted_during_a_run_leaves_nothing_of_it`.

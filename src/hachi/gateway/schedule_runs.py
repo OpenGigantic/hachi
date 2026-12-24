@@ -8,7 +8,9 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent import TurnOutcome, read_ending
+from hachi.core.errors import HachiError
 from hachi.core.events import JOB_COMPLETED, JOB_FAILED, JOB_STARTED, now_iso
+from hachi.core.runtime.state import ScheduledRun
 from hachi.core.security import UNTRUSTED_MARK, redact_secrets
 from hachi.core.sessions import SessionStore
 from hachi.jobs.scheduler import RunNotStartedError, RunOutcome, RunResult, deliver_result
@@ -49,6 +51,11 @@ _REFUSAL = re.compile(
 _ALL_TOOL_CALLS = 500  # As many as an agent keeps.
 
 
+def conversation_of(schedule_id: str) -> str:
+    """Return the gateway id of the conversation that the runs of a schedule are saved in."""
+    return f"schedule-{schedule_id}"
+
+
 def boot_for_run(
     schedule: Schedule,
     boot: Callable[..., AgentSession],
@@ -64,17 +71,37 @@ def boot_for_run(
         boot: ``boot_agent``, or what stands in for it.
         on_event: Receives the agent's events.
     """
-    gateway_id = f"schedule-{schedule.schedule_id}"
+    gateway_id = conversation_of(schedule.schedule_id)
     saved_id = _find_conversation(gateway_id)
     agent = boot(on_event=on_event, session_id=gateway_id, resume_session_id=saved_id)
     agent.memory.reset()
     agent.surface = SCHEDULE_SURFACE
+    agent.scheduled_run = ScheduledRun(schedule_id=schedule.schedule_id)
     agent._title_generated = True
     store = agent._session_store
     if saved_id is None and store is not None and agent._session_id is not None:
         store.links.save_surface(gateway_id, SCHEDULE_SURFACE)
         store.set_session_title(agent._session_id, schedule.name)
     return agent
+
+
+def restore_run(agent: AgentSession, run: ScheduledRun) -> None:
+    """Give the agent of a run that waited what was said in this run so far.
+
+    Args:
+        agent: The agent from :func:`boot_for_run`.
+        run: The run.
+
+    Raises:
+        HachiError: If the messages aren't saved any more. Without them, the model wouldn't
+            know the task.
+    """
+    saved_id = agent._session_id or ""
+    if agent.resume_from_session(saved_id, turns=run.turns) < 2 * len(run.turns):
+        raise HachiError("What was said in this run is no longer saved, so it can't go on.")
+    agent.scheduled_run = run
+    tracker = agent.loop.cost_tracker
+    tracker.spend_scope.carry_over_request(tracker.snapshot(), run.request_tokens)
 
 
 def _find_conversation(gateway_id: str) -> str | None:
