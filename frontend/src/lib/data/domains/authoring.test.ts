@@ -14,9 +14,17 @@ vi.mock('../client', () => ({
   isNetworkError: () => false,
   API_BASE: '/api',
   authHeaders: () => ({}),
-  ApiError: class ApiError extends Error {},
+  ApiError: class ApiError extends Error {
+    constructor(
+      message: string,
+      readonly status: number,
+    ) {
+      super(message);
+    }
+  },
 }));
 
+import { ApiError } from '../client';
 import {
   applyAuthoring,
   loadAuthoringSource,
@@ -79,7 +87,7 @@ describe('loadAuthoringSource (BB-202)', () => {
     const slow = deferred<{ ok: boolean }>();
     apiSendMock.mockReturnValue(slow.promise);
     apiGetMock.mockResolvedValue({ name: 'a.og', source: 'node a, edited' });
-    const saving = saveAuthoringSource('a.og', 'node a, edited');
+    const saving = saveAuthoringSource('a.og', 'node a, edited', 'node a');
     useStore.setState({ authSel: 'b.og', authSource: B_SOURCE });
     slow.resolve({ ok: true });
     expect(await saving).toEqual({ ok: true });
@@ -128,5 +136,27 @@ describe('applyAuthoring result (BB-203)', () => {
     apiSendMock.mockRejectedValue(new Error('No pending proposal'));
     expect(await applyAuthoring('a.og')).toBe(false);
     expect(useStore.getState().authAppliedTarget).toBeNull();
+  });
+});
+
+describe('saveAuthoringSource (BB-763)', () => {
+  it('sends the text that the editor opened with', async () => {
+    apiSendMock.mockResolvedValue({ ok: true });
+    apiGetMock.mockResolvedValue({ name: 'a.og', source: 'node a, edited' });
+    await saveAuthoringSource('a.og', 'node a, edited', 'node a');
+    expect(apiSendMock).toHaveBeenCalledWith('POST', '/authoring/targets/a.og/source', {
+      content: 'node a, edited',
+      original: 'node a',
+    });
+  });
+
+  it('loads the file again when somebody else changed it', async () => {
+    apiSendMock.mockRejectedValue(new ApiError('This file changed since you opened it.', 409));
+    apiGetMock.mockResolvedValue({ name: 'a.og', source: 'node a, changed' });
+    expect(await saveAuthoringSource('a.og', 'node a, edited', 'node a')).toEqual({
+      ok: false,
+      message: 'This file changed since you opened it.',
+    });
+    expect(useStore.getState().authSource).toEqual([['', 'node a, changed']]);
   });
 });

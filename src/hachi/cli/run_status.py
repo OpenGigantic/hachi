@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import IntEnum
 
-from hachi.core.agent import TurnOutcome, what_happened
+from hachi.core.agent import TurnEnding, TurnOutcome, what_happened
 
 
 class RunStatus(IntEnum):
@@ -57,14 +57,15 @@ def run_status(outcome: TurnOutcome) -> RunStatus:
     return RunStatus.FAILED if has_failed else RunStatus.STOPPED
 
 
-def explain(outcome: TurnOutcome, *, tools_ran: bool) -> str:
+def explain(ending: TurnEnding, *, tools_ran: bool) -> str:
     """Say what happened and what to do next.
 
     Args:
-        outcome: How the turn ended. A finished turn needs no explanation.
+        ending: How the turn ended. A finished turn needs no explanation.
         tools_ran: Whether the turn used a tool, which may have changed something.
     """
-    if outcome is TurnOutcome.FINISHED:
+    if ending.outcome is TurnOutcome.FINISHED:
         return ""
-    explanation = f"{what_happened(outcome)} {_NEXT_STEPS[outcome]}"
+    next_step = "The reply says how it goes on." if ending.plan else _NEXT_STEPS[ending.outcome]
+    explanation = f"{what_happened(ending.outcome)} {next_step}"
     return f"{explanation} {TOOLS_RAN}" if tools_ran else explanation

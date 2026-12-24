@@ -24,6 +24,7 @@ from hachi.core.security._tier_rules import (
     read_rules,
     rules_for_tier,
     set_by_user,
+    split_items,
     tier_of,
     user_rules,
 )
@@ -205,6 +206,36 @@ def save_user_rule(path: Path, name: str, value: str) -> bool:
         return False
     write_permissions(path, text)
     return True
+
+
+def add_folder(path: Path, key: str, folder: str) -> list[str]:
+    """Add a folder to a list of the permissions file at *path*, unless it is there already.
+
+    Call this inside ``lock_permissions``, with a folder that ``require_one_item`` accepts.
+
+    Args:
+        path: The permissions file.
+        key: The list, which is ``allowed_paths`` or ``blocked_paths``.
+        folder: The full path of the folder.
+
+    Returns:
+        What the list had before. The file doesn't change if that is ``*`` or has the folder.
+
+    Raises:
+        GrantError: If the file has no such list, or its layout doesn't let Hachi change it.
+    """
+    config = read_rules(path).get("filesystem", PermissionNode()).config
+    if key not in config:
+        raise GrantError(
+            f"Hachi can't find {key} in the filesystem section of {path}. "
+            "Run `hachi permissions --reset` to write the file again."
+        )
+    before = split_items(config[key])
+    if before == ["*"] or folder in before:
+        return before
+    if not save_user_rule(path, f"filesystem.{key}", ", ".join([*before, folder])):
+        raise GrantError(f"Hachi can't change {path} safely, so nothing was changed.")
+    return before
 
 
 def _replace_unreadable(path: Path, tier: str, folders: list[str] | None) -> TierChange:

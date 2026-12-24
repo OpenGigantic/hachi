@@ -276,11 +276,29 @@ describe('Authoring manual edit', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Source editor'), { target: { value: 'node x' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(data.saveAuthoringSource).toHaveBeenCalledWith('deep_research.og', 'node x');
+    expect(data.saveAuthoringSource).toHaveBeenCalledWith(
+      'deep_research.og',
+      'node x',
+      SOURCE.map((l) => l[1]).join('\n'),
+    );
     const saving = screen.getByRole('button', { name: 'Saving…' }) as HTMLButtonElement;
     expect(saving.disabled).toBe(true);
     await act(async () => save.resolve({ ok: true }));
     expect(screen.queryByLabelText('Source editor')).toBeNull();
+  });
+
+  it('saves with the text it opened with after the source reloaded (BB-763)', async () => {
+    data.saveAuthoringSource.mockResolvedValue({ ok: false, message: 'This file changed.' });
+    show();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    act(() => useStore.setState({ authSource: [['', 'node changed meanwhile']] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('This file changed.');
+    expect(data.saveAuthoringSource.mock.lastCall?.[2]).toBe(SOURCE.map((l) => l[1]).join('\n'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const editor = screen.getByLabelText('Source editor') as HTMLTextAreaElement;
+    expect(editor.value).toBe('node changed meanwhile');
   });
 
   it('shows a save error you can dismiss, and stays in the editor', async () => {

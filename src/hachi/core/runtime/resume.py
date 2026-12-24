@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_DONE_MEANWHILE = "Don't repeat what this conversation shows as done since the task began to wait."
 _CUT_OFF_BEFORE = (
     "An earlier attempt to carry on was cut off, and it may have done a part of the task. "
     "Check what is already done before you repeat a step."
@@ -160,7 +161,8 @@ def _state_after(run: RunState, reply: str) -> RunState:
 
 
 def _wake_message(run: RunState, result: dict[str, Any]) -> str:
-    message = f"{RESUMED_TASK}Wait condition satisfied. Result: {result}"
+    satisfied = f"{RESUMED_TASK}Wait condition satisfied. Result: {result}"
+    message = f"{satisfied}\n{_DONE_MEANWHILE}"
     return f"{message}\n{_CUT_OFF_BEFORE}" if run.detail else message
 
 

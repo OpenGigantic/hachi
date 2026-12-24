@@ -87,9 +87,26 @@ class GatewayEvent:
 class GatewayProtocolError(ValueError):
     """Raised when a typed gateway envelope is malformed."""
 
+    http_status = 400
+
     def __init__(self, message: str, *, code: str = "protocol_error") -> None:
         super().__init__(message)
         self.code = code
+
+
+class SourceChangedError(GatewayProtocolError):
+    """Raised instead of overwriting a file that somebody changed in the meantime.
+
+    Args:
+        message: What changed, and what to do next.
+    """
+
+    http_status = 409
+
+    def __init__(
+        self, message: str = "This file changed since you opened it. Load it again."
+    ) -> None:
+        super().__init__(message, code="conflict")
 
 
 class SessionExpiredError(GatewayProtocolError):
@@ -161,7 +178,7 @@ class GatewayControlPlane:
         authoring_generate: Callable[[str, str], dict[str, Any]] | None = None,
         authoring_apply: Callable[[str], dict[str, Any]] | None = None,
         authoring_revert: Callable[[str], dict[str, Any]] | None = None,
-        authoring_save_source: Callable[[str, str], dict[str, Any]] | None = None,
+        authoring_save_source: Callable[[str, str, str | None], dict[str, Any]] | None = None,
         get_spend: Callable[[str | None], dict[str, Any]] | None = None,
         get_spend_daily: Callable[[], dict[str, Any]] | None = None,
         set_capability_enabled: Callable[[str, bool], dict[str, Any]] | None = None,
@@ -939,14 +956,15 @@ class GatewayControlPlane:
         handler = self._require_handler(self._authoring_revert, "authoring revert")
         return handler(name)
 
-    def authoring_save_source(self, name: str, content: str) -> Any:
+    def authoring_save_source(self, name: str, content: str, original: str | None = None) -> Any:
         """Persist manually edited content to a target file (POST /authoring/targets/{name}/source).
 
         CONTRACT-AUTHORING-SAVE: validates the target name, validates parse for .og files,
         and writes atomically.  Returns ``{"ok": True, "name": name}`` on success.
+        With *original*, the text that the editor loaded, it refuses to write over another one.
         """
         handler = self._require_handler(self._authoring_save_source, "authoring save source")
-        return handler(name, content)
+        return handler(name, content, original)
 
     def spend(self, session_id: str | None = None) -> Any:
         """Return spend analytics for the current or specified session (GET /spend).

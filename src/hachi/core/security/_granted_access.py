@@ -91,15 +91,16 @@ def revoke(path: Path, kind: GrantKind, item: str) -> bool:
     An item with a comma stands for its parts, because the file allows each one.
 
     Returns:
-        Whether the file changed. It doesn't when everything is allowed.
+        Whether the file changed. It doesn't when everything is allowed, or when the list
+        doesn't have the item.
 
     Raises:
         GrantError: If the file can't be read or changed.
     """
-    unwanted = {_identify(kind, part) for part in split_items(item)}
+    unwanted = split_items(item)
     with lock_permissions(path):
         allowed = _read_items(path, kind) or []
-        left = [one for one in allowed if _identify(kind, one) not in unwanted]
+        left = [one for one in allowed if not any(_is_same(kind, one, part) for part in unwanted)]
         if len(left) == len(allowed):
             return False
         _save_items(path, kind, left)
@@ -125,3 +126,18 @@ def _save_items(path: Path, kind: GrantKind, items: list[str]) -> None:
 def _identify(kind: GrantKind, item: str) -> str:
     """Return the same text for two ways to write one folder, such as ``~/work``."""
     return str(_resolve_path(item)) if kind == "folder" else item
+
+
+def _is_same(kind: GrantKind, item: str, other: str) -> bool:
+    """Return whether two items mean one folder or command.
+
+    Only the disk knows whether ``Work`` and ``work`` are one folder. If one of the two doesn't
+    exist, they are two.
+    """
+    names = _identify(kind, item), _identify(kind, other)
+    if kind == "command" or names[0] == names[1]:
+        return names[0] == names[1]
+    try:
+        return _resolve_path(item).samefile(_resolve_path(other))
+    except OSError:
+        return False

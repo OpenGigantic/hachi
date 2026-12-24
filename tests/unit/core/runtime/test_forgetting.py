@@ -8,6 +8,7 @@ import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -380,6 +381,87 @@ def test_a_deleted_conversation_takes_its_sub_agents_tasks_with_it(stores: Store
         "[analyst] [success] the weather\nResult: Done."
     ]
     assert SECRET.encode() not in records.read_bytes()
+
+
+def test_erasing_finds_a_sub_agents_task_of_an_older_version_by_its_time(stores: Stores) -> None:
+    """BB-765: until then, a delegation didn't name the turn that asked for it."""
+    first = _say(stores, "Look up the weather.")
+    second = _say_more(stores, first, "Look it up.")
+    third = _say_more(stores, second, "And this.")
+    records = get_hachi_paths().memory_records_db
+    during = {"the weather": first, SECRET: second, "the news": third}
+    for task, source in during.items():
+        stores.memory.log_delegation(
+            Delegation("analyst", task, "success", "Done.", session_id=first.session_id)
+        )
+        _set_time(records, "delegations", "created_at", ("task", task), _said_at(stores, source))
+    _learn(second, "word", "The user has a word.")
+
+    forget_fact(stores, "profile:word", erase=True)
+
+    left = [entry.text for entry in MemoryRecords(records).read_delegations(10)]
+    assert [text.split("\n")[0] for text in left] == [
+        "[analyst] [success] the news",
+        "[analyst] [success] the weather",
+    ]
+    assert SECRET.encode() not in records.read_bytes()
+
+
+def test_erasing_finds_a_waiting_task_of_an_older_version_by_its_time(stores: Stores) -> None:
+    """BB-766: until then, a run didn't name the turn that began to wait."""
+    first = _say(stores, "Wait for the mail.")
+    second = _say_more(stores, first, "Wait for this too.")
+    runs = RunStateStore()
+    for run_id, source in (("mail", first), (SECRET, second)):
+        runs.upsert(
+            RunState(
+                run_id=f"run-{source.message_id}",
+                session_id=first.session_id,
+                status=RunStatus.WAITING,
+                payload={"reason": run_id},
+                updated_at=(_said_at(stores, source) - timedelta(seconds=1)).isoformat(),
+            )
+        )
+    _learn(second, "word", "The user has a word.")
+
+    forget_fact(stores, "profile:word", erase=True)
+
+    assert {run.payload["reason"] for run in runs.waiting()} == {"mail", ""}
+    folder = get_hachi_paths().data_dir
+    assert not [file for file in folder.glob("runs.db*") if SECRET.encode() in file.read_bytes()]
+    runs.close()
+
+
+def _say_more(stores: Stores, earlier: FactSource, text: str) -> FactSource:
+    """Save the next message of a conversation, one minute after the one before it."""
+    session_id = earlier.session_id
+    stores.sessions.log_message(session_id, "user", text)
+    stores.sessions.log_message(session_id, "assistant", "Noted.")
+    message_id = stores.sessions.turns.record_origin(session_id, surface="web", tools=[])
+    assert message_id is not None
+    with closing(sqlite3.connect(get_hachi_paths().sessions_db)) as conn:
+        conn.execute(
+            "UPDATE messages SET timestamp = ? WHERE id >= ?",
+            ((_said_at(stores, earlier) + timedelta(minutes=1)).isoformat(), message_id),
+        )
+        conn.commit()
+    return FactSource(session_id, message_id)
+
+
+def _said_at(stores: Stores, source: FactSource) -> datetime:
+    said = stores.sessions.turns.find(source.session_id, source.message_id)
+    assert said is not None
+    return said.said_at
+
+
+def _set_time(
+    database: Path, table: str, column: str, where: tuple[str, str], ended_at: datetime
+) -> None:
+    """Let a record be from shortly before a turn ended."""
+    time, (key, value) = (ended_at - timedelta(seconds=5)).isoformat(), where
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute(f"UPDATE {table} SET {column} = ? WHERE {key} = ?", (time, value))  # noqa: S608
+        conn.commit()
 
 
 def test_a_deleted_conversation_takes_its_paused_runs_with_it(stores: Stores) -> None:

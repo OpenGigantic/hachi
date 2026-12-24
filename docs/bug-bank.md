@@ -7935,3 +7935,109 @@ The agent pays far more attention to a comment beside the function than to a doc
   Only one without a single line is an empty reply.
 - Avoid: Don't leave the emptiest case out of a check.
 - Locked by: `test_a_stream_that_ends_after_its_comments_was_broken_off`.
+- Avoid: Canceling something has to stop its work, not only its record.
+- Locked by: `test_canceling_a_task_stops_its_turn`, `test_canceling_a_task_that_waits_leaves_the_answer_in_progress`, and `work.test.ts`.
+
+### BB-760: A timed task whose wake was lost waited forever
+
+- Symptom: A task waited until 17:00, and nothing happened at 17:00 or after a restart.
+  This happened when Hachi was killed, or the disk was full, between saving the task and saving its wake.
+- Root cause: The task and its wake are in two databases, so one can be saved without the other.
+  Nothing looked for a task without a wake.
+  The recovery at the start of a chat is off by default (`[jobs] durable_handlers`), and it queues nothing either.
+- Fix: Each start of the gateway queues the wake of a timed task that has none.
+  It leaves out a task that was cut off, and one from version 0.4.0, which never woke a task.
+- Avoid: When two databases have to agree, let the start of Hachi repair what a crash left between the two writes.
+- Locked by: `test_a_task_that_lost_its_job_goes_on_after_the_next_start`, `test_a_start_leaves_one_job_for_each_task`, and `test_a_start_does_not_begin_a_task_that_nobody_expects`.
+
+### BB-761: A task that couldn't be saved said that it was waiting
+
+- Symptom: Hachi was to go on with a task later, and `runs.db` was locked or the disk was full.
+  The answer said that the task was waiting, but it never went on and `GET /runs` didn't have it.
+- Root cause: The code that saves a suspended task logged each error and went on.
+  It also put saving the task, queuing its wake, and telling listeners into one `try`, so nobody could say what had failed.
+- Fix: The answer ends with a note that says that the task won't go on by itself, or only after the next start if just its wake wasn't saved.
+  The notice in a chat then leaves out the advice to reply 'continue'.
+- Avoid: When Hachi can't keep a promise that its answer makes, say so in that answer.
+- Locked by: `test_a_task_that_was_not_saved_says_so` and `test_a_task_without_a_wake_says_when_it_goes_on`.
+
+### BB-762: A task that waited for a time asked for a reply, and then was done twice
+
+- Symptom: A task waited until 17:00, and the chat said "Reply 'continue' once that is done."
+  You replied, and Hachi did the task.
+  At 17:00 it started another turn for the same task.
+- Root cause: The notice of a suspended turn was written when nothing carried on a task by itself, and it stayed when BB-685 changed that.
+  The wake message told the model to go on without a word about what had happened since.
+- Fix: The gateway adds to the answer when Hachi goes on by itself, and the notice then doesn't ask for a reply.
+  A process without the gateway, such as `hachi run --once`, names `hachi serve`.
+  The wake message tells the model not to repeat what the conversation shows as done.
+  A message in the chat still doesn't end the task, because it can be about something else.
+- Avoid: When Hachi begins to do something by itself, look for each text that asks the user to do it.
+- Locked by: `test_a_timed_task_says_that_it_goes_on_by_itself`, `test_a_reply_to_a_timed_task_is_known_when_its_time_comes`, and `test_a_task_that_waits_says_who_carries_it_on`.
+
+### BB-763: The web UI's editor undid a change that was made meanwhile
+
+- Symptom: The editor was open with `device-permissions.og`.
+  You blocked a folder in a terminal, and then saved something else in the editor.
+  The folder was open again, and nothing said so.
+- Root cause: BB-664 put the editor's write under the lock of the file, but the text in the browser was older than the lock.
+- Fix: The editor sends the text that it loaded.
+  If the file has another text by then, nothing is saved and the answer is 409.
+  Applying a generated change and undoing it compare the file in the same way.
+- Avoid: A lock protects only what happens under it.
+  When a person edits a copy, compare the original with the file before you write.
+- Locked by: `test_the_editor_does_not_undo_what_changed_since_it_was_opened`, `test_undoing_a_proposal_does_not_undo_a_later_change`, `authoring.test.ts`, and `Authoring.test.tsx`.
+
+### BB-764: A folder that was blocked in the editor stayed open in open chats
+
+- Symptom: You blocked a folder, or chose a stricter tier, in the web UI's editor.
+  An open chat still read the folder and wrote files, and only a new chat obeyed.
+- Root cause: The routes that change access reload the agents of the open chats, but the editor only read the skills again.
+- Fix: Saving, applying, or undoing a change of `device-permissions.og` in the editor reloads the agents of the open chats too.
+  If one can't restart, the answer says so, and saving again tries it again.
+- Avoid: When a file decides what Hachi may do, let each way to save it take the same last step.
+- Locked by: `test_a_change_in_the_editor_counts_in_a_chat_that_is_already_open` and `test_saving_in_the_editor_again_reaches_the_chat_that_could_not_restart`.
+
+### BB-765: Erasing a message left what a sub-agent was asked and answered
+
+- Symptom: You deleted a fact with its messages, or erased the forgotten messages.
+  `GET /subagents/reports` still showed the task that the message had led to, and the answer.
+  A longer answer also stayed as a fact in `core_memory.og`.
+- Root cause: Erasing changed `sessions.db` and the jobs, but not the log of delegated tasks.
+  An entry named its conversation and not its turn, so nothing could find it.
+- Fix: An entry names the turn that asked for it.
+  Erasing a message deletes the entries of its turn, and the facts that were made of their answers.
+  An entry from an older version is found by its time: after the turn before, and until the end of this one.
+- Avoid: When a store keeps text that comes from a message, keep with it which turn it is from.
+- Locked by: `test_an_erased_message_takes_the_tasks_of_its_sub_agents_with_it`, `test_erasing_finds_a_sub_agents_task_of_an_older_version_by_its_time`, and `test_the_records_of_an_older_version_stay_readable`.
+
+### BB-766: Erasing a message left the reason of a task that waits
+
+- Symptom: You erased a message whose task waited for something.
+  `runs.db` still had the sentence that the model had written about it, such as "Clara confirms the word ...".
+- Root cause: BB-683 removed that text only when the whole conversation was deleted.
+- Fix: Erasing a message clears the reason of the task that its turn began.
+  The task itself stays and goes on, because nothing reads the saved reason, and to erase a text isn't to stop a task.
+- Avoid: When you find one more place that keeps a text, look at each way to remove it: the conversation, the fact, and the message.
+- Locked by: `test_an_erased_message_takes_the_reason_of_its_waiting_task_with_it` and `test_erasing_finds_a_waiting_task_of_an_older_version_by_its_time`.
+
+### BB-767: `hachi permissions --block` wrote to a section that nothing reads
+
+- Symptom: `device-permissions.og` had another section with a `blocked_paths=` line above `filesystem`.
+  After `hachi permissions --block`, the command said "Added", and Hachi could still open the folder.
+- Root cause: The command searched for the first line that starts with `blocked_paths=`, in any section.
+  The settings page already used a function that knows the sections and reads the file again before it saves.
+- Fix: The command uses the same function.
+  If the file can't hold the change, the command says so and ends with exit status 1.
+- Avoid: Say that a rule was saved only after the code that enforces it has read it back.
+- Locked by: `test_a_folder_goes_into_the_section_that_the_gate_reads` and `test_a_folder_that_no_list_can_take_is_a_failure`.
+
+### BB-768: Removing an allowed folder with other capitalization did nothing
+
+- Symptom: The file allowed `/Users/you/Work`, and you removed `/Users/you/work`.
+  The answer was `ok`, and Hachi could still use the folder.
+- Root cause: The names were compared as text, and on most Macs and on Windows both mean the same folder.
+- Fix: A folder is also removed if the disk says that both names are the same folder.
+  If nothing matches, the answer has `modified: false`, and the web UI says that the folder wasn't on the list.
+- Avoid: Ask the file system whether two paths are the same, and tell the person when a change found nothing to change.
+- Locked by: `test_a_folder_is_removed_by_each_name_that_means_it`, `test_another_folder_that_looks_alike_stays`, and `config.test.ts`.

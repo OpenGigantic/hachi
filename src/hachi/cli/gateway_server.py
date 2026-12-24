@@ -28,6 +28,7 @@ from hachi.core.config import (
 )
 from hachi.core.security import create_default_secret_store
 from hachi.gateway.control_plane import GatewayControlPlane, GatewayHTTPServer
+from hachi.gateway.run_wakes import queue_missing_wakes
 from hachi.gateway.workspace import ensure_workspace
 
 if TYPE_CHECKING:
@@ -431,7 +432,9 @@ def _start_gateway_server(
 def _start_wake_worker(plane: GatewayControlPlane) -> None:
     """Start the wake queue's worker, because no chat may be open when a task's time comes."""
     try:
-        plane.resolve_wake_queue()
+        queue = plane.resolve_wake_queue()
+        if queue is not None:
+            queue_missing_wakes(queue)
     except (sqlite3.Error, OSError):  # Hachi starts without it.
         logger.warning("Could not start the worker for tasks that wait", exc_info=True)
 

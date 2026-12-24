@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from hachi.core.memory._records import Delegation, LoggedDelegation, MemoryRecords
     from hachi.core.memory._writer import MemoryWriter
     from hachi.core.providers import Embedder
+    from hachi.core.sessions import TurnSpan
 
 logger = logging.getLogger(__name__)
 
@@ -236,6 +237,21 @@ class FTS5MemoryProvider(MemoryProvider):
         removed = int(self._memory_writer.forget_sessions(session_ids, with_facts=with_facts))
         self._overwrite_forgotten()
         return removed
+
+    def forget_delegations(self, span: TurnSpan) -> list[str]:
+        """Remove the tasks that a turn gave to sub-agents, and what was learned from them.
+
+        The facts go first, because only the log says which ones they are.
+        """
+        if self._records is None:
+            return []
+        learned = {f"core_memory:{fact_name(fact)}" for fact in self._records.read_facts_of(span)}
+        facts = self.read_facts_of([span.session_id]) if learned else {}
+        gone = {fact_id: text for fact_id, text in facts.items() if fact_id in learned}
+        for fact_id in gone:
+            self.forget_fact(fact_id)
+        self._records.forget_turn(span)
+        return list(gone.values())
 
     def _overwrite_forgotten(self) -> None:
         """Take what facts that are gone said out of the search index's file."""

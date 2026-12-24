@@ -6,12 +6,16 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+import httpx
 import pytest
 
+from hachi.core.config import get_hachi_paths
 from tests.integration.gateway_restarts import Gateway, pending, run_gateway, set_tier
 from tests.integration.model_server import ModelServer, configure
 
 pytestmark = pytest.mark.usefixtures("decoy")
+
+_EDITOR = "/authoring/targets/device-permissions.og"
 
 
 def _runs_without_asking(
@@ -110,5 +114,97 @@ def test_nothing_is_loaded_again_when_the_item_was_already_there(chosen: ModelSe
         gateway.open_session()
         boots = len(gateway.runtime.boots)
         gateway.http.post("/config/permissions/commands", json={"command": "git"})
+
+        assert len(gateway.runtime.boots) == boots
+
+
+def _save_in_the_editor(gateway: Gateway, _server: ModelServer, text: str) -> httpx.Response:
+    loaded = gateway.http.get(_EDITOR).json()["source"]
+    return gateway.http.post(f"{_EDITOR}/source", json={"content": text, "original": loaded})
+
+
+def _generate_and_apply(gateway: Gateway, server: ModelServer, text: str) -> httpx.Response:
+    server.title = text  # What the stand-in answers when a request doesn't stream.
+    gateway.http.post(f"{_EDITOR}/generate", json={"prompt": "Change it."}).raise_for_status()
+    return gateway.http.post(f"{_EDITOR}/apply", json={})
+
+
+def _undo_a_change(gateway: Gateway, server: ModelServer, text: str) -> httpx.Response:
+    file = get_hachi_paths().permissions_file
+    before = file.read_text(encoding="utf-8")
+    file.write_text(text, encoding="utf-8")
+    _generate_and_apply(gateway, server, before)
+    return gateway.http.post(f"{_EDITOR}/revert", json={})
+
+
+@pytest.mark.parametrize("save", [_save_in_the_editor, _generate_and_apply, _undo_a_change])
+@pytest.mark.parametrize("change", ["block", "tier"])
+def test_a_change_in_the_editor_counts_in_a_chat_that_is_already_open(
+    chosen: ModelServer,
+    tmp_path: Path,
+    change: str,
+    save: Callable[[Gateway, ModelServer, str], httpx.Response],
+) -> None:
+    """BB-764: the open chat still used a folder that the file blocked."""
+    configure(chosen, "openai-compatible", "mine")
+    work = tmp_path / "work"
+    work.mkdir()
+    set_tier("guided", work)
+    text = get_hachi_paths().permissions_file.read_text(encoding="utf-8")
+    new = {"block": ("blocked_paths=", f"blocked_paths={work}, "), "tier": ("guided", "sandbox")}
+    write = {"path": str(work / "new.txt"), "content": "text"}
+
+    with run_gateway() as gateway:
+        chat = gateway.open_session()
+        save(gateway, chosen, text.replace(*new[change])).raise_for_status()
+
+        chosen.calls = [{"name": "write_file", "input": write}]
+        gateway.say(chat, "Go on.")
+
+    assert not (work / "new.txt").exists()
+
+
+def test_saving_in_the_editor_again_reaches_the_chat_that_could_not_restart(
+    chosen: ModelServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configure(chosen, "openai-compatible", "mine")
+    work = tmp_path / "work"
+    work.mkdir()
+    set_tier("guided", work)
+    call = _read(work)
+
+    def _fail(*_args: object) -> None:
+        raise OSError("Too many open files")
+
+    with run_gateway() as gateway:
+        chat = gateway.open_session()
+        loaded = gateway.http.get(_EDITOR).json()["source"]
+        blocked = loaded.replace("blocked_paths=", f"blocked_paths={work}, ")
+        body = {"content": blocked, "original": loaded}
+        with monkeypatch.context() as patch:
+            patch.setattr(gateway.runtime, "_boot_session_agent", _fail)
+            failed = gateway.http.post(f"{_EDITOR}/source", json=body)
+        assert failed.status_code == 503
+        assert "Save it again" in failed.text
+
+        gateway.http.post(f"{_EDITOR}/source", json=body).raise_for_status()
+
+        chosen.calls = [call()]
+        gateway.say(chat, "Go on.")
+    assert "Permission Denied" in chosen.requests[-1]["body"]
+
+
+def test_a_skill_saved_in_the_editor_leaves_the_open_chats_alone(chosen: ModelServer) -> None:
+    configure(chosen, "openai-compatible", "mine")
+    set_tier("guided")
+
+    with run_gateway() as gateway:
+        gateway.open_session()
+        boots = len(gateway.runtime.boots)
+        targets = gateway.http.get("/authoring/targets").json()
+        skill = next(target["name"] for target in targets if target["kind"] == "skill")
+        source = gateway.http.get(f"/authoring/targets/{skill}").json()["source"]
+        url = f"/authoring/targets/{skill}/source"
+        gateway.http.post(url, json={"content": f"{source}\n"}).raise_for_status()
 
         assert len(gateway.runtime.boots) == boots

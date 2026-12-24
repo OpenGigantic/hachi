@@ -105,6 +105,13 @@ class InMemoryJobQueue(JobQueue):
             jobs.sort(key=lambda j: j.created_at, reverse=True)
             return jobs[:limit]
 
+    def find_unfinished(self, handler_name: str) -> list[Job]:
+        """Return each job of a handler that runs now or is still to run, at any time."""
+        unfinished = (JobStatus.PENDING, JobStatus.RUNNING)
+        with self._lock:
+            jobs = list(self._jobs.values())
+        return [j for j in jobs if j.handler_name == handler_name and j.status in unfinished]
+
     def get_failed_jobs(self, limit: int = 20) -> list[Job]:
         """Fetch failed jobs."""
         with self._lock:

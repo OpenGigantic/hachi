@@ -188,6 +188,15 @@ Until 1.0, a minor version can include breaking changes.
 - The Test button checks the server that chats use, also when `OPENAI_BASE_URL` names it.
 - An answer keeps its text when it has unusual line separators in it, and a key that a server repeats in an error is never shown.
 - Tools without arguments, and several tool calls at once, work with more model servers.
+- A task that waits for a time goes on after the next start of Hachi, even if Hachi was killed or the disk was full just as the task began to wait.
+- If Hachi can't save a task that waits, the answer says that the task won't go on by itself.
+- The notice of a task that waits for a time says when Hachi goes on by itself, instead of asking you to reply 'continue'.
+- The web UI's editor no longer overwrites a file that changed since you opened it.
+- A change of the permissions in the web UI's editor applies to open chats too.
+- Erasing a message also erases what its sub-agents were asked and answered.
+- Erasing a message also erases why its task waits, and the task still goes on.
+- `hachi permissions --block` and `--allow` change the section that Hachi reads, also if another section has a line with the same name.
+- Removing an allowed folder also works with other capitalization, if the disk treats both names as one folder.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
