@@ -635,3 +635,4 @@ tests/integration/test_quiet_chats.py,API & Gateway
 tests/integration/test_token_ceiling.py,LLM & Providers
 tests/integration/test_full_disk.py,API & Gateway
 tests/integration/test_reload_races.py,API & Gateway
+tests/integration/test_woken_quiet_chats.py,API & Gateway

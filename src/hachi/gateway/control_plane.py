@@ -584,7 +584,10 @@ class GatewayControlPlane:
                 identity instead of staying ownerless.
         """
         session_id = self.get_or_create_session(session_key, owner_token_hash=owner_token_hash)
-        return self.send_message(session_id=session_id, prompt=prompt)
+        with self.running_turns.answer({session_id}, None):  # A chat that answers doesn't rest.
+            if self.saved_sessions is not None:
+                self.saved_sessions.resume(session_id, owner_token_hash)
+            return self.send_message(session_id=session_id, prompt=prompt)
 
     def close_session(self, session_id: str) -> dict[str, Any]:
         normalized_session_id = session_id.strip()

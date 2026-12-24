@@ -6,6 +6,7 @@ import logging
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextlib import AbstractContextManager
 from dataclasses import asdict
 from itertools import chain
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -101,6 +102,9 @@ class _RuntimeBase:
         self._resuming: dict[str, Future[AgentSession | None]] = {}  # Same guard.
         self._retiring_agents: dict[object, list[tuple[AgentSession, str, str]]] = {}
         self._reload_lock = threading.Lock()
+        # Opens the chat of a task that waited. The control plane sets it, so that the chat
+        # counts as open (BB-708).
+        self.open_for_task: Callable[[str], AbstractContextManager[str]] | None = None
         # Set by _start_gateway_server so the first session boot resumes it.
         self._pending_resume_session_id: str | None = None
         # Authoring state: pending patches and revert snapshots, per instance.

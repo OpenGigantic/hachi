@@ -66,12 +66,17 @@ def test_the_hachi_that_has_the_chat_open_carries_on_its_task(gateway: Gateway) 
     _wait_until_done(gateway, run)  # The other process is gone, and nothing is lost.
 
 
-def test_a_chat_that_can_not_carry_on_its_task_does_not_hold_it_up(gateway: Gateway) -> None:
+def test_a_chat_that_can_not_carry_on_its_task_does_not_hold_it_up(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
     """A chat of `hachi channel` can stay open for months, and it takes no wakes."""
+    monkeypatch.setenv("HACHI_GATEWAY_MAX_SESSIONS", "1")
+    gateway: Gateway = request.getfixturevalue("gateway")
     set_active_runtime(gateway.runtime)
     session = gateway.open_session()
     run, saved = _suspend(gateway, session), _saved_id(gateway, session)
-    gateway.runtime.close_connection(session)
+    gateway.open_session()  # So the first chat rests.
+    assert session not in gateway.runtime._agents
     with _open_in_another_process(saved, run=0):
         gateway.http.post(f"/runs/{run}/wake").raise_for_status()
 

@@ -155,6 +155,32 @@ class SavedSessions:
         if not started:
             raise GatewayUnavailableError("The session could not be resumed. Try again.")
 
+    @contextmanager
+    def open_for_task(self, session_id: str) -> Iterator[str]:
+        """Keep a chat open while a task that waited in it goes on.
+
+        The chat counts as open, so a client can follow the task, stop it, and delete the chat.
+
+        Args:
+            session_id: The session of the task, by its gateway id or its saved id.
+
+        Yields:
+            The gateway id.
+
+        Raises:
+            GatewayUnavailableError: If the chat can't be opened now, or was closed or deleted.
+        """
+        saved = self._runtime.find_saved_session(session_id)
+        gateway_id = saved.gateway_id if saved else session_id
+        with self._plane.running_turns.answer({session_id, gateway_id}, None):
+            try:
+                self.resume(gateway_id, None)
+            except GatewayProtocolError as exc:
+                raise GatewayUnavailableError(str(exc)) from exc
+            if not self.is_live(gateway_id):
+                raise GatewayUnavailableError("The chat of the task was closed or deleted.")
+            yield gateway_id
+
     def make_room(self) -> None:
         """Let the chats that were quiet the longest rest, so that another one can open.
 

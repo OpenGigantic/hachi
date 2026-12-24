@@ -124,6 +124,27 @@ def test_a_sender_in_a_channel_keeps_the_conversation(world: World) -> None:
     assert world.model.user_texts() == ["my name is Ada", "what is my name?"]
 
 
+@pytest.mark.usefixtures("few_places")
+def test_a_chat_can_go_to_rest_right_before_a_message_from_a_channel(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The message found the chat open, and then failed (BB-708)."""
+    with run_gateway() as gateway:
+        gateway.plane.complete_chat("my name is Ada", session_key="telegram:1")
+        find = gateway.plane.get_or_create_session
+
+        def find_and_be_late(session_key: str, *, owner_token_hash: str | None = None) -> str:
+            found = find(session_key, owner_token_hash=owner_token_hash)
+            gateway.open_chats(_PLACES)
+            return found
+
+        monkeypatch.setattr(gateway.plane, "get_or_create_session", find_and_be_late)
+
+        gateway.plane.complete_chat("what is my name?", session_key="telegram:1")
+
+    assert world.model.user_texts() == ["my name is Ada", "what is my name?"]
+
+
 @pytest.mark.usefixtures("world", "few_places")
 def test_a_resting_chat_still_belongs_to_its_owner() -> None:
     with run_gateway() as gateway:

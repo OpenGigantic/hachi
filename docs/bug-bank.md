@@ -7392,6 +7392,19 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When something isn't saved, tell the person in the same place where they would look for it.
 - Locked by: `tests/integration/test_full_disk.py`.
 
+### BB-708: Nobody could see or stop a task that woke in a resting chat
+
+- Symptom: A task woke in a chat that rested, or after a restart.
+  Its events didn't reach the client, Stop did nothing, and `GET /sessions/{id}` said that the chat had expired.
+  You deleted the chat, and the task went on and wrote the deleted text to the disk again.
+  Agents that a wake had started never rested.
+- Root cause: The wake started the agent in the runtime only, and the control plane, which holds the open chats, didn't know of it.
+- Fix: A task that wakes opens its chat through the control plane, like a message.
+  If every place is taken by a chat that answers, the job tries again a little later.
+  A message from a channel also marks its chat as busy before it looks for the agent.
+- Avoid: Open a chat in one way only, whoever sends the message.
+- Locked by: `tests/integration/test_woken_quiet_chats.py`, `test_a_chat_can_go_to_rest_right_before_a_message_from_a_channel`.
+
 ### BB-709: A saved setting could replace a chat's conversation with an empty one
 
 - Symptom: You saved a setting while a chat that had rested was opening again.

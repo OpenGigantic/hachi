@@ -50,15 +50,18 @@ def test_it_goes_on_after_a_restart_when_no_chat_is_open(world: World) -> None:
     assert len(world.model.requests) == 2
 
 
-def test_it_goes_on_when_the_agent_of_its_chat_has_ended(world: World) -> None:
+@pytest.mark.usefixtures("world")
+def test_it_goes_on_when_the_agent_of_its_chat_has_ended(monkeypatch: pytest.MonkeyPatch) -> None:
     """The agent takes its worker with it, as after a scheduled run."""
+    monkeypatch.setenv("HACHI_GATEWAY_MAX_SESSIONS", "1")
     with _start_hachi() as (runtime, http):
         session = http.post("/sessions", json=CONNECT).json()["session_id"]
         at = datetime.now().astimezone() + timedelta(seconds=1.5)
         call = {"name": "core_suspend_workflow", "input": _wait_until(at)}
         prompt = {"prompt": f"CALL {json.dumps(call)}"}
         http.post(f"/sessions/{session}/messages", json=prompt).raise_for_status()
-        runtime.close_connection(session)
+        http.post("/sessions", json=CONNECT).raise_for_status()  # So the first chat rests.
+        assert session not in runtime._agents
 
         _wait_until_done()
 
