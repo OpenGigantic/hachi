@@ -11,6 +11,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -292,10 +293,12 @@ def test_a_full_gateway_answers_with_an_error_to_retry(
     script: _Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HACHI_GATEWAY_MAX_SESSIONS", "1")
-    script.steps = [_Step("hello")]
-    with run_gateway() as gateway:
-        gateway.open_session()
+    script.steps = [_Step("hello", holds=True)]
+    with run_gateway() as gateway, ThreadPoolExecutor() as clients:
+        clients.submit(gateway.post, gateway.open_session(), "a long one")
+        assert script.is_waiting.wait(_PATIENCE)
         response = _post(gateway, stream=True)
+        script.is_ended.set()
 
     assert (response.status_code, response.json()["error"]["code"]) == (503, "too_many_sessions")
     assert "x-should-retry" not in response.headers

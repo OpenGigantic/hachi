@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future
+from functools import partial
 from typing import TYPE_CHECKING
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
@@ -11,6 +12,8 @@ from hachi.gateway.control_plane import GatewayEvent, GatewayUnavailableError
 from hachi.gateway.conversation_search import find_conversations
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hachi.core.sessions import SavedSession
     from hachi.gateway.control_plane import ConnectRequest
     from hachi.gateway.orchestrator import AgentSession
@@ -134,6 +137,25 @@ class _ResumeMixin(_RuntimeBase):
             with self._agents_lock:
                 del self._resuming[session_id]
         return agent
+
+    def release_quiet_agent(self, gateway_id: str) -> Callable[[], object] | None:
+        """Take the agent of a conversation out of use, unless it answers a message.
+
+        Args:
+            gateway_id: The conversation, by its gateway id.
+
+        Returns:
+            What ends the agent, which can take a moment, or None if it stays.
+        """
+        with self._agents_lock:
+            agent = self._agents.get(gateway_id)
+            session_lock = self._chat_locks.get(gateway_id)
+            if agent is None or session_lock is None or session_lock.locked():
+                return None
+            del self._agents[gateway_id], self._chat_locks[gateway_id]
+            self._session_lifecycle_tokens.pop(gateway_id, None)
+            self._retiring_agents.setdefault(session_lock, []).append((agent, gateway_id, "rest"))
+        return partial(self._shut_down_idle_agents, session_lock)
 
     def rehydrate_session(self, session_id: str) -> AgentSession | None:
         """Restore a session for a run that waited, in the agent that its clients use.

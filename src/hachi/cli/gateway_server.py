@@ -17,6 +17,7 @@ from rich.panel import Panel
 from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import _apply_quick_setup_if_needed, _pre_flight_check
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, resident_worker, set_active_runtime
+from hachi.cli.open_files import allow_open_files
 from hachi.cli.stop_signals import finish_first, ignore_repeats, stop_as_with_ctrl_c
 from hachi.core.config import (
     default_api_key_env_for,
@@ -397,6 +398,7 @@ def _start_gateway_server(
     # _resolve_gateway_auth_token already raises OSError for non-loopback without a token,
     # but we call it here unconditionally so the error is clear and happens pre-server-start.
     auth_token = _resolve_gateway_auth_token(host)
+    allow_open_files()
     runtime = _InProcessGatewayRuntime() if attach_runtime else None
     # When resuming, capture the session id so the first on_connect call replays it.
     if runtime is not None and resume_session_id is not None:

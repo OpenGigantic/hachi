@@ -325,9 +325,13 @@ def test_resumed_sessions_count_toward_the_session_limit(
 ) -> None:
     first, second = first_run(), first_run()
     monkeypatch.setenv("HACHI_GATEWAY_MAX_SESSIONS", "1")
-    with run_gateway() as gateway:
-        gateway.say(first.gateway, "second")
+    world.model.hold = threading.Event()
+    with run_gateway() as gateway, ThreadPoolExecutor() as clients:
+        busy = clients.submit(gateway.say, first.gateway, "second")
+        assert gateway.runtime.boot_started.wait(timeout=20)
         refused = gateway.post(second.gateway, "second")
+        world.model.hold.set()
+        assert busy.result(timeout=30) == "RESULT second"
         assert gateway.runtime.boots == [first.gateway]
     assert refused.status_code == 400
     assert "Maximum active sessions" in refused.json()["message"]
