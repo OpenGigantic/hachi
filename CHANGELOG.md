@@ -107,6 +107,7 @@ Until 1.0, a minor version can include breaking changes.
 - A skill edit that the model didn't finish is refused, instead of being offered as the whole new file.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
+- Saving a setting or closing the chat while a resumed task runs no longer leaves the old tool servers running, and a closed chat gets its digest.
 
 ## 0.4.0 - 2026-12-23
 

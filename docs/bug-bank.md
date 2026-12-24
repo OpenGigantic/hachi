@@ -6895,3 +6895,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   A skill edit needs a whole answer (`is_whole`), and an empty or declined summary gives the usual line about compacted context.
 - Avoid: Before you store or apply what a model wrote, check that it wrote it to the end.
 - Locked by: `tests/integration/test_answers_without_room.py`, `test_a_file_that_the_model_did_not_finish_is_not_offered`, and `test_a_summary_that_the_model_did_not_write_leaves_no_blank`.
+
+### BB-680: A setting that was saved during a resumed task left half of the old agent running
+
+- Symptom: After you saved a setting or closed the chat while a resumed task ran, the log said `Agent shutdown failed` and `cannot join current thread`.
+  The tool servers, threads, and open files of the old agent stayed, and a closed chat got no end and no digest.
+- Root cause: A resumed task runs in the agent's own job worker, and the end of its turn shuts a replaced or closed agent down from that thread.
+  `ResidentWorkerThread.stop` then waited for its own thread, which raises, so no later step of the shutdown ran.
+- Fix: `stop` returns at once when the worker's own thread calls it, and the thread ends after the job.
+- Avoid: A job can end the agent that runs it, so nothing in a shutdown may wait for the thread that calls it.
+  Test a job through the real worker, not from a thread of the test.
+- Locked by: `tests/integration/test_woken_tasks.py`.

@@ -268,11 +268,16 @@ class ResidentWorkerThread:
     def stop(self, timeout: float = 2.0) -> None:
         """Take no further job, and wait for the one that runs.
 
+        A job can end the agent that runs it. Then this returns at once, and the thread
+        ends after that job (BB-680).
+
         Args:
             timeout: How long to wait at most, counted from the first request to stop. So
                 threads that were all asked before share the time (BB-584).
         """
         self.request_stop()
+        if threading.current_thread() is self._thread:
+            return
         asked_at = self._stop_requested_at or time.monotonic()
         self._thread.join(timeout=max(0.0, asked_at + timeout - time.monotonic()))
         logger.debug("ResidentWorkerThread stopped (alive=%s)", self._thread.is_alive())
