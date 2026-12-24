@@ -15,6 +15,7 @@ from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, set_active_runti
 from hachi.cli.gateway_server import _start_gateway_server
 from hachi.core.runtime.state import RunStatus
 from hachi.core.runtime.store import RunStateStore
+from hachi.jobs import SQLiteJobQueue
 from tests.integration.gateway_restarts import CONNECT, TOKEN, Gateway, World, run_gateway
 
 _WAIT_SECONDS = 20.0
@@ -75,6 +76,18 @@ def test_a_task_that_was_woken_before_its_time_does_not_go_on_twice(
     assert len(world.model.requests) == 2
 
 
+def test_a_deleted_chat_leaves_no_job_for_its_time(world: World, gateway: Gateway) -> None:
+    _suspend_for(gateway, gateway.open_session(), seconds=3_600)
+    [run] = gateway.http.get("/runs").json()["runs"]
+    queue = SQLiteJobQueue(recover=False)
+    assert _wake_jobs(queue) == [run["session_id"]]
+
+    gateway.http.delete(f"/sessions/{run['session_id']}").raise_for_status()
+
+    assert _wake_jobs(queue) == []
+    queue.shutdown()
+
+
 def test_the_model_learns_that_a_time_is_unusable(world: World, gateway: Gateway) -> None:
     session = gateway.open_session()
 
@@ -95,6 +108,11 @@ def _suspend_for(gateway: Gateway, session: str, seconds: float) -> datetime:
 
 def _wait_until(at: datetime) -> dict[str, str]:
     return {"reason": "Remind me", "wait_kind": "time", "wait_key": at.isoformat()}
+
+
+def _wake_jobs(queue: SQLiteJobQueue) -> list[str | None]:
+    """Return the chat of each job that carries on a task."""
+    return [job.session_id for job in queue.get_recent_jobs() if job.handler_name == "resume_run"]
 
 
 @contextmanager
