@@ -55,6 +55,7 @@ if TYPE_CHECKING:
         resolve_available_models,
     )
     from hachi.core.llm._cost import (
+        CostSnapshot,
         CostTracker,
         clamp_nonnegative_cost_delta,
         known_pricing,
@@ -137,6 +138,7 @@ _EXPORTS = {
     "_OPENAI_COMPAT_PRESETS": "_client",
     "create_llm_client": "_client",
     "resolve_available_models": "_client",
+    "CostSnapshot": "_cost",
     "CostTracker": "_cost",
     "clamp_nonnegative_cost_delta": "_cost",
     "known_pricing": "_cost",
@@ -188,6 +190,7 @@ __all__ = [
     "BackgroundModelError",
     "BaseLLMClient",
     "Capability",
+    "CostSnapshot",
     "CostTracker",
     "DailyBudget",
     "LLMNotConfiguredError",
