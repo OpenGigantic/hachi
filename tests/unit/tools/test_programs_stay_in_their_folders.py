@@ -715,6 +715,7 @@ def test_another_refused_command_names_the_tool_that_calculates(computer: _Compu
     assert "query_file counts" in computer.run("cd sub && LC_ALL=C sort a.txt | uniq -c")
     assert "query_file counts" in computer.run("for f in *.txt; do wc -l $f; done")
     assert "query_file counts" in computer.run("sed -n '1,3p' note.txt | sort -i")
+    assert "query_file counts" in computer.run("sort a.txt >> b.txt")
 
 
 @pytest.mark.parametrize(
@@ -726,6 +727,9 @@ def test_another_refused_command_names_the_tool_that_calculates(computer: _Compu
         ("find . -type f -exec sed -i 's/a/b/g' {} +", "edit_file replaces"),
         ("for f in *.txt; do sed -i '' 's/a/b/' $f; done", "edit_file replaces"),
         ("perl -pi -e 's/a/b/' note.txt", "edit_file replaces"),
+        ("echo '2026-12-05,bus,120' >> list.csv", "edit_file with its last line"),
+        ("printf 'milk\\n' >> list.txt", "edit_file with its last line"),
+        ("python3 -c \"open('list.csv', 'a').write('x')\"", "edit_file with its last line"),
         ("find . -name '*.docx' | head", "find_files finds files by name"),
         ("npm install && npm test", ""),
         ("docker ps | grep web", ""),

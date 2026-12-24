@@ -8810,3 +8810,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: After a turn that changed a schedule, the model is told to leave the reminder out and to save only other facts.
 - Avoid: Don't keep the same thing in two places when a person can change only one of them.
 - Locked by: `test_a_reminder_is_not_taken_for_a_fact`.
+
+### BB-835: To add a line to a list, the model asked to run Python
+
+- Symptom: For "Bus ticket for 120 on 5 December", sarvam-105b tried `echo ... >> list.csv` and then `python3 -c`, which needs an approval, or can't run at all.
+- Root cause: The refusal of `>>` named no tool, although `edit_file` can add a line.
+- Fix: The refusal of `echo` or `printf` with `>>`, and of Python that opens a file to append, says how to add lines with `edit_file`.
+- Avoid: When Hachi refuses the first idea for an everyday task, name the way that works.
+- Locked by: `test_advice_fits_the_refused_command`.

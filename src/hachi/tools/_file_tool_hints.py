@@ -23,6 +23,12 @@ _REPLACE = (
     "edit_file replaces a text in a file and leaves everything else as it is, with replace_all "
     "in every place. Call it once for each file."
 )
+# Such as echo >> list.csv, or the same in Python.
+_APPENDS = re.compile(r"^\s*(?:echo|printf)\b[^|]*>>|\bopen\([^)]*,\s*['\"]a")
+_APPEND = (
+    "To add lines at the end of a file, read the file, and call edit_file with its last line as "
+    "old_text, and with that line and the new ones as new_text."
+)
 _LIST = "find_files finds files by name, or by words in them."
 _CALCULATE = (
     "query_file counts, sums, sorts, filters, and compares what is in files, and finds "
@@ -44,6 +50,8 @@ def suggest_file_tool(command: str) -> str:
     """
     if _REPLACES.search(command):
         return _REPLACE
+    if _APPENDS.search(command):
+        return _APPEND
     if _PROGRAMS_THAT_LIST.match(command):
         return _LIST
     if _PROGRAMS_FOR_FILES.match(command):
