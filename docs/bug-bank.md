@@ -8653,3 +8653,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   For `AEST-10AEDT`, it still finds no zone with summer time, because the dates of the USA are in the winter of Australia.
 - Avoid: When nothing fits exactly, take what is closest, and not the first that fits in one respect.
 - Locked by: `test_a_rule_without_dates_gets_a_zone_with_summer_time`.
+
+### BB-820: A picture that was loaded again wasn't always sent again
+
+- Symptom: After one error about the credit of the account, `view_image` never asked the provider about that file again, also after the credit was back.
+  When the model loaded four pictures again in one step, it saw only the last one, and needed four steps for all.
+  After a sub-agent had used the same model, a refused picture was sent once more.
+- Root cause: `PictureMemory` counted the pictures of a chat to notice a new one, and gave only the last one another try.
+  Each call of `view_image` is a chat of its own with one picture, so the count never changed.
+- Fix: Each message that brings pictures counts as loading them, once.
+  All pictures of a message that the memory hasn't seen get another try.
+- Avoid: Don't derive an event from a count.
+  Two chats, or a shortened one, can have the same count.
+- Locked by: `test_all_pictures_that_are_loaded_again_in_one_step_are_sent_again`, `test_view_image_asks_the_provider_in_each_call`, and `test_a_sub_agent_does_not_bring_refused_pictures_back`.

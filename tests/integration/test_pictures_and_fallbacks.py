@@ -253,3 +253,33 @@ def test_view_image_says_why_no_vision_model_took_the_picture(
 
     assert _BLIND not in result
     assert _REASON in result
+
+
+@pytest.mark.usefixtures("decoy")
+@pytest.mark.parametrize("then", ["in the same turn", "after a new message"])
+@pytest.mark.parametrize("both", [False, True])
+def test_view_image_asks_the_provider_in_each_call(
+    servers: tuple[ModelServer, ModelServer],
+    chosen: ModelServer,
+    boot: Boot,
+    image: Path,
+    then: str,
+    both: bool,
+) -> None:
+    """BB-820: after one error about the credit, no call for that file was sent any more."""
+    first, second = servers
+    first.scripted = lambda request: None
+    first.answer = first.title = _SIGHTED
+    first.raw = _error(400, "Your credit balance is too low")
+    vision = _name_two_vision_models(first, second)
+    configure(chosen, more=MAY_READ + (vision if both else vision.replace(', "gpt-4o"]', "]")))
+    session = boot()
+    result = _use_tool(session, "view_image", path=str(image))
+    assert ("credit balance" in result) != both
+
+    first.raw = None
+    if then == "after a new message":
+        session.chat("I bought more credit.")
+
+    assert _SIGHTED in _use_tool(session, "view_image", path=str(image))
+    assert (_pictures(first), _pictures(second)) == ([1, 1], [1] if both else [])

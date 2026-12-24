@@ -12,6 +12,7 @@ from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
+from weakref import WeakValueDictionary
 
 import anthropic
 import httpx
@@ -158,6 +159,8 @@ class PictureMemory:
         self._doubted: frozenset[str] = frozenset()
         # How many messages of the person and how many loaded pictures the chat had last.
         self._seen = (0, 0)
+        # The messages whose pictures were noted as loaded, by their id, while they exist.
+        self._carriers: WeakValueDictionary[int, Message] = WeakValueDictionary()
 
     def takes(self, messages: Sequence[Message]) -> bool:
         """Return whether a request has every picture of the chat, as far as is known."""
@@ -225,12 +228,19 @@ class PictureMemory:
         """Return each picture of a chat once, in the order in which they were last loaded.
 
         A new message gives the resting pictures another try, and loading a picture again
-        gives that one another try.
+        gives that one another try. Each message that brings pictures loads them, so a call
+        of ``view_image`` does too, which is a chat of its own (BB-820).
         """
-        loaded = _find_pictures(messages)
+        loaded: list[str] = []
+        again: list[str] = []
+        for message in messages:
+            pictures = _find_pictures(message)
+            loaded += pictures
+            if pictures and self._carriers.get(id(message)) is not message:
+                self._carriers[id(message)] = message
+                again += pictures
         seen = (sum(map(_is_from_person, messages)), len(loaded))
-        if seen != self._seen:
-            again = loaded[-1:] if seen[1] != self._seen[1] else []
+        if seen != self._seen or again:
             self._usual, self._now = self._usual.forget(again), self._now.forget(again)
             self._seen = seen
         return list(dict.fromkeys(reversed(loaded)))[::-1]
@@ -403,15 +413,14 @@ def find_urls(request: Sequence[dict[str, Any]]) -> list[str]:
     return [part["image_url"]["url"] for each in parts for part in each if "image_url" in part]
 
 
-def _find_pictures(messages: Sequence[Message]) -> list[str]:
-    """Return the digest of each picture, as often as it was loaded, beginning with the oldest."""
+def _find_pictures(message: Message) -> list[str]:
+    """Return the digest of each picture in a message, in the same order."""
     found: list[str] = []
 
     def _note(url: str) -> None:
         found.append(_digest(url))
 
-    for message in reversed(messages):
-        _put_notes(message.content, _note)
+    _put_notes(message.content, _note)
     return found[::-1]
 
 
