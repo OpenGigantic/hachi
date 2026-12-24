@@ -690,6 +690,29 @@ def test_a_denial_says_what_works_without_a_person(computer: _Computer, command:
     assert "without approval" not in computer.run("cat ../.keys/id")
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 -c 'import reportlab'",
+        "python3 make_invoice_pdf.py",
+        "which pandoc || which libreoffice",
+        "pandoc letter.md -o letter.docx",
+    ],
+)
+def test_a_refused_try_at_a_document_names_the_way_that_works(
+    computer: _Computer, command: str
+) -> None:
+    """BB-791: sarvam-105b tried up to 30 programs, and ended at its token limit without a file."""
+    for answer in (computer.run(command), computer.call("run_shell_script", script=command)):
+        assert "save a .html file" in answer
+        assert "query_file" not in answer
+
+
+def test_another_refused_command_names_the_tool_that_calculates(computer: _Computer) -> None:
+    assert "query_file counts" in computer.run("sort note.txt | uniq -c")
+    assert "query_file counts" in computer.run("python3 -c 'print(1)'")
+
+
 def test_a_person_who_says_no_has_the_last_word(computer: _Computer) -> None:
     computer.decision = "deny"
 

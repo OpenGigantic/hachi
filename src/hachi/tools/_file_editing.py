@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import codecs
 import re
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.errors import HachiError
+from hachi.tools._text_formats import find_format_problem
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-_LINE_END = re.compile("\r?\n")
+_LINE_END = re.compile("(?:\r\n|\r|\n)")
 
 # prose: off
 EDIT_FILE_SCHEMA: dict[str, Any] = {
@@ -63,12 +65,16 @@ def read_editable(path: Path) -> str:
         EditError: If it isn't UTF-8 text.
         OSError: If it can't be read.
     """
+    data = path.read_bytes()
     try:
-        return path.read_bytes().decode("utf-8")
+        return data.decode("utf-8")
     except UnicodeDecodeError as exc:
+        if problem := find_format_problem(path):
+            raise EditError(problem) from exc
+        is_text = b"\0" not in data or data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+        advice = " write_file can write the whole text again." if is_text else ""
         raise EditError(
-            f"'{path}' isn't UTF-8 text, so a part of it can't be replaced. "
-            "write_file can write the whole text again."
+            f"'{path}' isn't UTF-8 text, so a part of it can't be replaced.{advice}"
         ) from exc
 
 
@@ -92,8 +98,9 @@ def replace_passage(text: str, old: str, new: str, *, everywhere: bool) -> tuple
         raise EditError("old_text is empty. Give the passage to replace.")
     if old_lines == new_lines:
         raise EditError("old_text and new_text are the same, so there is nothing to change.")
-    passage = re.compile(_LINE_END.pattern.join(re.escape(line) for line in old_lines))
-    places = sum(1 for _ in passage.finditer(text))
+    passage = _LINE_END.pattern.join(re.escape(line) for line in old_lines)
+    # A look ahead also finds a place that begins inside another one.
+    places = sum(1 for _ in re.finditer(f"(?={passage})", text))
     if places == 0:
         raise EditError(
             "old_text isn't in the file. Read the file again, and copy the passage exactly, "
@@ -110,4 +117,4 @@ def replace_passage(text: str, old: str, new: str, *, everywhere: bool) -> tuple
         own_end = _LINE_END.search(place.group())
         return (own_end.group() if own_end else usual_end).join(new_lines)
 
-    return passage.sub(_fill_in, text), places
+    return re.subn(passage, _fill_in, text)

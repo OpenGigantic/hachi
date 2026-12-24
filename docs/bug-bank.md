@@ -8313,3 +8313,26 @@ The agent pays far more attention to a comment beside the function than to a doc
   `plan_retry` marks an error that asked for a wait when it gives up, and the `/v1` route tells the client not to repeat.
 - Avoid: When Hachi waits for a provider, tell the layers above that it did, so that they don't wait again.
 - Locked by: `test_a_wait_that_cannot_fit_names_the_limit` and `test_a_client_does_not_repeat_by_itself_a_wait_that_hachi_gave_up`.
+
+### BB-791: Asked for a document in an office format, Hachi made none, and could ruin one
+
+- Symptom: Asked to write a letter as a Word document, an invoice as a PDF, or a budget as an Excel file, sarvam-105b made no usable file in 8 of 9 runs.
+  It tried up to 30 programs one after the other, and most runs ended at the token limit.
+  `write_file` also accepted plain text for `letter.docx`, which Word can't open, and `edit_file` told the model to do that to an existing document.
+- Root cause: No tool said that Hachi writes only plain text, or what works instead.
+  The refusal of a program recommended `query_file`, whatever the program was for.
+- Fix: `write_file` and `edit_file` refuse a file whose format isn't plain text, and name a `.html` or `.csv` file as the way that works.
+  `suggest_file_tool` gives the same advice when a refused command is about a document.
+  With that, 9 of 9 runs end with a file that opens, and the answer says which.
+- Avoid: When you refuse something, name what works for that task, at the place where the model meets the refusal.
+- Locked by: `test_a_document_is_not_replaced_with_plain_text`, `test_a_new_document_is_not_made_of_plain_text`, `test_a_refused_try_at_a_document_names_the_way_that_works`.
+
+### BB-792: edit_file took overlapping places for one, and missed old line ends
+
+- Symptom: In `(0, 0, 0)`, `edit_file` replaced the first `0, 0` without saying that the passage is there twice.
+  A passage across lines wasn't found in a file whose lines end with a lone carriage return, although `read_file` showed it.
+- Root cause: The places were counted with a search that goes on after each hit.
+  Only `\n` and `\r\n` counted as line ends.
+- Fix: `replace_passage` counts with a look ahead, and every line end that `read_file` turns into a line feed matches one.
+- Avoid: Count overlapping places when a passage has to be unique.
+- Locked by: `test_places_that_overlap_count_as_more_than_one`, `test_a_passage_across_old_line_ends_is_found`.

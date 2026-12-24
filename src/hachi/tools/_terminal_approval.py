@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from hachi.core.security import AskBefore, InteractivePermissionGate, PermissionResult, SwitchGate
+from hachi.tools._file_tool_hints import suggest_file_tool
 from hachi.tools._terminal_path_guard import check_terminal_paths, names_another_repository
 from hachi.tools._terminal_workspace_guard import (
     WorkspaceGate,
@@ -17,8 +18,7 @@ from hachi.tools._terminal_workspace_guard import (
 _CHANGED = "Permission Denied: a path changed while the request was waiting."
 _STILL_WORKS = (
     "Nobody can approve it now. The file tools, and commands such as ls, cat, head, and find, "
-    "work without approval. query_file counts, sums, sorts, and filters what is in a file, "
-    "and finds duplicates."
+    "work without approval."
 )
 
 
@@ -70,8 +70,8 @@ def _denial(result: PermissionResult) -> str | None:
     return None if result.allowed else f"Permission Denied: {result.reason}"
 
 
-def _command_denial(gate: TerminalGate, result: PermissionResult) -> str | None:
-    """Return the denial of a command, with what works instead if nobody could be asked.
+def _command_denial(gate: TerminalGate, result: PermissionResult, command: str) -> str | None:
+    """Return the denial of *command*, with what works instead if nobody could be asked.
 
     Without that, a model takes the denial for the end of the task (BB-512).
     """
@@ -79,7 +79,7 @@ def _command_denial(gate: TerminalGate, result: PermissionResult) -> str | None:
     was_asked = isinstance(gate, InteractivePermissionGate) and gate.can_ask()
     if denied is None or result.final or was_asked or gate.tier != "guided":
         return denied
-    return f"{denied} {_STILL_WORKS}"
+    return f"{denied} {_STILL_WORKS} {suggest_file_tool(command)}"
 
 
 def _switch_result(gate: TerminalGate, command: str, cwd: str) -> PermissionResult:
@@ -90,7 +90,7 @@ def _switch_result(gate: TerminalGate, command: str, cwd: str) -> PermissionResu
 
 def _denial_by_rules(gate: TerminalGate, command: str, cwd: str) -> str | None:
     """Return why the rules refuse *command*, without asking anyone."""
-    denied = _command_denial(gate, gate.check_command(command, cwd))
+    denied = _command_denial(gate, gate.check_command(command, cwd), command)
     denied = denied or check_terminal_paths(gate, command, cwd)
     return denied or _denial(check_workspace(gate, command, cwd))
 
@@ -168,7 +168,7 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
         return TerminalVerdict(_denial(workspace))
     reasons = [*review.concerns, *(item.reason for item in (workspace, switch) if not item.allowed)]
     asked = gate.check_command(command, cwd, list(dict.fromkeys(reasons)))
-    denied = _command_denial(gate, asked)
+    denied = _command_denial(gate, asked, command)
     if denied is not None:
         return TerminalVerdict(denied)
     # Check again: during the wait, a path may have become a link to a blocked folder, or the
@@ -198,9 +198,9 @@ def shell_script_denial(gate: TerminalGate, shell: str, script: str, cwd: str) -
     text = f"{shell}\n{script}"
     if isinstance(gate, InteractivePermissionGate) and not isinstance(gate, SwitchGate):
         concerns = [] if switch.allowed else [switch.reason]
-        denied = _command_denial(gate, gate.check_command(text, cwd, concerns))
+        denied = _command_denial(gate, gate.check_command(text, cwd, concerns), script)
     else:
-        denied = _command_denial(gate, gate.check_command(shell)) or _ask_about(
+        denied = _command_denial(gate, gate.check_command(shell), script) or _ask_about(
             switch, gate, text, cwd
         )
     return denied or _changed_since(switch, gate, script, cwd)

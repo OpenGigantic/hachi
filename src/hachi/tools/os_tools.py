@@ -45,6 +45,7 @@ from hachi.tools._native_commands import (
     program_name,
     resolve_operand,
 )
+from hachi.tools._text_formats import find_format_problem
 
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
 _SHOWN_NAME_CHARS = 80
@@ -132,6 +133,8 @@ def _raw_write_file(path: str, content: str) -> str:
         target = _normalize_user_path(path)
         if target.exists() and not target.is_file():
             return f"Error: '{target}' is not a regular file."
+        if problem := find_format_problem(target):
+            return f"Error: {problem}"
         target.parent.mkdir(parents=True, exist_ok=True)
         is_converted = target.is_file() and not is_utf_8(target)
 
@@ -293,6 +296,8 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[...
             return _TOO_LARGE_TO_WRITE
         if normalized.exists() and not normalized.is_file():
             return f"Error: '{normalized}' is not a regular file."
+        if problem := find_format_problem(normalized):
+            return f"Error: {problem}"
         failure = _take_snapshot(checkpoints, normalized, "write_file")
         return failure or _raw_write_file(str(normalized), content)
 
@@ -471,7 +476,9 @@ def _make_guarded_run_shell_script(gate: Any) -> Callable[..., str]:
 WRITE_FILE_SCHEMA = {
     "name": "write_file",
     "description": "Write string content to a local file. Will overwrite the file if it already "
-    "exists, and will create parent directories if needed.",
+    "exists, and will create parent directories if needed. It writes plain text only. When the "
+    "user wants a Word document or a PDF, write a .html file, which Word opens and a browser "
+    "prints as a PDF. For a spreadsheet, write a .csv file, which Excel opens. Tell the user so.",
     "input_schema": {
         "type": "object",
         "properties": {
