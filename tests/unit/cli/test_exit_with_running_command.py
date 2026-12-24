@@ -32,7 +32,7 @@ def test_a_command_that_still_runs_is_explained(
         loop.shutdown()
 
     shown = " ".join(capsys.readouterr().out.split())
-    assert shown == "A command is still running. Hachi closes when it has finished."
+    assert shown == "A tool is still running. Hachi closes when it has finished."
 
 
 def test_nothing_is_said_when_every_command_has_finished(

@@ -5920,9 +5920,9 @@ The agent pays far more attention to a comment beside the function than to a doc
   The tests sent only one signal.
 - Fix: After the first stop signal, others do nothing for 3 seconds.
   One that comes later ends Hachi at once.
-  `hachi run` says that a command is still running.
+  `hachi run` says that a tool is still running.
 - Avoid: Expect the same signal more than once, and try a real shell in a real window.
-- Locked by: `test_a_second_signal_does_not_cut_the_end_short`, `test_a_running_command_is_named_and_a_later_signal_ends_it_all`.
+- Locked by: `test_a_second_signal_does_not_cut_the_end_short`, `test_a_running_tool_is_named_and_a_later_signal_ends_it_all`.
 
 ### BB-548: With `[routing]`, changing the model had no effect
 

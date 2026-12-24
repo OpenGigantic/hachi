@@ -358,7 +358,7 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
 def _say_what_still_runs(
     threads: list[threading.Thread], say: Callable[[str], None] = console.print
 ) -> None:
-    """Explain the wait when a command outlives the turn that was stopped.
+    """Explain the wait when a tool outlives the turn that was stopped.
 
     Python exits when these threads have ended, so a running tool isn't cut off halfway.
     """
@@ -368,7 +368,7 @@ def _say_what_still_runs(
             continue
         thread.join(max(deadline - time.monotonic(), 0))
         if thread.is_alive():
-            say("A command is still running. Hachi closes when it has finished.")
+            say("A tool is still running. Hachi closes when it has finished.")
             return
 
 
