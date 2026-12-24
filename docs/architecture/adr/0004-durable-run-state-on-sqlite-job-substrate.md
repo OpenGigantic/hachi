@@ -75,3 +75,15 @@ The process that serves a conversation holds a mark in `sessions.db.open`, as fo
 If that process is gone, any other process that serves chats takes the job.
 A chat of `hachi run --repl` or `hachi channel` can't carry on a run, so it doesn't keep a gateway from doing it.
 That chat then doesn't know about the resumed turn until it is opened again.
+
+## Amendment: Waits for a time
+
+Decided with BB-685: when a run starts to wait for a time, its `resume_run` job is queued at once, with that time as `scheduled_for`.
+The queue already keeps such a job over a restart, and a run that was woken or cancelled before then makes the job do nothing.
+At its start, a gateway starts the wake worker if any run waits, because no chat may be open at that time.
+
+The sweep of runs past `timeout_at` stays for time limits of other waits, behind `[jobs] durable_handlers`.
+Setting `timeout_at` for these runs was the alternative.
+The sweep needs that setting and an open chat, and it queues another job every 30 seconds until the run changes.
+
+Waits for an `event` or a `webhook` still go on only after a wake.

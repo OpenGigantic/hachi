@@ -135,6 +135,7 @@ from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn
 from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
+from hachi.gateway.run_wakes import timed_wake_job
 from hachi.gateway.schedule_runs import run_in_chat
 from hachi.gateway.shared_services import ProcessSharedServices
 from hachi.gateway.skill_library import list_skills
@@ -1421,6 +1422,8 @@ class AgentSession:
                 updated_at=now,
             )
             RunStateStore().upsert(run)
+            if kind is WaitKind.TIME and self._job_queue is not None:
+                self._job_queue.enqueue(timed_wake_job(run, wait.key))
             get_wait_registry().arm(run.run_id, wait)
             self._emit_event(
                 RUN_SUSPENDED,

@@ -1830,6 +1830,9 @@ export interface paths {
          *     (ADR-0004) when wired, falling back to inline execution in bare
          *     control-plane test harnesses.
          *
+         *     A run that waits for a time needs no wake: it goes on then, or at the next start of
+         *     Hachi if that is later.
+         *
          *     If several Hachi share a home, the one that has the chat open carries on the task.
          *     If none has, any of them does it that serves chats.
          *

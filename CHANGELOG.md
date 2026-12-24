@@ -115,6 +115,8 @@ Until 1.0, a minor version can include breaking changes.
 - Deleting a chat while its resumed task runs deletes that task too, with the reason that the model gave for it.
 - With two Hachi open on one computer, such as `hachi serve` and the terminal chat, the one that has the chat open carries on its resumed task.
   Before, the other one could do it, so the chat didn't know about it, or `hachi run --repl` could make the wake have no effect.
+- A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
+  Before, it waited until you woke it.
 
 ## 0.4.0 - 2026-12-23
 

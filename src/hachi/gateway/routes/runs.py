@@ -11,6 +11,7 @@ import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, params
 
 from hachi.gateway.control_plane import GatewayControlPlane
+from hachi.gateway.run_wakes import wake_job
 
 if TYPE_CHECKING:
     from hachi.core.runtime.state import RunState
@@ -112,26 +113,16 @@ async def _dispatch_wake(
     """Enqueue a durable ``resume_run`` job when a queue is wired, else resume inline."""
     from hachi.gateway.shared_services import resolve_wake_job_queue
 
-    # Only a wake for this attempt may repeat a task that was cut off.
-    retry = {"retry_of": run.updated_at} if run.detail else {}
+    job = wake_job(run, result_payload)
     job_queue = resolve_wake_job_queue(control_plane)
     if job_queue is not None:
-        from hachi.jobs import Job, JobStatus
-
-        job = Job(
-            job_id="",
-            name=f"wake:{run.run_id[:8]}",
-            handler_name="resume_run",
-            payload={"run_id": run.run_id, "result": result_payload, **retry},
-            status=JobStatus.PENDING,
-            session_id=run.session_id,
-        )
         await anyio.to_thread.run_sync(lambda: job_queue.enqueue(job))
         return
 
     from hachi.core.runtime.resume import resume_run
 
-    await anyio.to_thread.run_sync(lambda: resume_run(run.run_id, result_payload, **retry))
+    retry = filter(None, [job.payload.get("retry_of")])
+    await anyio.to_thread.run_sync(lambda: resume_run(run.run_id, result_payload, *retry))
 
 
 def _add_control_routes(
@@ -158,6 +149,9 @@ def _add_control_routes(
         Enqueues a durable ``resume_run`` job on the process-level job queue
         (ADR-0004) when wired, falling back to inline execution in bare
         control-plane test harnesses.
+
+        A run that waits for a time needs no wake: it goes on then, or at the next start of
+        Hachi if that is later.
 
         If several Hachi share a home, the one that has the chat open carries on the task.
         If none has, any of them does it that serves chats.

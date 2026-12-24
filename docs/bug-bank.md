@@ -6952,3 +6952,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   An open chat is a mark of its process (`SessionLinks.hold`), so the task goes to another Hachi as soon as that process ends, however it ends.
 - Avoid: Before a worker takes a job from the shared queue, check that its process can do the job, and that no other process holds what the job changes.
 - Locked by: `tests/integration/test_wakes_in_two_processes.py`.
+
+### BB-685: A task that waited for a time never went on
+
+- Symptom: The model suspended a task until 17:00, and nothing happened at 17:00, with and without `[jobs] durable_handlers`.
+  It also got no answer when it gave a time such as `tomorrow`.
+- Root cause: The sweep wakes only runs with a `timeout_at`, and nothing ever set one.
+- Fix: A wait for a time queues its wake at once, for that time (`timed_wake_job`), so it survives a restart and needs no setting.
+  A gateway starts a worker for it at its start, even if no chat is open.
+  `core_suspend_workflow` refuses a time that it can't read or that is over, and says what is wrong.
+- Avoid: Test a promise that a tool makes to the model from the call to the effect.
+- Locked by: `tests/integration/test_timed_waits.py` and `tests/unit/core/runtime/test_wake_times.py`.
