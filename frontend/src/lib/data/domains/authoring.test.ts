@@ -28,6 +28,7 @@ import { ApiError } from '../client';
 import {
   applyAuthoring,
   loadAuthoringSource,
+  rejectAuthoring,
   revertAuthoring,
   saveAuthoringSource,
 } from './authoring';
@@ -136,6 +137,39 @@ describe('applyAuthoring result (BB-203)', () => {
     apiSendMock.mockRejectedValue(new Error('No pending proposal'));
     expect(await applyAuthoring('a.og')).toBe(false);
     expect(useStore.getState().authAppliedTarget).toBeNull();
+  });
+});
+
+// BB-781: the gateway can write a patch and then fail, when an open chat can't restart.
+describe('rejectAuthoring', () => {
+  const PATCH: DiffLine[] = [
+    ['', 'node a'],
+    ['del', 'tier=guided'],
+    ['add', 'tier=unrestricted'],
+  ];
+
+  it('takes back a patch that reached the file', async () => {
+    apiGetMock.mockResolvedValue({ name: 'a.og', source: 'node a\ntier=unrestricted\n' });
+    apiSendMock.mockResolvedValue({ ok: true });
+    expect(await rejectAuthoring('a.og', PATCH)).toBe(true);
+    expect(apiSendMock).toHaveBeenCalledWith('POST', '/authoring/targets/a.og/revert', {});
+    expect(useStore.getState().toasts.at(-1)?.message).toBe(
+      'Rejected. The change was already in the file, and Hachi took it back',
+    );
+  });
+
+  it('changes nothing when the patch never reached the file', async () => {
+    apiGetMock.mockResolvedValue({ name: 'a.og', source: 'node a\ntier=guided\n' });
+    expect(await rejectAuthoring('a.og', PATCH)).toBe(true);
+    expect(apiSendMock).not.toHaveBeenCalled();
+    expect(useStore.getState().toasts.at(-1)?.message).toBe('Rejected. Nothing was written');
+  });
+
+  it('keeps the patch when Hachi cannot take it back', async () => {
+    apiGetMock.mockResolvedValue({ name: 'a.og', source: 'node a\ntier=unrestricted' });
+    apiSendMock.mockRejectedValue(new ApiError("A chat couldn't restart.", 503));
+    expect(await rejectAuthoring('a.og', PATCH)).toBe(false);
+    expect(useStore.getState().toasts.at(-1)?.message).toBe("A chat couldn't restart.");
   });
 });
 

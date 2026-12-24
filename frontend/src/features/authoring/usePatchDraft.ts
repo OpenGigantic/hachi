@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../lib/store/store';
 import type { DiffLine } from '../../lib/data/types';
-import { applyAuthoring, generateAuthoring } from '../../lib/data/domains/authoring';
+import {
+  applyAuthoring,
+  generateAuthoring,
+  rejectAuthoring,
+} from '../../lib/data/domains/authoring';
 
 /** The patch you draft for the selected target: the prompt, the generated diff, and its error. */
 export interface PatchDraft {
@@ -33,6 +37,8 @@ export function usePatchDraft(target: string): PatchDraft {
   const [isGenerating, setIsGenerating] = useState(false);
   // Counts target changes, so a generate call can tell whether its target is still selected.
   const draftFor = useRef(0);
+  // Whether applying this draft failed. The file can have the change all the same.
+  const hasFailed = useRef(false);
 
   // Reset prompt and stale patch when the selected target changes.
   // Clearing generatedDiff prevents a prior target's diff from appearing under
@@ -40,6 +46,7 @@ export function usePatchDraft(target: string): PatchDraft {
   // biome-ignore lint/correctness/useExhaustiveDependencies: target is the trigger, not an input.
   useEffect(() => {
     draftFor.current += 1;
+    hasFailed.current = false;
     setPrompt('');
     setGeneratedDiff(null);
     setGenerateError(null);
@@ -52,6 +59,7 @@ export function usePatchDraft(target: string): PatchDraft {
     setIsGenerating(true);
     setGenerateError(null);
     setGeneratedDiff(null);
+    hasFailed.current = false;
     const draft = draftFor.current;
     const result = await generateAuthoring(target, prompt.trim());
     // BB-202: the target changed while this generated, so the result is the old
@@ -74,6 +82,13 @@ export function usePatchDraft(target: string): PatchDraft {
     isGenerating,
     generate,
     reject: () => {
+      if (hasFailed.current && generatedDiff) {
+        const draft = draftFor.current;
+        void rejectAuthoring(target, generatedDiff).then((rejected) => {
+          if (rejected && draft === draftFor.current) setGeneratedDiff(null);
+        });
+        return;
+      }
       rejectPatch();
       setGeneratedDiff(null);
       setGenerateError(null);
@@ -84,7 +99,9 @@ export function usePatchDraft(target: string): PatchDraft {
       // BB-202: once the target has changed, the diff on screen is the new target's.
       // BB-203: a failed apply keeps the patch, which the gateway still holds, to retry.
       void applyAuthoring(target).then((applied) => {
-        if (applied && draft === draftFor.current) setGeneratedDiff(null);
+        if (draft !== draftFor.current) return;
+        hasFailed.current = !applied;
+        if (applied) setGeneratedDiff(null);
       });
     },
   };

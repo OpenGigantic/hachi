@@ -8192,3 +8192,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Both commands print one sentence, which names `HACHI_SECRET_STORE=dotenv`, the file that it belongs in, and the encrypted alternative.
 - Avoid: Try each command that saves something with `PYTHON_KEYRING_BACKEND=keyring.backends.fail.Keyring`.
 - Locked by: `test_without_a_keychain_the_error_names_the_way_out`.
+
+### BB-781: The skill editor denied a change that it had written
+
+- Symptom: If a generated change to the permissions was applied while an open chat couldn't restart, the page kept the patch and showed the gateway's error.
+  Reject then said that nothing was written, although the file had the change.
+- Root cause: The page took any failed apply for one that wrote nothing.
+  The gateway writes the file first, and then restarts the open chats (BB-764).
+- Fix: After a failed apply, `rejectAuthoring` reads the file, and takes the change back if it's there.
+- Avoid: Before a page says what is in a file after an error, read the file.
+- Locked by: `rejectAuthoring` in `authoring.test.ts`, and `usePatchDraft.test.ts`.

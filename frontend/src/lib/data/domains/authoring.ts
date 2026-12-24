@@ -268,11 +268,12 @@ export async function saveAuthoringSource(
  * In live mode: POSTs to the gateway first; only restores dirty state on 2xx.
  * On error shows an error toast and leaves authApplied true so the user can retry.
  * In mock mode: reverts optimistically as before.
+ * Resolves to whether the patch was reverted.
  */
-export async function revertAuthoring(name: string): Promise<void> {
+export async function revertAuthoring(name: string): Promise<boolean> {
   if (USE_MOCKS) {
     useStore.getState().revertPatch(name);
-    return;
+    return true;
   }
   try {
     await apiSend<{ ok: boolean }>(
@@ -283,9 +284,42 @@ export async function revertAuthoring(name: string): Promise<void> {
     useStore.getState().revertPatch(name);
     // Refresh target list
     await loadAuthoring();
+    return true;
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Revert failed. Try again.';
     useStore.getState().showToast(msg, 'blocked');
     // Network errors surface the reconnecting banner via client.ts callback.
+    return false;
   }
+}
+
+/**
+ * Reject a patch that couldn't be applied, and leave the file without it.
+ *
+ * The gateway can write a patch and still fail, when an open chat can't restart with it. The
+ * file then has the change, so this takes it back (BB-781).
+ *
+ * Args:
+ *   name: The target.
+ *   patch: The lines of the patch.
+ *
+ * Returns:
+ *   Whether the file is without the patch.
+ */
+export async function rejectAuthoring(name: string, patch: DiffLine[]): Promise<boolean> {
+  const { source, fetchError } = await loadAuthoringSource(name);
+  const { rejectPatch, showToast } = useStore.getState();
+  if (fetchError) {
+    showToast(fetchError, 'blocked');
+    return false;
+  }
+  const patched = patch.filter(([kind]) => kind !== 'del').map(([, text]) => text);
+  if (source.trimEnd() !== patched.join('\n').trimEnd()) {
+    rejectPatch();
+    return true;
+  }
+  if (!(await revertAuthoring(name))) return false;
+  await loadAuthoringSource(name);
+  showToast('Rejected. The change was already in the file, and Hachi took it back', 'success');
+  return true;
 }
