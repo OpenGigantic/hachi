@@ -298,8 +298,8 @@ def _add_control_routes(
     async def cleanup_empty_sessions() -> Any:
         """Delete all empty sessions (no messages) from the SQLite store.
 
-        Safe to call at any time. Sessions that are still booting (in memory with
-        no messages yet) are not affected, because they have no database row yet.
+        Safe to call at any time. A session that is open is not affected, also if its first
+        message is still to come.
 
         Returns:
             ``{"removed": <count>}``, the number of rows deleted.
