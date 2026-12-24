@@ -28,6 +28,7 @@ class LoggedRequest:
 
     Attributes:
         model: The model that it asks, or an empty string when it isn't a chat request.
+        address: Where it goes.
         is_sent: Whether all of it is out.
         is_answered: Whether the server has opened an answer that isn't an error.
         was_stopped: Whether a Stop, the turn's time limit, or the limit for this wait ended the
@@ -36,13 +37,15 @@ class LoggedRequest:
         body: The part of the answer that has arrived, as it was sent.
     """
 
-    def __init__(self, model: str) -> None:
+    def __init__(self, model: str, address: str = "") -> None:
         """Log a request that isn't out yet.
 
         Args:
             model: The attribute of the same name.
+            address: The attribute of the same name.
         """
         self.model = model
+        self.address = address
         self.is_sent = False
         self.is_answered = False
         self.was_stopped = False
@@ -77,9 +80,9 @@ class LoggedRequest:
 
 @dataclass(frozen=True, slots=True)
 class _RequestLog:
-    """The requests of one block, and what to do before it sends another one."""
+    """The requests of one block, and what to do before it sends each one."""
 
-    before_another: Callable[[], None] | None
+    before_each: Callable[[LoggedRequest], None] | None
     requests: list[LoggedRequest] = field(default_factory=list)
 
 
@@ -87,14 +90,16 @@ _log: ContextVar[_RequestLog | None] = ContextVar("hachi.model_requests", defaul
 
 
 @contextmanager
-def log_requests(before_another: Callable[[], None] | None = None) -> Iterator[list[LoggedRequest]]:
+def log_requests(
+    before_each: Callable[[LoggedRequest], None] | None = None,
+) -> Iterator[list[LoggedRequest]]:
     """Log the requests that model clients send inside this block, on this thread.
 
     Args:
-        before_another: Runs before each request after the first one, such as a new try or
-            a fallback. The request isn't sent if it raises an error.
+        before_each: Runs before each request, also those of a new try or a fallback, which
+            can go to another model. The request isn't sent if it raises an error.
     """
-    log = _RequestLog(before_another)
+    log = _RequestLog(before_each)
     token = _log.set(log)
     try:
         yield log.requests
@@ -113,10 +118,11 @@ def log_request(request: httpx.Request) -> LoggedRequest:
     log = _log.get()
     if log is None:
         return LoggedRequest("")
-    if log.requests and log.before_another is not None:
-        log.before_another()
     is_chat = request.url.path.endswith(_CHAT_PATHS)
-    logged = LoggedRequest(str(json.loads(request.content)["model"]) if is_chat else "")
+    model = str(json.loads(request.content)["model"]) if is_chat else ""
+    logged = LoggedRequest(model, str(request.url))
+    if log.before_each is not None:
+        log.before_each(logged)
     request.extensions["trace"] = logged.follow
     log.requests.append(logged)
     return logged

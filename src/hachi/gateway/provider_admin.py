@@ -24,6 +24,7 @@ from hachi.core.config import (
     edit_saved_settings,
     fill_hidden_headers,
     load_effective_config,
+    locate_server,
     read_env,
     use_provider_in_force,
 )
@@ -557,12 +558,11 @@ def _resolve_key(ps: ProviderSettings) -> str | None:
 
 
 def _preset_base(kind: str) -> str:
-    """Default API base URL for an OpenAI-compatible provider kind."""
+    """Return the address that chats use for a provider whose settings name none."""
     from hachi.core.llm import _OPENAI_COMPAT_PRESETS
 
-    if kind in _OPENAI_COMPAT_PRESETS:
-        return str(_OPENAI_COMPAT_PRESETS[kind])
-    return "https://api.openai.com/v1"
+    own = str(_OPENAI_COMPAT_PRESETS.get(kind) or "https://api.openai.com/v1")
+    return locate_server(kind, None, own)[0]
 
 
 def _get_capped(

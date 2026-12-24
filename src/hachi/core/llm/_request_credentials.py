@@ -6,6 +6,7 @@ repeat the key in an error, which Hachi shows and logs (BB-657).
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import httpx
@@ -50,10 +51,17 @@ def read_secrets(headers: httpx.Headers) -> tuple[bytes, ...]:
 
 
 def hide_secrets(text: bytes, secrets: Iterable[bytes]) -> bytes:
-    """Return *text* with ``***`` in place of each of the *secrets*."""
+    """Return *text* with ``***`` in place of each of the *secrets*, also where JSON escapes it."""
     for secret in secrets:
-        text = text.replace(secret, b"***")
+        text = re.sub(b"".join(map(_in_json, secret)), b"***", text)
     return text
+
+
+def _in_json(code: int) -> bytes:
+    """Return a pattern for one character, as it is or as a JSON encoder may write it."""
+    character = bytes([code])
+    backslash = rb"\\?" if character in b'/"\\' else b""
+    return b"(?:%s%s|\\\\u(?i:%04x))" % (backslash, re.escape(character), code)
 
 
 def without_secrets(response: httpx.Response, secrets: Iterable[bytes]) -> httpx.Response:

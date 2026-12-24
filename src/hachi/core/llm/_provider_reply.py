@@ -96,6 +96,18 @@ def raise_reported_failure(data: Mapping[str, Any], base_url: str) -> None:
     )
 
 
+def holds_failure(text: bytes) -> bool:
+    """Return whether a body, or a line of a stream, describes a failure or isn't JSON at all.
+
+    What a model says is never taken for one, whatever words are in it.
+    """
+    try:
+        data = json.loads(text.removeprefix(b"data:"))
+    except ValueError:
+        return True
+    return _reported_failure(data) is not None
+
+
 def read_filter_reason(response: httpx.Response) -> str:
     """Say why a filter in front of the model stopped the request, or return "" if none did.
 
@@ -182,10 +194,10 @@ class StreamedReply:
         return part
 
     def _finish(self) -> None:
-        """Check the whole answer once it has ended. An empty one passes."""
+        """Check the whole answer once it has ended. One without any text can be whole."""
         if self._other_lines and not self._has_part:
             raise _unreadable(self._base_url, "\n".join(self._other_lines))
-        if self._has_part and not self._has_ended:
+        if not self._has_ended:
             raise closed_early(self._base_url)
 
 

@@ -7,7 +7,6 @@ model-agnostic, allowing swapping between Anthropic, OpenAI, or local execution
 """
 
 import abc
-import json
 import logging
 from collections.abc import Generator, Mapping
 from pathlib import Path
@@ -641,7 +640,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         return headers, follow_provider_rules(payload, self.base_url)
 
     @staticmethod
-    def _parse_tool_calls(raw_calls: list[Any]) -> list[ToolCall]:
+    def _parse_tool_calls(raw_calls: list[Any], *, is_cut: bool = False) -> list[ToolCall]:
         """Parse OpenAI-format tool_calls into ``ToolCall`` objects.
 
         BB-54: malformed/truncated argument JSON (e.g. a max_tokens cutoff
@@ -656,21 +655,8 @@ class OpenAICompatibleClient(BaseLLMClient):
         tool_calls: list[ToolCall] = []
         for raw_call in raw_calls or []:
             fn = raw_call.get("function", {})
-            args_str = fn.get("arguments", "{}")
             name = str(fn.get("name", "unknown_tool"))
-            parse_error: str | None = None
-            try:
-                args: dict[str, Any] = json.loads(args_str)
-            except Exception as exc:
-                logger.warning(
-                    "OpenAICompatibleClient: malformed tool-call argument JSON for "
-                    "tool %r (raw=%r): %s",
-                    name,
-                    args_str,
-                    exc,
-                )
-                args = {}
-                parse_error = f"malformed tool-call argument JSON: {exc}"
+            args, parse_error = _tc_meta.read_arguments(name, fn.get("arguments"), is_cut=is_cut)
             call_id = str(raw_call.get("id") or "") or new_tool_call_id()
             tool_calls.append(
                 ToolCall(
@@ -727,7 +713,8 @@ class OpenAICompatibleClient(BaseLLMClient):
 
         message = choices[0].get("message", {})
         content = message.get("content") or ""
-        tool_calls = self._parse_tool_calls(message.get("tool_calls", []))
+        is_cut = choices[0].get("finish_reason") == "length"
+        tool_calls = self._parse_tool_calls(message.get("tool_calls", []), is_cut=is_cut)
         return LLMResponse(
             content=str(content).strip(),
             tool_calls=tool_calls,
@@ -780,7 +767,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                 finish_reason = choices[0].get("finish_reason")
                 if finish_reason:
                     final_stop_reason = finish_reason
-                delta = choices[0].get("delta", {})
+                delta = choices[0].get("delta") or {}
 
                 # Text delta
                 text = delta.get("content")
@@ -801,20 +788,9 @@ class OpenAICompatibleClient(BaseLLMClient):
         tool_calls: list[ToolCall] = []
         for idx in sorted(tc_acc):
             acc = tc_acc[idx]
-            args_str = "".join(acc["args"])
-            parse_error: str | None = None
-            try:
-                args = json.loads(args_str)
-            except json.JSONDecodeError as exc:
-                logger.warning(
-                    "OpenAICompatibleClient: malformed/truncated tool-call argument "
-                    "JSON for tool %r (raw=%r): %s",
-                    acc["name"],
-                    args_str,
-                    exc,
-                )
-                args = {}
-                parse_error = f"malformed/truncated tool-call argument JSON: {exc}"
+            args, parse_error = _tc_meta.read_arguments(
+                acc["name"], "".join(acc["args"]), is_cut=final_stop_reason == "length"
+            )
             call_id = str(acc["id"] or "") or new_tool_call_id()
             tool_calls.append(
                 ToolCall(

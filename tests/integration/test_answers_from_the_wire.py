@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 from collections.abc import Callable
 
@@ -10,8 +11,14 @@ from typer.testing import CliRunner
 
 from hachi.cli.main import app
 from hachi.core.agent import TurnOutcome, read_ending
-from hachi.core.config import ProviderSettings
-from hachi.core.llm import Message, create_llm_client
+from hachi.core.config import ProviderSettings, get_hachi_paths
+from hachi.core.llm import (
+    LLMResponse,
+    Message,
+    OpenAICompatibleClient,
+    ProviderReplyError,
+    create_llm_client,
+)
 from hachi.core.llm._client import drain_stream
 from hachi.gateway.orchestrator import AgentSession
 from tests.integration.gateway_restarts import run_gateway
@@ -63,6 +70,13 @@ def test_no_check_follows_a_redirect(
     assert "Connected to" not in output
 
 
+def _event(data: dict[str, object]) -> bytes:
+    return f"event: {data.get('type', 'message')}\ndata: {json.dumps(data)}\n\n".encode()
+
+
+STREAMED_ECHO = _event({"type": "error", "error": {"type": "e", "message": f"Key {OWN_KEY}"}})
+MIDDLE = STREAMED_ECHO.index(OWN_KEY.encode()) + 5
+
 ECHOES = {
     "status": (401, JSON, json.dumps({"error": {"message": f"No such key: {OWN_KEY}"}})),
     "page": (500, {"Content-Type": "text/plain"}, f"debug: x-api-key={OWN_KEY}"),
@@ -73,13 +87,18 @@ ECHOES = {
         + json.dumps({"type": "error", "error": {"type": "e", "message": f"Key {OWN_KEY}"}})
         + "\n\n",
     ),
+    "parts": (200, EVENTS, [STREAMED_ECHO[:MIDDLE], STREAMED_ECHO[MIDDLE:]]),
+    "compressed": (200, {**EVENTS, "Content-Encoding": "gzip"}, [gzip.compress(STREAMED_ECHO)]),
+    "escaped": (401, JSON, json.dumps({"error": f"Key {OWN_KEY}"}).replace("-", "\\u002D")),
 }
 
 
 @pytest.mark.usefixtures("kind")
 @pytest.mark.parametrize("echo", ECHOES.values(), ids=ECHOES.keys())
 def test_a_key_in_the_servers_error_is_not_shown(
-    chosen: ModelServer, echo: tuple[int, dict[str, str], str], caplog: pytest.LogCaptureFixture
+    chosen: ModelServer,
+    echo: tuple[int, dict[str, str], str | list[bytes]],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """BB-657: only keys in a well-known format were taken out, and only in the web."""
     chosen.raw = echo
@@ -95,6 +114,129 @@ def test_a_key_in_the_servers_error_is_not_shown(
     assert "***" in answer.text
     assert OWN_KEY not in answer.text
     assert OWN_KEY not in caplog.text
+
+
+def test_a_key_in_an_error_after_some_text_is_not_saved(chosen: ModelServer, boot: Boot) -> None:
+    configure(chosen, "openai-compatible", "own-model")
+    begin = _event({"choices": [{"delta": {"content": "Hello"}, "finish_reason": None}]})
+    chosen.raw = (200, EVENTS, [begin + STREAMED_ECHO[:MIDDLE], STREAMED_ECHO[MIDDLE:]])
+    session = boot()
+
+    answer = session.chat("Hello")
+    session.shutdown()
+
+    assert answer.startswith("Hello")
+    assert "Key ***" in answer
+    files = [path for path in get_hachi_paths().sessions_db.parent.rglob("*") if path.is_file()]
+    assert [path.name for path in files if OWN_KEY.encode() in path.read_bytes()] == []
+
+
+def test_a_key_in_an_error_without_a_stream_is_not_shown(chosen: ModelServer) -> None:
+    """The slash is escaped, as PHP does it."""
+    message = json.dumps({"error": {"message": "Key a/key/of/ours"}}).replace("/", "\\/")
+    chosen.raw = (200, JSON, message)
+    client = OpenAICompatibleClient(f"{chosen.url}/v1", "m", api_key="a/key/of/ours")
+
+    with pytest.raises(ProviderReplyError, match=r"Key \*\*\*"):
+        client.generate([Message(role="user", content="Hello")])
+
+
+def test_a_key_in_an_answer_stays(chosen: ModelServer) -> None:
+    """The user can ask for a file with the key in it."""
+    choice = {"message": {"content": f"KEY={OWN_KEY}"}, "finish_reason": "stop"}
+    chosen.raw = (200, JSON, json.dumps({"error": None, "choices": [choice]}))
+    client = OpenAICompatibleClient(f"{chosen.url}/v1", "m", api_key=OWN_KEY)
+    question = [Message(role="user", content="Hello")]
+
+    whole = client.generate(question)
+    delta = _event({"error": None, "choices": [{**choice, "delta": choice["message"]}]})
+    chosen.raw = (200, EVENTS, [delta])
+    _text, streamed = drain_stream(client.generate_stream(question))
+
+    assert whole.content == streamed.content == f"KEY={OWN_KEY}"
+
+
+@pytest.mark.parametrize("character", ["\u2028", "\u2029", "\x85"])
+def test_a_character_that_can_end_a_line_loses_no_text(
+    chosen: ModelServer, boot: Boot, character: str
+) -> None:
+    """A part of the answer that has one, which JSON allows, was missing without a word."""
+    configure(chosen, "openai-compatible", "own-model")
+    texts = ["Rent is due on the 1st.", f"{character}Do NOT pay ", "twice."]
+    parts = [{"choices": [{"delta": {"content": text}}]} for text in texts]
+    parts.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+    body = "".join(f"data: {json.dumps(part, ensure_ascii=False)}\n\n" for part in parts)
+    chosen.raw = (200, EVENTS, body)
+
+    assert boot().chat("Hello") == "".join(texts)
+
+
+def _stream_calls(chosen: ModelServer, *fragments: dict[str, object], ends: str) -> LLMResponse:
+    """Answer with *fragments* of tool calls, one in each part, and read the answer."""
+    parts = [{"choices": [{"delta": {"tool_calls": [fragment]}}]} for fragment in fragments]
+    last = {"choices": [{"delta": None, "finish_reason": ends}]}
+    chosen.raw = (200, EVENTS, [_event(part) for part in [*parts, last]])
+    client = OpenAICompatibleClient(f"{chosen.url}/v1", "m", api_key="k")
+    return drain_stream(client.generate_stream([Message(role="user", content="Hello")]))[1]
+
+
+@pytest.mark.parametrize("arguments", ["", None, "null", {}], ids=repr)
+def test_a_tool_that_takes_no_arguments_runs_without_them(
+    chosen: ModelServer, arguments: object
+) -> None:
+    """Some servers leave them out, and the call was refused as one that was cut off."""
+    function = {"name": "list_roles", "arguments": arguments}
+    call = {"index": 0, "id": "c1", "function": function}
+
+    [streamed] = _stream_calls(chosen, call, ends="tool_calls").tool_calls
+    message = {"content": None, "tool_calls": [call]}
+    whole = {"choices": [{"message": message, "finish_reason": "tool_calls"}]}
+    chosen.raw = (200, JSON, json.dumps(whole))
+    client = OpenAICompatibleClient(f"{chosen.url}/v1", "m", api_key="k")
+    [plain] = client.generate([Message(role="user", content="Hello")]).tool_calls
+
+    assert (streamed.input, streamed.parse_error) == ({}, None)
+    assert (plain.input, plain.parse_error) == ({}, None)
+
+
+def test_a_tool_call_that_a_limit_cut_off_before_its_arguments_is_marked(
+    chosen: ModelServer,
+) -> None:
+    call = {"index": 0, "id": "c1", "function": {"name": "write_file", "arguments": ""}}
+
+    [cut_off] = _stream_calls(chosen, call, ends="length").tool_calls
+
+    assert cut_off.parse_error
+
+
+@pytest.mark.parametrize("index", [{}, {"index": 0}], ids=["no index", "same index"])
+def test_two_tool_calls_without_a_number_of_their_own_stay_two(
+    chosen: ModelServer, index: dict[str, int]
+) -> None:
+    """They became one call with the arguments of both, which no tool could run."""
+    fragments = [
+        {**index, "id": "c1", "function": {"name": "read_file", "arguments": '{"path": '}},
+        {**index, "function": {"arguments": '"a.txt"}'}},
+        {**index, "id": "c2", "function": {"name": "list_files", "arguments": '{"path": "b"}'}},
+    ]
+
+    calls = _stream_calls(chosen, *fragments, ends="tool_calls").tool_calls
+
+    assert [(call.id, call.name, call.input) for call in calls] == [
+        ("c1", "read_file", {"path": "a.txt"}),
+        ("c2", "list_files", {"path": "b"}),
+    ]
+
+
+def test_a_stream_that_ends_after_its_comments_was_broken_off(
+    chosen: ModelServer, boot: Boot
+) -> None:
+    """A server sends them while it waits for the model. It was called an empty reply."""
+    configure(chosen, "openai-compatible", "own-model")
+    chosen.raw = (200, EVENTS, [b": waiting\n\n", b": waiting\n\n"])
+
+    with pytest.raises(ProviderReplyError, match="closed the connection"):
+        boot().chat("Hello")
 
 
 @pytest.mark.usefixtures("kind")

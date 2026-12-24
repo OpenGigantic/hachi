@@ -30,10 +30,10 @@ from hachi.core.config import (
     HachiPaths,
     OnboardingService,
     ProviderProbeResult,
-    default_api_key_env_for,
     find_chosen_provider,
     find_ready_provider,
     get_hachi_paths,
+    key_variable_for,
     load_saved_settings,
     parse_cost_cap,
     permissions_in_force,
@@ -250,7 +250,7 @@ def _describe_key(choice: _ProviderChoice, connection: _Connection) -> tuple[str
         # Nothing was checked this time, so say only what the settings hold.
         has_key = choice.kept.api_key_env or choice.kept.api_key_ref
         return ("Unchanged", "From your saved settings") if has_key else None
-    env_name = default_api_key_env_for(connection.kind)
+    env_name = key_variable_for(connection.kind, connection.base_url)
     no_key = connection.key_storage == "none"
     if not env_name or (no_key and connection.is_custom):
         return None
@@ -458,19 +458,17 @@ def _build_provider_payload(choice: _ProviderChoice, connection: _Connection) ->
         # Setup keeps every field that a plan leaves out: the address, the key's name, and
         # the headers.
         return {"model": connection.model}
-    conventional_env = default_api_key_env_for(connection.kind) or None
+    key_variable = key_variable_for(connection.kind, connection.base_url) or None
     if connection.is_custom:
-        # Only claim the conventional OPENAI_API_KEY when the user actually gave a
-        # key. Otherwise a keyless local server would inherit a real OpenAI key that
-        # happens to be exported in their environment.
-        conventional_env = conventional_env if connection.entered_key else None
+        # A local server without a key must not look as if one were missing.
+        key_variable = key_variable if connection.entered_key else None
 
     return {
         "kind": connection.kind,
         "model": connection.model,
-        "api_key_env": conventional_env,
+        "api_key_env": key_variable,
         # A key for any address but the provider's own is found only by reference.
-        "api_key_ref": conventional_env if connection.entered_key else None,
+        "api_key_ref": key_variable if connection.entered_key else None,
         "base_url": connection.base_url,
     }
 

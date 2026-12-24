@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         CostSnapshot,
         CostTracker,
         DailyBudget,
+        LoggedRequest,
         Message,
     )
 
@@ -197,6 +198,7 @@ def review_call(
     request: Mapping[str, Any],
     caps: Sequence[Cap],
     scope: SpendScope,
+    asked: LoggedRequest | None = None,
 ) -> CallReview:
     """Judge a call by its worst case: the whole request plus the client's output limit.
 
@@ -205,11 +207,15 @@ def review_call(
         request: The keyword arguments for the client.
         caps: The session, turn, and daily caps.
         scope: The session's spend scope, for the registry that prices its models.
+        asked: The request that is about to go out. A fallback asks another model than the
+            client names, which can cost much more.
     """
     # An unconfigured client sends nothing; let it explain how to set up a provider.
     if not any(cap.limit > 0 for cap in caps) or isinstance(client, UnconfiguredLLMClient):
         return CallReview()
-    model = str(getattr(client, "model", "unknown"))
+    model, address = str(getattr(client, "model", "unknown")), str(getattr(client, "base_url", ""))
+    if asked is not None and asked.model:
+        model, address = asked.model, asked.address
     input_tokens = estimate_input_tokens(**request)
     estimate = estimate_call(
         input_tokens,
@@ -219,7 +225,7 @@ def review_call(
     reason = crossed_cap_reason(caps, estimate)
     return CallReview(
         refusal=Refusal(reason) if reason else None,
-        warning=unenforced_cap_warning(caps, estimate, model, str(getattr(client, "base_url", ""))),
+        warning=unenforced_cap_warning(caps, estimate, model, address),
     )
 
 

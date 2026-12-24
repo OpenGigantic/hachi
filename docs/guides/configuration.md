@@ -582,6 +582,7 @@ This is the closest Windows equivalent of the `export VAR=...` pattern used in U
 |----------|---------|---------|
 | `ANTHROPIC_API_KEY` | unset | API key for the `anthropic` provider. |
 | `OPENAI_API_KEY` | unset | API key for the `openai-compatible` provider. |
+| `HACHI_PROVIDER_API_KEY` | unset | API key for a server of your own. Hachi saves a key under this name when you type it for a provider with another address than the vendor's. |
 | `OPENROUTER_API_KEY` | unset | API key for the `openrouter` provider (200+ models). |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Server for the `anthropic` provider, for chats and for connection checks. |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Base URL for `openai-compatible`, for chats and for connection checks. |

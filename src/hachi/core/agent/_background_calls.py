@@ -38,7 +38,7 @@ from hachi.core.llm import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from hachi.core.llm import CostTracker, LLMResponse, Message, TokenUsage
+    from hachi.core.llm import CostTracker, LLMResponse, LoggedRequest, Message, TokenUsage
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +108,7 @@ class CappedClient(BaseLLMClient):
         tools: list[dict[str, Any]] | None = None,
         dynamic_system: str | None = None,
     ) -> LLMResponse:
-        """Send the call, unless it could cross a cap, and check again before each new try.
+        """Send the call, unless it could cross a cap, and check again before each request.
 
         Raises:
             SpendCapReachedError: If a cap is reached or the call could cross one.
@@ -127,7 +127,7 @@ class CappedClient(BaseLLMClient):
             with count_unfinished_calls(
                 self._record,
                 lambda call: best_estimate(call, request),
-                lambda: self._refuse(request),
+                partial(self._refuse, request),
             ):
                 response = self._client.generate(**given)
         except TryRefusedError as exc:
@@ -137,12 +137,12 @@ class CappedClient(BaseLLMClient):
             self._record(response.model or self.model, response.usage)
         return response
 
-    def _refuse(self, request: dict[str, Any]) -> str | None:
+    def _refuse(self, request: dict[str, Any], asked: LoggedRequest | None = None) -> str | None:
         """Return why *request* must not be sent, or None when it fits under every cap."""
         caps = self._read_caps()
         if reason := reached_cap_reason(caps):
             return reason
-        refusal = review_call(self._client, request, caps, self._scope).refusal
+        refusal = review_call(self._client, request, caps, self._scope, asked).refusal
         return refusal.reason if refusal else None
 
     def close(self) -> None:

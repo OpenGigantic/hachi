@@ -202,6 +202,17 @@ def is_own_server(kind: str, base_url: str | None) -> bool:
     return locate_server(kind, base_url, own)[1]
 
 
+def key_variable_for(kind: str, base_url: str | None) -> str:
+    """Return the variable that a key is saved under when the user types it for a provider.
+
+    A key for another server than the vendor's has a name of its own, so that it doesn't
+    replace the vendor's key. It is empty for a provider without a key.
+    """
+    vendor = default_api_key_env_for(kind)
+    is_vendors = not vendor or not base_url or is_own_server(kind, base_url)
+    return vendor if is_vendors else "HACHI_PROVIDER_API_KEY"
+
+
 def _persist_to_dotenv(paths: HachiPaths, env_name: str, key: str) -> KeyPersistResult:
     """Write the key to the ``0600`` ``config_dir/.env`` file, or keep it in this session."""
     env_file = paths.config_dir / ".env"
@@ -905,7 +916,8 @@ class OnboardingService:
                     env_name = persist_provider_api_key(
                         normalized_kind,
                         str(raw_key),
-                        api_key_env=config.provider.api_key_env,
+                        api_key_env=config.provider.api_key_env
+                        or key_variable_for(normalized_kind, config.provider.base_url),
                         paths=self.paths,
                     )
                     if env_name:

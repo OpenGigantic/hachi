@@ -7858,3 +7858,76 @@ The agent pays far more attention to a comment beside the function than to a doc
   The Work page leaves out the job of a woken task only if the task has a row of its own there.
 - Avoid: Canceling something has to stop its work, not only its record.
 - Locked by: `test_canceling_a_task_stops_its_turn`, `test_canceling_a_task_that_waits_leaves_the_answer_in_progress`, and `work.test.ts`.
+
+### BB-751: A paid model that stood in for a local one could spend far more than the caps
+
+- Symptom: The first model of a routing list had no known price, for example a local one, and it was down.
+  With a daily cap of $0.10, one message spent $2.00 in 50 calls to the paid model after it.
+- Root cause: Before a call, the caps were checked with the price of the first model, and without a price they were skipped.
+  BB-676 added a check before each further request, which used the same price.
+- Fix: `log_requests` runs the check before each request, also the first one, and passes the request on.
+  `review_call` takes the model and the address from it.
+- Avoid: Check a limit with what is about to be sent, not with what the settings name first.
+- Locked by: `tests/integration/test_fallback_spending.py`.
+
+### BB-752: Hachi showed and saved a key that a server repeated in a streamed error
+
+- Symptom: The error arrived in two pieces of the network, or compressed, or with the key escaped as `\/` or `\u002d`.
+  The whole key was in the answer, the events, and the log, and in `sessions.db` if some text had come before the error.
+  An answer of the model was changed instead, if it had the key in it and the server sent `"error": null` with it.
+- Root cause: BB-657 looked for the key in each raw piece that had the word `"error"` in it.
+- Fix: `_WatchedStream` decompresses the answer and splits it into lines.
+  It takes the key out of each line that isn't a part of the model's answer, also where JSON escapes it.
+  A whole answer with status 200 that describes a failure is cleaned too.
+- Avoid: Look for a secret in what the reader will see, after every step that decodes it.
+- Locked by: `test_a_key_in_the_servers_error_is_not_shown`, `test_a_key_in_an_error_after_some_text_is_not_saved`, `test_a_key_in_an_error_without_a_stream_is_not_shown`, and `test_a_key_in_an_answer_stays`.
+
+### BB-753: Text was missing from an answer without a word
+
+- Symptom: A server sent the characters U+2028, U+2029, or U+0085 as they are, which JSON allows.
+  Each piece of the answer that had one was missing, also in the arguments of a tool, so a file could be saved without it.
+- Root cause: The `iter_lines` method of httpx takes these characters for the end of a line, and both halves of the JSON were skipped.
+- Fix: `split_lines` escapes them before httpx sees them.
+- Avoid: Split a format into lines only where its specification does.
+  `str.splitlines` and `iter_lines` know more line ends than an event stream has.
+- Locked by: `test_a_character_that_can_end_a_line_loses_no_text`.
+
+### BB-754: The connection test sent a company's key to OpenAI
+
+- Symptom: `OPENAI_BASE_URL` named a company's server, and the settings named no address.
+  Chats went to the company, and the Test button sent the same key to `api.openai.com`.
+- Root cause: `_preset_base` in `provider_admin.py` didn't know the variable, which BB-446 had added to setup and `hachi doctor`.
+- Fix: It asks `locate_server`, as they do.
+- Avoid: Ask the one function that knows where chats go, and don't keep a second list of addresses.
+- Locked by: `test_the_web_test_checks_the_server_that_chats_use`.
+
+### BB-755: A key for your own server replaced or deleted your OpenAI key
+
+- Symptom: You set up a server of your own with a key, in the terminal wizard or through the API.
+  Hachi saved the key as `OPENAI_API_KEY`, in place of the one for OpenAI, which was gone.
+  If the server rejected the key, "Try again" in the wizard deleted the one for OpenAI.
+- Root cause: A typed key was saved under the variable of the provider's kind, whatever the address was.
+- Fix: `key_variable_for` gives a key for another server the name `HACHI_PROVIDER_API_KEY`.
+- Avoid: Before you save or delete a secret under a name, check who else uses that name.
+- Locked by: `test_a_key_for_another_server_does_not_replace_the_vendors_key` and `test_the_wizard_keeps_the_vendors_key_when_another_server_rejects_one`.
+
+### BB-756: Tool calls of some servers never ran
+
+- Symptom: A server left out the arguments of a tool that takes none, and Hachi refused the call as one that was cut off.
+  Two calls without a number of their own became one, with the arguments of both.
+  An empty `delta` or `null` as the arguments ended the turn with an internal error.
+- Root cause: The code expected exactly what OpenAI sends.
+- Fix: `read_arguments` takes missing arguments for none, unless a limit ended the answer.
+  `_find_call` begins a new call when another id comes with a name.
+- Avoid: Compatible servers leave fields out or set them to `null`.
+  Test what Hachi does without each one.
+- Locked by: `test_a_tool_that_takes_no_arguments_runs_without_them`, `test_a_tool_call_that_a_limit_cut_off_before_its_arguments_is_marked`, and `test_two_tool_calls_without_a_number_of_their_own_stay_two`.
+
+### BB-757: A broken connection was called an empty reply
+
+- Symptom: A server sent only comments while it waited for the model, and then closed the connection.
+  Hachi said that the model sent an empty reply, and tried neither again nor another model.
+- Root cause: The check for the end of an answer was skipped for one without any part.
+- Fix: An answer without its end was broken off, whether it has a part or not.
+- Avoid: Don't leave the emptiest case out of a check.
+- Locked by: `test_a_stream_that_ends_after_its_comments_was_broken_off`.
