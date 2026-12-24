@@ -92,6 +92,16 @@ describe('rejecting a patch after applying it failed', () => {
     expect(result.current.diff).toEqual(DIFF);
   });
 
+  it('drops the next patch while the file of an older one is still looked at', async () => {
+    data.rejectAuthoring.mockReturnValue(new Promise<boolean>(() => undefined));
+    const result = await draftThatFailed();
+    await act(async () => result.current.reject());
+    await act(() => result.current.generate());
+    await act(async () => result.current.reject());
+    expect(rejectPatch).toHaveBeenCalledTimes(1);
+    expect(result.current.diff).toBeNull();
+  });
+
   it('starts over with the next patch', async () => {
     const result = await draftThatFailed();
     await act(() => result.current.generate());

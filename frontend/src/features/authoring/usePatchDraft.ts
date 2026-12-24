@@ -41,7 +41,8 @@ export function usePatchDraft(target: string): PatchDraft {
   const hasFailed = useRef(false);
   // The apply that still runs. The gateway writes the file before it answers.
   const applying = useRef<Promise<void> | null>(null);
-  const isRejecting = useRef(false);
+  // The draft that is being rejected, by its number in draftFor.
+  const rejecting = useRef<number | null>(null);
 
   // Reset prompt and stale patch when the selected target changes.
   // Clearing generatedDiff prevents a prior target's diff from appearing under
@@ -88,17 +89,17 @@ export function usePatchDraft(target: string): PatchDraft {
     isGenerating,
     generate,
     reject: () => {
-      if (isRejecting.current) return;
+      if (rejecting.current === draftFor.current) return;
       if ((applying.current || hasFailed.current) && generatedDiff) {
         const draft = draftFor.current;
-        isRejecting.current = true;
+        rejecting.current = draft;
         void Promise.resolve(applying.current)
           .then(() => rejectAuthoring(target, generatedDiff))
           .then((rejected) => {
             if (rejected && draft === draftFor.current) setGeneratedDiff(null);
           })
           .finally(() => {
-            isRejecting.current = false;
+            if (rejecting.current === draft) rejecting.current = null;
           });
         return;
       }
