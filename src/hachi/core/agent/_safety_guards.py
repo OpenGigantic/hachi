@@ -7,12 +7,19 @@ import json
 import time
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.security import (
+    AskBeforePolicy,
+    check_tool_ask_before,
+    confirm_spend_over_threshold,
+)
+
 if TYPE_CHECKING:
     import threading
     from collections.abc import Callable, Sequence
     from typing import Protocol
 
     from hachi.core.llm import ToolCall
+    from hachi.core.security import ActionApprover
 
     class _LoopGuardConfig(Protocol):
         max_tool_calls_per_turn: int
@@ -27,6 +34,44 @@ DEFAULT_PER_TOOL_TIMEOUT_SECONDS = 120.0
 _WAIT_SLICE_SECONDS = 0.2
 
 ToolOutcome = tuple[Any, bool, Any]
+
+
+class AskBeforeGuard:
+    """Enforce ``[permissions.ask_before]`` confirmations for tools and per-turn spend."""
+
+    def __init__(
+        self,
+        policy: AskBeforePolicy | None,
+        approver: ActionApprover | None,
+    ) -> None:
+        self._policy = policy
+        self._approver = approver
+        self._turn_spend_approved: bool = False
+
+    def reset_turn(self) -> None:
+        """Reset per-turn confirmation state at the start of each ``run()``."""
+        if self._policy is not None:
+            self._turn_spend_approved = False
+
+    def check_tool(self, tool_call: ToolCall) -> str | None:
+        """Return a denial message if *tool_call* is blocked by ``ask_before``, else ``None``."""
+        return check_tool_ask_before(self._policy, self._approver, tool_call.name, tool_call.input)
+
+    def confirm_turn_budget(self, turn_budget_reason: str) -> str | None:
+        """Return a stop reason if the loop must stop, or ``None`` if cleared to continue."""
+        is_cost_limit = "per-turn cost limit" in turn_budget_reason
+        if is_cost_limit and self._turn_spend_approved:
+            return None
+        approved, reason = confirm_spend_over_threshold(
+            self._policy,
+            self._approver,
+            turn_budget_reason=turn_budget_reason,
+            is_cost_limit=is_cost_limit,
+        )
+        if approved:
+            self._turn_spend_approved = True
+            return None
+        return reason
 
 
 def _resolved_error_future(message: str) -> concurrent.futures.Future[ToolOutcome]:

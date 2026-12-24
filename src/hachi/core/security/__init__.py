@@ -36,6 +36,15 @@ if TYPE_CHECKING:
         generate_permissions_og,
         permissions_hint,
     )
+    from hachi.core.security._policy_wiring import (
+        AskBeforePolicy,
+        build_action_approver,
+        check_tool_ask_before,
+        confirm_spend_over_threshold,
+        read_explicit_settings_tier,
+        reconcile_permissions_gate,
+        sync_permissions_og_tier,
+    )
     from hachi.core.security._process_containment import run_contained
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
     from hachi.core.security._sandbox import (
@@ -88,6 +97,13 @@ _EXPORTS = {
     "PermissionRequest": "_permissions",
     "generate_permissions_og": "_permissions",
     "permissions_hint": "_permissions",
+    "AskBeforePolicy": "_policy_wiring",
+    "build_action_approver": "_policy_wiring",
+    "check_tool_ask_before": "_policy_wiring",
+    "confirm_spend_over_threshold": "_policy_wiring",
+    "read_explicit_settings_tier": "_policy_wiring",
+    "reconcile_permissions_gate": "_policy_wiring",
+    "sync_permissions_og_tier": "_policy_wiring",
     "run_contained": "_process_containment",
     "OutboundRateLimiter": "_rate_limit",
     "RateLimiter": "_rate_limit",
@@ -115,6 +131,7 @@ __all__ = [
     "SECRET_STORE_TIMEOUT_S",
     "ActionApprover",
     "ArchiveSecurityError",
+    "AskBeforePolicy",
     "CredentialVault",
     "HandlerApprover",
     "InteractivePermissionGate",
@@ -130,6 +147,9 @@ __all__ = [
     "SecretStoreTimeoutError",
     "TreeScanError",
     "ValidationResult",
+    "build_action_approver",
+    "check_tool_ask_before",
+    "confirm_spend_over_threshold",
     "container_backend_available",
     "create_default_secret_store",
     "create_sandbox_backend",
@@ -142,7 +162,9 @@ __all__ = [
     "permissions_hint",
     "pin_url_candidates",
     "pin_url_to_resolved_ip",
+    "read_explicit_settings_tier",
     "read_secret_store_backend",
+    "reconcile_permissions_gate",
     "redact_outbound",
     "redact_secrets",
     "redact_structure",
@@ -154,6 +176,7 @@ __all__ = [
     "scan_tree",
     "secret_fingerprint",
     "set_secret_with_timeout",
+    "sync_permissions_og_tier",
     "validate_outbound_url",
     "write_dotenv_value",
 ]

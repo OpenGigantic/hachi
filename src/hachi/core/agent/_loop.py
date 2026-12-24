@@ -389,6 +389,7 @@ class ExecutionLoop:
     # Prevents true runaway generation; intentionally large so it never fires in
     # normal use but caps an undetected infinite tool-loop before real damage is done.
     _TOKEN_SAFETY_CEILING: int = 2_000_000
+    _ask_before_guard: _safety_guards.AskBeforeGuard = _safety_guards.AskBeforeGuard(None, None)
 
     def __init__(
         self,
@@ -493,6 +494,11 @@ class ExecutionLoop:
         self._nudge_emitted: bool = False
         # Per-run wall-clock deadline (monotonic); set at the top of run(), cleared at end.
         self._wall_deadline: float | None = None
+        self._ask_before_guard = _safety_guards.AskBeforeGuard(None, None)
+
+    def configure_ask_before(self, policy: object, approver: object) -> None:
+        """Attach an ``AskBeforePolicy`` and ``ActionApprover`` to this loop."""
+        self._ask_before_guard = _safety_guards.AskBeforeGuard(policy, approver)  # type: ignore[arg-type]
 
     def _execute_single_tool(
         self,
@@ -525,6 +531,9 @@ class ExecutionLoop:
         try:
             with _bind_trace(_trace_ctx) if _trace_ctx is not None else contextlib.nullcontext():
                 try:
+                    denied = self._ask_before_guard.check_tool(tool_call)
+                    if denied is not None:
+                        return (denied, True, None)
                     with span("tool.call", tool=tool_call.name):
                         result = self.registry.execute(tool_call)
                     return (result, False, None)
@@ -824,9 +833,10 @@ class ExecutionLoop:
         if self.max_tokens_per_turn > 0 and turn_tokens >= self.max_tokens_per_turn:
             return f"per-turn token limit reached ({turn_tokens:,} >= {self.max_tokens_per_turn:,})"
         if self.max_cost_per_turn > 0 and turn_cost >= self.max_cost_per_turn:
-            return (
+            reason = (
                 f"per-turn cost limit reached (~${turn_cost:.4f} >= ${self.max_cost_per_turn:.2f})"
             )
+            return self._ask_before_guard.confirm_turn_budget(reason)
         return None
 
     @property
@@ -893,6 +903,7 @@ class ExecutionLoop:
         # Set when this run() ends by suspension, so the caller (AgentSession) can persist
         # a durable WAITING run + arm the wait registry. None on a normal turn.
         self._last_suspend: SuspendWorkflow | None = None
+        self._ask_before_guard.reset_turn()
 
         # Wall-clock deadline for this run() call (None when disabled).
         # Set before anything else so the streaming helper can read it.

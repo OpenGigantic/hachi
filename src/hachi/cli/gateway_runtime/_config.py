@@ -259,23 +259,9 @@ class _ConfigMixin(_RuntimeBase):
         if tier:
             _perm_file = get_permissions_file()
             try:
-                from hachi.core.security import PermissionGate, generate_permissions_og
+                from hachi.core.security import sync_permissions_og_tier
 
-                # Preserve any custom allowed_paths the user added manually.
-                _custom_paths: list[str] | None = None
-                if _perm_file.exists():
-                    try:
-                        _gate = PermissionGate(_perm_file)
-                        if not _gate._fs.allow_all and _gate._fs.allowed_paths:
-                            _custom_paths = [str(p) for p in _gate._fs.allowed_paths]
-                    except Exception:
-                        pass
-                _og_content = generate_permissions_og(tier, _custom_paths)
-                _tmp = _perm_file.with_suffix(".og.tmp")
-                _tmp.write_text(_og_content, encoding="utf-8")
-                import os as _os
-
-                _os.replace(_tmp, _perm_file)
+                sync_permissions_og_tier(_perm_file, tier)
             except Exception:
                 _logger.warning(
                     "update_permissions: failed to regenerate device-permissions.og", exc_info=True

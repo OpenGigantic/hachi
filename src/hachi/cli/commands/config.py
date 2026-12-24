@@ -15,10 +15,11 @@ from hachi.core.config import (
     load_effective_config,
     write_global_config,
 )
+from hachi.core.security import sync_permissions_og_tier
 from hachi.gateway.workspace import get_workspace_dir
 
 if TYPE_CHECKING:
-    from hachi.core.config import PermissionTier
+    from hachi.core.config import PermissionTier, ResolvedConfig
 
 console = Console()
 
@@ -159,6 +160,13 @@ def config_get(
         console.print(f"[bold]{k}[/bold] = {v!r}")
 
 
+def _persist_config_change(cfg: ResolvedConfig, canonical: str, value: str) -> None:
+    """Write *cfg* to settings.toml and sync device-permissions.og on tier updates."""
+    write_global_config(cfg)
+    if canonical == "permissions.tier":
+        sync_permissions_og_tier(get_hachi_paths().permissions_file, value)
+
+
 def config_set(
     key: str = typer.Argument(..., help="Dot-separated key, e.g. provider.model."),
     value: str = typer.Argument(..., help="New value (always stored as a string or parsed)."),
@@ -209,7 +217,7 @@ def config_set(
         console.print(f"[red]Invalid value for {key}:[/red] {exc}")
         raise typer.Exit(1) from exc
 
-    write_global_config(cfg)
+    _persist_config_change(cfg, canonical, value)
 
     if as_json:
         print(json.dumps({"key": key, "value": value, "ok": True}))

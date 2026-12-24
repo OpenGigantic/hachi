@@ -83,17 +83,17 @@ from hachi.core.obs.trace import bind as _bind_trace_ctx
 from hachi.core.obs.tracing import configure_from_env, span
 from hachi.core.security import (
     ActionApprover,
+    AskBeforePolicy,
     CredentialVault,
-    HandlerApprover,
     InteractivePermissionGate,
     PermissionDecision,
     PermissionGate,
     PermissionRequest,
-    PolicyApprover,
-    RegistryApprover,
     SecretStore,
+    build_action_approver,
     create_default_secret_store,
-    get_approval_registry,
+    read_explicit_settings_tier,
+    reconcile_permissions_gate,
 )
 from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
@@ -2426,35 +2426,11 @@ def boot_agent(
         },
     )
 
-    # 0. Load Device Permissions (BEFORE anything else)
+    # 0. Inspect pre-boot settings.toml / device-permissions.og before ensure_workspace()
+    # writes default settings.toml so an existing .og file is never silently escalated.
     permissions_file = get_workspace_dir() / "device-permissions.og"
-    gate = PermissionGate(permissions_file)
-    runtime_gate: Any = gate
-
-    if on_permission_request:
-        runtime_gate = InteractivePermissionGate(
-            base_gate=gate,
-            approval_handler=on_permission_request,
-            event_emitter=emit_runtime_event,
-        )
-
-    # Build the session-scoped ActionApprover for destructive tool actions.
-    # Selection priority:
-    #   1. TUI path: on_permission_request is set → HandlerApprover (reuses TUI modal).
-    #   2. Gateway/API path: no handler but context exists → RegistryApprover (parks in
-    #      the PendingApprovalRegistry so Agent B's /approvals endpoint can resolve it).
-    #   3. No human context at all → PolicyApprover (tier-gated: allow unrestricted, deny
-    #      guided/sandbox with an actionable message).
-    action_approver: ActionApprover
-    if on_permission_request is not None:
-        action_approver = HandlerApprover(on_permission_request, emit_runtime_event)
-    elif isinstance(runtime_gate, InteractivePermissionGate):
-        # InteractivePermissionGate without a handler = gateway context.
-        action_approver = RegistryApprover(
-            get_approval_registry(), emit_runtime_event, session_id=session_id
-        )
-    else:
-        action_approver = PolicyApprover(gate.tier)
+    _had_permissions_file = permissions_file.exists()
+    _explicit_settings_tier = read_explicit_settings_tier(get_hachi_paths().global_config_toml)
 
     emit_runtime_event(
         BOOT_PROGRESS,
@@ -2466,41 +2442,35 @@ def boot_agent(
         },
     )
 
-    # 1. Load Local Configuration and Brain
+    # 1. Load Local Configuration and Brain, then reconcile PermissionGate + ActionApprover
     config = load_config()
     brain_prompt = load_brain()
 
-    # Boot reconcile: if settings.toml tier drifts from device-permissions.og tier
-    # (e.g. update_permissions() wrote the .og but a crash prevented the in-process gate
-    # from being rebuilt), rebuild the gate + approver to match config before any tool
-    # registration reads permissions.
-    _config_tier = config.get("permissions", {}).get("tier", "")
-    if _config_tier and _config_tier != gate.tier:
-        try:
-            gate = PermissionGate(permissions_file)
-            if on_permission_request:
-                runtime_gate = InteractivePermissionGate(
-                    base_gate=gate,
-                    approval_handler=on_permission_request,
-                    event_emitter=emit_runtime_event,
-                )
-            else:
-                runtime_gate = gate
-            if on_permission_request is not None:
-                action_approver = HandlerApprover(on_permission_request, emit_runtime_event)
-            elif isinstance(runtime_gate, InteractivePermissionGate):
-                action_approver = RegistryApprover(
-                    get_approval_registry(), emit_runtime_event, session_id=session_id
-                )
-            else:
-                action_approver = PolicyApprover(gate.tier)
-            logger.info(
-                "boot_agent: rebuilt gate to tier=%r (was %r per .og)",
-                gate.tier,
-                _config_tier,
-            )
-        except Exception:
-            logger.warning("boot_agent: gate reconcile failed", exc_info=True)
+    _perms_cfg = (
+        config.get("permissions", {}) if isinstance(config.get("permissions"), dict) else {}
+    )
+    _config_tier = str(_perms_cfg.get("tier") or "").strip().lower()
+    gate = reconcile_permissions_gate(
+        permissions_file,
+        config_tier=_config_tier,
+        explicit_settings_tier=_explicit_settings_tier,
+        had_permissions_file=_had_permissions_file,
+    )
+    runtime_gate: Any = gate
+    if on_permission_request:
+        runtime_gate = InteractivePermissionGate(
+            base_gate=gate,
+            approval_handler=on_permission_request,
+            event_emitter=emit_runtime_event,
+        )
+
+    action_approver: ActionApprover = build_action_approver(
+        gate.tier,
+        emit_runtime_event,
+        on_permission_request=on_permission_request,
+        session_id=session_id,
+    )
+    _ask_before_policy = AskBeforePolicy.from_config(_perms_cfg.get("ask_before"))
 
     provider_config = config.get("provider", {})
     model_name = provider_config.get("model") or config.get("agent", {}).get(
@@ -3013,6 +2983,7 @@ def boot_agent(
         router=_model_router,
         routing_store=getattr(_shared, "routing_store", None),
     )
+    loop.configure_ask_before(_ask_before_policy, action_approver)
 
     # BB-32: if live MCP servers were present at boot, persist "mcp" as an
     # always-on group so MCP tools are visible to the LLM every turn without
@@ -3034,6 +3005,7 @@ def boot_agent(
         job_queue=job_queue,
     )
     session.set_session_store(session_store, model=model_name)
+    session.action_approver = action_approver
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.
     if max_daily_cost_usd:
         session._max_daily_cost_usd = max_daily_cost_usd
