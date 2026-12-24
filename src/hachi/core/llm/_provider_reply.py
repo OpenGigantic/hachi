@@ -162,6 +162,13 @@ def require_stop_reason(message: Message, base_url: httpx.URL) -> None:
         raise closed_early(base_url)
 
 
+def explain_refusal(message: Message) -> str:
+    """Return what Claude's safety checks say about why they declined, if they say it."""
+    details = getattr(message, "stop_details", None)
+    reason = getattr(details, "explanation", None)
+    return reason if isinstance(reason, str) else ""
+
+
 def closed_early(base_url: httpx.URL | str) -> ProviderReplyError:
     """Return the error for a streamed reply without the mark that ends it."""
     server = server_of(base_url)

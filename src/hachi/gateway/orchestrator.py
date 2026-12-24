@@ -30,10 +30,13 @@ from hachi.core.agent import (
     ExecutionLoop,
     ToolRegistry,
     TurnContext,
+    TurnOutcome,
     build_stable_base,
     cap_session_client,
     cap_title_client,
     read_ending,
+    turn_outcome,
+    without_declined,
 )
 from hachi.core.config import (
     DEFAULT_MODEL,
@@ -601,7 +604,7 @@ class AgentSession:
             transcript.append((role, content))
 
         self._resumed_transcript = transcript
-        return self.memory.seed_history(separate_questions(seeded))
+        return self.memory.seed_history(separate_questions(without_declined(seeded)))
 
     # ==========================================
     # TUI Read-Model Snapshots
@@ -1544,6 +1547,8 @@ class AgentSession:
         with turn_approvals(self.action_approver) as approvals, watch_memory() as changes:
             turn_context = replace(turn_context, approvals=approvals)
             response: str = self.loop.run(turn_context=turn_context) or ""
+        if turn_outcome(response) is TurnOutcome.DECLINED:
+            self.memory.drop_turn()  # Claude declines each request that still holds it.
 
         # 5b. If the loop suspended this turn, persist a durable WAITING run + arm its wait
         #     condition. This gives the wake/recover/sweep subsystem and
@@ -1623,8 +1628,10 @@ class AgentSession:
             # Generate a session title once, from the opening exchange. Runs on the
             # job queue so it never blocks this turn (drained at the next turn /
             # shutdown); falls back to inline generation when no queue is wired.
-            # A turn stopped by a cap has no exchange to title, and the title costs a call.
-            if not (self._title_generated or response.startswith("[BUDGET LIMIT REACHED]")):
+            # A turn that a cap stopped or the model declined has no exchange to title, and
+            # the title costs a call.
+            untitled = (TurnOutcome.SPENDING_LIMIT, TurnOutcome.DECLINED)
+            if not (self._title_generated or turn_outcome(response) in untitled):
                 self._title_generated = True
                 if self._is_ending.is_set():  # Nobody waits for another call to the model.
                     self._session_store.set_session_title(

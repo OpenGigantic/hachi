@@ -6726,6 +6726,7 @@
         "enum": [
           "finished",
           "empty",
+          "declined",
           "spending_limit",
           "step_limit",
           "time_limit",

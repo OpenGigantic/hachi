@@ -8,6 +8,7 @@ from hachi.core.agent._turn_outcome import TurnOutcome, stop_detail, turn_outcom
 
 _HAPPENED = {
     TurnOutcome.EMPTY: "The model sent an empty reply.",
+    TurnOutcome.DECLINED: "The model declined to answer.",
     TurnOutcome.SPENDING_LIMIT: (
         "Hachi stopped before the task was finished, because it reached a spending limit."
     ),
@@ -28,6 +29,7 @@ _HAPPENED = {
 # What to do next in a chat. A reply that is cut off or broke off says it itself.
 _NEXT_IN_A_CHAT = {
     TurnOutcome.EMPTY: "Send the message again, or choose another model in the settings.",
+    TurnOutcome.DECLINED: "Say it in other words, or choose another model in the settings.",
     TurnOutcome.SPENDING_LIMIT: "",  # The detail says which limit to raise.
     TurnOutcome.STEP_LIMIT: "Reply 'continue' to go on from there, or give it a smaller task.",
     TurnOutcome.TIME_LIMIT: "Reply 'continue' to go on from there, or give it a smaller task.",

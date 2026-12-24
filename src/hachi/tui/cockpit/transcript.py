@@ -82,6 +82,12 @@ class Transcript:
             reply = turn.lines[-1]
         reply.text += text
 
+    def drop_text(self, turn: ChatTurn) -> None:
+        """Take back what the reply line of *turn* says."""
+        reply = self._reply(turn)
+        if reply is not None:
+            reply.text = ""
+
     def add_paragraph(self, turn: ChatTurn, text: str) -> None:
         """Add *text* to the reply of *turn*, below what it says already."""
         reply = self._reply(turn)

@@ -13,6 +13,8 @@ from hachi.core.agent import TurnOutcome, read_ending, turn_outcome
         ("All done.", TurnOutcome.FINISHED),
         ("The log says [CANCELLED] twice.", TurnOutcome.FINISHED),
         (" \n", TurnOutcome.EMPTY),
+        ("[DECLINED]", TurnOutcome.DECLINED),
+        ("[DECLINED] It could enable harm.", TurnOutcome.DECLINED),
         ("[BUDGET LIMIT REACHED] session cost cap", TurnOutcome.SPENDING_LIMIT),
         ("[INCOMPLETE] The task reached the limit", TurnOutcome.STEP_LIMIT),
         ("[TIME LIMIT REACHED] Turn exceeded 600s", TurnOutcome.TIME_LIMIT),

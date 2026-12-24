@@ -9,6 +9,8 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.llm import filled_window, reached_token_limit, was_declined
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -32,8 +34,16 @@ _CUT_OFF_NOTE = (
     "\n\n[Response truncated: the model reached its output-token limit. "
     "Reply 'continue' for the rest.]"
 )
+# The whole reply when that limit left no room for an answer after the model's thinking.
+_NO_ROOM_NOTE = (
+    "[No answer: the model reached its output-token limit before it wrote one. "
+    "Raise agent.max_tokens in settings.toml, or ask for less at once.]"
+)
 # BB-376: ends a returned answer that broke off, followed by the reason.
 _BROKEN_OFF_NOTE = "[Response incomplete: "
+_WINDOW_FULL_NOTE = (
+    f"{_BROKEN_OFF_NOTE}the conversation filled the model's context window. Go on in a new chat.]"
+)
 
 
 class TurnOutcome(StrEnum):
@@ -41,6 +51,7 @@ class TurnOutcome(StrEnum):
 
     FINISHED = "finished"
     EMPTY = "empty"
+    DECLINED = "declined"
     SPENDING_LIMIT = "spending_limit"
     STEP_LIMIT = "step_limit"
     TIME_LIMIT = "time_limit"
@@ -50,7 +61,9 @@ class TurnOutcome(StrEnum):
     BROKEN_OFF = "broken_off"
 
 
+_DECLINED = "[DECLINED]"
 _PREFIXES = {
+    _DECLINED: TurnOutcome.DECLINED,
     "[BUDGET LIMIT REACHED]": TurnOutcome.SPENDING_LIMIT,
     INCOMPLETE_RESULT_PREFIX: TurnOutcome.STEP_LIMIT,
     "[TIME LIMIT REACHED]": TurnOutcome.TIME_LIMIT,
@@ -64,12 +77,18 @@ def turn_outcome(reply: str) -> TurnOutcome:
     for prefix, outcome in _PREFIXES.items():
         if reply.startswith(prefix):
             return outcome
-    if reply.endswith(_CUT_OFF_NOTE):
+    if reply.endswith(_CUT_OFF_NOTE) or reply == _NO_ROOM_NOTE:
         return TurnOutcome.CUT_OFF
     last_paragraph = reply.rpartition("\n\n")[2]
     if last_paragraph.startswith(_BROKEN_OFF_NOTE) and last_paragraph.endswith("]"):
         return TurnOutcome.BROKEN_OFF
     return TurnOutcome.FINISHED if reply.strip() else TurnOutcome.EMPTY
+
+
+def lacks_answer(reply: str) -> bool:
+    """Return whether a turn ended by itself, but without anything that answers it."""
+    without = {TurnOutcome.EMPTY, TurnOutcome.DECLINED}
+    return turn_outcome(reply) in without or reply == _NO_ROOM_NOTE
 
 
 def is_from_model(content: object) -> bool:
@@ -97,11 +116,11 @@ def _ends_at_spending_limit(content: str | list[dict[str, Any]]) -> bool:
 def stop_detail(reply: str, outcome: TurnOutcome) -> tuple[str, str]:
     """Return what a stopped turn's reply says about its cause, and the model's text in it.
 
-    Only a spending limit and a wait have a cause to name. Only a turn that a person or a
-    limit stopped has text from the model.
+    Only a spending limit, a wait, and a model that declined have a cause to name. Only a
+    turn that a person or a limit stopped has text from the model.
     """
     after_marker = reply.partition("]")[2].strip()
-    if outcome is TurnOutcome.SUSPENDED:
+    if outcome in {TurnOutcome.SUSPENDED, TurnOutcome.DECLINED}:
         return after_marker, ""
     if outcome in {TurnOutcome.SPENDING_LIMIT, TurnOutcome.TIME_LIMIT}:
         cause, _, text = after_marker.partition(" Partial: ")
@@ -109,9 +128,35 @@ def stop_detail(reply: str, outcome: TurnOutcome) -> tuple[str, str]:
     return "", after_marker if outcome is TurnOutcome.CANCELLED else ""
 
 
+def declined_reply(response: LLMResponse) -> str:
+    """Return the reply of a turn that the model declined to answer, or an empty string.
+
+    What the model wrote before that isn't an answer, so the reply leaves it out.
+    """
+    if not was_declined(response):
+        return ""
+    return " ".join([_DECLINED, *response.refusal.split()])
+
+
+def without_declined(messages: Iterable[Message]) -> list[Message]:
+    """Leave out each message that the model declined to answer, and the reply to it."""
+    kept: list[Message] = []
+    for message in messages:
+        reply = message.content if message.role == "assistant" else ""
+        if not (isinstance(reply, str) and turn_outcome(reply) is TurnOutcome.DECLINED):
+            kept.append(message)
+        elif kept and kept[-1].role == "user":
+            kept.pop()
+    return kept
+
+
 def unfinished_note(response: LLMResponse) -> str:
     """Return what to add to an answer that isn't whole, or an empty string."""
     if response.interruption:
         reason = " ".join(response.interruption.split())
         return f"\n\n{_BROKEN_OFF_NOTE}{reason} Reply 'continue' for the rest.]"
-    return _CUT_OFF_NOTE if response.stop_reason in {"max_tokens", "length"} else ""
+    if filled_window(response):
+        return f"\n\n{_WINDOW_FULL_NOTE}" if response.content else _WINDOW_FULL_NOTE
+    if reached_token_limit(response):
+        return _CUT_OFF_NOTE if response.content else _NO_ROOM_NOTE
+    return ""

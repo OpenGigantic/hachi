@@ -6868,3 +6868,29 @@ The agent pays far more attention to a comment beside the function than to a doc
   If Hachi is stopping, the task goes on waiting.
 - Avoid: Start each turn of a conversation the same way, whoever asks for it.
 - Locked by: `tests/integration/test_resumed_runs.py`.
+
+### BB-650: A message that the model declined looked like an empty reply
+
+- Symptom: Claude's safety checks, or the content filter of another provider, ended an answer.
+  Hachi said that the model sent an empty reply and that you should send the message again, which gets declined again.
+  When some words had already arrived, Hachi showed them as the whole answer, and `hachi run` exited 0.
+  Tools ran that the declined answer had asked for.
+- Root cause: The loop never looked at the stop reasons `refusal` and `content_filter`.
+  The message also stayed in the history, and Claude declines every request that contains it.
+- Fix: `declined_reply` ends the turn with an outcome of its own, which every surface shows with the provider's reason.
+  The turn leaves the history, and `declined_messages` in `sessions.db` keeps its message out of recall, facts, digests, and a reopened conversation.
+  You still see it in the conversation.
+- Avoid: Handle each stop reason that a provider documents, and treat an unknown end as an unfinished answer.
+- Locked by: `tests/integration/test_declined_answers.py`, `test_a_declined_task_exits_1_without_half_an_answer`, and `test_the_notice_replaces_the_start_of_a_declined_answer`.
+
+### BB-651: An answer that a limit ended was called empty, or passed for a whole one
+
+- Symptom: When a model's thinking used up the output limit, Hachi said that the reply was empty and that you should send the message again.
+  When a conversation filled the context window, the answer stopped in the middle of a sentence without a word.
+  A skill edit that the limit cut off was offered as the whole new file, so applying it lost the rest.
+  A summary without text left a blank in place of the older messages.
+- Root cause: The note about the output limit was added only to an answer with text, the stop reason `model_context_window_exceeded` was unknown, and the calls outside of the loop never looked at the stop reason.
+- Fix: The loop adds the note to every answer that isn't whole, and it names the limit.
+  A skill edit needs a whole answer (`is_whole`), and an empty or declined summary gives the usual line about compacted context.
+- Avoid: Before you store or apply what a model wrote, check that it wrote it to the end.
+- Locked by: `tests/integration/test_answers_without_room.py`, `test_a_file_that_the_model_did_not_finish_is_not_offered`, and `test_a_summary_that_the_model_did_not_write_leaves_no_blank`.

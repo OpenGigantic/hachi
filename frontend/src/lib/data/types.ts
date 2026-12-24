@@ -221,6 +221,9 @@ export type DiffLine = ['' | 'add' | 'del', string];
 /** The folders and commands that Hachi may use without asking. */
 export type GrantedAccess = components['schemas']['GrantedAccessResponse'];
 
+/** How a turn ended. */
+export type TurnOutcome = components['schemas']['TurnOutcome'];
+
 // ----- spend -----
 export interface SpendTurn {
   n: number;

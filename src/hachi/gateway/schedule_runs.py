@@ -28,6 +28,7 @@ SCHEDULE_SURFACE = "schedule"
 _OUTCOMES = {
     TurnOutcome.FINISHED: RunOutcome.COMPLETED,
     TurnOutcome.EMPTY: RunOutcome.FAILED,
+    TurnOutcome.DECLINED: RunOutcome.FAILED,
     TurnOutcome.SPENDING_LIMIT: RunOutcome.LIMIT,
     TurnOutcome.STEP_LIMIT: RunOutcome.LIMIT,
     TurnOutcome.TIME_LIMIT: RunOutcome.LIMIT,

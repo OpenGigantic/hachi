@@ -33,6 +33,7 @@ UNANSWERED: dict[TurnOutcome, tuple[int, str]] = {
     TurnOutcome.CANCELLED: (503, "cancelled"),
     TurnOutcome.SUSPENDED: (500, "suspended"),
     TurnOutcome.EMPTY: (502, "empty_reply"),
+    TurnOutcome.DECLINED: (400, "content_filter"),
     TurnOutcome.BROKEN_OFF: (502, "broken_off"),
 }
 

@@ -100,6 +100,19 @@ def test_the_notice_is_shown_once_when_the_stream_and_the_answer_have_it(replies
     assert replies((200, _STOPPED), events=(_ENDED,)) == ["It stopped."]
 
 
+def test_the_notice_replaces_the_start_of_a_declined_answer(replies: Answers) -> None:
+    """BB-650: the words that came before the model declined aren't an answer."""
+    ending = {"outcome": "declined", "notice": "The model declined to answer."}
+    text = ("text.stream.delta", {"text": "First, take a"})
+
+    shown = replies(
+        (200, {"session_id": "s1", "response": "[DECLINED]", **ending}),
+        events=(text, ("session.chat.completed", ending)),
+    )
+
+    assert shown == ["The model declined to answer."]
+
+
 def test_a_failed_turn_says_why_after_an_earlier_reply(replies: Answers) -> None:
     """BB-374: the error was shown only when the conversation had no reply yet."""
     first, second = replies((200, {"response": "Hi."}), (503, _FAILED))

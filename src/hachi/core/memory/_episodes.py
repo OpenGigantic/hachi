@@ -70,14 +70,21 @@ def save_missing_episodes(provider: MemoryProvider, store: SessionStore) -> None
 
 
 def _keep_own_text(rows: list[dict[str, Any]], turns: list[Turn]) -> list[dict[str, Any]]:
-    """Return the log's rows without forgotten turns and the text that came in from outside."""
+    """Return the log's rows without the text that came in from outside.
+
+    The turns that the user took back or the model declined are left out.
+    """
     own = {turn.text for turn in turns if is_own_text(turn)}
     outside = {turn.text for turn in turns} - own
-    forgotten = {turn.text for turn in turns if turn.is_forgotten and turn.role == "user"}
+    left_out = {
+        turn.text
+        for turn in turns
+        if turn.role == "user" and (turn.is_forgotten or turn.is_declined)
+    }
     kept = []
     for row in rows:
         message, answer = row["user_input"] or "", row["agent_output"] or ""
-        if message in forgotten:
+        if message in left_out:
             continue
         kept.append(
             {

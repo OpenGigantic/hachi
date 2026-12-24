@@ -131,7 +131,7 @@ Only when no provider is set does Hachi pick one from the keys it finds.
 |-----|------|---------|--------|
 | `name` | str | `""` | Display name in TUI/web |
 | `persona` | str | `""` | System-prompt persona prefix |
-| `max_tokens` | int | `8192` | Max tokens per generated turn |
+| `max_tokens` | int | `8192` | Max tokens per generated turn, including the model's thinking |
 | `temperature` | float | `0.0` | No effect: every model uses its own default |
 
 ### [locale]

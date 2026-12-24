@@ -37,7 +37,7 @@ from hachi.core.agent import _turn_outcome
 from hachi.core.agent._delegation_terms import DEFAULT_TIMEOUT_SECONDS, delegation_terms
 from hachi.core.agent._loop import AgentException, ExecutionLoop, ToolRegistry
 from hachi.core.agent._shortened_text import REPORT_ANSWER_CHARS, shorten
-from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, TurnOutcome, turn_outcome
+from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, TurnOutcome
 from hachi.core.config import DEFAULT_MODEL, get_hachi_paths
 from hachi.core.llm import AnthropicClient, BaseLLMClient, Message
 from hachi.og_engine.parser import OGFile, parse_og_file
@@ -524,15 +524,15 @@ class RoleResolver:
 
 
 def _finished_status(reply: str, steps: int) -> SubAgentStatus:
-    """Return ERROR for an empty answer, or when a spending cap came before a whole step.
+    """Return ERROR without an answer, or when a spending cap came before a whole step.
 
     An answer that the time limit cut short is a TIMEOUT.
     """
-    outcome = turn_outcome(reply)
+    outcome = _turn_outcome.turn_outcome(reply)
     if outcome is TurnOutcome.TIME_LIMIT:
         return SubAgentStatus.TIMEOUT
     refused = steps == 0 and outcome is TurnOutcome.SPENDING_LIMIT
-    failed = refused or outcome is TurnOutcome.EMPTY
+    failed = refused or _turn_outcome.lacks_answer(reply)
     return SubAgentStatus.ERROR if failed else SubAgentStatus.SUCCESS
 
 

@@ -21,6 +21,12 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from hachi.core.llm._answer_end import (
+        filled_window,
+        is_whole,
+        reached_token_limit,
+        was_declined,
+    )
     from hachi.core.llm._answer_wait import limit_first_answer
     from hachi.core.llm._background import (
         BackgroundModelError,
@@ -105,6 +111,10 @@ _EXPORTS = {
     "small_model": "_background",
     "chat_model": "_chat_model",
     "set_chat_model": "_chat_model",
+    "filled_window": "_answer_end",
+    "is_whole": "_answer_end",
+    "reached_token_limit": "_answer_end",
+    "was_declined": "_answer_end",
     "keep_what_arrived": "_broken_reply",
     "ModelCallStoppedError": "_stop_signal",
     "pause": "_stop_signal",
@@ -200,9 +210,11 @@ __all__ = [
     "create_llm_client",
     "current_stops",
     "explain_address_mistake",
+    "filled_window",
     "find_provider_access",
     "has_logged_requests",
     "identify_provider",
+    "is_whole",
     "keep_what_arrived",
     "known_pricing",
     "known_voice_cost",
@@ -211,6 +223,7 @@ __all__ = [
     "log_requests",
     "pause",
     "prompt_tokens",
+    "reached_token_limit",
     "record_background_usage",
     "record_last_spend",
     "record_late_spend",
@@ -230,6 +243,7 @@ __all__ = [
     "tool_use_history_block",
     "unfinished_calls",
     "validate_routing",
+    "was_declined",
 ]
 
 if not TYPE_CHECKING:

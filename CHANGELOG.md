@@ -100,6 +100,11 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi mcp add` says when the server is turned off, and `hachi mcp remove` no longer leaves it turned off for later.
 - The guide no longer says that Hachi reads a `.hachi/settings.toml` in a project folder, or that `memory.enable_session_history = false` stops it from saving conversations.
   Neither ever had an effect, and the agent and the terminal UI no longer offer the second one.
+- When a model declines a message, Hachi says so, with the reason if the provider gives one, and doesn't show the half answer as a whole one.
+  The conversation goes on without that message, so the model doesn't decline the next one too, and no tool runs that came with the declined answer.
+  Before, Hachi called it an empty reply and told you to send the same message again.
+- When a model's thinking uses up `agent.max_tokens`, Hachi names that limit instead of saying that the reply was empty, and it says when a conversation has filled the model's context window.
+- A skill edit that the model didn't finish is refused, instead of being offered as the whole new file.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
 
 ## 0.4.0 - 2026-12-23

@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hachi.core.config import ProviderSettings
+from hachi.core.llm import LLMResponse
 from hachi.gateway.control_plane import (
     GatewayControlPlane,
     GatewayProtocolError,
@@ -92,7 +93,7 @@ class TestAuthoringGenerate:
         # Mock the LLM client. authoring_generate imports it inside the function,
         # so we patch at the source module.
         fake_client = MagicMock()
-        fake_client.generate.return_value = MagicMock(content=proposed)
+        fake_client.generate.return_value = LLMResponse(content=proposed)
         target = "hachi.core.llm._client.create_llm_client"
         monkeypatch.setattr(target, lambda *a, **kw: fake_client)
         monkeypatch.setattr(
@@ -123,6 +124,25 @@ class TestAuthoringGenerate:
         )
         # Pending proposal stored for apply (implementation strips trailing whitespace).
         assert rt._pending_proposals.get("test-skill.og") == proposed.strip()
+
+    def test_a_file_that_the_model_did_not_finish_is_not_offered(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """BB-651: applying the change would have cut off the rest of the file."""
+        rt, _ = _make_runtime_with_temp_skill(tmp_path, "node hello\n  say: hi\nnode bye\n")
+        _patch_runtime_paths(rt, monkeypatch)
+        client = MagicMock()
+        client.generate.return_value = LLMResponse(content="node hello", stop_reason="max_tokens")
+        monkeypatch.setattr("hachi.core.llm._client.create_llm_client", lambda *_a, **_k: client)
+        provider = ProviderSettings(kind="anthropic", model="own", api_key_env="ANTHROPIC_API_KEY")
+        module = "hachi.cli.gateway_runtime._authoring"
+        monkeypatch.setattr(f"{module}.load_usable_config", lambda: MagicMock(provider=provider))
+        monkeypatch.setattr(f"{module}.create_default_secret_store", MagicMock)
+
+        with pytest.raises(GatewayUnavailableError, match="didn't write the whole file"):
+            rt.authoring_generate("test-skill.og", "change greeting")
+
+        assert rt._pending_proposals == {}
 
     def test_generate_no_api_key_returns_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

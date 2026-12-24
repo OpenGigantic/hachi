@@ -133,6 +133,7 @@ class LLMResponse(BaseModel):
         ),
     )
     interruption: str = Field(default="", description="Why the reply broke off, if it did.")
+    refusal: str = Field(default="", description="Why the model declined, if the provider says.")
     model: str = Field(default="", description="The fallback model that answered, if one did.")
 
 
@@ -437,6 +438,7 @@ class AnthropicClient(BaseLLMClient):
             tool_calls=tool_calls,
             usage=usage,
             stop_reason=stop_reason,
+            refusal=_provider_reply.explain_refusal(msg),
         )
 
     def generate(
@@ -725,14 +727,11 @@ class OpenAICompatibleClient(BaseLLMClient):
         message = choices[0].get("message", {})
         content = message.get("content") or ""
         tool_calls = self._parse_tool_calls(message.get("tool_calls", []))
-        raw_usage = data.get("usage", {}) or {}
-        usage = self._usage_from_openai(raw_usage)
-        stop_reason = choices[0].get("finish_reason")
         return LLMResponse(
             content=str(content).strip(),
             tool_calls=tool_calls,
-            usage=usage,
-            stop_reason=stop_reason,
+            usage=self._usage_from_openai(data.get("usage", {}) or {}),
+            stop_reason=choices[0].get("finish_reason"),
         )
 
     def generate_stream(

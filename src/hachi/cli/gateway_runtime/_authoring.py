@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.config import (
@@ -11,7 +11,29 @@ from hachi.core.config import (
     load_usable_config,
 )
 from hachi.core.security import create_default_secret_store
-from hachi.gateway.control_plane import GatewayProtocolError
+from hachi.gateway.control_plane import GatewayProtocolError, GatewayUnavailableError
+
+if TYPE_CHECKING:
+    from hachi.core.llm import LLMResponse
+
+
+def _read_whole_file(response: LLMResponse) -> str:
+    """Return the new text of a file, which takes the place of the old one.
+
+    Raises:
+        GatewayUnavailableError: The model wrote nothing, or stopped before the end.
+    """
+    from hachi.core.llm import is_whole
+
+    if not is_whole(response):
+        raise GatewayUnavailableError(
+            f"The model didn't write the whole file (reason: {response.stop_reason}). "
+            "Ask for a smaller change, raise agent.max_tokens, or choose another model."
+        )
+    written = response.content.strip()
+    if not written:
+        raise GatewayUnavailableError("LLM returned an empty response; cannot produce a diff.")
+    return written
 
 
 class _AuthoringMixin(_RuntimeBase):
@@ -130,7 +152,6 @@ class _AuthoringMixin(_RuntimeBase):
 
         from hachi.core.agent import SpendCapReachedError, cap_job_client
         from hachi.core.llm import Message, create_llm_client
-        from hachi.gateway.control_plane import GatewayUnavailableError
 
         file_path = self._resolve_authoring_target_path(name)
         original = file_path.read_text(encoding="utf-8")
@@ -183,9 +204,7 @@ class _AuthoringMixin(_RuntimeBase):
         finally:
             client.close()
 
-        proposed = response.content.strip()
-        if not proposed:
-            raise GatewayUnavailableError("LLM returned an empty response; cannot produce a diff.")
+        proposed = _read_whole_file(response)
 
         # Store pending proposal so apply() can write it.
         with self._authoring_lock:

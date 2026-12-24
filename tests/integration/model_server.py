@@ -14,6 +14,7 @@ SECRET = "The billing service deploys on Thursdays."
 EXCHANGE = f"User: remember this. {SECRET} Assistant: Noted."
 OWN_KEY = "key-of-the-chosen-provider"
 NODES = {"nodes": [{"name": "deploy-day", "role": "fact", "dense": SECRET}]}
+DECLINED = {"type": "refusal", "category": "cyber", "explanation": "It could enable harm."}
 NO_TOOLS = "registry.ollama.ai/library/gemma:2b does not support tools"
 
 # Every variable that could point a model call at another provider.
@@ -40,6 +41,10 @@ class ModelServer(ThreadingHTTPServer):
         self.missing_models: set[str] = set()
         # A text whose requests get only the first half of an answer.
         self.cuts_off = ""
+        # A text that the model declines, for as long as a request contains it.
+        self.declines = ""
+        # Why its answers end, as Claude says it.
+        self.stop_reason = "end_turn"
         self.answer = "Noted."
         self.title = "A short text"
         self.facts = NODES
@@ -114,7 +119,7 @@ class ModelHandler(BaseHTTPRequestHandler):
         elif extracts and self.server.refuses_tools:
             self._send(400, json.dumps({"error": {"message": NO_TOOLS}}))
         elif self.path.endswith("/messages"):
-            self._send(200, _anthropic_reply(request, extracts))
+            self._send(200, self._anthropic_reply(request, extracts))
         else:
             self._send(200, self._openai_reply(request, extracts and self.server.supports_tools))
 
@@ -146,13 +151,13 @@ class ModelHandler(BaseHTTPRequestHandler):
     def _openai_reply(self, request: dict[str, Any], extracts: bool) -> str:
         usage = {"prompt_tokens": 1_000, "completion_tokens": 1_000}
         if request.get("stream"):
-            delta: dict[str, Any] = {"content": self.server.answer}
+            delta: dict[str, Any] = {"content": self._answer(request)}
             if self.server.calls:
                 call = self.server.calls.pop(0)
                 function = {"name": call["name"], "arguments": json.dumps(call["input"])}
                 delta = {"tool_calls": [{"index": 0, "id": "call-1", "function": function}]}
             chunks = [
-                {"choices": [{"delta": delta, "finish_reason": "stop"}]},
+                {"choices": [{"delta": delta, "finish_reason": self._finish_reason(request)}]},
                 {"choices": [], "usage": usage},
             ]
             return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
@@ -162,6 +167,23 @@ class ModelHandler(BaseHTTPRequestHandler):
             call = {"name": "extract_memory_nodes", "arguments": json.dumps(self.server.facts)}
             message = {"tool_calls": [{"id": "c1", "function": call}]}
         return json.dumps({"choices": [{"message": message}], "usage": usage})
+
+    def _anthropic_reply(self, request: dict[str, Any], extracts: bool) -> str:
+        return _anthropic_reply(
+            request, extracts, self._answer(request), self._stop_reason(request)
+        )
+
+    def _answer(self, request: dict[str, Any]) -> str:
+        """Return the answer, or the few words that came before the model declined."""
+        return "First," if self._stop_reason(request) == "refusal" else self.server.answer
+
+    def _stop_reason(self, request: dict[str, Any]) -> str:
+        declines = self.server.declines and self.server.declines in json.dumps(request)
+        return "refusal" if declines else self.server.stop_reason
+
+    def _finish_reason(self, request: dict[str, Any]) -> str:
+        as_openai = {"refusal": "content_filter", "max_tokens": "length"}
+        return as_openai.get(self._stop_reason(request), "stop")
 
     def _send(self, status: int, text: str) -> None:
         stream = text.startswith(("event:", "data:"))
@@ -179,8 +201,8 @@ class ModelHandler(BaseHTTPRequestHandler):
         """Keep the server quiet."""
 
 
-def _anthropic_reply(request: dict[str, Any], extracts: bool) -> str:
-    text = {"type": "text", "text": "Noted."}
+def _anthropic_reply(request: dict[str, Any], extracts: bool, answer: str, stop_reason: str) -> str:
+    text = {"type": "text", "text": answer}
     call = {"type": "tool_use", "id": "c1", "name": "extract_memory_nodes", "input": NODES}
     message = {
         "id": "m1",
@@ -188,7 +210,7 @@ def _anthropic_reply(request: dict[str, Any], extracts: bool) -> str:
         "role": "assistant",
         "model": request["model"],
         "content": [call if extracts else text],
-        "stop_reason": "end_turn",
+        "stop_reason": stop_reason,
         "stop_sequence": None,
         "usage": {"input_tokens": 1_000, "output_tokens": 1_000},
     }
@@ -201,7 +223,11 @@ def _anthropic_reply(request: dict[str, Any], extracts: bool) -> str:
         {"type": "content_block_stop", "index": 0},
         {
             "type": "message_delta",
-            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "delta": {
+                "stop_reason": stop_reason,
+                "stop_sequence": None,
+                "stop_details": DECLINED if stop_reason == "refusal" else None,
+            },
             "usage": {"output_tokens": 1_000},
         },
         {"type": "message_stop"},
