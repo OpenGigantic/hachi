@@ -8956,3 +8956,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The check knows each place where a question compares a column: a join, `IN`, an operator, `MIN`, `MAX`, and `PARTITION BY`.
 - Avoid: Before a check gets less strict, count the wrong answers that it stops, with questions whose right answers a program knows.
 - Locked by: `test_each_way_to_compare_is_refused_for_mixed_kinds`.
+
+### BB-850: Wrong totals got through the look at the amounts
+
+- Symptom: In a bank statement, `SUM(CASE WHEN type = 'credit' THEN amount ELSE -amount END)` gave 1397 and not -2100.5.
+  `SUM(income - spent)` was wrong if only the second column had amounts such as 1,200, and `MAX(price)` gave 950 beside 12 500.
+  After 20 seconds, a question was answered although nobody had looked at all of its amounts.
+- Root cause: The look of BB-839 went to one place for each function and column, so a second `THEN` or a minus sign hid the others.
+  For `MAX`, it judged each text alone, although texts are only sorted wrong beside others that are written in another way.
+  An end by the time limit counted as if nothing had been found.
+- Fix: The words of a question are read with their brackets, and the look goes to each place where a column gets into a calculation, also outside of `SUM`.
+  For `MIN` and `MAX`, the amounts are compared by how they are written, and phone numbers and postal codes are still answered.
+  A look that isn't finished is an error.
+- Avoid: Check a check with generated questions whose right answers a program knows, and count both the wrong answers and the needless refusals.
+- Locked by: the tests in `tests/unit/tools/test_questions_about_amounts.py`.

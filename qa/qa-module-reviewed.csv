@@ -660,3 +660,4 @@ tests/unit/tools/test_questions_about_several_files.py,Files & Workspace
 tests/integration/test_pictures_after_failures.py,LLM & Providers
 tests/integration/test_pictures_and_fallbacks.py,LLM & Providers
 tests/unit/core/agent/test_unknown_tools.py,Agent Orchestration
+tests/unit/tools/test_questions_about_amounts.py,Files & Workspace
