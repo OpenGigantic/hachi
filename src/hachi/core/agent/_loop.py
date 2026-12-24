@@ -33,7 +33,7 @@ from typing import Any
 
 from hachi.core.agent import _safety_guards, _spend_guard, _turn_outcome
 from hachi.core.agent._retry_wait import describe_retry, plan_retry
-from hachi.core.agent._tool_arguments import without_nulls
+from hachi.core.agent._tool_arguments import check_arguments, without_nulls
 from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, TOOL_THREAD_PREFIX, ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, unfinished_note
@@ -372,6 +372,7 @@ class ToolRegistry:
         arguments = without_nulls(tool_call.input, schema)
         if (refusal := self.access.refusal(tool_call.name, func, arguments)) is not None:
             return refusal
+        check_arguments(func, arguments, schema)
         return func(**arguments)  # The loop handles a suspension, and tells the model of an error.
 
 

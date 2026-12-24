@@ -8203,3 +8203,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   Taking it back can restore the file and still fail in the same way, so it reads the file once more.
 - Avoid: Before a page says what is in a file after an error, read the file.
 - Locked by: `rejectAuthoring` in `authoring.test.ts`, and `usePatchDraft.test.ts`.
+
+### BB-782: A tool call with a wrong argument was answered with Hachi's own code names
+
+- Symptom: A model called `run_shell_script` with `command` instead of `script`.
+  The answer was `_make_guarded_run_shell_script.<locals>.guarded_run_shell_script() got an unexpected keyword argument 'command'`, which doesn't say what the tool takes.
+- Root cause: The tool registry passed Python's own error on to the model.
+- Fix: `check_arguments` compares the call with the tool's function first, and its message lists the arguments from the tool's definition.
+- Avoid: An error that a model reads names what it can do next.
+- Locked by: `tests/unit/core/agent/test_tool_arguments.py`
