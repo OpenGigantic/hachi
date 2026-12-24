@@ -8101,3 +8101,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't make a model repeat text that should stay the same.
   Compare the whole file after a live task, not only the part that should change.
 - Locked by: `test_an_edit_leaves_the_rest_of_the_file_as_it_is`, `test_a_file_longer_than_one_reading_can_be_edited`, `test_line_ends_stay_the_way_they_are`, `test_an_edit_that_does_not_fit_changes_nothing`, and `test_a_chat_edits_a_file_without_asking_and_can_undo_it`.
+
+### BB-773: "Every weekday at 8" ran at another hour
+
+- Symptom: In India, a reminder that a person asked for in a chat at 8 in the morning was set for 8:00 UTC, which is 13:30 there.
+  In another run with the same words, the model converted the time and the reminder was right.
+  The lists of routines showed both as if their times were on the user's clock.
+  On a server with `HACHI_TIMEZONE` set, the model also read the server's time as the local one.
+- Root cause: `create_schedule` said "Times are UTC" and left the conversion to the model, although the scheduler can evaluate a cron expression in the user's time zone.
+  A converted time would also have moved by an hour with summer time, and could have landed on the wrong day of the week.
+- Fix: The tool reads a cron expression, and a single time without an offset, on the user's clock, and answers with the day and the time there.
+  `_build_time_header` uses `resolve_tzinfo`, as the scheduler and the calendar do.
+  The lists of routines mark a time that is in UTC, as `hachi schedule add --cron` still makes them.
+- Avoid: Don't let the model convert times.
+  Take them as the user says them, and convert them in code.
+- Locked by: `test_a_cron_time_is_on_the_clock_of_the_user`, `test_a_single_time_without_an_offset_is_on_the_clock_of_the_user`, `test_the_list_shows_when_each_schedule_runs_on_the_clock_of_the_user`, `test_the_time_header_uses_the_time_zone_of_the_settings`, `test_the_label_says_when_a_time_is_in_utc`, and `the label of a routine (BB-773)` in `work.test.ts`.

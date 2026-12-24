@@ -1,5 +1,7 @@
 """Tests for PromptComposer: pure unit tests, no filesystem or LLM."""
 
+from pytest import MonkeyPatch
+
 from hachi.core.agent._prompt_composer import build_stable_base, compose
 
 _BRAIN = "STABLE_BRAIN_CONTENT"
@@ -59,6 +61,13 @@ def test_compose_time_header_in_dynamic() -> None:
     cacheable, dynamic = compose(stable_base=_BRAIN)
     assert "CURRENT TIME" in dynamic
     assert "CURRENT TIME" not in cacheable
+
+
+def test_the_time_header_uses_the_time_zone_of_the_settings(monkeypatch: MonkeyPatch) -> None:
+    """BB-773: on a server in UTC, the model read another time than the user's clock showed."""
+    monkeypatch.setenv("HACHI_TIMEZONE", "Asia/Kathmandu")
+    _cacheable, dynamic = compose(stable_base=_BRAIN)
+    assert "Your Local Timezone Offset is: +05:45" in dynamic
 
 
 def test_compose_recall_in_dynamic() -> None:

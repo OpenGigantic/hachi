@@ -44,6 +44,23 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe('the label of a routine (BB-773)', () => {
+  it.each([
+    ['local', 'every day at 09:00'],
+    ['utc', 'every day at 09:00 UTC'],
+  ])('says when its time is in UTC: %s', async (timezone, label) => {
+    apiGetMock.mockImplementation((path: string) => {
+      if (path === '/schedules')
+        return Promise.resolve({ schedules: [{ ...SCHEDULE_A, timezone }] });
+      return Promise.resolve(path === '/runs' ? { runs: [] } : []);
+    });
+
+    await loadWork();
+
+    expect(useStore.getState().routines[0].schedule).toBe(label);
+  });
+});
+
 describe('runRoutineNowLive: POST /schedules/{id}/run-now (BB-36)', () => {
   it('calls the gateway run-now route for a routine loaded from GET /schedules', async () => {
     apiGetMock.mockImplementation((path: string) => {

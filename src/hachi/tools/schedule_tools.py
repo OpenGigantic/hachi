@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import datetime
 
 from hachi.core.agent import ToolRegistry
+from hachi.core.config import resolve_tzinfo
 from hachi.jobs.scheduler import Scheduler
 
 # The model can't know this, and promises a reminder that nothing is left to send (BB-487).
@@ -24,6 +26,23 @@ _WHERE_THE_RESULT_IS = {
     "webhook": "Each result goes to the webhook.",
     "log": "The user sees each result with: hachi schedule show.",
 }
+
+
+def _with_offset(run_at: str) -> str:
+    """Return *run_at* with an offset; a time without one is on the user's clock (BB-773)."""
+    try:
+        moment = datetime.fromisoformat(run_at)
+    except ValueError:
+        return run_at  # The scheduler refuses it, and says why.
+    return run_at if moment.tzinfo else moment.replace(tzinfo=resolve_tzinfo()).isoformat()
+
+
+def _describe_next_run(next_run: str | None) -> str | None:
+    """Return the day and the time of a run on the user's clock, for the model to repeat."""
+    if next_run is None:
+        return None
+    here = datetime.fromisoformat(next_run).astimezone(resolve_tzinfo())
+    return f"{here:%A, %Y-%m-%d %H:%M} (UTC{here.isoformat()[-6:]})"
 
 
 def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
@@ -44,7 +63,8 @@ def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
                 kind=kind,
                 cron=cron,
                 interval_seconds=interval_seconds,
-                run_at=run_at,
+                run_at=_with_offset(run_at) if run_at else run_at,
+                timezone="local",
                 deliver_to=deliver_to,
                 webhook_url=webhook_url,
             )
@@ -55,7 +75,7 @@ def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
                 "status": "scheduled",
                 "schedule_id": schedule.schedule_id,
                 "name": schedule.name,
-                "next_run": schedule.next_run,
+                "next_run": _describe_next_run(schedule.next_run),
                 "note": f"{_WHEN_IT_RUNS} {_WHERE_THE_RESULT_IS.get(schedule.deliver_to, '')}",
             },
             indent=2,
@@ -72,7 +92,7 @@ def _make_list_schedules(scheduler: Scheduler) -> Callable[[], str]:
                 "name": s.name,
                 "kind": s.kind.value,
                 "task": s.task,
-                "next_run": s.next_run,
+                "next_run": _describe_next_run(s.next_run),
                 "enabled": s.enabled,
                 "run_count": s.run_count,
             }
@@ -104,7 +124,8 @@ SCHEDULE_TASK_SCHEMA = {
         "having to ask each time. Use for reminders, daily briefings, periodic checks, etc. "
         "Choose kind='cron' with a 5-field cron expression (e.g. '0 9 * * 1-5' = weekdays 9am), "
         "kind='interval' with interval_seconds, or kind='once' with run_at (ISO datetime). The "
-        "`task` is the instruction you'll be given when it fires. Times are UTC."
+        "`task` is the instruction you'll be given when it fires. Give times on the user's clock: "
+        "their current local time zone counts, so don't convert them to UTC."
     ),
     "input_schema": {
         "type": "object",

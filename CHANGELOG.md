@@ -204,6 +204,8 @@ Until 1.0, a minor version can include breaking changes.
 - The web UI's editor doesn't save a `settings.toml` that Hachi can't use, and names the mistake.
 - Hachi changes a part of a file with the new tool `edit_file`, without writing the rest of it again.
   Small changes no longer lose other lines, and long files can be changed too.
+- A reminder that you ask for in a chat runs at that hour on your clock, and not in UTC.
+  Schedules that you made earlier keep their hour, and the lists of routines mark a time that is in UTC.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

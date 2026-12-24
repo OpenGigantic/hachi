@@ -418,6 +418,7 @@ hachi schedule remove briefing
 
 A schedule goes by its name, its id, or the start of its id.
 `--cron` times are in UTC, and `add` also shows the next run in your time zone.
+A time that you give in a chat is in your time zone.
 
 ## Run the agent as an always-on background daemon
 

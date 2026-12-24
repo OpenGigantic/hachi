@@ -172,8 +172,11 @@ function humanizeSchedule(raw: GatewaySchedule): string {
               : dow === '1,2,3,4,5'
                 ? 'weekdays'
                 : `day ${dow}`;
+        const zone = raw.timezone === 'utc' ? ' UTC' : '';
         const timeStr =
-          hour !== '*' && min !== '*' ? ` at ${hour.padStart(2, '0')}:${min.padStart(2, '0')}` : '';
+          hour !== '*' && min !== '*'
+            ? ` at ${hour.padStart(2, '0')}:${min.padStart(2, '0')}${zone}`
+            : '';
         return `${dayStr}${timeStr}`;
       }
     }

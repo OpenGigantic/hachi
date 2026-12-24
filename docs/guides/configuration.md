@@ -693,6 +693,7 @@ Every candidate is validated with `zoneinfo.ZoneInfo` and dropped on failure, so
 
 Calendar tools accept naive datetimes (`2026-03-02T10:00:00`, no offset).
 They are interpreted in the resolved zone and sent with that offset attached, so a meeting is never quietly resolved in UTC and placed hours away from where the user meant.
+A schedule that you ask for in a chat follows the same zone, also when summer time starts or ends.
 
 ## Safety, budgets & rate limits
 
