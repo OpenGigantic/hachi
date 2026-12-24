@@ -102,10 +102,10 @@ describe('a turn that ended without an answer (BB-374)', () => {
   });
 
   it('replaces it too when only the answer to the message reports the end', async () => {
-    fakeGateway(
-      { status: 200, body: { response: '[DECLINED]', outcome: 'declined', notice } },
-      ['text.stream.delta', { text: 'First, take a' }],
-    );
+    fakeGateway({ status: 200, body: { response: '[DECLINED]', outcome: 'declined', notice } }, [
+      'text.stream.delta',
+      { text: 'First, take a' },
+    ]);
 
     expect((await bubbleAfterTurn())?.text).toBe(notice);
   });
