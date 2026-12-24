@@ -11,13 +11,15 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Generator
     from pathlib import Path
+
+    from hachi.core.sessions import TurnSpan
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS quarantine (
@@ -38,19 +40,41 @@ CREATE TABLE IF NOT EXISTS delegations (
     iterations        INTEGER NOT NULL,
     tokens            INTEGER NOT NULL,
     created_at        TEXT NOT NULL,
-    session_id        TEXT NOT NULL DEFAULT ''
+    session_id        TEXT NOT NULL DEFAULT '',
+    turn_id           TEXT NOT NULL DEFAULT ''
 );
 """
-_ADD_SESSION_ID = "ALTER TABLE delegations ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"
+# The columns that an older version of the table doesn't have.
+_ADD_COLUMNS = {
+    "session_id": "ALTER TABLE delegations ADD COLUMN session_id TEXT NOT NULL DEFAULT ''",
+    "turn_id": "ALTER TABLE delegations ADD COLUMN turn_id TEXT NOT NULL DEFAULT ''",
+}
+# A delegation without a turn is from an older version. Only its time tells the turn. In 0.4.0
+# it didn't name its conversation either.
+_OF_TURN = """
+CASE
+    WHEN session_id = '' THEN created_at > :after_any AND created_at <= :until
+    WHEN session_id <> :session_id THEN 0
+    WHEN turn_id = '' THEN created_at > :after AND created_at <= :until
+    ELSE turn_id = :turn_id
+END
+"""
 
 # The longest task and result a logged delegation's text shows.
 _TASK_SHOWN = 300
 _RESULT_SHOWN = 500
+# How much of an answer is remembered as a fact. Another number would lose the old facts.
+_FACT_CHARS = 500
 
 
 def delegation_text(role: str, status: str, task: str, summary: str) -> str:
     """Return how a logged delegation reads: its role, status, task, and result."""
     return f"[{role}] [{status}] {task[:_TASK_SHOWN]}\nResult: {summary[:_RESULT_SHOWN]}"
+
+
+def delegation_fact(role: str, summary: str) -> str:
+    """Return the fact that a sub-agent's answer is remembered as."""
+    return f"[delegation:{role}] {summary[:_FACT_CHARS]}"
 
 
 @dataclass(frozen=True)
@@ -85,6 +109,7 @@ class Delegation:
         iterations: How many model turns it took.
         tokens: About how many tokens it used.
         session_id: The conversation that asked for it, or an empty string if unknown.
+        turn_id: The turn that asked for it, or an empty string if unknown.
     """
 
     role: str
@@ -95,6 +120,7 @@ class Delegation:
     iterations: int = 0
     tokens: int = 0
     session_id: str = ""
+    turn_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -134,8 +160,8 @@ class MemoryRecords:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")  # Another process may be adding it now.
             columns = {row[1] for row in conn.execute("PRAGMA table_info(delegations)")}
-            if "session_id" not in columns:
-                conn.execute(_ADD_SESSION_ID)
+            for column in _ADD_COLUMNS.keys() - columns:
+                conn.execute(_ADD_COLUMNS[column])
 
     @contextmanager
     def _connect(self) -> Generator[sqlite3.Connection, None, None]:
@@ -212,8 +238,8 @@ class MemoryRecords:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO delegations (id, role, task, status, summary,"
-                " duration_seconds, iterations, tokens, created_at, session_id)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " duration_seconds, iterations, tokens, created_at, session_id, turn_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     entry_id,
                     delegation.role,
@@ -225,6 +251,7 @@ class MemoryRecords:
                     delegation.tokens,
                     created_at,
                     delegation.session_id,
+                    delegation.turn_id,
                 ),
             )
         return entry_id
@@ -239,6 +266,26 @@ class MemoryRecords:
             conn.execute("PRAGMA secure_delete = ON")  # Overwrite the text on disk.
             conn.executemany(
                 "DELETE FROM delegations WHERE session_id = ?", [(name,) for name in session_ids]
+            )
+
+    def read_facts_of(self, span: TurnSpan) -> set[str]:
+        """Return the facts that only the answers of a turn's sub-agents are remembered as."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT {_OF_TURN}, role, summary FROM delegations",  # noqa: S608 (constants)
+                asdict(span),
+            ).fetchall()
+        facts = [(is_of_turn, delegation_fact(role, text)) for is_of_turn, role, text in rows]
+        others = {fact for is_of_turn, fact in facts if not is_of_turn}
+        return {fact for is_of_turn, fact in facts if is_of_turn} - others
+
+    def forget_turn(self, span: TurnSpan) -> None:
+        """Delete the delegations that a turn asked for."""
+        with self._connect() as conn:
+            conn.execute("PRAGMA secure_delete = ON")  # Overwrite the text on disk.
+            conn.execute(
+                f"DELETE FROM delegations WHERE {_OF_TURN}",  # noqa: S608 (constants)
+                asdict(span),
             )
 
     def read_delegations(self, limit: int) -> list[LoggedDelegation]:

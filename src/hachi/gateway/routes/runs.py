@@ -206,7 +206,7 @@ def _add_control_routes(
 
     @runs_router.delete("/{run_id}", summary="Cancel a durable run")
     async def delete_run(run_id: str, request: Request) -> Any:
-        """Cancel a durable run (sets status to CANCELLED and disarms its wait).
+        """Cancel a durable run: set its status, disarm its wait, and stop the turn it is in.
 
         Idempotent: cancelling an already-terminal run returns 200 with the
         current status.

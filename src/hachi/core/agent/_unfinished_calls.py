@@ -33,22 +33,22 @@ if TYPE_CHECKING:
 
 
 class TryRefusedError(ModelCallStoppedError):
-    """A cap has no room for another try of a model call, so nothing repeats it."""
+    """A cap has no room for a request of a model call, so neither it nor another one goes out."""
 
 
 @contextmanager
 def count_unfinished_calls(
     record: Callable[[str, TokenUsage], object] | None,
     estimate: Callable[[UnfinishedCall], TokenUsage],
-    refuse: Callable[[], str | None],
+    refuse: Callable[[LoggedRequest], str | None],
 ) -> Iterator[list[LoggedRequest]]:
     """Record each billed request of this block, except the one that its reply came from.
 
     Args:
         record: Takes the model and what it used. Without it, nothing is recorded.
         estimate: Returns what an unfinished call used.
-        refuse: Returns why no other request may be sent, or None. It is asked before each
-            one after the first, when the ones before it are recorded.
+        refuse: Returns why a request may not be sent, or None. It is asked before each one,
+            when the ones before it are recorded.
 
     Yields:
         The requests that the block sends. When it ends without an error, its reply came
@@ -66,13 +66,13 @@ def count_unfinished_calls(
             for call in unfinished_calls(ended):
                 record(call.model, estimate(call))
 
-    def _before_another() -> None:
+    def _before_each(request: LoggedRequest) -> None:
         _record_up_to(len(requests))
-        if reason := refuse():
+        if reason := refuse(request):
             raise TryRefusedError(reason)
 
     has_reply = False
-    with log_requests(_before_another) as requests:
+    with log_requests(_before_each) as requests:
         try:
             yield requests
             has_reply = True
@@ -90,13 +90,14 @@ class ChatCalls:
     def __init__(
         self,
         get_tracker: Callable[[], CostTracker | None],
-        refuse: Callable[[dict[str, Any]], Refusal | None],
+        refuse: Callable[[dict[str, Any], LoggedRequest], Refusal | None],
     ) -> None:
         """Start without any call.
 
         Args:
             get_tracker: Returns what counts the loop's spending, if anything does.
-            refuse: Returns the cap that a request doesn't fit under, if any.
+            refuse: Returns the cap that a request doesn't fit under, if any. It takes the
+                arguments of the call and the request that is about to go out for it.
         """
         self._refusal: Refusal | None = None
         self._get_tracker = get_tracker
@@ -117,7 +118,7 @@ class ChatCalls:
 
         Raises:
             Exception: Whatever *send* raises before any text has arrived. When a cap has
-                no room for another try, ``take_refusal`` returns it.
+                no room for the next request, ``take_refusal`` returns it.
         """
         self._refusal = None
         asked_at = time.monotonic()
@@ -130,11 +131,11 @@ class ChatCalls:
                 self._remember(call.model, request, call.usage, asked_at)
             return used
 
-        def _refuse_another() -> str | None:
-            self._refusal = self._refuse(request)
+        def _refuse_request(asked: LoggedRequest) -> str | None:
+            self._refusal = self._refuse(request, asked)
             return self._refusal.reason if self._refusal else None
 
-        with count_unfinished_calls(record, _estimate, _refuse_another) as requests:
+        with count_unfinished_calls(record, _estimate, _refuse_request) as requests:
             response = keep_what_arrived(send, on_delta, **request)
         if response is None:
             return response  # A client can fail without an error, and the loop says so.
@@ -148,7 +149,7 @@ class ChatCalls:
         return response
 
     def take_refusal(self) -> Refusal | None:
-        """Return the cap that kept the last call from being tried again, once."""
+        """Return the cap that kept a request of the last call from going out, once."""
         refusal, self._refusal = self._refusal, None
         return refusal
 

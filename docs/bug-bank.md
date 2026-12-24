@@ -7815,9 +7815,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   Text of one of them was still in the log of a chat that had recalled both.
 - Root cause: Since BB-740, a deletion read the log, took its texts out, and wrote the rows back.
   The transaction began only with the first write, so each deletion could write back what the other one had removed.
-- Fix: The transaction begins before the deletion reads the log.
-- Avoid: When you replace one SQL statement with a read and a write, begin the transaction before the read.
-- Locked by: `test_deletions_at_the_same_time_all_clean_the_log`.
+  A first fix began the transaction before the read.
+  Then no chat could save anything while a cleanup of thousands of conversations went through the log.
+- Fix: The deletion reads without a transaction, and changes a row only if it still holds what was read.
+  Rows that changed meanwhile are read again.
+- Avoid: When you replace one SQL statement with a read and a write, either begin the transaction before the read or check in the write that nothing changed.
+  Don't do slow work inside a transaction.
+- Locked by: `test_deletions_at_the_same_time_all_clean_the_log` and `test_others_can_write_while_a_deletion_looks_through_the_log`.
 
 ### BB-746: A schedule that was deleted while its run started was listed as running until a restart
 
@@ -7835,3 +7839,261 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: That event ends the activity too.
 - Avoid: When you add an event that ends something, look for every place that handles the others.
 - Locked by: `test_job_failed_returns_to_idle_not_failed`.
+
+### BB-748: Erasing the same message twice at once damaged the search index
+
+- Symptom: Two requests erased the same forgotten message at the same moment, and both reported success.
+  Later, deleting other conversations failed with "database disk image is malformed", and they stayed.
+- Root cause: To take a text out of the word index, SQLite has to be told exactly the text that the index holds.
+  `forget_turn` read the message before its transaction began.
+  The second request waited, and then took the old text out again.
+- Fix: The transaction begins before the message is read.
+- Avoid: Read the text for a `delete` command of an FTS5 index inside the transaction that sends it.
+- Locked by: `test_erasing_the_same_messages_twice_at_once_keeps_the_search_index_right`.
+
+### BB-749: Erasing a long message left its beginning in the logs of other chats
+
+- Symptom: You erased a message, or deleted the conversation of an empty one.
+  The digest of that conversation, with the first 120 characters of the message, stayed in the log of a chat that had recalled it.
+- Root cause: BB-742 looked for digests only when a whole conversation was deleted, and skipped an empty message.
+- Fix: Erasing a message looks for its digest too, and an empty message counts.
+- Avoid: When one way to remove a text has to look for its short form, look for every other way that removes it.
+- Locked by: `test_erasing_a_long_message_removes_the_digest_that_shortens_it` and `test_the_digest_of_an_unusual_message_leaves_the_log`.
+
+### BB-750: A canceled task went on working
+
+- Symptom: You canceled a woken task while it was working.
+  Hachi showed it as canceled, and the model went on, with its tools and its cost.
+  Since BB-738, the Work page didn't list its job any more either.
+- Root cause: `DELETE /runs/{id}` only changed the status.
+- Fix: `stop_when_canceled` watches the run during its turn, and stops this turn once the run is canceled, also by another Hachi process.
+  A first fix stopped whatever the chat was doing, which could be your own answer while the task waited for its place.
+  The Work page leaves out the job of a woken task only if the task has a row of its own there.
+- Avoid: Canceling something has to stop its work, not only its record, and nothing else that runs in the same place.
+- Locked by: `test_canceling_a_task_stops_its_turn`, `test_canceling_a_task_that_waits_leaves_the_answer_in_progress`, `test_canceling_a_woken_task_that_queues_leaves_the_answer_in_progress`, `test_canceling_a_task_in_another_program_stops_its_turn`, and `work.test.ts`.
+
+### BB-751: A paid model that stood in for a local one could spend far more than the caps
+
+- Symptom: The first model of a routing list had no known price, for example a local one, and it was down.
+  With a daily cap of $0.10, one message spent $2.00 in 50 calls to the paid model after it.
+- Root cause: Before a call, the caps were checked with the price of the first model, and without a price they were skipped.
+  BB-676 added a check before each further request, which used the same price.
+- Fix: `log_requests` runs the check before each request, also the first one, and passes the request on.
+  `review_call` takes the model and the address from it.
+- Avoid: Check a limit with what is about to be sent, not with what the settings name first.
+- Locked by: `tests/integration/test_fallback_spending.py`.
+
+### BB-752: Hachi showed and saved a key that a server repeated in a streamed error
+
+- Symptom: The error arrived in two pieces of the network, or compressed, or with the key escaped as `\/` or `\u002d`.
+  The whole key was in the answer, the events, and the log, and in `sessions.db` if some text had come before the error.
+  An answer of the model was changed instead, if it had the key in it and the server sent `"error": null` with it.
+- Root cause: BB-657 looked for the key in each raw piece that had the word `"error"` in it.
+- Fix: `_WatchedStream` decompresses the answer and splits it into lines.
+  It takes the key out of each line that isn't a part of the model's answer, also where JSON escapes it.
+  A whole answer with status 200 that describes a failure is cleaned too.
+- Avoid: Look for a secret in what the reader will see, after every step that decodes it.
+- Locked by: `test_a_key_in_the_servers_error_is_not_shown`, `test_a_key_in_an_error_after_some_text_is_not_saved`, `test_a_key_in_an_error_without_a_stream_is_not_shown`, and `test_a_key_in_an_answer_stays`.
+
+### BB-753: Text was missing from an answer without a word
+
+- Symptom: A server sent the characters U+2028, U+2029, or U+0085 as they are, which JSON allows.
+  Each piece of the answer that had one was missing, also in the arguments of a tool, so a file could be saved without it.
+- Root cause: The `iter_lines` method of httpx takes these characters for the end of a line, and both halves of the JSON were skipped.
+- Fix: `split_lines` escapes them before httpx sees them.
+- Avoid: Split a format into lines only where its specification does.
+  `str.splitlines` and `iter_lines` know more line ends than an event stream has.
+- Locked by: `test_a_character_that_can_end_a_line_loses_no_text`.
+
+### BB-754: The connection test sent a company's key to OpenAI
+
+- Symptom: `OPENAI_BASE_URL` named a company's server, and the settings named no address.
+  Chats went to the company, and the Test button sent the same key to `api.openai.com`.
+- Root cause: `_preset_base` in `provider_admin.py` didn't know the variable, which BB-446 had added to setup and `hachi doctor`.
+- Fix: It asks `locate_server`, as they do.
+- Avoid: Ask the one function that knows where chats go, and don't keep a second list of addresses.
+- Locked by: `test_the_web_test_checks_the_server_that_chats_use`.
+
+### BB-755: A key for your own server replaced or deleted your OpenAI key
+
+- Symptom: You set up a server of your own with a key, in the terminal wizard or through the API.
+  Hachi saved the key as `OPENAI_API_KEY`, in place of the one for OpenAI, which was gone.
+  If the server rejected the key, "Try again" in the wizard deleted the one for OpenAI.
+  With two servers of your own, the second one could get or delete the key of the first.
+- Root cause: A typed key was saved under the variable of the provider's kind, whatever the address was.
+- Fix: `key_variable_for` gives the key of each other address a name of its own, such as `HACHI_SERVER_LLM_EXAMPLE_COM_EAEFBFB7_API_KEY`.
+  The checksum in it keeps two addresses apart whose readable part is the same, such as two paths of one server.
+  The settings refer to that name even if you skip the key, so that one you set later is used.
+- Avoid: Before you save or delete a secret under a name, check who else uses that name.
+- Locked by: `test_a_key_for_another_server_does_not_replace_the_vendors_key`, `test_the_wizard_keeps_the_vendors_key_when_another_server_rejects_one`, `test_a_server_never_gets_the_key_of_another_one`, `test_a_rejected_key_deletes_no_key_of_another_server`, `test_each_address_has_a_key_name_of_its_own`, and `test_a_key_that_you_set_as_the_wizard_says_is_used`.
+
+### BB-756: Tool calls of some servers never ran
+
+- Symptom: A server left out the arguments of a tool that takes none, and Hachi refused the call as one that was cut off.
+  Two calls without a number of their own became one, with the arguments of both.
+  An empty `delta` or `null` as the arguments ended the turn with an internal error.
+- Root cause: The code expected exactly what OpenAI sends.
+- Fix: `read_arguments` takes missing arguments for none if the server says that the model had finished.
+  `_find_call` begins a new call when the arguments of the last one are complete, or missing, and another id, another name, or more arguments come.
+- Avoid: Compatible servers leave fields out or set them to `null`.
+  Test what Hachi does without each one.
+- Locked by: `test_a_tool_that_takes_no_arguments_runs_without_them`, `test_a_tool_call_that_was_cut_off_before_its_arguments_is_marked`, `test_two_tool_calls_without_a_number_of_their_own_stay_two`, `test_two_tool_calls_without_an_id_stay_two`, `test_a_new_id_for_each_piece_does_not_split_a_tool_call`, and `test_a_tool_without_arguments_does_not_get_those_of_another_one`.
+
+### BB-757: A broken connection was called an empty reply
+
+- Symptom: A server sent only comments while it waited for the model, and then closed the connection.
+  Hachi said that the model sent an empty reply, and tried neither again nor another model.
+- Root cause: The check for the end of an answer was skipped for one without any part.
+- Fix: An answer that has any line, but not its end, was broken off.
+  Only one without a single line is an empty reply.
+- Avoid: Don't leave the emptiest case out of a check.
+- Locked by: `test_a_stream_that_ends_after_its_comments_was_broken_off`.
+- Avoid: Canceling something has to stop its work, not only its record.
+- Locked by: `test_canceling_a_task_stops_its_turn`, `test_canceling_a_task_that_waits_leaves_the_answer_in_progress`, and `work.test.ts`.
+
+### BB-758: The web UI said that a saved change of the permissions wasn't saved
+
+- Symptom: You chose a stricter tier, or removed a folder or a command, while an open chat couldn't restart.
+  The page said "Permissions not saved" or "Nothing was changed", and showed the old state.
+  The change was saved, and that one chat could still do what was allowed before.
+- Root cause: BB-738 made the gateway answer with an error that explains this, but the page replaced each error with a sentence of its own.
+- Fix: The page shows what the gateway says, and reads again what is saved.
+- Avoid: Don't turn the error of a change into "nothing changed", because only the side that made the change knows that.
+- Locked by: `config.test.ts`.
+
+### BB-760: A timed task whose wake was lost waited forever
+
+- Symptom: A task waited until 17:00, and nothing happened at 17:00 or after a restart.
+  This happened when Hachi was killed, or the disk was full, between saving the task and saving its wake.
+- Root cause: The task and its wake are in two databases, so one can be saved without the other.
+  Nothing looked for a task without a wake.
+  The recovery at the start of a chat is off by default (`[jobs] durable_handlers`), and it queues nothing either.
+- Fix: Each start of the gateway queues the wake of a timed task that has none.
+  It leaves out a task that was cut off, and one from version 0.4.0, which never woke a task.
+- Avoid: When two databases have to agree, let the start of Hachi repair what a crash left between the two writes.
+- Locked by: `test_a_task_that_lost_its_job_goes_on_after_the_next_start`, `test_a_start_leaves_one_job_for_each_task`, and `test_a_start_does_not_begin_a_task_that_nobody_expects`.
+
+### BB-761: A task that couldn't be saved said that it was waiting
+
+- Symptom: Hachi was to go on with a task later, and `runs.db` was locked or the disk was full.
+  The answer said that the task was waiting, but it never went on and `GET /runs` didn't have it.
+- Root cause: The code that saves a suspended task logged each error and went on.
+  It also put saving the task, queuing its wake, and telling listeners into one `try`, so nobody could say what had failed.
+- Fix: The answer ends with a note that says that the task won't go on by itself, or only after the next start if just its wake wasn't saved.
+  The notice in a chat then leaves out the advice to reply 'continue'.
+- Avoid: When Hachi can't keep a promise that its answer makes, say so in that answer.
+- Locked by: `test_a_task_that_was_not_saved_says_so` and `test_a_task_without_a_wake_says_when_it_goes_on`.
+
+### BB-762: A task that waited for a time asked for a reply, and then was done twice
+
+- Symptom: A task waited until 17:00, and the chat said "Reply 'continue' once that is done."
+  You replied, and Hachi did the task.
+  At 17:00 it started another turn for the same task.
+- Root cause: The notice of a suspended turn was written when nothing carried on a task by itself, and it stayed when BB-685 changed that.
+  The wake message told the model to go on without a word about what had happened since.
+- Fix: The gateway adds to the answer when Hachi goes on by itself, and the notice then doesn't ask for a reply.
+  A process without the gateway, such as `hachi run --once`, names `hachi serve`.
+  The wake message tells the model not to repeat what the conversation shows as done.
+  The reason that the model gives goes on one line, so it can't look like a note of the gateway.
+  A message in the chat still doesn't end the task, because it can be about something else.
+- Avoid: When Hachi begins to do something by itself, look for each text that asks the user to do it.
+- Locked by: `test_a_timed_task_says_that_it_goes_on_by_itself`, `test_a_reply_to_a_timed_task_is_known_when_its_time_comes`, `test_the_reason_of_a_wait_is_not_taken_for_a_note_of_hachi`, and `test_a_task_that_waits_says_who_carries_it_on`.
+
+### BB-763: The web UI's editor undid a change that was made meanwhile
+
+- Symptom: The editor was open with `device-permissions.og`.
+  You blocked a folder in a terminal, and then saved something else in the editor.
+  The folder was open again, and nothing said so.
+- Root cause: BB-664 put the editor's write under the lock of the file, but the text in the browser was older than the lock.
+- Fix: The editor sends the text that it loaded.
+  If the file has another text by then, nothing is saved and the answer is 409.
+  Applying a generated change and undoing it compare the file in the same way.
+  The texts are compared as a file gives them back, because a model can end lines in another way.
+- Avoid: A lock protects only what happens under it.
+  When a person edits a copy, compare the original with the file before you write.
+- Locked by: `test_the_editor_does_not_undo_what_changed_since_it_was_opened`, `test_undoing_a_proposal_does_not_undo_a_later_change`, `test_a_proposal_with_other_line_ends_can_be_undone`, `authoring.test.ts`, and `Authoring.test.tsx`.
+
+### BB-764: A folder that was blocked in the editor stayed open in open chats
+
+- Symptom: You blocked a folder, or chose a stricter tier, in the web UI's editor.
+  An open chat still read the folder and wrote files, and only a new chat obeyed.
+- Root cause: The routes that change access reload the agents of the open chats, but the editor only read the skills again.
+- Fix: Saving, applying, or undoing a change of `device-permissions.og` in the editor reloads the agents of the open chats too.
+  If one can't restart, the answer says so, and saving again tries it again.
+- Avoid: When a file decides what Hachi may do, let each way to save it take the same last step.
+- Locked by: `test_a_change_in_the_editor_counts_in_a_chat_that_is_already_open`, `test_saving_in_the_editor_again_reaches_the_chat_that_could_not_restart`, and `test_a_generated_change_can_be_applied_again_and_undone_after_a_chat_could_not_restart`.
+
+### BB-765: Erasing a message left what a sub-agent was asked and answered
+
+- Symptom: You deleted a fact with its messages, or erased the forgotten messages.
+  `GET /subagents/reports` still showed the task that the message had led to, and the answer.
+  A longer answer also stayed as a fact in `core_memory.og`.
+- Root cause: Erasing changed `sessions.db` and the jobs, but not the log of delegated tasks.
+  An entry named its conversation and not its turn, so nothing could find it.
+- Fix: An entry names the turn that asked for it.
+  Erasing a message deletes the entries of its turn, and the facts that were made of their answers.
+  An entry from an older version is found by its time: after the turn before, and until the end of this one.
+  In 0.4.0 it didn't name its conversation either, so it belongs to the next turn that ended in any conversation.
+  A fact stays if another sub-agent found the same.
+- Avoid: When a store keeps text that comes from a message, keep with it which turn it is from.
+- Locked by: `test_an_erased_message_takes_the_tasks_of_its_sub_agents_with_it`, `test_erasing_finds_a_sub_agents_task_of_an_older_version_by_its_time`, `test_erasing_finds_a_sub_agents_task_of_0_4_0`, `test_a_fact_that_another_sub_agent_found_too_stays`, and `test_the_records_of_an_older_version_stay_readable`.
+
+### BB-766: Erasing a message left the reason of a task that waits
+
+- Symptom: You erased a message whose task waited for something.
+  `runs.db` still had the sentence that the model had written about it, such as "Clara confirms the word ...".
+- Root cause: BB-683 removed that text only when the whole conversation was deleted.
+- Fix: Erasing a message clears the reason of the task that its turn began, and what it waits for if that is a person.
+  The task itself stays and goes on, because nothing reads the saved reason, and to erase a text isn't to stop a task.
+- Avoid: When you find one more place that keeps a text, look at each way to remove it: the conversation, the fact, and the message.
+- Locked by: `test_an_erased_message_takes_the_reason_of_its_waiting_task_with_it` and `test_erasing_finds_a_waiting_task_of_an_older_version_by_its_time`.
+
+### BB-767: `hachi permissions --block` wrote to a section that nothing reads
+
+- Symptom: `device-permissions.og` had another section with a `blocked_paths=` line above `filesystem`.
+  After `hachi permissions --block`, the command said "Added", and Hachi could still open the folder.
+- Root cause: The command searched for the first line that starts with `blocked_paths=`, in any section.
+  The settings page already used a function that knows the sections and reads the file again before it saves.
+- Fix: The command uses the same function.
+  If the file can't hold the change, the command says so and ends with exit status 1.
+- Avoid: Say that a rule was saved only after the code that enforces it has read it back.
+- Locked by: `test_a_folder_goes_into_the_section_that_the_gate_reads` and `test_a_folder_that_no_list_can_take_is_a_failure`.
+
+### BB-768: Removing an allowed folder with other capitalization did nothing
+
+- Symptom: The file allowed `/Users/you/Work`, and you removed `/Users/you/work`.
+  The answer was `ok`, and Hachi could still use the folder.
+- Root cause: The names were compared as text, and on most Macs and on Windows both mean the same folder.
+- Fix: A folder is also removed if the disk says that both names are the same folder.
+  If nothing matches, the answer has `modified: false`, and the web UI says that the folder wasn't on the list.
+- Avoid: Ask the file system whether two paths are the same, and tell the person when a change found nothing to change.
+- Locked by: `test_a_folder_is_removed_by_each_name_that_means_it`, `test_another_folder_that_looks_alike_stays`, and `config.test.ts`.
+
+### BB-769: A task that waited for something odd lost the whole message
+
+- Symptom: A model wanted to wait for order 42, and sent the number instead of a text.
+  The answer was an internal error, and your message was gone from the conversation, although its tools had run.
+- Root cause: BB-761 made the saving of a waiting task speak up, but moved the step that builds the record out of the part that may fail.
+  Nothing checks what a model sends against the tool's schema.
+- Fix: The tool turns each value into text.
+  Building the record is inside the part that may fail.
+- Avoid: Treat what a model sends as input from outside, whatever the schema says.
+- Locked by: `test_a_wait_with_an_odd_value_does_not_lose_the_turn`.
+
+### BB-770: A tier that was saved in the settings file didn't count in open chats
+
+- Symptom: You opened `settings.toml` in the web UI's editor and chose a stricter tier.
+  A new chat obeyed, but an open one still wrote files.
+- Root cause: BB-764 covered `device-permissions.og` only, and both files hold the tier.
+- Fix: If the `permissions` section of the settings changes in the editor, the open chats restart with it too.
+- Avoid: When two files decide the same thing, handle both in the same place.
+- Locked by: `test_a_tier_that_is_saved_in_the_settings_file_counts_in_an_open_chat`.
+
+### BB-771: A canceled task could begin to wait again
+
+- Symptom: You canceled a task just as its turn began to wait for another time.
+  The task was shown as canceled, and went on at that time all the same.
+- Root cause: A turn that waits again saves a new run, and nothing asked whether the run that it carries on was canceled.
+- Fix: The turn of a woken task looks at its own run right before it saves the next one.
+- Avoid: When a piece of work can start its successor, check the stop signal at that point too.
+- Locked by: `test_a_canceled_task_does_not_begin_to_wait_again`.

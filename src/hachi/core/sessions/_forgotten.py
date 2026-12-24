@@ -38,7 +38,7 @@ ORDER BY id
 
 
 def forget_turn(conn: sqlite3.Connection, session_id: str, message_id: int, *, erase: bool) -> bool:
-    """Forget a user's message and its answer, in the open transaction.
+    """Forget a user's message and its answer, in one transaction, which the caller ends.
 
     Args:
         conn: The connection to ``sessions.db``.
@@ -49,6 +49,10 @@ def forget_turn(conn: sqlite3.Connection, session_id: str, message_id: int, *, e
     Returns:
         Whether the session holds that message.
     """
+    if not conn.in_transaction:
+        # Another erasure must not change the text between the read and the write, because
+        # the word index has to be told the text that it holds.
+        conn.execute("BEGIN IMMEDIATE")
     key = {"session": session_id, "message": message_id}
     turn = [tuple(row) for row in conn.execute(_READ_TURN, key)]
     for row_id, _role, _text in turn:
@@ -123,25 +127,29 @@ def drop_replies(conn: sqlite3.Connection, session_id: str) -> None:
 def drop_recalled(conn: sqlite3.Connection, texts: list[str]) -> None:
     """Remove what earlier turns recalled from the log, where it repeats one of *texts*.
 
-    The log is read once, and nothing else can change it until the transaction ends.
-    Otherwise the changes of two deletions at the same time would undo each other.
+    Others can write while this looks through the log. A row that they change meanwhile is
+    read again, so that neither change is lost.
     """
     wanted = [text for text in texts if text]
-    if not wanted:
-        return
-    if not conn.in_transaction:
-        conn.execute("BEGIN IMMEDIATE")
 
     @cache  # Many turns recall the same facts.
     def _is_gone(hit: str) -> bool:
         return any(text in hit for text in wanted)
 
-    changed = []
-    for row_id, hits in _read_recalled(conn, "["):
-        kept = [hit for hit in hits if not _is_gone(hit)]
-        if len(kept) < len(hits):
-            changed.append((json.dumps(kept), row_id))
-    conn.executemany("UPDATE interaction_log SET memory_hits = ? WHERE id = ?", changed)
+    while wanted:
+        changed = [
+            (json.dumps([hit for hit in hits if not _is_gone(hit)]), row_id, logged)
+            for row_id, logged, hits in _read_recalled(conn, "[")
+            if any(_is_gone(hit) for hit in hits)
+        ]
+        if not changed:
+            return
+        # This begins the transaction, so a second look would find the rows that are left.
+        written = conn.executemany(
+            "UPDATE interaction_log SET memory_hits = ? WHERE id = ? AND memory_hits = ?", changed
+        )
+        if written.rowcount == len(changed):
+            return
 
 
 def read_logged_digests(conn: sqlite3.Connection) -> list[str]:
@@ -150,11 +158,11 @@ def read_logged_digests(conn: sqlite3.Connection) -> list[str]:
     0.4.0 logged it. Newer entries name a digest by its id (BB-725).
     """
     rows = _read_recalled(conn, '"Episode: ')
-    return list({hit for _row_id, hits in rows for hit in hits if _DIGEST.match(hit)})
+    return list({hit for _id, _json, hits in rows for hit in hits if _DIGEST.match(hit)})
 
 
-def _read_recalled(conn: sqlite3.Connection, part: str) -> Iterator[tuple[str, list[str]]]:
-    """Yield the id of each log row whose JSON has *part*, and what its turn recalled.
+def _read_recalled(conn: sqlite3.Connection, part: str) -> Iterator[tuple[str, str, list[str]]]:
+    """Yield the id and the JSON of each log row that has *part*, and what its turn recalled.
 
     Python decodes the JSON, because SQLite can't return half of an emoji.
     """
@@ -163,8 +171,8 @@ def _read_recalled(conn: sqlite3.Connection, part: str) -> Iterator[tuple[str, l
         " WHERE memory_hits != '[]' AND instr(memory_hits, ?) > 0",
         (part,),
     )
-    for row_id, hits in rows:
-        yield row_id, [str(hit) for hit in json.loads(hits)]
+    for row_id, logged in rows:
+        yield row_id, logged, [str(hit) for hit in json.loads(logged)]
 
 
 def read_openings(conn: sqlite3.Connection, session_ids: Collection[str]) -> set[str]:
@@ -178,7 +186,7 @@ def read_openings(conn: sqlite3.Connection, session_ids: Collection[str]) -> set
         " UNION ALL SELECT user_input FROM interaction_log WHERE session_id IN chosen",
         (json.dumps(list(session_ids)),),
     )
-    return {_shorten(text.strip()) for (text,) in rows if text}
+    return {_shorten(text.strip()) for (text,) in rows if text is not None}
 
 
 def _shorten(text: str) -> str:

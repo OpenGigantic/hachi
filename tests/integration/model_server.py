@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -50,8 +51,9 @@ class ModelServer(ThreadingHTTPServer):
         # Why its answers end, as Claude says it.
         self.stop_reason = "end_turn"
         self.answer = "Noted."
-        # The status, headers, and body that it sends instead of any answer.
-        self.raw: tuple[int, dict[str, str], str] | None = None
+        # The status, headers, and body that it sends instead of any answer. The parts of a
+        # body in several parts arrive one by one.
+        self.raw: tuple[int, dict[str, str], str | list[bytes]] | None = None
         self.title = "A short text"
         self.facts = NODES
         # The tool calls it makes, one in each of its next replies to a chat.
@@ -200,12 +202,15 @@ class ModelHandler(BaseHTTPRequestHandler):
         as_openai = {"refusal": "content_filter", "max_tokens": "length"}
         return as_openai.get(self._stop_reason(request), "stop")
 
-    def _send_raw(self, status: int, headers: dict[str, str], body: str) -> None:
+    def _send_raw(self, status: int, headers: dict[str, str], body: str | list[bytes]) -> None:
         self.send_response(status)
         for name, value in headers.items():
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(body.encode())
+        for part in [body.encode()] if isinstance(body, str) else body:
+            self.wfile.write(part)
+            self.wfile.flush()
+            time.sleep(0.02)
 
     def _send(self, status: int, text: str) -> None:
         stream = text.startswith(("event:", "data:"))

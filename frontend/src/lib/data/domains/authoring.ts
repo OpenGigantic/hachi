@@ -9,7 +9,7 @@
 //   POST /authoring/targets/{name}/revert    body{}      → { ok }
 // ============================================================
 
-import { apiGet, apiSend, USE_MOCKS } from '../client';
+import { ApiError, apiGet, apiSend, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { useStore } from '../../store/store';
 import type { AuthTarget, DiffLine } from '../types';
@@ -215,14 +215,25 @@ interface GatewaySaveSourceResponse {
 
 /**
  * Save hand-edited source content for a named target.
- * CONTRACT-AUTHORING-SAVE: POST /authoring/targets/{name}/source  body { content }
+ * CONTRACT-AUTHORING-SAVE: POST /authoring/targets/{name}/source  body { content, original }
  * Returns { ok: true } on success, or { ok: false, message } on validation failure.
  * Never throws. Network errors are returned as { ok: false, message }.
+ *
+ * Args:
+ *   name: The target.
+ *   content: The edited text.
+ *   original: The text that the editor opened with. The gateway saves nothing if the file
+ *     has another text by now, and the page then loads that text (BB-763).
+ *
+ * Returns:
+ *   Whether all went well. `isSaved` says that the file has the text although an open chat
+ *   didn't take it over.
  */
 export async function saveAuthoringSource(
   name: string,
   content: string,
-): Promise<{ ok: boolean; message?: string }> {
+  original: string,
+): Promise<{ ok: boolean; message?: string; isSaved?: boolean }> {
   if (USE_MOCKS) {
     // In mock mode, update the store so the viewer reflects the edit immediately.
     const lines = content.split('\n').map((line): DiffLine => ['', line]);
@@ -233,7 +244,7 @@ export async function saveAuthoringSource(
     const resp = await apiSend<GatewaySaveSourceResponse>(
       'POST',
       '/authoring/targets/' + encodeURIComponent(name) + '/source',
-      { content },
+      { content, original },
     );
     if (resp?.ok === false) {
       return { ok: false, message: resp.message ?? 'Save rejected by gateway.' };
@@ -243,6 +254,11 @@ export async function saveAuthoringSource(
     return { ok: true };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Save failed. Try again.';
+    if (err instanceof ApiError && err.status === 409) await loadAuthoringSource(name);
+    if (err instanceof ApiError && err.status === 503) {
+      const { source } = await loadAuthoringSource(name);
+      return { ok: false, message, isSaved: source === content };
+    }
     return { ok: false, message };
   }
 }

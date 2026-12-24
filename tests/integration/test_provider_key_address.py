@@ -4,23 +4,32 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import re
 import socket
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from rich.console import Console
 from typer.testing import CliRunner
 
 from hachi.cli.main import app
 from hachi.cli.wizard import run_guided_setup
 from hachi.core.agent import SubAgentRuntime
-from hachi.core.config import get_hachi_paths, probe_provider_connection
+from hachi.core.config import (
+    get_hachi_paths,
+    key_variable_for,
+    load_effective_config,
+    probe_provider_connection,
+)
 from hachi.core.llm import LLMNotConfiguredError, ToolCall, create_llm_client
 from hachi.core.security import create_default_secret_store
 from hachi.gateway import provider_admin
 from hachi.gateway.orchestrator import AgentSession
+from tests.integration.gateway_restarts import run_gateway
 from tests.integration.model_server import OWN_KEY, SECRET, ModelServer
 from tests.integration.test_chat_provider import MAY_READ, image  # noqa: F401
 
@@ -278,3 +287,198 @@ def test_setup_checks_the_server_that_chats_use(decoy: ModelServer) -> None:
 
     assert probe.ok
     assert [(r["body"], r["key"]) for r in decoy.requests] == [("/v1/models", "typed-key")]
+
+
+def test_the_web_test_checks_the_server_that_chats_use(
+    decoy: ModelServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Test button sent a company's key to OpenAI, whose address only stands in for it."""
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://93.184.216.77/v1")
+    _save(_provider("openai-compatible", "", 'api_key_env = "CHOSEN_KEY"'))
+    saved = {"kind": "openai-compatible", "name": "__primary__"}
+
+    provider_admin.test_connection("__primary__")
+    provider_admin.probe_provider(saved)
+    moved = provider_admin.probe_provider({**saved, "base_url": "https://api.openai.com/v1"})
+
+    assert [request["body"] for request in decoy.requests] == ["93.184.216.77:443"] * 2
+    assert moved["detail"] == "no API key configured"
+
+
+@pytest.fixture
+def vendor_key(monkeypatch: pytest.MonkeyPatch) -> Callable[[], tuple[str | None, str | None]]:
+    """Save a key for OpenAI, and return a function that reads it in both places."""
+    store = create_default_secret_store()
+    store.set("OPENAI_API_KEY", "key-for-openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "key-for-openai")
+    return lambda: (os.environ.get("OPENAI_API_KEY"), store.get("OPENAI_API_KEY"))
+
+
+def _change_provider(http: TestClient, provider: dict[str, Any]) -> None:
+    http.put("/config/provider", json={"provider": provider}).raise_for_status()
+
+
+def _run_setup(http: TestClient, provider: dict[str, Any]) -> None:
+    plan = {"tier": "recommended", "answers": {"provider": provider}}
+    http.post("/setup/apply", json={"plan": plan}).raise_for_status()
+
+
+@pytest.mark.parametrize("save", [_change_provider, _run_setup], ids=["settings", "setup"])
+def test_a_key_for_another_server_does_not_replace_the_vendors_key(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Boot,
+    monkeypatch: pytest.MonkeyPatch,
+    vendor_key: Callable[[], tuple[str | None, str | None]],
+    save: Callable[[TestClient, dict[str, Any]], None],
+) -> None:
+    """The key for OpenAI was gone, and OpenAI got the other server's key later."""
+    _save(_provider("openai-compatible", "", 'api_key_env = "OPENAI_API_KEY"'))
+    provider = {"kind": "openai-compatible", "model": "m", "base_url": f"{chosen.url}/v1"}
+
+    with run_gateway() as gateway:
+        save(gateway.http, {**provider, "api_key": "typed-key"})
+
+    assert vendor_key() == ("key-for-openai", "key-for-openai")
+    _forget_typed_keys(monkeypatch)
+    boot().chat("Hello")
+    assert {key for _model, key in chosen.chats} == {"typed-key"}
+
+
+def _run_wizard(
+    monkeypatch: pytest.MonkeyPatch, provider: str, *steps: str | Callable[[], str]
+) -> str:
+    """Answer the questions of the terminal wizard, the last ones with their defaults."""
+    answers = iter(steps)
+
+    def _answer(*_args: object, **_options: object) -> str:
+        step = next(answers, "")
+        return step if isinstance(step, str) else step()
+
+    monkeypatch.setattr("rich.prompt.Prompt.ask", _answer)
+    monkeypatch.setattr("rich.prompt.Confirm.ask", lambda *_args, **_options: True)
+    output = io.StringIO()
+    run_guided_setup(
+        console=Console(file=output, width=200),
+        provider=provider,
+        model="m",
+        tier="sandbox",
+        interactive_arrows=False,
+    )
+    return output.getvalue()
+
+
+def test_the_wizard_keeps_the_vendors_key_when_another_server_rejects_one(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Boot,
+    monkeypatch: pytest.MonkeyPatch,
+    vendor_key: Callable[[], tuple[str | None, str | None]],
+) -> None:
+    """To try again deleted the key for OpenAI, and the next key took its name."""
+    chosen.raw = (401, {}, "{}")
+
+    def _accept_from_now_on() -> str:
+        chosen.raw = None
+        return "good-key"
+
+    # The address, the model, a wrong key, "Try again", and a good key.
+    output = _run_wizard(
+        monkeypatch, "custom", f"{chosen.url}/v1", "m", "wrong-key", "1", _accept_from_now_on
+    )
+
+    assert vendor_key() == ("key-for-openai", "key-for-openai")
+    assert "OPENAI_API_KEY" not in output
+    _forget_typed_keys(monkeypatch)
+    boot().chat("Hello")
+    assert {key for _model, key in chosen.chats} == {"good-key"}
+
+
+def _forget_typed_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Empty the environment of the keys that Hachi saved, as a restart does."""
+    for name in [name for name in os.environ if name.startswith("HACHI_SERVER_")]:
+        monkeypatch.delenv(name)
+
+
+def _save_key_of(server: ModelServer) -> str:
+    """Set up *server* with a key, and return the name that the key was saved under."""
+    provider = {"kind": "openai-compatible", "model": "m", "base_url": f"{server.url}/v1"}
+    with run_gateway() as gateway:
+        _change_provider(gateway.http, {**provider, "api_key": "key-of-the-first"})
+    name = load_effective_config().provider.api_key_env
+    assert name
+    return name
+
+
+def test_a_server_never_gets_the_key_of_another_one(
+    chosen: ModelServer,
+    start_server: Callable[[], ModelServer],
+    boot: Boot,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """You skipped the key in the wizard, and the second server got the one for the first."""
+    second = start_server()
+    name = _save_key_of(chosen)
+
+    output = _run_wizard(monkeypatch, "openai-compatible", f"{second.url}/v1", "", "")
+
+    assert "Skipped key entry" in output
+    assert os.environ[name] == "key-of-the-first"
+    boot().chat("Hello")
+    assert {key for _model, key in second.chats} == {""}
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("https://llm.example.com/team-a/v1", "https://llm.example.com/team-b/v1"),
+        ("https://llm.example.com/v1", "https://llm-example.com/v1"),
+        ("https://llm.example.com/v1", "http://llm.example.com/v1"),
+        ("https://münchen.example/v1", "https://mönchen.example/v1"),
+        ("https://日本.example/v1", "https://中国.example/v1"),
+        ("llm.example.com/v1", "llm.example.org/v1"),
+    ],
+)
+def test_each_address_has_a_key_name_of_its_own(first: str, second: str) -> None:
+    """One company server with a path for each team got the key of the other team."""
+    names = [key_variable_for("openai-compatible", address) for address in (first, second)]
+
+    assert names[0] != names[1]
+    assert all(re.fullmatch(r"HACHI_SERVER_[A-Z0-9_]+_API_KEY", name) for name in names)
+
+
+def test_an_address_keeps_its_key_name_in_another_spelling() -> None:
+    addresses = ("https://LLM.example.com/v1", "https://llm.example.com/v1/")
+
+    assert len({key_variable_for("openai-compatible", address) for address in addresses}) == 1
+
+
+def test_a_rejected_key_deletes_no_key_of_another_server(
+    chosen: ModelServer,
+    start_server: Callable[[], ModelServer],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    second = start_server()
+    second.raw = (401, {}, "{}")
+    name = _save_key_of(chosen)
+
+    # The address, the model, a wrong key, "Try again", no key, and "Continue without checking".
+    _run_wizard(monkeypatch, "custom", f"{second.url}/v1", "m", "wrong-key", "1", "", "3")
+
+    assert create_default_secret_store().get(name) == "key-of-the-first"
+
+
+def test_a_key_that_you_set_as_the_wizard_says_is_used(
+    chosen: ModelServer, boot: Boot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hachi never read it from the keychain, because the settings didn't refer to it."""
+    output = _run_wizard(monkeypatch, "openai-compatible", f"{chosen.url}/v1", "", "")
+    advice = re.search(r"hachi secrets --set (\w+)=", output)
+    assert advice
+
+    result = CliRunner().invoke(app, ["secrets", "--set", f"{advice[1]}=set-later"])
+
+    assert result.exit_code == 0
+    _forget_typed_keys(monkeypatch)
+    boot().chat("Hello")
+    assert {key for _model, key in chosen.chats} == {"set-later"}

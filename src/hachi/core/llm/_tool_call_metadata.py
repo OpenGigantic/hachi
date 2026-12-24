@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from hachi.core.llm._client import ToolCall
+
+logger = logging.getLogger(__name__)
+
+# How a server says that the model had finished, and that no limit or fault ended the answer.
+_FINISHED = ("tool_calls", "function_call", "tool_use", "stop", "eos", "eos_token", "end_turn")
 
 
 def extract_extra_content(raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -37,21 +43,92 @@ def merge_stream_tool_call_delta(
     tc_acc: dict[int, dict[str, Any]], tc_delta: Mapping[str, Any]
 ) -> None:
     """Accumulate one OpenAI-compatible streamed tool-call delta into ``tc_acc``."""
-    raw_idx = tc_delta.get("index", 0)
-    idx = raw_idx if isinstance(raw_idx, int) else 0
-    if idx not in tc_acc:
-        tc_acc[idx] = {"id": "", "name": "", "args": [], "extra_content": {}}
+    fn = tc_delta.get("function")
+    function = fn if isinstance(fn, dict) else {}
+    call = _find_call(tc_acc, tc_delta, function)
     extra = extract_extra_content(tc_delta)
     if extra:
-        tc_acc[idx]["extra_content"].update(extra)
+        call["extra_content"].update(extra)
     if tc_delta.get("id"):
-        tc_acc[idx]["id"] = tc_delta["id"]
-    fn = tc_delta.get("function")
-    if isinstance(fn, dict):
-        if fn.get("name"):
-            tc_acc[idx]["name"] = fn["name"]
-        if fn.get("arguments"):
-            tc_acc[idx]["args"].append(fn["arguments"])
+        call["id"] = tc_delta["id"]
+    if function.get("name"):
+        call["name"] = function["name"]
+    if arguments := function.get("arguments"):
+        call["args"].append(arguments if isinstance(arguments, str) else json.dumps(arguments))
+
+
+def _find_call(
+    tc_acc: dict[int, dict[str, Any]], tc_delta: Mapping[str, Any], function: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return the call that a delta belongs to, which is new if there is none yet.
+
+    Some servers leave out the number of each call, or give each one the same.
+    """
+    number = tc_delta.get("index")
+    same = [call for call in tc_acc.values() if call["number"] == number]
+    if same and not (function.get("name") and _is_next_call(same[-1], tc_delta, function)):
+        return same[-1]
+    call: dict[str, Any] = {
+        "number": number,
+        "id": "",
+        "name": "",
+        "args": [],
+        "extra_content": {},
+    }
+    tc_acc[len(tc_acc)] = call
+    return call
+
+
+def _is_next_call(
+    last: Mapping[str, Any], tc_delta: Mapping[str, Any], function: Mapping[str, Any]
+) -> bool:
+    """Return whether a delta with a name begins another call than *last*, of the same number."""
+    arguments = "".join(last["args"])
+    if arguments and not _is_complete(arguments):
+        return False  # A server can repeat the name with each piece, or even a new id.
+    if last["id"] and tc_delta.get("id"):
+        return bool(last["id"] != tc_delta["id"])
+    return function["name"] != last["name"] or bool(arguments and function.get("arguments"))
+
+
+def _is_complete(arguments: str) -> bool:
+    try:
+        json.loads(arguments)
+    except json.JSONDecodeError:
+        return False
+    return True
+
+
+def read_arguments(
+    name: str, arguments: object, finish_reason: object
+) -> tuple[dict[str, Any], str | None]:
+    """Return the arguments of a tool call, and what is wrong with them, or None.
+
+    A server can leave them out for a tool that takes none. Arguments that can't be read must
+    not look like that, because the tool would run without them (BB-54).
+
+    Args:
+        name: The tool, for the log.
+        arguments: What the server sent, which is JSON in a string or already decoded.
+        finish_reason: How the server says that the answer ended. If a limit or a fault ended
+            it, missing arguments don't mean that there are none.
+    """
+    may_be_missing = finish_reason in _FINISHED
+    if arguments in ("", None) and may_be_missing:
+        return {}, None
+    try:
+        decoded = json.loads(arguments) if isinstance(arguments, str) else arguments
+        if decoded is None and may_be_missing:
+            return {}, None
+        if isinstance(decoded, dict):
+            return decoded, None
+        problem = "they aren't an object"
+    except json.JSONDecodeError as exc:
+        problem = str(exc)
+    logger.warning(
+        "Malformed or truncated arguments of the tool %r (raw=%r): %s", name, arguments, problem
+    )
+    return {}, f"malformed/truncated tool-call argument JSON: {problem}"
 
 
 def tool_use_history_block(tool_call: ToolCall) -> dict[str, Any]:

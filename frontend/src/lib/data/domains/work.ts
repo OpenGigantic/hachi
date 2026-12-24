@@ -356,15 +356,20 @@ export async function loadWork(): Promise<void> {
       apiGet<GatewayRunsResponse>('/runs', { limit: 100 }),
     ]);
 
-    // The gateway names the job of a woken task after its run, which has a row of its own.
-    const wakes = new Set((rawRuns?.runs ?? []).map((r) => `wake:${r.run_id.slice(0, 8)}`));
-    const runs: Run[] = (rawJobs ?? []).filter((job) => !wakes.has(job.label)).map(adaptJob);
     const failed: FailedTask[] = (rawFailed ?? []).map(adaptJobFailure);
     const routines: Routine[] = (rawSchedules?.schedules ?? []).map(adaptSchedule);
 
     const durableRuns = (rawRuns?.runs ?? [])
       .map(adaptDurableRun)
       .filter((r): r is Run => r !== null);
+    // The gateway names the job of a woken task after its run. If that run has a row of its
+    // own, a row for the job would show the task twice.
+    const wakes = new Set(
+      (rawRuns?.runs ?? [])
+        .filter((r) => adaptDurableRun(r) !== null)
+        .map((r) => `wake:${r.run_id.slice(0, 8)}`),
+    );
+    const runs: Run[] = (rawJobs ?? []).filter((job) => !wakes.has(job.label)).map(adaptJob);
     const durableFailed = (rawRuns?.runs ?? [])
       .map(adaptDurableFailure)
       .filter((r): r is FailedTask => r !== null);

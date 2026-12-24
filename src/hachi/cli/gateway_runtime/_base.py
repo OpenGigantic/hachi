@@ -113,6 +113,9 @@ class _RuntimeBase:
         # Authoring state: pending patches and revert snapshots, per instance.
         self._pending_proposals: dict[str, str] = {}
         self._revert_snapshots: dict[str, str] = {}
+        # The text that a file must still have when its patch is applied, or undone (BB-763).
+        self._patched_sources: dict[str, str] = {}
+        self._applied_sources: dict[str, str] = {}
         self._authoring_lock = threading.Lock()
         self._schedules = ScheduleService(
             boot_agent,

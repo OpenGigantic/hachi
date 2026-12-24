@@ -50,6 +50,8 @@ def _make_runtime_with_temp_skill(tmp_path: Path, content: str = "node hello\n  
     rt._pending_resume_session_id = None
     rt._pending_proposals = {}
     rt._revert_snapshots = {}
+    rt._patched_sources = {}
+    rt._applied_sources = {}
     rt._authoring_lock = threading.Lock()
 
     skill_file = tmp_path / "test-skill.og"

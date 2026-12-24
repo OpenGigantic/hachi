@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from hachi.core.memory._profiles import Profile
     from hachi.core.memory._records import Delegation, LoggedDelegation
     from hachi.core.memory._writer import MemoryWriter
+    from hachi.core.sessions import TurnSpan
 
 
 class MemoryUnavailableError(HachiError):
@@ -181,6 +182,17 @@ class MemoryProvider(ABC):
             How many facts were removed.
         """
         return 0
+
+    def forget_delegations(self, span: TurnSpan) -> list[str]:  # noqa: ARG002 (a default; a backend with a log overrides it)
+        """Remove the tasks that a turn gave to sub-agents, and what was learned from the answers.
+
+        Args:
+            span: The turn.
+
+        Returns:
+            What the removed facts said.
+        """
+        return []
 
     def sync_turn(self, user_content: str, assistant_content: str) -> None:  # noqa: B027
         """Optional: called after every completed turn for background extraction."""

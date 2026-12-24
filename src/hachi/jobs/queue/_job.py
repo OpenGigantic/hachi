@@ -150,6 +150,10 @@ class JobQueue(ABC):
         """Fetch recent jobs, optionally filtered by type."""
 
     @abstractmethod
+    def find_unfinished(self, handler_name: str) -> list[Job]:
+        """Return each job of a handler that runs now or is still to run, at any time."""
+
+    @abstractmethod
     def get_failed_jobs(self, limit: int = 20) -> list[Job]:
         """Fetch failed jobs for debugging/recovery."""
 

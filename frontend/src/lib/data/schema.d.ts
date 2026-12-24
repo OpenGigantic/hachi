@@ -1709,7 +1709,7 @@ export interface paths {
          *     valid ObjectGraph for .og files (returns 4xx on parse failure without overwriting),
          *     and writes atomically.
          *
-         *     Body: ``{"content": "<full .og text>"}``
+         *     Body: ``{"content": "<full .og text>", "original": "<the text that was loaded>"}``
          *     Response: ``{"ok": true, "name": "<target-name>"}``
          */
         post: operations["post_authoring_save_source_authoring_targets__name__source_post"];
@@ -1798,7 +1798,7 @@ export interface paths {
         post?: never;
         /**
          * Cancel a durable run
-         * @description Cancel a durable run (sets status to CANCELLED and disarms its wait).
+         * @description Cancel a durable run: set its status, disarm its wait, and stop the turn it is in.
          *
          *     Idempotent: cancelling an already-terminal run returns 200 with the
          *     current status.
@@ -2129,6 +2129,11 @@ export interface components {
         AuthoringSourceSaveRequest: {
             /** Content */
             content: string;
+            /**
+             * Original
+             * @description The text that the editor loaded. If the file has another text by now, nothing is saved and the answer is 409. Without it, the file is overwritten.
+             */
+            original?: string | null;
         };
         /**
          * AvailableVoicesResponse

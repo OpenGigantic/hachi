@@ -47,6 +47,7 @@ from hachi.core.events import (
 from hachi.core.llm import (
     BaseLLMClient,
     LLMResponse,
+    LoggedRequest,
     Message,
     ModelCallStoppedError,
     ToolCall,
@@ -829,16 +830,19 @@ class ExecutionLoop:
         ceiling_reason = self._safety_ceiling_exceeded()
         return _spend_guard.Refusal(ceiling_reason, "safety_ceiling") if ceiling_reason else None
 
-    def _refuse_next_call(self, request: dict[str, Any]) -> _spend_guard.Refusal | None:
+    def _refuse_next_call(
+        self, request: dict[str, Any], asked: LoggedRequest | None = None
+    ) -> _spend_guard.Refusal | None:
         """Return why *request* must not be sent, or None when it fits under every cap.
 
         Args:
             request: The keyword arguments for the model client.
+            asked: The request that is about to go out for it, if there is one already.
         """
         scope = _spend_guard.scope_of(self.cost_tracker)
         daily_caps = _spend_guard.daily_caps(self.cost_tracker, scope.daily_budget)
         caps = (*self._session_caps(), *self._turn_caps(), *daily_caps)
-        review = _spend_guard.review_call(self._turn_client, request, caps, scope)
+        review = _spend_guard.review_call(self._turn_client, request, caps, scope, asked)
         if review.warning and scope.claim_warning(review.warning):
             logger.warning(review.warning)
             self.on_event(BUDGET_UNENFORCED, {"message": review.warning})
@@ -1326,7 +1330,7 @@ class ExecutionLoop:
                     # can persist RunState(WAITING) + arm the registry. Without this
                     # the wait_kind/wait_key were lost inside the return string.
                     self._last_suspend = suspend_exc
-                    return f"[WORKFLOW SUSPENDED] {suspend_exc.reason}"
+                    return f"[WORKFLOW SUSPENDED] {' '.join(suspend_exc.reason.split())}"
 
             self.on_event(
                 SESSION_ITERATION_LIMIT,

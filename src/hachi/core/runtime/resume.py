@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent import TurnOutcome, read_ending
 from hachi.core.events import RUN_RESUMED
+from hachi.core.runtime.cancellation import stop_when_canceled
 from hachi.core.runtime.state import RunState, RunStatus, ScheduledRun
 from hachi.core.security import redact_secrets
 from hachi.core.sessions import RESUMED_TASK, SessionStore
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_DONE_MEANWHILE = "Don't repeat what this conversation shows as done since the task began to wait."
 _CUT_OFF_BEFORE = (
     "An earlier attempt to carry on was cut off, and it may have done a part of the task. "
     "Check what is already done before you repeat a step."
@@ -91,7 +93,8 @@ def resume_run(run_id: str, result: dict[str, Any], retry_of: str = "") -> str:
         if not store.replace(run, running):
             return no_op
         try:
-            reply = _do_resume(run.session_id, _wake_message(run, result), run.scheduled)
+            with stop_when_canceled(store, run_id):
+                reply = _do_resume(run.session_id, _wake_message(run, result), run.scheduled)
         except HonestResumeError:
             store.replace(running, run)
             if cancel_in_closed_chat(store, run):
@@ -158,7 +161,8 @@ def _state_after(run: RunState, reply: str) -> RunState:
 
 
 def _wake_message(run: RunState, result: dict[str, Any]) -> str:
-    message = f"{RESUMED_TASK}Wait condition satisfied. Result: {result}"
+    satisfied = f"{RESUMED_TASK}Wait condition satisfied. Result: {result}"
+    message = f"{satisfied}\n{_DONE_MEANWHILE}"
     return f"{message}\n{_CUT_OFF_BEFORE}" if run.detail else message
 
 

@@ -424,7 +424,7 @@ def _run_once(prompt: str) -> None:
         # reply pipes cleanly into `jq`, files, and downstream commands.
         typer.echo(unquote_markers(response))
     if outcome is not TurnOutcome.FINISHED:
-        _say_notice(explain(outcome, tools_ran=tools_ran))
+        _say_notice(explain(read_ending(response), tools_ran=tools_ran))
         raise typer.Exit(run_status(outcome))
 
 

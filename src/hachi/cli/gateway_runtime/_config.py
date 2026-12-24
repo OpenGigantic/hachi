@@ -17,6 +17,7 @@ from hachi.core.config import (
     default_api_key_env_for,
     edit_saved_settings,
     is_same_address,
+    key_variable_for,
     load_effective_config,
     looks_like_env_var_name,
     permissions_in_force,
@@ -235,7 +236,8 @@ class _ConfigMixin(_RuntimeBase):
                 env_name = persist_provider_api_key(
                     str(config.provider.kind),
                     str(raw_api_key),
-                    api_key_env=config.provider.api_key_env,
+                    api_key_env=config.provider.api_key_env
+                    or key_variable_for(str(config.provider.kind), config.provider.base_url),
                     secret_store=create_default_secret_store(),
                 )
                 if env_name:

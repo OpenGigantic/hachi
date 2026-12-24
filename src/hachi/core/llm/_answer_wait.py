@@ -13,8 +13,10 @@ from typing import TYPE_CHECKING
 import anthropic
 import httpx
 
+from hachi.core.llm._answer_lines import split_lines
 from hachi.core.llm._provider_reply import (
     ProviderReplyError,
+    holds_failure,
     is_web_page,
     server_of,
     unreadable_message,
@@ -51,28 +53,44 @@ SILENCE_SECONDS = 600.0
 
 
 class _WatchedStream(httpx.SyncByteStream):
-    """The body of an answer. A silence in it that is too long says which server went quiet."""
+    """The lines of an answer. A silence in it that is too long says which server went quiet.
+
+    An error arrives without the key of the request.
+    """
 
     def __init__(
         self,
-        body: httpx.SyncByteStream,
+        response: httpx.Response,
         silence: ProviderReplyError,
         logged: LoggedRequest,
         secrets: tuple[bytes, ...],
     ) -> None:
-        self._body = body
+        """Take over the body of *response*, which isn't compressed any more after this.
+
+        Args:
+            response: The answer, of which nothing has been read.
+            silence: The error to raise when the server says nothing for too long.
+            logged: Keeps the body.
+            secrets: The credentials that the request had.
+        """
+        self._body = httpx.Response(200, headers=response.headers, stream=response.stream)
+        response.headers.pop("content-encoding", None)
         self._silence = silence
         self._logged = logged
         self._secrets = secrets
 
     def __iter__(self) -> Iterator[bytes]:
         try:
-            for piece in self._body:
-                self._logged.body += piece
-                is_error = b'"error"' in piece
-                yield hide_secrets(piece, self._secrets) if is_error else piece
+            for line in split_lines(self._keep(self._body.iter_bytes())):
+                is_model_talking = line.startswith(b"data:") and not holds_failure(line)
+                yield line if is_model_talking else hide_secrets(line, self._secrets)
         except httpx.ReadTimeout as exc:
             raise self._silence from exc
+
+    def _keep(self, pieces: Iterator[bytes]) -> Iterator[bytes]:
+        for piece in pieces:
+            self._logged.body += piece
+            yield piece
 
     def close(self) -> None:
         """Close the connection's side of the body."""
@@ -147,6 +165,8 @@ class ModelHttpClient(httpx.Client):
             if not stream:
                 with closing(response):
                     logged.body += response.read()
+                if holds_failure(response.content):
+                    response = without_secrets(response, secrets)
         except httpx.ReadTimeout as exc:
             logged.was_stopped = True
             raise self.error_type(_no_answer_message(server, wait)) from exc
@@ -158,7 +178,7 @@ class ModelHttpClient(httpx.Client):
             limits["read"] = SILENCE_SECONDS
             logged.headers = response.headers
             response.stream = _WatchedStream(
-                response.stream, self.error_type(_stopped_message(server)), logged, secrets
+                response, self.error_type(_stopped_message(server)), logged, secrets
             )
         return response
 

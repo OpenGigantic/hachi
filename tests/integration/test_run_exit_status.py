@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -332,3 +333,26 @@ def test_reply_cut_off_by_the_token_limit_exits_3_and_keeps_the_text(
     assert result.exit_code == 3
     assert result.stdout.startswith("first half")
     assert "agent.max_tokens" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("wait_kind", "advice"),
+    [
+        ("user", "The reply says what. Run hachi run --continue once that is done."),
+        ("time", "The reply says how it goes on."),
+    ],
+)
+def test_a_task_that_waits_says_who_carries_it_on(
+    run_task: Run, server: _ModelServer, wait_kind: str, advice: str
+) -> None:
+    """BB-762: it asked for `hachi run --continue`, also when Hachi goes on by itself."""
+    at = (datetime.now().astimezone() + timedelta(hours=1)).isoformat()
+    wait = {"reason": "Remind me.", "wait_kind": wait_kind, "wait_key": at}
+    call = {"name": "core_suspend_workflow", "arguments": json.dumps(wait)}
+    server.body = _stream({"tool_calls": [{"index": 0, "id": "c1", "function": call}]})
+
+    result = run_task()
+
+    assert result.exit_code == 3
+    assert ("by itself on" in result.stdout) is (wait_kind == "time")
+    assert advice in " ".join(result.stderr.split())

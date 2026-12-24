@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from hachi.core.agent._turn_outcome import (
@@ -48,6 +49,12 @@ _NEXT_IN_A_CHAT = {
     TurnOutcome.SUSPENDED: "Reply 'continue' once that is done.",
 }
 
+# A note that the gateway added to a reply, and the ones that say what becomes of the task.
+_NOTE = re.compile(r"\n+\[(?=Hachi )")
+_TASK_NOTE = re.compile(
+    r"Hachi (?:couldn't save|couldn't plan|won't go on with|goes on with) this task"
+)
+
 
 @dataclass(frozen=True, slots=True)
 class TurnEnding:
@@ -58,11 +65,13 @@ class TurnEnding:
         text: What the model wrote.
         notice: Why there is no whole answer and what to do next. Empty when ``text`` is
             the answer, or says itself that it isn't whole.
+        plan: What becomes of a task that waits, if it doesn't need a reply to go on.
     """
 
     outcome: TurnOutcome
     text: str
     notice: str = ""
+    plan: str = ""
 
     @property
     def cause(self) -> str:
@@ -72,7 +81,8 @@ class TurnEnding:
         so that one is the cause as it is.
         """
         names_setting = self.outcome is TurnOutcome.SPENDING_LIMIT
-        return self.notice if names_setting else what_happened(self.outcome)
+        said = (what_happened(self.outcome), self.plan)
+        return self.notice if names_setting else " ".join(filter(None, said))
 
     def as_one_text(self) -> str:
         """Return the text and the notice together, for a chat that shows only text."""
@@ -89,9 +99,13 @@ def read_ending(reply: str) -> TurnEnding:
     outcome = turn_outcome(reply)
     if outcome not in _NEXT_IN_A_CHAT:
         return TurnEnding(outcome, unquote_markers(reply))
-    detail, text = stop_detail(reply, outcome)
-    sentences = (what_happened(outcome), _as_sentence(detail), _NEXT_IN_A_CHAT[outcome])
-    return TurnEnding(outcome, text, " ".join(filter(None, sentences)))
+    said, text = stop_detail(reply, outcome)
+    detail, *added = _NOTE.split(said)
+    notes = [note.removesuffix("]") for note in added]
+    plan = next(filter(_TASK_NOTE.match, notes), "")
+    next_step = "" if plan else _NEXT_IN_A_CHAT[outcome]
+    sentences = (what_happened(outcome), _as_sentence(detail), next_step, *notes)
+    return TurnEnding(outcome, text, " ".join(filter(None, sentences)), plan)
 
 
 def _as_sentence(detail: str) -> str:

@@ -76,6 +76,11 @@ class RunState(BaseModel):
     updated_at: str
 
     @property
+    def turn_id(self) -> str:
+        """The turn that began to wait. It is empty for a run that 0.4.0 saved."""
+        return str(self.payload.get("turn_id", ""))
+
+    @property
     def scheduled(self) -> ScheduledRun | None:
         """The run of a schedule that this one carries on, or None for the task of a chat."""
         saved = self.payload.get("scheduled")

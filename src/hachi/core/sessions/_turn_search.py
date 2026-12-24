@@ -17,6 +17,7 @@ from hachi.core.security import UNTRUSTED_MARK
 from hachi.core.sessions import _declined, _forgotten, _repeats
 from hachi.core.sessions._message_turns import MessageTurns
 from hachi.core.sessions._turn_pieces import add_pieces, create_pieces
+from hachi.core.sessions._turn_spans import TurnSpan, build_span
 from hachi.core.storage import FTS_TOKENIZER, match_any_word
 
 if TYPE_CHECKING:
@@ -306,6 +307,21 @@ class TurnStore:
         """Return one message of a session, or None if the session doesn't hold it."""
         found = self._read(_BY_ID, (session_id, message_id))
         return found[0] if found else None
+
+    def read_span(self, message: Turn) -> TurnSpan:
+        """Return the id and the time of the turn that a message of the user began."""
+        with self._lock:
+            [(turn_id, previous, previous_any)] = self._conn.execute(
+                "SELECT (SELECT turn_id FROM message_turns WHERE id = ?1), (SELECT timestamp"
+                " FROM messages WHERE session_id = ?2 AND id < ?1 ORDER BY id DESC LIMIT 1),"
+                " (SELECT timestamp FROM messages WHERE id < ?1 ORDER BY id DESC LIMIT 1)",
+                (message.id, message.session_id),
+            ).fetchall()
+        ends = (
+            _read_time(previous) if previous else None,
+            _read_time(previous_any) if previous_any else None,
+        )
+        return build_span(message.session_id, turn_id or "", ends, message.said_at)
 
     def forget(self, session_id: str, message_id: int, *, erase: bool = False) -> bool:
         """Stop using a message of the user and the answer to it.

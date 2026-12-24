@@ -14,7 +14,9 @@ import sqlite3
 import threading
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from hachi.core.runtime.state import (
     RunState,
@@ -24,6 +26,9 @@ from hachi.core.runtime.state import (
     WaitKind,
 )
 from hachi.core.storage import LiveMarks, apply_migrations, file_lock
+
+if TYPE_CHECKING:
+    from hachi.core.sessions import TurnSpan
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +51,16 @@ CREATE INDEX IF NOT EXISTS idx_runs_status  ON runs (status);
 # Migration list: (column, definition) pairs to add if missing.
 # Use apply_migrations() for safe additive evolution.
 _MIGRATIONS: list[tuple[str, str]] = [("detail", "TEXT NOT NULL DEFAULT ''")]
+
+# A run without a turn is from an older version. Only its time tells the turn.
+_FORGET_REASON = """
+UPDATE runs SET payload = json_replace(payload, '$.reason', ''),
+    wait_key = iif(wait_kind = 'user', '', wait_key)
+WHERE session_id = :session_id AND iif(
+    json_extract(payload, '$.turn_id') IS NULL,
+    updated_at > :after AND updated_at <= :until,
+    json_extract(payload, '$.turn_id') = :turn_id)
+"""
 
 _LOST = "Hachi stopped or crashed before the task was finished."
 
@@ -222,9 +237,25 @@ class RunStateStore:
 
     def delete_session(self, session_id: str) -> None:
         """Delete the runs of a session, which hold its messages."""
+        self._overwrite(
+            "DELETE FROM runs WHERE session_id = :session_id", {"session_id": session_id}
+        )
+
+    def forget_reason(self, span: TurnSpan) -> None:
+        """Remove why a task waits, which the model wrote from the message of a turn.
+
+        The task still waits, and its wake or its time carries it on.
+
+        Args:
+            span: The turn in which the task began to wait.
+        """
+        self._overwrite(_FORGET_REASON, asdict(span))
+
+    def _overwrite(self, statement: str, values: dict[str, str]) -> None:
+        """Run a statement that removes text, so that the text isn't left on the disk."""
         with self._db() as conn:
-            conn.execute("PRAGMA secure_delete = ON")  # Overwrite the text on disk.
-            conn.execute("DELETE FROM runs WHERE session_id = ?", (session_id,))
+            conn.execute("PRAGMA secure_delete = ON")
+            conn.execute(statement, values)
         with self._db() as conn:  # The write-ahead log holds the text too.
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 

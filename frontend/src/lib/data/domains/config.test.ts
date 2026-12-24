@@ -155,6 +155,20 @@ describe('removeFolderLive: persist to gateway (BB-78)', () => {
     expect(useStore.getState().allowedFolders).not.toContain('/home/user/projects');
   });
 
+  it('says so when the file had no such folder (BB-768)', async () => {
+    const granted = {
+      folders: ['/tmp'],
+      commands: [],
+      all_folders: false,
+      all_commands: false,
+      runs_commands: true,
+    };
+    apiSendMock.mockResolvedValue({ ok: true, path: '/Tmp', modified: false, granted });
+    await removeFolderLive('/Tmp');
+    expect(useStore.getState().allowedFolders).toEqual(['/tmp']);
+    expect(useStore.getState().toasts.at(-1)?.message).toBe('That folder was not on the list.');
+  });
+
   it('keeps folder in store on failure', async () => {
     apiSendMock.mockRejectedValue(new Error('server error'));
     await removeFolderLive('/home/user/projects');
@@ -243,5 +257,42 @@ describe('the folders and commands in force (BB-631)', () => {
     await addCommandLive('npm');
     await removeCommandLive('ls');
     expect(useStore.getState().allowedCommands).toEqual(['git', 'npm']);
+  });
+});
+
+describe('a change that is saved but does not reach an open chat (BB-758)', () => {
+  const SAID = "The change is saved, but 1 open chat couldn't restart with it.";
+  const granted = {
+    folders: [],
+    commands: [],
+    all_folders: false,
+    all_commands: false,
+    runs_commands: true,
+  };
+
+  beforeEach(() => {
+    const answer = Object.assign(new Error(SAID), { status: 503, code: 'service_unavailable' });
+    apiSendMock.mockReset().mockRejectedValue(answer);
+    apiGetMock.mockImplementation((path: string) =>
+      Promise.resolve(path === '/config' ? { permissions: { tier: 'sandbox', granted } } : []),
+    );
+    useStore.getState().hydrate({
+      safety: 'open',
+      allowedFolders: ['/work'],
+      allowedCommands: ['git'],
+    });
+  });
+
+  it.each([
+    ['a folder', () => removeFolderLive('/work')],
+    ['a command', () => removeCommandLive('git')],
+    ['a tier', () => setSafetyLive('guarded')],
+  ])('says so, and shows what is saved: %s', async (_what, change) => {
+    await change();
+
+    expect(useStore.getState().toasts.at(-1)?.message).toBe(SAID);
+    expect(useStore.getState().safety).toBe('guarded');
+    expect(useStore.getState().allowedFolders).toEqual([]);
+    expect(useStore.getState().allowedCommands).toEqual([]);
   });
 });

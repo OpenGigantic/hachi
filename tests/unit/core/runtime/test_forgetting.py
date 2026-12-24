@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -17,6 +21,7 @@ from hachi.core.memory import (
     MemoryRecords,
     MemoryWriter,
     build_episode_summary,
+    delegation_fact,
 )
 from hachi.core.runtime.forgetting import (
     Stores,
@@ -26,7 +31,7 @@ from hachi.core.runtime.forgetting import (
     forget_fact,
     open_stores,
 )
-from hachi.core.runtime.state import RunState, RunStatus
+from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
 from hachi.core.runtime.store import RunStateStore
 from hachi.jobs import Job, JobStatus
 
@@ -162,8 +167,8 @@ def test_deletions_at_the_same_time_all_clean_the_log(stores: Stores) -> None:
 
 @pytest.mark.parametrize(
     "said",
-    ["  \n ", "Look:" + " " * 220 + "my address is Main Street 5." + "x" * 90],
-    ids=["blank", "long gap"],
+    ["", "  \n ", "Look:" + " " * 220 + "my address is Main Street 5." + "x" * 90],
+    ids=["empty", "blank", "long gap"],
 )
 def test_the_digest_of_an_unusual_message_leaves_the_log(stores: Stores, said: str) -> None:
     source, kept = _say(stores, said), _say(stores, "Hello.")
@@ -171,6 +176,72 @@ def test_the_digest_of_an_unusual_message_leaves_the_log(stores: Stores, said: s
     _log_what_was_recalled(stores, kept.session_id, [digest, "The user likes tea."])
 
     forget_conversations(stores, [source.session_id])
+
+    [logged] = stores.sessions.get_interactions(kept.session_id)
+    assert logged["memory_hits"] == ["The user likes tea."]
+
+
+@pytest.mark.parametrize("moment", ["SELECT id, memory_hits", "BEGIN"])
+def test_others_can_write_while_a_deletion_looks_through_the_log(
+    stores: Stores, moment: str
+) -> None:
+    """BB-740: a chat couldn't save its answer meanwhile. BB-745: its change got lost."""
+    kept = _say(stores, "Hello.")
+    _log_what_was_recalled(stores, kept.session_id, [f"The word is {SECRET}.", "One", "Two"])
+    changes = []
+
+    def _write(statement: str) -> None:
+        if statement.startswith(moment) and not changes:
+            with closing(sqlite3.connect(get_hachi_paths().sessions_db, timeout=0)) as other:
+                hits = json.dumps([f"The word is {SECRET}.", "Two"])
+                changes.append(other.execute("UPDATE interaction_log SET memory_hits = ?", (hits,)))
+                other.commit()
+
+    stores.sessions._conn.set_trace_callback(_write)
+    stores.sessions.turns.drop_recalled([SECRET])
+
+    assert len(changes) == 1
+    [logged] = stores.sessions.get_interactions(kept.session_id)
+    assert logged["memory_hits"] == ["Two"]
+
+
+def test_erasing_the_same_messages_twice_at_once_keeps_the_search_index_right(
+    stores: Stores,
+) -> None:
+    """The second one took words out of the index that weren't in it any more."""
+    said = [_say(stores, f"{SECRET} {number} " * 2_000) for number in range(5)]
+    others = [_say(stores, "The weather is nice. " * 300) for _ in range(5)]
+    for source in said:
+        stores.sessions.turns.forget(source.session_id, source.message_id)
+    all_ready = threading.Barrier(3)
+
+    def _erase(_number: int) -> None:
+        with open_stores() as own:
+            all_ready.wait(timeout=30)
+            erase_forgotten(own)
+
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(_erase, range(3)))
+
+    with open_stores() as later:  # As after a restart.
+        assert forget_conversations(later, [source.session_id for source in others]) == 5
+
+
+@pytest.mark.parametrize("erased", ["one message", "all forgotten"])
+def test_erasing_a_long_message_removes_the_digest_that_shortens_it(
+    stores: Stores, erased: str
+) -> None:
+    text = f"My locker word is {SECRET}. " + "I use it every day. " * 20
+    said, kept = _say(stores, text), _say(stores, "Hello.")
+    digest = build_episode_summary([{"user_input": text, "agent_output": "Noted."}])
+    _log_what_was_recalled(stores, kept.session_id, [digest, "The user likes tea."])
+
+    if erased == "one message":
+        _learn(said, "word", f"The locker word is {SECRET}.")
+        forget_fact(stores, "profile:word", erase=True)
+    else:
+        stores.sessions.turns.forget(said.session_id, said.message_id)
+        erase_forgotten(stores)
 
     [logged] = stores.sessions.get_interactions(kept.session_id)
     assert logged["memory_hits"] == ["The user likes tea."]
@@ -311,6 +382,138 @@ def test_a_deleted_conversation_takes_its_sub_agents_tasks_with_it(stores: Store
         "[analyst] [success] the weather\nResult: Done."
     ]
     assert SECRET.encode() not in records.read_bytes()
+
+
+def test_erasing_finds_a_sub_agents_task_of_an_older_version_by_its_time(stores: Stores) -> None:
+    """BB-765: until then, a delegation didn't name the turn that asked for it."""
+    first = _say(stores, "Look up the weather.")
+    second = _say_more(stores, first, "Look it up.")
+    third = _say_more(stores, second, "And this.")
+    records = get_hachi_paths().memory_records_db
+    during = {"the weather": first, SECRET: second, "the news": third}
+    for task, source in during.items():
+        stores.memory.log_delegation(
+            Delegation("analyst", task, "success", "Done.", session_id=first.session_id)
+        )
+        _set_time(records, "delegations", "created_at", ("task", task), _said_at(stores, source))
+    _learn(second, "word", "The user has a word.")
+
+    forget_fact(stores, "profile:word", erase=True)
+
+    left = [entry.text for entry in MemoryRecords(records).read_delegations(10)]
+    assert [text.split("\n")[0] for text in left] == [
+        "[analyst] [success] the news",
+        "[analyst] [success] the weather",
+    ]
+    assert SECRET.encode() not in records.read_bytes()
+
+
+def test_erasing_finds_a_sub_agents_task_of_0_4_0(stores: Stores) -> None:
+    """BB-765: 0.4.0 didn't save the conversation either, so the next turn to end has it."""
+    others = _say(stores, "Look up the weather.")
+    said = _say(stores, "Look it up.")
+    later = _say(stores, "Look up the news.")
+    sessions_db, now = get_hachi_paths().sessions_db, _said_at(stores, others)
+    for minutes, source in enumerate((others, said, later)):
+        where = ("session_id", source.session_id)
+        _set_time(sessions_db, "messages", "timestamp", where, now + timedelta(minutes=minutes))
+    records = get_hachi_paths().memory_records_db
+    answer = "That is all there is to know about it."
+    for task, source in (("the weather", others), (SECRET, said), ("the news", later)):
+        text = f"{task}. {answer}"
+        stores.memory.log_delegation(Delegation("analyst", task, "success", text))
+        _set_time(records, "delegations", "created_at", ("task", task), _said_at(stores, source))
+        stores.memory.upsert(delegation_fact("analyst", text), category="delegation_result")
+    _learn(said, "word", "The user has a word.")
+
+    forget_fact(stores, "profile:word", erase=True)
+
+    left = [entry.text for entry in MemoryRecords(records).read_delegations(10)]
+    assert [text.split("\n")[0] for text in left] == [
+        "[analyst] [success] the news",
+        "[analyst] [success] the weather",
+    ]
+    facts = (get_hachi_paths().memory_dir / "core_memory.og").read_text(encoding="utf-8")
+    assert [task in facts for task in ("the weather", SECRET, "the news")] == [True, False, True]
+    assert SECRET.encode() not in records.read_bytes()
+
+
+def test_a_fact_that_another_sub_agent_found_too_stays(stores: Stores) -> None:
+    answer = "The office is open from nine to five on weekdays."
+    first = _say(stores, "Look up when the office is open.")
+    second = _say_more(stores, first, "When is the office open?")
+    records = get_hachi_paths().memory_records_db
+    for task, source in (("first", first), ("second", second)):
+        stores.memory.log_delegation(
+            Delegation("analyst", task, "success", answer, session_id=first.session_id)
+        )
+        _set_time(records, "delegations", "created_at", ("task", task), _said_at(stores, source))
+    fact_id = stores.memory.upsert(delegation_fact("analyst", answer), category="delegation_result")
+    stores.memory.add_fact_source(fact_id, FactSource(first.session_id, 0))
+    _learn(first, "word", "The user has a word.")
+
+    forget_fact(stores, "profile:word", erase=True)
+
+    assert stores.memory.read_fact(fact_id) is not None
+
+
+def test_erasing_finds_a_waiting_task_of_an_older_version_by_its_time(stores: Stores) -> None:
+    """BB-766: until then, a run didn't name the turn that began to wait."""
+    first = _say(stores, "Wait for the mail.")
+    second = _say_more(stores, first, "Wait for this too.")
+    runs = RunStateStore()
+    for run_id, source in (("mail", first), (SECRET, second)):
+        runs.upsert(
+            RunState(
+                run_id=f"run-{source.message_id}",
+                session_id=first.session_id,
+                status=RunStatus.WAITING,
+                wait=WaitCondition(kind=WaitKind.USER, key=run_id, created_at=""),
+                payload={"reason": run_id},
+                updated_at=(_said_at(stores, source) - timedelta(seconds=1)).isoformat(),
+            )
+        )
+    _learn(second, "word", "The user has a word.")
+
+    forget_fact(stores, "profile:word", erase=True)
+
+    assert {run.payload["reason"] for run in runs.waiting()} == {"mail", ""}
+    assert {run.wait.key for run in runs.waiting() if run.wait} == {"mail", ""}
+    folder = get_hachi_paths().data_dir
+    assert not [file for file in folder.glob("runs.db*") if SECRET.encode() in file.read_bytes()]
+    runs.close()
+
+
+def _say_more(stores: Stores, earlier: FactSource, text: str) -> FactSource:
+    """Save the next message of a conversation, one minute after the one before it."""
+    session_id = earlier.session_id
+    stores.sessions.log_message(session_id, "user", text)
+    stores.sessions.log_message(session_id, "assistant", "Noted.")
+    message_id = stores.sessions.turns.record_origin(session_id, surface="web", tools=[])
+    assert message_id is not None
+    with closing(sqlite3.connect(get_hachi_paths().sessions_db)) as conn:
+        conn.execute(
+            "UPDATE messages SET timestamp = ? WHERE id >= ?",
+            ((_said_at(stores, earlier) + timedelta(minutes=1)).isoformat(), message_id),
+        )
+        conn.commit()
+    return FactSource(session_id, message_id)
+
+
+def _said_at(stores: Stores, source: FactSource) -> datetime:
+    said = stores.sessions.turns.find(source.session_id, source.message_id)
+    assert said is not None
+    return said.said_at
+
+
+def _set_time(
+    database: Path, table: str, column: str, where: tuple[str, str], ended_at: datetime
+) -> None:
+    """Let a record be from shortly before a turn ended."""
+    time, (key, value) = (ended_at - timedelta(seconds=5)).isoformat(), where
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute(f"UPDATE {table} SET {column} = ? WHERE {key} = ?", (time, value))  # noqa: S608
+        conn.commit()
 
 
 def test_a_deleted_conversation_takes_its_paused_runs_with_it(stores: Stores) -> None:
