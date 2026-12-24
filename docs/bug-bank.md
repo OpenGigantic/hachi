@@ -8994,11 +8994,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 ### BB-853: A reminder one week before a date was on a wrong day
 
 - Symptom: In 7 of 8 chats, a reminder one week before 1 March 2027 was set for 24 or 25 February, and the answer said that this was one week before.
-- Root cause: The model counted the days by itself, and the answer of the tool gave it nothing to compare with.
+- Root cause: The model counted the days by itself, and nothing in the tool noticed the mistake.
   An input for the number of days didn't help, because the model never used it.
-- Fix: If the task names a date in English or in ISO form, the answer says beside the time how many days before that date the reminder comes, and gives the dates for one day up to two weeks before.
-- Avoid: Give a model a result that it can check against the request, such as "5 days before Monday, 2027-03-01".
-- Locked by: `test_the_answer_tells_how_far_a_named_date_is`, `test_the_answer_names_the_usual_dates_to_copy`, and `test_a_task_without_another_date_needs_no_check`.
+  A remark in a good answer ("this is 5 days before") still left 11 of 28 chats wrong.
+- Fix: `create_schedule` refuses a single run that is some odd number of days before the only later date in its task, names the dates one day up to three weeks before, and asks for the number of days in the task if the time is right.
+- Avoid: Let a tool refuse what is probably wrong, and give it a way out that needs no memory of the first call.
+  A model overlooks a remark, but it corrects a refused call.
+- Locked by: `test_a_day_that_seems_wrong_is_refused`, `test_a_day_that_the_user_named_is_kept`, and `test_a_day_that_counts_from_today_is_kept`.
 
 ### BB-854: Asked to forget a phone number, the model also deleted an allergy
 
@@ -9028,12 +9030,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 ### BB-857: A reminder said "one week before" and came five days before
 
-- Symptom: With the right date in the answer of the tool (BB-853), the model still left the reminder on a wrong day in 6 of 16 chats, and its own task said "it's now one week before".
+- Symptom: The task of a reminder said "it's now one week before", and its time was five days before the date in it.
 - Root cause: The tool accepted a task that contradicts its time, and the model took the word "scheduled" for a confirmation.
 - Fix: `create_schedule` refuses a single run if its name or task says how far away the only later date is, and the time doesn't fit.
   A number of days that counts from today is accepted too.
-- Avoid: Where two inputs of a tool contradict each other, refuse the call, because a remark in a good answer is easy to overlook.
-- Locked by: `test_a_reminder_that_contradicts_its_task_is_refused` and `test_another_time_span_in_the_task_contradicts_nothing`.
+- Avoid: Where two inputs of a tool contradict each other, refuse the call.
+- Locked by: `test_a_day_that_seems_wrong_is_refused` and `test_a_day_that_counts_from_today_is_kept`.
 
 ### BB-858: The most expensive item was the cheapest
 

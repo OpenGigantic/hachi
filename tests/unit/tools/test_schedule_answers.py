@@ -113,59 +113,40 @@ def test_a_reminder_for_a_time_that_is_over_is_refused(scheduler: Scheduler) -> 
 @pytest.mark.parametrize(
     ("task", "distance"),
     [
-        ("Their visa ends on 1 March {year}.", ", 5 days before Tuesday, {year}-03-01"),
-        ("The visa ends on March 1st, {year}, in Goa.", "5 days before Tuesday, {year}-03-01"),
-        ("The birthday is on Mar 3.", "7 days before Thursday, {year}-03-03"),
-        ("Ask how 23 February went.", "1 day after Wednesday, {year}-02-23"),
-        ("Due 25 February, the visa on 1 March.", "1 day before Friday, {year}-02-25 and 5 days"),
+        ("Their visa ends on 1 March 2050.", ", 7 days before Tuesday, 2050-03-01"),
+        ("The visa ends on March 1st, 2050, in Goa.", ", 7 days before Tuesday, 2050-03-01"),
+        ("The birthday is on Mar 8.", ", 14 days before Tuesday, 2050-03-08"),
+        ("Ask how 21 February went.", ", 1 day after Monday, 2050-02-21"),
+        ("Due 25 February, the visa on 1 March.", ", 3 days before Friday, 2050-02-25 and 7 days"),
+        ("Drink water.", "(UTC"),
+        ("It is on 22 February.", "(UTC"),
+        ("Call 555-0142, room 30, February.", "(UTC"),
+        ("31 April", "(UTC"),
     ],
 )
 def test_the_answer_tells_how_far_a_named_date_is(
     scheduler: Scheduler, task: str, distance: str
 ) -> None:
-    """BB-853: "one week before 1 March" was 24 or 25 February in 7 of 8 chats."""
-    year = 2050
-    asked = {"name": "visa", "task": task.format(year=year), "kind": "once"}
+    asked = {"name": "note", "task": task, "kind": "once", "run_at": "2050-02-22T09:00:00"}
 
-    text = _call(scheduler, "create_schedule", **asked, run_at=f"{year}-02-24T09:00:00")
+    answer = json.loads(_call(scheduler, "create_schedule", **asked))
 
-    answer = json.loads(text)
-    assert distance.format(year=year) in answer["next_run"]
-    assert "cancel_schedule" in answer["check"]
-
-
-def test_the_answer_names_the_usual_dates_to_copy(scheduler: Scheduler) -> None:
-    asked = {"name": "visa", "task": "The visa ends on 2050-03-01.", "kind": "once"}
-
-    wrong = _call(scheduler, "create_schedule", **asked, run_at="2050-02-24T09:00:00")
-    right = _call(scheduler, "create_schedule", **asked, run_at="2050-02-22T09:00:00")
-
-    assert "one week before is 2050-02-22, two weeks before is 2050-02-15" in wrong
-    assert "one week before is" not in right
-    assert "7 days before Tuesday, 2050-03-01" in right
-
-
-@pytest.mark.parametrize(
-    "task",
-    ["Drink water.", "It is on 24 February.", "Call 555-0142, room 30, February.", "31 April"],
-)
-def test_a_task_without_another_date_needs_no_check(scheduler: Scheduler, task: str) -> None:
-    asked = {"name": "note", "task": task, "kind": "once", "run_at": "2050-02-24T09:00:00"}
-
-    assert "check" not in json.loads(_call(scheduler, "create_schedule", **asked))
+    assert distance in answer["next_run"]
+    assert ("before" in answer["next_run"]) == ("before" in distance)
 
 
 @pytest.mark.parametrize(
     "task",
     [
+        "Their visa ends on 1 March 2050.",
         "The visa expires on 1 March, and it's now one week before that.",
         "Their visa expires in 1 week, on 2050-03-01.",
         "The visa ends on March 1st, 2050. Exactly seven days remain.",
         "Visa: 1 March 2050 (a week left).",
     ],
 )
-def test_a_reminder_that_contradicts_its_task_is_refused(scheduler: Scheduler, task: str) -> None:
-    """BB-857: the task said "one week before", but the reminder was set 5 days before."""
+def test_a_day_that_seems_wrong_is_refused(scheduler: Scheduler, task: str) -> None:
+    """BB-853: "one week before 1 March" was 24 or 25 February in 7 of 8 chats."""
     asked = {"name": "visa", "task": task, "kind": "once"}
 
     refused = _call(scheduler, "create_schedule", **asked, run_at="2050-02-24T09:00:00")
@@ -173,7 +154,7 @@ def test_a_reminder_that_contradicts_its_task_is_refused(scheduler: Scheduler, t
 
     assert json.loads(refused)["status"] == "error"
     assert "2050-02-24 is 5 days before Tuesday, 2050-03-01" in refused
-    assert "7 days before is 2050-02-22" in refused
+    assert "one week before is 2050-02-22, two weeks before is 2050-02-15" in refused
     assert json.loads(accepted)["status"] == "scheduled"
     assert len(scheduler.list_schedules()) == 1
 
@@ -181,28 +162,31 @@ def test_a_reminder_that_contradicts_its_task_is_refused(scheduler: Scheduler, t
 @pytest.mark.parametrize(
     "task",
     [
-        "The visa ends on 1 March 2050. The renewal takes two weeks.",
-        "The visa ends on 1 March 2050. Check it for 3 days.",
-        "Ask about the trip of one week before 1 February 2050.",
+        "The visa ends on 1 March 2050, 5 days before this.",
         "In 5 days, on 1 March, the visa ends. In one week, the flight goes.",
+        "The visa ends on 1 March 2050. The flight is on 5 March.",
+        "Pick up the visa that ended on 1 February 2050.",
+        "Book the flight for 1 May 2050.",
     ],
 )
-def test_another_time_span_in_the_task_contradicts_nothing(scheduler: Scheduler, task: str) -> None:
+def test_a_day_that_the_user_named_is_kept(scheduler: Scheduler, task: str) -> None:
     asked = {"name": "visa", "task": task, "kind": "once", "run_at": "2050-02-24T09:00:00"}
 
     assert json.loads(_call(scheduler, "create_schedule", **asked))["status"] == "scheduled"
 
 
-def test_a_number_of_days_from_today_contradicts_nothing(scheduler: Scheduler) -> None:
+@pytest.mark.parametrize(
+    ("days", "said"),
+    [(1, "The visa ends on"), (3, "The user asked for this in 3 days. It ends on")],
+)
+def test_a_day_that_counts_from_today_is_kept(scheduler: Scheduler, days: int, said: str) -> None:
     now = datetime.now().astimezone()
-    end = (now + timedelta(days=40)).date()
-    task = f"The user asked for this in 3 days. The visa ends on {end}."
+    task = f"{said} {(now + timedelta(days=days + 12)).date()}."
     asked = {"name": "visa", "task": task, "kind": "once"}
 
-    answer = _call(
-        scheduler, "create_schedule", **asked, run_at=(now + timedelta(days=3)).isoformat()
-    )
+    run_at = (now + timedelta(days=days)).isoformat()
 
+    answer = _call(scheduler, "create_schedule", **asked, run_at=run_at)
     assert json.loads(answer)["status"] == "scheduled"
 
 

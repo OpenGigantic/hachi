@@ -16,7 +16,7 @@ from hachi.core.agent import ToolRegistry
 from hachi.core.config import resolve_tzinfo
 from hachi.core.memory import note_reminder
 from hachi.jobs.scheduler import Schedule, ScheduleKind, Scheduler
-from hachi.tools._named_dates import describe_distances, find_contradiction, name_usual_dates
+from hachi.tools._named_dates import describe_distances, find_doubt
 
 # The model can't know this, and promises a reminder that nothing is left to send (BB-487).
 _WHEN_IT_RUNS = (
@@ -31,13 +31,6 @@ _WHERE_THE_RESULT_IS = {
 
 
 _A_MOMENT = timedelta(minutes=2)
-_IF_IT_DIFFERS = (
-    "If the user asked for another distance, call cancel_schedule for this one and create it again."
-)
-_NOT_SET = (
-    "Nothing was scheduled. Call this again with the time that the user asked for. If the time is "
-    "right, correct the task."
-)
 
 
 def _with_offset(run_at: str, text: str) -> str:
@@ -45,7 +38,7 @@ def _with_offset(run_at: str, text: str) -> str:
 
     Raises:
         ValueError: If that time is over, because the scheduler would run the task at once, or if
-            *text* says "in one week" about a date that is five days later.
+            it seems to be the wrong day for the date that *text* names.
     """
     try:
         moment = datetime.fromisoformat(run_at)
@@ -57,32 +50,25 @@ def _with_offset(run_at: str, text: str) -> str:
         raise ValueError(f"{here:%Y-%m-%d %H:%M} is over. Now it is {now:%A, %Y-%m-%d %H:%M}.")
     zone = resolve_tzinfo()
     days = [each.astimezone(zone).date() for each in (here, now)]
-    if contradiction := find_contradiction(days[0], text, today=days[1]):
-        raise ValueError(f"The task contradicts its time: {contradiction} {_NOT_SET}")
+    if doubt := find_doubt(days[0], text, today=days[1]):
+        raise ValueError(doubt)
     return run_at if moment.tzinfo else here.isoformat()
 
 
-def _describe_single_run(schedule: Schedule) -> dict[str, str]:
-    """Return the time of a run, with how far it is from the dates that its task names."""
-    if schedule.kind is not ScheduleKind.ONCE or schedule.next_run is None:
-        return {}
-    day = datetime.fromisoformat(schedule.next_run).astimezone(resolve_tzinfo()).date()
-    text = f"{schedule.name}. {schedule.task}"
-    if not (distances := describe_distances(day, text)):
-        return {}
-    check = f"{_IF_IT_DIFFERS} {name_usual_dates(day, text)}".rstrip()
-    return {
-        "next_run": f"{_describe_next_run(schedule.next_run)}, {distances}",
-        "check": check,
-    }
+def _describe_next_run(schedule: Schedule) -> str | None:
+    """Return the day and the time of a run on the user's clock, for the model to repeat.
 
-
-def _describe_next_run(next_run: str | None) -> str | None:
-    """Return the day and the time of a run on the user's clock, for the model to repeat."""
-    if next_run is None:
+    For a single run, it says how far that is from the dates in the task.
+    """
+    if schedule.next_run is None:
         return None
-    here = datetime.fromisoformat(next_run).astimezone(resolve_tzinfo())
-    return f"{here:%A, %Y-%m-%d %H:%M} (UTC{here.isoformat()[-6:]})"
+    here = datetime.fromisoformat(schedule.next_run).astimezone(resolve_tzinfo())
+    described = f"{here:%A, %Y-%m-%d %H:%M} (UTC{here.isoformat()[-6:]})"
+    is_single = schedule.kind is ScheduleKind.ONCE
+    distances = (
+        describe_distances(here.date(), f"{schedule.name}. {schedule.task}") if is_single else ""
+    )
+    return f"{described}, {distances}" if distances else described
 
 
 def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
@@ -118,8 +104,7 @@ def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
                 "status": "scheduled",
                 "schedule_id": schedule.schedule_id,
                 "name": schedule.name,
-                "next_run": _describe_next_run(schedule.next_run),
-                **_describe_single_run(schedule),
+                "next_run": _describe_next_run(schedule),
                 "note": f"{_WHEN_IT_RUNS} {_WHERE_THE_RESULT_IS.get(schedule.deliver_to, '')}",
             },
             indent=2,
@@ -136,7 +121,7 @@ def _make_list_schedules(scheduler: Scheduler) -> Callable[[], str]:
                 "name": s.name,
                 "kind": s.kind.value,
                 "task": s.task,
-                "next_run": _describe_next_run(s.next_run),
+                "next_run": _describe_next_run(s),
                 "enabled": s.enabled,
                 "run_count": s.run_count,
             }

@@ -33,51 +33,53 @@ _CLAIMS = (
         re.IGNORECASE,
     ),
 )
-_USUAL = {1: "one day", 2: "two days", 3: "three days", 7: "one week", 14: "two weeks"}
+# How long before a date people mostly want to be reminded, by the number of days.
+_USUAL = {
+    1: "one day",
+    2: "two days",
+    3: "three days",
+    7: "one week",
+    14: "two weeks",
+    21: "three weeks",
+}
+_SOON = 1  # Someone who says "tonight" or "tomorrow" doesn't count back from a date.
 
 
 def describe_distances(day: date, text: str) -> str:
-    """Return how many days *day* is from each other date in *text*, or an empty text.
-
-    A model that works out "one week before 1 March" is often wrong by some days. It and the user
-    see that when they read the number of days (BB-853).
-    """
+    """Return how many days *day* is from each other date in *text*, or an empty text."""
     return " and ".join(
-        f"{_count_days(other - day)} {'before' if other > day else 'after'} {other:%A, %Y-%m-%d}"
-        for other in sorted(set(_find_dates(text, day)) - {day})
+        _describe(day, other) for other in sorted(set(_find_dates(text, day)) - {day})
     )
 
 
-def name_usual_dates(day: date, text: str) -> str:
-    """Return the dates one day up to two weeks before each later date in *text*, to copy.
+def find_doubt(day: date, text: str, today: date) -> str:
+    """Return why *day* may be the wrong one for a reminder of the date in *text*, or nothing.
 
-    A date is left out if *day* is already one of them.
+    A model that works out "one week before 1 March" is often wrong by some days, and tells the
+    user that it is one week. It overlooks a remark, but it corrects a refused call (BB-853). A
+    text can say how far away its date is, or "in 3 days" from *today*. Without that, only a
+    distance that people rarely ask for is a doubt.
     """
-    later = sorted(other for other in set(_find_dates(text, day)) if other > day)
-    return " ".join(
-        f"For {other}, "
-        + ", ".join(f"{name} before is {other - timedelta(days=n)}" for n, name in _USUAL.items())
-        + "."
-        for other in later
-        if (other - day).days not in _USUAL
-    )
-
-
-def find_contradiction(day: date, text: str, today: date) -> str:
-    """Return why *day* isn't as far from the date in *text* as the text says, or an empty text.
-
-    Only one later date in the text is clear enough for that (BB-857). A text such as "in 3 days"
-    may also count from *today*.
-    """
-    named = [other for other in set(_find_dates(text, day)) if other > day]
+    later = [other for other in set(_find_dates(text, day)) if other > day]
+    if len(later) != 1:
+        return ""  # Which of the dates it is about isn't clear.
+    distance, from_today = (later[0] - day).days, (day - today).days
     claims = {_read_days(found) for form in _CLAIMS for found in form.finditer(text)}
-    if len(named) != 1 or not claims or claims & {(named[0] - day).days, (day - today).days}:
+    is_right = {distance, from_today} & claims
+    is_usual = distance in _USUAL or distance > max(_USUAL) or from_today <= _SOON
+    if is_right or (is_usual and not claims):
         return ""
-    right = " and ".join(
-        f"{_count_days(timedelta(days=days))} before is {named[0] - timedelta(days=days)}"
-        for days in sorted(claims)
+    others = (f"{name} before is {later[0] - timedelta(days=n)}" for n, name in _USUAL.items())
+    return (
+        f"{day} is {_describe(day, later[0])}. For that date, {', '.join(others)}. Nothing was "
+        "scheduled. If the user asked for one of these, use its date. If the user named the day "
+        f'itself, write "{_count_days(later[0] - day)} before" in the task. Call this again.'
     )
-    return f"{day} is {_count_days(named[0] - day)} before {named[0]:%A, %Y-%m-%d}, but {right}."
+
+
+def _describe(day: date, other: date) -> str:
+    side = "before" if other > day else "after"
+    return f"{_count_days(other - day)} {side} {other:%A, %Y-%m-%d}"
 
 
 def _read_days(claim: re.Match[str]) -> int:
