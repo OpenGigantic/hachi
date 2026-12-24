@@ -452,6 +452,8 @@ Built-in capabilities: `google`, `notion`, `slack`.
 Each sub-table registers one MCP server.
 The web UI saves the servers that you add here, and `hachi mcp add` writes a skill file instead.
 `hachi mcp list` shows both, and `hachi mcp remove <name>` removes either.
+A running gateway starts no server in a new chat that you removed or turned off, in the terminal or in the web UI.
+Chats that are open keep a server that you removed in the terminal until you restart Hachi.
 
 | Key | Type | Effect |
 |-----|------|--------|

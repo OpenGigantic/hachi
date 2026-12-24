@@ -137,7 +137,7 @@ from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
 from hachi.gateway.schedule_runs import run_in_chat
 from hachi.gateway.shared_services import ProcessSharedServices
-from hachi.gateway.skill_library import list_skills
+from hachi.gateway.skill_library import list_skills, reload_tool_servers
 from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.workspace import (
     get_skills_dir,
@@ -2673,7 +2673,8 @@ def boot_agent(
     # 4. Initialize MCP Manager (dynamically configured from permissions)
     # Pass the raw config dict so TOML [mcp_servers] entries are also started.
     mcp_manager = MCPManager()
-    _configure_mcp_servers(skill_engine, mcp_manager, gate, emit_runtime_event, config=config)
+    tool_servers = reload_tool_servers(skill_engine)
+    _configure_mcp_servers(tool_servers, mcp_manager, gate, emit_runtime_event, config=config)
     mcp_tool_count = mcp_manager.total_tool_count
 
     emit_runtime_event(

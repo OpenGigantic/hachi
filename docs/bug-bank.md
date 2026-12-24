@@ -6895,3 +6895,26 @@ The agent pays far more attention to a comment beside the function than to a doc
   A skill edit needs a whole answer (`is_whole`), and an empty or declined summary gives the usual line about compacted context.
 - Avoid: Before you store or apply what a model wrote, check that it wrote it to the end.
 - Locked by: `tests/integration/test_answers_without_room.py`, `test_a_file_that_the_model_did_not_finish_is_not_offered`, and `test_a_summary_that_the_model_did_not_write_leaves_no_blank`.
+
+### BB-660: A tool server was deleted although the request was refused
+
+- Symptom: With a typo in `settings.toml`, removing a tool server in the web UI answered with an error.
+  Its skill file was deleted all the same, and the open chats had lost the server.
+  `hachi mcp remove` also deleted the file when it couldn't save the settings.
+- Root cause: The removal stopped the server and deleted the file first, and changed the settings, which can fail, last.
+- Fix: `deleting` in `core/storage` moves the file out of the way while the settings change, and puts it back if that fails.
+  The open chats lose the server only after both are saved.
+- Avoid: Do the step that can be refused first, and the one that you can't take back last.
+- Locked by: `test_a_refused_removal_removes_nothing`, `test_a_command_that_cannot_save_says_why`, and `tests/unit/core/test_atomic_io.py`.
+
+### BB-661: New chats started a tool server that was removed
+
+- Symptom: After a tool server was removed in the web UI, each new chat started its process again and got its tools, until the gateway restarted.
+  After `hachi mcp remove` of a server that was turned off, new chats of a running gateway turned it on.
+- Root cause: The sessions of a process share one skill library, which is loaded once.
+  A new chat took its servers from there, so it never saw that a file was gone.
+  Removing the switch along with the file (BB-638) then took away the only thing that kept the server off.
+- Fix: Each new chat reads the files again that declare tool servers (`reload_tool_servers`).
+  A server from a skill file that stays gets a switch that turns it off, also when it was turned off and on before.
+- Avoid: Before you start something that a file declares, check that the file still says so.
+- Locked by: `tests/integration/test_removed_tool_servers.py`.
