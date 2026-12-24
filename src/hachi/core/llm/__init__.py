@@ -10,6 +10,7 @@ and its sub-agents share to enforce spending caps, ``_cache_observability`` brea
 call's usage into cache and cost figures, ``_answer_wait`` limits how long a client waits
 for its server, ``_provider_rules`` changes a request to what single providers want,
 ``_provider_reply`` tells a model's reply from a web page, an error, or other text,
+``_model_request`` holds one request for all clients of a fallback chain,
 ``_broken_reply`` keeps the part of a reply that arrived before the connection
 broke, ``_provider_limits`` reads what a failed call says about waiting, ``_request_log``
 and ``_unfinished_answer`` tell what an unfinished call used, ``_stop_signal`` lets Stop
@@ -65,6 +66,7 @@ if TYPE_CHECKING:
         record_voice_usage,
         today_utc_str,
     )
+    from hachi.core.llm._model_request import ModelRequest
     from hachi.core.llm._pictures import (
         PictureRefusedError,
         pictures_are_required,
@@ -124,6 +126,7 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "limit_first_answer": "_answer_wait",
     "leave_waits_to_caller": "_answer_wait",
+    "ModelRequest": "_model_request",
     "PictureRefusedError": "_pictures",
     "pictures_are_required": "_pictures",
     "require_pictures": "_pictures",
@@ -230,6 +233,7 @@ __all__ = [
     "ModelCallStoppedError",
     "ModelDescriptor",
     "ModelRegistry",
+    "ModelRequest",
     "ModelRouter",
     "NoRouteError",
     "OpenAICompatibleClient",

@@ -8583,7 +8583,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: `PictureMemory` works inside each client, so `ResilientClient` saw an answer and no failure.
 - Fix: Inside `require_pictures`, a client raises `PictureRefusedError` with the provider's reason instead of leaving a picture out.
   `ResilientClient` asks all its models that way first, and only then one that refused the picture answers without it.
-  A model that is known to refuse a picture isn't sent it again, and a refusal doesn't count against its provider.
+  A model that refused a picture isn't sent it again for the same message, and a refusal doesn't count against its provider.
   `view_image` never takes an answer without the image.
 - Avoid: When a layer turns a failure into a poorer answer, let the layer above say whether it has something better.
 - Locked by: `tests/integration/test_pictures_and_fallbacks.py`.
@@ -8666,3 +8666,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't derive an event from a count.
   Two chats, or a shortened one, can have the same count.
 - Locked by: `test_all_pictures_that_are_loaded_again_in_one_step_are_sent_again`, `test_view_image_asks_the_provider_in_each_call`, and `test_a_sub_agent_does_not_bring_refused_pictures_back`.
+
+### BB-821: One error about the credit shut a model out of the chat
+
+- Symptom: The first model answered a message with a new picture with "Your credit balance is too low", "model not found, still pulling", or "Model is loading", and the second model answered.
+  From then on, the first model got no message of that chat, also when it was well again.
+  When the second model failed later, the first one answered without the picture, with a note that blamed the credit.
+- Root cause: Any client error can mean the picture, so `PictureMemory` tries the request without it, and an answer proves the reason.
+  Inside `require_pictures` that second try is missing, but the refusal was stored as if it were proven.
+- Fix: `PictureMemory` keeps such a refusal apart, and only until the next message of the person.
+  Before a model answers without a picture, it's asked with it once more, so the proof comes from two requests in a row.
+  A new message is recognized by its object, because a chat that was shortened can have as many messages as before.
+  A model that refuses a picture for a real reason gets one more request for each message, as long as another model answers.
+  If no model takes the picture, the first one still streams its answer.
+- Avoid: Don't store a guess in the same place as a proof, and give each guess an end.
+- Locked by: `test_a_model_is_back_with_the_next_message_after_another_error`, `test_a_model_that_is_back_sees_the_picture_when_the_other_one_fails`, and `test_a_message_that_replaces_another_one_is_a_new_message`.
