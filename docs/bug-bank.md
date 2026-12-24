@@ -8241,3 +8241,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   Ollama's check counts 1,600 tokens for a picture, and `view_image` says why the vision model failed.
 - Avoid: What stays in the history of a chat must not be able to end the chat.
 - Locked by: `test_refused_pictures.py`, `test_ollama_context.py`, and `test_vision_routing_gate.py`
+
+### BB-790: The zone that Hachi guessed had no summer time
+
+- Symptom: On a computer in Berlin with `TZ=:/etc/localtime`, a reminder for 9:00 in July was set to 10:00.
+  The same could happen on Windows, which has no file that names the zone.
+- Root cause: `_offset_matched_timezone` compared only today's offset, so in winter it took Africa/Algiers for Berlin.
+  Since BB-775, a value of `TZ` that leads to a zone file went there too.
+- Fix: The guess takes a zone whose offset is the one of the computer's clock on each day of the next year.
+  `TZ` can name a link to a zone file, and a plain copy at `/etc/localtime` leaves the name to `/etc/timezone`.
+- Avoid: Two zones are the same only if they agree all year.
+- Locked by: `tests/unit/core/config/test_time_zones.py`

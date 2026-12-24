@@ -219,6 +219,7 @@ Until 1.0, a minor version can include breaking changes.
   Before, the model did that in its head, and the figures were often wrong.
 - A chat goes on after its model's provider refuses a picture, in whatever way the provider says so.
   If the provider takes only one picture at a time, the model sees the newest one.
+- On Windows, and with a `TZ` that is a rule or a file, reminders and calendar events keep the right hour when summer time begins or ends.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
