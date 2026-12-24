@@ -719,8 +719,8 @@ class GatewayControlPlane:
 
         # Not live: check SQLite before raising so a page-refresh after a gateway
         # restart returns usable metadata rather than an error.
-        if self._is_session_in_store(session_id):
-            sessions = self.saved_sessions
+        sessions = self.saved_sessions
+        if self._is_session_in_store(session_id) or (sessions and sessions.is_saved(session_id)):
             tokens, cost_usd = sessions.read_totals(session_id) if sessions else (0, 0.0)
             return {
                 "session_id": session_id,

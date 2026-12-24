@@ -86,6 +86,12 @@ class SessionView:
         """Return whether the caller may read the session's messages."""
         return self._owns(self.target())
 
+    def exists(self) -> bool:
+        """Return whether the id names a session that the caller may know of."""
+        sessions = self.plane.saved_sessions
+        target = self.target()
+        return sessions is None or sessions.is_live(target) or sessions.is_saved(target)
+
     def _owns(self, target: str) -> bool:
         return _may_see(self.plane.get_session_owner(target), self.caller_hash)
 

@@ -20,6 +20,7 @@ from tests.integration.gateway_restarts import (
     World,
     run_gateway,
     set_tier,
+    sql,
     wait_for_request,
 )
 
@@ -273,3 +274,17 @@ def test_the_agents_of_closed_chats_do_not_pile_up_in_memory() -> None:
 def _open_and_close(gateway: Gateway, count: int) -> None:
     for chat in gateway.open_chats(count):
         gateway.http.delete(f"/sessions/{chat}").raise_for_status()
+
+
+@pytest.mark.usefixtures("world", "few_places")
+def test_a_chat_that_rests_unused_is_not_unknown() -> None:
+    with run_gateway() as gateway:
+        chat = gateway.open_session()
+        [(saved_id,)] = sql("SELECT id FROM sessions")
+        gateway.open_chats(_PLACES)
+        assert chat not in gateway.runtime._agents
+
+        state = gateway.http.get(f"/sessions/{chat}")
+
+    assert state.status_code == 200, state.text
+    assert (state.json()["session_id"], state.json()["total_tokens"]) == (saved_id, 0)

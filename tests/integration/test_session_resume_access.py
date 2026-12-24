@@ -39,6 +39,7 @@ def _answers(gateway: Gateway, session_id: str) -> dict[str, tuple[int, str]]:
         "events": gateway.http.get(f"{base}/events"),
         "messages": gateway.http.get(f"{base}/messages"),
         "stream": gateway.http.get(f"{base}/stream", params=stream),
+        "spend": gateway.http.get("/spend", params={"session_id": session_id}),
         "interrupt": gateway.http.post(f"{base}/interrupt"),
         "close": gateway.http.delete(base),
     }

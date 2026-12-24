@@ -7490,3 +7490,21 @@ The agent pays far more attention to a comment beside the function than to a doc
   A task without a place looks for one every two seconds, and one whose agent can't start tries again every minute.
 - Avoid: Don't count "not yet" as a failure.
 - Locked by: `test_a_task_without_a_place_for_its_chat_waits_until_one_is_free`, `test_a_job_that_can_not_run_yet_is_never_given_up`, `test_a_task_whose_agent_cannot_start_is_tried_again_later`.
+
+### BB-717: Any token could read what a chat of another token had cost
+
+- Symptom: `GET /spend?session_id=...` returned the model, the tokens, the cost, and the number of turns of a chat, whoever asked.
+- Root cause: The route didn't know who asked.
+  Every other route that takes a session id checks that the caller may use the session.
+- Fix: The route checks it in the same way.
+  An id that the caller may not know of gets the answer of an unknown id, which is now an error, as in `GET /sessions/{id}`.
+- Avoid: A route that takes a session id resolves it through `SessionView`.
+- Locked by: `test_a_token_that_does_not_own_the_session_gets_the_answers_of_an_unknown_id`.
+
+### BB-718: A chat that rested before its first message seemed to be unknown
+
+- Symptom: `GET /sessions/{id}` answered `unknown_session` for a chat that was opened, not used, and then rested, although its next message was answered.
+- Root cause: A chat without an agent counted as saved only if it had a message.
+- Fix: A chat counts as saved as soon as it has a row in `sessions.db`.
+- Avoid: Ask the table of the chats whether a chat exists, not the table of the messages.
+- Locked by: `test_a_chat_that_rests_unused_is_not_unknown`.

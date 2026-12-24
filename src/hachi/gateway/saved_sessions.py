@@ -102,6 +102,14 @@ class SavedSessions:
         owner = saved.owner_token_hash
         return saved if owner and secrets.compare_digest(owner, caller_hash) else None
 
+    def is_saved(self, saved_id: str) -> bool:
+        """Return whether there is a conversation under this saved id, used or not.
+
+        A gateway id doesn't count, so an id that a caller may not use stays unknown.
+        """
+        saved = self._runtime.find_saved_session(saved_id)
+        return saved is not None and saved.saved_id == saved_id
+
     def read_totals(self, saved_id: str) -> tuple[int, float]:
         """Return the tokens that a saved conversation has used, and what they cost in USD."""
         saved = self._runtime.read_saved_totals(saved_id)
