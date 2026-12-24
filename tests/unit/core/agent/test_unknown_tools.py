@@ -11,14 +11,17 @@ _TOOLS = {
     "core": ["read_file", "edit_file", "use_tools"],
     "schedule": ["create_schedule", "list_schedules", "delete_schedule"],
     "vision": ["view_image"],
+    "delegation": ["delegate_task"],
 }
+_TEXTS = {"create_schedule": "Run a task later. Use it for reminders."}
 
 
 def _call(name: str, tools: dict[str, list[str]]) -> str:
     registry = ToolRegistry()
     for group, names in tools.items():
         for each in names:
-            schema = {"name": each, "description": "", "input_schema": {"type": "object"}}
+            text = _TEXTS.get(each, "")
+            schema = {"name": each, "description": text, "input_schema": {"type": "object"}}
             registry.register(schema, lambda: "done", group=group)
     return str(registry.execute(ToolCall(id="1", name=name, input={})))
 
@@ -29,9 +32,17 @@ def test_a_guessed_name_gets_the_tools_with_a_similar_one(name: str) -> None:
 
     assert answer.startswith(f"Error: Tool '{name}' is not registered.")
     for tool in _TOOLS["schedule"]:
-        assert tool in answer
-    assert "use_tools with the group 'schedule'" in answer
+        assert f"{tool} (group 'schedule')" in answer
+    assert "call use_tools with its group" in answer
     assert "view_image" not in answer
+
+
+def test_a_word_from_the_description_finds_the_tool() -> None:
+    """BB-856: for delete_reminder, tools for the memory and for sub-agents came first."""
+    answer = _call("delete_reminder", _TOOLS)
+
+    assert "delete_schedule (group 'schedule'), create_schedule (group 'schedule')." in answer
+    assert "delegate_task" not in answer
 
 
 def test_tools_that_are_always_there_need_no_group() -> None:

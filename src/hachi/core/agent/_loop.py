@@ -347,7 +347,8 @@ class ToolRegistry:
 
         if tool_call.name not in self._tools:
             groups = {name: self._groups.get(name, "core") for name in self._tools}
-            return answer_unknown_tool(tool_call.name, groups)
+            texts = {item["name"]: str(item.get("description", "")) for item in self._schemas}
+            return answer_unknown_tool(tool_call.name, groups, texts)
 
         func = self._tools[tool_call.name]
         schema = next((item for item in self._schemas if item["name"] == tool_call.name), {})
