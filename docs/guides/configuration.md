@@ -371,10 +371,13 @@ input_per_mtok = 0.5
 output_per_mtok = 2.0
 ```
 
-You can also set `context_window`, `max_output`, `supports_tools`, `cache_read_mult`, and `capabilities`, and add one table for each model.
+You can also set `context_window`, `max_output`, `cache_read_mult`, and `capabilities`, and add one table for each model.
 What you leave out stays as Hachi knows it.
 A price or a factor must be a number from 0 to 1,000,000, and a size must be a whole number of 1 or more.
 If a value can't be used, the whole entry has no effect, and `hachi run`, `hachi config-validate`, and `hachi doctor` name it.
+`supports_tools` is a known key too, but it doesn't change a chat.
+Hachi does its work through tools, and its instructions tell the model to use them, so it sends them to every model.
+Choose a model that supports tool calls.
 
 Hachi also calls a model in the background, to title a session, to summarize a long conversation, and to save facts to memory.
 These calls use the provider in `[provider]`, whatever other API keys are in the environment.

@@ -18,6 +18,8 @@ Until 1.0, a minor version can include breaking changes.
 - The Spend page shows what was spent today by the UTC date, which is the day that the daily cap counts.
   Before, it could show $0 while the cap already refused every call.
 - A cap is checked again before a call that broke off is repeated, and before a fallback model is asked.
+- The spending overview (`GET /spend`) has one row for each turn, with only what that turn cost.
+  Before, a stopped turn's cost was in the next row, and the first row after a restart had the cost of the whole conversation.
 - Ctrl+C, `SIGTERM`, or a closing window in the middle of an answer no longer loses the question, the text, the digest, and the cost of the turn.
   Hachi stops the turn, saves it, and then leaves, most often within a second.
 - After a power cut or a kill, the next start saves the digest of the conversation, so that later chats recall it.

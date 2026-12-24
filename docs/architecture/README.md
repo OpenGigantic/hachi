@@ -191,6 +191,7 @@ FastAPI control plane exposing:
   Each event has the `turn_id` of the turn that ran when it happened, and so do saved messages and the answer to `POST /messages`.
   A turn starts with `session.chat.started`, whose `request_id` is the sender's `Idempotency-Key` and whose `user_input` is the message.
   It ends with one `session.chat.completed` or `session.chat.failed`, whose `error` is the message that the sender gets.
+  All three say what the session has used by then, in `total_tokens` and `estimated_cost_usd`, so the difference is what the turn used.
   Give each event to the message of its turn, not to the message on the screen.
   A turn goes on when its readers leave, so a client can come back to it.
   The events of the running turn are kept until it ends, up to 20,000, so a client that comes back gets the answer from its start.

@@ -53,12 +53,17 @@ def start_turn(turn_id: str) -> str | None:
 
 
 @contextlib.contextmanager
-def report_failure(emit: Callable[[str, dict[str, Any]], None], turn_id: str) -> Iterator[None]:
+def report_failure(
+    emit: Callable[[str, dict[str, Any]], None],
+    turn_id: str,
+    read_totals: Callable[[], dict[str, Any]],
+) -> Iterator[None]:
     """Emit the event that ends a turn when the block raises, and raise on.
 
     Args:
         emit: Records an event of the session.
         turn_id: The turn that the block runs.
+        read_totals: Returns what the session has used by then, for the event.
     """
     try:
         yield
@@ -67,7 +72,8 @@ def report_failure(emit: Callable[[str, dict[str, Any]], None], turn_id: str) ->
         from hachi.gateway.errors import failed_turn_message
 
         reason, _ = redact_secrets(failed_turn_message(exc))
-        emit(SESSION_CHAT_FAILED, {"turn_id": turn_id, "error": reason[:_LONGEST_REASON]})
+        error = {"turn_id": turn_id, "error": reason[:_LONGEST_REASON]}
+        emit(SESSION_CHAT_FAILED, {**error, **read_totals()})
         raise
 
 

@@ -6970,3 +6970,24 @@ The agent pays far more attention to a comment beside the function than to a doc
   `TryRefusedError` is a `ModelCallStoppedError`, which no layer repeats.
 - Avoid: Put a limit on paid requests where every request passes, not above the code that repeats them.
 - Locked by: `test_a_cap_that_fits_one_try_allows_no_second_one`, `test_a_cap_that_fits_one_try_allows_no_fallback`, and `test_a_cap_is_checked_before_each_try_of_a_call_outside_a_turn`.
+
+### BB-677: The guide offered a setting that does nothing
+
+- Symptom: With `supports_tools = false` for a model in `[[routing.model_overrides]]`, Hachi still sent all its tools to that model.
+- Root cause: Only the router's filter reads the field, for a constraint that no caller sets.
+  The guide listed it next to the keys that work.
+- Fix: The guide says that it doesn't change a chat, and why.
+  Without tools, Hachi can't do its work: its instructions, its skills, and its memory use them.
+- Avoid: Before you document a setting, follow it to the code that acts on it.
+- Locked by: Nothing, because only the guide changed.
+
+### BB-678: A turn's row in the spending overview held the cost of other turns
+
+- Symptom: `GET /spend` added the cost of a stopped turn to the next turn's row.
+  After a restart, the first row held the cost of the whole conversation.
+  A turn with several model calls had several rows.
+- Root cause: Each row was the difference between two `usage.updated` events, starting from 0.
+  A call that is cut off has no such event, and a reopened session starts with its earlier total.
+- Fix: The events that start and end a turn say what the session has used by then, and `read_turn_costs` adds up what each turn used.
+- Avoid: To show a part of a running total, record the total where the part begins and where it ends.
+- Locked by: `tests/integration/test_costs_of_turns.py`, `tests/unit/cli/test_turn_costs.py`.
