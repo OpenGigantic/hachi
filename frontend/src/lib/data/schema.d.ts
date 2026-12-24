@@ -1748,7 +1748,7 @@ export interface paths {
         };
         /**
          * Get Spend Daily
-         * @description Return today's accumulated spend from the daily ledger plus configured caps.
+         * @description Return today's accumulated spend from the daily ledger plus the caps in force.
          */
         get: operations["get_spend_daily_spend_daily_get"];
         put?: never;
@@ -2183,6 +2183,36 @@ export interface components {
             results: components["schemas"]["ConversationMatch"][];
         };
         /**
+         * DailySpendResponse
+         * @description Today's spending and the caps in force for new conversations.
+         *
+         *     Attributes:
+         *         spent_usd: What Hachi spent today, by the local date.
+         *         daily_cap_usd: The cap for one day, or None without one.
+         *         task_cap_usd: The cap for one task, or None without one.
+         *         date: Today's date in ISO format.
+         *         caps: Every cap in force, by its name in ``[limits]``.
+         *         cap_variables: The environment variable behind each cap that the settings don't have.
+         *         caps_notice: Why a variable can't be used, or None.
+         */
+        DailySpendResponse: {
+            /** Spent Usd */
+            spent_usd: number;
+            /** Daily Cap Usd */
+            daily_cap_usd: number | null;
+            /** Task Cap Usd */
+            task_cap_usd: number | null;
+            /** Date */
+            date: string;
+            caps: components["schemas"]["LimitsSettings"];
+            /** Cap Variables */
+            cap_variables: {
+                [key: string]: string;
+            };
+            /** Caps Notice */
+            caps_notice: string | null;
+        };
+        /**
          * ErasedMessages
          * @description Body of DELETE /memory/forgotten.
          */
@@ -2326,6 +2356,35 @@ export interface components {
             per_task_cap_usd?: number | null;
             /** Daily Cap Usd */
             daily_cap_usd?: number | null;
+        };
+        /**
+         * LimitsSettings
+         * @description Per-session / per-turn / per-day safety caps (None = unlimited).
+         *
+         *     Mirrors the optional ``[limits]`` TOML section that the gateway orchestrator
+         *     reads and the execution loop enforces, so a cap set via
+         *     ``hachi config-set session_cost_cap_usd`` is actually honored at runtime
+         *     (rather than written to a key nothing reads).
+         *
+         *     Field semantics:
+         *         max_daily_cost_usd:   Rolling calendar-day total spend cap (local date).
+         *                               Exposed to the frontend as ``daily_cap_usd``.
+         *         max_session_cost_usd: Per-individual-session cumulative cap.
+         *         max_turn_cost_usd:    Per-turn cap (frontend: ``per_task_cap_usd``).
+         *         max_session_tokens:   Per-session token limit.
+         *         max_turn_tokens:      Per-turn token limit.
+         */
+        LimitsSettings: {
+            /** Max Daily Cost Usd */
+            max_daily_cost_usd?: number | null;
+            /** Max Session Cost Usd */
+            max_session_cost_usd?: number | null;
+            /** Max Session Tokens */
+            max_session_tokens?: number | null;
+            /** Max Turn Cost Usd */
+            max_turn_cost_usd?: number | null;
+            /** Max Turn Tokens */
+            max_turn_tokens?: number | null;
         };
         /**
          * McpRegisterRequest
@@ -6133,7 +6192,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DailySpendResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */

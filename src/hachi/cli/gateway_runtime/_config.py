@@ -26,6 +26,7 @@ from hachi.gateway.provider_routing import (
     refuse_old_address,
     sync_routing_after_provider_switch,
 )
+from hachi.gateway.spend_caps import find_caps_in_force
 from hachi.gateway.workspace import get_permissions_file
 
 _logger = logging.getLogger(__name__)
@@ -118,12 +119,12 @@ class _ConfigMixin(_RuntimeBase):
                     entry["secret_ref"] = "***"
 
         # Ensure GET /config always includes a ``limits`` block with the frontend-facing
-        # keys ``per_task_cap_usd`` / ``daily_cap_usd`` so caps saved via PUT /config/limits
-        # round-trip on reload.
+        # keys ``per_task_cap_usd`` / ``daily_cap_usd``, with the caps in force (BB-630).
         # Internally: max_turn_cost_usd = per-task cap, max_daily_cost_usd = daily cap.
         limits_block = raw.setdefault("limits", {})
-        limits_block["per_task_cap_usd"] = getattr(config.limits, "max_turn_cost_usd", None)
-        limits_block["daily_cap_usd"] = getattr(config.limits, "max_daily_cost_usd", None)
+        caps = find_caps_in_force(config.limits).limits
+        limits_block["per_task_cap_usd"] = caps.max_turn_cost_usd
+        limits_block["daily_cap_usd"] = caps.max_daily_cost_usd
         _show_tier_in_force(raw)
         return raw
 

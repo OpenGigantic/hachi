@@ -6339,3 +6339,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The `/config` routes pass every answer through `hide_secrets`, which keeps the names and hides the values.
 - Avoid: Hide secrets where answers leave the gateway, not in each handler.
 - Locked by: `tests/integration/test_settings_answers.py`.
+
+### BB-630: A cap from the environment stopped chats while the web UI showed none
+
+- Symptom: With `HACHI_MAX_DAILY_COST_USD` set, the Spend page said "No cap", and chats stopped at that cap.
+  After you entered a cap there and removed it again, the page reported success, and the cap from the environment stayed in force.
+  The page also didn't say that an open conversation keeps its caps.
+- Root cause: `GET /config` and `GET /spend/daily` answered with the caps from the settings file only.
+- Fix: Both use `find_caps_in_force`, which applies the rule that conversations use (`resolve_enforced_caps`).
+  `GET /spend/daily` also has the other caps, the variable behind each one, and what is wrong with a variable that can't be used.
+  The page shows all of that, and offers "Remove" only for a cap in the settings.
+- Avoid: Show a limit through the function that enforces it, as for `hachi doctor` (BB-579).
+- Locked by: `tests/integration/test_caps_in_force.py`, `SpendSection.test.tsx`.

@@ -4318,7 +4318,7 @@
           "spend"
         ],
         "summary": "Get Spend Daily",
-        "description": "Return today's accumulated spend from the daily ledger plus configured caps.",
+        "description": "Return today's accumulated spend from the daily ledger plus the caps in force.",
         "operationId": "get_spend_daily_spend_daily_get",
         "responses": {
           "200": {
@@ -4326,7 +4326,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Get Spend Daily Spend Daily Get"
+                  "$ref": "#/components/schemas/DailySpendResponse"
                 }
               }
             }
@@ -5359,6 +5359,73 @@
         "title": "ConversationSearchResponse",
         "description": "The conversations that a search found."
       },
+      "DailySpendResponse": {
+        "properties": {
+          "spent_usd": {
+            "type": "number",
+            "title": "Spent Usd"
+          },
+          "daily_cap_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Cap Usd"
+          },
+          "task_cap_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Cap Usd"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "caps": {
+            "$ref": "#/components/schemas/LimitsSettings"
+          },
+          "cap_variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Cap Variables"
+          },
+          "caps_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caps Notice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "spent_usd",
+          "daily_cap_usd",
+          "task_cap_usd",
+          "date",
+          "caps",
+          "cap_variables",
+          "caps_notice"
+        ],
+        "title": "DailySpendResponse",
+        "description": "Today's spending and the caps in force for new conversations.\n\nAttributes:\n    spent_usd: What Hachi spent today, by the local date.\n    daily_cap_usd: The cap for one day, or None without one.\n    task_cap_usd: The cap for one task, or None without one.\n    date: Today's date in ISO format.\n    caps: Every cap in force, by its name in ``[limits]``.\n    cap_variables: The environment variable behind each cap that the settings don't have.\n    caps_notice: Why a variable can't be used, or None."
+      },
       "ErasedMessages": {
         "properties": {
           "erased": {
@@ -5702,6 +5769,68 @@
         "type": "object",
         "title": "LimitsRequest",
         "description": "Body for PUT /config/limits (G1-T3)."
+      },
+      "LimitsSettings": {
+        "properties": {
+          "max_daily_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Daily Cost Usd"
+          },
+          "max_session_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Session Cost Usd"
+          },
+          "max_session_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Session Tokens"
+          },
+          "max_turn_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turn Cost Usd"
+          },
+          "max_turn_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turn Tokens"
+          }
+        },
+        "type": "object",
+        "title": "LimitsSettings",
+        "description": "Per-session / per-turn / per-day safety caps (None = unlimited).\n\nMirrors the optional ``[limits]`` TOML section that the gateway orchestrator\nreads and the execution loop enforces, so a cap set via\n``hachi config-set session_cost_cap_usd`` is actually honored at runtime\n(rather than written to a key nothing reads).\n\nField semantics:\n    max_daily_cost_usd:   Rolling calendar-day total spend cap (local date).\n                          Exposed to the frontend as ``daily_cap_usd``.\n    max_session_cost_usd: Per-individual-session cumulative cap.\n    max_turn_cost_usd:    Per-turn cap (frontend: ``per_task_cap_usd``).\n    max_session_tokens:   Per-session token limit.\n    max_turn_tokens:      Per-turn token limit."
       },
       "McpRegisterRequest": {
         "properties": {

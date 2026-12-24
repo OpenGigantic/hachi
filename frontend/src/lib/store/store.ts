@@ -52,7 +52,7 @@ import {
   initialBudget,
   initialTaskSpent,
 } from '../data/fixtures';
-import type { SpendCap } from '../data/spendCap';
+import type { DailySpend, SpendCap } from '../data/spendCap';
 import type {
   Approval,
   HistoryItem,
@@ -204,6 +204,8 @@ interface State extends ConversationHistory {
   // spend caps (editable)
   taskCap: SpendCap;
   dailyCap: SpendCap;
+  /** The caps in force and where they come from, once the gateway has reported them. */
+  dailySpend?: DailySpend;
   // chat
   slashOpen: boolean;
   streaming: boolean;

@@ -13,6 +13,7 @@ from hachi.core.llm import today_utc_str
 from hachi.core.providers.registry import ProviderRegistry
 from hachi.core.sessions import SessionStore
 from hachi.gateway.control_plane import GatewayProtocolError
+from hachi.gateway.spend_caps import find_caps_in_force
 
 if TYPE_CHECKING:
     from hachi.gateway.orchestrator import AgentSession
@@ -205,17 +206,13 @@ class _ProvidersMixin(_RuntimeBase):
         }
 
     def get_spend_daily(self) -> dict[str, Any]:
-        """Return today's accumulated spend plus configured caps (GET /spend/daily).
+        """Return today's accumulated spend plus the caps in force (GET /spend/daily).
 
         Reads the daily_spend ledger from SQLite directly, so no live agent is needed.
         Works immediately after a restart so the frontend can hydrate ``spent`` on load.
 
         Returns:
-            Dict with:
-                ``spent_usd``: cumulative spend for today (local calendar date).
-                ``daily_cap_usd``: configured daily cap, or ``None`` if unlimited.
-                ``task_cap_usd``: configured per-task (turn) cap, or ``None`` if unlimited.
-                ``date``: today's ISO date string (e.g. ``"2026-06-22"``).
+            Dict in the shape of ``DailySpendResponse``.
         """
         today = _date.today().isoformat()
         store = SessionStore()
@@ -223,12 +220,15 @@ class _ProvidersMixin(_RuntimeBase):
             spent = store.get_daily_spend(today)
         finally:
             store.shutdown()
-        config = load_effective_config()
+        in_force = find_caps_in_force(load_effective_config().limits)
         return {
             "spent_usd": spent,
-            "daily_cap_usd": config.limits.max_daily_cost_usd,
-            "task_cap_usd": config.limits.max_turn_cost_usd,
+            "daily_cap_usd": in_force.limits.max_daily_cost_usd,
+            "task_cap_usd": in_force.limits.max_turn_cost_usd,
             "date": today,
+            "caps": in_force.limits,
+            "cap_variables": in_force.variables,
+            "caps_notice": in_force.notice,
         }
 
     def store_secret(self, name: str, value: str) -> dict[str, Any]:

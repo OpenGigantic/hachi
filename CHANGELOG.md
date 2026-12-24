@@ -45,6 +45,7 @@ Until 1.0, a minor version can include breaking changes.
 - An edit of a provider in the web UI keeps `stream_usage`, the retry settings, and the model overrides.
 - Saving the routing in the web UI changes only the tasks that you changed, and doesn't bring back a removed provider's model.
 - The gateway no longer answers with the values of provider headers when you save a setting, or with the header and environment values of MCP servers.
+- The Spend page shows every cap in force, names the environment variable that sets one, and says that an open conversation keeps its caps.
 
 ## 0.4.0 - 2026-12-23
 
