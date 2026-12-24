@@ -26,12 +26,11 @@ from contextlib import contextmanager
 from typing import Any, Literal
 
 from hachi.core.agent import DirectSpending, SpeechCall
-from hachi.core.config import is_same_address, read_env
+from hachi.core.config import HIDDEN_VALUE, is_same_address, read_env
 from hachi.core.devices import estimate_audio_minutes
 from hachi.core.llm import Capability
 from hachi.core.providers import STT_SETUP, TTS_SETUP, SpeechNotConfiguredError
 from hachi.core.providers.speech import build_stt_provider, build_tts_provider
-from hachi.gateway.provider_routing import HIDDEN_VALUE
 
 logger = logging.getLogger(__name__)
 

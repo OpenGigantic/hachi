@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from hachi.core.config import (
     default_api_key_env_for,
+    fill_hidden_headers,
     is_own_server,
     is_same_address,
     read_env,
@@ -16,10 +17,9 @@ from hachi.core.llm import Capability
 from hachi.gateway.control_plane import GatewayProtocolError
 
 if TYPE_CHECKING:
-    from hachi.core.config import ProviderSettings, ResolvedConfig, RoutingSettings
+    from collections.abc import Iterable
 
-# What the provider form gets to see instead of a header's value.
-HIDDEN_VALUE = "***"
+    from hachi.core.config import ProviderSettings, ResolvedConfig, RoutingSettings
 
 # The form asks for an address only for these. The others have a server of their own.
 _KINDS_WITH_ENTERED_ADDRESS = frozenset({"openai-compatible", "ollama"})
@@ -35,20 +35,17 @@ def resolve_updated_model(kind: str, model: str, previous: ProviderSettings | No
     )
 
 
-def fill_hidden_headers(headers: dict[str, str], saved: ProviderSettings | None) -> dict[str, str]:
-    """Return *headers* with the saved value in place of each ``HIDDEN_VALUE``.
+def leave_out_model_of_one_run(model: str, saved: ProviderSettings | None) -> str:
+    """Return the saved model in place of the one in ``HACHI_MODEL``, which is for one run.
+
+    A form shows the model in force, and sends it back when somebody changes something else.
 
     Args:
-        headers: The headers from the provider form, which doesn't get to see saved values.
-        saved: The provider with the values, or None when the headers go to another server.
-            A hidden header is then left out, because its value belongs to the old one.
+        model: The model from the form.
+        saved: The provider in the settings file, if there is one.
     """
-    known = saved.headers if saved is not None else {}
-    return {
-        name: known[name] if value == HIDDEN_VALUE else value
-        for name, value in headers.items()
-        if value != HIDDEN_VALUE or name in known
-    }
+    is_for_one_run = model != "" and model == read_env("HACHI_MODEL")
+    return saved.model if saved is not None and is_for_one_run else model
 
 
 def same_server(
@@ -88,6 +85,17 @@ def refuse_old_address(previous: ProviderSettings | None, kind: str, base_url: s
         )
 
 
+def read_model_list(sent: Iterable[str], capability: str, config: ResolvedConfig) -> list[str]:
+    """Return the models to save for *capability* from a list in the routing form.
+
+    The model for one run is left out, unless the saved list has it too.
+    """
+    saved = config.routing.capabilities.get(capability, []) if config.routing else []
+    names = (str(model).strip() for model in sent)
+    models = (n if n in saved else leave_out_model_of_one_run(n, config.provider) for n in names)
+    return [model for model in dict.fromkeys(models) if model]
+
+
 def merge_provider_form(
     previous: ProviderSettings | None, form: ProviderSettings
 ) -> ProviderSettings:
@@ -108,7 +116,7 @@ def merge_provider_form(
     return form.model_copy(
         update={
             "model": resolve_updated_model(kind, form.model, previous),
-            "headers": fill_hidden_headers(form.headers, same),
+            "headers": fill_hidden_headers(form.headers, same.headers if same else {}),
             # The form doesn't show it, and it belongs to the server (BB-627).
             "stream_usage": same is None or same.stream_usage,
         }

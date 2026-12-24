@@ -444,9 +444,13 @@ class _ProvidersMixin(_RuntimeBase):
     def rollback_routing(self) -> dict[str, Any]:
         """Restore the last-known-good routing snapshot (POST /config/routing/rollback).
 
+        The settings file keeps what was saved last, because the snapshot can belong to a
+        provider that has been replaced since.
+
         Returns:
             ``{"ok": bool, "detail": str, "routing": dict | None}``.
         """
+        from hachi.gateway.provider_admin import get_routing as _get_routing
         from hachi.gateway.shared_services import ProcessSharedServices
 
         shared = ProcessSharedServices.instance()
@@ -458,8 +462,11 @@ class _ProvidersMixin(_RuntimeBase):
             return {"ok": False, "detail": "no prior snapshot to restore", "routing": None}
         return {
             "ok": True,
-            "detail": f"restored v{store.version} (default={restored.policy.default_model})",
-            "routing": self.get_routing(),
+            "detail": (
+                f"restored v{store.version} (default={restored.policy.default_model}) until "
+                "Hachi restarts or somebody saves settings; settings.toml is unchanged"
+            ),
+            "routing": _get_routing(restored.policy),
         }
 
     def get_routing_audit(self, limit: int = 50) -> list[Any]:

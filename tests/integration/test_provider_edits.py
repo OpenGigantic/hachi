@@ -216,3 +216,61 @@ def test_an_added_provider_never_replaces_one(
     assert added.status_code == 200, added.text
     assert load_effective_config().providers["second"].model == "big"
     assert load_effective_config().provider.model == "mine"
+
+
+def test_a_model_for_one_run_is_not_saved_with_other_changes(
+    chosen: ModelServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-698: both forms show the model in ``HACHI_MODEL``, and sent it back to be saved."""
+    configure(chosen, "openai-compatible", "mine")
+    monkeypatch.setenv("HACHI_MODEL", "one-run")
+    with run_gateway() as gateway:
+        shown = _lists(gateway)
+        _edit(gateway, PRIMARY, allowed_models=["mine", "other"])
+        _save_routing(gateway, **shown | {"vision": ["eye"]})
+
+    monkeypatch.delenv("HACHI_MODEL")
+    saved = load_effective_config()
+    assert shown["reasoning"] == ["one-run"]
+    assert saved.provider.model == "mine"
+    assert saved.provider.allowed_models == ["mine", "other"]
+    assert saved.routing is not None
+    assert saved.routing.capabilities["vision"] == ["eye"]
+    assert saved.routing.capabilities["reasoning"] == ["mine"]
+    assert "one-run" not in str(saved.routing)
+
+
+def test_a_saved_model_stays_in_the_lists_when_a_run_uses_it_too(
+    chosen: ModelServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configure(
+        chosen, "openai-compatible", "mine", more='[routing.capabilities]\nvision = ["eye"]\n'
+    )
+    monkeypatch.setenv("HACHI_MODEL", "eye")
+
+    with run_gateway() as gateway:
+        _save_routing(gateway, vision=["eye"])
+
+    routing = load_effective_config().routing
+    assert routing is not None
+    assert routing.capabilities["vision"] == ["eye"]
+
+
+def test_a_rollback_shows_the_routing_it_restored_and_how_long_it_holds(
+    chosen: ModelServer, start_server: Callable[[], ModelServer]
+) -> None:
+    """BB-699: it answered with the routing that it had just undone."""
+    second = start_server()
+    configure(chosen, "openai-compatible", "mine", more=_second(second))
+
+    with run_gateway() as gateway:
+        session = gateway.open_session()
+        gateway.say(session, "Hello")
+        _save_routing(gateway, reasoning=["big"])
+        answer = gateway.http.post("/config/routing/rollback", json={}).json()
+        gateway.say(session, "Hello again")
+
+    shown = {row["name"]: row["models"] for row in answer["routing"]["capabilities"]}
+    assert shown["reasoning"] == ["mine"]
+    assert "until Hachi restarts" in answer["detail"]
+    assert second.chats == []

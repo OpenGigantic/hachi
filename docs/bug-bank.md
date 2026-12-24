@@ -7102,3 +7102,38 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: It prints the saved tier.
 - Avoid: In a summary, show what was saved, not what was asked for.
 - Locked by: `test_setup_names_the_tier_in_force`.
+
+### BB-696: A new provider address got the headers of the old one
+
+- Symptom: A client changed the address through `PUT /config/provider` and sent `headers` empty or with the mask `***`, and the new server got the values that were entered for the old one.
+  `/setup/apply` saved the mask as the value, and `PUT /config/provider` ignored new headers.
+- Root cause: `update_provider` never read the headers, and `apply_connection_answers` dropped the old ones only when the request had none.
+- Fix: `apply_connection_answers` sets the headers for both routes, and fills in a hidden value only for the same server.
+- Avoid: When a change has several ways in, change everything that belongs to the server in one function.
+- Locked by: `test_a_new_address_does_not_get_the_headers_of_the_old_one` and `test_a_hidden_header_of_the_same_server_keeps_its_value`.
+
+### BB-697: Setup through the API sent the key of a new provider to the old server
+
+- Symptom: `/setup/apply` accepted another kind of provider with the address of the saved one.
+  The old server then got the new key.
+- Root cause: BB-620 added the check to the provider form and to `PUT /config/provider`, but not here.
+- Fix: The gateway makes the same check before it applies a setup plan.
+- Avoid: Look for every route that takes the same fields when you add a check to one of them.
+- Locked by: `test_another_kind_does_not_take_over_the_old_address`.
+
+### BB-698: The model for one run was saved with an unrelated change
+
+- Symptom: With `HACHI_MODEL` set for the gateway, "Save routing" and the provider form wrote that model to `settings.toml`, also when somebody had changed something else.
+- Root cause: Both forms show the model in force and send it back.
+- Fix: When the model in the form is the one in `HACHI_MODEL`, the saved one stays.
+  A list that already had that model keeps it.
+- Avoid: Compare what a form sends back with what it was shown, not only with what is saved.
+- Locked by: `test_a_model_for_one_run_is_not_saved_with_other_changes` and `test_a_saved_model_stays_in_the_lists_when_a_run_uses_it_too`.
+
+### BB-699: A rollback of the routing answered with the routing it had undone
+
+- Symptom: `POST /config/routing/rollback` said "restored", but the routing in its answer was the one from before, and that one came back after a restart.
+- Root cause: The rollback changes the routing in memory, and the answer was read from `settings.toml`.
+- Fix: The answer describes the restored routing, and says that it holds until Hachi restarts or somebody saves settings.
+- Avoid: Answer with the state that the request changed, not with another copy of it.
+- Locked by: `test_a_rollback_shows_the_routing_it_restored_and_how_long_it_holds`.

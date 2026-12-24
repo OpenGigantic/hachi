@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from hachi.gateway.provider_routing import HIDDEN_VALUE
+from hachi.core.config import HIDDEN_VALUE
 
 
 def hide_secrets(settings: Any) -> Any:

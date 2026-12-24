@@ -59,7 +59,12 @@ if TYPE_CHECKING:
         permissions_in_force,
         save_permission_tier,
     )
-    from hachi.core.config._provider_answers import apply_connection_answers, is_same_address
+    from hachi.core.config._provider_answers import (
+        HIDDEN_VALUE,
+        apply_connection_answers,
+        fill_hidden_headers,
+        is_same_address,
+    )
     from hachi.core.config._provider_keys import (
         ANTHROPIC_ADDRESS,
         other_anthropic_address,
@@ -124,7 +129,9 @@ _EXPORTS = {
     "PermissionsInForce": "_permission_tier",
     "permissions_in_force": "_permission_tier",
     "save_permission_tier": "_permission_tier",
+    "HIDDEN_VALUE": "_provider_answers",
     "apply_connection_answers": "_provider_answers",
+    "fill_hidden_headers": "_provider_answers",
     "is_same_address": "_provider_answers",
     "ANTHROPIC_ADDRESS": "_provider_keys",
     "other_anthropic_address": "_provider_keys",
@@ -181,6 +188,7 @@ __all__ = [
     "ANTHROPIC_ADDRESS",
     "DEFAULT_MODEL",
     "DEFAULT_TIMEZONE",
+    "HIDDEN_VALUE",
     "PROVIDER_KEY_URLS",
     "EvalReportSettings",
     "EventsSettings",
@@ -212,6 +220,7 @@ __all__ = [
     "edit_saved_settings",
     "edit_settings_document",
     "ensure_directories",
+    "fill_hidden_headers",
     "find_bad_values",
     "find_chosen_provider",
     "find_ready_provider",

@@ -16,11 +16,13 @@ from typing import Any, get_args
 import httpx
 
 from hachi.core.config import (
+    HIDDEN_VALUE,
     ProviderKind,
     ProviderSettings,
     RoutingSettings,
     default_api_key_env_for,
     edit_saved_settings,
+    fill_hidden_headers,
     load_effective_config,
     read_env,
     use_provider_in_force,
@@ -38,11 +40,11 @@ from hachi.gateway._provider_probe_guard import (
     saved_provider_if_base_url_matches,
 )
 from hachi.gateway.provider_routing import (
-    HIDDEN_VALUE,
     carry_provider_key_fields,
-    fill_hidden_headers,
     forget_models_of,
+    leave_out_model_of_one_run,
     merge_provider_form,
+    read_model_list,
     refuse_old_address,
     sync_routing_for_provider_update,
 )
@@ -162,6 +164,7 @@ def add_or_update_provider(name: str, spec: dict[str, Any]) -> dict[str, Any]:
     with edit_saved_settings() as config:
         if name == "__primary__":
             use_provider_in_force(config)
+            form.model = leave_out_model_of_one_run(form.model, config.provider)
         previous = find_saved_provider(config, name)
         ps = merge_provider_form(previous, form)
 
@@ -246,16 +249,18 @@ def remove_provider(name: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def get_routing() -> dict[str, Any]:
+def get_routing(policy: RoutingPolicy | None = None) -> dict[str, Any]:
     """Return the routing config, synthesizing defaults when [routing] is absent.
 
     Always returns all 12 capabilities so the UI always has a complete matrix.
 
+    Args:
+        policy: The routing to describe, or None for the one in the settings.
+
     Returns:
         Dict: ``{default_model, capabilities: [{name, label, models}]}``.
     """
-    config = load_effective_config()
-    policy = RoutingPolicy.from_config(config)
+    policy = policy or RoutingPolicy.from_config(load_effective_config())
 
     rows: list[dict[str, Any]] = []
     for cap_name in CAPABILITY_ORDER:
@@ -301,8 +306,7 @@ def set_routing(default_model: str, capabilities: dict[str, list[str]]) -> dict[
             if cap_name not in valid_cap_names:
                 logger.warning("set_routing: unknown capability %r, skipped", cap_name)
                 continue
-            names = dict.fromkeys(str(m).strip() for m in models)
-            filtered[cap_name] = [name for name in names if name]
+            filtered[cap_name] = read_model_list(models, cap_name, config)
 
         if config.routing is None:
             config.routing = RoutingSettings()
@@ -460,9 +464,10 @@ def probe_provider(spec: dict[str, Any]) -> dict[str, Any]:
     raw_key = str(spec.get("api_key") or "").strip()
     name = str(spec.get("name") or "").strip()
     target = ProbeTarget(name=name, kind=kind, base_url=base_url)
+    same = saved_provider_if_base_url_matches(load_effective_config(), target, _preset_base)
     extra_headers = fill_hidden_headers(
         {str(k): str(v) for k, v in (spec.get("headers") or {}).items()},
-        saved_provider_if_base_url_matches(load_effective_config(), target, _preset_base),
+        same.headers if same else {},
     )
 
     # BB-343: reuse a saved provider's key only when probing its configured base_url.
