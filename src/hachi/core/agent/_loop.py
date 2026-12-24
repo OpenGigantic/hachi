@@ -441,7 +441,7 @@ class ExecutionLoop:
         self.on_event = on_event or (lambda *a, **kw: None)
         self.skill_engine = skill_engine
         self.cost_tracker = cost_tracker
-        self._calls = ChatCalls(lambda: self.cost_tracker)
+        self._calls = ChatCalls(lambda: self.cost_tracker, self._refuse_next_call)
         # Optional ModelRouter. When None, the loop uses llm_client directly (back-compat).
         self.router = router
         # Optional hot-reload store; None disables snapshot polling.
@@ -758,7 +758,12 @@ class ExecutionLoop:
         return f"[CANCELLED] {partial}" if partial else "[CANCELLED]"
 
     def _stop_at_time_limit(self, task: str, unfinished: str = "") -> str:
-        """End the turn, and return what it has, with the text of an *unfinished* step."""
+        """End the turn, and return what it has, with the text of an *unfinished* step.
+
+        A cap without room for another try cuts a call short in the same way (BB-676).
+        """
+        if refusal := self._calls.take_refusal():
+            return self._stop_at_cap(refusal, task, unfinished)
         partial = self._keep_unfinished(unfinished, _turn_outcome.OUT_OF_TIME_HERE)
         self.on_event(
             SESSION_TIME_LIMIT,

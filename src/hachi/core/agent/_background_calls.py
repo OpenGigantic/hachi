@@ -20,7 +20,11 @@ from hachi.core.agent._spend_guard import (
     scope_of,
     session_caps,
 )
-from hachi.core.agent._unfinished_calls import best_estimate, count_unfinished_calls
+from hachi.core.agent._unfinished_calls import (
+    TryRefusedError,
+    best_estimate,
+    count_unfinished_calls,
+)
 from hachi.core.config import load_usable_config, resolve_enforced_caps
 from hachi.core.errors import HachiError
 from hachi.core.llm import (
@@ -104,7 +108,7 @@ class CappedClient(BaseLLMClient):
         tools: list[dict[str, Any]] | None = None,
         dynamic_system: str | None = None,
     ) -> LLMResponse:
-        """Send the call, unless it could cross a cap.
+        """Send the call, unless it could cross a cap, and check again before each new try.
 
         Raises:
             SpendCapReachedError: If a cap is reached or the call could cross one.
@@ -115,20 +119,31 @@ class CappedClient(BaseLLMClient):
             "tools": tools or [],
             "dynamic_system": dynamic_system or "",
         }
-        caps = self._read_caps()
-        reason = reached_cap_reason(caps)
-        refusal = review_call(self._client, request, caps, self._scope).refusal
-        if reason is None and refusal is not None:
-            reason = refusal.reason
-        self.refusal = reason
-        if reason is not None:
-            raise refuse_call(self._purpose, reason)
+        self.refusal = self._refuse(request)
+        if self.refusal is not None:
+            raise refuse_call(self._purpose, self.refusal)
         given = {name: value for name, value in request.items() if value}
-        with count_unfinished_calls(self._record, lambda call: best_estimate(call, request)):
-            response = self._client.generate(**given)
+        try:
+            with count_unfinished_calls(
+                self._record,
+                lambda call: best_estimate(call, request),
+                lambda: self._refuse(request),
+            ):
+                response = self._client.generate(**given)
+        except TryRefusedError as exc:
+            self.refusal = exc.detail
+            raise refuse_call(self._purpose, exc.detail) from exc
         if self._record is not None:
             self._record(response.model or self.model, response.usage)
         return response
+
+    def _refuse(self, request: dict[str, Any]) -> str | None:
+        """Return why *request* must not be sent, or None when it fits under every cap."""
+        caps = self._read_caps()
+        if reason := reached_cap_reason(caps):
+            return reason
+        refusal = review_call(self._client, request, caps, self._scope).refusal
+        return refusal.reason if refusal else None
 
     def close(self) -> None:
         """Close the wrapped client's connections, if it holds any."""

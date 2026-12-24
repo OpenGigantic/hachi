@@ -11,13 +11,14 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import httpcore
 import httpx
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
 _CHAT_PATHS = ("/chat/completions", "/messages")  # OpenAI's and Anthropic's
 
@@ -74,32 +75,48 @@ class LoggedRequest:
             self.is_sent = True
 
 
-_log: ContextVar[list[LoggedRequest] | None] = ContextVar("hachi.model_requests", default=None)
+@dataclass(frozen=True, slots=True)
+class _RequestLog:
+    """The requests of one block, and what to do before it sends another one."""
+
+    before_another: Callable[[], None] | None
+    requests: list[LoggedRequest] = field(default_factory=list)
+
+
+_log: ContextVar[_RequestLog | None] = ContextVar("hachi.model_requests", default=None)
 
 
 @contextmanager
-def log_requests() -> Iterator[list[LoggedRequest]]:
-    """Log the requests that model clients send inside this block, on this thread."""
-    requests: list[LoggedRequest] = []
-    token = _log.set(requests)
+def log_requests(before_another: Callable[[], None] | None = None) -> Iterator[list[LoggedRequest]]:
+    """Log the requests that model clients send inside this block, on this thread.
+
+    Args:
+        before_another: Runs before each request after the first one, such as a new try or
+            a fallback. The request isn't sent if it raises an error.
+    """
+    log = _RequestLog(before_another)
+    token = _log.set(log)
     try:
-        yield requests
+        yield log.requests
     finally:
         _log.reset(token)
 
 
 def has_logged_requests() -> bool:
     """Return whether the block that this runs in has sent, or tried to send, a request."""
-    return bool(_log.get())
+    log = _log.get()
+    return log is not None and bool(log.requests)
 
 
 def log_request(request: httpx.Request) -> LoggedRequest:
     """Return the entry for *request*, which is in the log if there is one."""
-    requests = _log.get()
-    if requests is None:
+    log = _log.get()
+    if log is None:
         return LoggedRequest("")
+    if log.requests and log.before_another is not None:
+        log.before_another()
     is_chat = request.url.path.endswith(_CHAT_PATHS)
     logged = LoggedRequest(str(json.loads(request.content)["model"]) if is_chat else "")
     request.extensions["trace"] = logged.follow
-    requests.append(logged)
+    log.requests.append(logged)
     return logged

@@ -6959,3 +6959,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Get the day of the ledger from `today_utc_str` only.
   To test a date, use a time zone in which it differs.
 - Locked by: `test_the_day_of_the_page_is_the_day_that_the_cap_counts`.
+
+### BB-676: A cap that fits one call let three tries go out
+
+- Symptom: When an answer broke off before its text, Hachi tried the call up to three times.
+  With a cap of $1.50, that was billed at $1.87.
+- Root cause: The caps were checked once for each step, and the tries are repeated below that check: in the loop, in `ResilientClient`, and in the provider's SDK.
+- Fix: `log_requests` sees every request, so it asks before each one after the first.
+  `count_unfinished_calls` records the broken tries at that point and checks the caps again.
+  `TryRefusedError` is a `ModelCallStoppedError`, which no layer repeats.
+- Avoid: Put a limit on paid requests where every request passes, not above the code that repeats them.
+- Locked by: `test_a_cap_that_fits_one_try_allows_no_second_one`, `test_a_cap_that_fits_one_try_allows_no_fallback`, and `test_a_cap_is_checked_before_each_try_of_a_call_outside_a_turn`.

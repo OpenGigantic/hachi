@@ -37,8 +37,8 @@ class ModelCallStoppedError(ProviderReplyError, anthropic.AnthropicError):
     It is an ``AnthropicError`` so that the Anthropic SDK passes it on without a retry.
     """
 
-    def __init__(self) -> None:
-        super().__init__("The model call was stopped.")
+    def __init__(self, detail: str = "The model call was stopped.") -> None:
+        super().__init__(detail)
 
 
 @contextmanager

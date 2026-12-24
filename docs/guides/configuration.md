@@ -254,6 +254,7 @@ A cap must be a finite number of 0 or more, and a token cap must be a whole numb
 Hachi doesn't start with any other cap, because it couldn't stop anything, and says which file or environment variable to fix.
 
 Before each model call, Hachi adds the most that the call could use to what is already spent, and refuses the call if the total would cross a cap.
+It does the same before it tries a failed call again and before it asks a fallback model.
 The most a call could use is the prompt plus `agent.max_tokens` of output.
 Sub-agents count toward the session, turn, and daily caps of the session that started them.
 

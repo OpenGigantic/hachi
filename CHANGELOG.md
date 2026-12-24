@@ -17,6 +17,7 @@ Until 1.0, a minor version can include breaking changes.
 - A conversation or a day with an impossible saved cost, such as an infinite one, works again after a restart.
 - The Spend page shows what was spent today by the UTC date, which is the day that the daily cap counts.
   Before, it could show $0 while the cap already refused every call.
+- A cap is checked again before a call that broke off is repeated, and before a fallback model is asked.
 - Ctrl+C, `SIGTERM`, or a closing window in the middle of an answer no longer loses the question, the text, the digest, and the cost of the turn.
   Hachi stops the turn, saves it, and then leaves, most often within a second.
 - After a power cut or a kill, the next start saves the digest of the conversation, so that later chats recall it.
