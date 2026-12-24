@@ -258,6 +258,8 @@ Until 1.0, a minor version can include breaking changes.
   Before, it could wait for 6 minutes.
 - With a time zone rule without dates, such as `TZ=CET-1CEST`, Hachi keeps the summer time.
 - When a passage occurs more than once, a second try at an edit no longer deletes the lines around it.
+- Hachi no longer promises a reminder that it only wrote into its memory.
+- Hachi cancels a reminder without a question about sending data.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

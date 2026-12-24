@@ -21,12 +21,25 @@ from hachi.core.memory import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from hachi.core.agent import ToolRegistry
     from hachi.core.memory import MemoryProvider
 
 
 _PROFILE_GROUPS: dict[str, Profile] = {"user_profile": "user", "agent_profile": "agent"}
 _PROFILE_CATEGORIES: dict[Profile, str] = {"user": "preference", "agent": "directive"}
+
+
+_NO_REMINDERS = (
+    "Error: Nothing was saved, because the memory reminds nobody. For a reminder, call use_tools "
+    "with the group 'schedule', and then create_schedule with the time."
+)
+
+
+def _is_reminder(fact: Mapping[str, object]) -> bool:
+    is_tagged = str(fact.get("category", "")).lower() in {"reminder", "reminders"}
+    return is_tagged or str(fact.get("content", "")).lower().startswith("reminder:")
 
 
 def save_facts(provider: MemoryProvider, facts: list[dict[str, Any]]) -> str:
@@ -38,8 +51,11 @@ def save_facts(provider: MemoryProvider, facts: list[dict[str, Any]]) -> str:
 
     Returns:
         A message for the model that says how many facts were saved, and why it
-        stopped when the memory guard rejects a fact.
+        stopped when the memory guard rejects a fact. Nothing is saved if one of them is a
+        reminder, because the model would promise it to the user (BB-827).
     """
+    if any(map(_is_reminder, facts)):
+        return _NO_REMINDERS
     saved = 0
     for fact in facts:
         content = fact.get("content")

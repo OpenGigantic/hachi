@@ -8666,3 +8666,21 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't rely on better words in an error alone, because they changed almost nothing here.
   Look for what a wrong next call looks like, and refuse that.
 - Locked by: `test_the_lines_added_to_find_the_place_are_not_deleted`, `test_an_edit_says_when_lines_are_gone`.
+
+### BB-827: A reminder ended as a note that reminds nobody
+
+- Symptom: "Remind me one week before her birthday" got "I've saved a reminder", and no reminder existed.
+  With sarvam-105b, this happened in 2 of 27 chats about dates.
+- Root cause: The model saved a fact with the category "reminder" in its memory, and `core_save_memory` answered that it was saved.
+- Fix: `save_facts` refuses a fact with that category, or one that begins with "Reminder:", and names the tools that remind.
+- Avoid: A tool that accepts a call it can't fulfill lets the model promise something to the user.
+- Locked by: `test_a_reminder_is_not_saved_as_a_fact`.
+
+### BB-828: Hachi asked before it cancelled a reminder, because that "sends data out"
+
+- Symptom: "Make that two weeks before" stopped at a question that said that canceling the old reminder sends data out.
+  Without an answer, the turn waited for 3 minutes.
+- Root cause: `cancel_schedule` is another name for `delete_schedule`, and only the second one was in the list of local tools.
+- Fix: Both are in the list.
+- Avoid: When a tool gets another name, look for every list with the first one.
+- Locked by: `test_reading_and_local_work_never_ask`.
