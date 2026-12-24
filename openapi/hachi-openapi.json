@@ -4199,7 +4199,7 @@
           "authoring"
         ],
         "summary": "Post Authoring Save Source",
-        "description": "Persist manually edited .og content for the named target.\n\nValidates the target name (path-traversal guard), parses the content as a\nvalid ObjectGraph for .og files (returns 4xx on parse failure without overwriting),\nand writes atomically.\n\nBody: ``{\"content\": \"<full .og text>\"}``\nResponse: ``{\"ok\": true, \"name\": \"<target-name>\"}``",
+        "description": "Persist manually edited .og content for the named target.\n\nValidates the target name (path-traversal guard), parses the content as a\nvalid ObjectGraph for .og files (returns 4xx on parse failure without overwriting),\nand writes atomically.\n\nBody: ``{\"content\": \"<full .og text>\", \"original\": \"<the text that was loaded>\"}``\nResponse: ``{\"ok\": true, \"name\": \"<target-name>\"}``",
         "operationId": "post_authoring_save_source_authoring_targets__name__source_post",
         "parameters": [
           {
@@ -5232,6 +5232,18 @@
           "content": {
             "type": "string",
             "title": "Content"
+          },
+          "original": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original",
+            "description": "The text that the editor loaded. If the file has another text by now, nothing is saved and the answer is 409. Without it, the file is overwritten."
           }
         },
         "type": "object",
