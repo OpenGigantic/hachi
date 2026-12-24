@@ -3692,13 +3692,6 @@ for (const logo of logos) {
 - Avoid: always pair process-wide runner start flags with a shutdown release/handoff path, stopping the departing thread before acquiring the handoff lock.
 - Locked by: `tests/test_agent_session_shutdown.py::TestScheduleRunnerHandoff`.
 
-### BB-357: Gateway RegistryApprover was unreachable, AskBeforeSettings had no runtime checks, and boot tier reconciliation was a no-op
-
-- Symptom: gateway sessions booted with `PolicyApprover` instead of `RegistryApprover` so destructive tool calls never reached `/approvals`, toggling `permissions.ask_before` rules (`delete_files`, `network_egress`, `spend_over_threshold`) did nothing at runtime, and `boot_agent` reloaded an unchanged `device-permissions.og` when `settings.toml` `permissions.tier` drifted (while `hachi config-set permissions.tier` never synced `device-permissions.og`).
-- Root cause: `src/hachi/gateway/orchestrator.py` gated `RegistryApprover` on `isinstance(runtime_gate, InteractivePermissionGate)` after checking `on_permission_request is not None`, making the branch unreachable; `AskBeforeSettings` was persisted without being passed into `ExecutionLoop`; and boot reconciliation called `PermissionGate(permissions_file)` without rewriting `device-permissions.og`.
-- Fix: added `build_action_approver`, `sync_permissions_og_tier`, `read_explicit_settings_tier`, `reconcile_permissions_gate`, `AskBeforePolicy`, `check_tool_ask_before`, and `confirm_spend_over_threshold` in `src/hachi/core/security/_policy_wiring.py`, wired `AskBeforeGuard` into `src/hachi/core/agent/_safety_guards.py` and `src/hachi/core/agent/_loop.py`, updated `boot_agent` in `src/hachi/gateway/orchestrator.py`, and called `sync_permissions_og_tier` from both `src/hachi/cli/gateway_runtime/_config.py` and `src/hachi/cli/commands/config.py`.
-- Avoid: select `RegistryApprover` whenever `session_id` is present without an in-process handler, enforce persisted permission toggles in the execution loop, and rewrite `device-permissions.og` atomically whenever an explicit `settings.toml` tier changes or drifts.
-- Locked by: `tests/test_permission_approver_and_tier_sync.py`.
 ### BB-355: Reopening a chat put file contents in the message bubble
 
 - Symptom: after a reload, your message showed text from the attached file and lost its attachment chip.
@@ -3715,6 +3708,14 @@ for (const logo of logos) {
 - Fix: Added `build_terminal_env` (allowlist via `read_env`) and `check_shell_script` (`cwd` + multi-line/continuation `blocked_commands` validation) in `src/hachi/tools/_terminal_path_guard.py`, wired both into `src/hachi/tools/os_tools.py`, exposed `blocked_commands` on `PermissionGate` and `InteractivePermissionGate`, and removed `npm` and `npx` from `_SAFE_COMMANDS`.
 - Avoid: Always pass an allowlisted `env` to `run_contained`, validate both `cwd` and script body against `blocked_commands` before running shell scripts, and keep package-runner executables (`npm`, `npx`) out of default `guided`-tier allowlists.
 - Locked by: `tests/test_terminal_env_and_shell_guard.py`.
+
+### BB-357: Gateway RegistryApprover was unreachable, AskBeforeSettings had no runtime checks, and boot tier reconciliation was a no-op
+
+- Symptom: gateway sessions booted with `PolicyApprover` instead of `RegistryApprover` so destructive tool calls never reached `/approvals`, toggling `permissions.ask_before` rules (`delete_files`, `network_egress`, `spend_over_threshold`) did nothing at runtime, and `boot_agent` reloaded an unchanged `device-permissions.og` when `settings.toml` `permissions.tier` drifted (while `hachi config-set permissions.tier` never synced `device-permissions.og`).
+- Root cause: `src/hachi/gateway/orchestrator.py` gated `RegistryApprover` on `isinstance(runtime_gate, InteractivePermissionGate)` after checking `on_permission_request is not None`, making the branch unreachable; `AskBeforeSettings` was persisted without being passed into `ExecutionLoop`; and boot reconciliation called `PermissionGate(permissions_file)` without rewriting `device-permissions.og`.
+- Fix: added `build_action_approver`, `sync_permissions_og_tier`, `read_explicit_settings_tier`, `reconcile_permissions_gate`, `AskBeforePolicy`, `check_tool_ask_before`, and `confirm_spend_over_threshold` in `src/hachi/core/security/_policy_wiring.py`, wired `AskBeforeGuard` into `src/hachi/core/agent/_safety_guards.py` and `src/hachi/core/agent/_loop.py`, updated `boot_agent` in `src/hachi/gateway/orchestrator.py`, and called `sync_permissions_og_tier` from both `src/hachi/cli/gateway_runtime/_config.py` and `src/hachi/cli/commands/config.py`.
+- Avoid: select `RegistryApprover` whenever `session_id` is present without an in-process handler, enforce persisted permission toggles in the execution loop, and rewrite `device-permissions.og` atomically whenever an explicit `settings.toml` tier changes or drifts.
+- Locked by: `tests/test_permission_approver_and_tier_sync.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
