@@ -8116,3 +8116,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't let the model convert times.
   Take them as the user says them, and convert them in code.
 - Locked by: `test_a_cron_time_is_on_the_clock_of_the_user`, `test_a_single_time_without_an_offset_is_on_the_clock_of_the_user`, `test_the_list_shows_when_each_schedule_runs_on_the_clock_of_the_user`, `test_the_time_header_uses_the_time_zone_of_the_settings`, `test_the_label_says_when_a_time_is_in_utc`, and `the label of a routine (BB-773)` in `work.test.ts`.
+
+### BB-774: Only Claude could see a picture
+
+- Symptom: With OpenAI, OpenRouter, Gemini, or any other OpenAI-compatible provider, a model that looked at a picture read "Loaded image", and got no picture.
+  It then guessed, or tried other tools until the turn reached a limit.
+  A separate model for pictures under `[routing.capabilities].vision` got none either, unless it was a Claude model.
+- Root cause: `OpenAICompatibleClient._adapt_messages` kept only the text of a message and of a tool result.
+  The tests of `view_image` checked what the tool returns, and not what the provider gets.
+  A chat that began with another provider and went on with Claude sent it a picture in a format that it refuses.
+- Fix: `to_openai_messages` in `core/llm/_pictures.py` puts the pictures in a user message after the tool results, because a tool message can hold only text there.
+  `to_claude_content` converts the other way.
+  When a provider refuses a request with a new picture, the client asks again without it, and the model reads that it can't see the picture.
+- Avoid: When a client leaves out something that it can't send, tell the model.
+  Test what arrives at the provider.
+- Locked by: `tests/integration/test_pictures_for_models.py`.

@@ -19,6 +19,7 @@ DECLINED = {"type": "refusal", "category": "cyber", "explanation": "It could ena
 # What a filter in front of the model says when it stops a request.
 FILTERED = {"message": "The prompt was filtered.", "code": "content_filter", "param": "prompt"}
 NO_TOOLS = "registry.ollama.ai/library/gemma:2b does not support tools"
+NO_PICTURES = "body.messages.2.user.content : Input should be a valid string"
 
 # Every variable that could point a model call at another provider.
 DECOY_KEYS = (
@@ -40,6 +41,8 @@ class ModelServer(ThreadingHTTPServer):
         self.requests: list[dict[str, Any]] = []
         self.supports_tools = True
         self.refuses_tools = False
+        # A text whose requests it refuses, as a provider does with a picture.
+        self.refuses = ""
         self.fails_extraction = False
         self.missing_models: set[str] = set()
         # A text whose requests get only the first half of an answer.
@@ -128,6 +131,8 @@ class ModelHandler(BaseHTTPRequestHandler):
             self._send(404, json.dumps({"error": {"message": "There is no such model."}}))
         elif extracts and self.server.refuses_tools:
             self._send(400, json.dumps({"error": {"message": NO_TOOLS}}))
+        elif self.server.refuses and self.server.refuses in body:
+            self._send(400, json.dumps({"error": {"message": NO_PICTURES}}))
         elif self.server.has_filter and self._declines(request):
             self._send(400, json.dumps({"error": FILTERED}))
         elif self.path.endswith("/messages"):

@@ -8,7 +8,9 @@ model-agnostic, allowing swapping between Anthropic, OpenAI, or local execution
 
 import abc
 import logging
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Container, Generator, Iterator, Mapping
+from contextlib import contextmanager
+from functools import cached_property
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -22,7 +24,7 @@ from hachi.core.config import (
     read_env,
     sendable_key_variable,
 )
-from hachi.core.llm import _provider_reply
+from hachi.core.llm import _pictures, _provider_reply
 from hachi.core.llm import _tool_call_metadata as _tc_meta
 from hachi.core.llm._answer_end import OUT_OF_ROOM
 from hachi.core.llm._answer_wait import CONNECT_SECONDS, AnthropicHttpClient, ModelHttpClient
@@ -368,7 +370,9 @@ class AnthropicClient(BaseLLMClient):
     ) -> dict[str, Any]:
         """Build the kwargs dict shared by messages.create() and messages.stream()."""
         anthropic_messages = [
-            {"role": m.role, "content": m.content} for m in messages if m.role != "system"
+            {"role": m.role, "content": _pictures.to_claude_content(m.content)}
+            for m in messages
+            if m.role != "system"
         ]
         # Cache the conversation prefix too. Without a breakpoint on
         # the messages, the whole history (loaded .og skills + prior tool
@@ -522,12 +526,14 @@ class OpenAICompatibleClient(BaseLLMClient):
             pass
 
     @staticmethod
-    def _adapt_messages(messages: list[Message]) -> list[dict[str, Any]]:
+    def _adapt_messages(
+        messages: list[Message], refused: Container[str] = ()
+    ) -> list[dict[str, Any]]:
         """Convert Anthropic-format message history to OpenAI chat/completions format.
 
         Anthropic stores tool interactions as content blocks (tool_use / tool_result).
         OpenAI expects tool_calls on assistant messages and role="tool" for results.
-        Plain-string messages pass through unchanged.
+        Plain-string messages pass through unchanged. *refused* pictures are left out.
         """
         adapted: list[dict[str, Any]] = []
         for msg in messages:
@@ -554,25 +560,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                     out["tool_calls"] = tool_calls
                 adapted.append(out)
             elif msg.role == "user":
-                # tool_result blocks → individual role="tool" messages
-                other_text: list[str] = []
-                for block in content:
-                    btype = block.get("type", "")
-                    if btype == "tool_result":
-                        rc = block.get("content", "")
-                        if isinstance(rc, list):
-                            rc = "\n".join(b.get("text", "") for b in rc if b.get("type") == "text")
-                        adapted.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": block["tool_use_id"],
-                                "content": str(rc),
-                            }
-                        )
-                    elif btype == "text":
-                        other_text.append(block.get("text", ""))
-                if other_text:
-                    adapted.append({"role": "user", "content": " ".join(other_text)})
+                adapted.extend(_pictures.to_openai_messages(content, refused))
             else:
                 # Unexpected role: best-effort pass-through
                 adapted.append(
@@ -619,7 +607,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         payload_messages: list[dict[str, Any]] = []
         if system_prompt:
             payload_messages.append({"role": "system", "content": system_prompt})
-        payload_messages.extend(self._adapt_messages(messages))
+        payload_messages.extend(self._adapt_messages(messages, self._refused_pictures))
         # Volatile per-turn context (time header, recall) goes LAST, as its own
         # message, so it never mutates the stable system+tools prefix that OpenAI
         # auto-caches across turns (prompt caching is a prefix match). Appending it
@@ -698,10 +686,13 @@ class OpenAICompatibleClient(BaseLLMClient):
         dynamic_system: str | None = None,
     ) -> LLMResponse:
         """Single-shot completion via the OpenAI-compatible /chat/completions endpoint."""
+        url = f"{self.base_url}/chat/completions"
         headers, payload = self._build_request(messages, system_prompt, tools, dynamic_system)
-        response = self._http.post(
-            f"{self.base_url}/chat/completions", headers=headers, json=payload
-        )
+        response = self._http.post(url, headers=headers, json=payload)
+        if doubted := self._refused_pictures.learn(response, payload):
+            headers, payload = self._build_request(messages, system_prompt, tools, dynamic_system)
+            response = self._http.post(url, headers=headers, json=payload)
+            self._refused_pictures.settle(response, doubted)
         if blocked := _provider_reply.read_filter_reason(response):
             return LLMResponse(stop_reason="content_filter", refusal=blocked)
         data = response.json()
@@ -736,13 +727,9 @@ class OpenAICompatibleClient(BaseLLMClient):
         span many SSE events. Usage metrics are included when the provider sends them
         in the final ``[DONE]`` chunk.
         """
-        headers, payload = self._build_request(messages, system_prompt, tools, dynamic_system)
-        payload["stream"] = True
-        # Request usage in the final SSE chunk so token accounting and the daily spend cap
-        # work correctly.  Omitted only when the operator explicitly sets stream_usage=False
-        # for a strict local server that rejects unknown fields.
-        if self._stream_usage:
-            payload["stream_options"] = {"include_usage": True}
+
+        def build() -> tuple[dict[str, str], dict[str, Any]]:
+            return self._build_request(messages, system_prompt, tools, dynamic_system)
 
         text_parts: list[str] = []
         # Accumulate streaming tool-call fragments: {index: {id, name, args_parts}}
@@ -751,9 +738,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         final_stop_reason: str | None = None
         reply = _provider_reply.StreamedReply(self.base_url)
 
-        with self._http.stream(
-            "POST", f"{self.base_url}/chat/completions", headers=headers, json=payload
-        ) as resp:
+        with self._open_stream(build) as resp:
             if blocked := _provider_reply.read_filter_reason(resp):
                 return LLMResponse(stop_reason="content_filter", refusal=blocked)
             for data in reply.read_parts(resp.iter_lines()):
@@ -822,6 +807,33 @@ class OpenAICompatibleClient(BaseLLMClient):
             usage=final_usage,
             stop_reason=final_stop_reason,
         )
+
+    @cached_property
+    def _refused_pictures(self) -> _pictures.RefusedPictures:
+        return _pictures.RefusedPictures()
+
+    @contextmanager
+    def _open_stream(
+        self, build: Callable[[], tuple[dict[str, str], dict[str, Any]]]
+    ) -> Iterator[httpx.Response]:
+        """Send the request that *build* returns, and once more if its pictures are refused."""
+        # Request usage in the final SSE chunk so token accounting and the daily spend cap
+        # work correctly.  Omitted only when the operator explicitly sets stream_usage=False
+        # for a strict local server that rejects unknown fields.
+        usage = {"stream_options": {"include_usage": True}} if self._stream_usage else {}
+        url = f"{self.base_url}/chat/completions"
+        headers, payload = build()
+        payload |= {"stream": True, **usage}
+        with self._http.stream("POST", url, headers=headers, json=payload) as response:
+            doubted = self._refused_pictures.learn(response, payload)
+            if not doubted:
+                yield response
+                return
+        headers, payload = build()
+        payload |= {"stream": True, **usage}
+        with self._http.stream("POST", url, headers=headers, json=payload) as response:
+            self._refused_pictures.settle(response, doubted)
+            yield response
 
     def list_models(self) -> list[str]:
         """List models via the OpenAI-compatible /models endpoint (sorted; [] on error).
