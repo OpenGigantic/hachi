@@ -5,7 +5,8 @@ private: ``_store`` keeps each session's messages, tool calls, costs, and metada
 in SQLite, ``_session_links`` keeps which gateway session a saved one belongs to,
 ``_turn_search`` finds messages by their words, ``_turn_pieces`` does so for text without
 spaces, ``_repeats`` finds those that say the same as a fact, ``_forgotten`` keeps which of
-them the user took back, and ``_titler`` names a session from its first exchange.
+them the user took back, ``_turn_spans`` says when a turn ran, and ``_titler`` names a
+session from its first exchange.
 """
 
 from typing import TYPE_CHECKING
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
         Turn,
         TurnStore,
     )
+    from hachi.core.sessions._turn_spans import TurnSpan
 
 _EXPORTS = {
     "ATTACHED_FILE": "_turn_search",
@@ -34,6 +36,7 @@ _EXPORTS = {
     "SavedSession": "_session_links",
     "SessionStore": "_store",
     "Turn": "_turn_search",
+    "TurnSpan": "_turn_spans",
     "TurnStore": "_turn_search",
     "fallback_title": "_titler",
     "generate_title": "_titler",
@@ -48,6 +51,7 @@ __all__ = [
     "SavedSession",
     "SessionStore",
     "Turn",
+    "TurnSpan",
     "TurnStore",
     "fallback_title",
     "generate_title",

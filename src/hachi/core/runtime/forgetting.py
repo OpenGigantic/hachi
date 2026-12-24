@@ -115,6 +115,7 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
     taught = {turn.id for turn in messages}
     found = {turn.id: turn for text in fact.texts for turn in turns.find_repeats(text)}
     repeats = [found[message_id] for message_id in sorted(found.keys() - taught)]
+    learned = _forget_notes(stores, messages) if erase else []
     for turn in [*messages, *repeats]:
         turns.forget(turn.session_id, turn.id, erase=erase and turn.id in taught)
         stores.jobs.forget_session(turn.session_id, turn.id)
@@ -122,7 +123,7 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
         _renew_digest(stores, session_id)
     if stores.memory.forget_fact(fact_id) is None:
         return None
-    turns.drop_recalled([*fact.texts, *_with_digests(stores, messages)])
+    turns.drop_recalled([*fact.texts, *learned, *_with_digests(stores, messages)])
     turns.overwrite_deleted()
     kept = len(repeats) + (0 if erase else len(messages))
     return Forgotten(_as_sources(messages), _as_sources(repeats), kept)
@@ -149,10 +150,11 @@ def erase_forgotten(stores: Stores, may_erase_in: Callable[[str], bool] | None =
         for turn in turns.read_forgotten()
         if may_erase_in is None or may_erase_in(turn.session_id)
     ]
+    learned = _forget_notes(stores, kept)
     for turn in kept:
         turns.forget(turn.session_id, turn.id, erase=True)
         stores.jobs.forget_session(turn.session_id, turn.id)
-    turns.drop_recalled(_with_digests(stores, kept))
+    turns.drop_recalled([*learned, *_with_digests(stores, kept)])
     turns.overwrite_deleted()
     return len(kept)
 
@@ -208,6 +210,18 @@ def forget_conversations_before(stores: Stores, cutoff_iso: str) -> int:
     deleted = stores.sessions.delete_sessions_before(cutoff_iso)
     _forget_leftovers(stores, session_ids, with_facts=False)
     return deleted
+
+
+def _forget_notes(stores: Stores, messages: Iterable[Turn]) -> list[str]:
+    """Remove what other stores noted in the turns of messages whose text is to be erased.
+
+    It comes before the text goes, so after a crash the same request finds the rest.
+
+    Returns:
+        What the facts said that Hachi learned from the answers of sub-agents.
+    """
+    spans = [stores.sessions.turns.read_span(message) for message in messages]
+    return [text for span in spans for text in stores.memory.forget_delegations(span)]
 
 
 def _forget_recalled(stores: Stores, session_ids: Collection[str], *, with_facts: bool) -> None:

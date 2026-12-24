@@ -174,6 +174,50 @@ def test_a_fact_forgotten_with_its_messages_leaves_nothing(
     assert _files_with_the_secret(isolated_hachi_home) == []
 
 
+_TASK = {"role": "researcher", "task": f"Find out what {SECRET} means"}
+
+
+@pytest.mark.parametrize("at_once", [True, False], ids=["at once", "later"])
+@pytest.mark.parametrize(
+    "call",
+    [
+        {"name": "delegate_task", "input": _TASK},
+        {"name": "delegate_parallel_tasks", "input": {"tasks": [_TASK, _TASK]}},
+    ],
+    ids=["one", "parallel"],
+)
+def test_an_erased_message_takes_the_tasks_of_its_sub_agents_with_it(
+    isolated_hachi_home: Path,
+    model: ModelServer,
+    stores: Stores,
+    call: dict[str, object],
+    at_once: bool,
+) -> None:
+    """BB-765: `GET /subagents/reports` still said what the sub-agent was asked and answered."""
+    model.answer = f"I looked it up, and {SECRET} is the word for the locker in the hall."
+    with run_gateway() as gateway:
+        chat = gateway.open_session()
+        model.calls = [call]
+        gateway.say(chat, MESSAGE)
+        _finish_jobs()
+        model.calls = [{"name": "delegate_task", "input": _TASK | {"task": "Find the weather"}}]
+        model.answer, model.facts = "It will be sunny and warm in the whole country.", {"nodes": []}
+        gateway.say(chat, "How is the weather?")
+        _finish_jobs()
+        assert "memory_records.db" in _files_with_the_secret(isolated_hachi_home)
+
+        fact = f"/memory/facts/{_fact_id(stores)}"
+        gateway.http.delete(fact, params={"erase_messages": at_once}).raise_for_status()
+        gateway.http.delete("/memory/forgotten").raise_for_status()
+
+        reports = gateway.http.get("/subagents/reports").text
+        assert SECRET not in reports
+        assert "Find the weather" in reports
+        assert _files_with_the_secret(isolated_hachi_home) == []
+        _fact_id(stores, f"[delegation:researcher] {model.answer}")
+    assert _files_with_the_secret(isolated_hachi_home) == []
+
+
 def test_the_turn_that_forgets_a_fact_does_not_teach_it_again(
     isolated_hachi_home: Path, model: ModelServer, stores: Stores
 ) -> None:

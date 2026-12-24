@@ -7918,3 +7918,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   If one can't restart, the answer says so, and saving again tries it again.
 - Avoid: When a file decides what Hachi may do, let each way to save it take the same last step.
 - Locked by: `test_a_change_in_the_editor_counts_in_a_chat_that_is_already_open` and `test_saving_in_the_editor_again_reaches_the_chat_that_could_not_restart`.
+
+### BB-765: Erasing a message left what a sub-agent was asked and answered
+
+- Symptom: You deleted a fact with its messages, or erased the forgotten messages.
+  `GET /subagents/reports` still showed the task that the message had led to, and the answer.
+  A longer answer also stayed as a fact in `core_memory.og`.
+- Root cause: Erasing changed `sessions.db` and the jobs, but not the log of delegated tasks.
+  An entry named its conversation and not its turn, so nothing could find it.
+- Fix: An entry names the turn that asked for it.
+  Erasing a message deletes the entries of its turn, and the facts that were made of their answers.
+  An entry from an older version is found by its time: after the turn before, and until the end of this one.
+- Avoid: When a store keeps text that comes from a message, keep with it which turn it is from.
+- Locked by: `test_an_erased_message_takes_the_tasks_of_its_sub_agents_with_it`, `test_erasing_finds_a_sub_agents_task_of_an_older_version_by_its_time`, and `test_the_records_of_an_older_version_stay_readable`.

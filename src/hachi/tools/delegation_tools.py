@@ -36,7 +36,7 @@ from hachi.core.agent import (
     delegation_terms,
     seconds_to_work,
 )
-from hachi.core.memory import Delegation, FactSource, MemoryProvider
+from hachi.core.memory import Delegation, FactSource, MemoryProvider, delegation_fact
 from hachi.core.obs.trace import current as current_trace
 from hachi.core.security import PermissionGate
 from hachi.jobs import Job, JobStatus
@@ -812,7 +812,7 @@ def _enqueue_delegation_persistence(job_queue, memory, report: SubAgentReport) -
     if memory is None:
         return
     trace = current_trace()
-    session_id = trace.session_id if trace else ""
+    asked_by = (trace.session_id, trace.trace_id) if trace else ("", "")
 
     if job_queue:
         job = Job(
@@ -820,7 +820,7 @@ def _enqueue_delegation_persistence(job_queue, memory, report: SubAgentReport) -
             name="persist_delegation",
             status=JobStatus.PENDING,
             func=_persist_delegation_result,
-            args=(memory, report, session_id),
+            args=(memory, report, *asked_by),
             job_type="persist",
         )
 
@@ -830,10 +830,12 @@ def _enqueue_delegation_persistence(job_queue, memory, report: SubAgentReport) -
         except Exception:
             logger.debug("Failed to enqueue delegation persistence job", exc_info=True)
 
-    _persist_delegation_result(memory, report, session_id)
+    _persist_delegation_result(memory, report, *asked_by)
 
 
-def _persist_delegation_result(memory, report: SubAgentReport, session_id: str = "") -> str:
+def _persist_delegation_result(
+    memory, report: SubAgentReport, session_id: str = "", turn_id: str = ""
+) -> str:
     """Persist a delegation result to long-term memory.
 
     Two writes happen:
@@ -847,6 +849,7 @@ def _persist_delegation_result(memory, report: SubAgentReport, session_id: str =
         memory: The session's memory provider, or None when there is none.
         report: The SubAgentReport to persist.
         session_id: The conversation that asked for it, whose deletion removes it.
+        turn_id: The turn that asked for it. Erasing its message removes it too.
     """
     if memory is None:
         return ""
@@ -862,12 +865,13 @@ def _persist_delegation_result(memory, report: SubAgentReport, session_id: str =
                 iterations=report.iterations,
                 tokens=report.token_estimate,
                 session_id=session_id,
+                turn_id=turn_id,
             )
         )
 
         if report.status == SubAgentStatus.SUCCESS and len(report.summary) > 30:
-            summary = f"[delegation:{report.role}] {report.summary[:500]}"
-            fact_id = memory.upsert(summary, category="delegation_result")
+            fact = delegation_fact(report.role, report.summary)
+            fact_id = memory.upsert(fact, category="delegation_result")
             if session_id:
                 memory.add_fact_source(fact_id, FactSource(session_id, 0))
 
