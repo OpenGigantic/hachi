@@ -41,7 +41,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from hachi.core.config import load_effective_config
+from hachi.core.config import load_effective_config, use_provider_in_force
 from hachi.core.llm import set_chat_model
 from hachi.core.mcp import configured_servers
 from hachi.tools._mcp_config_guard import authorize_and_validate_mcp_env
@@ -483,13 +483,13 @@ def _apply_config_patch(config: Any, key: str, raw_value: str) -> tuple[Any, str
         return config, f"Invalid key format {key!r} — expected 'section.field'."  # prose: ignore
 
     try:
-        raw = config.model_dump(mode="python", exclude_none=True)
+        raw = config.model_dump(mode="python", exclude_none=True, exclude_unset=True)
     except AttributeError:
         return config, "Config object does not support model_dump."
 
     # Coerce value to appropriate type
     coerced: Any = raw_value
-    existing = raw.get(section, {}).get(field)
+    existing = getattr(getattr(config, section, None), field, None)
     if isinstance(existing, bool):
         if raw_value.lower() in ("true", "1", "yes"):
             coerced = True
@@ -572,6 +572,8 @@ def _make_set_agent_config(get_config_fn: Any, write_config_fn: Any) -> Any:
         """
         try:
             config = get_config_fn()
+            if key.startswith("provider."):
+                use_provider_in_force(config)
             updated, err = _apply_config_patch(config, key, value)
             if err:
                 return f"Config update rejected: {err}"
@@ -733,16 +735,11 @@ def register_config_tools(
         registry: The agent's ToolRegistry.
         gate:     Optional PermissionGate for tier checks.
     """
-    from hachi.core.config import load_effective_config, write_global_config
+    from hachi.core.config import load_saved_settings, lock_settings, write_global_config
 
     registry.register(ADD_MCP_SERVER_SCHEMA, _make_add_mcp_server(gate))
     registry.register(REMOVE_MCP_SERVER_SCHEMA, _make_remove_mcp_server(gate))
     registry.register(LIST_MCP_SERVERS_SCHEMA, _make_list_mcp_servers())
-    registry.register(
-        GET_AGENT_CONFIG_SCHEMA,
-        _make_get_agent_config(load_effective_config),
-    )
-    registry.register(
-        SET_AGENT_CONFIG_SCHEMA,
-        _make_set_agent_config(load_effective_config, write_global_config),
-    )
+    registry.register(GET_AGENT_CONFIG_SCHEMA, _make_get_agent_config(load_effective_config))
+    set_agent_config = _make_set_agent_config(load_saved_settings, write_global_config)
+    registry.register(SET_AGENT_CONFIG_SCHEMA, lock_settings()(set_agent_config))

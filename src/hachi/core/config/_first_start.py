@@ -9,11 +9,14 @@ from __future__ import annotations
 import tomllib
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.config._settings import ProviderSettings
+from hachi.core.config._loader import _deep_merge
+from hachi.core.config._paths import get_hachi_paths
+from hachi.core.config._settings import ProviderSettings, default_config
 from hachi.core.config._settings_problems import SettingsFileError, load_settings
 from hachi.core.security import generate_permissions_og
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from hachi.core.config._paths import HachiPaths
@@ -27,11 +30,14 @@ _AUTOMATIC_SETUP_TIERS = (None, "lightning")
 _EARLIER_DEFAULT_MODELS = ("claude-haiku-4-5",)
 
 
-def load_saved_settings(paths: HachiPaths) -> ResolvedConfig:
+def load_saved_settings(
+    paths: HachiPaths | None = None, overrides: Mapping[str, Any] | None = None
+) -> ResolvedConfig:
     """Read the user's settings file by itself, without environment variables.
 
     Args:
-        paths: The Hachi folders to use.
+        paths: The Hachi folders to use. Defaults to the platform folders.
+        overrides: Values that go before the ones in the file.
 
     Returns:
         The saved settings, with the default for everything the file leaves out.
@@ -39,8 +45,13 @@ def load_saved_settings(paths: HachiPaths) -> ResolvedConfig:
     Raises:
         SettingsFileError: If the file can't be parsed or holds an invalid value.
     """
-    saved = _read_table(paths.global_config_toml)
-    return load_settings(saved, {str(paths.global_config_toml): saved})
+    settings_file = (paths or get_hachi_paths()).global_config_toml
+    saved = _read_table(settings_file)
+    defaults = default_config().model_dump(include={"capabilities"})
+    merged = _deep_merge(_deep_merge(defaults, saved), dict(overrides or {}))
+    return load_settings(
+        merged, {str(settings_file): saved, "The command's options": overrides or {}}
+    )
 
 
 def has_chosen_provider(

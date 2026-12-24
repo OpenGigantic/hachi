@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING
 from pydantic import ValidationError
 
 from hachi.core.config._first_start import _read_table
-from hachi.core.config._loader import read_env, write_tier_setting
+from hachi.core.config._loader import read_env
 from hachi.core.config._paths import get_hachi_paths
+from hachi.core.config._saved_settings import write_tier_setting
 from hachi.core.config._settings import PermissionsSettings
 from hachi.core.config._settings_problems import SettingsFileError
 from hachi.core.security import (

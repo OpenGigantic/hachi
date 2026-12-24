@@ -16,6 +16,7 @@ from hachi.core.config import (
     ensure_directories,
     get_hachi_paths,
     load_effective_config,
+    lock_settings,
     permissions_in_force,
     save_permission_tier,
     write_global_config,
@@ -148,8 +149,9 @@ def ensure_workspace() -> None:
 
     # Create canonical TOML config if it doesn't exist. Environment variables apply on
     # every load, so the file holds only defaults, and no provider until one is chosen.
-    if not paths.global_config_toml.exists():
-        write_global_config(default_config(), paths=paths)
+    with lock_settings(paths):
+        if not paths.global_config_toml.exists():
+            write_global_config(default_config(), paths=paths)
 
 
 # ==========================================

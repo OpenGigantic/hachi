@@ -17,6 +17,7 @@ from hachi.core.config._paths import (
 )
 from hachi.core.config._settings import DEFAULT_MODEL, ResolvedConfig, default_config
 from hachi.core.config._settings_problems import find_unknown_keys, load_settings
+from hachi.core.storage import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -305,6 +306,18 @@ def _env_overrides(
     return result
 
 
+def detect_provider() -> dict[str, Any]:
+    """Return the provider that the environment names, for a user who saved none.
+
+    ``HACHI_MODEL`` is left out, because it is meant for one run. It changes only the
+    model of Anthropic, so a missing model is Hachi's default.
+    """
+    detected: dict[str, Any] = _env_overrides(None).get("provider", {})
+    if detected.get("kind") == "anthropic":
+        detected.pop("model", None)
+    return detected
+
+
 def _project_config(project_dir: Path | None, *, strict: bool = False) -> dict[str, Any]:
     if not project_dir:
         return {}
@@ -372,7 +385,8 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
     """Write the settings to the user's global settings file, keeping its comments.
 
     Empty provider, channel, and limit tables are left out, and so is a provider that was
-    never set when the file is new. The write is atomic.
+    never set. The write is atomic. To change saved settings, use ``edit_saved_settings``,
+    which also keeps what others save at the same time.
 
     Args:
         config: The settings to write.
@@ -392,9 +406,9 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
 
     payload = config.model_dump(mode="python", exclude_none=True)
     _keep_saved_tier(payload["permissions"], doc)
-    # A default in a new file would pass for a provider the user chose (BB-347).
+    # A default in the file would pass for a provider the user chose (BB-347).
     is_provider_set = "provider" in config.model_fields_set or config.provider.model_fields_set
-    if not is_provider_set and not paths.global_config_toml.exists():
+    if not is_provider_set and "provider" not in doc:
         payload.pop("provider")
     # Don't write an empty providers table: it's the default and would clutter the file.
     # Drop the saved table too, or the last provider could never be removed (BB-575).
@@ -414,66 +428,16 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
     for key, value in payload.items():
         doc[key] = value
 
-    return _replace_settings(paths.global_config_toml, doc)
-
-
-def write_tier_setting(tier: str, paths: HachiPaths) -> None:
-    """Write only the permission tier to the user's global settings file.
-
-    Args:
-        tier: The tier the user chose.
-        paths: The Hachi folders to use.
-    """
-    ensure_directories(paths)
-    target = paths.global_config_toml
-    doc = tomlkit.parse(target.read_text(encoding="utf-8") if target.exists() else "")
-    permissions = doc.setdefault("permissions", tomlkit.table())
-    permissions["tier"] = tier
-    _replace_settings(target, doc)
-
-
-def remove_mcp_server_setting(name: str, paths: HachiPaths) -> bool:
-    """Remove an MCP server from the user's global settings file.
-
-    A table that only disables a server stays, because it keeps a bundled server off.
-
-    Args:
-        name: The server's name.
-        paths: The Hachi folders to use.
-
-    Returns:
-        Whether the file defined the server.
-    """
-    target = paths.global_config_toml
-    doc = tomlkit.parse(target.read_text(encoding="utf-8") if target.exists() else "")
-    servers = doc.get("mcp_servers", {})
-    entry = servers.get(name, {})
-    if not (entry.get("command") or entry.get("url")):
-        return False
-    del servers[name]
-    _replace_settings(target, doc)
-    return True
+    atomic_write_text(paths.global_config_toml, tomlkit.dumps(doc))
+    return paths.global_config_toml
 
 
 def _keep_saved_tier(permissions: dict[str, Any], doc: tomlkit.TOMLDocument) -> None:
-    """Leave the tier in the settings file alone when this save didn't change it.
+    """Leave out the default tier when the settings file names none.
 
-    Otherwise, saving any other setting would also save a tier that came from the
-    environment or the defaults, and it would compete with the permissions file (BB-369).
+    Otherwise, saving any other setting would also save a tier that nobody chose, and it
+    would compete with the permissions file (BB-369).
     """
-    saved = doc.get("permissions", {}).get("tier")
-    default = ResolvedConfig().permissions.tier
-    if permissions["tier"] != (os.environ.get("HACHI_PERMISSION_TIER") or saved or default):
-        return
-    if saved is None:
+    is_named = "tier" in doc.get("permissions", {})
+    if not is_named and permissions["tier"] == ResolvedConfig().permissions.tier:
         del permissions["tier"]
-    else:
-        permissions["tier"] = saved
-
-
-def _replace_settings(target: Path, doc: tomlkit.TOMLDocument) -> Path:
-    """Write *doc* so that a crash can't truncate the file, which would reset the settings."""
-    tmp = target.with_name(f"{target.name}.tmp")
-    tmp.write_text(tomlkit.dumps(doc), encoding="utf-8")
-    os.replace(tmp, target)
-    return target

@@ -3,8 +3,9 @@
 Code outside this package imports only the names below. The modules inside are
 private: ``_settings`` defines the settings models, ``_loader`` reads them from the
 settings files and the environment (the one place that reads environment
-variables), ``_validate`` checks the loaded settings, ``_settings_problems`` finds
-misspelled keys and bad values in the file, ``_cost_caps`` checks a spending cap that the
+variables), ``_saved_settings`` changes the settings file under a lock, ``_validate``
+checks the loaded settings, ``_settings_problems`` finds misspelled keys and bad values in
+the file, ``_cost_caps`` checks a spending cap that the
 user sets, ``_enforced_caps`` adds the caps that the environment sets, ``_paths``
 resolves Hachi's folders, ``_timezones`` resolves the user's timezone, ``_permission_tier``
 saves the permission tier and tells which one is in force, ``_onboarding`` runs
@@ -26,7 +27,6 @@ if TYPE_CHECKING:
     from hachi.core.config._loader import (
         load_effective_config,
         read_env,
-        remove_mcp_server_setting,
         set_env,
         set_env_default,
         unset_env,
@@ -60,6 +60,13 @@ if TYPE_CHECKING:
         other_anthropic_address,
         sendable_key_variable,
         takes_anthropic_key,
+    )
+    from hachi.core.config._saved_settings import (
+        edit_saved_settings,
+        edit_settings_document,
+        lock_settings,
+        remove_mcp_server_setting,
+        use_provider_in_force,
     )
     from hachi.core.config._settings import (
         DEFAULT_MODEL,
@@ -102,7 +109,6 @@ _EXPORTS = {
     "install_command": "_installation",
     "load_effective_config": "_loader",
     "read_env": "_loader",
-    "remove_mcp_server_setting": "_loader",
     "set_env": "_loader",
     "set_env_default": "_loader",
     "unset_env": "_loader",
@@ -133,6 +139,11 @@ _EXPORTS = {
     "HachiPaths": "_paths",
     "ensure_directories": "_paths",
     "get_hachi_paths": "_paths",
+    "edit_saved_settings": "_saved_settings",
+    "edit_settings_document": "_saved_settings",
+    "lock_settings": "_saved_settings",
+    "remove_mcp_server_setting": "_saved_settings",
+    "use_provider_in_force": "_saved_settings",
     "DEFAULT_MODEL": "_settings",
     "EvalReportSettings": "_settings",
     "EventsSettings": "_settings",
@@ -186,6 +197,8 @@ __all__ = [
     "default_api_key_env_for",
     "default_config",
     "default_model_for",
+    "edit_saved_settings",
+    "edit_settings_document",
     "ensure_directories",
     "find_bad_values",
     "find_ready_provider",
@@ -197,6 +210,7 @@ __all__ = [
     "is_same_address",
     "load_effective_config",
     "load_saved_settings",
+    "lock_settings",
     "looks_like_env_var_name",
     "other_anthropic_address",
     "parse_cost_cap",
@@ -219,6 +233,7 @@ __all__ = [
     "set_env_default",
     "takes_anthropic_key",
     "unset_env",
+    "use_provider_in_force",
     "validate_config",
     "write_first_permissions",
     "write_global_config",
