@@ -41,12 +41,7 @@ _USUAL = {
     7: "one week",
     14: "two weeks",
     21: "three weeks",
-    28: "four weeks",
 }
-_LONGEST_MONTH = 31
-_MONTH_BEFORE = re.compile(
-    r"\b(?:a|one|1)\s+month\s+(?:\w+\s+)?(?:before|prior|ahead)\b", re.IGNORECASE
-)
 _SOON = 1  # Someone who says "tonight" or "tomorrow" doesn't count back from a date.
 
 
@@ -71,14 +66,10 @@ def find_doubt(day: date, text: str, today: date) -> str:
         return ""  # Which of the dates it is about isn't clear.
     distance, from_today = (later[0] - day).days, (day - today).days
     claims = {_read_days(found) for form in _CLAIMS for found in form.finditer(text)}
-    if _MONTH_BEFORE.search(text):
-        claims.add(_count_month_before(later[0]))
-    is_usual = distance in _USUAL or distance > _LONGEST_MONTH or from_today <= _SOON
+    is_usual = distance in _USUAL or distance > max(_USUAL) or from_today <= _SOON
     if is_usual or {distance, from_today} & claims:
         return ""
-    others = [f"{name} before is {later[0] - timedelta(days=n)}" for n, name in _USUAL.items()]
-    month = later[0] - timedelta(days=_count_month_before(later[0]))
-    others.append(f"one month before is {month}")
+    others = (f"{name} before is {later[0] - timedelta(days=n)}" for n, name in _USUAL.items())
     return (
         f"{day} is {_describe(day, later[0])}. For that date, {', '.join(others)}. Nothing was "
         "scheduled. If the user asked for one of these, use its date. If the user named the day "
@@ -95,12 +86,6 @@ def _read_days(claim: re.Match[str]) -> int:
     count = claim["count"].lower()
     number = int(count) if count.isdigit() else max(1, _NUMBERS.index(count))
     return number * (7 if claim["unit"].lower() == "week" else 1)
-
-
-def _count_month_before(day: date) -> int:
-    """Return how many days before *day* the same day of the last month is, or its last day."""
-    last = day.replace(day=1) - timedelta(days=1)
-    return (day - last.replace(day=min(day.day, last.day))).days
 
 
 def _count_days(distance: timedelta) -> str:

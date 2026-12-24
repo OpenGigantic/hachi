@@ -169,7 +169,6 @@ def test_a_day_that_seems_wrong_is_refused(scheduler: Scheduler, task: str) -> N
     assert json.loads(refused)["status"] == "error"
     assert "2050-02-24 is 5 days before Tuesday, 2050-03-01" in refused
     assert "one week before is 2050-02-22, two weeks before is 2050-02-15" in refused
-    assert "four weeks before is 2050-02-01, one month before is 2050-02-01." in refused
     assert json.loads(accepted)["status"] == "scheduled"
     assert len(scheduler.list_schedules()) == 1
 
@@ -222,11 +221,12 @@ def test_an_unknown_kind_is_answered_with_the_kinds_that_exist(scheduler: Schedu
         assert each in answer
 
 
-def test_a_month_is_not_taken_for_four_weeks(scheduler: Scheduler) -> None:
-    """In 9 of 16 chats, "four weeks before 31 May" was 30 April."""
-    asked = {"name": "lease", "task": "The lease ends on 31 May 2050.", "kind": "once"}
+@pytest.mark.parametrize("day", ["2050-06-30", "2050-07-01", "2050-07-03"])
+def test_a_month_or_four_weeks_before_a_date_needs_no_other_words(
+    scheduler: Scheduler, day: str
+) -> None:
+    asked = {"name": "lease", "task": "The lease ends on 31 July 2050.", "kind": "once"}
 
-    answer = _call(scheduler, "create_schedule", **asked, run_at="2050-04-30T10:00:00")
+    answer = _call(scheduler, "create_schedule", **asked, run_at=f"{day}T10:00:00")
 
-    assert json.loads(answer)["status"] == "error"
-    assert "four weeks before is 2050-05-03, one month before is 2050-04-30" in answer
+    assert json.loads(answer)["status"] == "scheduled"
