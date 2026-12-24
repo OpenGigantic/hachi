@@ -239,8 +239,8 @@ def remove_provider(name: str) -> dict[str, Any]:
             vault = CredentialVault(secret_store=create_default_secret_store())
             if ps.api_key_ref == vault_key:
                 vault.delete_token(vault_key)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("The key of provider %r wasn't deleted: %s", name, exc)
 
     return {"ok": True, "name": name}
 
