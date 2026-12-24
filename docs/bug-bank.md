@@ -3717,6 +3717,14 @@ for (const logo of logos) {
 - Avoid: select `RegistryApprover` whenever `session_id` is present without an in-process handler, enforce persisted permission toggles in the execution loop, and rewrite `device-permissions.og` atomically whenever an explicit `settings.toml` tier changes or drifts.
 - Locked by: `tests/test_permission_approver_and_tier_sync.py`.
 
+### BB-359: Resuming a waiting run booted a duplicate agent when gateway id differed from store session id
+
+- Symptom: when a suspended run resumed while the conversation was still open in the gateway, `resume_run` booted a second agent (MCP servers included) outside live connections instead of delivering the reply to the open chat.
+- Root cause: `_persist_suspended_run_if_any` saves the SQLite store `self._session_id` on `RunState`, while `_do_resume` in `src/hachi/core/runtime/resume.py` only looked up `runtime._agents.get(session_id)`, which is keyed by gateway connection ids.
+- Fix: updated `_do_resume` (`_lookup_live_session` in `src/hachi/core/runtime/resume.py`) to match either the gateway key or `agent._session_id` under `_agents_lock` and reuse that live agent under its `_chat_locks` entry before falling back to `rehydrate_session`.
+- Avoid: resolve live gateway agents by both gateway connection id and backing store `_session_id` before rehydrating from SQLite.
+- Locked by: `tests/test_cold_start_resume.py::TestLiveSessionPath::test_live_session_reused_when_keyed_by_gateway_id`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
