@@ -11,6 +11,7 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from hachi.core.errors import HachiError
+from hachi.tools._amount_questions import find_wrong_amounts
 from hachi.tools._compound_questions import find_compounds
 from hachi.tools._file_table import (
     find_tables,
@@ -46,13 +47,7 @@ MIXED_COLUMNS = (
 
 _MIXED_KINDS = (
     "{column} has numbers in one SELECT and texts in another, and 101 is never the same as '101'. "
-    "Use CAST(... AS TEXT) for this column in each SELECT, or for amounts, CAST(REPLACE(..., ',', "
-    "'') AS REAL)."
-)
-_AMOUNTS = (
-    "{part} doesn't read an amount such as 1,200 as a number. Remove the separators first: "
-    "CAST(REPLACE(..., ',', '') AS REAL) for 1,200.50, or "
-    "CAST(REPLACE(REPLACE(..., '.', ''), ',', '.') AS REAL) for 1.200,50."
+    "Use {conversion} for this column in each SELECT."
 )
 _PART_IS_TEXT = (
     "split_part gives a text, and a text is never the same as a number. Compare "
@@ -63,11 +58,6 @@ _NOT_CODE = re.compile(rf"{_IN_QUOTES}|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
 _UNION = re.compile(r"\b(?:union|except|intersect)\b", re.IGNORECASE)
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
-# Behind the bracket of the function is the column itself, or a CASE that chooses it.
-_CALCULATES = (
-    r"\b(?:{functions})\s*\((?:\s*(?:distinct\s+)?|[^()]*\b(?:then|else)\s+)"
-    r"(?:[\w\"]+\s*\.\s*)?\"?{name}\"?\s*(?:[-+*/)]|\b(?:end|else|when)\b)"
-)
 _COMPARES_A_PART = re.compile(
     r"\bsplit_part\s*\([^()]*\)\s*(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]",
     re.IGNORECASE,
@@ -162,7 +152,8 @@ class Finding:
     @property
     def mixes_columns(self) -> bool:
         """Whether the question puts different columns below each other."""
-        return any(compound.mixes_columns for compound in self.compounds)
+        known = {column.name.lower() for table in self.tables for column in table.columns}
+        return any(compound.mixes_columns(known) for compound in self.compounds)
 
     def read_values(self, table: Table) -> Iterator[tuple[object, ...]]:
         """Yield the rows of *table* as the question sees them, in the order of the file."""
@@ -219,16 +210,15 @@ def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     code = _NOT_NAMES.sub("''", finding.sql)
     if _COMPARES_A_PART.search(code):
         return _PART_IS_TEXT
-    for column in (column for table in finding.used_tables for column in table.columns):
-        if column.amount and column.seems_a_number:
-            functions = "sum|avg|total|min|max" if column.has_mostly_amounts else "sum|avg|total"
-            pattern = _CALCULATES.replace("{functions}", functions)
-            pattern = pattern.replace("{name}", re.escape(column.name))
-            if found := re.search(pattern, code, re.IGNORECASE):
-                return _AMOUNTS.replace("{part}", f"{found[0].split('(')[0].strip().upper()}(...)")
+    columns = [column for table in finding.used_tables for column in table.columns]
+    if mistake := find_wrong_amounts(db, finding.sql, columns):
+        return mistake
     for compound in finding.compounds:
-        if column_name := compound.find_mixed_kinds(db):
-            return _MIXED_KINDS.replace("{column}", quote(column_name))
+        if mixed := compound.find_mixed_kinds(db):
+            amount = "CAST(REPLACE(..., ',', '') AS REAL)"
+            conversion = amount if mixed.has_decimals else "CAST(... AS TEXT)"
+            message = _MIXED_KINDS.replace("{conversion}", conversion)
+            return message.replace("{column}", quote(mixed.column))
     return ""
 
 

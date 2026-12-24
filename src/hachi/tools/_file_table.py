@@ -22,7 +22,7 @@ _CELLS_TO_LOOK_AT = 1_000
 _SHEET = "# Sheet: "
 _SEPARATORS = "\t;|,"  # The first one wins if several fit, because 1,5 can be a number.
 _NUMBER = re.compile(r"-?(?:0|[1-9][0-9]{0,17})(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,2})?")
-_THOUSANDS = re.compile(r"-?[1-9][0-9]{0,2}(?:\.[0-9]{3})+")
+THOUSANDS = re.compile(r"-?[1-9][0-9]{0,2}(?:\.[0-9]{3})+")
 _VERSION = re.compile(
     r"(?i:(?<![a-z])(?:versions?|releases?|ver)(?![a-z]))|(?<=[a-z])(?:Version|Release)(?![a-z])"
 )
@@ -62,15 +62,15 @@ class Column:
             self.numbers += 1
             if "." in cell:
                 self.points += 1
-                self.groups += _THOUSANDS.fullmatch(cell) is not None
+                self.groups += THOUSANDS.fullmatch(cell) is not None
                 self.grouped = self.grouped or cell
         elif self.values <= _CELLS_TO_LOOK_AT:
             self._look_at(cell)
-        elif not self.amount and _is_amount(cell):
+        elif not self.amount and is_amount(cell):
             self.amount = cell
 
     def _look_at(self, cell: str) -> None:
-        if _is_amount(cell):
+        if is_amount(cell):
             self.amounts += 1
             self.amount = self.amount or cell
         elif not self.date and _DATE.search(cell):
@@ -262,7 +262,7 @@ def _holds_names(cells: Sequence[str], table: Table) -> bool:
 
 
 def _looks_like_a_value(cell: str) -> bool:
-    is_number = _NUMBER.fullmatch(cell) or _is_amount(cell) or _DATE.search(cell)
+    is_number = _NUMBER.fullmatch(cell) or is_amount(cell) or _DATE.search(cell)
     return bool(is_number) and not _MONTH.fullmatch(cell)
 
 
@@ -278,10 +278,10 @@ def _is_value(cell: str, column: Column) -> bool:
         return _show_date_form(cell) == _show_date_form(column.date)
     if _NUMBER.fullmatch(cell):
         return True
-    if not _is_amount(cell):
+    if not is_amount(cell):
         return False
-    unit = _read_unit(cell)
-    return not unit or unit == _read_unit(column.amount)
+    unit = read_unit(cell)
+    return not unit or unit == read_unit(column.amount)
 
 
 def _show_date_form(cell: str) -> str:
@@ -290,7 +290,7 @@ def _show_date_form(cell: str) -> str:
     return re.sub(r"[0-9]+", "0", re.sub(r"[^\W\d]+", "a", found[0])) if found else ""
 
 
-def _read_unit(amount: str) -> str:
+def read_unit(amount: str) -> str:
     """Return what is beside the number in an amount, such as ``%`` and ``€``."""
     return re.sub(r"^[-+]|[0-9.,'()\s]", "", amount)
 
@@ -316,7 +316,7 @@ def _is_missing(cell: str) -> bool:
     return cell.lower() in _NO_VALUE
 
 
-def _is_amount(cell: str) -> bool:
+def is_amount(cell: str) -> bool:
     """Return whether the cell is an amount in a form for people, such as ``1.200,50 €``."""
     if not any(sign.isdigit() for sign in cell) or _DATE.search(cell):
         return False

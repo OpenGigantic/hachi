@@ -16,14 +16,29 @@ from hachi.tools._select_items import WORD, asks_for_all_columns
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
+    from collections.abc import Set as AbstractSet
 
 _OPERATORS = frozenset({"union", "except", "intersect"})
 _COMPARES = re.compile(
     r"\b(?:distinct|where|having|group\s+by|order\s+by)\b.*", re.IGNORECASE | re.DOTALL
 )
+_ASKS_FOR_NO_VALUE = re.compile(r"\S+\s+is\s+(?:not\s+)?null\b", re.IGNORECASE)
 _ALL_ONCE = re.compile(r"\bdistinct\s+\*", re.IGNORECASE)
 # A question that calls itself may have no end.
 _FIRST_ROWS = "SELECT * FROM part LIMIT 1000000"
+
+
+@dataclass(frozen=True, slots=True)
+class MixedKinds:
+    """A column with numbers in one part and digits as text in another.
+
+    Attributes:
+        column: Its name.
+        has_decimals: Whether one of them has decimals, so that 80.50 and 80.5 are the same.
+    """
+
+    column: str
+    has_decimals: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,25 +57,31 @@ class Compound:
     is_union_all: bool
     outside: str
 
-    @property
-    def mixes_columns(self) -> bool:
-        """Whether a column is below another one, as far as their names tell."""
+    def mixes_columns(self, known: AbstractSet[str]) -> bool:
+        """Return whether a column of a file is below another one, as far as their names tell.
+
+        Args:
+            known: The names of the columns in the files, in lower case. Only the first SELECT
+                has to name anything else, such as a label or a sum (BB-838).
+        """
         first, *others = self.columns
         if any(names != first and sorted(names) == sorted(first) for names in others):
             return True
-        return any(names != first for names in others) and any(
-            map(asks_for_all_columns, self.parts)
-        )
+        if not any(map(asks_for_all_columns, self.parts)):
+            return False
+        pairs = (pair for names in others for pair in zip(first, names, strict=False))
+        return any(above != name and {above, name} <= known for above, name in pairs)
 
-    def find_mixed_kinds(self, db: sqlite3.Connection) -> str:
+    def find_mixed_kinds(self, db: sqlite3.Connection) -> MixedKinds | None:
         """Return a compared column with numbers in one part and digits as text in another."""
         places = [place for place, name in enumerate(self.columns[0]) if self._compares(name)]
         if not places:
-            return ""
+            return None
         names = ", ".join(f"c{place}" for place in range(len(self.columns[0])))
         kinds = ", ".join(
             f"MAX(typeof(c{place}) IN ('integer', 'real')), "
-            f"MAX(typeof(c{place}) = 'text' AND c{place} GLOB '[-+0-9]*')"
+            f"MAX(typeof(c{place}) = 'text' AND c{place} GLOB '[-+0-9]*'), "
+            f"MAX(c{place} GLOB '*[0-9].[0-9]*' AND c{place} NOT GLOB '*.0')"
             for place in places
         )
         found = []
@@ -69,16 +90,17 @@ class Compound:
             sql = f"WITH part({names}) AS ({part}\n) SELECT {kinds} FROM ({_FIRST_ROWS})"  # noqa: S608
             found.append(db.execute(sql).fetchone())
         for number, place in enumerate(places):
-            numbers = {part for part, row in enumerate(found) if row[2 * number]}
-            texts = {part for part, row in enumerate(found) if row[2 * number + 1]}
+            numbers = {part for part, row in enumerate(found) if row[3 * number]}
+            texts = {part for part, row in enumerate(found) if row[3 * number + 1]}
             if numbers and texts and len(numbers | texts) > 1:
-                return self.columns[0][place]
-        return ""
+                has_decimals = any(row[3 * number + 2] for row in found)
+                return MixedKinds(self.columns[0][place], has_decimals)
+        return None
 
     def _compares(self, column: str) -> bool:
         if not self.is_union_all or _ALL_ONCE.search(self.outside):
             return True
-        found = _COMPARES.search(self.outside)
+        found = _COMPARES.search(_ASKS_FOR_NO_VALUE.sub("", self.outside))
         words = WORD.findall(found[0]) if found else []
         return column in {word.strip('"`[]').lower() for word in words}
 
@@ -90,6 +112,9 @@ def find_compounds(db: sqlite3.Connection, sql: str) -> list[Compound]:
     for level, outside in _read_levels(sql):
         # The names of a WITH are known in each part.
         texts = [sql[begin:end].rstrip("; \n") for begin, end in level.spans]
+        if level.start and (own_names := _read_with(sql[level.start :])):
+            texts = [text if text.startswith(own_names) else own_names + text for text in texts]
+            texts = [f"SELECT * FROM ({text}\n)" for text in texts] if names else texts  # noqa: S608
         parts = [text if names and text.startswith(names) else names + text for text in texts]
         columns = []
         with suppress(sqlite3.Error):  # Such as a part that needs a column from around it.

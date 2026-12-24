@@ -140,6 +140,18 @@ def test_the_lines_added_to_find_the_place_are_not_deleted(desk: Desk) -> None:
     assert file.read_text("utf-8") == REPEATED.replace("true", "false", 1)
 
 
+def test_a_block_can_go_after_a_failed_try(desk: Desk) -> None:
+    """BB-840: every deletion has the same new_text, so the refusal has to name the way."""
+    file = desk.save("# Home\n- milk\n# Work\n- milk\n- pens\n")
+    block = "# Work\n- milk\n- pens\n"
+    desk.edit(file, "- milk\n", "")
+
+    assert "replace_all" in desk.edit(file, block, "")
+    desk.edit(file, block, "", replace_all=True)
+
+    assert file.read_text("utf-8") == "# Home\n- milk\n"
+
+
 def test_the_lines_can_go_after_another_edit(desk: Desk) -> None:
     """A later wish, such as "drop the server part", isn't the mistake of the edit before."""
     file = desk.save(REPEATED)

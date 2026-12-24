@@ -156,9 +156,14 @@ class RepeatedPassages:
             path == other and change == same and passage != part and part in passage
             for other, part, same in list(self._edits)
         ):
+            way_out = (
+                ""
+                if change
+                else (" Only if all of old_text should go, send the same call with replace_all.")
+            )
             raise EditError(
                 "This would delete what you added to old_text to find the place, because "
-                "new_text is still the same. Repeat it in new_text."
+                f"new_text is still the same. Repeat it in new_text.{way_out}"
             )
         try:
             result = replace_passage(text, old, new, everywhere=everywhere)

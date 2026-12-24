@@ -8836,3 +8836,33 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A search of the memory that finds nothing, or that asks for reminders, names the tool that lists them.
 - Avoid: An empty result should say where else to look, if Hachi knows it.
 - Locked by: `test_a_search_for_a_reminder_names_the_tool_that_lists_them`.
+
+### BB-838: Right questions about several files were refused
+
+- Symptom: `query_file` didn't save two months with a label for each, such as `SELECT 'Jan' AS month, *` above `SELECT 'Feb', *`, and it didn't save a table with a row for the total.
+  A question with `id IS NOT NULL` was refused too.
+  For prices, it advised to compare texts, and then 80.50 and 80.5 were different.
+- Root cause: The check for mixed columns compared all names, although only the first `SELECT` has to name a label or a sum.
+  Each column in a condition counted as compared.
+- Fix: Only two columns of the files with different names count as mixed, also behind a `WITH` inside of brackets, and a check for a missing value isn't a comparison.
+  If the values have decimals, the advice is to compare numbers.
+- Avoid: Refuse a question only if its answer is certainly wrong.
+- Locked by: `test_only_the_first_select_has_to_name_a_label`, `test_columns_are_not_mixed_by_a_with_inside_of_brackets`, `test_a_check_for_a_missing_value_compares_nothing`, and `test_prices_are_compared_as_numbers`.
+
+### BB-839: The latest phone number was refused as an amount
+
+- Symptom: `MAX(phone)` and `MIN(zip)` were refused with the advice to remove the separators, which destroys such values.
+  An amount that a `WITH` had already made a number was refused too if it kept its name.
+- Root cause: The check went by the name of the column and by the first cell that looks like an amount, and not by the values that the question calculates with.
+- Fix: If a question could add up or sort amounts as texts, it runs once with a look at these values, and it's refused at the first one that SQLite misreads.
+  The advice names a currency in front of the amount, because the conversion gives 0 with it.
+- Avoid: Look at the values if the words of a question don't settle it.
+- Locked by: `test_what_sqlite_reads_right_is_answered`, `test_amounts_that_were_made_numbers_keep_their_name`, and `test_a_sign_in_front_of_an_amount_is_named`.
+
+### BB-840: A block of lines couldn't be deleted after a failed try
+
+- Symptom: After `edit_file` had said that a line is in the file twice, it refused to delete the block around one of them, and it didn't say how to go on.
+- Root cause: Every deletion has the same empty `new_text`, so a wanted one looks like the mistake of BB-819.
+- Fix: For a deletion, the refusal says that `replace_all` deletes all of `old_text`.
+- Avoid: A refusal that can be wrong has to name the way for the right case.
+- Locked by: `test_a_block_can_go_after_a_failed_try`.
