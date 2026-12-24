@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -383,14 +384,13 @@ class GatewayControlPlane:
             history=tuple(history),
         )
 
-        if self.saved_sessions is not None:
-            self.saved_sessions.make_room()
-        with self._connections_lock:
+        session_id = str(uuid.uuid4())
+        sessions = self.saved_sessions
+        with sessions.place(session_id) if sessions else nullcontext(), self._connections_lock:
             if len(self._connections) >= self._max_active_sessions:
                 raise GatewayProtocolError(
                     f"Maximum active sessions reached ({self._max_active_sessions})."
                 )
-            session_id = str(uuid.uuid4())
             self._connections[session_id] = {
                 "client_id": req.client_id,
                 "surface": req.surface,
@@ -584,7 +584,10 @@ class GatewayControlPlane:
                 identity instead of staying ownerless.
         """
         session_id = self.get_or_create_session(session_key, owner_token_hash=owner_token_hash)
-        return self.send_message(session_id=session_id, prompt=prompt)
+        with self.running_turns.answer({session_id}, None):  # A chat that answers doesn't rest.
+            if self.saved_sessions is not None:
+                self.saved_sessions.resume(session_id, owner_token_hash)
+            return self.send_message(session_id=session_id, prompt=prompt)
 
     def close_session(self, session_id: str) -> dict[str, Any]:
         normalized_session_id = session_id.strip()
@@ -717,6 +720,8 @@ class GatewayControlPlane:
         # Not live: check SQLite before raising so a page-refresh after a gateway
         # restart returns usable metadata rather than an error.
         if self._is_session_in_store(session_id):
+            sessions = self.saved_sessions
+            tokens, cost_usd = sessions.read_totals(session_id) if sessions else (0, 0.0)
             return {
                 "session_id": session_id,
                 "status": "expired",
@@ -725,8 +730,8 @@ class GatewayControlPlane:
                 "model_name": None,
                 "boot_ready": False,
                 "pending_job_count": 0,
-                "total_tokens": 0,
-                "estimated_cost_usd": 0.0,
+                "total_tokens": tokens,
+                "estimated_cost_usd": round(cost_usd, 6),
             }
 
         raise GatewayProtocolError(f"Unknown session_id '{session_id}'", code="unknown_session")

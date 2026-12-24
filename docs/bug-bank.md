@@ -7393,3 +7393,88 @@ The agent pays far more attention to a comment beside the function than to a doc
   The notice says how much was used and that another message goes on.
 - Avoid: A limit that nobody set needs a way on, and its message must name it.
 - Locked by: `tests/integration/test_token_ceiling.py`, `test_a_task_that_wakes_itself_again_and_again_ends_at_the_token_ceiling`.
+
+### BB-707: A full disk lost parts of a chat without a word
+
+- Symptom: With no room on the disk, a chat went on as usual, and its new messages were gone after a restart.
+  Saving a setting answered "An unexpected error occurred."
+- Root cause: A turn that can't be saved was only a line in the log, and the gateway had no handler for errors of its own files.
+- Fix: The answer ends with a note that names the cause.
+  An error of Hachi's files or databases is answered with 507 and the cause, without the path.
+- Avoid: When something isn't saved, tell the person in the same place where they would look for it.
+- Locked by: `tests/integration/test_full_disk.py`.
+
+### BB-708: Nobody could see or stop a task that woke in a resting chat
+
+- Symptom: A task woke in a chat that rested, or after a restart.
+  Its events didn't reach the client, Stop did nothing, and `GET /sessions/{id}` said that the chat had expired.
+  You deleted the chat, and the task went on and wrote the deleted text to the disk again.
+  Agents that a wake had started never rested.
+- Root cause: The wake started the agent in the runtime only, and the control plane, which holds the open chats, didn't know of it.
+- Fix: A task that wakes opens its chat through the control plane, like a message.
+  If every place is taken by a chat that answers, the job tries again a little later.
+  A message from a channel also marks its chat as busy before it looks for the agent.
+- Avoid: Open a chat in one way only, whoever sends the message.
+- Locked by: `tests/integration/test_woken_quiet_chats.py`, `test_a_chat_can_go_to_rest_right_before_a_message_from_a_channel`.
+
+### BB-709: A saved setting could replace a chat's conversation with an empty one
+
+- Symptom: You saved a setting while a chat that had rested was opening again.
+  The chat answered once more, and after its next rest it knew nothing of what was said before.
+  Of two settings that were saved at the same moment, an open chat could keep the old value of one.
+- Root cause: The reload worked through a list of the open chats that it had made at its start.
+  For a chat that wasn't open any more it started an agent without the saved conversation, and that agent took over the chat's id.
+  Two reloads ran at the same time, and the one that finished second threw its agents away.
+- Fix: The reload skips a chat whose agent has changed, names the saved conversation when it starts an agent, and waits for another reload to end.
+- Avoid: Check again before you act on a list that was made before a slow step.
+- Locked by: `tests/integration/test_reload_races.py`.
+
+### BB-710: A long chat forgot its beginning after a rest or a restart
+
+- Symptom: You told Hachi a rule at the start of a chat, and it kept to it for 100 messages.
+  After a restart, or after a rest since BB-702, it no longer knew the rule.
+- Root cause: An agent that carries on a conversation loaded its last 40 messages.
+  An open chat keeps up to 200, and also its beginning and a list of what it dropped.
+- Fix: The agent loads what an open chat keeps.
+  A conversation that is too long for that starts with its beginning and a list of what was said in the middle, which takes no call to the model.
+- Avoid: What a chat knows must not depend on whether its agent ended in the meantime.
+- Locked by: `tests/integration/test_long_resting_chats.py`, `tests/unit/core/memory/test_restored_conversation.py`.
+
+### BB-711: A woken task in a long chat stopped at the token ceiling before its first step
+
+- Symptom: A task woke in a chat that had used more than 2,000,000 tokens in its life.
+  If the chat had rested, or a setting was saved, or Hachi was restarted before, the task stopped with "It has used 2,310,000 tokens since your last message", which wasn't true.
+- Root cause: The count since the last message of a person was in the agent's memory only.
+  A new agent takes over the total of the chat, and counted all of it as the task's.
+- Fix: The count is saved with the total of the chat, in the column `request_tokens`, and a new agent goes on with it.
+  To start it at 0 in each agent would give a task that wakes itself a new allowance each time.
+- Avoid: A count that a new agent has to go on with is saved with the chat.
+- Locked by: `test_a_woken_task_does_not_pay_for_what_the_chat_used_before`, `test_a_task_does_not_get_a_new_allowance_with_a_new_agent`.
+
+### BB-712: The spending report of a resting chat showed another chat
+
+- Symptom: `GET /spend?session_id=...` for a chat that rested returned the turns and the cost of the chat that was opened last.
+  `GET /sessions/{id}` said that it had used 0 tokens for $0.
+- Root cause: The report took the newest agent when the chat had none, and the state of a chat without an agent was a constant.
+- Fix: Both read the totals that are saved with the chat.
+  Without a session id, `/spend` still reports the chat that was opened last.
+- Avoid: A question about one chat is never answered with another one.
+- Locked by: `test_a_resting_chat_reports_what_it_has_cost`.
+
+### BB-713: A chat still found its own summary, as related memory
+
+- Symptom: After a rest or a restart, the model of a chat got the summary of the same chat under "Related memory (graph)".
+- Root cause: BB-686 left the digest out of the search for past conversations.
+  The recall that follows the links between memories reads the same files, and didn't know which chat asks.
+- Fix: That recall also leaves out the digest of the conversation that asks.
+- Avoid: Look for every reader of the same files when you fix one of them.
+- Locked by: `test_a_chat_that_goes_on_does_not_find_its_digest_as_related_memory`.
+
+### BB-714: A chat was refused although quiet ones could rest
+
+- Symptom: When several clients opened chats at the same time and every place was taken, some got `Maximum active sessions reached`, although most of the open chats were quiet.
+- Root cause: A new chat let a quiet one rest and then took the free place, in two steps.
+  It takes about 50 ms to end an agent, and another client took the place in that time.
+- Fix: `SavedSessions.place` gives the place of the chat that rests to the one that opens, under one lock.
+- Avoid: Don't free something and take it in two steps if others wait for it too.
+- Locked by: `test_a_chat_that_opens_gets_the_place_of_the_one_that_rests_for_it`.

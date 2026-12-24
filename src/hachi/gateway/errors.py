@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import logging
+import os
+import sqlite3
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
@@ -44,6 +47,14 @@ _HTTP_ERROR_CODES: dict[int, str] = {
     503: "service_unavailable",
 }
 
+_STORAGE_ERRORS = {errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EACCES, errno.EPERM}
+_DATABASE_STORAGE_ERRORS = {
+    sqlite3.SQLITE_FULL,
+    sqlite3.SQLITE_READONLY,
+    sqlite3.SQLITE_IOERR,
+    sqlite3.SQLITE_CANTOPEN,
+}
+
 
 def _http_status_phrase(status_code: int) -> str:
     try:
@@ -73,6 +84,39 @@ async def settings_error_handler(_request: Request, exc: SettingsFileError) -> J
     logger.error("Hachi can't use the settings: %s", exc.detail)
     message = f"Hachi can't use your settings file. {exc.detail}"
     return error_response(status_code=exc.http_status, code="invalid_settings", message=message)
+
+
+async def storage_error_handler(
+    _request: Request, exc: OSError | sqlite3.OperationalError
+) -> JSONResponse:
+    """Name the cause when Hachi can't use its own files, for example on a full disk (BB-707).
+
+    Any other error of these types stays an unexpected one. The answer leaves out the path.
+    """
+    reason = _storage_reason(exc)
+    if not reason:
+        raise exc
+    logger.error("Hachi can't use its files", exc_info=exc)
+    message = (
+        f"Hachi can't read or write one of its files: {reason}. "
+        "Check the free space on the disk and the permissions of Hachi's folders."
+    )
+    return error_response(status_code=507, code="storage_unusable", message=message)
+
+
+def _storage_reason(exc: OSError | sqlite3.OperationalError) -> str:
+    """Return what is wrong with the disk or the folder, or nothing if that isn't the cause."""
+    if isinstance(exc, OSError):
+        return os.strerror(exc.errno) if exc.errno in _STORAGE_ERRORS else ""
+    primary_code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+    return str(exc) if primary_code in _DATABASE_STORAGE_ERRORS else ""
+
+
+def register_local_error_handlers(app: FastAPI) -> None:
+    """Register the handlers for Hachi's own settings, files, and databases."""
+    app.exception_handler(SettingsFileError)(settings_error_handler)
+    app.exception_handler(OSError)(storage_error_handler)
+    app.exception_handler(sqlite3.OperationalError)(storage_error_handler)
 
 
 async def http_exception_handler(_request: Request, exc: StarletteHTTPException) -> JSONResponse:

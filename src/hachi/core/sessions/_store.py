@@ -348,7 +348,7 @@ class SessionStore:
         logger.debug("Session titled: %s -> %r", session_id, title)
 
     def record_session_cost(
-        self, session_id: str, total_tokens: int, total_cost_usd: float
+        self, session_id: str, total_tokens: int, total_cost_usd: float, request_tokens: int = 0
     ) -> None:
         """Persist cumulative token and cost totals for a session.
 
@@ -359,11 +359,14 @@ class SessionStore:
             session_id: The session to update.
             total_tokens: Cumulative token count for the session so far.
             total_cost_usd: Cumulative estimated cost in US dollars.
+            request_tokens: The tokens used since a person last sent a message, without
+                those that the provider read from its cache.
         """
         with self._lock:
             self._conn.execute(
-                "UPDATE sessions SET total_tokens = ?, total_cost_usd = ? WHERE id = ?",
-                (total_tokens, total_cost_usd, session_id),
+                "UPDATE sessions SET total_tokens = ?, total_cost_usd = ?, request_tokens = ?"
+                " WHERE id = ?",
+                (total_tokens, total_cost_usd, request_tokens, session_id),
             )
             self._conn.commit()
 
@@ -884,7 +887,9 @@ class SessionStore:
             ).fetchone()
         return str(row["session_id"]) if row else None
 
-    def get_session_messages(self, session_id: str, limit: int = 200) -> list[dict[str, Any]]:
+    def get_session_messages(
+        self, session_id: str, limit: int = 200, opening: int = 0
+    ) -> list[dict[str, Any]]:
         """Return the chronological message transcript for a single session.
 
         Used to resume a prior conversation: the returned user/assistant turns are
@@ -897,21 +902,14 @@ class SessionStore:
             session_id: The session whose transcript to load.
             limit: Cap on the number of most-recent messages returned (kept in
                 chronological order). Bounds context bloat on very long sessions.
+            opening: How many of the oldest messages to return before them.
 
         Returns:
             List of dicts with role, content, tool_name, timestamp, model, turn_id, and tools, the
             names of the tools that an answer used; oldest first.
         """
         self.flush_sync()
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT role, content, tool_name, timestamp, model, turn_id FROM messages "
-                "LEFT JOIN message_turns USING (id) WHERE session_id = ? ORDER BY id DESC LIMIT ?",
-                (session_id, limit),
-            ).fetchall()
-
-        # Fetched newest-first to honor the limit, then reversed to chronological.
-        return self.turns.names.with_tools(session_id, reversed(rows))
+        return self.turns.names.read_messages(session_id, limit, opening)
 
     def delete_session(self, session_id: str) -> bool:
         """Permanently delete a session and all its messages from the store.

@@ -932,6 +932,21 @@ class MemoryManager:
                 break
         return len(messages)
 
+    def restore_conversation(self, messages: list[Message]) -> int:
+        """Start from a saved conversation, with as much of it as an open chat keeps.
+
+        Args:
+            messages: The conversation so far, oldest first.
+
+        Returns:
+            How many messages the history got.
+        """
+        self._fit_to_window()
+        saved = _checkpoint.shorten_saved(
+            messages, self._max_active_messages, self._max_active_tokens
+        )
+        return self.seed_history(saved)
+
     def hold_conversation(self, messages: list[Message]) -> None:
         """Start from a conversation that the client keeps, and don't compact it.
 

@@ -51,11 +51,17 @@ def _carry_on(session: AgentSession, reopened: ReopenedSession) -> None:
     """
     session.surface = reopened.surface
     session._title_generated = reopened.has_title
+    tracker = session.loop.cost_tracker
     if reopened.surface == SCHEDULE_SURFACE:
-        scope = session.loop.cost_tracker.spend_scope
-        scope.earlier_tokens = reopened.total_tokens
-        scope.earlier_usd = reopened.total_cost_usd
-        return
+        tracker.spend_scope.earlier_tokens = reopened.total_tokens
+        tracker.spend_scope.earlier_usd = reopened.total_cost_usd
+    else:
+        _count_earlier_turns(session, reopened)
+    # A task that goes on by itself doesn't get a new allowance with each agent (BB-711).
+    tracker.spend_scope.carry_over_request(tracker.snapshot(), reopened.request_tokens)
+
+
+def _count_earlier_turns(session: AgentSession, reopened: ReopenedSession) -> None:
     session.loop.cost_tracker.carry_over(
         reopened.total_tokens - session._last_recorded_tokens,
         reopened.total_cost_usd - session._last_recorded_cost_usd,

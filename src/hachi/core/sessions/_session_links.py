@@ -24,6 +24,7 @@ _COLUMNS = {
     "closed_at": "TEXT",
     "runs": "INTEGER NOT NULL DEFAULT 0",
     "surface": "TEXT",
+    "request_tokens": "INTEGER NOT NULL DEFAULT 0",
 }
 _FILE = "SELECT file FROM pragma_database_list WHERE name = 'main'"
 _INDEX = (
@@ -60,6 +61,8 @@ class ReopenedSession:
         has_title: Whether it has a title already.
         surface: Where its messages are sent from, such as ``web``. It is ``api`` when that
             wasn't saved, so nobody's text passes for what the user typed.
+        request_tokens: The tokens it has used since a person last sent a message, without
+            those that the provider read from its cache.
     """
 
     run: int
@@ -67,6 +70,7 @@ class ReopenedSession:
     total_cost_usd: float
     has_title: bool
     surface: str
+    request_tokens: int = 0
 
 
 class SessionLinks:
@@ -201,13 +205,15 @@ class SessionLinks:
     def _read_locked(self, saved_id: str) -> ReopenedSession | None:
         row = self._conn.execute(
             "SELECT runs, COALESCE(total_tokens, 0), COALESCE(total_cost_usd, 0), title,"
-            " COALESCE(surface, 'api') FROM sessions WHERE id = ?",
+            " COALESCE(surface, 'api'), request_tokens FROM sessions WHERE id = ?",
             (saved_id,),
         ).fetchone()
         if row is None:
             return None
-        run, total_tokens, total_cost_usd, title, surface = row
-        return ReopenedSession(run, total_tokens, total_cost_usd, bool(title), surface)
+        run, total_tokens, total_cost_usd, title, surface, request_tokens = row
+        return ReopenedSession(
+            run, total_tokens, total_cost_usd, bool(title), surface, request_tokens
+        )
 
     def hold(self, saved_id: str, run: int) -> None:
         """Show other processes that this store's agent has a conversation open.

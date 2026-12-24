@@ -229,7 +229,7 @@ Turning one off allows nothing that the tier asks about or refuses.
 
 Change one in the web UI, or with `hachi config-set permissions.ask_before.delete_files false`.
 A change in the web UI applies to open sessions too, once the turn that is running ends.
-When nobody can answer, such as in `hachi run`, a schedule, a sub-agent, or a channel, Hachi refuses the action.
+When nobody can answer, such as in `hachi run`, a schedule, a sub-agent, a channel, or a task that goes on after a wait, Hachi refuses the action.
 The refusal names the setting and this file, and `hachi schedule show <id>` shows it for a schedule's last runs.
 To let a schedule send messages or delete files in the `"unrestricted"` tier, turn the setting off.
 

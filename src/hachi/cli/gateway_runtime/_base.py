@@ -6,18 +6,15 @@ import logging
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextlib import AbstractContextManager
 from dataclasses import asdict
 from itertools import chain
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from hachi.cli.gateway_runtime._conversation import (
-    carry_session,
-    catch_up,
-    session_state_of,
-    share_events,
-)
+from hachi.cli.gateway_runtime._conversation import catch_up, session_state_of, share_events
 from hachi.cli.gateway_runtime._deleted_session import forget_late_writes, forget_session
 from hachi.cli.gateway_runtime._ownership import run_with_session_store
+from hachi.cli.gateway_runtime._reload import reload_agents
 from hachi.cli.gateway_runtime._turn_gate import TurnGate
 from hachi.core.config import get_hachi_paths
 from hachi.core.security import get_approval_registry
@@ -104,6 +101,10 @@ class _RuntimeBase:
         self._session_lifecycle_tokens: dict[str, object] = {}
         self._resuming: dict[str, Future[AgentSession | None]] = {}  # Same guard.
         self._retiring_agents: dict[object, list[tuple[AgentSession, str, str]]] = {}
+        self._reload_lock = threading.Lock()
+        # Opens the chat of a task that waited. The control plane sets it, so that the chat
+        # counts as open (BB-708).
+        self.open_for_task: Callable[[str], AbstractContextManager[str]] | None = None
         # Set by _start_gateway_server so the first session boot resumes it.
         self._pending_resume_session_id: str | None = None
         # Authoring state: pending patches and revert snapshots, per instance.
@@ -398,38 +399,8 @@ class _RuntimeBase:
         Replacements keep each session's conversation and chat lock, so queued turns
         use the current agent. Failed boots leave the current agent in place.
         """
-        with self._agents_lock:
-            sessions = list(self._agents.items())
-
-        for session_id, old in sessions:
-            with self._agents_lock:
-                session_lock = self._chat_locks.get(session_id)
-            if session_lock is None:
-                continue
-
-            try:
-                fresh = self._boot_session_agent(session_id)
-            except Exception:  # A failed boot leaves the existing agent usable.
-                _logger.warning(
-                    "Failed to reload agent for session %r",
-                    session_id,
-                    exc_info=True,
-                )
-                continue
-
-            carry_session(old, fresh)
-            with self._agents_lock:
-                replaced = self._agents.get(session_id) is old and not self.gate.is_closed
-                if replaced:
-                    self._replace_agent(
-                        session_id, fresh, old, session_lock, "agent reload replacement"
-                    )
-
-            if replaced:
-                self._shut_down_idle_agents(session_lock)
-            else:
-                # This fresh agent was never published. No chat can be using it.
-                _shutdown_agent(fresh, session_id, "stale agent reload")
+        with self._reload_lock:  # The settings that were saved last win.
+            reload_agents(self)
 
     def chat(self, session_id: str, prompt: str) -> str:
         """Send *prompt* to the session's agent and return the reply.

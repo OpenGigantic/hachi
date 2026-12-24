@@ -2908,11 +2908,13 @@ After 48 to 100 chats the gateway refused every new one until a restart (BB-702)
 Decided.
 At most 20 chats keep their agents.
 Before another one opens, the chat that was quiet the longest rests: its agent ends, as at a restart, and its next message starts another.
-That takes less than a tenth of a second, and the client's event stream goes on where it was.
-A chat that answers a message or waits for an approval doesn't rest.
+That takes less than a tenth of a second, or as long as its tool servers take to start, and the client's event stream goes on where it was.
+A chat that answers a message, waits for an approval, or carries on a task doesn't rest.
+A task that wakes opens its chat like a message does, so a client can follow it and stop it (BB-708).
+The new agent loads what an open chat keeps in its context window (BB-710).
 `HACHI_GATEWAY_MAX_SESSIONS` still limits the chats that are open at the same time, so a gateway whose chats all work refuses another one.
 
-What an agent keeps only in memory ends with it, such as an approval for the rest of the chat and a page that is open in its browser.
+What an agent keeps only in memory ends with it, such as an approval for the rest of the chat, a page that is open in its browser, and its entries in `GET /permissions/audit`.
 The same happens when a setting is saved.
 
 Why.

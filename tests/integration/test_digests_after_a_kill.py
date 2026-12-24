@@ -101,3 +101,22 @@ def test_a_chat_that_goes_on_after_a_restart_does_not_recall_itself(chosen: Mode
 
     assert "Past session" not in chosen.wait_for("When do I call the gardener?")["body"]
     assert "Past session" in chosen.wait_for("What about the gardener?")["body"]
+
+
+@pytest.mark.usefixtures("decoy")
+def test_a_chat_that_goes_on_does_not_find_its_digest_as_related_memory(
+    chosen: ModelServer,
+) -> None:
+    """The part of the recall that follows the links between memories found it (BB-713)."""
+    configure(chosen)
+    with run_gateway() as gateway:
+        chat = gateway.open_session()
+        gateway.say(chat, "Please call the gardener on Friday about the apple trees.")
+
+    with run_gateway() as gateway:
+        gateway.say(chat, "When do I call the gardener?")
+        gateway.say(gateway.open_session(), "What about the gardener?")
+
+    header = "[Related memory (graph)]"
+    assert header not in chosen.wait_for("When do I call the gardener?")["body"]
+    assert header in chosen.wait_for("What about the gardener?")["body"]

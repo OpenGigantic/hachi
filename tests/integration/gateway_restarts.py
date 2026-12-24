@@ -165,6 +165,14 @@ class Gateway:
         response.raise_for_status()
         return str(response.json()["session_id"])
 
+    def open_chats(self, count: int) -> list[str]:
+        """Open chats one after the other, each with a message of its own, and return their ids."""
+        chats = []
+        for number in range(count):
+            chats.append(self.open_session())
+            self.say(chats[-1], f"message {number}")
+        return chats
+
     def post(self, session_id: str, prompt: str) -> httpx.Response:
         return self.http.post(f"/sessions/{session_id}/messages", json={"prompt": prompt})
 

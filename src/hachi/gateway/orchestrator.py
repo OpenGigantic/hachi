@@ -134,7 +134,7 @@ from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
 from hachi.gateway._running_turns import report_failure, start_turn
 from hachi.gateway._session_conversation import open_conversation
-from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn
+from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn, note_unsaved
 from hachi.gateway._turn_totals import read_totals
 from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
@@ -178,6 +178,9 @@ logger = logging.getLogger(__name__)
 
 # A stopped turn that is still connecting to its model ends after up to 10 seconds.
 LAST_TURN_SECONDS = 12.0
+# How many saved messages an agent looks at when it carries on a conversation. A model's
+# context window has room for fewer, and the list of the others doesn't get longer.
+_MOST_LOADED = 1_000
 
 
 @dataclass(slots=True)
@@ -578,17 +581,18 @@ class AgentSession:
         self._session_store = store
         self._session_id = store.start_session(model=model)
 
-    def resume_from_session(self, source_session_id: str, max_messages: int = 40) -> int:
+    def resume_from_session(self, source_session_id: str, max_messages: int | None = None) -> int:
         """Replay a prior session's transcript into active memory (full context reload).
 
-        The bound SessionStore must already be set. Prior user/assistant turns are
-        seeded into the MemoryManager so the next LLM call sees the earlier
-        conversation, and cached as ``resumed_transcript`` for the UI to render.
+        The bound SessionStore must already be set. The MemoryManager gets as much of the
+        prior user/assistant turns as an open chat keeps, so the next LLM call sees the
+        earlier conversation. They are cached as ``resumed_transcript`` for the UI to render.
         Tool rows are skipped; only the visible dialogue is restored.
 
         Args:
             source_session_id: The session whose transcript to load.
-            max_messages: Cap on how many recent messages to carry over.
+            max_messages: Cap on how many recent messages to carry over, or None to let
+                the size of the model's context window decide.
 
         Returns:
             The number of messages seeded into memory.
@@ -596,7 +600,9 @@ class AgentSession:
         if not self._session_store:
             return 0
 
-        rows = self._session_store.get_session_messages(source_session_id, limit=max_messages)
+        rows = self._session_store.get_session_messages(
+            source_session_id, max_messages or _MOST_LOADED, opening=0 if max_messages else 2
+        )
         seeded: list[Message] = []
         transcript: list[tuple[str, str]] = []
         for row in rows:
@@ -608,7 +614,7 @@ class AgentSession:
             transcript.append((role, content))
 
         self._resumed_transcript = transcript
-        return self.memory.seed_history(separate_questions(without_declined(seeded)))
+        return self.memory.restore_conversation(separate_questions(without_declined(seeded)))
 
     # ==========================================
     # TUI Read-Model Snapshots
@@ -1522,6 +1528,7 @@ class AgentSession:
                     memory_dir=getattr(self.memory, "memory_dir", None)
                     or get_hachi_paths().memory_dir,
                     existing_recall=recall_block,
+                    own_session=self._session_id,
                 )
                 if _graph_section:
                     recall_block += _graph_section
@@ -1566,6 +1573,7 @@ class AgentSession:
         self._enqueue_prefetch_job(user_input, turn_id)
 
         # 7. Log messages to session store (non-critical, fire-and-forget)
+        unsaved = ""
         if self._session_store and self._session_id:
             try:
                 used = getattr(self.loop, "last_tool_calls", None)
@@ -1583,11 +1591,12 @@ class AgentSession:
                         "messages_written": 2 if is_kept(surface) else 0,
                     },
                 )
-            except Exception:
-                # Log session log failures instead of swallowing them.
+            except Exception as exc:
                 logger.warning(
                     "_chat_impl: failed to log turn %s to session store", turn_id, exc_info=True
                 )
+                unsaved = note_unsaved(surface, response, exc)
+                self._emit_event("text_delta", {"text": unsaved})
 
             # Save the session's totals once more, with what a tool or a sub-agent spent
             # after the last call, and work out what this turn used.
@@ -1647,7 +1656,7 @@ class AgentSession:
                 else:
                     self._enqueue_title_job(self._session_id, user_input, response or "")
 
-        return self._complete_turn(turn_id, response)
+        return self._complete_turn(turn_id, response + unsaved)
 
     def _complete_turn(self, turn_id: str, response: str) -> str:
         """Report the end of a turn, and return its *response*."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future
+from contextlib import contextmanager
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -12,9 +13,9 @@ from hachi.gateway.control_plane import GatewayEvent, GatewayUnavailableError
 from hachi.gateway.conversation_search import find_conversations
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
-    from hachi.core.sessions import SavedSession
+    from hachi.core.sessions import ReopenedSession, SavedSession
     from hachi.gateway.control_plane import ConnectRequest
     from hachi.gateway.orchestrator import AgentSession
     from hachi.gateway.schemas.sessions import ConversationMatch
@@ -33,19 +34,27 @@ def continue_task(runtime: _RuntimeBase, session_id: str, prompt: str) -> str | 
         The reply, or None if nothing was started, because the agent can't boot or Hachi is
         stopping.
     """
+    open_chat = runtime.open_for_task or partial(_open_without_clients, runtime)
     try:
-        with runtime._agents_lock:
-            is_live = session_id in runtime._agents
-        if not is_live:
-            agent = runtime.rehydrate_session(session_id)
-            if agent is None:
-                return None
-            with runtime._agents_lock:
-                ids = [live for live, one in runtime._agents.items() if one is agent]
-            session_id = ids[0] if ids else session_id
-        return runtime.chat(session_id, prompt)
+        with open_chat(session_id) as gateway_id:
+            return runtime.chat(gateway_id, prompt)
     except GatewayUnavailableError:
         return None
+
+
+@contextmanager
+def _open_without_clients(runtime: _RuntimeBase, session_id: str) -> Iterator[str]:
+    """Yield the id of a session's agent, started if there is none, without a control plane."""
+    with runtime._agents_lock:
+        is_live = session_id in runtime._agents
+    if not is_live:
+        agent = runtime.rehydrate_session(session_id)
+        if agent is None:
+            raise GatewayUnavailableError("The agent of the task could not be started.")
+        with runtime._agents_lock:
+            ids = [live for live, one in runtime._agents.items() if one is agent]
+        session_id = ids[0] if ids else session_id
+    yield session_id
 
 
 def may_continue_task(runtime: _RuntimeBase, session_id: str) -> bool:
@@ -85,6 +94,12 @@ class _ResumeMixin(_RuntimeBase):
         """Return the conversation that a gateway id or a saved id names, or None."""
         return self._with_session_store(
             lambda store: store.links.find(session_id), create_if_missing=False
+        )
+
+    def read_saved_totals(self, saved_id: str) -> ReopenedSession | None:
+        """Return where a saved conversation stands, with what it has cost, or None."""
+        return self._with_session_store(
+            lambda store: store.links.read(saved_id), create_if_missing=False
         )
 
     def search_saved_sessions(

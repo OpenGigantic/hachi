@@ -574,6 +574,7 @@ def _build_gateway_control_plane(
         from hachi.gateway.saved_sessions import SavedSessions
 
         cp.saved_sessions = SavedSessions(cp, runtime)
+        runtime.open_for_task = cp.saved_sessions.open_for_task
         cp.set_owner_access(
             OwnerAccess(
                 writer=runtime.set_session_owner,

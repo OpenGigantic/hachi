@@ -91,6 +91,26 @@ def log_turn(
     memory.queue_fact_extraction(turn.message, session_id=session_id, message_id=typed_id)
 
 
+def note_unsaved(turn_surface: str, answer: str, error: Exception) -> str:
+    """Return what to add to an *answer* that couldn't be saved with its question (BB-707).
+
+    Without it, a person learns only after a restart that a part of the chat is missing.
+
+    Args:
+        turn_surface: Where the message was sent. Some surfaces keep nothing anyway.
+        answer: The answer.
+        error: Why it couldn't be saved.
+    """
+    if not is_kept(turn_surface) or not answer.strip():
+        return ""
+    # Another note at the end counts only in the last paragraph, so this one joins it.
+    gap = "\n\n" if turn_outcome(answer) is TurnOutcome.FINISHED else "\n"
+    return (
+        f"{gap}[Hachi couldn't save this message and its answer: {error}. "
+        "After a restart, they will be missing in this chat.]"
+    )
+
+
 def _forget_added(turn: FinishedTurn, provider: MemoryProvider | None) -> None:
     if provider is not None:
         for fact_id in turn.changes.added:
