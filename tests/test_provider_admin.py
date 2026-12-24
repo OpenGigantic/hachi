@@ -28,6 +28,7 @@ from hachi.gateway.provider_admin import (
     remove_provider,
     set_routing,
 )
+from tests.settings_edits import edits
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -43,7 +44,7 @@ def _make_config(**kwargs: Any) -> ResolvedConfig:
 
 
 def _patch_config(config: ResolvedConfig):
-    """Context manager: patch load_effective_config + write_global_config."""
+    """Context manager: patch load_effective_config + edit_saved_settings."""
     written: list[ResolvedConfig] = []
 
     def _fake_load(**_kwargs: Any) -> ResolvedConfig:
@@ -56,7 +57,9 @@ def _patch_config(config: ResolvedConfig):
         return Path("/tmp/fake-settings.toml")
 
     ctx_load = patch("hachi.gateway.provider_admin.load_effective_config", side_effect=_fake_load)
-    ctx_write = patch("hachi.gateway.provider_admin.write_global_config", side_effect=_fake_write)
+    ctx_write = patch(
+        "hachi.gateway.provider_admin.edit_saved_settings", edits(config, _fake_write)
+    )
     return ctx_load, ctx_write, written
 
 

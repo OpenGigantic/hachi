@@ -6238,3 +6238,25 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `hachi doctor` shows all five caps from `resolve_enforced_caps`, which the agent uses too.
 - Avoid: Show a setting through the function that the runtime uses to read it.
 - Locked by: `test_doctor_shows_the_caps_in_force`.
+
+### BB-602: Two saves at the same time broke `settings.toml` or lost a change
+
+- Symptom: With `hachi config-set` next to a running gateway, or two switches in the web UI, one of the two changes was missing afterward.
+  Sometimes the file couldn't be parsed any more, or a save failed with `No such file or directory`.
+- Root cause: Every save read the file, changed it, and wrote it back without a lock, so the last one won.
+  All of them wrote to the same `settings.toml.tmp`, so one could move the half-written text of another into place.
+- Fix: `edit_saved_settings` and `edit_settings_document` read, change, and write under one `file_lock`, for other processes too.
+  Each write has a temporary file of its own.
+- Avoid: Change the settings file only through these two.
+  Inside their block, don't call anything that saves a setting, because the lock isn't reentrant: `ensure_workspace` and `save_permission_tier` do.
+- Locked by: `test_saves_at_the_same_time_keep_each_other`, `test_saves_of_two_processes_keep_each_other`, `test_a_server_can_be_removed_before_the_skills_folder_exists`.
+
+### BB-603: A save wrote environment variables into `settings.toml`
+
+- Symptom: After a run with `HACHI_MODEL=other`, any save, such as a new spending cap, made `other` the model for good.
+  The same happened with `HACHI_MAX_TOKENS`, and with the provider that Hachi had found through a key in the environment.
+- Root cause: Each save started from `load_effective_config`, which includes the environment, and wrote all of it.
+- Fix: A save starts from `load_saved_settings`, which reads the file alone, and writes no provider that nobody chose.
+  A change of one field of the provider starts from the provider in force, so a model isn't saved for another provider.
+- Avoid: Save what `edit_saved_settings` hands out, never what `load_effective_config` returned.
+- Locked by: `test_a_save_leaves_what_the_environment_sets_out_of_the_file`, `test_a_save_does_not_choose_a_provider`, `test_a_model_is_saved_with_the_provider_that_it_is_for`.

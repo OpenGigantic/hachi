@@ -7,9 +7,10 @@ from typing import Any
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.config import (
     InvalidCostCapError,
+    edit_saved_settings,
+    edit_settings_document,
     load_effective_config,
     parse_cost_cap,
-    write_global_config,
 )
 from hachi.gateway.control_plane import GatewayProtocolError
 from hachi.gateway.workspace import get_permissions_file
@@ -39,11 +40,10 @@ class _PermissionsMixin(_RuntimeBase):
 
         Mirrors update_permissions: load config, mutate, write, return result.
         """
-        config = load_effective_config()
-        if cap_id not in config.capabilities:
-            raise GatewayProtocolError(f"unknown capability '{cap_id}'")
-        config.capabilities[cap_id].enabled = bool(enabled)
-        write_global_config(config)
+        with edit_saved_settings() as config:
+            if cap_id not in config.capabilities:
+                raise GatewayProtocolError(f"unknown capability '{cap_id}'")
+            config.capabilities[cap_id].enabled = bool(enabled)
         return {
             "id": cap_id,
             "enabled": bool(enabled),
@@ -96,16 +96,15 @@ class _PermissionsMixin(_RuntimeBase):
         per_task = _read_cap(payload, "per_task_cap_usd")
         daily = _read_cap(payload, "daily_cap_usd")
 
-        config = load_effective_config()
-        if per_task is not None:
-            config.limits.max_turn_cost_usd = per_task or None
-        if daily is not None:
-            # max_daily_cost_usd is the rolling calendar-day cap; distinct from
-            # max_session_cost_usd which caps a single conversation session.
-            config.limits.max_daily_cost_usd = daily or None
+        with edit_saved_settings() as config:
+            if per_task is not None:
+                config.limits.max_turn_cost_usd = per_task or None
+            if daily is not None:
+                # max_daily_cost_usd is the rolling calendar-day cap; distinct from
+                # max_session_cost_usd which caps a single conversation session.
+                config.limits.max_daily_cost_usd = daily or None
 
-        write_global_config(config)
-        return config.model_dump(mode="python", exclude_none=True)
+        return load_effective_config().model_dump(mode="python", exclude_none=True)
 
     def add_allowed_folder(self, folder_path: str) -> dict[str, Any]:
         """Append a folder path to device-permissions.og allowed_paths.
@@ -260,41 +259,23 @@ class _PermissionsMixin(_RuntimeBase):
         Returns:
             Dict with ok=True and the persisted rule.
         """
-        import tomlkit as _tomlkit
-
-        from hachi.core.config import get_hachi_paths as _get_paths
-
         req = request.strip()
         act = action.strip()
         if not req or not act:
             raise GatewayProtocolError("request and action cannot be empty")
 
-        paths = _get_paths()
-        config_toml = paths.global_config_toml
+        with edit_settings_document() as doc:
+            # Store rules under [always_allow] as a list of {request, action} tables.
+            rules = list(doc.get("always_allow") or [])
+            # Idempotent: don't add duplicates.
+            for rule in rules:
+                if (
+                    isinstance(rule, dict)
+                    and rule.get("request") == req
+                    and rule.get("action") == act
+                ):
+                    return {"ok": True, "request": req, "action": act, "already_existed": True}
 
-        if config_toml.exists():
-            doc = _tomlkit.parse(config_toml.read_text(encoding="utf-8"))
-        else:
-            doc = _tomlkit.document()
-
-        # Store rules under [always_allow] as a list of {request, action} tables.
-        if "always_allow" not in doc:
-            doc["always_allow"] = _tomlkit.array()
-
-        rules = list(doc.get("always_allow") or [])
-        # Idempotent: don't add duplicates.
-        for rule in rules:
-            if isinstance(rule, dict) and rule.get("request") == req and rule.get("action") == act:
-                return {"ok": True, "request": req, "action": act, "already_existed": True}
-
-        new_rule: dict[str, Any] = {"request": req, "action": act}
-        rules.append(new_rule)
-        doc["always_allow"] = rules
-
-        tmp = config_toml.with_name(f"{config_toml.name}.tmp")
-        tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
-        import os as _os
-
-        _os.replace(tmp, config_toml)
+            doc["always_allow"] = [*rules, {"request": req, "action": act}]
 
         return {"ok": True, "request": req, "action": act, "already_existed": False}

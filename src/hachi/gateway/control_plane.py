@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent import read_ending
-from hachi.core.config import DEFAULT_MODEL
+from hachi.core.config import DEFAULT_MODEL, edit_settings_document
 from hachi.gateway._running_turns import RunningTurns
 from hachi.gateway._session_ownership import OwnerAccess
 from hachi.gateway._startup import GatewayStartup, startup_timeout_seconds
@@ -1147,30 +1147,13 @@ class GatewayControlPlane:
         if self._set_mcp_enabled is not None:
             return self._set_mcp_enabled(name, enabled)
 
-        import tomlkit as _tomlkit
         from fastapi import HTTPException as _HTTPException
 
-        from hachi.core.config import get_hachi_paths as _get_paths
-
-        paths = _get_paths()
-        config_toml = paths.global_config_toml
-
-        if config_toml.exists():
-            doc = _tomlkit.parse(config_toml.read_text(encoding="utf-8"))
-        else:
-            doc = _tomlkit.document()
-
-        mcp_section = doc.get("mcp_servers", {})
-        if name not in mcp_section:
-            raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
-
-        mcp_section[name]["enabled"] = enabled
-
-        import os as _os
-
-        tmp = config_toml.with_name(f"{config_toml.name}.tmp")
-        tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
-        _os.replace(tmp, config_toml)
+        with edit_settings_document() as doc:
+            mcp_section = doc.get("mcp_servers", {})
+            if name not in mcp_section:
+                raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
+            mcp_section[name]["enabled"] = enabled
 
         return {"ok": True, "name": name, "enabled": enabled}
 
@@ -1191,30 +1174,13 @@ class GatewayControlPlane:
         if self._delete_mcp_server is not None:
             return self._delete_mcp_server(name)
 
-        import tomlkit as _tomlkit
         from fastapi import HTTPException as _HTTPException
 
-        from hachi.core.config import get_hachi_paths as _get_paths
-
-        paths = _get_paths()
-        config_toml = paths.global_config_toml
-
-        if config_toml.exists():
-            doc = _tomlkit.parse(config_toml.read_text(encoding="utf-8"))
-        else:
-            doc = _tomlkit.document()
-
-        mcp_section = doc.get("mcp_servers", {})
-        if name not in mcp_section:
-            raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
-
-        del mcp_section[name]
-
-        import os as _os
-
-        tmp = config_toml.with_name(f"{config_toml.name}.tmp")
-        tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
-        _os.replace(tmp, config_toml)
+        with edit_settings_document() as doc:
+            mcp_section = doc.get("mcp_servers", {})
+            if name not in mcp_section:
+                raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
+            del mcp_section[name]
 
         return {"ok": True, "name": name}
 

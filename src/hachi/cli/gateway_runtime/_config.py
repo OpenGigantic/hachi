@@ -12,13 +12,14 @@ from hachi.core.config import (
     SettingsFileError,
     apply_connection_answers,
     default_api_key_env_for,
+    edit_saved_settings,
     is_same_address,
     load_effective_config,
     looks_like_env_var_name,
     permissions_in_force,
     persist_provider_api_key,
     save_permission_tier,
-    write_global_config,
+    use_provider_in_force,
 )
 from hachi.core.security import create_default_secret_store
 from hachi.gateway.control_plane import GatewayProtocolError
@@ -129,93 +130,93 @@ class _ConfigMixin(_RuntimeBase):
         if not isinstance(provider, dict):
             raise GatewayProtocolError("provider payload must be an object")
 
-        config = load_effective_config()
-        current_provider_kind = str(config.provider.kind).strip()
-        current_provider_model = str(config.provider.model).strip()
-        kind = provider.get("kind")
-        model = provider.get("model")
-        api_key = provider.get("api_key")
-        api_key_ref = provider.get("api_key_ref")
+        with edit_saved_settings() as config:
+            use_provider_in_force(config)
+            current_provider_kind = str(config.provider.kind).strip()
+            current_provider_model = str(config.provider.model).strip()
+            kind = provider.get("kind")
+            model = provider.get("model")
+            api_key = provider.get("api_key")
+            api_key_ref = provider.get("api_key_ref")
 
-        if kind is not None:
-            from typing import get_args
+            if kind is not None:
+                from typing import get_args
 
-            from hachi.core.config import ProviderKind
+                from hachi.core.config import ProviderKind
 
-            kind_text = str(kind)
-            _valid_kinds = set(get_args(ProviderKind))
-            if kind_text not in _valid_kinds:
-                raise GatewayProtocolError(
-                    f"provider.kind must be one of: {', '.join(sorted(_valid_kinds))}"
+                kind_text = str(kind)
+                _valid_kinds = set(get_args(ProviderKind))
+                if kind_text not in _valid_kinds:
+                    raise GatewayProtocolError(
+                        f"provider.kind must be one of: {', '.join(sorted(_valid_kinds))}"
+                    )
+                # The check above limits kind_text to the ProviderKind values.
+                config.provider.kind = kind_text  # type: ignore[assignment]
+
+            if model is not None:
+                model_text = str(model).strip()
+                if not model_text:
+                    raise GatewayProtocolError("provider.model cannot be empty")
+                from hachi.core.config import resolve_provider_model
+
+                config.provider.model = resolve_provider_model(
+                    str(config.provider.kind),
+                    model_text,
+                    previous_kind=current_provider_kind,
+                    previous_model=current_provider_model,
                 )
-            # The check above limits kind_text to the ProviderKind values.
-            config.provider.kind = kind_text  # type: ignore[assignment]
+            elif kind is not None and str(config.provider.kind).strip() != current_provider_kind:
+                from hachi.core.config import resolve_provider_model
 
-        if model is not None:
-            model_text = str(model).strip()
-            if not model_text:
-                raise GatewayProtocolError("provider.model cannot be empty")
-            from hachi.core.config import resolve_provider_model
+                config.provider.model = resolve_provider_model(
+                    str(config.provider.kind),
+                    None,
+                    previous_kind=current_provider_kind,
+                    previous_model=current_provider_model,
+                )
 
-            config.provider.model = resolve_provider_model(
+            # API key handling: persist raw secrets to the secret store + process
+            # env (never the config file); record only the env-var NAME. A raw key may
+            # arrive via `api_key` (preferred) or, for backward compatibility, as a
+            # non-env-name `api_key_ref`.
+            raw_api_key = api_key
+            if not raw_api_key and api_key_ref and not looks_like_env_var_name(str(api_key_ref)):
+                raw_api_key = api_key_ref
+                api_key_ref = None
+
+            # The route sends null for a field the client left out.
+            answers = {
+                k: v for k, v in {**provider, "api_key_ref": api_key_ref}.items() if v is not None
+            }
+            new_kind = str(config.provider.kind).strip()
+            kind_changed = new_kind != current_provider_kind
+            if kind_changed and is_same_address(new_kind, answers.get("base_url"), None):
+                answers.setdefault("api_key_env", default_api_key_env_for(new_kind))
+            apply_connection_answers(config.provider, answers, kind_changed=kind_changed)
+
+            sync_routing_after_provider_switch(
+                config,
+                current_provider_kind,
+                current_provider_model,
                 str(config.provider.kind),
-                model_text,
-                previous_kind=current_provider_kind,
-                previous_model=current_provider_model,
-            )
-        elif kind is not None and str(config.provider.kind).strip() != current_provider_kind:
-            from hachi.core.config import resolve_provider_model
-
-            config.provider.model = resolve_provider_model(
-                str(config.provider.kind),
-                None,
-                previous_kind=current_provider_kind,
-                previous_model=current_provider_model,
+                str(config.provider.model),
             )
 
-        # API key handling: persist raw secrets to the secret store + process
-        # env (never the config file); record only the env-var NAME. A raw key may
-        # arrive via `api_key` (preferred) or, for backward compatibility, as a
-        # non-env-name `api_key_ref`.
-        raw_api_key = api_key
-        if not raw_api_key and api_key_ref and not looks_like_env_var_name(str(api_key_ref)):
-            raw_api_key = api_key_ref
-            api_key_ref = None
+            if raw_api_key:
+                env_name = persist_provider_api_key(
+                    str(config.provider.kind),
+                    str(raw_api_key),
+                    api_key_env=config.provider.api_key_env,
+                    secret_store=create_default_secret_store(),
+                )
+                if env_name:
+                    config.provider.api_key_ref = env_name
+                    config.provider.api_key_env = env_name
 
-        # The route sends null for a field the client left out.
-        answers = {
-            k: v for k, v in {**provider, "api_key_ref": api_key_ref}.items() if v is not None
-        }
-        new_kind = str(config.provider.kind).strip()
-        kind_changed = new_kind != current_provider_kind
-        if kind_changed and is_same_address(new_kind, answers.get("base_url"), None):
-            answers.setdefault("api_key_env", default_api_key_env_for(new_kind))
-        apply_connection_answers(config.provider, answers, kind_changed=kind_changed)
-
-        sync_routing_after_provider_switch(
-            config,
-            current_provider_kind,
-            current_provider_model,
-            str(config.provider.kind),
-            str(config.provider.model),
-        )
-
-        if raw_api_key:
-            env_name = persist_provider_api_key(
-                str(config.provider.kind),
-                str(raw_api_key),
-                api_key_env=config.provider.api_key_env,
-                secret_store=create_default_secret_store(),
-            )
-            if env_name:
-                config.provider.api_key_ref = env_name
-                config.provider.api_key_env = env_name
-
-        write_global_config(config)
         # Provider/credential changes are baked into the LLM client at boot, so
         # reboot any live session to apply them without a manual restart.
         self._reload_agents()
-        return config.model_dump(mode="python", exclude_none=True)
+        return load_effective_config().model_dump(mode="python", exclude_none=True)
 
     def validate_provider(self, payload: dict[str, Any]) -> dict[str, Any]:
         provider = payload.get("provider", payload)
@@ -260,16 +261,14 @@ class _ConfigMixin(_RuntimeBase):
         if ask_before is not None and not isinstance(ask_before, dict):
             raise GatewayProtocolError("permissions.ask_before must be an object")
 
-        config = load_effective_config()
-        if tier:
-            # tier was checked against the three tiers above.
-            config.permissions.tier = tier  # type: ignore[assignment]
-        if ask_before:
-            _set_switches(config, ask_before)
+        with edit_saved_settings() as config:
+            if tier:
+                # tier was checked against the three tiers above.
+                config.permissions.tier = tier  # type: ignore[assignment]
+            if ask_before:
+                _set_switches(config, ask_before)
 
-        write_global_config(config)
-
-        saved = config.model_dump(mode="python", exclude_none=True)
+        saved = load_effective_config().model_dump(mode="python", exclude_none=True)
         if tier:
             try:
                 save_permission_tier(tier, permissions_file=get_permissions_file())
@@ -286,20 +285,19 @@ class _ConfigMixin(_RuntimeBase):
         if not isinstance(memory, dict):
             raise GatewayProtocolError("memory payload must be an object")
 
-        config = load_effective_config()
-        if "enable_session_history" in memory:
-            value = memory["enable_session_history"]
-            if not isinstance(value, bool):
-                raise GatewayProtocolError("memory.enable_session_history must be a boolean")
-            config.memory.enable_session_history = value
-        if "enable_semantic_memory" in memory:
-            value = memory["enable_semantic_memory"]
-            if not isinstance(value, bool):
-                raise GatewayProtocolError("memory.enable_semantic_memory must be a boolean")
-            config.memory.enable_semantic_memory = value
+        with edit_saved_settings() as config:
+            if "enable_session_history" in memory:
+                value = memory["enable_session_history"]
+                if not isinstance(value, bool):
+                    raise GatewayProtocolError("memory.enable_session_history must be a boolean")
+                config.memory.enable_session_history = value
+            if "enable_semantic_memory" in memory:
+                value = memory["enable_semantic_memory"]
+                if not isinstance(value, bool):
+                    raise GatewayProtocolError("memory.enable_semantic_memory must be a boolean")
+                config.memory.enable_semantic_memory = value
 
-        write_global_config(config)
-        return config.model_dump(mode="python", exclude_none=True)
+        return load_effective_config().model_dump(mode="python", exclude_none=True)
 
     def list_models(self) -> list[dict[str, Any]]:
         """Return provider-specific model lists using live discovery when possible.
