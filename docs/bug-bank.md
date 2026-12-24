@@ -8818,3 +8818,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The refusal of `echo` or `printf` with `>>`, and of Python that opens a file to append, says how to add lines with `edit_file`.
 - Avoid: When Hachi refuses the first idea for an everyday task, name the way that works.
 - Locked by: `test_advice_fits_the_refused_command`.
+
+### BB-836: "Please forget that number" left a second copy, and the next chat still knew it
+
+- Symptom: After "My dentist is Dr. Rao, phone 555-0142" and "Please forget that number", a new chat still gave the number in 4 of 6 runs.
+- Root cause: The model saved the fact with a tool, the search for facts saved it again in other words, and forgetting removed only the one with the given id.
+  The recalled facts also named a fact without its file, and the delete tool didn't find it by that name.
+- Fix: Forgetting a fact also removes the other facts that hold nothing more from the same messages, and tells the model which facts from them are left.
+  A name without its file works if only one fact has it.
+- Avoid: When two parts of Hachi can save the same thing, removing it has to reach both.
+- Locked by: `test_other_facts_that_say_the_same_are_forgotten_too`, `test_a_fact_with_more_from_the_message_stays`, `test_a_fact_is_found_by_its_name_alone`, and `test_a_fact_that_was_saved_twice_is_forgotten_at_once`.

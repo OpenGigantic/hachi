@@ -263,6 +263,7 @@ Until 1.0, a minor version can include breaking changes.
 - If the model's thinking uses up its output limit, Hachi asks it once more instead of ending the turn without an answer.
 - With a list of models, a limit of one that lasts for hours no longer ends the turn when another one failed only for a moment.
 - Hachi no longer remembers a reminder as a habit of yours, so canceling or moving it in a later chat changes the reminder itself.
+- When you ask Hachi to forget something, a second copy of it in other words goes too, so the next chat doesn't know it any more.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

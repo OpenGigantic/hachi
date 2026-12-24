@@ -15,16 +15,19 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from hachi.core.memory import build_episode_summary, save_session_episode
+from hachi.core.memory import FactSource, build_episode_summary, save_session_episode
 from hachi.core.runtime.store import RunStateStore
+from hachi.core.storage import find_words, read_words
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterable, Iterator
+    from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
     from datetime import datetime
 
-    from hachi.core.memory import FactSource, MemoryProvider
+    from hachi.core.memory import FactHistory, MemoryProvider
     from hachi.core.sessions import SessionStore, Turn
     from hachi.jobs.queue import JobQueue
+
+_LEAST_SHARE = 0.6  # Of the words of a fact, for it to be a copy of another one.
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,11 +90,15 @@ class Forgotten:
         repeats: Other messages that say the same, or whose answers do.
         kept: How many of all those still have their text. Nothing recalls them, but the
             user can read them in their conversations.
+        copies: Other facts from these messages that said the same, which are gone too.
+        left: The other facts that only these messages taught, by their ids.
     """
 
     messages: tuple[SourceMessage, ...]
     repeats: tuple[SourceMessage, ...]
     kept: int
+    copies: tuple[str, ...]
+    left: Mapping[str, str]
 
 
 def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgotten | None:
@@ -121,12 +128,47 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
         stores.jobs.forget_session(turn.session_id, turn.id)
     for session_id in dict.fromkeys(turn.session_id for turn in [*messages, *repeats]):
         _renew_digest(stores, session_id)
-    if stores.memory.forget_fact(fact_id) is None:
-        return None
-    turns.drop_recalled([*fact.texts, *learned, *_with_digests(stores, messages)])
+    others = _find_others(stores, fact_id, [*messages, *repeats])
+    said = {(turn.session_id, turn.id): turn.text for turn in [*messages, *repeats]}
+    copies = [other_id for other_id, other in others.items() if _is_copy(other, fact, said)]
+    copied = [text for other_id in copies for text in others[other_id].texts]
+    for each in [*copies, fact_id]:
+        if stores.memory.forget_fact(each) is None:
+            return None
+    turns.drop_recalled([*fact.texts, *copied, *learned, *_with_digests(stores, messages)])
     turns.overwrite_deleted()
-    kept = len(repeats) + (0 if erase else len(messages))
-    return Forgotten(_as_sources(messages), _as_sources(repeats), kept)
+    return Forgotten(
+        messages=_as_sources(messages),
+        repeats=_as_sources(repeats),
+        kept=len(repeats) + (0 if erase else len(messages)),
+        copies=tuple(others[other_id].texts[0] for other_id in copies),
+        left={name: other.texts[0] for name, other in others.items() if name not in copies},
+    )
+
+
+def _find_others(stores: Stores, fact_id: str, said: Collection[Turn]) -> dict[str, FactHistory]:
+    """Return the other facts that only some messages taught, by their ids."""
+    sources = {FactSource(turn.session_id, turn.id) for turn in said}
+    others = {}
+    for other_id in stores.memory.read_facts_of({turn.session_id for turn in said}):
+        other = stores.memory.read_fact(other_id)
+        if fact_id in (other_id, other_id.rpartition(":")[2]) or other is None:
+            continue
+        if other.sources and sources.issuperset(other.sources):
+            others[other_id] = other
+    return others
+
+
+def _is_copy(other: FactHistory, fact: FactHistory, said: Mapping[tuple[str, int], str]) -> bool:
+    """Return whether another fact holds nothing from its messages that *fact* doesn't.
+
+    A tool and the search for facts can both save what a message says, each in its own words.
+    """
+    words = [word for word in read_words(other.texts[0]) if word != "user"]
+    shared = find_words(fact.texts[0], words)
+    messages = " ".join(said[source.session_id, source.message_id] for source in other.sources)
+    has_more = find_words(messages, [word for word in words if word not in shared])
+    return not has_more and len(shared) >= max(1, _LEAST_SHARE * len(words))
 
 
 def read_forgotten(stores: Stores) -> list[SourceMessage]:

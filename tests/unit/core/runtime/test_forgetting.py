@@ -34,6 +34,7 @@ from hachi.core.runtime.forgetting import (
 from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
 from hachi.core.runtime.store import RunStateStore
 from hachi.jobs import Job, JobStatus
+from hachi.tools.keyword_memory_tools import delete_fact
 
 SECRET = "quixobalt"
 
@@ -324,6 +325,71 @@ def test_text_without_spaces_is_forgotten_and_erased_too(stores: Stores) -> None
     assert erase_forgotten(stores) == 1
     stored = get_hachi_paths().sessions_db.read_bytes()
     assert all(piece.encode() not in stored for piece in ("安娜", "女儿"))
+
+
+def test_other_facts_that_say_the_same_are_forgotten_too(stores: Stores) -> None:
+    """BB-836: a tool and the background had both saved it, and the next chat still knew it."""
+    said = _say(stores, "My dentist is Dr. Rao, phone 555-0142. I live in Pune, and I love Pune.")
+    _learn(said, "dentist", "User's dentist is Dr. Rao, phone number 555-0142.")
+    _learn(said, "dr-rao", "The user's dentist is Dr. Rao, reachable at 555-0142.")
+    _learn(said, "home", "The user lives in Pune.")
+    _learn(said, "likes", "The user loves Pune.")
+
+    first = forget_fact(stores, "profile:dentist")
+    second = forget_fact(stores, "profile:home")
+
+    assert first is not None
+    assert first.copies == ("The user's dentist is Dr. Rao, reachable at 555-0142.",)
+    assert first.left == {
+        "profile:home": "The user lives in Pune.",
+        "profile:likes": "The user loves Pune.",
+    }
+    assert second is not None
+    assert second.copies == ()
+    assert "dentist" not in _profile()
+    assert "loves Pune" in _profile()
+
+
+def test_the_model_learns_what_is_left_of_the_message(stores: Stores) -> None:
+    said = _say(stores, "My dentist is Dr. Rao, phone 555-0142. I live in Pune.")
+    _learn(said, "dentist", "The user's dentist is Dr. Rao.")
+    _learn(said, "dr-rao", "Dr. Rao is the user's dentist.")
+    _learn(said, "phone", "Dr. Rao's phone number is 555-0142.")
+
+    answer = delete_fact(stores.memory, "dentist")
+
+    assert "1 other fact(s) that said the same" in answer
+    assert "(ID: profile:phone) Dr. Rao's phone number is 555-0142." in answer
+
+
+def test_a_fact_with_more_from_the_message_stays(stores: Stores) -> None:
+    said = _say(stores, "My daughter Anna goes to school in Goa, and my son Ben in Pune.")
+    also = _say(stores, "I like tea.")
+    _learn(said, "anna", "The user's daughter Anna goes to school in Goa.")
+    _learn(said, "ben", "The user's son Ben goes to school in Pune.")
+    _learn(said, "both", "The user's daughter Anna goes to school in Goa, her brother in Pune.")
+    _learn(also, "tea", "The user's daughter Anna goes to school in Goa.")
+
+    forgotten = forget_fact(stores, "profile:anna")
+
+    assert forgotten is not None
+    assert forgotten.copies == ()
+    assert list(forgotten.left) == ["profile:ben", "profile:both"]
+
+
+def test_a_fact_is_found_by_its_name_alone(stores: Stores) -> None:
+    """BB-836: the recalled facts name it without its file, so the model does too."""
+    said = _say(stores, "I like tea.")
+    _learn(said, "tea", "The user likes tea.")
+    _learn(said, "double", "The user has two of these.")
+    twin = get_hachi_paths().memory_dir / "people" / "twin.og"
+    twin.parent.mkdir(parents=True, exist_ok=True)
+    twin.write_text(_profile(), encoding="utf-8")
+
+    assert forget_fact(stores, "double") is None
+    twin.unlink()
+    assert forget_fact(stores, "double") is not None
+    assert forget_fact(stores, "nothing") is None
 
 
 def test_a_fact_keeps_each_message_that_taught_it(stores: Stores) -> None:

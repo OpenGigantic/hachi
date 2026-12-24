@@ -243,7 +243,7 @@ class MemoryWriter:
         Returns:
             What was removed, or None if there is no such fact.
         """
-        path, name = self._find_node(node_id)
+        path, name = self._find_node(node_id, by_name=True)
         if path is None:
             return None
         with self._changing_files():
@@ -256,7 +256,7 @@ class MemoryWriter:
 
     def read_fact(self, node_id: str) -> FactHistory | None:
         """Return what :meth:`forget_fact` would remove, or None if there is no such fact."""
-        path, name = self._find_node(node_id)
+        path, name = self._find_node(node_id, by_name=True)
         return None if path is None else without_fact(_read_file(path), name)[1]
 
     def forget_sessions(self, session_ids: Collection[str], *, with_facts: bool) -> int:
@@ -372,9 +372,12 @@ class MemoryWriter:
                 finally:
                     self._holds_files = False
 
-    def _find_node(self, node_id: str) -> tuple[Path | None, str]:
+    def _find_node(self, node_id: str, *, by_name: bool = False) -> tuple[Path | None, str]:
         """Return the memory file that an id names, or None, and the node's name."""
         relative, _, name = node_id.rpartition(":")
+        if by_name and not relative:  # As the recalled context names it (BB-836).
+            files = [p for p in self._memory_dir.rglob("*.og") if name in _read_node_ids(p)]
+            return (files[0] if len(files) == 1 else None), name
         path = (self._memory_dir / f"{relative}.og").resolve()
         is_ours = path.is_relative_to(self._memory_dir.resolve()) and path.is_file()
         return (path if relative and name and is_ours else None), name

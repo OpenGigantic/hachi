@@ -18,6 +18,7 @@ from hachi.core.memory import (
     PROFILE_LIMIT,
     Profile,
     note_forgotten_fact,
+    redact_text,
 )
 
 if TYPE_CHECKING:
@@ -218,6 +219,12 @@ def delete_fact(provider: MemoryProvider, fact_id: str) -> str:
             f" user can still read them in the conversations from {', '.join(sorted(days))}."
             " Tell the user that, and that `hachi memory erase-forgotten` erases their text."
         )
+    if forgotten.copies:
+        result += f" {len(forgotten.copies)} other fact(s) that said the same are gone too."
+    if forgotten.left:
+        left = [f"- (ID: {name}) {redact_text(text)}" for name, text in forgotten.left.items()]
+        result += "\nStill saved from the same message:\n" + "\n".join(left)
+        result += "\nDelete each of them too if the user wants it forgotten."
     return result
 
 

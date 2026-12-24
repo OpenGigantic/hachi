@@ -145,6 +145,29 @@ def test_a_reminder_is_not_taken_for_a_fact(session: AgentSession) -> None:
     }
 
 
+def test_a_fact_that_was_saved_twice_is_forgotten_at_once(session: AgentSession) -> None:
+    """BB-836: a tool saved it, then the background, and the person thought it was gone."""
+    fact = {"content": "User lives in Pune now.", "category": "preference"}
+    session.loop.llm_client = _Scripted(
+        ToolCall(id="t1", name="core_save_memory", input={"facts": [fact]}), "Saved."
+    )
+    session.chat("I live in Pune, and I like tea.")
+    [job] = _fact_jobs()
+    handle_extract_fact(**job, _llm_client_factory=_FactModel)
+    search = ToolCall(id="t2", name="core_search_memory", input={"query": "Pune"})
+    found = str(session.loop.registry.execute(search))
+    fact_id = found.split("core_memory:")[1].split(")")[0]
+    assert found.count("Pune") == 2
+
+    forget = ToolCall(id="t3", name="core_delete_memory", input={"fact_id": fact_id})
+    session.loop.llm_client = _Scripted(forget)
+    session.chat("Please forget that.")
+
+    assert "Pune" not in "".join(
+        path.read_text(encoding="utf-8") for path in get_hachi_paths().memory_dir.rglob("*.og")
+    )
+
+
 def test_a_fact_names_the_conversation_it_came_from(session: AgentSession) -> None:
     """BB-393: it named none, so nothing could tell it from a fact the user asked to save."""
     session.loop.llm_client = _Scripted("Noted.")

@@ -74,6 +74,7 @@ from hachi.core.memory._records import (
     QuarantinedWrite,
     delegation_fact,
 )
+from hachi.core.memory._redaction import redact_text
 from hachi.core.memory._session import MemoryManager, build_episode_summary, extract_facts
 from hachi.core.memory._snapshot import file_snapshot
 from hachi.core.memory._turn_changes import (
@@ -149,6 +150,7 @@ __all__ = [
     "profile_file",
     "recall_for_message",
     "recall_turns",
+    "redact_text",
     "render_recall",
     "resolve_provider",
     "retrieve_and_compose",
