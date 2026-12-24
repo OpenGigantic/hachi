@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from operator import attrgetter
 from typing import TYPE_CHECKING
 
 from hachi.core.llm import Message
+from hachi.core.memory import separate_questions
 from hachi.gateway._session_conversation import count_other_turns
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from hachi.core.events import SessionStateSnapshot
     from hachi.gateway.orchestrator import AgentSession
 
 logger = logging.getLogger(__name__)
+
+_SUSPENDING_TOOL = "core_suspend_workflow"
+_SUSPENDED = "[workflow suspended: "  # The execution loop's result for that tool.
 
 
 def carry_session(old: AgentSession, fresh: AgentSession) -> None:
@@ -102,13 +109,37 @@ def _hand_over(old: AgentSession, fresh: AgentSession) -> None:
         old = old.before_first_turn.old
     fresh.surface = getattr(old, "surface", "cli")
     fresh.memory.reset()
-    fresh.memory.seed_history(
-        [
-            Message(role=message.role, content=text)
-            for message in old.memory.history
-            if message.role in ("user", "assistant") and (text := _text(message))
-        ]
-    )
+    # Without the steps of a turn that failed, its question comes right before the next one.
+    fresh.memory.seed_history(separate_questions(_read_said(old.memory.history)))
+
+
+def _read_said(history: list[Message]) -> Iterator[Message]:
+    """Yield what the user and Hachi said to each other, without the steps of a turn."""
+    nothing = Message(role="assistant", content="")
+    for step, message in pairwise([nothing, *history]):
+        if reason := _read_wait(step, message):
+            yield Message(role="assistant", content=f"[WORKFLOW SUSPENDED] {reason}")
+        elif message.role in ("user", "assistant") and (text := _text(message)):
+            yield Message(role=message.role, content=text)
+
+
+def _read_wait(step: Message, results: Message) -> str:
+    """Return what a task waits for, if this step of its turn suspended it (BB-705).
+
+    Only the tool that suspends a task can say so. The result of another one can hold any text.
+
+    Args:
+        step: The model's message with the tool calls.
+        results: The message after it.
+    """
+    if isinstance(step.content, str) or isinstance(results.content, str):
+        return ""
+    waits = {block.get("id") for block in step.content if block.get("name") == _SUSPENDING_TOOL}
+    for block in results.content:
+        text = str(block.get("content"))
+        if block.get("tool_use_id") in waits and text.startswith(_SUSPENDED):
+            return text.removeprefix(_SUSPENDED).removesuffix("]")
+    return ""
 
 
 def _text(message: Message) -> str:

@@ -61,6 +61,74 @@ def test_chats_follow_a_new_model_of_another_provider(
     assert routing.capabilities["coding"] == ["bigger", "typed-by-hand"]
 
 
+def _lists(gateway: Gateway) -> dict[str, list[str]]:
+    rows = gateway.http.get("/config/routing").json()["capabilities"]
+    return {row["name"]: row["models"] for row in rows}
+
+
+def _save_routing(gateway: Gateway, **lists: list[str]) -> None:
+    answer = gateway.http.put(
+        "/config/routing", json={"default_model": "mine", "capabilities": lists}
+    )
+    assert answer.status_code == 200, answer.text
+
+
+def test_chats_leave_the_server_that_the_routing_page_had_chosen(
+    chosen: ModelServer, start_server: Callable[[], ModelServer]
+) -> None:
+    """BB-652: every chat went on to the old server until the gateway started again."""
+    cloud, local = start_server(), start_server()
+    configure(chosen, "openai-compatible", "mine", more=_second(cloud))
+
+    with run_gateway() as gateway:
+        open_chat = gateway.open_session()
+        _save_routing(gateway, reasoning=["big"], coding=["big"])
+        gateway.say(open_chat, "Hello")
+        asked_before = len(cloud.chats)
+        _edit(gateway, PRIMARY, kind="ollama", model="llama", base_url=local.url)
+        assert _lists(gateway)["reasoning"] == ["llama"]
+        gateway.say(open_chat, "Private")
+        gateway.say(gateway.open_session(), "Private too")
+
+    assert asked_before == 1
+    assert len(cloud.chats) == asked_before
+    assert [model for model, _key in local.chats] == ["llama", "llama"]
+
+
+def test_a_removed_provider_is_not_asked_through_the_routing_page(
+    chosen: ModelServer, start_server: Callable[[], ModelServer]
+) -> None:
+    """BB-652: the first provider was asked for the model of the removed one."""
+    configure(chosen, "openai-compatible", "mine", more=_second(start_server()))
+
+    with run_gateway() as gateway:
+        gateway.open_session()
+        _save_routing(gateway, reasoning=["big", "mine"])
+        assert gateway.http.delete("/config/providers/second").status_code == 200
+        gateway.say(gateway.open_session(), "Hello")
+
+    assert [model for model, _key in chosen.chats] == ["mine"]
+
+
+def test_routing_reaches_the_chats_from_before_a_new_memory_backend(
+    chosen: ModelServer, start_server: Callable[[], ModelServer]
+) -> None:
+    """BB-652: each memory backend had its own copy of the routing."""
+    second = start_server()
+    configure(chosen, "openai-compatible", "mine", more=_second(second))
+
+    with run_gateway() as gateway:
+        open_chat = gateway.open_session()
+        settings = get_hachi_paths().global_config_toml
+        text = settings.read_text(encoding="utf-8")
+        settings.write_text(text.replace("fts5_only", "in_memory"), encoding="utf-8")
+        gateway.open_session()
+        _save_routing(gateway, reasoning=["big"])
+        gateway.say(open_chat, "Hello")
+
+    assert [model for model, _key in second.chats] == ["big"]
+
+
 def test_the_lists_forget_a_model_that_is_no_longer_allowed(
     chosen: ModelServer, start_server: Callable[[], ModelServer]
 ) -> None:
@@ -148,3 +216,61 @@ def test_an_added_provider_never_replaces_one(
     assert added.status_code == 200, added.text
     assert load_effective_config().providers["second"].model == "big"
     assert load_effective_config().provider.model == "mine"
+
+
+def test_a_model_for_one_run_is_not_saved_with_other_changes(
+    chosen: ModelServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-698: both forms show the model in ``HACHI_MODEL``, and sent it back to be saved."""
+    configure(chosen, "openai-compatible", "mine")
+    monkeypatch.setenv("HACHI_MODEL", "one-run")
+    with run_gateway() as gateway:
+        shown = _lists(gateway)
+        _edit(gateway, PRIMARY, allowed_models=["mine", "other"])
+        _save_routing(gateway, **shown | {"vision": ["eye"]})
+
+    monkeypatch.delenv("HACHI_MODEL")
+    saved = load_effective_config()
+    assert shown["reasoning"] == ["one-run"]
+    assert saved.provider.model == "mine"
+    assert saved.provider.allowed_models == ["mine", "other"]
+    assert saved.routing is not None
+    assert saved.routing.capabilities["vision"] == ["eye"]
+    assert saved.routing.capabilities["reasoning"] == ["mine"]
+    assert "one-run" not in str(saved.routing)
+
+
+def test_a_saved_model_stays_in_the_lists_when_a_run_uses_it_too(
+    chosen: ModelServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configure(
+        chosen, "openai-compatible", "mine", more='[routing.capabilities]\nvision = ["eye"]\n'
+    )
+    monkeypatch.setenv("HACHI_MODEL", "eye")
+
+    with run_gateway() as gateway:
+        _save_routing(gateway, vision=["eye"])
+
+    routing = load_effective_config().routing
+    assert routing is not None
+    assert routing.capabilities["vision"] == ["eye"]
+
+
+def test_a_rollback_shows_the_routing_it_restored_and_how_long_it_holds(
+    chosen: ModelServer, start_server: Callable[[], ModelServer]
+) -> None:
+    """BB-699: it answered with the routing that it had just undone."""
+    second = start_server()
+    configure(chosen, "openai-compatible", "mine", more=_second(second))
+
+    with run_gateway() as gateway:
+        session = gateway.open_session()
+        gateway.say(session, "Hello")
+        _save_routing(gateway, reasoning=["big"])
+        answer = gateway.http.post("/config/routing/rollback", json={}).json()
+        gateway.say(session, "Hello again")
+
+    shown = {row["name"]: row["models"] for row in answer["routing"]["capabilities"]}
+    assert shown["reasoning"] == ["mine"]
+    assert "until Hachi restarts" in answer["detail"]
+    assert second.chats == []

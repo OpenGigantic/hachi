@@ -36,6 +36,9 @@ def _shutdown_agent(
     reason: str,
 ) -> None:
     """Best-effort agent shutdown with explicit failure logging."""
+    global _GATEWAY_RESIDENT_WORKER  # noqa: PLW0603
+    if getattr(agent, "_resident_worker", None) is _GATEWAY_RESIDENT_WORKER:
+        _GATEWAY_RESIDENT_WORKER = None  # It ends with its agent, so it isn't dead (BB-703).
     try:
         agent.shutdown()
     except Exception:  # Best-effort cleanup must not mask the lifecycle outcome.
@@ -57,7 +60,7 @@ _GATEWAY_RESIDENT_WORKER: ResidentWorkerThread | None = None
 
 
 def resident_worker() -> ResidentWorkerThread | None:
-    """Return the resident worker the runtime started, or None before a session boots."""
+    """Return the worker of the agent that started last, or None if that agent has ended."""
     return _GATEWAY_RESIDENT_WORKER
 
 
@@ -130,18 +133,19 @@ class _RuntimeBase:
                 (previous, session_id, reason)
             )
 
-    def _shut_down_idle_agents(self, session_lock: threading.Lock) -> None:
-        """Shut down the retired agents of a session, unless a turn still runs.
+    def _shut_down_idle_agents(self, session_lock: threading.Lock) -> int:
+        """Shut down the retired agents of a session, and return how many there were.
 
-        The end of that turn calls this again.
+        It does nothing while a turn still runs. The end of that turn calls this again.
         """
         with self._agents_lock:
             if not session_lock.acquire(blocking=False):
-                return
+                return 0
             session_lock.release()  # A later turn takes the session's agent, not a retired one.
             pending = self._retiring_agents.pop(session_lock, [])
         self._shutdown_retired_agents(pending)
         forget_late_writes((agent, session_id) for agent, session_id, _reason in pending)
+        return len(pending)
 
     def _agents_of(self, session_id: str) -> list[AgentSession]:
         """Return the session's agent and the retired ones. The caller holds ``_agents_lock``.

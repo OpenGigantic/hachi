@@ -1819,12 +1819,26 @@ export interface paths {
          * Wake a WAITING run
          * @description Wake a WAITING run by resolving its wait condition.
          *
+         *     The run goes on in its own conversation, with ``result`` as what it waited for, and
+         *     is ``completed`` when that turn has finished. If something cuts the turn off, such as
+         *     a stop, a spending limit, a failed model call, or a crash, the run is ``waiting``
+         *     again and its ``detail`` says why. Hachi doesn't repeat it by itself, because the
+         *     turn can have done a part of the task. Wake the run once more to go on: the model
+         *     is then told to check what is already done.
+         *
          *     Enqueues a durable ``resume_run`` job on the process-level job queue
          *     (ADR-0004) when wired, falling back to inline execution in bare
          *     control-plane test harnesses.
          *
+         *     A run that waits for a time needs no wake: it goes on then, or at the next start of
+         *     Hachi if that is later.
+         *
+         *     If several Hachi share a home, the one that has the chat open carries on the task.
+         *     If none has, any of them does it that serves chats.
+         *
          *     Returns ``{"status": "waking", "run_id": "..."}``. If the run is not WAITING,
-         *     returns 409.
+         *     returns 409. Closing a chat is final, so the wake of a task in a closed chat gets a
+         *     409 too, and cancels the run.
          */
         post: operations["post_run_wake_runs__run_id__wake_post"];
         delete?: never;
@@ -2213,10 +2227,10 @@ export interface components {
          * @description Today's spending and the caps in force for new conversations.
          *
          *     Attributes:
-         *         spent_usd: What Hachi spent today, by the local date.
+         *         spent_usd: What Hachi spent today, by the UTC date.
          *         daily_cap_usd: The cap for one day, or None without one.
          *         task_cap_usd: The cap for one task, or None without one.
-         *         date: Today's date in ISO format.
+         *         date: Today's UTC date in ISO format.
          *         caps: Every cap in force, by its name in ``[limits]``.
          *         cap_variables: The environment variable behind each cap that the settings don't have.
          *         caps_notice: Why a variable can't be used, or None.
@@ -2416,7 +2430,7 @@ export interface components {
          *     (rather than written to a key nothing reads).
          *
          *     Field semantics:
-         *         max_daily_cost_usd:   Rolling calendar-day total spend cap (local date).
+         *         max_daily_cost_usd:   Total spend cap for one calendar day (UTC).
          *                               Exposed to the frontend as ``daily_cap_usd``.
          *         max_session_cost_usd: Per-individual-session cumulative cap.
          *         max_turn_cost_usd:    Per-turn cap (frontend: ``per_task_cap_usd``).
@@ -2846,7 +2860,7 @@ export interface components {
          * @description How a turn ended.
          * @enum {string}
          */
-        TurnOutcome: "finished" | "empty" | "declined" | "spending_limit" | "step_limit" | "time_limit" | "cancelled" | "suspended" | "cut_off" | "broken_off";
+        TurnOutcome: "finished" | "empty" | "declined" | "spending_limit" | "step_limit" | "time_limit" | "cancelled" | "suspended" | "cut_off" | "window_full" | "broken_off";
         /** ValidationError */
         ValidationError: {
             /** Location */

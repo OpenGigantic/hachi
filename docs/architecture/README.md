@@ -115,6 +115,10 @@ The tier is in `settings.toml` too.
 `permissions_in_force` in `src/hachi/core/config/_permission_tier.py` builds the gate for a session from the strictest tier that either file or `HACHI_PERMISSION_TIER` names, and everything that shows the tier reads it there.
 `save_permission_tier` in the same module writes both files, and every place where a user chooses a tier calls it.
 
+A change of `device-permissions.og` reads the file and writes it back inside `lock_permissions`, and a change of `settings.toml` does so inside `lock_settings`, because the terminal and a gateway can make one at the same moment.
+Code that needs both takes `lock_permissions` first.
+Reading takes no lock, so Hachi also starts when it can't write to that folder.
+
 `PermissionGate` wraps every OS-touching tool call and checks the gate at call time, not as a prompt.
 Denials emit `tool.call.denied` runtime events.
 
@@ -191,6 +195,7 @@ FastAPI control plane exposing:
   Each event has the `turn_id` of the turn that ran when it happened, and so do saved messages and the answer to `POST /messages`.
   A turn starts with `session.chat.started`, whose `request_id` is the sender's `Idempotency-Key` and whose `user_input` is the message.
   It ends with one `session.chat.completed` or `session.chat.failed`, whose `error` is the message that the sender gets.
+  All three say what the session has used by then, in `total_tokens` and `estimated_cost_usd`, so the difference is what the turn used.
   Give each event to the message of its turn, not to the message on the screen.
   A turn goes on when its readers leave, so a client can come back to it.
   The events of the running turn are kept until it ends, up to 20,000, so a client that comes back gets the answer from its start.

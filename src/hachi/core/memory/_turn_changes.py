@@ -21,10 +21,12 @@ class MemoryChanges:
 
     Attributes:
         saved: The ids of the facts that a tool saved.
+        added: Those of them that the memory didn't have before.
         has_forgotten: Whether a tool made Hachi forget something.
     """
 
     saved: list[str] = field(default_factory=list)
+    added: list[str] = field(default_factory=list)
     has_forgotten: bool = False
 
 
@@ -51,11 +53,18 @@ def watch_memory(changes: MemoryChanges | None = None) -> Iterator[MemoryChanges
         _current.reset(token)
 
 
-def note_saved_fact(fact_id: str) -> str:
-    """Note a fact that was saved, and return its id. A refusal is returned as it is."""
+def note_saved_fact(fact_id: str, *, is_new: bool) -> str:
+    """Note a fact that was saved, and return its id. A refusal is returned as it is.
+
+    Args:
+        fact_id: The fact's id, or why it wasn't saved.
+        is_new: Whether the memory didn't have it before.
+    """
     changes = _current.get()
     if changes is not None and ":" in fact_id and not fact_id.startswith("BLOCKED:"):
         changes.saved.append(fact_id)
+        if is_new:
+            changes.added.append(fact_id)
     return fact_id
 
 

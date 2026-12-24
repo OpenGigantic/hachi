@@ -2,11 +2,11 @@
 
 Code outside this package imports only the names below. The modules inside are
 private: ``_atomic_io`` writes files so a crash never leaves half of one,
-``_file_lock`` serializes writers across processes, ``_checkpoints`` keeps the
-copies that undo restores, ``_migrations`` upgrades SQLite schemas,
-``_damaged_databases`` finds a damaged one and moves it aside, ``_full_text`` sets how
-SQLite searches text, ``_files`` stores and scans uploaded files, and ``_file_text`` reads
-their text.
+``_file_lock`` serializes writers across processes, ``_live_marks`` shows them what a
+running process holds, ``_checkpoints`` keeps the copies that undo restores,
+``_migrations`` upgrades SQLite schemas, ``_damaged_databases`` finds a damaged one and
+moves it aside, ``_full_text`` sets how SQLite searches text, ``_files`` stores and scans
+uploaded files, and ``_file_text`` reads their text.
 """
 
 from typing import TYPE_CHECKING
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         atomic_write_chunks,
         atomic_write_json,
         atomic_write_text,
+        deleting,
         quarantine_corrupt_file,
     )
     from hachi.core.storage._checkpoints import CheckpointManager
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
         is_damaged_database,
         set_aside_database,
     )
-    from hachi.core.storage._file_lock import file_lock
+    from hachi.core.storage._file_lock import NotWritableError, file_lock, lock_to_replace
     from hachi.core.storage._file_spool import FileTooLargeError
     from hachi.core.storage._file_text import (
         DamagedFileError,
@@ -62,6 +63,7 @@ if TYPE_CHECKING:
         split_unspaced,
         split_unspaced_words,
     )
+    from hachi.core.storage._live_marks import LiveMarks
     from hachi.core.storage._migrations import apply_migrations
 
 _EXPORTS = {
@@ -69,12 +71,15 @@ _EXPORTS = {
     "atomic_write_chunks": "_atomic_io",
     "atomic_write_json": "_atomic_io",
     "atomic_write_text": "_atomic_io",
+    "deleting": "_atomic_io",
     "quarantine_corrupt_file": "_atomic_io",
     "CheckpointManager": "_checkpoints",
     "is_damage": "_damaged_databases",
     "is_damaged_database": "_damaged_databases",
     "set_aside_database": "_damaged_databases",
+    "NotWritableError": "_file_lock",
     "file_lock": "_file_lock",
+    "lock_to_replace": "_file_lock",
     "FileTooLargeError": "_file_spool",
     "DamagedFileError": "_file_text",
     "UnreadableFileError": "_file_text",
@@ -103,6 +108,7 @@ _EXPORTS = {
     "read_words": "_full_text",
     "split_unspaced": "_full_text",
     "split_unspaced_words": "_full_text",
+    "LiveMarks": "_live_marks",
     "apply_migrations": "_migrations",
 }
 
@@ -116,8 +122,10 @@ __all__ = [
     "FileMetaStore",
     "FilePipeline",
     "FileTooLargeError",
+    "LiveMarks",
     "LocalStorageProvider",
     "NoOpScanner",
+    "NotWritableError",
     "ScanResult",
     "StorageProvider",
     "UnreadableFileError",
@@ -128,6 +136,7 @@ __all__ = [
     "atomic_write_json",
     "atomic_write_text",
     "decode_text",
+    "deleting",
     "describe_readable_files",
     "extract_text",
     "file_lock",
@@ -138,6 +147,7 @@ __all__ = [
     "is_damaged_database",
     "is_document",
     "is_picture",
+    "lock_to_replace",
     "match_any_word",
     "quarantine_corrupt_file",
     "read_lines",

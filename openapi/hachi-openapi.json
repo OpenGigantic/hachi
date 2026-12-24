@@ -4502,7 +4502,7 @@
           "runs"
         ],
         "summary": "Wake a WAITING run",
-        "description": "Wake a WAITING run by resolving its wait condition.\n\nEnqueues a durable ``resume_run`` job on the process-level job queue\n(ADR-0004) when wired, falling back to inline execution in bare\ncontrol-plane test harnesses.\n\nReturns ``{\"status\": \"waking\", \"run_id\": \"...\"}``. If the run is not WAITING,\nreturns 409.",
+        "description": "Wake a WAITING run by resolving its wait condition.\n\nThe run goes on in its own conversation, with ``result`` as what it waited for, and\nis ``completed`` when that turn has finished. If something cuts the turn off, such as\na stop, a spending limit, a failed model call, or a crash, the run is ``waiting``\nagain and its ``detail`` says why. Hachi doesn't repeat it by itself, because the\nturn can have done a part of the task. Wake the run once more to go on: the model\nis then told to check what is already done.\n\nEnqueues a durable ``resume_run`` job on the process-level job queue\n(ADR-0004) when wired, falling back to inline execution in bare\ncontrol-plane test harnesses.\n\nA run that waits for a time needs no wake: it goes on then, or at the next start of\nHachi if that is later.\n\nIf several Hachi share a home, the one that has the chat open carries on the task.\nIf none has, any of them does it that serves chats.\n\nReturns ``{\"status\": \"waking\", \"run_id\": \"...\"}``. If the run is not WAITING,\nreturns 409. Closing a chat is final, so the wake of a task in a closed chat gets a\n409 too, and cancels the run.",
         "operationId": "post_run_wake_runs__run_id__wake_post",
         "parameters": [
           {
@@ -5492,7 +5492,7 @@
           "caps_notice"
         ],
         "title": "DailySpendResponse",
-        "description": "Today's spending and the caps in force for new conversations.\n\nAttributes:\n    spent_usd: What Hachi spent today, by the local date.\n    daily_cap_usd: The cap for one day, or None without one.\n    task_cap_usd: The cap for one task, or None without one.\n    date: Today's date in ISO format.\n    caps: Every cap in force, by its name in ``[limits]``.\n    cap_variables: The environment variable behind each cap that the settings don't have.\n    caps_notice: Why a variable can't be used, or None."
+        "description": "Today's spending and the caps in force for new conversations.\n\nAttributes:\n    spent_usd: What Hachi spent today, by the UTC date.\n    daily_cap_usd: The cap for one day, or None without one.\n    task_cap_usd: The cap for one task, or None without one.\n    date: Today's UTC date in ISO format.\n    caps: Every cap in force, by its name in ``[limits]``.\n    cap_variables: The environment variable behind each cap that the settings don't have.\n    caps_notice: Why a variable can't be used, or None."
       },
       "ErasedMessages": {
         "properties": {
@@ -5938,7 +5938,7 @@
         },
         "type": "object",
         "title": "LimitsSettings",
-        "description": "Per-session / per-turn / per-day safety caps (None = unlimited).\n\nMirrors the optional ``[limits]`` TOML section that the gateway orchestrator\nreads and the execution loop enforces, so a cap set via\n``hachi config-set session_cost_cap_usd`` is actually honored at runtime\n(rather than written to a key nothing reads).\n\nField semantics:\n    max_daily_cost_usd:   Rolling calendar-day total spend cap (local date).\n                          Exposed to the frontend as ``daily_cap_usd``.\n    max_session_cost_usd: Per-individual-session cumulative cap.\n    max_turn_cost_usd:    Per-turn cap (frontend: ``per_task_cap_usd``).\n    max_session_tokens:   Per-session token limit.\n    max_turn_tokens:      Per-turn token limit."
+        "description": "Per-session / per-turn / per-day safety caps (None = unlimited).\n\nMirrors the optional ``[limits]`` TOML section that the gateway orchestrator\nreads and the execution loop enforces, so a cap set via\n``hachi config-set session_cost_cap_usd`` is actually honored at runtime\n(rather than written to a key nothing reads).\n\nField semantics:\n    max_daily_cost_usd:   Total spend cap for one calendar day (UTC).\n                          Exposed to the frontend as ``daily_cap_usd``.\n    max_session_cost_usd: Per-individual-session cumulative cap.\n    max_turn_cost_usd:    Per-turn cap (frontend: ``per_task_cap_usd``).\n    max_session_tokens:   Per-session token limit.\n    max_turn_tokens:      Per-turn token limit."
       },
       "McpRegisterRequest": {
         "properties": {
@@ -6733,6 +6733,7 @@
           "cancelled",
           "suspended",
           "cut_off",
+          "window_full",
           "broken_off"
         ],
         "title": "TurnOutcome",

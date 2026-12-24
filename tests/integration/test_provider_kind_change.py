@@ -26,7 +26,7 @@ def _named(server: ModelServer) -> str:
 def test_another_kind_does_not_take_over_the_old_address(
     chosen: ModelServer, kind: str, name: str
 ) -> None:
-    """BB-620: the page sent the old address along, and the old server got the new key."""
+    """BB-620, BB-697: the old address was sent along, and its server got the new key."""
     configure(chosen, "openai-compatible", "mine", more=_named(chosen))
     before = get_hachi_paths().global_config_toml.read_text()
     form = {"kind": kind, "model": "new", "base_url": f"{chosen.url}/v1/", "api_key": NEW_KEY}
@@ -34,9 +34,11 @@ def test_another_kind_does_not_take_over_the_old_address(
     with run_gateway() as gateway:
         saved = gateway.http.put(f"/config/providers/{name}", json=form)
         also = gateway.http.put("/config/provider", json={"provider": form})
+        plan = {"tier": "recommended", "answers": {"provider": form}}
+        setup = gateway.http.post("/setup/apply", json={"plan": plan})
         gateway.say(gateway.open_session(), "Hello")
 
-    assert (saved.status_code, also.status_code) == (400, 400)
+    assert (saved.status_code, also.status_code, setup.status_code) == (400, 400, 400)
     assert "belongs to the provider you are replacing" in saved.json()["message"]
     assert get_hachi_paths().global_config_toml.read_text() == before
     assert {key for _model, key in chosen.chats} == {OWN_KEY}

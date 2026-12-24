@@ -149,9 +149,10 @@ def ensure_workspace() -> None:
 
     # Create canonical TOML config if it doesn't exist. Environment variables apply on
     # every load, so the file holds only defaults, and no provider until one is chosen.
-    with lock_settings(paths):
-        if not paths.global_config_toml.exists():
-            write_global_config(default_config(), paths=paths)
+    if not paths.global_config_toml.exists():
+        with lock_settings(paths):
+            if not paths.global_config_toml.exists():  # Another program may have been first.
+                write_global_config(default_config(), paths=paths)
 
 
 # ==========================================
@@ -296,6 +297,7 @@ def run_permissions_wizard(console: Console, *, from_scratch: bool = False) -> s
 
     Raises:
         SettingsFileError: If settings.toml can't be read. Nothing is saved then.
+        GrantError: If the permissions file can't be changed. Nothing is saved then.
     """
     from rich.panel import Panel
     from rich.prompt import Prompt
@@ -372,14 +374,9 @@ def run_permissions_wizard(console: Console, *, from_scratch: bool = False) -> s
             custom_paths = [p.strip() for p in path_input.split(",") if p.strip()]
 
     permissions_file = get_permissions_file()
-    if from_scratch:
-        # The old rules stay if the new ones can't be saved.
-        new_file = permissions_file.with_suffix(".new")
-        new_file.unlink(missing_ok=True)
-        save_permission_tier(tier, custom_paths, permissions_file=new_file)
-        new_file.replace(permissions_file)
-    else:
-        save_permission_tier(tier, custom_paths, permissions_file=permissions_file)
+    save_permission_tier(
+        tier, custom_paths, permissions_file=permissions_file, from_scratch=from_scratch
+    )
 
     # Confirmation
     info = TIER_INFO[tier]

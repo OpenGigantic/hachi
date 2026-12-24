@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
+import httpx
 import pytest
 from typer.testing import CliRunner
 
@@ -12,6 +14,7 @@ from hachi.cli.main import app
 from hachi.core.config import load_effective_config
 from hachi.gateway.orchestrator import AgentSession
 from hachi.gateway.provider_admin import add_or_update_provider, list_providers
+from tests.integration.gateway_restarts import Gateway, run_gateway
 from tests.integration.model_server import OWN_KEY, ModelServer, configure
 
 Boot = Callable[[], AgentSession]
@@ -115,3 +118,66 @@ def test_the_provider_form_keeps_a_header_whose_value_it_hides(
 
     kept = {} if moves else OWN
     assert load_effective_config().provider.headers == {**kept, "X-New": "typed"}
+
+
+def _send_provider(gateway: Gateway, route: str, provider: dict[str, Any]) -> httpx.Response:
+    """Change the provider through one of the two routes that take a part of its settings."""
+    if route == "/setup/apply":
+        plan = {"tier": "recommended", "answers": {"provider": provider}}
+        return gateway.http.post(route, json={"plan": plan})
+    return gateway.http.put(route, json={"provider": provider})
+
+
+ROUTES = pytest.mark.parametrize("route", ["/config/provider", "/setup/apply"])
+
+
+@pytest.mark.usefixtures("decoy")
+@ROUTES
+@pytest.mark.parametrize(
+    "sent", [{}, {"X-Tenant": "***"}, None], ids=["none", "hidden", "left-out"]
+)
+def test_a_new_address_does_not_get_the_headers_of_the_old_one(
+    chosen: ModelServer,
+    start_server: Callable[[], ModelServer],
+    route: str,
+    sent: dict[str, str] | None,
+) -> None:
+    """BB-696: the new server got the values that were entered for the old one."""
+    configure(chosen, "openai-compatible", "old")
+    other = start_server()
+    provider = {"model": "new", "base_url": f"{other.url}/v1"}
+    provider |= {} if sent is None else {"headers": sent}
+
+    with run_gateway() as gateway:
+        saved = _send_provider(gateway, route, provider)
+        gateway.say(gateway.open_session(), "Hello")
+
+    assert saved.status_code == 200, saved.text
+    assert {request["tenant"] for request in other.requests} == {None}
+    assert load_effective_config().provider.headers == {}
+
+
+@pytest.mark.usefixtures("decoy")
+@ROUTES
+def test_a_hidden_header_of_the_same_server_keeps_its_value(
+    chosen: ModelServer, route: str
+) -> None:
+    """BB-696: setup saved the mask as the value, and the other route ignored new headers."""
+    configure(chosen, "openai-compatible", "old")
+
+    with run_gateway() as gateway:
+        _send_provider(gateway, route, {"headers": {"X-Tenant": "***", "X-New": "typed"}})
+
+    assert load_effective_config().provider.headers == {**OWN, "X-New": "typed"}
+
+
+@pytest.mark.usefixtures("decoy")
+@ROUTES
+def test_headers_that_are_no_mapping_are_refused(chosen: ModelServer, route: str) -> None:
+    configure(chosen, "openai-compatible", "old")
+
+    with run_gateway() as gateway:
+        answer = _send_provider(gateway, route, {"headers": ["X-New"]})
+
+    assert answer.status_code == 400, answer.text
+    assert load_effective_config().provider.headers == OWN

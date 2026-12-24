@@ -16,6 +16,8 @@ from hachi.gateway.openai_errors import ChatCompletionError
 from hachi.gateway.schemas.openai import OpenAIMessage
 
 _INSTRUCTIONS = "[Instructions from the app that sends this conversation]"
+# It comes between them and the first question, which both are the user's messages.
+_INSTRUCTIONS_READ = "Understood."
 # Model providers expect the user to speak first.
 _ASSISTANT_FIRST = "[The conversation starts with the assistant]"
 _GO_ON = "Continue your last message."
@@ -43,6 +45,8 @@ def read_conversation(messages: list[OpenAIMessage]) -> Conversation:
     turns = [turn for message in messages if (turn := _read_message(message, calls)).content]
     prompt = _GO_ON if turns[-1].role == "assistant" else str(turns.pop().content)
     history = _merge(turns)
+    if history and _is_instructions(history[-1]):
+        history.append(Message(role="assistant", content=_INSTRUCTIONS_READ))
     if history and history[0].role == "assistant":
         history.insert(0, Message(role="user", content=_ASSISTANT_FIRST))
     return Conversation(tuple(history), prompt)
@@ -89,11 +93,25 @@ def _text(message: OpenAIMessage) -> str:
     return " ".join(parts).strip()
 
 
+def _is_instructions(turn: Message) -> bool:
+    return turn.role == "user" and str(turn.content).startswith(_INSTRUCTIONS)
+
+
+def _is_question(turn: Message) -> bool:
+    return turn.role == "user" and not _is_instructions(turn)
+
+
 def _merge(turns: Iterable[Message]) -> list[Message]:
-    """Join neighbors of the same role, because some model servers reject them."""
+    """Join neighbors of the same role, because some model servers reject them.
+
+    Instructions stay a message of their own, so the beginning of the conversation is the same
+    in each request, and the provider can cache it.
+    """
     merged: list[Message] = []
     for turn in turns:
-        if merged and merged[-1].role == turn.role:
+        if merged and _is_instructions(merged[-1]) and _is_question(turn):
+            merged += [Message(role="assistant", content=_INSTRUCTIONS_READ), turn]
+        elif merged and merged[-1].role == turn.role:
             text = f"{merged[-1].content}\n\n{turn.content}"
             merged[-1] = Message(role=turn.role, content=text)
         else:

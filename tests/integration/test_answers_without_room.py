@@ -35,7 +35,7 @@ def test_a_full_context_window_is_named(chosen: ModelServer, boot: Boot) -> None
 
     reply = boot().chat("Prove it.")
 
-    assert turn_outcome(reply) is TurnOutcome.BROKEN_OFF
+    assert turn_outcome(reply) is TurnOutcome.WINDOW_FULL
     assert reply.startswith("The first half\n\n")
     assert "Go on in a new chat." in reply
 
@@ -46,7 +46,7 @@ def test_a_full_context_window_without_any_text_is_named_too(
     configure(chosen, "anthropic", "own-model")
     chosen.answer, chosen.stop_reason = "", "model_context_window_exceeded"
 
-    assert turn_outcome(boot().chat("Prove it.")) is TurnOutcome.BROKEN_OFF
+    assert turn_outcome(boot().chat("Prove it.")) is TurnOutcome.WINDOW_FULL
 
 
 def test_a_sub_agent_without_room_for_an_answer_reports_an_error(

@@ -25,6 +25,7 @@ from hachi.core.config import (
 )
 from hachi.core.llm import _provider_reply
 from hachi.core.llm import _tool_call_metadata as _tc_meta
+from hachi.core.llm._answer_end import OUT_OF_ROOM
 from hachi.core.llm._answer_wait import CONNECT_SECONDS, AnthropicHttpClient, ModelHttpClient
 from hachi.core.llm._anthropic_access import KeyNames, require_own_key, resolve_anthropic_access
 from hachi.core.llm._claude_prompt import claude_prompt
@@ -358,11 +359,11 @@ class AnthropicClient(BaseLLMClient):
         # BB-113: the SDK parses streamed tool input with jiter partial_mode, so a
         # tool_use cut off by max_tokens looks like a valid (but incomplete) dict.
         # Only the LAST block can be the truncated one; earlier ones are complete.
-        if getattr(msg, "stop_reason", None) == "max_tokens" and tool_calls:
+        if getattr(msg, "stop_reason", None) in OUT_OF_ROOM and tool_calls:
             last_block = msg.content[-1]
             if last_block.type == "tool_use":
                 tool_calls[-1].parse_error = (  # BB-113
-                    "truncated: the response hit the max_tokens output limit before this "
+                    "truncated: the response hit max_tokens or the context limit before this "
                     "tool call's arguments were complete, so it was NOT executed. Retry "
                     "with smaller arguments (e.g. split a large write into several calls)."
                 )
@@ -414,8 +415,7 @@ class AnthropicClient(BaseLLMClient):
         final_msg: Any = None
         with self.client.messages.stream(**kwargs) as stream:
             yield from stream.text_stream
-            final_msg = stream.get_final_message()
-        _provider_reply.require_stop_reason(final_msg, self.client.base_url)
+            final_msg = _provider_reply.read_whole_message(stream, self.client.base_url)
         return self._parse_message(final_msg)
 
     def list_models(self) -> list[str]:
@@ -660,7 +660,8 @@ class OpenAICompatibleClient(BaseLLMClient):
         response = self._http.post(
             f"{self.base_url}/chat/completions", headers=headers, json=payload
         )
-        response.raise_for_status()
+        if blocked := _provider_reply.read_filter_reason(response):
+            return LLMResponse(stop_reason="content_filter", refusal=blocked)
         data = response.json()
 
         choices = data.get("choices", [])
@@ -705,23 +706,14 @@ class OpenAICompatibleClient(BaseLLMClient):
         tc_acc: dict[int, dict[str, Any]] = {}
         final_usage: TokenUsage = TokenUsage()
         final_stop_reason: str | None = None
-        check = _provider_reply.StreamedReplyCheck(self.base_url)
+        reply = _provider_reply.StreamedReply(self.base_url)
 
         with self._http.stream(
             "POST", f"{self.base_url}/chat/completions", headers=headers, json=payload
         ) as resp:
-            resp.read() if resp.is_error else None
-            resp.raise_for_status()
-            for line in resp.iter_lines():
-                if not check.is_event(line):
-                    continue
-                data_str = line[6:]
-                if data_str.strip() == "[DONE]":
-                    break
-                data = check.read_part(data_str)
-                if data is None:
-                    continue
-
+            if blocked := _provider_reply.read_filter_reason(resp):
+                return LLMResponse(stop_reason="content_filter", refusal=blocked)
+            for data in reply.read_parts(resp.iter_lines()):
                 # Token usage sometimes arrives in the final chunk
                 if "usage" in data and data["usage"]:
                     final_usage = self._usage_from_openai(data["usage"])
@@ -743,7 +735,6 @@ class OpenAICompatibleClient(BaseLLMClient):
                 # Tool-call fragments (BB-241: preserve extra_content across deltas)
                 for tc_delta in delta.get("tool_calls", []) or []:
                     _tc_meta.merge_stream_tool_call_delta(tc_acc, tc_delta)
-            check.finish()
 
         # Reconstruct full tool calls. BB-54: truncated/malformed argument JSON
         # (e.g. a max_tokens cutoff mid-tool-call) must NOT silently become

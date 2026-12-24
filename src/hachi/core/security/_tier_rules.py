@@ -39,15 +39,24 @@ def read_rules(path: Path) -> Rules:
 
     A missing file, or one that can't be parsed, has no sections, and so the strictest tier.
     """
-    from hachi.og_engine.parser import parse_og_file
-
     if not path.exists():
         return {}
     try:
-        return {node.name: PermissionNode(node.config) for node in parse_og_file(str(path)).nodes}
+        return parse_rules(path.read_text(encoding="utf-8"))
     except Exception as exc:  # A file nobody can read must not stop Hachi; it only restricts it.
         logger.error("Failed to parse device permissions: %s", exc)
         return {}
+
+
+def parse_rules(text: str) -> Rules:
+    """Read each section of the *text* of a permissions file.
+
+    Raises:
+        ValueError: If it can't be parsed.
+    """
+    from hachi.og_engine.parser import parse_og_text
+
+    return {node.name: PermissionNode(node.config) for node in parse_og_text(text, "").nodes}
 
 
 def tier_of(rules: Rules, defaults: Defaults) -> str:
@@ -73,6 +82,13 @@ def limit_rules(rules: Rules, at_most: Iterable[str], defaults: Defaults) -> Rul
 def split_items(value: str) -> list[str]:
     """Split a comma-separated rule into its items."""
     return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def read_back(item: str) -> list[str]:
+    """Return the items that a permissions file gives back after *item* is saved in a list."""
+    text = item.encode("utf-8", "replace").decode("utf-8")
+    rules = parse_rules(f"::node[section]\n::config\nitems={text}\n")
+    return split_items(rules["section"].config.get("items", ""))
 
 
 def add_items(value: str, more: str) -> str:

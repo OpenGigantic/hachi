@@ -9,8 +9,9 @@ from rich.console import Console
 from rich.markup import escape
 
 from hachi.cli.first_run import _load_usable_settings
-from hachi.core.config import get_hachi_paths, remove_mcp_server_setting
+from hachi.core.config import SettingsFileError, get_hachi_paths, remove_mcp_server_setting
 from hachi.core.mcp import configured_servers
+from hachi.core.storage import deleting
 
 console = Console()
 errors = Console(stderr=True)
@@ -194,10 +195,13 @@ def mcp_remove(
             console.print("[dim]Aborted.[/dim]")
             raise typer.Exit(0)
 
-    # The switch of a server with a file of its own has no use without the file.
-    was_own = target.exists()
-    target.unlink(missing_ok=True)
-    remove_mcp_server_setting(name, get_hachi_paths(), with_switch=was_own)
+    try:
+        with deleting(target) as had_file:
+            # The switch of a server with a file of its own has no use without the file.
+            remove_mcp_server_setting(name, get_hachi_paths(), with_switch=had_file)
+    except (OSError, SettingsFileError) as exc:
+        console.print(f"[red]Nothing was removed:[/red] {escape(str(exc))}", soft_wrap=True)
+        raise typer.Exit(1) from exc
     console.print(
         f"[green]Removed[/green] {name} from {' and '.join(places)}\n"
         "[dim]Chats that are open keep it until you restart Hachi.[/dim]"

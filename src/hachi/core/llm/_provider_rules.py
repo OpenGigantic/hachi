@@ -58,6 +58,11 @@ def advise_on_refusal(status_code: int, reason: str) -> str:
         status_code: The HTTP status of the answer.
         reason: What the provider said.
     """
+    if status_code == httpx.codes.NOT_FOUND and "model" not in reason.lower():
+        return (
+            "Check provider.base_url in settings.toml. The address of most OpenAI-compatible "
+            "servers ends in /v1."
+        )
     if status_code == httpx.codes.NOT_FOUND:
         problem = "Providers remove old models."
     elif status_code == httpx.codes.BAD_REQUEST and "reasoning_effort" in reason:

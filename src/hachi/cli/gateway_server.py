@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -16,6 +17,7 @@ from rich.panel import Panel
 from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import _apply_quick_setup_if_needed, _pre_flight_check
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, resident_worker, set_active_runtime
+from hachi.cli.open_files import allow_open_files
 from hachi.cli.stop_signals import finish_first, ignore_repeats, stop_as_with_ctrl_c
 from hachi.core.config import (
     default_api_key_env_for,
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
     from hachi.jobs.queue import JobQueue, ResidentWorkerThread
 
 console = Console()
+logger = logging.getLogger(__name__)
 
 #: How long one readiness request may take before the probe retries, in seconds.
 _READINESS_REQUEST_TIMEOUT_SECONDS = 2.0
@@ -395,6 +398,7 @@ def _start_gateway_server(
     # _resolve_gateway_auth_token already raises OSError for non-loopback without a token,
     # but we call it here unconditionally so the error is clear and happens pre-server-start.
     auth_token = _resolve_gateway_auth_token(host)
+    allow_open_files()
     runtime = _InProcessGatewayRuntime() if attach_runtime else None
     # When resuming, capture the session id so the first on_connect call replays it.
     if runtime is not None and resume_session_id is not None:
@@ -404,8 +408,9 @@ def _start_gateway_server(
     if runtime is not None:
         set_active_runtime(runtime)
 
+    plane = _build_gateway_control_plane(runtime=runtime, support=support)
     server = GatewayHTTPServer(
-        _build_gateway_control_plane(runtime=runtime, support=support),
+        plane,
         host=host,
         port=port,
         auth_token=auth_token,
@@ -418,8 +423,17 @@ def _start_gateway_server(
         raise
     if runtime is not None:
         runtime.start_schedules()
+        _start_wake_worker(plane)
 
     return server, f"http://{host}:{bound_port}", runtime
+
+
+def _start_wake_worker(plane: GatewayControlPlane) -> None:
+    """Start the wake queue's worker, because no chat may be open when a task's time comes."""
+    try:
+        plane.resolve_wake_queue()
+    except (sqlite3.Error, OSError):  # Hachi starts without it.
+        logger.warning("Could not start the worker for tasks that wait", exc_info=True)
 
 
 def _bind_runtime_wake_queue(cp: GatewayControlPlane, runtime: _InProcessGatewayRuntime) -> None:

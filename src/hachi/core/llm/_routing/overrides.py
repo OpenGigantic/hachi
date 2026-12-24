@@ -27,7 +27,9 @@ _UNKNOWN = ModelDescriptor(
 
 
 def read_overrides(
-    entries: Iterable[object], find: Callable[[str], ModelDescriptor | None]
+    entries: Iterable[object],
+    find: Callable[[str], ModelDescriptor | None],
+    warn: Callable[[str], None] = logger.warning,
 ) -> Iterator[ModelDescriptor]:
     """Yield the model that each entry describes, and warn about an entry with a mistake.
 
@@ -37,15 +39,19 @@ def read_overrides(
     Args:
         entries: The tables in the settings file.
         find: Returns what Hachi knows about a model, by its id.
+        warn: Takes one line for each mistake.
     """
     for entry in entries:
         if not isinstance(entry, dict) or not entry.get("id"):
-            logger.warning("%s: skipping an entry, because it needs an id", SETTING)
+            warn(f"{SETTING}: skipping an entry, because it needs an id")
             continue
         merged = {**_as_entry(find(str(entry["id"])) or _UNKNOWN), **entry}
         if ("input_per_mtok" in merged) != ("output_per_mtok" in merged):
-            logger.warning("%s: a price for %r needs both rates", SETTING, entry["id"])
-        described = parse_entry(merged, SETTING)
+            warn(
+                f"{SETTING}: the price for {entry['id']!r} has no effect. It needs both "
+                "input_per_mtok and output_per_mtok"
+            )
+        described = parse_entry(merged, SETTING, warn)
         if described is not None:
             yield described
 

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from hachi.core.agent._turn_outcome import TurnOutcome, stop_detail, turn_outcome
+from hachi.core.agent._turn_outcome import (
+    TurnOutcome,
+    stop_detail,
+    turn_outcome,
+    unquote_markers,
+)
 
 _HAPPENED = {
     TurnOutcome.EMPTY: "The model sent an empty reply.",
@@ -23,13 +28,19 @@ _HAPPENED = {
     TurnOutcome.CANCELLED: "The task was stopped before it was finished.",
     TurnOutcome.SUSPENDED: "The task is waiting for something before it can go on.",
     TurnOutcome.CUT_OFF: "The reply is cut off, because the model reached its output limit.",
+    TurnOutcome.WINDOW_FULL: (
+        "The reply is cut off, because the conversation filled the model's context window."
+    ),
     TurnOutcome.BROKEN_OFF: "The reply is incomplete, because it broke off before the end.",
 }
 
 # What to do next in a chat. A reply that is cut off or broke off says it itself.
 _NEXT_IN_A_CHAT = {
     TurnOutcome.EMPTY: "Send the message again, or choose another model in the settings.",
-    TurnOutcome.DECLINED: "Say it in other words, or choose another model in the settings.",
+    TurnOutcome.DECLINED: (
+        "Say it in other words, or choose another model in the settings. "
+        "If it declines the next message too, start a new chat."
+    ),
     TurnOutcome.SPENDING_LIMIT: "",  # The detail says which limit to raise.
     TurnOutcome.STEP_LIMIT: "Reply 'continue' to go on from there, or give it a smaller task.",
     TurnOutcome.TIME_LIMIT: "Reply 'continue' to go on from there, or give it a smaller task.",
@@ -53,6 +64,16 @@ class TurnEnding:
     text: str
     notice: str = ""
 
+    @property
+    def cause(self) -> str:
+        """Why the turn didn't finish its task, without what a chat should reply.
+
+        It is empty for a finished turn. Only the notice of a spending limit names a setting,
+        so that one is the cause as it is.
+        """
+        names_setting = self.outcome is TurnOutcome.SPENDING_LIMIT
+        return self.notice if names_setting else what_happened(self.outcome)
+
     def as_one_text(self) -> str:
         """Return the text and the notice together, for a chat that shows only text."""
         return "\n\n".join(filter(None, (self.text.strip(), self.notice)))
@@ -67,7 +88,7 @@ def read_ending(reply: str) -> TurnEnding:
     """Split the reply that the execution loop returned into what a chat shows."""
     outcome = turn_outcome(reply)
     if outcome not in _NEXT_IN_A_CHAT:
-        return TurnEnding(outcome, reply)
+        return TurnEnding(outcome, unquote_markers(reply))
     detail, text = stop_detail(reply, outcome)
     sentences = (what_happened(outcome), _as_sentence(detail), _NEXT_IN_A_CHAT[outcome])
     return TurnEnding(outcome, text, " ".join(filter(None, sentences)))

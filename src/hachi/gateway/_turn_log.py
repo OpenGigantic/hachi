@@ -60,7 +60,8 @@ def log_turn(
     """Save a turn's messages, and let the memory learn from what the user typed.
 
     A turn in which the user made Hachi forget something isn't learned from, because its
-    message names what to forget. Neither is one that the model declined.
+    message names what to forget. Neither is one that the model declined, and the facts that
+    its tools added go too: each request that recalls them could be declined (BB-693).
 
     Args:
         turn: The turn.
@@ -78,12 +79,19 @@ def log_turn(
     is_declined = turn_outcome(turn.answer) is TurnOutcome.DECLINED
     if is_declined:
         store.turns.mark_declined(session_id)
-    if typed_id is None or is_declined:
-        return
-    if turn.changes.has_forgotten:
+        _forget_added(turn, provider)
+    if typed_id is not None and turn.changes.has_forgotten:
         store.turns.forget(session_id, typed_id)
+        return
+    if typed_id is None or is_declined:
         return
     if provider is not None:
         for fact_id in turn.changes.saved:
             provider.add_fact_source(fact_id, FactSource(session_id, typed_id))
     memory.queue_fact_extraction(turn.message, session_id=session_id, message_id=typed_id)
+
+
+def _forget_added(turn: FinishedTurn, provider: MemoryProvider | None) -> None:
+    if provider is not None:
+        for fact_id in turn.changes.added:
+            provider.forget_fact(fact_id)

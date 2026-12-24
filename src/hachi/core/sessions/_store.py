@@ -22,7 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.config import get_hachi_paths
-from hachi.core.sessions import _modality_spend, _open, _session_links, _turn_search
+from hachi.core.sessions import _modality_spend, _open, _saved_costs, _session_links, _turn_search
+from hachi.core.sessions._forgotten import MAX_MESSAGE_CHARS
 
 logger = logging.getLogger(__name__)
 
@@ -110,9 +111,9 @@ class SessionStore:
                 ON messages(session_id, id);
             -- idx_msg_content removed: leading-wildcard LIKE cannot use a B-tree index.
 
-            -- Daily spend ledger: one row per calendar date (ISO, e.g. "2026-06-22").
+            -- Daily spend ledger: one row per UTC date (ISO, e.g. "2026-06-22").
             -- Rows are only created when spend is first recorded for a date, so a
-            -- missing row is equivalent to 0.0.  Rollover is automatic: a new local
+            -- missing row is equivalent to 0.0.  Rollover is automatic: a new UTC
             -- date produces a fresh row without any explicit reset logic.
             CREATE TABLE IF NOT EXISTS daily_spend (
                 date        TEXT PRIMARY KEY,
@@ -160,6 +161,7 @@ class SessionStore:
         self._conn.commit()
         _modality_spend.ensure_modality_spend_table(self._conn)
         self._migrate_schema()
+        _saved_costs.repair_saved_costs(self._conn)
         self.turns = _turn_search.TurnStore(self._conn, self._lock)
         self.links = _session_links.SessionLinks(self._conn, self._lock)
 
@@ -380,9 +382,8 @@ class SessionStore:
         concurrent writers never lose a write.
 
         Args:
-            date_str: ISO date string, e.g. ``"2026-06-22"`` (from
-                ``datetime.date.today().isoformat()``).
-            delta_usd: The per-turn cost increment (positive float, USD).  Zero or
+            date_str: The UTC date as an ISO string, e.g. ``"2026-06-22"``.
+            delta_usd: The cost to add (positive float, USD).  Zero or
                 negative values are silently ignored to guard against accounting glitches.
         """
         if delta_usd <= 0:
@@ -406,7 +407,7 @@ class SessionStore:
         """Return the accumulated spend in USD for *date_str*, or 0.0 if no row exists.
 
         Args:
-            date_str: ISO date string, e.g. ``"2026-06-22"``.
+            date_str: The UTC date as an ISO string, e.g. ``"2026-06-22"``.
 
         Returns:
             Cumulative spend for the requested date in US dollars.
@@ -504,7 +505,8 @@ class SessionStore:
         This is the core record of the eval loop: a durable, queryable record of what the
         user asked, what Hachi answered, which tools/memories it used, the model, and the
         per-turn cost, so turns can be rated, mined for failures, audited, and used as a regression
-        baseline. ``tool_calls`` and ``memory_hits`` are stored as JSON arrays.
+        baseline. ``tool_calls`` and ``memory_hits`` are stored as JSON arrays. The texts are cut
+        as in :meth:`log_message`, because a digest looks a turn's message up by its text.
         """
         row_id = str(uuid.uuid4())
         ts = datetime.datetime.now(datetime.UTC).isoformat()
@@ -518,8 +520,8 @@ class SessionStore:
                     session_id,
                     turn_id,
                     ts,
-                    user_input,
-                    agent_output,
+                    user_input[:MAX_MESSAGE_CHARS],
+                    agent_output[:MAX_MESSAGE_CHARS],
                     json.dumps(tool_calls or []),
                     json.dumps(memory_hits or []),
                     model_used,
@@ -688,7 +690,7 @@ class SessionStore:
         """
         now = datetime.datetime.now(datetime.UTC).isoformat()
         # Truncate very large tool outputs to prevent DB bloat.
-        content = content[:50_000] if content else ""
+        content = content[:MAX_MESSAGE_CHARS] if content else ""
 
         with self._lock:
             # Synchronous INSERT: an unknown session_id raises immediately (foreign-key
@@ -937,12 +939,6 @@ class SessionStore:
             row = self._conn.execute("SELECT COUNT(*) " + _BEFORE_CUTOFF, (cutoff_iso,)).fetchone()
             return int(row[0])
 
-    def read_ids_before(self, cutoff_iso: str) -> list[str]:
-        """Return the ids of the sessions that :meth:`delete_sessions_before` would delete."""
-        with self._lock:
-            rows = self._conn.execute("SELECT id " + _BEFORE_CUTOFF, (cutoff_iso,)).fetchall()
-        return [str(row[0]) for row in rows]
-
     def delete_sessions_before(self, cutoff_iso: str) -> int:
         """Delete all sessions that started before *cutoff_iso* and their messages.
 
@@ -1037,6 +1033,7 @@ class SessionStore:
                 self._flush_timer = None
         # Commit any rows inserted since the last commit before closing.
         self.flush_sync()
+        self.links.release()
         try:
             self._conn.close()
         except Exception:

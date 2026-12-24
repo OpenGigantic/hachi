@@ -26,9 +26,11 @@ from hachi.cli.gateway_server import (
     _resolve_gateway_auth_token,
     _run_gateway_http_server,
     _start_log_file,
+    _start_wake_worker,
     _wait_for_gateway_readiness,
     _wait_until_interrupted,
 )
+from hachi.cli.open_files import allow_open_files
 from hachi.cli.stop_signals import finish_first, ignore_repeats, stop_as_with_ctrl_c
 from hachi.core.config import read_env
 from hachi.gateway._startup import startup_timeout_seconds
@@ -88,12 +90,14 @@ def _start_serve_gateway(
         OSError: If the server cannot start or does not answer the readiness route.
     """
     auth_token = _resolve_gateway_auth_token(host)
+    allow_open_files()
     runtime = _InProcessGatewayRuntime(on_event=activity.on_event)
     # Publish the active runtime so resume.py can rehydrate cold-start sessions.
     set_active_runtime(runtime)
 
+    plane = _build_gateway_control_plane(runtime=runtime, support=runtime)
     server = GatewayHTTPServer(
-        _build_gateway_control_plane(runtime=runtime, support=runtime),
+        plane,
         host=host,
         port=port,
         auth_token=auth_token,
@@ -109,6 +113,7 @@ def _start_serve_gateway(
         set_active_runtime(None)
         raise
     runtime.start_schedules()
+    _start_wake_worker(plane)
     return server, base_url, runtime, auth_token
 
 

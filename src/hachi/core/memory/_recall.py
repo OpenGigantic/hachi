@@ -90,11 +90,13 @@ class MemorySources:
         provider: The memory provider with the saved facts, if the session has one.
         turns: The past messages, if sessions are kept.
         episodic_top_k: The most session digests to recall.
+        session_id: The session that recalls, whose own digest is left out.
     """
 
     provider: MemoryProvider | None
     turns: TurnSource | None
     episodic_top_k: int = 0
+    session_id: str | None = None
 
 
 def recall_for_message(
@@ -130,7 +132,9 @@ def recall_for_message(
         except sqlite3.Error:
             logger.warning("Searching past messages failed for this message", exc_info=True)
     # A digest says less than the messages, so it comes last and is the first to be left out.
-    digests = add_episodes([], sources.provider, message, sources.episodic_top_k)
+    digests = add_episodes(
+        [], sources.provider, message, sources.episodic_top_k, sources.session_id
+    )
     return items + _saved_items(digests, "session")
 
 

@@ -38,6 +38,9 @@ _NEXT_STEPS = {
     TurnOutcome.CUT_OFF: (
         "Raise agent.max_tokens in settings.toml, or run hachi run --continue and ask for the rest."
     ),
+    TurnOutcome.WINDOW_FULL: (
+        "Run hachi run --once with the rest as a new task, or give it a smaller one."
+    ),
     TurnOutcome.BROKEN_OFF: (
         "The reply says why. Run hachi run --continue and ask for the rest, or run the task again."
     ),

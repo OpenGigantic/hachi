@@ -6,10 +6,12 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from hachi.core.runtime import job_handlers
+from hachi.core.runtime.resume import can_resume
 from hachi.jobs import JobRegistry
 
 if TYPE_CHECKING:
     from hachi.core.events import EventBus
+    from hachi.jobs import Job
 
 
 def build_job_registry(event_bus: EventBus | None = None) -> JobRegistry:
@@ -24,8 +26,12 @@ def build_job_registry(event_bus: EventBus | None = None) -> JobRegistry:
     registry = JobRegistry()
     registry.register("extract_fact", job_handlers.retry_extract_fact)
     registry.register("generate_title", job_handlers.handle_generate_title)
-    registry.register("resume_run", job_handlers.handle_resume_run)
+    registry.register("resume_run", job_handlers.handle_resume_run, may_run=_may_resume)
     registry.register(
         "auto_extract", partial(job_handlers.handle_auto_extract, event_bus=event_bus)
     )
     return registry
+
+
+def _may_resume(job: Job) -> bool:
+    return can_resume(job.session_id)

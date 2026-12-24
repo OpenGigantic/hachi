@@ -9,6 +9,7 @@ from typing import Any
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.config import (
     OnboardingService,
+    ProviderSettings,
     ResolvedConfig,
     SettingsFileError,
     apply_connection_answers,
@@ -22,7 +23,7 @@ from hachi.core.config import (
     save_permission_tier,
     use_provider_in_force,
 )
-from hachi.core.security import create_default_secret_store, describe_access
+from hachi.core.security import GrantError, create_default_secret_store, describe_access
 from hachi.gateway.control_plane import GatewayProtocolError
 from hachi.gateway.provider_routing import (
     refuse_old_address,
@@ -57,6 +58,23 @@ def _show_tier_in_force(config: dict[str, Any]) -> None:
         tier_notice=permissions.notice,
         granted=asdict(describe_access(permissions.gate)),
     )
+
+
+def _connect(saved: ProviderSettings, answers: dict[str, Any], *, kind_changed: bool) -> None:
+    """Call :func:`apply_connection_answers`, and tell the client what it can't use."""
+    try:
+        apply_connection_answers(saved, answers, kind_changed=kind_changed)
+    except ValueError as exc:
+        raise GatewayProtocolError(str(exc)) from exc
+
+
+def _refuse_old_address_in(plan: dict[str, Any]) -> None:
+    """Stop a setup plan whose new provider would send its key to the old server (BB-697)."""
+    answers = plan.get("answers")
+    provider = answers.get("provider") if isinstance(answers, dict) else None
+    if isinstance(provider, dict):
+        saved = load_effective_config().provider
+        refuse_old_address(saved, str(provider.get("kind") or saved.kind), provider.get("base_url"))
 
 
 class _ConfigMixin(_RuntimeBase):
@@ -202,7 +220,7 @@ class _ConfigMixin(_RuntimeBase):
             kind_changed = new_kind != current_provider_kind
             if kind_changed and is_same_address(new_kind, answers.get("base_url"), None):
                 answers.setdefault("api_key_env", default_api_key_env_for(new_kind))
-            apply_connection_answers(config.provider, answers, kind_changed=kind_changed)
+            _connect(config.provider, answers, kind_changed=kind_changed)
 
             sync_routing_after_provider_switch(
                 config,
@@ -282,7 +300,7 @@ class _ConfigMixin(_RuntimeBase):
         if tier:
             try:
                 save_permission_tier(tier, permissions_file=get_permissions_file())
-            except (OSError, SettingsFileError) as exc:
+            except (GrantError, OSError, SettingsFileError) as exc:
                 raise GatewayProtocolError(f"the permission tier can't be saved: {exc}") from exc
             _show_tier_in_force(saved)
         if tier or ask_before:
@@ -393,6 +411,7 @@ class _ConfigMixin(_RuntimeBase):
             raise GatewayProtocolError("setup payload must be an object")
 
         service = OnboardingService()
+        _refuse_old_address_in(plan_payload)
         try:
             plan = service.apply_setup(plan_payload)
         except ValueError as exc:

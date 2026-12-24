@@ -801,7 +801,7 @@ class SubAgentRuntime:
 
             return SubAgentReport(
                 status=_finished_status(result, _turn_outcome.count_whole_steps(memory.history)),
-                summary=result if result.strip() else _NO_ANSWER,
+                summary=_turn_outcome.unquote_markers(result) if result.strip() else _NO_ANSWER,
                 role=self._role,
                 task=self._task,
                 iterations=self._count_iterations(memory),

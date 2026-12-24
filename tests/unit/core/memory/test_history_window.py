@@ -313,3 +313,35 @@ def test_the_model_is_asked_again_when_the_history_has_grown_again() -> None:
     assert "Notes: room 101." in _text(memory)
     assert "Notes: room 101 and more." in _text(memory)
     assert memory.estimate_token_count() < 2_000
+
+
+def _assert_roles_alternate(memory: MemoryManager) -> None:
+    """Check what the chat templates of some local models insist on."""
+    roles = [message.role for message in memory.history]
+    assert roles == [("user", "assistant")[at % 2] for at in range(len(roles))]
+
+
+@pytest.mark.parametrize("opening", ["Hello", "word " * 4_000], ids=["short", "long"])
+@pytest.mark.parametrize("steps", [0, 1, 3])
+def test_a_shortened_conversation_still_takes_turns(opening: str, steps: int) -> None:
+    """BB-690: a question came right after the checkpoint, which is the user's message too."""
+    memory = MemoryManager(max_active_messages=12, max_active_tokens=6_000)
+
+    memory.add_message(Message(role="user", content=opening))
+    for turn in range(30):
+        for number in range(steps):
+            _use_tool(memory, 10 * turn + number, "a room")
+        memory.add_message(Message(role="assistant", content="Noted."))
+        memory.add_message(Message(role="user", content=f"question {turn}"))
+        _assert_roles_alternate(memory)
+
+    assert "CONTEXT CHECKPOINT" in _text(memory)
+
+
+def test_a_conversation_with_notes_still_takes_turns() -> None:
+    memory = MemoryManager()
+    _read_until_asked(memory)
+
+    _reply(memory, "Notes: room 101, room 102.")
+
+    _assert_roles_alternate(memory)

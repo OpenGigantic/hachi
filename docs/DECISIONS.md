@@ -2878,3 +2878,43 @@ Why.
 Hachi can't know which provider the person chose, or what they allow it to spend, while the file can't be read.
 Not answering costs a minute, and a private text sent to the wrong company can't be taken back.
 A value of the wrong kind stopped these calls before this decision (BB-373), so both kinds of mistakes now act the same.
+
+## The daily ledger gets each call when it ends (2026-12-24)
+
+Found.
+A session wrote its cost to the daily ledger at the end of a turn, and the daily cap added only the session's own open turn.
+Four chats that ran at once spent $15.42 under a cap of $5, and three `hachi run` processes $11.44 (BB-670).
+
+Decided.
+The session's cost tracker saves the total after each call, in the session's row and in the ledger.
+The end of the turn saves the same total again, which adds nothing.
+A call now counts on the UTC day on which it ends, so a turn that goes on past midnight counts on both days.
+Before, all of it counted on the day the turn ended.
+The database keeps its tables, so an older Hachi can still open it.
+
+A call that is still running isn't counted.
+Each chat, and each sub-agent, that works at the same time can pass a cap by one call.
+
+Why.
+A reservation of the worst case before each call would close that gap.
+It would refuse calls that fit, because the estimate for a call with 8,192 tokens of output is many times its usual cost, and a crash would leave reservations behind that something has to remove.
+
+## Quiet chats rest, so a gateway can run for weeks (2026-12-24)
+
+Found.
+Every chat kept its agent until the client closed it, and the web UI never closes one.
+After 48 to 100 chats the gateway refused every new one until a restart (BB-702).
+
+Decided.
+At most 20 chats keep their agents.
+Before another one opens, the chat that was quiet the longest rests: its agent ends, as at a restart, and its next message starts another.
+That takes less than a tenth of a second, and the client's event stream goes on where it was.
+A chat that answers a message or waits for an approval doesn't rest.
+`HACHI_GATEWAY_MAX_SESSIONS` still limits the chats that are open at the same time, so a gateway whose chats all work refuses another one.
+
+What an agent keeps only in memory ends with it, such as an approval for the rest of the chat and a page that is open in its browser.
+The same happens when a setting is saved.
+
+Why.
+A chat that ends after some time needs a timer and a thread, and would still allow 100 chats in one hour.
+A lower limit alone would refuse new chats sooner.

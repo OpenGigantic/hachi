@@ -20,8 +20,8 @@ def record_session_spend(
 ) -> CostSnapshot:
     """Save the session's totals, and add what is new to today's ledger.
 
-    A session calls this after each turn and after its title, which can finish at the same
-    time. The ledger gets each dollar once (BB-368).
+    This runs after each call, and the calls of a turn, its sub-agents, and a title can end
+    at the same time. The ledger gets each dollar once (BB-368).
 
     Args:
         tracker: The session's cost tracker.
@@ -33,18 +33,43 @@ def record_session_spend(
     """
     scope = tracker.spend_scope
     scope.session_id = session_id
-    spent = tracker.snapshot()
-    store.record_session_cost(
-        session_id,
-        scope.earlier_tokens + spent.total_tokens,
-        scope.earlier_usd + spent.estimated_cost_usd,
-    )
-    scope.record_new_spend(
-        lambda: tracker.snapshot().estimated_cost_usd,
-        # BB-56: key on UTC, as the daily cap's read side does, not the host's local date.
-        lambda usd: store.record_daily_cost(today_utc_str(), usd),
-    )
+    with scope.saving:  # An older total must not replace a newer one.
+        spent = tracker.snapshot()
+        store.record_session_cost(
+            session_id,
+            scope.earlier_tokens + spent.total_tokens,
+            scope.earlier_usd + spent.estimated_cost_usd,
+        )
+        scope.record_new_spend(
+            lambda: spent.estimated_cost_usd,
+            # BB-56: key on UTC, as the daily cap's read side does, not the host's local date.
+            lambda usd: store.record_daily_cost(today_utc_str(), usd),
+        )
     return spent
+
+
+def save_each_call(tracker: CostTracker, store: SessionStore, session_id: str) -> None:
+    """Save what the session spends whenever one of its calls ends (BB-670).
+
+    The daily cap reads the ledger, so other sessions count a turn that is still running.
+
+    Args:
+        tracker: The session's cost tracker, which its sub-agents share.
+        store: The session's database.
+        session_id: The session that pays.
+    """
+
+    def _save() -> None:
+        try:
+            record_session_spend(tracker, store, session_id)
+        except sqlite3.ProgrammingError:  # The session is over, and its database is closed.
+            record_late_spend(tracker)
+        except sqlite3.Error:
+            logger.warning(
+                "Could not save what a call cost. The next call tries again.", exc_info=True
+            )
+
+    tracker.spend_scope.save = _save
 
 
 def record_late_spend(tracker: CostTracker) -> None:

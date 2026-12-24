@@ -8,6 +8,7 @@ empty answer (BB-354).
 from __future__ import annotations
 
 import json
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -15,8 +16,9 @@ import httpx
 from hachi.core.errors import HachiError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
+    from anthropic import MessageStream
     from anthropic.types import Message
 
 _CHECK_ADDRESS = "Check provider.base_url and provider.kind in settings.toml"
@@ -94,36 +96,78 @@ def raise_reported_failure(data: Mapping[str, Any], base_url: str) -> None:
     )
 
 
+def read_filter_reason(response: httpx.Response) -> str:
+    """Say why a filter in front of the model stopped the request, or return "" if none did.
+
+    Azure answers such a request with the status 400 and the code ``content_filter``. That is
+    an answer like the one of a model that declines, and not a failure (BB-701).
+
+    Raises:
+        httpx.HTTPStatusError: The answer has another error status.
+    """
+    if response.status_code == httpx.codes.BAD_REQUEST:
+        with suppress(ValueError):
+            body = json.loads(response.read())
+            error = body.get("error") if isinstance(body, dict) else None
+            if isinstance(error, dict) and error.get("code") == "content_filter":
+                return str(error.get("message") or "Its content filter stopped the message.")
+    elif response.is_error:
+        response.read()
+    response.raise_for_status()
+    return ""
+
+
 def unreadable_message(server: str) -> str:
     """Say that *server* sent something in an unknown format, and what to check."""
     return f"{server} sent a reply that Hachi can't read. {_CHECK_ADDRESS}."
 
 
-class StreamedReplyCheck:
-    """Checks that a streamed answer is a model's reply and not some other text."""
+class StreamedReply:
+    """Reads a streamed answer, and checks that it is a model's reply and not some other text."""
 
     def __init__(self, base_url: str) -> None:
+        """Start before the first line of the answer.
+
+        Args:
+            base_url: The address that the request went to, for the errors.
+        """
         self._base_url = base_url
         self._has_part = False
         self._has_ended = False
         self._other_lines: list[str] = []
 
-    def is_event(self, line: str) -> bool:
+    def read_parts(self, lines: Iterable[str]) -> Iterator[dict[str, Any]]:
+        """Yield each decoded part of the answer.
+
+        Args:
+            lines: The lines of the answer, as they arrive.
+
+        Raises:
+            ProviderReplyError: A part describes a failure, the server sent something else than
+                a streamed reply, or it closed the connection before the reply had ended.
+        """
+        for line in lines:
+            if not self._is_event(line):
+                continue
+            if line[5:].strip() == "[DONE]":
+                break
+            part = self._read_part(line[5:])
+            if part is not None:
+                yield part
+        self._finish()
+
+    def _is_event(self, line: str) -> bool:
         """Return whether *line* carries a part of the answer or the end mark."""
-        if line.startswith("data: "):
-            self._has_ended = self._has_ended or line[6:].strip() == "[DONE]"
+        if line.startswith("data:"):
+            self._has_ended = self._has_ended or line[5:].strip() == "[DONE]"
             return True
         is_field = line.startswith(EVENT_FIELDS)
         if line and not is_field and len(self._other_lines) < _KEPT_LINES:
             self._other_lines.append(line)
         return False
 
-    def read_part(self, text: str) -> dict[str, Any] | None:
-        """Return one decoded part, or None when *text* isn't a JSON object.
-
-        Raises:
-            ProviderReplyError: The part describes a failure.
-        """
+    def _read_part(self, text: str) -> dict[str, Any] | None:
+        """Return one decoded part, or None when *text* isn't a JSON object."""
         try:
             part = json.loads(text)
         except json.JSONDecodeError:
@@ -137,29 +181,30 @@ class StreamedReplyCheck:
             self._has_ended = True
         return part
 
-    def finish(self) -> None:
-        """Check the whole answer once it has ended. An empty one passes.
-
-        Raises:
-            ProviderReplyError: The server sent something else than a streamed reply, or
-                closed the connection before the reply had ended.
-        """
+    def _finish(self) -> None:
+        """Check the whole answer once it has ended. An empty one passes."""
         if self._other_lines and not self._has_part:
             raise _unreadable(self._base_url, "\n".join(self._other_lines))
         if self._has_part and not self._has_ended:
             raise closed_early(self._base_url)
 
 
-def require_stop_reason(message: Message, base_url: httpx.URL) -> None:
-    """Refuse a streamed reply from Claude that just stops.
+def read_whole_message(stream: MessageStream[None], base_url: httpx.URL) -> Message:
+    """Return the reply from Claude at the end of *stream*, and refuse one that just stops.
 
     The SDK takes it for a whole one, with half of a tool call's arguments (BB-576).
 
     Raises:
-        ProviderReplyError: The reply doesn't say why it ended, as each whole one does.
+        ProviderReplyError: The reply never began, or doesn't say why it ended, as each
+            whole one does.
     """
+    try:
+        message = stream.get_final_message()
+    except AssertionError as exc:  # The SDK asserts that a message has begun.
+        raise closed_early(base_url) from exc
     if message.stop_reason is None:
         raise closed_early(base_url)
+    return message
 
 
 def explain_refusal(message: Message) -> str:

@@ -11,6 +11,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -211,6 +212,35 @@ def test_an_answer_that_the_output_limit_cut_off_says_so(
     assert json.loads(body)["choices"][0]["finish_reason"] == "length"
 
 
+@pytest.mark.parametrize("finish", ["length", "model_context_window_exceeded"])
+def test_a_limit_that_left_no_room_for_an_answer_is_named(
+    script: _Script, gateway: Gateway, finish: str
+) -> None:
+    """BB-651: it was the error for an empty reply. OpenAI answers with this finish reason."""
+    script.steps = [_Step(finish=finish)]
+
+    response = _post(gateway, stream=False)
+
+    assert response.status_code == 200
+    [choice] = response.json()["choices"]
+    assert choice["finish_reason"] == "length"
+
+
+@_BOTH_MODES
+def test_a_declined_request_is_an_error_not_to_repeat(
+    script: _Script, gateway: Gateway, stream: bool
+) -> None:
+    """BB-650: half an answer, or an empty reply to send again."""
+    script.steps = [_Step(finish="content_filter")]
+
+    response = _post(gateway, stream)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "content_filter"
+    assert response.headers["x-should-retry"] == "false"
+    assert script.asked == 1
+
+
 @pytest.mark.parametrize(
     ("stream", "text"),
     [(False, ""), (True, ""), (True, "Working on it.")],
@@ -263,10 +293,12 @@ def test_a_full_gateway_answers_with_an_error_to_retry(
     script: _Script, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HACHI_GATEWAY_MAX_SESSIONS", "1")
-    script.steps = [_Step("hello")]
-    with run_gateway() as gateway:
-        gateway.open_session()
+    script.steps = [_Step("hello", holds=True)]
+    with run_gateway() as gateway, ThreadPoolExecutor() as clients:
+        clients.submit(gateway.post, gateway.open_session(), "a long one")
+        assert script.is_waiting.wait(_PATIENCE)
         response = _post(gateway, stream=True)
+        script.is_ended.set()
 
     assert (response.status_code, response.json()["error"]["code"]) == (503, "too_many_sessions")
     assert "x-should-retry" not in response.headers

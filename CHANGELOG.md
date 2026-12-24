@@ -8,6 +8,18 @@ Until 1.0, a minor version can include breaking changes.
 
 ### Fixed
 
+- Chats, `hachi run` processes, and sub-agents that work at the same time share one daily cap: each call counts for all of them as soon as it ends.
+  A call counts on the UTC day on which it ends, no longer on the day its turn ends.
+- A price that you gave a model also counts for titles, facts, and summaries, so a cost cap stops them too.
+- A price that can't be used, such as -1 or `nan`, no longer turns the cost caps off.
+  Hachi ignores the entry and names it in `hachi run`, `hachi config-validate`, and `hachi doctor`.
+- `hachi run` says when a cost cap can't stop the model because Hachi doesn't know its price.
+- A conversation or a day with an impossible saved cost, such as an infinite one, works again after a restart.
+- The Spend page shows what was spent today by the UTC date, which is the day that the daily cap counts.
+  Before, it could show $0 while the cap already refused every call.
+- A cap is checked again before a call that broke off is repeated, and before a fallback model is asked.
+- The spending overview (`GET /spend`) has one row for each turn, with only what that turn cost.
+  Before, a stopped turn's cost was in the next row, and the first row after a restart had the cost of the whole conversation.
 - Ctrl+C, `SIGTERM`, or a closing window in the middle of an answer no longer loses the question, the text, the digest, and the cost of the turn.
   Hachi stops the turn, saves it, and then leaves, most often within a second.
 - After a power cut or a kill, the next start saves the digest of the conversation, so that later chats recall it.
@@ -28,6 +40,8 @@ Until 1.0, a minor version can include breaking changes.
 - A message after an answer that you stopped before its first word works with providers that don't accept two questions in a row.
   It also works after a call that failed and after an empty answer.
 - `hachi quickstart` and the agent's own settings tool change the model that chats use, also after you picked one in the web UI.
+- After you change or remove a provider in the web UI, chats no longer go to the old server, or ask for its model, because you had saved the routing page before.
+- Saving a setting no longer moves chats to Claude when `[provider]` names no `kind` and the environment names your server.
 - `hachi quickstart --base-url` works with `openai-compatible` and `ollama` too, and isn't ignored any more.
 - The last extra provider can be removed in the web UI, and chats no longer go to a removed provider.
 - The key and the headers of a provider stay with its server: an address that you set with `hachi config-set` or `hachi quickstart` doesn't get them, and saving the provider in the web UI keeps their values.
@@ -98,6 +112,15 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi permissions` applies `--tier`, `--allow`, and `--block` together, and exits with status 1 when a folder isn't saved.
   It refuses a folder with a comma in its name, which it used to add as two others.
   Stopping `hachi permissions --reset` halfway keeps your rules.
+- A folder whose name ends in a space is refused too, in the terminal, the web UI, and setup.
+  Before, `hachi permissions --block "trail "` said that it worked, blocked `trail`, and left the folder itself open.
+- Changes of the permissions that the terminal and the web UI make at the same moment are all kept.
+  Before, a blocked folder could get lost.
+- `hachi permissions` keeps the file mode of `device-permissions.og`, and Hachi creates the file for its owner only.
+- Hachi starts again when it can't write to the settings folder, and says so when it can't save something there.
+- A tool server that you removed or turned off no longer starts in new chats of a running gateway.
+  When a removal is refused, for example because of a typo in `settings.toml`, nothing is removed.
+- `hachi setup` without `--tier` names the setup tier instead of `None`.
 - `hachi mcp add` says when the server is turned off, and `hachi mcp remove` no longer leaves it turned off for later.
 - The guide no longer says that Hachi reads a `.hachi/settings.toml` in a project folder, or that `memory.enable_session_history = false` stops it from saving conversations.
   Neither ever had an effect, and the agent and the terminal UI no longer offer the second one.
@@ -106,7 +129,40 @@ Until 1.0, a minor version can include breaking changes.
   Before, Hachi called it an empty reply and told you to send the same message again.
 - When a model's thinking uses up `agent.max_tokens`, Hachi names that limit instead of saying that the reply was empty, and it says when a conversation has filled the model's context window.
 - A skill edit that the model didn't finish is refused, instead of being offered as the whole new file.
+- Hachi doesn't follow a redirect of a model's server any more, because your key would go to the new address.
+  It names that address instead, so that you can set it.
+- An error of a provider that repeats your API key is shown and logged without the key, whatever format the key has.
+- Servers that leave out the space after `data:` in a stream work.
+- A tool call that was cut off at the end of the context window doesn't run any more.
+- When a server doesn't know the address, Hachi says to check `base_url`, instead of saying that the model is old.
+- Long chats go on with local models that want the user and the assistant to take turns, such as Gemma.
+- An app that uses the OpenAI-compatible API can send a document or a tool result right before its question.
+- When a model declines a message, Hachi also removes the facts that its tools had just saved from it.
+- `hachi memory erase-forgotten` also erases messages of more than 50,000 characters, and requests to forget that the model declined.
+- A new provider address never gets the headers or the key of the old one, whichever API route changes it.
+- The model in `HACHI_MODEL` isn't saved any more when you change another setting in the web UI.
+- When a content filter such as Azure's stops a message, Hachi says so and leaves the message out, and the chat goes on.
+- A gateway that runs for weeks opens every new chat.
+  Before, it refused new ones after 48 to 100 chats until you restarted it, and it kept the memory of every chat.
+  Now the chats that were quiet the longest rest, and go on with your next message.
+- Closing the newest chat no longer makes `/readiness`, and so the Docker health check, report that the gateway isn't ready.
+- A chat that goes on after a restart no longer finds its own summary among your past conversations.
+- A setting that you save while a task waits no longer makes the model forget what the task waits for.
+- A long chat no longer ends for good at 2,000,000 tokens.
+  Hachi counts them since your last message, and says that another message goes on.
+- An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
+- The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
+- Saving a setting or closing the chat while a resumed task runs no longer leaves the old tool servers running, and a closed chat gets its digest.
+- A resumed task that something cut off, such as a stop, a spending cap, a failed model call, or a crash, waits again, and the web UI says why.
+  You can wake it once more, and the model then checks what is already done.
+  Before, such a task stayed `running` for good, or counted as completed or failed, and couldn't be woken again.
+- A task that waits in a chat you closed can't be woken any more: the wake is refused with a reason and the task is cancelled, instead of running where nobody can read it.
+- Deleting a chat while its resumed task runs deletes that task too, with the reason that the model gave for it.
+- With two Hachi open on one computer, such as `hachi serve` and the terminal chat, the one that has the chat open carries on its resumed task.
+  Before, the other one could do it, so the chat didn't know about it, or `hachi run --repl` could make the wake have no effect.
+- A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
+  Before, it waited until you woke it.
 
 ## 0.4.0 - 2026-12-23
 

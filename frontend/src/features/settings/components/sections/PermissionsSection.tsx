@@ -25,6 +25,7 @@ import panelStyles from '../panel.module.css';
 
 interface InlineInputProps {
   placeholder: string;
+  /** Gets the text as typed, because spaces can be part of a folder's name. */
   onConfirm: (value: string) => void;
   onCancel: () => void;
 }
@@ -40,7 +41,7 @@ function InlineInput({ placeholder, onConfirm, onCancel }: InlineInputProps) {
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (value.trim()) onConfirm(value.trim());
+      if (value.trim()) onConfirm(value);
     }
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -62,7 +63,7 @@ function InlineInput({ placeholder, onConfirm, onCancel }: InlineInputProps) {
       <button
         type="button"
         onClick={() => {
-          if (value.trim()) onConfirm(value.trim());
+          if (value.trim()) onConfirm(value);
         }}
         disabled={!value.trim()}
         className={[
@@ -150,7 +151,7 @@ export default function PermissionsSection() {
   }
   function handleAddCommand(cmd: string) {
     setAddingCommand(false);
-    void addCommandLive(cmd);
+    void addCommandLive(cmd.trim());
   }
 
   const effectiveSafety = pendingSafety ?? safety;

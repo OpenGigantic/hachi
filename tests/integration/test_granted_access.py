@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -156,3 +157,60 @@ def test_a_file_that_cannot_be_read_is_left_alone(folder: Path) -> None:
 
     assert refused.status_code == 400
     assert get_hachi_paths().permissions_file.read_text(encoding="utf-8") == "allowed_paths=/\n"
+
+
+@pytest.fixture
+def sibling(folder: Path) -> Path:
+    """The folder ``trail`` next to ``trail `` with a space at the end, which is another one."""
+    for name in ("trail", "trail "):
+        (folder.parent / name).mkdir()
+    return folder.parent / "trail"
+
+
+def test_a_folder_with_a_space_at_the_end_does_not_open_its_sibling(
+    folder: Path, sibling: Path
+) -> None:
+    """BB-662: the file drops the space, so Hachi could use a folder that nobody chose."""
+    with run_gateway() as gateway:
+        refused = _change(gateway, "POST", "folders", f"{sibling} ")
+
+    assert refused.status_code == 400, refused.text
+    assert repr(str(sibling)) in refused.json()["message"]
+    assert not _gate().check_path(str(sibling / "note.txt"), "read").allowed
+
+
+def test_a_link_to_a_folder_with_such_a_name_is_refused_too(folder: Path, sibling: Path) -> None:
+    link = folder.parent / "link"
+    link.symlink_to(f"{sibling} ")
+
+    with run_gateway() as gateway:
+        refused = _change(gateway, "POST", "folders", str(link))
+
+    assert refused.status_code == 400, refused.text
+    assert not _gate().check_path(str(sibling / "note.txt"), "read").allowed
+
+
+def test_setup_refuses_such_a_folder_before_it_saves_anything(folder: Path, sibling: Path) -> None:
+    """BB-662: setup trimmed the names of the folders it got."""
+    files = (get_hachi_paths().permissions_file, get_hachi_paths().global_config_toml)
+    before = [file.read_bytes() for file in files]
+    answers = {"permission_tier": "unrestricted", "allowed_paths": [str(folder), f"{sibling} "]}
+
+    with run_gateway() as gateway:
+        plan = {"tier": "lightning", "answers": answers}
+        refused = gateway.http.post("/setup/apply", json={"plan": plan})
+
+    assert refused.status_code == 400, refused.text
+    assert [file.read_bytes() for file in files] == before
+
+
+def test_an_always_allow_rule_keeps_the_name_as_it_is(folder: Path, sibling: Path) -> None:
+    """BB-662: a rule for the folder with the space was saved for its sibling."""
+    with run_gateway() as gateway:
+        session_id = gateway.open_session()
+        rule = {"request": f"{sibling} ", "action": "read"}
+        saved = gateway.http.post(f"/sessions/{session_id}/permissions/always-allow", json=rule)
+
+    assert saved.status_code == 200, saved.text
+    settings = tomllib.loads(get_hachi_paths().global_config_toml.read_text(encoding="utf-8"))
+    assert settings["always_allow"] == [rule]

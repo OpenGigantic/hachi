@@ -44,6 +44,12 @@ def _require_text(value: str, field: str) -> str:
     return text
 
 
+def _require_folder(value: str) -> str:
+    """Return the folder exactly as it was sent, because spaces can be part of its name."""
+    _require_text(value, "path")
+    return value
+
+
 class _PermissionsMixin(_RuntimeBase):
     """Capabilities, limits, allowed folders and commands, and always-allow rules."""
 
@@ -127,7 +133,7 @@ class _PermissionsMixin(_RuntimeBase):
         Returns:
             Dict in the shape of ``AllowedFolderResponse``.
         """
-        path = _require_text(folder_path, "path")
+        path = _require_folder(folder_path)
         return {"path": str(Path(path).expanduser().resolve())} | self._change_access(
             grant, "folder", path
         )
@@ -139,7 +145,7 @@ class _PermissionsMixin(_RuntimeBase):
 
     def remove_allowed_folder(self, folder_path: str) -> dict[str, Any]:
         """Remove a folder from the allowed ones in device-permissions.og."""
-        path = _require_text(folder_path, "path")
+        path = _require_folder(folder_path)
         return {"path": path} | self._change_access(revoke, "folder", path)
 
     def remove_allowed_command(self, command: str) -> dict[str, Any]:
@@ -178,9 +184,9 @@ class _PermissionsMixin(_RuntimeBase):
         Returns:
             Dict with ok=True and the persisted rule.
         """
-        req = request.strip()
+        req = request  # Spaces can be part of a file's name, and TOML keeps them.
         act = action.strip()
-        if not req or not act:
+        if not req.strip() or not act:
             raise GatewayProtocolError("request and action cannot be empty")
 
         with edit_settings_document() as doc:

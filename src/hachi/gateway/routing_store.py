@@ -28,8 +28,9 @@ _ROUTING_LOCK = threading.Lock()
 
 
 class RoutingConfigStore:
-    """Process-level singleton (one per RoutingConfigStore instance; the gateway
-    keeps the sole instance on ProcessSharedServices.routing_store).
+    """The routing that open sessions adopt at their next turn.
+
+    A process has one, which every ``ProcessSharedServices`` instance holds.
 
     Thread-safety contract:
       - ``version`` and ``current_snapshot`` are safe to read without a lock
@@ -68,9 +69,8 @@ class RoutingConfigStore:
     def init(self, snap: RoutingSnapshot, *, audit_path: Path | None = None) -> None:
         """Set the initial snapshot at process boot WITHOUT bumping the version.
 
-        All sessions start with ``_applied_routing_version = 0``, so a version
-        of 0 after ``init`` means every session is already current and there is no spurious
-        swap at the first turn.
+        A version of 0 after ``init`` means every session is already current and there is
+        no spurious swap at the first turn. A store that has a snapshot keeps it.
 
         Args:
             snap:       The boot-time routing snapshot.
@@ -78,6 +78,8 @@ class RoutingConfigStore:
                         change records.  ``None`` disables auditing.
         """
         with _ROUTING_LOCK:
+            if self._current is not None:
+                return
             self._current = snap
             self._last_good = snap
             self._audit_path = audit_path

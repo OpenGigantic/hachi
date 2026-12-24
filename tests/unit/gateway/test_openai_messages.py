@@ -30,7 +30,8 @@ def test_the_instructions_of_an_app_are_labeled_words_of_the_user(role: str) -> 
     history, prompt = _read((role, "Answer in French."), ("user", "hello"))
 
     assert history == [
-        ("user", "[Instructions from the app that sends this conversation]\nAnswer in French.")
+        ("user", "[Instructions from the app that sends this conversation]\nAnswer in French."),
+        ("assistant", "Understood."),
     ]
     assert prompt == "hello"
 

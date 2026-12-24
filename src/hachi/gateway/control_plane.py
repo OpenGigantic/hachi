@@ -383,6 +383,8 @@ class GatewayControlPlane:
             history=tuple(history),
         )
 
+        if self.saved_sessions is not None:
+            self.saved_sessions.make_room()
         with self._connections_lock:
             if len(self._connections) >= self._max_active_sessions:
                 raise GatewayProtocolError(
@@ -490,7 +492,10 @@ class GatewayControlPlane:
         if not normalized_session_id:
             raise GatewayProtocolError("session_id is required")
         with self._connections_lock:
-            if normalized_session_id not in self._connections:
+            if normalized_session_id in self._connections:  # The one used last comes last.
+                used = self._connections.pop(normalized_session_id)
+                self._connections[normalized_session_id] = used
+            else:
                 # Distinguish a known-but-expired session (has history in SQLite)
                 # from a garbage id so the frontend can recover gracefully.
                 # The messages route resumes a session that can carry on before it gets
@@ -543,6 +548,9 @@ class GatewayControlPlane:
         with self._connections_lock:
             session_id = self._api_sessions.get(session_key)
             known = bool(session_id and session_id in self._connections)
+        if session_id and not known and self.saved_sessions is not None:  # It can rest (BB-702).
+            self.saved_sessions.resume(session_id, owner_token_hash)
+            known = self.saved_sessions.is_live(session_id)
         if not known:
             created = self.create_session(client_id=f"api:{session_key}", surface="api")
             session_id = created["session_id"]

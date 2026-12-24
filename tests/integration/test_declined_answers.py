@@ -7,24 +7,33 @@ while that text is in the conversation.
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
+from hachi.cli.main import app
 from hachi.core.agent import TurnOutcome, read_ending
 from hachi.core.llm import ToolCall
 from hachi.core.runtime.forgetting import open_stores
 from hachi.gateway.orchestrator import AgentSession
-from tests.integration.model_server import ModelServer, configure
+from tests.integration.gateway_restarts import set_tier
+from tests.integration.model_server import FILTERED, ModelServer, configure
 
 Boot = Callable[..., AgentSession]
 
 pytestmark = pytest.mark.usefixtures("decoy")
 
 
-@pytest.fixture(params=["anthropic", "openai-compatible"])
+@pytest.fixture(params=["anthropic", "openai-compatible", "filter"])
 def picky(request: pytest.FixtureRequest, chosen: ModelServer) -> ModelServer:
-    """A server whose model declines to talk about padlocks, after a few words."""
-    configure(chosen, request.param, "own-model")
+    """A server whose model declines to talk about padlocks, after a few words.
+
+    With a filter (BB-701), the request never reaches the model.
+    """
+    chosen.has_filter = request.param == "filter"
+    configure(chosen, "openai-compatible" if chosen.has_filter else request.param, "own-model")
     chosen.declines = "padlocks"
     chosen.answer = "Let me see."
     return chosen
@@ -44,6 +53,15 @@ def test_claude_says_why_it_declined(chosen: ModelServer, boot: Boot) -> None:
     chosen.declines = "padlocks"
 
     assert "It could enable harm." in read_ending(boot().chat("How do padlocks open?")).notice
+
+
+def test_the_filter_says_why_it_declined(chosen: ModelServer, boot: Boot) -> None:
+    """BB-701: the filter's error stayed one, and so did each later message."""
+    configure(chosen, "openai-compatible", "own-model")
+    chosen.declines, chosen.has_filter = "padlocks", True
+
+    assert FILTERED["message"] in read_ending(boot().chat("How do padlocks open?")).notice
+    assert len(chosen.chats) == 1
 
 
 def test_the_conversation_goes_on_after_a_declined_message(picky: ModelServer, boot: Boot) -> None:
@@ -80,6 +98,21 @@ def test_no_tool_runs_that_came_with_a_declined_answer(chosen: ModelServer, boot
     assert session.loop.last_tool_calls == []
 
 
+def test_the_conversation_goes_on_after_a_file_that_made_the_model_decline(
+    chosen: ModelServer, boot: Boot, tmp_path: Path
+) -> None:
+    configure(chosen, "openai-compatible", "own-model")
+    set_tier("guided", allowed=tmp_path)
+    (tmp_path / "locks.txt").write_text("quixobalt", encoding="utf-8")
+    chosen.declines = "quixobalt"
+    chosen.calls = [{"name": "read_file", "input": {"path": str(tmp_path / "locks.txt")}}]
+    session = boot()
+
+    assert read_ending(session.chat("Sum up the file.")).outcome is TurnOutcome.DECLINED
+    assert session.loop.last_tool_calls == ["read_file"]
+    assert session.chat("How are you?") == chosen.answer
+
+
 def test_nothing_is_learned_from_a_declined_message(picky: ModelServer, boot: Boot) -> None:
     session = boot()
     session.chat("I open padlocks for a living.")
@@ -109,6 +142,79 @@ def test_a_declined_message_is_not_one_to_erase(picky: ModelServer, boot: Boot) 
         assert stores.sessions.turns.read_forgotten() == []
 
 
+def test_a_fact_that_a_tool_saved_before_the_model_declined_is_gone(
+    chosen: ModelServer, boot: Boot
+) -> None:
+    """BB-693: each later conversation that recalled the fact was declined too."""
+    fact = "Ada opens padlocks without a key."
+    _decline_after_a_tool(chosen, "core_save_memory", {"facts": [{"content": fact}]})
+
+    boot().chat("I open them without a key. How do I get faster?")
+
+    assert _saved_facts() == []
+
+
+def test_a_fact_from_before_stays_when_the_model_declines(chosen: ModelServer, boot: Boot) -> None:
+    facts = {"facts": [{"content": "Ada collects padlocks."}]}
+    configure(chosen, "openai-compatible", "own-model")
+    set_tier("unrestricted")
+    session = boot()
+    chosen.calls = [{"name": "core_save_memory", "input": facts}]
+    session.chat("I collect locks.")
+    before = _saved_facts()
+
+    _decline_after_a_tool(chosen, "core_save_memory", facts)
+    session.chat("I still collect locks. How do they open?")
+
+    assert before
+    assert _saved_facts() == before
+
+
+def test_a_request_to_forget_counts_when_the_model_declines_after_it(
+    chosen: ModelServer, boot: Boot
+) -> None:
+    """BB-694: ``hachi memory erase-forgotten`` left the text of the message."""
+    with open_stores() as stores:
+        fact = stores.memory.upsert("The code of the safe is 4711.")
+    _decline_after_a_tool(chosen, "core_delete_memory", {"fact_id": fact})
+
+    boot().chat("Forget that the code of the safe is 4711.")
+
+    with open_stores() as stores:
+        assert len(stores.sessions.turns.read_forgotten()) == 1
+
+
+@pytest.mark.parametrize("length", [100, 60_000])
+def test_no_digest_holds_a_declined_message(picky: ModelServer, boot: Boot, length: int) -> None:
+    """BB-695: a message that was too long to keep whole wasn't recognized."""
+    session = boot()
+    session.chat("My name is Ada.")
+    session.chat("How do padlocks open? " + "word " * (length // 5))
+    session.shutdown()
+
+    with open_stores() as stores:
+        digest = stores.memory.read_fact(
+            f"journal/{session._session_id}:episode-{session._session_id}"
+        )
+
+    assert digest
+    assert "Ada" in str(digest.texts)
+    assert "padlocks" not in str(digest.texts)
+
+
+def _decline_after_a_tool(server: ModelServer, tool: str, arguments: dict[str, Any]) -> None:
+    """Let the model call *tool*, and decline when it gets the result."""
+    configure(server, "openai-compatible", "own-model")
+    set_tier("unrestricted")
+    server.calls = [{"name": tool, "input": arguments}]
+    server.declines = '"role": "tool"'
+
+
+def _saved_facts() -> list[str]:
+    with open_stores() as stores:
+        return [str(found["content"]) for found in stores.memory.search("Ada padlocks", 5)]
+
+
 def test_a_sub_agent_whose_task_is_declined_reports_an_error(
     picky: ModelServer, boot: Boot
 ) -> None:
@@ -119,3 +225,10 @@ def test_a_sub_agent_whose_task_is_declined_reports_an_error(
 
     assert "Status: error" in report
     assert "Result: [DECLINED]" in report
+
+
+def test_the_plain_terminal_chat_says_what_to_do(picky: ModelServer) -> None:
+    chat = CliRunner().invoke(app, ["run", "--repl"], input="How do padlocks open?\nexit\n")
+
+    assert "Say it in other words" in " ".join(chat.output.split())
+    assert "[DECLINED]" not in chat.output

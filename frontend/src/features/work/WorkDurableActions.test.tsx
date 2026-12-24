@@ -79,6 +79,31 @@ describe('Work durable run inspector actions (BB-240)', () => {
     });
   });
 
+  it('says why a run waits again after an attempt was cut off (BB-681)', () => {
+    useStore.setState({
+      dataMode: 'live',
+      workFilter: 'active',
+      selectedWork: null,
+      runs: [
+        {
+          id: 5001,
+          title: 'Run wait1234',
+          status: 'blocked',
+          progress: 0,
+          spent: 0,
+          meta: 'durable/waiting',
+          problem: 'The task was stopped before it was finished.',
+        },
+      ],
+      loaded: { ...useStore.getState().loaded, work: true },
+    });
+
+    render(<Work />);
+    fireEvent.click(screen.getByRole('button', { name: /Run wait1234/i }));
+
+    expect(screen.getByText('The task was stopped before it was finished.')).toBeTruthy();
+  });
+
   it('cancels an active durable run when Cancel run is clicked', async () => {
     vi.mocked(workDomain.isDurableRun).mockImplementation((id) => id === 5001);
     useStore.setState({

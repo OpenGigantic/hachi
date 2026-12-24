@@ -108,6 +108,40 @@ def test_a_save_does_not_choose_a_provider(
     assert "provider" not in _saved()
 
 
+@pytest.mark.parametrize("save", SAVES.values(), ids=SAVES.keys())
+def test_a_save_does_not_move_chats_away_from_the_server_in_the_environment(
+    save: Callable[[], object],
+    chosen: ModelServer,
+    start_server: Callable[[], ModelServer],
+    boot: Callable[[], AgentSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BB-653: a provider table without a kind got the default one, so chats went to Claude."""
+    elsewhere = start_server()
+    settings = get_hachi_paths().global_config_toml
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(
+        "[provider]\nheaders = { X-Tenant = 'ours' }\n[memory]\nbackend = 'fts5_only'\n",
+        encoding="utf-8",
+    )
+    for name, value in {
+        "HTTPS_PROXY": elsewhere.url,
+        "NO_PROXY": "127.0.0.1",
+        "ANTHROPIC_API_KEY": "key-for-claude",
+        "OPENAI_API_KEY": OWN_KEY,
+        "OPENAI_BASE_URL": f"{chosen.url}/v1",
+        "OPENAI_MODEL": "mine",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    save()
+    boot().chat("Hello")
+
+    assert "kind" not in _saved()["provider"]
+    assert chosen.chats == [("mine", OWN_KEY)]
+    assert elsewhere.requests == []
+
+
 def _change_with_config_set() -> None:
     _config_set("provider.model", "mine")
 
@@ -124,8 +158,10 @@ def _change_with_the_agents_tool() -> None:
     "change",
     [_change_with_config_set, _change_with_the_settings_page, _change_with_the_agents_tool],
 )
+@pytest.mark.parametrize("saved", [None, "[provider]\nmodel = 'old'\n"], ids=["none", "no-kind"])
 def test_a_model_is_saved_with_the_provider_that_it_is_for(
     change: Callable[[], None],
+    saved: str | None,
     chosen: ModelServer,
     start_server: Callable[[], ModelServer],
     boot: Callable[[], AgentSession],
@@ -133,6 +169,10 @@ def test_a_model_is_saved_with_the_provider_that_it_is_for(
 ) -> None:
     """BB-603: with a provider from the environment, the file has no kind or address."""
     elsewhere = start_server()
+    if saved is not None:
+        settings = get_hachi_paths().global_config_toml
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(saved, encoding="utf-8")
     monkeypatch.setenv("HTTPS_PROXY", elsewhere.url)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("OPENAI_API_KEY", OWN_KEY)

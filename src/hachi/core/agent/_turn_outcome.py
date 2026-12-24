@@ -1,15 +1,17 @@
 """How a turn ended, read from the reply that the execution loop returned.
 
 The loop doesn't raise when something stops a turn. It returns a reply that starts with
-a marker, or ends with a note when the model's answer isn't whole.
+a marker, or ends with a note when the model's answer isn't whole. When the model writes
+the same words itself, the reply has a backslash before them, which Markdown doesn't show.
 """
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.llm import filled_window, reached_token_limit, was_declined
+from hachi.core.llm import filled_window, lacked_resources, reached_token_limit, was_declined
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -42,7 +44,7 @@ _NO_ROOM_NOTE = (
 # BB-376: ends a returned answer that broke off, followed by the reason.
 _BROKEN_OFF_NOTE = "[Response incomplete: "
 _WINDOW_FULL_NOTE = (
-    f"{_BROKEN_OFF_NOTE}the conversation filled the model's context window. Go on in a new chat.]"
+    "[Response truncated: the conversation filled the model's context window. Go on in a new chat.]"
 )
 
 
@@ -58,6 +60,7 @@ class TurnOutcome(StrEnum):
     CANCELLED = "cancelled"
     SUSPENDED = "suspended"
     CUT_OFF = "cut_off"
+    WINDOW_FULL = "window_full"
     BROKEN_OFF = "broken_off"
 
 
@@ -72,6 +75,29 @@ _PREFIXES = {
 }
 
 
+def _build_place_pattern(before: str) -> re.Pattern[str]:
+    """Return the pattern of *before*, where a reply has a marker or a note after it."""
+    markers = "|".join(map(re.escape, _PREFIXES))
+    notes = "|".join(map(re.escape, ("[Response truncated: ", _BROKEN_OFF_NOTE, "[No answer: ")))
+    first = rf"\A{before}(?=\\*(?:{markers}))"
+    last_paragraph = rf"(?:\A|(?<=\n\n)){before}(?=\\*(?:{notes})(?!.*\n\n))"
+    return re.compile(f"{first}|{last_paragraph}", re.DOTALL)
+
+
+_PLACE = _build_place_pattern("")
+_QUOTED_PLACE = _build_place_pattern(r"\\")
+
+
+def quote_markers(answer: str) -> str:
+    """Return a model's *answer* so that nobody takes it for a turn that Hachi ended."""
+    return _PLACE.sub(lambda _: "\\", answer)
+
+
+def unquote_markers(reply: str) -> str:
+    """Return *reply* as the model wrote it."""
+    return _QUOTED_PLACE.sub("", reply)
+
+
 def turn_outcome(reply: str) -> TurnOutcome:
     """Return how the turn that produced *reply* ended."""
     for prefix, outcome in _PREFIXES.items():
@@ -80,6 +106,8 @@ def turn_outcome(reply: str) -> TurnOutcome:
     if reply.endswith(_CUT_OFF_NOTE) or reply == _NO_ROOM_NOTE:
         return TurnOutcome.CUT_OFF
     last_paragraph = reply.rpartition("\n\n")[2]
+    if last_paragraph == _WINDOW_FULL_NOTE:
+        return TurnOutcome.WINDOW_FULL
     if last_paragraph.startswith(_BROKEN_OFF_NOTE) and last_paragraph.endswith("]"):
         return TurnOutcome.BROKEN_OFF
     return TurnOutcome.FINISHED if reply.strip() else TurnOutcome.EMPTY
@@ -88,7 +116,7 @@ def turn_outcome(reply: str) -> TurnOutcome:
 def lacks_answer(reply: str) -> bool:
     """Return whether a turn ended by itself, but without anything that answers it."""
     without = {TurnOutcome.EMPTY, TurnOutcome.DECLINED}
-    return turn_outcome(reply) in without or reply == _NO_ROOM_NOTE
+    return turn_outcome(reply) in without or reply in {_NO_ROOM_NOTE, _WINDOW_FULL_NOTE}
 
 
 def is_from_model(content: object) -> bool:
@@ -139,12 +167,17 @@ def declined_reply(response: LLMResponse) -> str:
 
 
 def without_declined(messages: Iterable[Message]) -> list[Message]:
-    """Leave out each message that the model declined to answer, and the reply to it."""
+    """Leave out each message that the model declined to answer, and the reply to it.
+
+    The other replies are as the model wrote them, ready for its history.
+    """
     kept: list[Message] = []
     for message in messages:
-        reply = message.content if message.role == "assistant" else ""
-        if not (isinstance(reply, str) and turn_outcome(reply) is TurnOutcome.DECLINED):
+        reply = message.content
+        if message.role != "assistant" or not isinstance(reply, str):
             kept.append(message)
+        elif turn_outcome(reply) is not TurnOutcome.DECLINED:
+            kept.append(message.model_copy(update={"content": unquote_markers(reply)}))
         elif kept and kept[-1].role == "user":
             kept.pop()
     return kept
@@ -152,8 +185,9 @@ def without_declined(messages: Iterable[Message]) -> list[Message]:
 
 def unfinished_note(response: LLMResponse) -> str:
     """Return what to add to an answer that isn't whole, or an empty string."""
-    if response.interruption:
-        reason = " ".join(response.interruption.split())
+    gave_up = "The provider's server ran out of resources." if lacked_resources(response) else ""
+    if interruption := response.interruption or gave_up:
+        reason = " ".join(interruption.split())
         return f"\n\n{_BROKEN_OFF_NOTE}{reason} Reply 'continue' for the rest.]"
     if filled_window(response):
         return f"\n\n{_WINDOW_FULL_NOTE}" if response.content else _WINDOW_FULL_NOTE

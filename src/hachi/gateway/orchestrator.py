@@ -84,6 +84,7 @@ from hachi.core.llm import (
     CostTracker,
     DailyBudget,
     Message,
+    SavedPrices,
     UnconfiguredLLMClient,
     clamp_nonnegative_cost_delta,
     create_llm_client,
@@ -92,6 +93,7 @@ from hachi.core.llm import (
     record_last_spend,
     record_session_spend,
     repair_text,
+    save_each_call,
     session_background_client,
     small_model,
     stoppable_by,
@@ -133,11 +135,13 @@ from hachi.core.storage import CheckpointManager
 from hachi.gateway._running_turns import report_failure, start_turn
 from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn
+from hachi.gateway._turn_totals import read_totals
 from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
+from hachi.gateway.run_wakes import timed_wake_job
 from hachi.gateway.schedule_runs import run_in_chat
-from hachi.gateway.shared_services import ProcessSharedServices
-from hachi.gateway.skill_library import list_skills
+from hachi.gateway.shared_services import ProcessSharedServices, close_own_queue
+from hachi.gateway.skill_library import list_skills, reload_tool_servers
 from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.workspace import (
     get_skills_dir,
@@ -1336,7 +1340,7 @@ class AgentSession:
                 session_id=self._session_id or "unknown",
                 surface=surface,
             ),
-            report_failure(self._emit_event, turn_id),
+            report_failure(self._emit_event, turn_id, lambda: read_totals(self.loop)),
         ):
             try:
                 return self._chat_impl_inner(user_input, turn_id=turn_id, surface=surface)
@@ -1421,6 +1425,8 @@ class AgentSession:
                 updated_at=now,
             )
             RunStateStore().upsert(run)
+            if kind is WaitKind.TIME and self._job_queue is not None:
+                self._job_queue.enqueue(timed_wake_job(run, wait.key))
             get_wait_registry().arm(run.run_id, wait)
             self._emit_event(
                 RUN_SUSPENDED,
@@ -1475,6 +1481,7 @@ class AgentSession:
                 "request_id": start_turn(turn_id),
                 "user_input": user_input,
                 "prompt_preview": user_input[:140],
+                **read_totals(self.loop),
             },
         )
 
@@ -1494,7 +1501,7 @@ class AgentSession:
         turns = self._session_store.turns if self._session_store else None
         recalled = recall_for_message(
             user_input,
-            MemorySources(self._memory_provider, turns, self._episodic_top_k),
+            MemorySources(self._memory_provider, turns, self._episodic_top_k, self._session_id),
             in_context=message_texts(self.memory.history),
             prefetched=self._pop_prefetch(),
         )
@@ -1582,8 +1589,8 @@ class AgentSession:
                     "_chat_impl: failed to log turn %s to session store", turn_id, exc_info=True
                 )
 
-            # Persist cumulative cost/token totals for this session and update the
-            # rolling daily spend ledger with the per-turn delta.
+            # Save the session's totals once more, with what a tool or a sub-agent spent
+            # after the last call, and work out what this turn used.
             _turn_cost_usd = 0.0
             _turn_tokens = 0
             try:
@@ -1644,16 +1651,6 @@ class AgentSession:
 
     def _complete_turn(self, turn_id: str, response: str) -> str:
         """Report the end of a turn, and return its *response*."""
-        # Populate the ``model`` field so the frontend
-        # can display the "last used model" badge without a separate API call.
-        _cost_snap = None
-        try:
-            _tracker = getattr(self.loop, "cost_tracker", None)
-            if _tracker is not None:
-                _cost_snap = _tracker.snapshot()
-        except Exception:
-            pass
-
         self._emit_event(
             SESSION_CHAT_COMPLETED,
             {
@@ -1661,15 +1658,10 @@ class AgentSession:
                 "session_id": self._session_id,
                 "response_preview": (response or "")[:180],
                 **ending_fields(read_ending(response)),
-                # C-MODEL: actual model id for the last turn (None before first turn).
+                # C-MODEL: actual model id for the last turn (None before first turn), so the
+                # frontend can show the last used model without a separate API call.
                 "model": self._answered_by or None,
-                # Token split for per-turn usage display.
-                "input_tokens": _cost_snap.input_tokens if _cost_snap else None,
-                "output_tokens": _cost_snap.output_tokens if _cost_snap else None,
-                "total_tokens": _cost_snap.total_tokens if _cost_snap else None,
-                "estimated_cost_usd": (
-                    round(_cost_snap.estimated_cost_usd, 6) if _cost_snap else None
-                ),
+                **read_totals(self.loop),
             },
         )
 
@@ -1758,6 +1750,14 @@ class AgentSession:
         server_count = self.mcp_manager.server_count
         self.mcp_manager.shutdown()
         self._report_shutdown(server_count, has_ended=has_ended)
+        self._close_job_queue()
+
+    def _close_job_queue(self) -> None:
+        """Close the files of the agent's job queue (BB-704), unless a job still runs."""
+        queue = getattr(self, "_job_queue", None)
+        is_busy = self._resident_worker is not None and self._resident_worker.is_running
+        if queue is not None and not is_busy:
+            close_own_queue(queue)
 
     def _report_shutdown(self, server_count: int, *, has_ended: bool) -> None:
         """Emit the last events of the session, unless another agent carries it on.
@@ -1948,31 +1948,28 @@ def _configure_mcp_servers(
 _SWEEP_INTERVAL_SECONDS = 30  # how often to check for timed-out WAITING runs
 
 
-def _boot_recover_runs(
-    job_queue: "JobQueue",
-    registry: "JobRegistry",
-    wait_registry: Any,
-    emit: Any,
-) -> None:
+def _boot_recover_runs(sessions: SessionStore, wait_registry: Any) -> None:
     """Restart-recovery pass for durable runs.
 
     Scans the RunStateStore on boot and:
+    - **RUNNING** runs left by a crash: lets them wait for another wake. A run whose
+      conversation is gone can't be carried on, so it has failed.
     - **WAITING** runs: re-arm each WaitCondition in the in-process registry so
       EVENT/TIME/USER wakes can still fire.
-    - **RUNNING** runs left by a crash: if a ``resume_cursor`` exists, enqueue a
-      ``resume_run`` job to replay from the last turn; otherwise mark as FAILED
-      with a clear message so the operator knows work was lost.
 
     This is best-effort: any exception per run is logged and skipped so one
     corrupt record never blocks a whole boot.
     """
     try:
-        from hachi.core.events import now_iso
         from hachi.core.runtime.state import RunStatus
         from hachi.core.runtime.store import RunStateStore
-        from hachi.jobs import Job, JobStatus
 
         store = RunStateStore()
+        for run in store.put_back_lost_runs():
+            if sessions.links.find(run.session_id) is None:
+                gone = "Hachi stopped or crashed during the task, and its conversation is gone."
+                store.replace(run, run.moved_to(RunStatus.FAILED, gone))
+                logger.info("_boot_recover_runs: marked crashed run %r as FAILED", run.run_id)
         waiting_runs = store.waiting()
         for run in waiting_runs:
             try:
@@ -1987,50 +1984,6 @@ def _boot_recover_runs(
             except Exception:
                 logger.warning(
                     "_boot_recover_runs: failed to re-arm run %r", run.run_id, exc_info=True
-                )
-
-        # Recover RUNNING runs (crashed mid-turn).
-        all_runs = store.list_all(limit=500)
-        for run in all_runs:
-            if run.status != RunStatus.RUNNING:
-                continue
-            try:
-                if run.resume_cursor and run.resume_cursor > 0:
-                    # Cursor exists → re-enqueue resume so the run can finish.
-                    job = Job(
-                        job_id="",
-                        name="resume_run_recovery",
-                        handler_name="resume_run",
-                        payload={"run_id": run.run_id, "result": {"reason": "crash_recovery"}},
-                        status=JobStatus.PENDING,
-                        session_id=run.session_id,
-                    )
-                    job_queue.enqueue(job)
-                    logger.info(
-                        "_boot_recover_runs: re-enqueued resume for crashed run %r", run.run_id
-                    )
-                else:
-                    # No cursor, so it cannot resume cleanly; mark FAILED.
-                    run = run.model_copy(
-                        update={
-                            "status": RunStatus.FAILED,
-                            "payload": {
-                                **run.payload,
-                                "error": "Process crashed while RUNNING; no resume cursor",
-                            },
-                            "updated_at": now_iso(),
-                        }
-                    )
-                    store.upsert(run)
-                    logger.info(
-                        "_boot_recover_runs: marked crashed run %r as FAILED (no cursor)",
-                        run.run_id,
-                    )
-            except Exception:
-                logger.warning(
-                    "_boot_recover_runs: failed to recover RUNNING run %r",
-                    run.run_id,
-                    exc_info=True,
                 )
     except Exception:
         logger.warning("_boot_recover_runs: recovery pass failed", exc_info=True)
@@ -2527,7 +2480,9 @@ def boot_agent(
         },
     )
 
-    # 1. Load Local Configuration and Brain
+    # 1. Load Local Configuration and Brain. The version comes first, so the session also
+    # adopts a routing that is saved while it starts.
+    routing_version = ProcessSharedServices.routing_version()
     config = load_config()
     brain_prompt = load_brain()
 
@@ -2620,8 +2575,6 @@ def boot_agent(
     # 2. Initialize the Skill Engine (the .og brain).
     # Reuse the process-level singleton (shared across sessions) if available,
     # to avoid re-indexing all .og files on every session boot.
-    from hachi.gateway.shared_services import ProcessSharedServices
-
     _shared = ProcessSharedServices.get_or_create(config, str(get_hachi_paths().data_dir))
     _shared.bind_job_queue(job_queue)
     # Publish the EventBus on the shared singleton so resume.py and the
@@ -2673,7 +2626,8 @@ def boot_agent(
     # 4. Initialize MCP Manager (dynamically configured from permissions)
     # Pass the raw config dict so TOML [mcp_servers] entries are also started.
     mcp_manager = MCPManager()
-    _configure_mcp_servers(skill_engine, mcp_manager, gate, emit_runtime_event, config=config)
+    tool_servers = reload_tool_servers(skill_engine)
+    _configure_mcp_servers(tool_servers, mcp_manager, gate, emit_runtime_event, config=config)
     mcp_tool_count = mcp_manager.total_tool_count
 
     emit_runtime_event(
@@ -2753,14 +2707,12 @@ def boot_agent(
             max_tokens=max_tokens,  # BB-117
         )
 
-        # Ensure RoutingConfigStore exists on the shared singleton and holds
-        # the boot snapshot so sessions can adopt future hot-reload updates at turn
-        # boundaries without a restart.
-        if getattr(_shared, "routing_store", None) is None:
+        # Give the shared RoutingConfigStore the boot snapshot, which a rollback of the
+        # first saved routing restores.
+        _routing_store = getattr(_shared, "routing_store", None)
+        if _routing_store is not None and _routing_store.current_snapshot is None:
             from hachi.core.llm import RoutingSnapshot
-            from hachi.gateway.routing_store import RoutingConfigStore
 
-            _rcs = RoutingConfigStore()
             _boot_snap = RoutingSnapshot(
                 registry=_model_registry,
                 policy=_routing_policy,
@@ -2768,8 +2720,7 @@ def boot_agent(
                 version=0,
                 source="boot",
             )
-            _rcs.init(_boot_snap)
-            _shared.routing_store = _rcs
+            _routing_store.init(_boot_snap)
 
         logger.info(
             "Routing boot: %d models registered; default=%s; auto=%s",
@@ -2799,7 +2750,7 @@ def boot_agent(
         if _model_router is not None
         else None
     )
-    cost_tracker = CostTracker(registry=_registry_for_cost)
+    cost_tracker = CostTracker(registry=_registry_for_cost or SavedPrices())
 
     emit_runtime_event(
         BOOT_PROGRESS,
@@ -3034,6 +2985,8 @@ def boot_agent(
         routing_store=getattr(_shared, "routing_store", None),
     )
 
+    loop._applied_routing_version = routing_version
+
     # BB-32: if live MCP servers were present at boot, persist "mcp" as an
     # always-on group so MCP tools are visible to the LLM every turn without
     # requiring a use_tools call.
@@ -3055,6 +3008,8 @@ def boot_agent(
     )
     session.action_approver = action_approver
     open_conversation(session, session_store, gateway_id=session_id, saved_id=resume_session_id)
+    if session._session_id is not None:
+        save_each_call(cost_tracker, session_store, session._session_id)
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.
     if max_daily_cost_usd:
         session._max_daily_cost_usd = max_daily_cost_usd
@@ -3130,7 +3085,7 @@ def boot_agent(
         # Restart recovery: re-arm WAITING runs; transition crash-RUNNING runs. Only the
         # first agent does it, because later ones would take a run in progress for a crash.
         if _shared.claim_background_task("boot_recover_runs"):
-            _boot_recover_runs(job_queue, _job_registry, _wait_registry, emit_runtime_event)
+            _boot_recover_runs(session_store, _wait_registry)
 
         logger.info("boot_agent: durable-run machinery active (durable_handlers=true)")
     else:

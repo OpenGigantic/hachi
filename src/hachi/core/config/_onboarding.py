@@ -27,7 +27,7 @@ from hachi.core.config._paths import (
     ensure_directories,
     get_hachi_paths,
 )
-from hachi.core.config._permission_tier import save_permission_tier
+from hachi.core.config._permission_tier import read_folder_answer, save_permission_tier
 from hachi.core.config._provider_answers import apply_connection_answers
 from hachi.core.config._provider_keys import locate_server, sendable_key_variable
 from hachi.core.config._saved_settings import edit_saved_settings, use_provider_in_force
@@ -408,7 +408,7 @@ def probe_provider_connection(
                 ),
             )
 
-    client_kwargs: dict[str, Any] = {"timeout": timeout_s, "follow_redirects": True}
+    client_kwargs: dict[str, Any] = {"timeout": timeout_s, "follow_redirects": False}
     if transport is not None:
         client_kwargs["transport"] = transport
 
@@ -584,19 +584,6 @@ def probe_provider_connection(
         latency_ms=latency_ms,
         message=f"{kind_n} returned unexpected HTTP {resp.status_code} from {url}.",
     )
-
-
-def _headers_answer(answers: dict[str, Any], current: dict[str, str]) -> dict[str, str]:
-    """Return the provider headers a plan asks for.
-
-    A plan without ``headers`` keeps *current*, and an empty mapping clears them.
-    """
-    if "headers" not in answers:
-        return current
-    raw = answers["headers"]
-    if not isinstance(raw, dict):
-        raise ValueError("provider.headers must be a mapping of header names to values")
-    return {str(name): str(value) for name, value in raw.items()}
 
 
 def resolve_provider_model(
@@ -860,6 +847,7 @@ class OnboardingService:
 
     def apply_setup(self, plan_payload: dict[str, Any]) -> SetupPlan:
         plan = SetupPlan.model_validate(plan_payload)
+        custom_paths = read_folder_answer(plan.answers.get("allowed_paths"))
         with edit_saved_settings(self.paths) as config:
             # A plan without a provider keeps the saved one.
             provider = plan.answers.get("provider")
@@ -899,7 +887,6 @@ class OnboardingService:
                         previous_model=current_provider_model,
                     )
                 follow_provider(config, current_provider_kind, current_provider_model)
-                config.provider.headers = _headers_answer(provider, config.provider.headers)
 
                 # API key handling. The web wizard sends the raw key as `api_key`;
                 # older clients sent it as `api_key_ref`. A raw secret must never land
@@ -926,12 +913,6 @@ class OnboardingService:
                         config.provider.api_key_env = env_name
 
             safety_tier = plan.answers.get("permission_tier")
-            allowed_paths_raw = plan.answers.get("allowed_paths")
-            custom_paths: list[str] | None = None
-            if isinstance(allowed_paths_raw, list):
-                cleaned_paths = [str(p).strip() for p in allowed_paths_raw if str(p).strip()]
-                custom_paths = cleaned_paths or None
-
             if safety_tier is not None:
                 normalized_tier = str(safety_tier).strip()
                 if normalized_tier not in _PERMISSION_TIERS:

@@ -179,6 +179,13 @@ Rules you didn't change get the new tier's defaults.
 A folder that was blocked stays blocked in every tier, so after a change to `"unrestricted"` you may want to edit `blocked_paths`.
 To start again with a new file, run `hachi permissions --reset`.
 
+The file keeps each list on one line, separated by commas.
+Hachi refuses to allow or block a folder whose name has a comma, a line break, or a space at one of its ends, because the file would name another folder then.
+To block such a folder, block the one that contains it.
+
+Hachi can run with a settings folder that it can't write to, such as a read-only mount, once the folder has all of its files.
+A command or a page that has to save something there says that it can't.
+
 In the `"guided"` tier, the web UI and the terminal UI ask you before Hachi runs a command that isn't on the allowed list, uses a path outside the allowed folders, deletes a file, or does something like sending an email.
 They also ask about a command on the allowed list when this form of it isn't known to be safe.
 For example, `git status`, `git commit`, and `npm ls` run right away, but Hachi asks about `npm run`, `npx`, `pip download`, `git clone`, `git push`, and `find -delete`, because they can run arbitrary code, delete files, or send data out.
@@ -254,13 +261,21 @@ A cap must be a finite number of 0 or more, and a token cap must be a whole numb
 Hachi doesn't start with any other cap, because it couldn't stop anything, and says which file or environment variable to fix.
 
 Before each model call, Hachi adds the most that the call could use to what is already spent, and refuses the call if the total would cross a cap.
+It does the same before it tries a failed call again and before it asks a fallback model.
 The most a call could use is the prompt plus `agent.max_tokens` of output.
 Sub-agents count toward the session, turn, and daily caps of the session that started them.
+
+The cost of a call counts as soon as the call ends, in every chat and for every Hachi process on the computer, and on the UTC day on which the call ends.
+Hachi can't know yet what a call costs that is still running somewhere else.
+Chats and sub-agents that work at the same time can therefore pass a cap together, by at most one call each.
 
 - A cap smaller than one call refuses every call.
   With the default `agent.max_tokens` of 8192, the first call of a session can use about 18,000 tokens, which is about $0.01 on `claude-haiku-5-5` and $0.27 on `claude-opus-4-8`.
   The refusal names the cap, what is spent, and the estimate.
   Raise the cap or lower `agent.max_tokens`, then start a new session.
+- Without any cap, Hachi still stops a task that has used 2,000,000 tokens since your last message.
+  Tokens that the provider read from its cache don't count.
+  Send another message, such as "continue", to go on.
 - A cost cap needs a model with a known price.
   Hachi counts any other model as $0 and warns once per session and model that the cost cap can't stop it.
   Set `max_session_tokens` or `max_turn_tokens` for that model instead.
@@ -366,8 +381,13 @@ input_per_mtok = 0.5
 output_per_mtok = 2.0
 ```
 
-You can also set `context_window`, `max_output`, `supports_tools`, `cache_read_mult`, and `capabilities`, and add one table for each model.
+You can also set `context_window`, `max_output`, `cache_read_mult`, and `capabilities`, and add one table for each model.
 What you leave out stays as Hachi knows it.
+A price or a factor must be a number from 0 to 1,000,000, and a size must be a whole number of 1 or more.
+If a value can't be used, the whole entry has no effect, and `hachi run`, `hachi config-validate`, and `hachi doctor` name it.
+`supports_tools` is a known key too, but it doesn't change a chat.
+Hachi does its work through tools, and its instructions tell the model to use them, so it sends them to every model.
+Choose a model that supports tool calls.
 
 Hachi also calls a model in the background, to title a session, to summarize a long conversation, and to save facts to memory.
 These calls use the provider in `[provider]`, whatever other API keys are in the environment.
@@ -452,6 +472,8 @@ Built-in capabilities: `google`, `notion`, `slack`.
 Each sub-table registers one MCP server.
 The web UI saves the servers that you add here, and `hachi mcp add` writes a skill file instead.
 `hachi mcp list` shows both, and `hachi mcp remove <name>` removes either.
+A running gateway starts no server in a new chat that you removed or turned off, in the terminal or in the web UI.
+Chats that are open keep a server that you removed in the terminal until you restart Hachi.
 
 | Key | Type | Effect |
 |-----|------|--------|
@@ -703,7 +725,7 @@ max_session_tokens = 500000
 |----------|---------|---------|
 | `HACHI_GATEWAY_API_TOKEN` | unset | Bearer token required for protected gateway routes. |
 | `HACHI_GATEWAY_API_TOKEN_FILE` | unset | Read the token from a file (Docker-secret friendly). |
-| `HACHI_GATEWAY_MAX_SESSIONS` | `100` | Max concurrent sessions. |
+| `HACHI_GATEWAY_MAX_SESSIONS` | `100` | How many chats can be open at the same time. Quiet ones make room for a new one, and go on with their next message. |
 | `HACHI_GATEWAY_MAX_PROMPT_CHARS` | `100000` | Max characters per prompt. |
 | `HACHI_CORS_ORIGINS` | `localhost:5173,4173` | Comma list of allowed CORS origins (`*` for any). |
 | `HACHI_NO_BROWSER` | unset | Set to `1` so `hachi serve --open` and the quickstart hand-off print the URL instead of opening a browser. |

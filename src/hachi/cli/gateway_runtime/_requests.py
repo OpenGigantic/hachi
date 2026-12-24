@@ -115,12 +115,30 @@ class _RequestsMixin(_OwnershipMixin, _ResumeMixin):
         with self._agents_lock:
             if request.agent._session_id:
                 self._ended_requests[session_id] = request.agent._session_id
-            self._ended_agents = (self._ended_agents + 1) % _MAX_ENDED_AGENTS
-            is_time_to_collect = self._ended_agents == 0
+        self._free_ended_agents(1)
+
+    def _shut_down_idle_agents(self, session_lock: threading.Lock) -> int:
+        """Shut down the retired agents of a session, and return how many there were."""
+        count = super()._shut_down_idle_agents(session_lock)
+        self._free_ended_agents(count)
+        return count
+
+    def _free_ended_agents(self, count: int) -> None:
+        """Run the garbage collector if enough agents have ended since it last ran.
+
+        The parts of an agent refer to each other, so only the collector frees them. It counts
+        Python objects, and would let many agents pile up: most of what they hold is TLS
+        certificates and database handles, which it doesn't see.
+
+        Args:
+            count: How many agents have ended now.
+        """
+        with self._agents_lock:
+            self._ended_agents += count
+            is_time_to_collect = self._ended_agents >= _MAX_ENDED_AGENTS
+            if is_time_to_collect:
+                self._ended_agents = 0
         if is_time_to_collect:
-            # The parts of an agent refer to each other, so only the collector frees them. It
-            # counts Python objects, and would let many agents pile up: most of what they hold
-            # is TLS certificates and database handles, which it doesn't see.
             gc.collect()
 
     def delete_session_record(self, session_id: str) -> bool:

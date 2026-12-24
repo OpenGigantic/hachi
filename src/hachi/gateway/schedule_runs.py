@@ -7,7 +7,7 @@ import re
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.agent import TurnOutcome, read_ending, what_happened
+from hachi.core.agent import TurnOutcome, read_ending
 from hachi.core.events import JOB_COMPLETED, JOB_FAILED, JOB_STARTED, now_iso
 from hachi.core.security import UNTRUSTED_MARK, redact_secrets
 from hachi.core.sessions import SessionStore
@@ -35,6 +35,7 @@ _OUTCOMES = {
     TurnOutcome.CANCELLED: RunOutcome.INTERRUPTED,
     TurnOutcome.SUSPENDED: RunOutcome.WAITING,
     TurnOutcome.CUT_OFF: RunOutcome.FAILED,
+    TurnOutcome.WINDOW_FULL: RunOutcome.FAILED,
     TurnOutcome.BROKEN_OFF: RunOutcome.FAILED,
 }
 _NOT_FAILED = frozenset({RunOutcome.COMPLETED, RunOutcome.WAITING})
@@ -111,10 +112,7 @@ def read_result(
         spent_before: What the agent had cost before the turn.
     """
     ending = read_ending(reply)
-    outcome = _OUTCOMES[ending.outcome]
-    # A spending limit's notice names the setting. The others tell a chat what to reply.
-    names_setting = ending.outcome is TurnOutcome.SPENDING_LIMIT
-    detail = ending.notice if names_setting else what_happened(ending.outcome)
+    outcome, detail = _OUTCOMES[ending.outcome], ending.cause
     if outcome is RunOutcome.COMPLETED and (refusals := _refusals(agent, started_at)):
         outcome, detail = RunOutcome.REFUSED, " ".join(refusals)
     return RunResult(outcome, detail, agent._session_id, _cost(agent) - spent_before)
