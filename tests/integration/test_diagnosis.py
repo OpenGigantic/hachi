@@ -69,3 +69,13 @@ def test_doctor_shows_the_caps_in_force(monkeypatch: pytest.MonkeyPatch) -> None
     assert limits["turn_cost_cap_usd"] == "unset"
     assert limits["session_token_cap"] == 5000
     assert limits["turn_token_cap"] == "unset"  # 0 turns a cap off.
+
+
+def test_a_missing_key_does_not_name_another_command() -> None:
+    """BB-644: ``hachi serve`` told people to run ``hachi run`` afterwards."""
+    _save(_OWN_SERVER.format(address="https://api.openai.com/v1"))
+
+    result = CliRunner().invoke(app, ["serve", "--no-frontend"])
+
+    assert result.exit_code != 0
+    assert "Then start Hachi again." in result.output

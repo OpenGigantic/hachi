@@ -6277,3 +6277,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The refusal says that nobody can be asked here, and to ask for the action in the terminal UI or the web chat.
 - Avoid: When a rule about who can approve changes, read the refusals again.
 - Locked by: `test_the_reason_says_where_somebody_can_be_asked`.
+
+### BB-644: `hachi serve` told people to run another command
+
+- Symptom: Without a key, `hachi serve` and `hachi gateway --runtime` ended with "Then run hachi run again."
+- Root cause: Three commands share the check, and its text named one of them.
+- Fix: The text says to start Hachi again.
+- Avoid: A message from shared code names no command that the person may not have used.
+- Locked by: `test_a_missing_key_does_not_name_another_command`.
