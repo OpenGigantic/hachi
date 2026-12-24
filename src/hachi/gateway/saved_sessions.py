@@ -3,13 +3,16 @@
 The gateway keeps its live sessions in memory, so after a restart it has none. A message
 for a saved conversation starts an agent that goes on with it (BB-353), if the caller is
 its owner. To every other caller the gateway answers as if the id didn't exist.
+
+A chat that was quiet for long rests: its agent ends, and the next message starts another in
+the same way (BB-702).
 """
 
 from __future__ import annotations
 
 import secrets
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Protocol
 
@@ -22,6 +25,11 @@ if TYPE_CHECKING:
     from hachi.gateway.session_view import SessionFilter
 
 
+#: How many chats keep their agents. An agent starts again in a moment, and until then it has
+#: a thread, five open files, and 5 to 10 MB of memory.
+_CHATS_AWAKE = 20
+
+
 class SavedSessionRuntime(Protocol):
     """What the runtime behind the gateway does with saved conversations."""
 
@@ -30,6 +38,9 @@ class SavedSessionRuntime(Protocol):
 
     def resume_saved_session(self, saved: SavedSession) -> object | None:
         """Return the agent of *saved*, started if there is none, or None if that failed."""
+
+    def release_quiet_agent(self, gateway_id: str) -> Callable[[], object] | None:
+        """Take an agent out of use and return what ends it, or None if it has to stay."""
 
     def mark_session_closed(self, saved_id: str) -> bool:
         """Mark a conversation as closed, and return whether it was open."""
@@ -144,6 +155,36 @@ class SavedSessions:
         if not started:
             raise GatewayUnavailableError("The session could not be resumed. Try again.")
 
+    def make_room(self) -> None:
+        """Let the chats that were quiet the longest rest, so that another one can open.
+
+        A chat stays awake while it answers a message. So does the session of an API request,
+        because nothing of it is saved that could be carried on.
+        """
+        plane = self._plane
+        with plane._connections_lock:
+            chats = list(plane._connections)  # The one that was used last comes last.
+        for gateway_id in chats:
+            with plane._connections_lock:
+                awake = len(plane._connections.keys() | self._opening)
+            if awake < min(_CHATS_AWAKE, plane._max_active_sessions):
+                return
+            self._rest(gateway_id)
+
+    def _rest(self, gateway_id: str) -> None:
+        saved = self._runtime.find_saved_session(gateway_id)
+        if saved is None or saved.is_closed:
+            return
+        plane = self._plane
+        with plane._connections_lock:  # A message that comes now waits, and then resumes it.
+            if plane.running_turns.is_running(gateway_id):
+                return
+            end_agent = self._runtime.release_quiet_agent(gateway_id)
+            if end_agent is None:
+                return
+            plane._connections.pop(gateway_id, None)
+        end_agent()
+
     def close(self, session_id: str) -> dict[str, object]:
         """Close a session for good, and delete its history if *session_id* is its saved id.
 
@@ -185,6 +226,7 @@ class SavedSessions:
     @contextmanager
     def _opened(self, gateway_id: str) -> Iterator[None]:
         """Keep a place for a session while its agent starts."""
+        self.make_room()
         plane = self._plane
         with plane._connections_lock:
             taken = plane._connections.keys() | self._opening

@@ -195,13 +195,13 @@ def _add_message_routes(
         slash_result: dict[str, Any] | None = handle_slash_command(control_plane, payload.prompt)
         if slash_result is not None:
             return slash_result
-        if control_plane.saved_sessions is not None:
-            control_plane.saved_sessions.resume(target, caller_hash)
-        augmented = _build_augmented_prompt(
-            payload.prompt, payload.attachment_ids, control_plane.max_prompt_chars
-        )
         answering = control_plane.running_turns.answer({target, session_id}, idem_key or None)
-        with person_attached(), answering as turn:
+        with person_attached(), answering as turn:  # A chat that answers doesn't rest.
+            if control_plane.saved_sessions is not None:
+                control_plane.saved_sessions.resume(target, caller_hash)
+            augmented = _build_augmented_prompt(
+                payload.prompt, payload.attachment_ids, control_plane.max_prompt_chars
+            )
             result = control_plane.send_message(session_id=target, prompt=augmented)
         result.update(session_id=session_id, turn_id=turn.turn_id)
         # Persist only on success (send_message raises on failure → left retryable), and

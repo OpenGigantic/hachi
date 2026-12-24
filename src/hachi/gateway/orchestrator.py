@@ -140,7 +140,7 @@ from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
 from hachi.gateway.run_wakes import timed_wake_job
 from hachi.gateway.schedule_runs import run_in_chat
-from hachi.gateway.shared_services import ProcessSharedServices
+from hachi.gateway.shared_services import ProcessSharedServices, close_own_queue
 from hachi.gateway.skill_library import list_skills, reload_tool_servers
 from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.workspace import (
@@ -1501,7 +1501,7 @@ class AgentSession:
         turns = self._session_store.turns if self._session_store else None
         recalled = recall_for_message(
             user_input,
-            MemorySources(self._memory_provider, turns, self._episodic_top_k),
+            MemorySources(self._memory_provider, turns, self._episodic_top_k, self._session_id),
             in_context=message_texts(self.memory.history),
             prefetched=self._pop_prefetch(),
         )
@@ -1750,6 +1750,14 @@ class AgentSession:
         server_count = self.mcp_manager.server_count
         self.mcp_manager.shutdown()
         self._report_shutdown(server_count, has_ended=has_ended)
+        self._close_job_queue()
+
+    def _close_job_queue(self) -> None:
+        """Close the files of the agent's job queue (BB-704), unless a job still runs."""
+        queue = getattr(self, "_job_queue", None)
+        is_busy = self._resident_worker is not None and self._resident_worker.is_running
+        if queue is not None and not is_busy:
+            close_own_queue(queue)
 
     def _report_shutdown(self, server_count: int, *, has_ended: bool) -> None:
         """Emit the last events of the session, unless another agent carries it on.

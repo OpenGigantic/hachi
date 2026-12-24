@@ -424,6 +424,14 @@ def _shutdown_shared_queues(instances: Iterable[ProcessSharedServices]) -> None:
                 logger.debug("ProcessSharedServices: job_queue shutdown failed", exc_info=True)
 
 
+def close_own_queue(queue: JobQueue) -> None:
+    """Close the job queue of an agent that has ended, unless the whole process uses it."""
+    with _LOCK:
+        is_shared = any(shared.job_queue is queue for shared in _INSTANCES.values())
+    if not is_shared:
+        queue.shutdown()
+
+
 def resolve_wake_job_queue(control_plane: GatewayControlPlane | None = None) -> JobQueue | None:
     """Return the durable JobQueue for POST /runs/{run_id}/wake, or None."""
     if control_plane is not None:

@@ -7316,3 +7316,47 @@ The agent pays far more attention to a comment beside the function than to a doc
   `core_suspend_workflow` refuses a time that it can't read or that is over, and says what is wrong.
 - Avoid: Test a promise that a tool makes to the model from the call to the effect.
 - Locked by: `tests/integration/test_timed_waits.py` and `tests/unit/core/runtime/test_wake_times.py`.
+
+### BB-686: A chat found its own summary among the past conversations
+
+- Symptom: After a restart, or while `hachi run` worked beside an open chat, the chat's model got a summary of the same chat as a past session.
+  After a kill, that summary lacked what was said since it was written.
+- Root cause: The start of every Hachi saved a digest for each conversation without an end, also for one that another process had open.
+  A digest that exists isn't written again after a kill.
+  The search for digests didn't leave out the conversation that asked.
+- Fix: `save_missing_episodes` skips a conversation that another process has open, and `add_episodes` leaves out the digest of the conversation that asks.
+- Avoid: What is recalled from past conversations never includes the one that asks.
+- Locked by: `tests/integration/test_digests_after_a_kill.py`.
+
+### BB-702: After 48 to 100 chats, the gateway refused every new one until a restart
+
+- Symptom: With the 256 open files that macOS gives a program, the gateway answered with error 500 from the 48th chat on.
+  With more files allowed, it refused the 101st chat with "Maximum active sessions reached (100)".
+  At 99 chats it held 767 MB of memory and 514 files, and used 6% of a CPU core while nobody wrote anything.
+- Root cause: A chat kept its agent until the client closed the chat, and the web UI never does that.
+  The memory of an agent that had ended stayed too, because its parts refer to each other and Python's garbage collector rarely ran.
+- Fix: Before a chat opens, the chats that were quiet the longest rest, so that 20 keep their agents (`SavedSessions.make_room`).
+  The next message starts the agent again, as after a restart, and streams go on where they were.
+  A chat that answers a message or waits for an approval stays.
+  The runtime runs the garbage collector after every tenth agent that has ended, and the gateway asks for 4,096 open files.
+  After 200 chats it now holds about 340 MB, 122 files, and 45 threads.
+- Avoid: Whatever a client can open and leave needs a limit that Hachi enforces without the client.
+  Open more of them than the limit in a test, and compare files, threads, and memory.
+- Locked by: `tests/integration/test_quiet_chats.py` and `tests/unit/cli/test_open_files.py`.
+
+### BB-703: The gateway wasn't ready any more after its newest chat was closed
+
+- Symptom: You closed or deleted the chat that was opened last, and `/readiness` answered 503 with "resident worker thread is not alive".
+  Docker Compose uses that route as the health check, so the container became unhealthy.
+- Root cause: The check looked at the worker of the agent that started last, and a worker ends with its agent.
+- Fix: The runtime forgets the worker when its agent ends, so the check finds only a worker that ended by itself.
+- Avoid: A check that something is alive has to know when it was ended on purpose.
+- Locked by: `test_the_gateway_stays_ready_when_its_newest_chat_is_closed`.
+
+### BB-704: A closed chat kept the files of its job queue open
+
+- Symptom: Each closed chat, and each saved setting while a chat was open, left two or three files open until the garbage collector ran.
+- Root cause: `AgentSession.shutdown` closed the session store but not the job queue.
+- Fix: The end of the agent closes its queue, unless the whole process uses that one or a job still runs.
+- Avoid: What an agent opens at its start, it closes at its end.
+- Locked by: `test_a_closed_chat_leaves_no_file_open`.

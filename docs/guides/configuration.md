@@ -722,7 +722,7 @@ max_session_tokens = 500000
 |----------|---------|---------|
 | `HACHI_GATEWAY_API_TOKEN` | unset | Bearer token required for protected gateway routes. |
 | `HACHI_GATEWAY_API_TOKEN_FILE` | unset | Read the token from a file (Docker-secret friendly). |
-| `HACHI_GATEWAY_MAX_SESSIONS` | `100` | Max concurrent sessions. |
+| `HACHI_GATEWAY_MAX_SESSIONS` | `100` | How many chats can be open at the same time. Quiet ones make room for a new one, and go on with their next message. |
 | `HACHI_GATEWAY_MAX_PROMPT_CHARS` | `100000` | Max characters per prompt. |
 | `HACHI_CORS_ORIGINS` | `localhost:5173,4173` | Comma list of allowed CORS origins (`*` for any). |
 | `HACHI_NO_BROWSER` | unset | Set to `1` so `hachi serve --open` and the quickstart hand-off print the URL instead of opening a browser. |
