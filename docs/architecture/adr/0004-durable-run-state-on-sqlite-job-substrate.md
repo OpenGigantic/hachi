@@ -88,6 +88,12 @@ The sweep needs that setting and an open chat, and it queues another job every 3
 
 Waits for an `event` or a `webhook` still go on only after a wake.
 
+Decided with BB-760: the start of a gateway queues the job of each such run that has none, because `runs.db` and `jobs.db` can't change in one transaction.
+It leaves out a run with a `detail`, which only a person may repeat.
+
+Decided with BB-762: a message in the chat doesn't end a run that waits for a time, because the message can be about something else.
+The reply that suspended the task says when Hachi goes on, and the wake tells the model not to repeat what the conversation shows as done.
+
 ## Amendment: The run of a schedule
 
 Decided with BB-721: the `payload` of such a run names its schedule and its turns, and the schedule service carries it on.
