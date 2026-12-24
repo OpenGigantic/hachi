@@ -6895,3 +6895,26 @@ The agent pays far more attention to a comment beside the function than to a doc
   A skill edit needs a whole answer (`is_whole`), and an empty or declined summary gives the usual line about compacted context.
 - Avoid: Before you store or apply what a model wrote, check that it wrote it to the end.
 - Locked by: `tests/integration/test_answers_without_room.py`, `test_a_file_that_the_model_did_not_finish_is_not_offered`, and `test_a_summary_that_the_model_did_not_write_leaves_no_blank`.
+
+### BB-670: Turns that ran at once could each spend the whole daily cap
+
+- Symptom: With a daily cap of $5, one chat stopped at $3.85, four chats of one gateway spent $15.42, and three `hachi run` processes $11.44.
+- Root cause: A session wrote to the daily ledger when a turn ended.
+  `DailyBudget.spent_usd` added only the session's own open turn, so nobody counted the open turns of the others.
+- Fix: `save_each_call` makes the cost tracker save the session's total after each call, with the same `record_session_spend` that ran at the end of a turn.
+  It writes only what is new, so nothing counts twice.
+  `SpendScope.saving` keeps a sub-agent from reading the ledger in the middle of a save.
+- Avoid: A limit that several workers share must read what all of them have used, not only what they reported when they finished.
+- Locked by: `tests/integration/test_spending_side_by_side.py`, `tests/unit/core/llm/test_session_spend.py`.
+
+### BB-671: Titles, facts, and summaries ignored the price that people gave a model
+
+- Symptom: With a price in `[[routing.model_overrides]]` or in `model-registry.json`, calls outside of a turn counted as $0.
+  `hachi session retitle --force` spent $1.54 under a daily cap of $0.50, and nothing of it was in the ledger.
+- Root cause: BB-598 gave the prices to the model registry of a session.
+  `cap_job_client` and `record_background_usage` had no registry and used the bundled prices.
+- Fix: `SavedPrices` reads both places, and is what a call outside a session is priced by.
+  A session's background calls are counted at the price that its caps used.
+- Avoid: When you price a call, say whose prices count.
+  Check that the refusal and the ledger use the same ones.
+- Locked by: `tests/integration/test_prices_of_background_calls.py`.

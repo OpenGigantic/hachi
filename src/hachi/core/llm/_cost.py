@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from hachi.core.llm._client import TokenUsage
+from hachi.core.llm._saved_prices import SavedPrices
 from hachi.core.llm._spend_scope import SpendScope
 from hachi.core.llm._usage_cost import prompt_tokens, read_rates, usage_cost
 
@@ -214,9 +215,8 @@ def record_voice_usage(
                ``"eleven_turbo_v2_5"``).  Prefix-matched against
                :data:`VOICE_PRICING`.
         units: Quantity for the billing unit (minutes or chars; see *modality*).
-        tracker: The tracker of the session that pays, if one does. The session adds the
-            cost to the day's total when its turn ends, so only the voice breakdown gets
-            it here.
+        tracker: The tracker of the session that pays, if one does. It adds the cost to the
+            day's total, so only the voice breakdown gets it here.
 
     Returns:
         Estimated cost in USD.  Returns ``0.0`` on pricing miss or any error;
@@ -283,6 +283,7 @@ def record_background_usage(
     *,
     store: Any = None,
     feature: str | None = None,
+    registry: _PricingProvider | None = None,
 ) -> float:
     """Record a background LLM call's spend in the durable daily ledger and return its cost.
 
@@ -292,7 +293,7 @@ def record_background_usage(
     :func:`record_voice_usage`: best-effort, never raises.
 
     Args:
-        model:   Model id the background call used (priced via :func:`pricing_for`).
+        model:   Model id the background call used (priced via :func:`known_pricing`).
         usage:   Token usage from the call's ``LLMResponse``.
         store:   Optional :class:`~hachi.core.sessions.SessionStore` (mainly for
             tests). When ``None`` the shared gateway store is used, else a short-lived
@@ -301,24 +302,22 @@ def record_background_usage(
             e.g. ``"extraction"``, ``"titling"``, ``"compaction"``.  Ignored today
             (background calls go to the daily ledger, not a per-session tracker)
             but accepted so call sites can be annotated consistently.
+        registry: What the caps priced the call with. Defaults to the saved prices, with
+            the user's own ones (BB-671).
 
     Returns:
         Estimated USD cost recorded (``0.0`` on a pricing miss or any error).
     """
     try:
-        cost = usage_cost(usage, known_pricing(model, prompt_tokens=prompt_tokens(usage)))
+        prices = registry or SavedPrices()
+        cost = usage_cost(usage, known_pricing(model, prices, prompt_tokens(usage)))
         if cost <= 0:
             return 0.0
 
         # BB-56: key the daily ledger on UTC, not the host's local date.
-        date_str = today_utc_str()
-        if store is not None:
-            store.record_daily_cost(date_str, cost)
-            return cost
-
-        shared = _get_shared_session_store()
+        shared = store if store is not None else _get_shared_session_store()
         if shared is not None:
-            shared.record_daily_cost(date_str, cost)
+            shared.record_daily_cost(today_utc_str(), cost)
         else:
             from hachi.core.sessions import SessionStore
 
@@ -327,7 +326,7 @@ def record_background_usage(
             # rest of the process lifetime.
             fallback_store = SessionStore()
             try:
-                fallback_store.record_daily_cost(date_str, cost)
+                fallback_store.record_daily_cost(today_utc_str(), cost)
             finally:
                 _shutdown = getattr(fallback_store, "shutdown", None)
                 if callable(_shutdown):
@@ -515,8 +514,6 @@ class CostTracker:
         """
         cost = usage_cost(usage, self._resolve_pricing(model, usage))
 
-        _feature = feature or "unattributed"
-
         with self._lock:
             self._input += usage.input_tokens
             self._output += usage.output_tokens
@@ -535,13 +532,14 @@ class CostTracker:
             acc[5] += 1
 
             # Per-feature attribution (R10): same layout as per-model.
-            facc = self._by_feature.setdefault(_feature, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            facc = self._by_feature.setdefault(feature or "unattributed", [0.0] * 6)
             facc[0] += usage.input_tokens
             facc[1] += usage.output_tokens
             facc[2] += usage.cache_read_tokens
             facc[3] += usage.cache_creation_tokens
             facc[4] += cost
             facc[5] += 1
+        self.spend_scope.save_call()
 
     def carry_over(self, total_tokens: int, cost_usd: float) -> None:
         """Count what a saved session used before, so its caps don't start again at zero.
@@ -566,6 +564,7 @@ class CostTracker:
             voice = self._by_feature.setdefault("voice", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
             voice[4] += cost_usd
             voice[5] += 1
+        self.spend_scope.save_call()
 
     def cache_metrics(self, model: str, usage: TokenUsage) -> dict[str, float | int | str]:
         """Return one call's cache hit rate and cost breakdown, for observability.

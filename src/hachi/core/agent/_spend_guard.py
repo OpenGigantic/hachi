@@ -146,7 +146,8 @@ def daily_caps(tracker: CostTracker | None, budget: DailyBudget | None) -> tuple
     """Return the daily cost cap with today's spend across sessions, if one is set."""
     if tracker is None or budget is None:
         return ()
-    spent_usd = budget.spent_usd(tracker.snapshot().estimated_cost_usd)
+    with scope_of(tracker).saving:
+        spent_usd = budget.spent_usd(tracker.snapshot().estimated_cost_usd)
     return (Cap("daily", "cost", budget.limit_usd, spent_usd),)
 
 

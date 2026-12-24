@@ -257,6 +257,10 @@ Before each model call, Hachi adds the most that the call could use to what is a
 The most a call could use is the prompt plus `agent.max_tokens` of output.
 Sub-agents count toward the session, turn, and daily caps of the session that started them.
 
+The cost of a call counts as soon as the call ends, in every chat and for every Hachi process on the computer, and on the UTC day on which the call ends.
+Hachi can't know yet what a call costs that is still running somewhere else.
+Chats and sub-agents that work at the same time can therefore pass a cap together, by at most one call each.
+
 - A cap smaller than one call refuses every call.
   With the default `agent.max_tokens` of 8192, the first call of a session can use about 18,000 tokens, which is about $0.01 on `claude-haiku-5-5` and $0.27 on `claude-opus-4-8`.
   The refusal names the cap, what is spent, and the estimate.

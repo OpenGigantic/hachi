@@ -25,6 +25,7 @@ from hachi.core.config import load_usable_config, resolve_enforced_caps
 from hachi.core.errors import HachiError
 from hachi.core.llm import (
     BaseLLMClient,
+    SavedPrices,
     SpendScope,
     record_background_usage,
     today_utc_str,
@@ -74,7 +75,8 @@ class CappedClient(BaseLLMClient):
             client: The client that sends the calls.
             read_caps: Returns the caps with what has been spent when a call is made.
             purpose: What the calls are for, as the log names it.
-            scope: The session's spend scope, for the registry that prices its models.
+            scope: The spend scope of who pays, for the registry that prices the models.
+                Without it, only the bundled prices count.
             record: Takes the model that answered and what the call used, also for a call
                 that ended before its reply. Leave it out when the caller counts the replies.
         """
@@ -158,7 +160,7 @@ def cap_session_client(
         partial(_read_session_caps, tracker, limits),
         purpose,
         scope=scope_of(tracker),
-        record=_to_ledger(ledger_feature),
+        record=_to_ledger(ledger_feature, scope_of(tracker)),
     )
 
 
@@ -200,13 +202,21 @@ def cap_job_client(
         ledger_feature: What to record the calls as in the daily ledger. Leave it empty
             when the caller records them.
     """
+    scope = SpendScope(SavedPrices())
     return CappedClient(
-        client, lambda: read_saved_caps(session_id), purpose, record=_to_ledger(ledger_feature)
+        client,
+        lambda: read_saved_caps(session_id),
+        purpose,
+        scope=scope,
+        record=_to_ledger(ledger_feature, scope),
     )
 
 
-def _to_ledger(feature: str) -> Callable[[str, TokenUsage], object] | None:
-    return partial(record_background_usage, feature=feature) if feature else None
+def _to_ledger(feature: str, scope: SpendScope) -> Callable[[str, TokenUsage], object] | None:
+    """Return what counts a call in the ledger, at the price that the caps judged it by."""
+    if not feature:
+        return None
+    return partial(record_background_usage, feature=feature, registry=scope.registry)
 
 
 def read_saved_caps(session_id: str | None) -> tuple[Cap, ...]:

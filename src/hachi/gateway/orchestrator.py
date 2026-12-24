@@ -84,6 +84,7 @@ from hachi.core.llm import (
     CostTracker,
     DailyBudget,
     Message,
+    SavedPrices,
     UnconfiguredLLMClient,
     clamp_nonnegative_cost_delta,
     create_llm_client,
@@ -92,6 +93,7 @@ from hachi.core.llm import (
     record_last_spend,
     record_session_spend,
     repair_text,
+    save_each_call,
     session_background_client,
     small_model,
     stoppable_by,
@@ -2799,7 +2801,7 @@ def boot_agent(
         if _model_router is not None
         else None
     )
-    cost_tracker = CostTracker(registry=_registry_for_cost)
+    cost_tracker = CostTracker(registry=_registry_for_cost or SavedPrices())
 
     emit_runtime_event(
         BOOT_PROGRESS,
@@ -3055,6 +3057,8 @@ def boot_agent(
     )
     session.action_approver = action_approver
     open_conversation(session, session_store, gateway_id=session_id, saved_id=resume_session_id)
+    if session._session_id is not None:
+        save_each_call(cost_tracker, session_store, session._session_id)
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.
     if max_daily_cost_usd:
         session._max_daily_cost_usd = max_daily_cost_usd
