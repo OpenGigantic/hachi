@@ -214,6 +214,7 @@ def _forget_leftovers(stores: Stores, session_ids: Collection[str], *, with_fact
     finally:
         runs.close()
     stores.memory.forget_sessions(session_ids, with_facts=with_facts)
+    stores.sessions.turns.drop_recalled_digests()
     stores.sessions.turns.overwrite_deleted()
 
 

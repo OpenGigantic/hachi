@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from hachi.cli.gateway_runtime._conversation import catch_up, session_state_of, share_events
 from hachi.cli.gateway_runtime._deleted_session import forget_late_writes, forget_session
-from hachi.cli.gateway_runtime._ownership import run_with_session_store
+from hachi.cli.gateway_runtime._ownership import SavedChats
 from hachi.cli.gateway_runtime._reload import reload_agents
 from hachi.cli.gateway_runtime._start import start_agent
 from hachi.cli.gateway_runtime._turn_gate import TurnGate
@@ -117,6 +117,7 @@ class _RuntimeBase:
             boot_agent, on_event, lambda *ended: forget_late_writes([ended])
         )
         self.gate = TurnGate()
+        self._saved_chats = SavedChats(lambda: get_hachi_paths().sessions_db)
 
     def _replace_agent(
         self,
@@ -395,32 +396,14 @@ class _RuntimeBase:
     def _with_session_store(
         self, fn: Callable[[SessionStore], _T], *, create_if_missing: bool = True
     ) -> _T | None:
-        return run_with_session_store(
-            self._agents_lock,
-            self._agents,
-            get_hachi_paths,
-            fn,
-            create_if_missing=create_if_missing,
-        )
+        return self._saved_chats.use(fn, create_if_missing=create_if_missing)
 
     def recent_sessions(self, limit: int) -> list[dict[str, Any]]:
-        with self._agents_lock:
-            agents = list(self._agents.values())
-        for agent in agents:
-            if callable(getattr(agent, "query_recent_sessions", None)):
-                return [dict(item) for item in agent.query_recent_sessions(limit=limit)]
-        # BB-13: fall back to SQLite when no agent is booted yet.
         rows = self._with_session_store(lambda s: [dict(i) for i in s.get_recent_sessions(limit)])
         return rows if rows is not None else []
 
     def session_messages(self, session_id: str, limit: int = 500) -> list[dict[str, Any]]:
         """Return the stored transcript for a session, live or past. Used by resume."""
-        with self._agents_lock:
-            agents = list(self._agents.values())
-        for agent in agents:
-            if callable(getattr(agent, "query_session_messages", None)):
-                return [dict(i) for i in agent.query_session_messages(session_id, limit=limit)]
-        # BB-34: fall back to SQLite on cold start before the first turn.
         rows = self._with_session_store(
             lambda s: [dict(i) for i in s.get_session_messages(session_id, limit=limit)]
         )
@@ -470,3 +453,4 @@ class _RuntimeBase:
         for agent in agents:
             _shutdown_agent(agent, None, "runtime shutdown")
         forget_late_writes(retired)
+        self._saved_chats.close()

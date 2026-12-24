@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import hashlib
 import os
 import sys
 import threading
@@ -11,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from hachi.core.sessions import SessionStore
 from hachi.gateway.orchestrator import AgentSession
 from tests.integration.gateway_restarts import (
     CONNECT,
@@ -245,14 +247,18 @@ def test_the_gateway_stays_ready_when_its_newest_chat_is_closed() -> None:
 @pytest.mark.usefixtures("world")
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no list of open files")
 def test_a_closed_chat_leaves_no_file_open() -> None:
-    """The files of its job queue stayed open until the garbage collector ran (BB-704)."""
+    """The files of its job queue stayed open until the garbage collector ran (BB-704).
+
+    SQLite keeps a file for its next connection while another one has the database open, so
+    their number grows to that of the chats that were open at once, and then stays.
+    """
     gc.disable()
     try:
         with run_gateway() as gateway:
-            _open_and_close(gateway, 3)
+            _open_and_close(gateway, 10)
             before = len(os.listdir("/dev/fd"))
             _open_and_close(gateway, 10)
-            assert len(os.listdir("/dev/fd")) < before + 10
+            assert len(os.listdir("/dev/fd")) <= before
     finally:
         gc.enable()
 
@@ -288,3 +294,46 @@ def test_a_chat_that_rests_unused_is_not_unknown() -> None:
 
     assert state.status_code == 200, state.text
     assert (state.json()["session_id"], state.json()["total_tokens"]) == (saved_id, 0)
+
+
+def test_a_request_goes_on_when_a_chat_ends_that_it_has_nothing_to_do_with(
+    monkeypatch: pytest.MonkeyPatch, world: World
+) -> None:
+    """BB-723: the list of chats was read through the connection of a chat, which closed."""
+    monkeypatch.setenv("HACHI_GATEWAY_MAX_SESSIONS", "1")
+    read = SessionStore.get_recent_sessions
+    with run_gateway() as gateway:
+        first = gateway.open_session()
+        gateway.say(first, "hello")
+
+        def _read_late(store: SessionStore, limit: int = 10) -> list[dict[str, Any]]:
+            gateway.runtime.close_connection(first)
+            return read(store, limit)
+
+        monkeypatch.setattr(SessionStore, "get_recent_sessions", _read_late)
+        listed = gateway.http.get("/sessions")
+
+    assert listed.status_code == 200, listed.text
+    assert len(world.model.requests) == 1
+
+
+@pytest.mark.usefixtures("world")
+def test_a_chat_that_rests_before_its_owner_is_saved_belongs_to_its_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BB-724: another client opened a chat in between, and then nobody could use the first."""
+    monkeypatch.setenv("HACHI_GATEWAY_MAX_SESSIONS", "1")
+    with run_gateway() as gateway:
+        save_owner = gateway.plane.set_session_owner
+
+        def _save_late(session_id: str, owner_token_hash: str) -> None:
+            monkeypatch.setattr(gateway.plane, "set_session_owner", save_owner)
+            gateway.open_session()
+            save_owner(session_id, owner_token_hash)
+
+        monkeypatch.setattr(gateway.plane, "set_session_owner", _save_late)
+        chat = gateway.open_session()
+
+        assert "hello" in gateway.say(chat, "hello")
+    owners = sql("SELECT owner_token_hash FROM sessions WHERE gateway_session_id = ?", chat)
+    assert owners == [(hashlib.sha256(TOKEN.encode()).hexdigest(),)]

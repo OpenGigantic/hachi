@@ -1643,7 +1643,7 @@ class AgentSession:
                 response=response or "",
                 # The id of a past message, not its text, which is deleted with its session.
                 recalled=[
-                    {"content": item.text if item.source in {"fact", "session"} else item.id}
+                    {"content": item.text if item.source == "fact" else item.id}
                     for item in recalled
                 ],
                 turn_cost_usd=_turn_cost_usd,

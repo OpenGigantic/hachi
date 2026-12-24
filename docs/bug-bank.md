@@ -7556,3 +7556,40 @@ The agent pays far more attention to a comment beside the function than to a doc
   After a run, Hachi removes what it saved of a conversation that is gone.
 - Avoid: What stops or deletes a conversation has to reach every agent that writes to it.
 - Locked by: `test_the_stop_button_ends_a_scheduled_run`, `test_a_conversation_deleted_during_a_run_leaves_nothing_of_it`.
+
+### BB-723: Hachi crashed when a chat ended while another request read the list of chats
+
+- Symptom: The whole gateway process ended with a segmentation fault, and with it every chat.
+  More often, a request that had nothing to do with the chat that ended got the status 500.
+- Root cause: A session store closed its database connection without its lock, so another thread could be in the middle of a query.
+  Python's `sqlite3` module doesn't protect against that.
+  Other threads were there because the gateway answered requests about all chats through the connection of any open chat.
+  Chats rest since BB-702, so connections close far more often.
+- Fix: The connection closes under the lock.
+  The gateway has a connection of its own for such requests, which stays open until it stops.
+- Avoid: Close a connection that threads share under the lock that guards its queries.
+  Don't borrow a connection whose owner can end at any time.
+- Locked by: `test_a_store_that_closes_during_reads_gives_an_error_and_no_crash`, `test_a_request_goes_on_when_a_chat_ends_that_it_has_nothing_to_do_with`.
+
+### BB-724: A new chat belonged to nobody, so its client couldn't use it
+
+- Symptom: With many chats at work, a client opened a chat and got the error `unknown_session` for its first message, and for each later one.
+- Root cause: The gateway saves whose chat it is just after it opens the chat.
+  In between, the chat could go to rest for a chat of another client.
+  The owner was then saved by the chat's id in the gateway, which isn't its id in the database.
+- Fix: The gateway looks up the saved chat by either id.
+- Avoid: An update that matches no row reports no error.
+  Look up the row first when more than one kind of id can arrive.
+- Locked by: `test_a_chat_that_rests_before_its_owner_is_saved_belongs_to_its_client`.
+
+### BB-725: A deleted conversation stayed in the log of a chat that had recalled it
+
+- Symptom: You deleted a conversation.
+  Another chat had recalled its digest before, and `GET /interactions` still showed the text of it.
+- Root cause: The log of a turn kept the whole text of each digest that the turn recalled.
+  Past messages were logged by their ids already.
+- Fix: Digests are logged by their ids too.
+  A deletion also removes the texts that an older version logged.
+- Avoid: A log that copies a text needs an owner who deletes the copy.
+  Log the id.
+- Locked by: `test_a_deleted_conversation_is_not_in_what_another_one_recalled`, `test_a_deletion_removes_the_digests_that_an_older_version_logged`.

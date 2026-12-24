@@ -120,3 +120,15 @@ def drop_recalled(conn: sqlite3.Connection, texts: list[str]) -> None:
             " (SELECT 1 FROM json_each(memory_hits) WHERE instr(value, ?) > 0)",
             (text,),
         )
+
+
+def drop_digests(conn: sqlite3.Connection) -> None:
+    """Remove the digests from what earlier turns recalled.
+
+    The log of 0.4.0 has their text. Newer entries name a digest by its id (BB-725).
+    """
+    conn.execute(
+        "UPDATE interaction_log SET memory_hits = (SELECT json_group_array(value)"
+        " FROM json_each(memory_hits) WHERE instr(value, 'Episode: ') != 1)"
+        " WHERE instr(memory_hits, '\"Episode: ') > 0"
+    )

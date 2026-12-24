@@ -1,42 +1,76 @@
-"""Session ownership persistence helpers and mixin for the in-process gateway runtime."""
+"""Whose sessions the saved ones are, and the connection that the gateway reads them with."""
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from hachi.core.sessions import SessionStore
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from hachi.gateway.orchestrator import AgentSession
 
 _T = TypeVar("_T")
 
 
-def run_with_session_store(
-    agents_lock: threading.Lock,
-    agents: dict[str, AgentSession],
-    get_paths_fn: Callable[[], Any],
-    fn: Callable[[SessionStore], _T],
-    *,
-    create_if_missing: bool = True,
-) -> _T | None:
-    """Run *fn* using a live agent's SessionStore or a single cold-boot SessionStore."""
-    with agents_lock:
-        stores = [getattr(agent, "_session_store", None) for agent in agents.values()]
-    for live_store in stores:
-        if isinstance(live_store, SessionStore):
-            return fn(live_store)
+class SavedChats:
+    """Reads and changes saved sessions for requests that belong to no single chat.
 
-    db_path = get_paths_fn().sessions_db
-    if not create_if_missing and not db_path.exists():
-        return None
-    store = SessionStore(db_path=str(db_path))
-    try:
-        return fn(store)
-    finally:
-        store.shutdown()
+    The connection of a chat's agent closes when the agent ends, which can be in the middle of
+    a request that has nothing to do with that chat (BB-723). This one stays open until the
+    gateway stops.
+    """
+
+    def __init__(self, find_path: Callable[[], Path]) -> None:
+        """Create it. It opens no file until it is used.
+
+        Args:
+            find_path: Returns the path of the database.
+        """
+        self._find_path = find_path
+        self._lock = threading.Lock()
+        self._store: SessionStore | None = None
+        self._path: Path | None = None
+
+    def use(
+        self, read: Callable[[SessionStore], _T], *, create_if_missing: bool = True
+    ) -> _T | None:
+        """Return what *read* returns for the session store.
+
+        Args:
+            read: Gets the store. It can also change sessions.
+            create_if_missing: Whether to create a database if there is none.
+
+        Returns:
+            The result, or None if there is no database and none was created.
+        """
+        with self._lock:
+            path = self._find_path()
+            if self._store is None or path != self._path:
+                if not create_if_missing and not path.exists():
+                    return None
+                self._close()
+                self._store, self._path = SessionStore(db_path=str(path)), path
+            store = self._store
+        try:
+            return read(store)
+        except sqlite3.Error:
+            store.roll_back()
+            raise
+
+    def close(self) -> None:
+        """Close the connection. The next use opens it again."""
+        with self._lock:
+            self._close()
+
+    def _close(self) -> None:
+        if self._store is not None:
+            self._store.shutdown()
+            self._store = None
 
 
 class _OwnershipMixin:
@@ -52,7 +86,7 @@ class _OwnershipMixin:
         ) -> _T | None: ...
 
     def set_session_owner(self, session_id: str, owner_token_hash: str) -> str | None:
-        """Persist *owner_token_hash* for the live agent or an existing stored session.
+        """Persist *owner_token_hash* for a stored session, which can be at rest already (BB-724).
 
         Args:
             session_id: Gateway connection ID or persisted SessionStore row ID.
@@ -61,20 +95,21 @@ class _OwnershipMixin:
         Returns:
             The persisted SessionStore ID when stamped, else None.
         """
+
+        def _write(store: SessionStore) -> str | None:
+            saved = store.links.find(session_id)
+            if saved is None:
+                return None
+            store.set_session_owner(saved.saved_id, owner_token_hash)
+            return saved.saved_id
+
+        saved_id = self._with_session_store(_write, create_if_missing=False)
+        if saved_id is not None:
+            return saved_id
         with self._agents_lock:
             agent = self._agents.get(session_id)
-        if agent is not None:
-            setter = getattr(agent, "set_session_owner", None)
-            if callable(setter):
-                persisted = setter(owner_token_hash)
-                if isinstance(persisted, str) and persisted:
-                    return persisted
-
-        def _write(store: SessionStore) -> str:
-            store.set_session_owner(session_id, owner_token_hash)
-            return session_id
-
-        return self._with_session_store(_write, create_if_missing=False)
+        save_owner = getattr(agent, "set_session_owner", None)
+        return save_owner(owner_token_hash) if callable(save_owner) else None
 
     def get_session_owner(self, session_id: str) -> str | None:
         """Return the persisted owner token hash for *session_id*, or None.

@@ -18,6 +18,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -733,6 +734,15 @@ class SessionStore:
         self._uncommitted = 0
         self._last_flush = time.monotonic()
 
+    def roll_back(self) -> None:
+        """Undo a change that failed halfway, because the database stays locked until then.
+
+        Messages that weren't committed yet are lost with it.
+        """
+        with self._lock, suppress(sqlite3.Error):
+            self._conn.rollback()
+            self._uncommitted = 0
+
     def flush_sync(self) -> None:
         """Immediately flush all pending message writes to SQLite.
 
@@ -1022,7 +1032,11 @@ class SessionStore:
         logger.debug("SessionStore backup written to %s", dest)
 
     def shutdown(self) -> None:
-        """Flush pending writes and close the database connection."""
+        """Flush pending writes and close the database connection.
+
+        Another thread can use the store at that moment. It gets an error then, which it only
+        does if the connection closes under the lock. Python crashes otherwise (BB-723).
+        """
         # Cancel the periodic timer so it doesn't fire after close.
         with self._lock:
             timer = getattr(self, "_flush_timer", None)
@@ -1032,7 +1046,5 @@ class SessionStore:
         # Commit any rows inserted since the last commit before closing.
         self.flush_sync()
         self.links.release()
-        try:
+        with self._lock, suppress(sqlite3.Error):
             self._conn.close()
-        except Exception:
-            pass

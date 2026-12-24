@@ -347,6 +347,11 @@ class TurnStore:
         with self._lock, self._conn:
             _forgotten.drop_recalled(self._conn, texts)
 
+    def drop_recalled_digests(self) -> None:
+        """Remove the text of conversations' digests from the interaction log."""
+        with self._lock, self._conn:
+            _forgotten.drop_digests(self._conn)
+
     def overwrite_deleted(self) -> None:
         """Take deleted text out of the database's write-ahead log too.
 
