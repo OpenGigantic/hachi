@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 _MOST_COLUMNS = 500
 _ROWS_TO_COMPARE = 20
 _CHARS_TO_COMPARE = 65_536
+_CELLS_TO_LOOK_AT = 1_000
 
 _SHEET = "# Sheet: "
 _SEPARATORS = "\t;|,"  # The first one wins if several fit, because 1,5 can be a number.
@@ -25,11 +26,14 @@ _THOUSANDS = re.compile(r"-?[1-9][0-9]{0,2}(?:\.[0-9]{3})+")
 _VERSION = re.compile(
     r"(?i:(?<![a-z])(?:versions?|releases?|ver)(?![a-z]))|(?<=[a-z])(?:Version|Release)(?![a-z])"
 )
-_YEAR = re.compile(r"(?:19|20)[0-9]{2}")
 _DATE = re.compile(r"[0-9][-/:][0-9]|[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{2,4}")
+_MONTH = re.compile(
+    r"(?:(?:0?[1-9]|1[0-2])[-./])?(?:19|20)[0-9]{2}|(?:19|20)[0-9]{2}[-/][01]?[0-9]"
+)
+_UP_TO_A_DATE = re.compile(rf".*?(?:{_DATE.pattern})[0-9./:-]*")
 _PLAIN_NAME = re.compile(r"[^\W\d]\w*")
 _AMOUNT_SIGNS = re.compile(r"[0-9.,'%+()\-\s]")
-_CURRENCIES = frozenset({"EUR", "USD", "INR", "GBP", "RS", "CHF", "JPY", "CNY", "KR"})
+_CURRENCIES = frozenset({"EUR", "USD", "INR", "GBP", "RS", "CHF", "JPY", "CNY", "KR", "CR", "DR"})
 _NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
 _MOSTLY = 0.9
 
@@ -44,6 +48,8 @@ class Column:
     points: int = 0  # How many numbers have a point, and how many of those could be 1.200.
     groups: int = 0
     amount: str = ""  # The first cell that is an amount, but not a number to calculate with.
+    amounts: int = 0  # How many of the first cells are amounts or numbers.
+    date: str = ""  # The first cell with a date or a time, if it is among the first cells.
     grouped: str = ""
     is_code: bool = False  # Whether 3.1 and 3.10 are different here.
 
@@ -58,8 +64,17 @@ class Column:
                 self.points += 1
                 self.groups += _THOUSANDS.fullmatch(cell) is not None
                 self.grouped = self.grouped or cell
+        elif self.values <= _CELLS_TO_LOOK_AT:
+            self._look_at(cell)
         elif not self.amount and _is_amount(cell):
             self.amount = cell
+
+    def _look_at(self, cell: str) -> None:
+        if _is_amount(cell):
+            self.amounts += 1
+            self.amount = self.amount or cell
+        elif not self.date and _DATE.search(cell):
+            self.date = cell
 
     @property
     def is_number(self) -> bool:
@@ -70,6 +85,12 @@ class Column:
         """Whether it counts as text, although some of its values are numbers or amounts."""
         return bool(self.numbers or self.amount) and not self.is_number and not self.is_code
 
+    @property
+    def has_mostly_amounts(self) -> bool:
+        """Whether it holds amounts for people, and not texts of which some look like one."""
+        first = min(self.values, _CELLS_TO_LOOK_AT)
+        return bool(self.amount) and self.amounts + self.numbers >= first * _MOSTLY
+
     def finish(self, name: str, separator: str) -> None:
         """Name the column, and look again at what seems to be a number.
 
@@ -78,7 +99,7 @@ class Column:
         self.name = name
         self.is_code = self.points > 0 and bool(_VERSION.search(name))
         if separator == ";" and 0 < self.points == self.groups:
-            self.amount, self.numbers = self.grouped, 0
+            self.amount, self.amounts, self.numbers = self.grouped, self.numbers, 0
 
     def describe(self) -> str:
         name = self.name if _PLAIN_NAME.fullmatch(self.name) else quote(self.name)
@@ -168,7 +189,8 @@ def _find_separator(head: str) -> str:
         reader = csv.reader(io.StringIO(head, newline=""), delimiter=separator)
         widths = []
         with suppress(csv.Error):
-            widths = [len(cells) for cells in islice(reader, _ROWS_TO_COMPARE)]
+            rows = filter(None, reader)  # Without the empty lines.
+            widths = [len(cells) for cells in islice(rows, _ROWS_TO_COMPARE)]
         if not widths or widths[0] == 1:
             continue
         fit = (widths.count(widths[0]), widths[0])
@@ -214,7 +236,7 @@ def _measure(table: Table) -> bool:
                 return False
     except csv.Error:
         return False
-    if _holds_names(head, table.columns):
+    if _holds_names(head, table):
         table.heading = first
     else:
         _count_row(table, head)
@@ -231,21 +253,46 @@ def _count_row(table: Table, cells: Sequence[str]) -> None:
         column.add(cell.strip())
 
 
-def _holds_names(cells: Sequence[str], columns: Sequence[Column]) -> bool:
-    """Return whether the first row names the columns, by what is below it.
+def _holds_names(cells: Sequence[str], table: Table) -> bool:
+    """Return whether the first row names the columns, by what is below it."""
+    if not table.count:
+        return not any(_looks_like_a_value(cell) for cell in cells)
+    pairs = zip(cells, table.columns, strict=False)
+    return not any(_is_value(cell, column) for cell, column in pairs)
 
-    A number or an amount tells that the row has no names, except a year. So does a date, unless
-    a cell above numbers is something else, such as ``2026-10``.
+
+def _looks_like_a_value(cell: str) -> bool:
+    is_number = _NUMBER.fullmatch(cell) or _is_amount(cell) or _DATE.search(cell)
+    return bool(is_number) and not _MONTH.fullmatch(cell)
+
+
+def _is_value(cell: str, column: Column) -> bool:
+    """Return whether a cell in the first row is a value like those of the *column* below it.
+
+    A number is one, except a year or a month. ``65+``, ``7%``, and a date can be names, so they
+    are only values above others that are written like them.
     """
-    if any(
-        (_NUMBER.fullmatch(cell) or _is_amount(cell)) and not _YEAR.fullmatch(cell)
-        for cell in cells
-    ):
+    if _is_missing(cell) or _MONTH.fullmatch(cell):
         return False
-    return not any(_DATE.search(cell) for cell in cells) or any(
-        column.is_number and not _is_missing(cell) and not _YEAR.fullmatch(cell)
-        for cell, column in zip(cells, columns, strict=False)
-    )
+    if _DATE.search(cell):
+        return _show_date_form(cell) == _show_date_form(column.date)
+    if _NUMBER.fullmatch(cell):
+        return True
+    if not _is_amount(cell):
+        return False
+    unit = _read_unit(cell)
+    return not unit or unit == _read_unit(column.amount)
+
+
+def _show_date_form(cell: str) -> str:
+    """Return how a cell is written up to its date, such as ``a 0.0.0`` for ``Mon 02.01.2026``."""
+    found = _UP_TO_A_DATE.match(cell)
+    return re.sub(r"[0-9]+", "0", re.sub(r"[^\W\d]+", "a", found[0])) if found else ""
+
+
+def _read_unit(amount: str) -> str:
+    """Return what is beside the number in an amount, such as ``%`` and ``€``."""
+    return re.sub(r"^[-+]|[0-9.,'()\s]", "", amount)
 
 
 def _name_columns(cells: Sequence[str], width: int) -> list[str]:

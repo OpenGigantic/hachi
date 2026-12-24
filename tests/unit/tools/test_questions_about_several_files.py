@@ -223,3 +223,151 @@ def test_a_file_that_cannot_be_read_is_named(desk: _Desk) -> None:
     desk.put("photo.png", b"\x89PNG\r\n\x1a\n\x00\x00")
 
     assert "photo.png" in desk.ask("jan.csv", 'SELECT * FROM "photo.png"')
+
+
+_OLD = "id,name\n101,Ann\n102,Bo\n103,Cy\n"
+_NEW = "id,name\n101,Ann\n102,Bo\nK-17,Di\n"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'SELECT id FROM "old.csv" EXCEPT SELECT id FROM "new.csv"',
+        'SELECT * FROM "old.csv" UNION SELECT * FROM "new.csv"',
+        'SELECT DISTINCT id FROM (SELECT * FROM "old.csv" UNION ALL SELECT * FROM "new.csv")',
+        'WITH b AS (SELECT id FROM "new.csv") SELECT id FROM "old.csv" INTERSECT SELECT id FROM b',
+    ],
+)
+def test_numbers_and_texts_are_not_compared_with_each_other(desk: _Desk, sql: str) -> None:
+    """BB-826: one id such as K-17 made every id of that file a text, and none was the same."""
+    desk.put("old.csv", _OLD)
+    desk.put("new.csv", _NEW)
+
+    answer = desk.ask("old.csv", sql, "out.csv")
+
+    assert answer.startswith("Error")
+    assert "CAST" in answer
+    assert not (desk.folder / "out.csv").exists()
+
+
+def test_numbers_are_compared_as_texts_on_request(desk: _Desk) -> None:
+    desk.put("old.csv", _OLD)
+    desk.put("new.csv", _NEW)
+    ids = "SELECT CAST(id AS TEXT) AS id FROM"
+
+    assert _rows(desk.ask("old.csv", f'{ids} "old.csv" EXCEPT {ids} "new.csv"')) == ["103"]
+    both = 'SELECT * FROM "old.csv" UNION ALL SELECT * FROM "new.csv"'
+    assert "Saved 6 rows" in desk.ask("old.csv", both, "all.csv")
+    names = 'SELECT name FROM "old.csv" EXCEPT SELECT name FROM "new.csv"'
+    assert _rows(desk.ask("old.csv", names)) == ["Cy"]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 1 AS month, * FROM 'jan.csv' UNION ALL SELECT 3 AS month, * FROM 'mar.csv'",
+        'SELECT date, customer FROM "jan.csv" UNION ALL SELECT customer, date FROM "mar.csv"',
+    ],
+)
+def test_columns_are_not_mixed_behind_a_label(desk: _Desk, sql: str) -> None:
+    """BB-826: a label before the star hid that the columns were in another order."""
+    desk.put("mar.csv", "date,amount,customer\n2026-03-01,5.00,Bo\n")
+
+    answer = desk.ask("jan.csv", sql, "all.csv")
+
+    assert answer.startswith("Error")
+    assert "same order" in answer
+
+
+def test_a_table_in_a_condition_can_have_other_columns(desk: _Desk) -> None:
+    desk.put("known.csv", "who\nAnn\n")
+    known = 'WHERE customer IN (SELECT who FROM "known.csv")'
+
+    answer = desk.ask("jan.csv", f"{_BOTH} {known}", "all.csv")
+
+    assert "Saved 3 rows" in answer
+    assert desk.read("all.csv") == f"{_JAN}2026-02-01,Ann,80.50\n"
+
+
+def test_joined_tables_keep_how_they_are_written(desk: _Desk) -> None:
+    """BB-830: a row out of two tables lost its n/a, and 80.50 became 80.5."""
+    desk.put("a.csv", "id,name,price\n1,Ann,80.50\n2,Bo,n/a\n3,Cy,7.00\n4,Di,7\n")
+    desk.put("b.csv", "id,city\n1,Bonn\n2,Ulm\n3,-\n4,Bern\n")
+    sql = 'SELECT a.*, b.city FROM "a.csv" a LEFT JOIN "b.csv" b ON a.id = b.id'
+
+    desk.ask("a.csv", sql, "out.csv")
+
+    rows = ["1,Ann,80.50,Bonn", "2,Bo,n/a,Ulm", "3,Cy,7.00,-", "4,Di,7,Bern"]
+    assert desk.read("out.csv") == "\n".join(["id,name,price,city", *rows, ""])
+
+
+@pytest.mark.parametrize("alias", ["", " AS amount"])
+def test_a_column_can_have_another_name_in_each_file(desk: _Desk, alias: str) -> None:
+    desk.put("jan.csv", "date,customer,amount\n2026-01-01,Ann,120.00\n2026-01-02,Ed,n/a\n")
+    desk.put("feb.csv", "date,customer,total\n2026-02-01,Bo,80.50\n2026-02-02,Cy,n/a\n")
+    first = 'SELECT date, customer, amount FROM "jan.csv"'
+    second = f'SELECT date, customer, total{alias} FROM "feb.csv"'
+
+    desk.ask("jan.csv", f"{first} UNION ALL {second}", "all.csv")
+
+    feb = "2026-02-01,Bo,80.50\n2026-02-02,Cy,n/a\n"
+    assert desk.read("all.csv") == f"{desk.read('jan.csv')}{feb}"
+
+
+def test_a_row_without_a_partner_has_no_mark(desk: _Desk) -> None:
+    desk.put("a.csv", "id,name\n1,Ann\n2,Bo\n3,Cy\n")
+    desk.put("b.csv", "id,price\n1,n/a\n2,7.50\n")
+    join = 'FROM "a.csv" a LEFT JOIN "b.csv" b ON a.id = b.id'
+
+    answer = desk.ask("a.csv", f"SELECT b.price {join}", "prices.csv")
+
+    assert desk.read("prices.csv") == 'price\n""\n7.50\n""\n'
+    assert "such as n/a, can be an empty cell now" in answer
+
+    desk.ask("a.csv", f"SELECT a.name, b.id, b.price {join}", "out.csv")
+    assert desk.read("out.csv") == "name,id,price\nAnn,1,n/a\nBo,2,7.50\nCy,,\n"
+
+
+def test_a_mark_alone_in_its_row_stays(desk: _Desk) -> None:
+    desk.put("a.csv", "price\n5.00\nn/a\n7.50\n")
+    desk.put("b.csv", "price\nn/a\n1.10\n")
+
+    desk.ask("a.csv", 'SELECT * FROM "a.csv" UNION ALL SELECT * FROM "b.csv"', "all.csv")
+
+    assert desk.read("all.csv") == "price\n5.00\nn/a\n7.50\nn/a\n1.10\n"
+
+
+def test_a_choice_around_several_files_keeps_the_other_cells(desk: _Desk) -> None:
+    desk.put("feb.csv", "date,customer,total\n2026-02-01,Bo,80.50\n2026-02-02,Cy,n/a\n")
+    both = 'SELECT * FROM "jan.csv" UNION ALL SELECT date, customer, total AS amount FROM "feb.csv"'
+    choice = "CASE WHEN customer = 'Cy' THEN 1 ELSE amount END AS amount"
+
+    desk.ask("jan.csv", f"SELECT date, customer, {choice} FROM ({both})", "all.csv")
+
+    feb = "2026-02-01,Bo,80.50\n2026-02-02,Cy,1\n"
+    assert desk.read("all.csv") == f"{desk.read('jan.csv')}{feb}"
+
+
+@pytest.mark.parametrize(
+    ("sql", "refused"),
+    [
+        ("SELECT id, COUNT(*) FROM ({}) GROUP BY id", True),
+        ("SELECT * FROM ({}) WHERE id = 101", True),
+        ("SELECT name, COUNT(*) FROM ({}) GROUP BY name", False),
+        ("SELECT * FROM ({}) LIMIT 3", False),
+    ],
+)
+def test_only_a_column_that_matters_is_refused(desk: _Desk, sql: str, refused: bool) -> None:
+    desk.put("old.csv", _OLD)
+    desk.put("new.csv", _NEW)
+    both = 'SELECT * FROM "old.csv" UNION ALL SELECT * FROM "new.csv"'
+
+    answer = desk.ask("old.csv", sql.format(both))
+
+    assert answer.startswith("Error") is refused
+
+
+def test_a_question_that_calls_itself_comes_to_an_end(desk: _Desk) -> None:
+    sql = "WITH n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT x FROM n LIMIT 3"
+
+    assert _rows(desk.ask("jan.csv", sql)) == ["1", "2", "3"]

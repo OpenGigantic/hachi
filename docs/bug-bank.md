@@ -8684,3 +8684,49 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Both are in the list.
 - Avoid: When a tool gets another name, look for every list with the first one.
 - Locked by: `test_reading_and_local_work_never_ask`.
+
+### BB-825: Names such as 65+, 7% or 01.2026 counted as values
+
+- Symptom: A table with the columns "Region, 0-17, 18-64, 65+" had the columns "column_1" to "column_4" and one row too many.
+  Sorting the file over itself moved the names between the rows.
+- Root cause: One cell that looked like an amount or a date made the whole first row a row of values, whatever was below it.
+  That rule came with BB-818.
+- Fix: `_is_value` compares each cell of the first row with its own column.
+  A date or an amount with a sign is a value only above cells that are written the same way, and a month or a year never tells.
+  Of 24,000 generated tables with names, 9 lose them now, and 7,599 did before.
+- Avoid: When you change how a file is read, read many generated files with the old and the new code, and look at each difference.
+- Locked by: `test_names_can_look_like_numbers_and_dates`, `test_a_first_row_of_values_is_not_taken_for_names`, and `test_a_single_row_is_a_value_if_it_looks_like_one`.
+
+### BB-826: A comparison of two lists found that everything was different
+
+- Symptom: "Which customers are missing in the new list?" gave every customer, after one of them got the id K-17.
+  Two files whose columns were in another order could also be mixed, if the question put a label before the star.
+- Root cause: One text makes a whole column text, and SQLite takes the number 101 and the text 101 for different values in `EXCEPT`, `INTERSECT`, `UNION`, and `DISTINCT`.
+  The check of the columns read the question with a pattern, which a label hid from it.
+- Fix: `find_compounds` divides the question into its `SELECT`s, and SQLite names the columns of each one.
+  A question that would compare numbers with texts, or put one column below another, is refused with advice.
+- Avoid: Refuse what is certainly wrong.
+  A model goes on with a wrong answer, also if there is a note beside it.
+- Locked by: `test_numbers_and_texts_are_not_compared_with_each_other`, `test_columns_are_not_mixed_behind_a_label`, `test_a_table_in_a_condition_can_have_other_columns`, and `test_only_a_column_that_matters_is_refused`.
+
+### BB-829: The total of a bank statement was wrong
+
+- Symptom: The total of "1,200.00" and "300.00" was saved as 301.
+  Hachi also found no server error in a log that had some, or took every line for one.
+- Root cause: SQLite reads a text such as "1,200.00" as 1 when it adds it up, and a text is never the same as the number 500.
+  The columns were described as text, but the model didn't always act on it.
+- Fix: `SUM`, `AVG`, `MIN`, and `MAX` of such a column are refused with the conversion to use, and so is `split_part` beside a number.
+  Amounts with Cr and Dr count as amounts.
+- Avoid: A description doesn't stop a wrong calculation.
+- Locked by: `test_amounts_for_people_are_not_added_up_as_they_are`, `test_a_part_of_a_line_is_not_compared_with_a_number`, and `test_other_questions_about_amounts_are_answered`.
+
+### BB-830: Rows from two joined files lost their marks for missing values
+
+- Symptom: In a file saved from two joined tables, "n/a" was an empty cell, and 80.50 could become 80.5.
+  The same happened with `UNION ALL` if a column had another name in each file.
+- Root cause: A saved row was looked up in one file as a whole, under the names of the first `SELECT`.
+  A row of several files is in none of them.
+- Fix: `Origins` looks up the cells of each table on their own, and reads the names of each `SELECT` by themselves.
+  If a mark still can't be kept, the answer says so.
+- Avoid: Test what is saved with random tables whose ids tell where each cell comes from.
+- Locked by: `test_joined_tables_keep_how_they_are_written`, `test_a_column_can_have_another_name_in_each_file`, `test_a_row_without_a_partner_has_no_mark`, and `test_a_mark_alone_in_its_row_stays`.

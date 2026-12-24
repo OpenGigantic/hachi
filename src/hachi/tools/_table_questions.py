@@ -11,6 +11,7 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from hachi.core.errors import HachiError
+from hachi.tools._compound_questions import find_compounds
 from hachi.tools._file_table import (
     find_tables,
     quote,
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from collections.abc import Set as AbstractSet
 
+    from hachi.tools._compound_questions import Compound
     from hachi.tools._file_table import Table
 
     FindOther = Callable[[str], "Source | None"]
@@ -38,14 +40,38 @@ _STEPS_BETWEEN_CHECKS = 100
 
 MIXED_COLUMNS = (
     "The files don't have the same columns in the same order, and UNION and EXCEPT go by the "
-    "order. Name the columns in each SELECT, in the same order."
+    "order. Name the columns in each SELECT, in the same order. If you do want to mix them, give "
+    "them the same names with AS."
 )
 
+_MIXED_KINDS = (
+    "{column} has numbers in one SELECT and texts in another, and 101 is never the same as '101'. "
+    "Use CAST(... AS TEXT) for this column in each SELECT, or for amounts, CAST(REPLACE(..., ',', "
+    "'') AS REAL)."
+)
+_AMOUNTS = (
+    "{part} doesn't read an amount such as 1,200 as a number. Remove the separators first: "
+    "CAST(REPLACE(..., ',', '') AS REAL) for 1,200.50, or "
+    "CAST(REPLACE(REPLACE(..., '.', ''), ',', '.') AS REAL) for 1.200,50."
+)
+_PART_IS_TEXT = (
+    "split_part gives a text, and a text is never the same as a number. Compare "
+    "CAST(split_part(...) AS INTEGER) instead."
+)
 _IN_QUOTES = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\""
 _NOT_CODE = re.compile(rf"{_IN_QUOTES}|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
 _UNION = re.compile(r"\b(?:union|except|intersect)\b", re.IGNORECASE)
-_ALL_COLUMNS = re.compile(r"\bselect\s+(?:distinct\s+)?(?:[^\s,]+\.)?\*", re.IGNORECASE)
+_NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
+# Behind the bracket of the function is the column itself, or a CASE that chooses it.
+_CALCULATES = (
+    r"\b(?:{functions})\s*\((?:\s*(?:distinct\s+)?|[^()]*\b(?:then|else)\s+)"
+    r"(?:[\w\"]+\s*\.\s*)?\"?{name}\"?\s*(?:[-+*/)]|\b(?:end|else|when)\b)"
+)
+_COMPARES_A_PART = re.compile(
+    r"\bsplit_part\s*\([^()]*\)\s*(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]",
+    re.IGNORECASE,
+)
 _COUNTS = re.compile(r"\bcount\s*\(", re.IGNORECASE)
 _COMPARES = re.compile(r"\b(?:where|having|order\s+by)\b.*", re.IGNORECASE | re.DOTALL)
 _DECIMALS = re.compile(
@@ -104,6 +130,7 @@ class Finding:
         line_tables: The names of the tables that hold the lines of a text.
         described: The tables and columns that a question can use, in words from the files.
         used: The names of the tables that the question reads, in lower case.
+        compounds: The places where it puts the rows of several SELECTs together.
     """
 
     cursor: sqlite3.Cursor
@@ -112,6 +139,7 @@ class Finding:
     line_tables: Sequence[str]
     described: str
     used: AbstractSet[str]
+    compounds: Sequence[Compound]
 
     @property
     def columns(self) -> list[str]:
@@ -132,16 +160,8 @@ class Finding:
 
     @property
     def mixes_columns(self) -> bool:
-        """Whether the question puts different columns below each other.
-
-        ``UNION`` goes by the place of a column, so a ``*`` for tables with their columns in
-        another order puts the names of one below the prices of the other.
-        """
-        code = _NOT_CODE.sub("''", self.sql)
-        if not _UNION.search(code) or not _ALL_COLUMNS.search(code):
-            return False
-        columns = [[column.name.lower() for column in t.columns] for t in self.used_tables]
-        return any(names != columns[0] for names in columns[1:])
+        """Whether the question puts different columns below each other."""
+        return any(compound.mixes_columns for compound in self.compounds)
 
     def read_values(self, table: Table) -> Iterator[tuple[object, ...]]:
         """Yield the rows of *table* as the question sees them, in the order of the file."""
@@ -190,6 +210,27 @@ class Finding:
         return f" Compared letter by letter: {', '.join(texts)}." if texts else ""
 
 
+def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
+    """Return why the answer would certainly be wrong, or an empty text.
+
+    A note beside a wrong answer isn't enough, because a model goes on with the answer.
+    """
+    code = _NOT_NAMES.sub("''", finding.sql)
+    if _COMPARES_A_PART.search(code):
+        return _PART_IS_TEXT
+    for column in (column for table in finding.used_tables for column in table.columns):
+        if column.amount and column.seems_a_number:
+            functions = "sum|avg|total|min|max" if column.has_mostly_amounts else "sum|avg|total"
+            pattern = _CALCULATES.replace("{functions}", functions)
+            pattern = pattern.replace("{name}", re.escape(column.name))
+            if found := re.search(pattern, code, re.IGNORECASE):
+                return _AMOUNTS.replace("{part}", f"{found[0].split('(')[0].strip().upper()}(...)")
+    for compound in finding.compounds:
+        if column_name := compound.find_mixed_kinds(db):
+            return _MIXED_KINDS.replace("{column}", quote(column_name))
+    return ""
+
+
 def _is_word_in(word: str, sql: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", sql, re.IGNORECASE))
 
@@ -227,7 +268,14 @@ def open_question(
         desk.add_first(source, needs_lines=_LINES in sql.lower())
         try:
             cursor, used = desk.execute(sql, find_other)
-            yield Finding(cursor, sql, desk.tables, desk.line_tables, desk.describe(), used)
+            described = desk.describe()
+            compounds = find_compounds(db, sql) if _UNION.search(_NOT_CODE.sub("", sql)) else []
+            finding = Finding(
+                cursor, sql, desk.tables, desk.line_tables, described, used, compounds
+            )
+            if mistake := _find_mistake(db, finding):
+                raise QueryError(mistake, described)
+            yield finding
         # Before Python 3.12, a second statement is a warning.
         except (sqlite3.Error, sqlite3.Warning, OverflowError, ValueError) as exc:
             raise QueryError(_explain(exc), desk.describe()) from exc

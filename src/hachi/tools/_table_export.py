@@ -56,6 +56,7 @@ class Export:
         is_table: Whether it holds rows with columns, and not whole lines.
         has_names: Whether the names of the columns come first.
         is_unsure: Whether some values are in the old file in more than one way.
+        loses_marks: Whether a mark such as ``n/a`` became an empty cell.
     """
 
     text: str
@@ -63,16 +64,21 @@ class Export:
     is_table: bool
     has_names: bool = False
     is_unsure: bool = False
+    loses_marks: bool = False
 
     def describe(self, target: object) -> str:
         """Return what is in *target* now, without a word from the file."""
         names = " below their column names" if self.has_names else ""
         saved = _count(self.count, "row" if self.is_table else "line")
         spelling = (
-            " Some values were written in more than one way, such as 5 and 5.0. They count as "
-            "the same, and one way of writing was kept."
+            " Some values were written in more than one way, such as 5 and 5.0, or - and n/a. They "
+            "count as the same, and one way of writing was kept."
         )
-        return f"Saved {saved}{names} in '{target}'.{spelling if self.is_unsure else ''}"
+        marks = " A mark for a missing value, such as n/a, can be an empty cell now."
+        return (
+            f"Saved {saved}{names} in '{target}'.{spelling if self.is_unsure else ''}"
+            f"{marks if self.loses_marks else ''}"
+        )
 
 
 def _count(number: int, noun: str) -> str:
@@ -171,6 +177,7 @@ def _export_table(finding: Finding, layout: Layout) -> Export:
         is_table=True,
         has_names=bool(names),
         is_unsure=origins.is_unsure,
+        loses_marks=origins.loses_marks,
     )
 
 

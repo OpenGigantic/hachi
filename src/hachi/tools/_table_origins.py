@@ -6,7 +6,7 @@ rows of the file are looked up by the values of the columns that the question di
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import blake2b
 from typing import TYPE_CHECKING
 
@@ -14,7 +14,7 @@ from hachi.tools._file_table import write_value
 from hachi.tools._select_items import NewName, read_new_names
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from hachi.tools._file_table import Table
     from hachi.tools._table_questions import Finding
@@ -42,20 +42,29 @@ class _Part:
 class _Rows:
     """The rows of tables, by their values in some columns of the answer."""
 
-    def __init__(self, finding: Finding, parts: Sequence[_Part], numbers: Sequence[int]) -> None:
+    def __init__(
+        self,
+        finding: Finding,
+        parts: Sequence[_Part],
+        numbers: Sequence[int],
+        *,
+        is_joined: bool = False,
+    ) -> None:
         """Read the rows of each table that has all those columns.
 
         Args:
             finding: The question.
             parts: The tables that it reads.
             numbers: The columns of the answer, counted from 0.
+            is_joined: Whether a row of the answer has cells of several tables. The same row of a
+                file can then be there more than once.
         """
         self.numbers = numbers
         self._texts: dict[bytes, RowText] = {}
         self._counts: dict[bytes, int] = {}  # Only of rows that repeat.
         self._mixed: dict[bytes, list[RowText]] = {}
         self._taken: dict[bytes, int] = {}
-        self._holds_whole_rows = True
+        self._holds_whole_rows = not is_joined
         for part in parts:
             places = [place for n in numbers if (place := part.places[n]) is not None]
             if len(places) < len(numbers):
@@ -105,6 +114,8 @@ class _Cells:
 
     def __init__(self, finding: Finding, parts: Sequence[_Part], number: int) -> None:
         self.is_unsure = False
+        self.loses_marks = False
+        self._has_marks = False
         self._texts: dict[object, str] = {}
         self._mixed: set[object] = set()
         for part in parts:
@@ -115,11 +126,16 @@ class _Cells:
                 self._add(values[place], row.cells[place])
 
     def _add(self, value: object, text: str) -> None:
-        if value is not None and self._texts.setdefault(value, text) != text:
+        if value is None:
+            self._has_marks = self._has_marks or bool(text.strip())
+        elif self._texts.setdefault(value, text) != text:
             self._mixed.add(value)
 
     def find(self, value: object) -> str:
         """Return *value* as a file writes it."""
+        if value is None:
+            self.loses_marks = self.loses_marks or self._has_marks
+            return ""
         self.is_unsure = self.is_unsure or value in self._mixed
         return self._texts.get(value) or write_value(value)
 
@@ -141,31 +157,64 @@ class Origins:
         columns = range(len(parts[0].places))
         self._known = [n for n in columns if any(part.places[n] is not None for part in parts)]
         self._unchanged = [number for number in self._known if number not in chosen]
+        self._has_partners = len(finding.used_tables) > 1 and not finding.compounds
         self._lookups = [_Rows(finding, parts, self._known)]
+        self._joined: list[_Rows] | None = None
         self._cells: dict[int, _Cells] = {}
 
     @property
     def is_unsure(self) -> bool:
         """Whether a value that was found is in the files in more than one way."""
-        rows = any(lookup.is_unsure for lookup in self._lookups)
-        return rows or any(cells.is_unsure for cells in self._cells.values())
+        lookups = [*self._lookups, *(self._joined or ())]
+        cells = self._cells.values()
+        return any(lookup.is_unsure for lookup in lookups) or any(cell.is_unsure for cell in cells)
+
+    @property
+    def loses_marks(self) -> bool:
+        """Whether a cell stays empty that has a mark such as ``n/a`` in its file."""
+        return any(cells.loses_marks for cells in self._cells.values())
 
     def find(self, answer: Sequence[object]) -> str | list[str]:
         """Return a row of the *answer* as it is in its file, or its cells."""
-        row = self._lookups[0].find(answer)
+        row = self._find_in(self._lookups[0], answer)
         numbers: Sequence[int] = self._known
         if row is None and 0 < len(self._unchanged) < len(self._known):
             if len(self._lookups) == 1:
                 self._lookups.append(_Rows(self._finding, self.parts, self._unchanged))
-            row = self._lookups[1].find(answer)
+            row = self._find_in(self._lookups[1], answer)
             numbers = self._unchanged
         if isinstance(row, str):
             return row
-        found = dict(zip(numbers, row, strict=True)) if row is not None else {}
+        found = dict(zip(numbers, row, strict=True)) if row is not None else self._join(answer)
         return [
             found[number] if number in found else self._write(number, value)
             for number, value in enumerate(answer)
         ]
+
+    def _find_in(self, lookup: _Rows, answer: Sequence[object]) -> RowText | None:
+        """Look up a row, except one of a join that has no partner in the other table."""
+        if self._has_partners and all(answer[number] is None for number in lookup.numbers):
+            return None
+        return lookup.find(answer)
+
+    def _join(self, answer: Sequence[object]) -> dict[int, str]:
+        """Return the cells that come from rows of several tables, by their place."""
+        if self._joined is None:
+            groups = {
+                tuple(n for n in self._unchanged if part.places[n] is not None)
+                for part in self.parts
+            }
+            self._joined = [
+                _Rows(self._finding, self.parts, numbers, is_joined=True)
+                for numbers in sorted(groups, key=len, reverse=True)
+                if 1 < len(numbers) < len(self._unchanged)
+            ]
+        found: dict[int, str] = {}
+        for lookup in self._joined:
+            row = self._find_in(lookup, answer)
+            if row is not None and not isinstance(row, str):
+                found = {**dict(zip(lookup.numbers, row, strict=True)), **found}
+        return found
 
     def _write(self, number: int, value: object) -> str:
         if number not in self._known:
@@ -197,24 +246,52 @@ def find_origins(finding: Finding, separator: str) -> Origins | None:
         finding: The question.
         separator: What is between two cells in the new file.
     """
-    new_names = read_new_names(finding.sql)
+    parts: list[_Part] = []
+    chosen: set[int] = set()
+    for meanings in _read_meanings(finding):
+        chosen.update(n for n, meaning in enumerate(meanings) if meaning.keeps_values)
+        for table in finding.used_tables:
+            by_name = {column.name.lower(): place for place, column in enumerate(table.columns)}
+            places = [by_name.get(meaning.column) for meaning in meanings]
+            is_copy = places == list(range(len(by_name))) and separator == table.separator
+            part = _Part(table, places, is_copy)
+            if any(place is not None for place in places) and part not in parts:
+                parts.append(part)
+    return Origins(finding, parts, chosen) if parts else None
+
+
+def _read_meanings(finding: Finding) -> list[list[NewName]]:
+    """Return what the columns of the answer are, once for each SELECT whose rows are in it."""
     names = [name.lower() for name in finding.columns]
-    meanings = [new_names.get(name, NewName(column=name)) for name in names]
-    sources = [
-        name if meaning.keeps_values else meaning.column
+    if not finding.compounds:
+        return [_read_names(finding.sql, names)]
+    found = []
+    for compound in finding.compounds:
+        first = compound.columns[0]
+        outside = _read_names(compound.outside, names)
+        for part, columns in zip(compound.parts, compound.columns, strict=True):
+            inside = dict(zip(first, _read_names(part, columns), strict=True))
+            found.append([_put_together(meaning, inside) for meaning in outside])
+    return found
+
+
+def _put_together(outside: NewName, inside: Mapping[str, NewName]) -> NewName:
+    """Return what a name means whose column has another meaning in a nested ``SELECT``."""
+    meaning = inside.get(outside.column, outside)
+    return replace(meaning, keeps_values=meaning.keeps_values or outside.keeps_values)
+
+
+def _read_names(sql: str, names: Sequence[str]) -> list[NewName]:
+    """Return what *sql* calls by each of the *names*.
+
+    The result of a ``CASE`` has a column too if it's called like one.
+    """
+    given = read_new_names(sql)
+    meanings = [given.get(name, NewName(column=name)) for name in names]
+    return [
+        NewName(column=name, keeps_values=True) if meaning.keeps_values else meaning
         for name, meaning in zip(names, meanings, strict=True)
     ]
-    parts = []
-    for table in finding.used_tables:
-        by_name = {column.name.lower(): place for place, column in enumerate(table.columns)}
-        places = [by_name.get(source) for source in sources]
-        is_copy = places == list(range(len(by_name))) and separator == table.separator
-        if any(place is not None for place in places):
-            parts.append(_Part(table, places, is_copy))
-    if not parts:
-        return None
-    chosen = [number for number, meaning in enumerate(meanings) if meaning.keeps_values]
-    return Origins(finding, parts, chosen)
 
 
 def _make_key(values: Sequence[object]) -> bytes:

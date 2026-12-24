@@ -1,0 +1,175 @@
+"""Look at the questions that put the rows of several SELECTs together, such as with UNION.
+
+SQLite goes by the place of a column, and takes the number 101 and the text 101 for different
+values. It says nothing about either, and the answer looks right.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from contextlib import suppress
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from hachi.tools._select_items import WORD, asks_for_all_columns
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+
+_OPERATORS = frozenset({"union", "except", "intersect"})
+_COMPARES = re.compile(
+    r"\b(?:distinct|where|having|group\s+by|order\s+by)\b.*", re.IGNORECASE | re.DOTALL
+)
+_ALL_ONCE = re.compile(r"\bdistinct\s+\*", re.IGNORECASE)
+# A question that calls itself may have no end.
+_FIRST_ROWS = "SELECT * FROM part LIMIT 1000000"
+
+
+@dataclass(frozen=True, slots=True)
+class Compound:
+    """Several SELECTs whose rows a question puts together.
+
+    Attributes:
+        parts: Each SELECT, as a question of its own.
+        columns: The names of the columns of each one, in lower case.
+        is_union_all: Whether it only collects the rows, and doesn't look for equal ones.
+        outside: The question around it, or empty if there is nothing around it.
+    """
+
+    parts: Sequence[str]
+    columns: Sequence[Sequence[str]]
+    is_union_all: bool
+    outside: str
+
+    @property
+    def mixes_columns(self) -> bool:
+        """Whether a column is below another one, as far as their names tell."""
+        first, *others = self.columns
+        if any(names != first and sorted(names) == sorted(first) for names in others):
+            return True
+        return any(names != first for names in others) and any(
+            map(asks_for_all_columns, self.parts)
+        )
+
+    def find_mixed_kinds(self, db: sqlite3.Connection) -> str:
+        """Return a compared column with numbers in one part and digits as text in another."""
+        places = [place for place, name in enumerate(self.columns[0]) if self._compares(name)]
+        if not places:
+            return ""
+        names = ", ".join(f"c{place}" for place in range(len(self.columns[0])))
+        kinds = ", ".join(
+            f"MAX(typeof(c{place}) IN ('integer', 'real')), "
+            f"MAX(typeof(c{place}) = 'text' AND c{place} GLOB '[-+0-9]*')"
+            for place in places
+        )
+        found = []
+        for part in self.parts:
+            # The parts are the question, which can only read.
+            sql = f"WITH part({names}) AS ({part}\n) SELECT {kinds} FROM ({_FIRST_ROWS})"  # noqa: S608
+            found.append(db.execute(sql).fetchone())
+        for number, place in enumerate(places):
+            numbers = {part for part, row in enumerate(found) if row[2 * number]}
+            texts = {part for part, row in enumerate(found) if row[2 * number + 1]}
+            if numbers and texts and len(numbers | texts) > 1:
+                return self.columns[0][place]
+        return ""
+
+    def _compares(self, column: str) -> bool:
+        if not self.is_union_all or _ALL_ONCE.search(self.outside):
+            return True
+        found = _COMPARES.search(self.outside)
+        words = WORD.findall(found[0]) if found else []
+        return column in {word.strip('"`[]').lower() for word in words}
+
+
+def find_compounds(db: sqlite3.Connection, sql: str) -> list[Compound]:
+    """Return the places in *sql* where rows are put together, also those inside of brackets."""
+    names = _read_with(sql)
+    found = []
+    for level, outside in _read_levels(sql):
+        # The names of a WITH are known in each part.
+        texts = [sql[begin:end].rstrip("; \n") for begin, end in level.spans]
+        parts = [text if names and text.startswith(names) else names + text for text in texts]
+        columns = []
+        with suppress(sqlite3.Error):  # Such as a part that needs a column from around it.
+            for part in parts:
+                cursor = db.execute(f"SELECT * FROM ({part}\n) LIMIT 0")  # noqa: S608 (the question)
+                columns.append([str(column[0]).lower() for column in cursor.description])
+        if len(columns) == len(parts):
+            found.append(Compound(parts, columns, level.is_union_all, outside))
+    return found
+
+
+def _read_words(sql: str) -> Iterator[tuple[str, int, int]]:
+    """Yield each word in lower case with its place, but no comment."""
+    for found in WORD.finditer(sql):
+        if not found[0].startswith(("--", "/*")):
+            yield found[0].lower(), found.start(), found.end()
+
+
+def _read_with(sql: str) -> str:
+    """Return the WITH at the beginning of *sql*, or an empty text."""
+    depth = 0
+    for number, (word, start, _end) in enumerate(_read_words(sql)):
+        if number == 0 and word != "with":
+            break
+        depth += (word == "(") - (word == ")")
+        if word == "select" and depth == 0:
+            return sql[:start]
+    return ""
+
+
+@dataclass(slots=True)
+class _Level:
+    """What was read so far behind an open bracket.
+
+    Attributes:
+        start: Where it begins.
+        begin: Where the SELECT begins that is being read.
+        spans: Where each SELECT before that one begins and ends.
+        is_union_all: Whether each word between them was ``UNION ALL``.
+        end: Where the ``ORDER BY`` or the ``LIMIT`` for all of them begins.
+        before: The last word.
+    """
+
+    start: int
+    begin: int
+    spans: list[tuple[int, int]] = field(default_factory=list)
+    is_union_all: bool = True
+    end: int | None = None
+    before: str = ""
+
+    def read(self, word: str, start: int, end: int) -> None:
+        if self.before in _OPERATORS:
+            self.is_union_all = self.is_union_all and word == "all"
+            self.begin = end if word == "all" else self.begin
+        if word in _OPERATORS:
+            self.spans.append((self.begin, start))
+            self.begin = end
+            self.is_union_all = self.is_union_all and word == "union"
+        elif word in ("order", "limit") and self.end is None:
+            self.end = start
+        self.before = word
+
+    def close(self, end: int) -> bool:
+        """Add the last SELECT, and return whether there are several."""
+        if self.spans:
+            self.spans.append((self.begin, end if self.end is None else self.end))
+        return bool(self.spans)
+
+
+def _read_levels(sql: str) -> Iterator[tuple[_Level, str]]:
+    """Yield what is between two brackets if it has several SELECTs, and what is around it."""
+    levels = [_Level(0, 0)]
+    for word, start, end in _read_words(sql):
+        if word == "(":
+            levels.append(_Level(end, end))
+        elif word == ")" and len(levels) > 1:
+            level = levels.pop()
+            if level.close(start):
+                yield level, f"{sql[: level.start]}{sql[start:]}"
+        else:
+            levels[-1].read(word, start, end)
+    if levels[0].close(len(sql)):
+        yield levels[0], ""

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
-_WORD = re.compile(
+WORD = re.compile(
     r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|/\*.*?\*/|\w+|[^\s\w]""",
     re.DOTALL,
 )
@@ -56,6 +56,13 @@ def read_new_names(sql: str) -> dict[str, NewName]:
     return given
 
 
+def asks_for_all_columns(sql: str) -> bool:
+    """Return whether a ``SELECT`` in *sql* asks for ``*``, also behind other columns."""
+    return any(
+        item[-1:] == ["*"] and (len(item) == 1 or item[-2] == ".") for item in _read_items(sql)
+    )
+
+
 def _count_certainty(meaning: NewName) -> int:
     return 2 if meaning.column else int(meaning.keeps_values)
 
@@ -63,7 +70,7 @@ def _count_certainty(meaning: NewName) -> int:
 def _read_items(sql: str) -> Iterator[list[str]]:
     """Yield the words of each thing that a ``SELECT`` asks for, with ``()`` for a bracket."""
     levels: list[list[str] | None] = [None]  # The item so far in each open bracket.
-    for word in _WORD.findall(sql):
+    for word in WORD.findall(sql):
         if word == "(":
             levels.append(None)
         elif word == ")" and len(levels) > 1:
