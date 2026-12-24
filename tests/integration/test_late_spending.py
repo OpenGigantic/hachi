@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from hachi.core.llm import ToolCall
@@ -115,4 +116,21 @@ def test_what_a_tool_spends_after_the_last_turn_counts_when_the_session_ends(
     _use_tool(session, "view_image", path=str(image))
     session.shutdown()
 
+    assert _spent_today() == pytest.approx(PRICE_OF_A_CALL)
+
+
+def test_a_turn_that_fails_counts_at_once(
+    decoy: ModelServer, chosen: ModelServer, boot: Boot
+) -> None:
+    """BB-600: today's sum got the calls before the error only when the session ended."""
+    configure(chosen, *PRICED)
+    chosen.calls = [{"name": "get_current_datetime", "input": {}}]
+    chosen.during_answer = lambda: chosen.missing_models.add("gpt-4o")
+    session = boot()
+
+    with pytest.raises(httpx.HTTPStatusError):
+        session.chat("What time is it?")
+
+    assert _spent_today() == pytest.approx(PRICE_OF_A_CALL)
+    session.shutdown()
     assert _spent_today() == pytest.approx(PRICE_OF_A_CALL)

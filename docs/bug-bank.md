@@ -6297,3 +6297,117 @@ The agent pays far more attention to a comment beside the function than to a doc
   Programs that a test starts aren't covered.
 - Avoid: Make the test suite refuse what no test may do, instead of asking each test to remember it.
 - Locked by: `tests/unit/test_network_guard.py`.
+### BB-590: A Gemini provider at another address got Google's key
+
+- Symptom: With `kind = "gemini"`, your own server in `base_url`, and no key for it, each request carried the key from `GEMINI_API_KEY` or `GOOGLE_AI_API_KEY` to that server.
+- Root cause: `create_llm_client` asks `sendable_key_variable` which key an address may get, and then looked up Google's two variables once more for this kind, without the address.
+- Fix: That second lookup runs only for Google's own address.
+- Avoid: A fallback for a key needs the same check of the address as the first lookup (BB-383).
+- Locked by: `test_googles_key_stays_away_from_another_address`, `test_google_gets_its_key_from_either_variable`.
+
+### BB-591: A wrong address for a background model kept Hachi from starting
+
+- Symptom: When `compaction` or `title_generation` in `[routing.capabilities]` named a model whose provider had an address like `http://localhost:PORT`, every start ended with `InvalidURL`.
+  A job for facts skipped them.
+  The same address in `[provider]` with `kind = "anthropic"` also kept Hachi from starting, so nobody could correct it in the web UI.
+- Root cause: `_build_client` in `core/llm/_background.py` and `boot_agent` expected a `ValueError`, and httpx raises its own error for an address that it can't read.
+  The fix for BB-566 covered only the lists that chats use.
+- Fix: Both catch the same errors as the router (`CLIENT_ERRORS`).
+  The next model of the list takes over, or else the user's own model, and the log names the setting and the reason.
+  With a broken address in `[provider]`, Hachi starts, and the first question says what is wrong.
+- Avoid: Catch `CLIENT_ERRORS` wherever a client is built from settings.
+- Locked by: `test_a_broken_address_leaves_the_rest_of_the_list`, `test_a_job_uses_the_users_own_model_when_no_address_in_the_list_works`, `test_hachi_starts_with_a_broken_address_of_its_own_provider`.
+
+### BB-592: Background calls asked another provider than chats for the same model
+
+- Symptom: With a list such as `compaction = ["deepseek-flash"]` and DeepSeek under `[providers]`, chats sent that model's calls to DeepSeek, and the calls for facts, titles, and summaries went to the provider in `[provider]`.
+  So text from the chat reached a company that the user hadn't chosen for it, and that server had no such model.
+  A model of Groq or Together did the same.
+- Root cause: Both sides call `find_serving_provider`, but only the router passed it the vendor from the model registry.
+  `find_provider` left the vendor out, so the model's name decided, and a name like `deepseek-flash` says nothing about a provider.
+- Fix: `find_serving_provider` takes the registry itself, so no caller can leave the vendor out.
+- Avoid: Let the function that decides where text goes look up what it needs, instead of an optional argument.
+- Locked by: `test_a_background_call_goes_where_a_chat_with_the_same_model_goes`.
+
+### BB-593: A provider that was back wasn't used again in the same session
+
+- Symptom: After five failed calls in a row, chats went to the next model of the list, and stayed there until the session ended, although the first provider worked again.
+  That could cost more, and `hachi config-set` still named the first model.
+- Root cause: The cooldown ended only when somebody asked `HealthRecorder` for its state.
+  The router reads the last snapshot that the recorder sent, and the recorder sends one only after a call, which an open breaker prevents.
+- Fix: A snapshot of an open breaker says when it ends (`retry_at`), and `is_usable` looks at the clock.
+  One failed try after the cooldown opens the breaker again.
+- Avoid: A state that ends after some time must not need an event to end.
+- Locked by: `test_a_provider_that_is_back_is_used_again_in_the_same_session`.
+
+### BB-594: The estimate of a stopped call took the size of a prompt for what a cache holds
+
+- Symptom: A chat with 150,000 tokens was stopped before Claude had said anything.
+  If the turn had just unlocked more tools, Hachi counted 5% of what such a call costs.
+  If less had been recalled from memory than the turn before, a call to `gpt-4o` counted twice, and a call to Claude in a short chat up to 7 times.
+- Root cause: `best_estimate` compared only the sizes of the two prompts.
+  A longer prompt passed for the last one with something added, and a shorter one for a new conversation.
+- Fix: `_prompt_cache.py` keeps the size and a fingerprint of each part of the last prompt, and counts as cached only the beginning that both prompts share, in the order in which the provider reads the parts.
+- Avoid: What a cache holds depends on the text and its order, not on its length.
+  Whoever moves a part of the prompt in a client must move it in `KnownCall` too.
+- Locked by: `test_a_stop_after_less_was_recalled_costs_no_more_than_the_call_before`, `test_a_stop_after_the_tools_changed_counts_the_whole_prompt_again`, `test_a_provider_that_used_its_cache_once_uses_it_again`.
+
+### BB-595: What Claude reported about a stopped call was forgotten
+
+- Symptom: The first two answers of a long chat were stopped while Claude was writing.
+  A Stop during the third call, before Claude had said anything, counted 28 times its cost.
+- Root cause: `ChatCalls` kept the counts of finished calls only.
+  Claude reports the size of a prompt and its cached part at the start of an answer, so a stopped call has them too.
+- Fix: `ChatCalls` keeps the counts of each call that has them, finished or not.
+- Avoid: Keep a fact when it arrives, not when the operation that it belongs to succeeds.
+- Locked by: `test_what_claude_said_about_a_stopped_call_counts_for_the_next_one`.
+
+### BB-596: A call that reached the wait limit wasn't counted
+
+- Symptom: A model took more than 60 seconds to begin its answer, and a fallback answered instead.
+  The provider can bill both calls, and Hachi counted only the second one.
+- Root cause: `ModelHttpClient` marked a request as stopped after a Stop, but not after its own limit.
+  Both leave the server at work on a request that it has as a whole.
+- Fix: The branch for the wait limit sets `was_stopped` too.
+- Avoid: What a provider bills depends on what it received, not on who stopped waiting.
+- Locked by: `test_a_call_that_reaches_the_wait_limit_counts_like_a_stopped_one`.
+
+### BB-597: Titles, summaries, and facts stopped when the first model of their list failed
+
+- Symptom: With `compaction = ["claude-haiku-5-5", "small"]`, nothing was saved to memory while Anthropic couldn't be reached.
+  Chats went on with the next model of their list in the same situation.
+- Root cause: `_build_named_client` returned a client for the first model that could be set up.
+  Whether a model answers shows only when it is asked.
+- Fix: The usable models of a list form a `ResilientClient`, as they do for chats, with one try for each.
+  `ResilientClient.close` closes the clients of the whole chain.
+- Avoid: A list of models needs the same meaning wherever the settings accept one.
+- Locked by: `test_the_next_model_of_the_list_takes_over_when_the_first_one_fails`, `test_a_job_closes_the_connections_to_each_model_of_its_list`.
+
+### BB-598: A price that people gave a model had no effect
+
+- Symptom: `routing.model_overrides` did nothing, although the guide lists it.
+  A model that Hachi doesn't know kept counting as $0, so a cost cap couldn't stop it.
+- Root cause: The registry expected finished model descriptions, and the settings hold tables.
+  The error was logged at debug level and dropped every entry.
+- Fix: `read_overrides` reads the tables, with the same keys as `model-registry.json`.
+  What an entry leaves out stays as it was, and a mistake is named in a warning and skips only its own entry.
+- Avoid: Test a setting from the settings file to what it changes for the person, not with objects that the file can't hold.
+- Locked by: `tests/integration/test_model_overrides.py`.
+
+### BB-599: A mistake in the provider's address was explained as something else
+
+- Symptom: With `127.0.0.1:9/v1` in `base_url`, Hachi said "Hachi can't reach ://" and to check the network.
+  A wrong port gave only "Invalid port: 'x'", and the gateway answered with status 500.
+- Root cause: The explanation took every failed request for a server that doesn't answer, and `httpx.InvalidURL` isn't a request error.
+- Fix: `explain_address_mistake` names `base_url` and shows how an address looks, in the terminal, the web chat, and at the start.
+- Avoid: An error that the user's own setting causes names that setting.
+- Locked by: `test_an_address_with_a_mistake_is_explained`, `test_the_gateway_explains_an_address_with_a_mistake`.
+
+### BB-600: A failed turn was missing from today's spending
+
+- Symptom: When the model failed in the middle of a turn, today's sum stayed the same until the conversation ended.
+  Other conversations could then go over the daily cap.
+- Root cause: The daily sum got a turn's cost only after an answer.
+- Fix: A turn that ends with an error saves what its calls cost, before the error goes on.
+- Avoid: Save spending on every way out of a turn, not only on the successful one.
+- Locked by: `test_a_turn_that_fails_counts_at_once`.

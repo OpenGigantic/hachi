@@ -7,17 +7,19 @@ from typing import Any
 
 import pytest
 
-from hachi.core.agent._unfinished_calls import FinishedCall, best_estimate
+from hachi.core.agent._prompt_cache import KnownCall, remember_call
+from hachi.core.agent._unfinished_calls import best_estimate
 from hachi.core.llm import Message, TokenUsage, UnfinishedCall
 
 CUT = UnfinishedCall(model="m", written="x" * 250)  # 100 tokens at most
 SYSTEM = "s" * 5_000  # 2,000 tokens at most
 
 
-def _request(size: int, dynamic_system: str = "It's noon.") -> dict[str, Any]:
-    """A request whose estimate is *size* tokens."""
-    rest = size * 5 // 2 - len(SYSTEM) - len(dynamic_system)
-    messages = [Message(role="user", content="m" * rest)]
+def _request(size: int, dynamic_system: str = "", first: str = "m") -> dict[str, Any]:
+    """A request whose estimate is *size* tokens, in messages of 1,000 after the system prompt."""
+    texts = [first * 2_500, *["m" * 2_500] * (size // 1_000 - 3)]
+    texts[-1] = texts[-1][len(dynamic_system) :]
+    messages = [Message(role="user", content=text) for text in texts]
     return {
         "messages": messages,
         "system_prompt": SYSTEM,
@@ -26,8 +28,8 @@ def _request(size: int, dynamic_system: str = "It's noon.") -> dict[str, Any]:
     }
 
 
-def _last(usage: TokenUsage, estimated_tokens: int = 10_000) -> FinishedCall:
-    return FinishedCall(estimated_tokens, usage, asked_at=0.0, dynamic_system="It's noon.")
+def _last(usage: TokenUsage, estimated_tokens: int = 10_000) -> KnownCall:
+    return remember_call(_request(estimated_tokens), usage, asked_at=0.0)
 
 
 # 10,000 estimated tokens were really 6,000, and the provider's cache held most of them.
@@ -54,9 +56,7 @@ def test_the_last_call_tells_how_large_a_token_is_and_what_the_cache_holds() -> 
         pytest.param(_last(TokenUsage(input_tokens=6_000)), 1.0, id="nothing was cached"),
     ],
 )
-def test_a_prompt_that_no_cache_holds_has_the_full_price(
-    last: FinishedCall, asked_at: float
-) -> None:
+def test_a_prompt_that_no_cache_holds_has_the_full_price(last: KnownCall, asked_at: float) -> None:
     used = best_estimate(CUT, _request(11_000), last, asked_at)
 
     assert used == TokenUsage(input_tokens=6_600, output_tokens=60)
@@ -64,9 +64,18 @@ def test_a_prompt_that_no_cache_holds_has_the_full_price(
 
 def test_a_history_that_got_shorter_is_new_to_the_cache() -> None:
     """After a compaction, the messages that the cache holds are gone from the request."""
-    used = best_estimate(CUT, _request(5_000), CACHED, asked_at=1.0)
+    used = best_estimate(CUT, _request(5_000, first="s"), CACHED, asked_at=1.0)
 
     assert used == TokenUsage(input_tokens=3_000, output_tokens=60)
+
+
+def test_a_provider_that_used_its_cache_once_uses_it_again() -> None:
+    """BB-594: after new tools, a call finds nothing in the cache, and the next one does."""
+    missed = remember_call(_request(10_000), TokenUsage(input_tokens=6_000), 1.0, before=CACHED)
+
+    used = best_estimate(CUT, _request(11_000), missed, asked_at=2.0)
+
+    assert used == TokenUsage(input_tokens=600, cache_read_tokens=6_000, output_tokens=60)
 
 
 def test_what_a_server_adds_to_each_prompt_is_not_multiplied() -> None:

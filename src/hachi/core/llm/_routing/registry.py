@@ -110,6 +110,7 @@ class ModelRegistry:
 
         # 1. Bundled defaults + user config_dir/model-registry.json (lowest precedence).
         from hachi.core.config import get_hachi_paths
+        from hachi.core.llm._routing.overrides import read_overrides
         from hachi.core.llm._routing.registry_data import load_model_registry_json
 
         try:
@@ -137,13 +138,9 @@ class ModelRegistry:
                 )
 
         # 3. Config overrides (highest precedence).
-        try:
-            routing = getattr(config, "routing", None)
-            overrides = getattr(routing, "model_overrides", []) if routing is not None else []
-            for override in overrides:
-                reg.register(override)
-        except Exception:
-            logger.debug("ModelRegistry.build: failed to apply config overrides", exc_info=True)
+        routing = getattr(config, "routing", None)
+        for descriptor in read_overrides(getattr(routing, "model_overrides", []), reg.get):
+            reg.register(descriptor)
 
         return reg
 

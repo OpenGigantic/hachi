@@ -25,9 +25,12 @@ from hachi.core.llm._client import (
 from hachi.core.llm._routing import (
     Capability,
     ConfiguredProvider,
+    ModelRegistry,
     RoutingPolicy,
     find_serving_provider,
 )
+from hachi.core.llm._routing.router import CLIENT_ERRORS
+from hachi.core.resilience import HealthRecorder, ResilientClient, RetryPolicy
 from hachi.core.security import create_default_secret_store
 
 logger = logging.getLogger(__name__)
@@ -153,23 +156,38 @@ def small_model(provider: ProviderSettings) -> str:
 
 
 def _build_named_client(config: ResolvedConfig, capability: Capability) -> BaseLLMClient | None:
-    """Build a client for the first usable model that the settings name for *capability*."""
+    """Build a client that asks the usable models that the settings name, one after the other."""
     names = RoutingPolicy.from_config(config).candidates(capability) if config.routing else []
-    for model in names:
-        provider = find_provider(config, model)
-        try:
-            if provider is None:
-                raise BackgroundModelError("no configured provider serves it")
-            return _build_client(config, provider, model)
-        except BackgroundModelError as exc:
-            logger.warning(
-                "routing.capabilities.%s names %r, which is not usable: %s. Add the model to "
-                "allowed_models of its provider under [providers].",
-                capability.value,
-                model,
-                exc.detail,
+    listed = (_build_listed_client(config, capability, model) for model in names)
+    usable = [client for client in listed if client is not None]
+    if len(usable) < 2:
+        return usable[0] if usable else None
+    # Each client keeps its own limits: 0 seconds changes nothing.
+    once = RetryPolicy(max_attempts=1, timeout_s=0)
+    first, *others = [(client, HealthRecorder("background", once)) for client in usable]
+    return ResilientClient(first[0], once, first[1], others)
+
+
+def _build_listed_client(
+    config: ResolvedConfig, capability: Capability, model: str
+) -> BaseLLMClient | None:
+    """Build a client for one of the models that the settings name, or return None."""
+    provider = find_provider(config, model)
+    try:
+        if provider is None:
+            raise BackgroundModelError(
+                "no configured provider serves it. Add the model to allowed_models of its "
+                "provider under [providers]"
             )
-    return None
+        return _build_client(config, provider, model)
+    except BackgroundModelError as exc:
+        logger.warning(
+            "routing.capabilities.%s names %r, which is not usable: %s",
+            capability.value,
+            model,
+            exc.detail,
+        )
+        return None
 
 
 def find_provider_access(config: ResolvedConfig, model: str, vendor: str) -> ProviderAccess | None:
@@ -197,14 +215,23 @@ def find_provider_access(config: ResolvedConfig, model: str, vendor: str) -> Pro
 def find_provider(
     config: ResolvedConfig, model: str, vendor: str | None = None
 ) -> ProviderSettings | None:
-    """Return the configured provider that serves *model*, or None."""
-    settings = {"provider": config.provider}
-    settings.update({f"providers.{name}": entry for name, entry in config.providers.items()})
+    """Return the configured provider that serves *model*, or None.
+
+    Args:
+        config: The user's settings.
+        model: The model id.
+        vendor: Whose model it is, for a model that Hachi doesn't know.
+    """
+    # As ``ProviderRegistry`` names them. The user's ``model-registry.json`` can hold a name.
+    settings: dict[str, ProviderSettings] = {config.provider.kind: config.provider}
+    for name, entry in config.providers.items():
+        settings[f"providers.{name}" if entry.kind in settings else entry.kind] = entry
     configured = [
         ConfiguredProvider(name, entry.kind, (entry.model, *entry.allowed_models))
         for name, entry in settings.items()
     ]
-    serving = find_serving_provider(model, configured, vendor)
+    models = ModelRegistry.build(config, None)
+    serving = find_serving_provider(model, configured, models, vendor)
     return settings[serving.name] if serving else None
 
 
@@ -216,7 +243,7 @@ def _build_client(config: ResolvedConfig, provider: ProviderSettings, model: str
             secret_store=create_default_secret_store(),
             max_tokens=min(_MAX_OUTPUT_TOKENS, config.agent.max_tokens),
         )
-    except ValueError as exc:
+    except CLIENT_ERRORS as exc:  # Also for an address that no client accepts (BB-591).
         raise BackgroundModelError(f"the provider {provider.kind!r} is not usable: {exc}") from exc
     if isinstance(client, AnthropicClient):
         client.client = client.client.with_options(timeout=_ANTHROPIC_TIMEOUT_SECONDS)

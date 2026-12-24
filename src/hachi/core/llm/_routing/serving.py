@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from hachi.core.llm._routing.registry import ModelRegistry
+
 # The provider kind that speaks to each vendor in the bundled model list.
 _VENDOR_KINDS = {"google": "gemini", "openai": "openai-compatible", "xai": "openai-compatible"}
 
@@ -35,9 +37,14 @@ class ConfiguredProvider:
 
 
 def find_serving_provider(
-    model: str, configured: Sequence[ConfiguredProvider], vendor: str | None = None
+    model: str,
+    configured: Sequence[ConfiguredProvider],
+    registry: ModelRegistry,
+    vendor: str | None = None,
 ) -> ConfiguredProvider | None:
     """Return the configured provider that serves *model*, or None when none does.
+
+    Chats and background calls both ask here, so a model's text goes to one company (BB-592).
 
     A provider that lists the model wins, whatever the model is called: a local server can
     offer ``gpt-oss:20b``, and a proxy can offer ``claude-haiku-4-5``. Otherwise the model
@@ -46,15 +53,19 @@ def find_serving_provider(
     Args:
         model: The model id.
         configured: The user's providers, with ``[provider]`` first.
-        vendor: The provider name or vendor in the model's descriptor. Without one, the
-            model's name decides.
+        registry: Knows the vendor, or the name of the provider, of each model in it.
+        vendor: Whose model it is, for a model that the registry doesn't know. Without one,
+            the model's name decides.
     """
     for provider in configured:
         if model in provider.models:
             return provider
     if not configured:
         return None
-    wanted = vendor or infer_provider(model, default_provider=configured[0].kind)
+    known = registry.get(model)
+    wanted = (known.provider if known else vendor) or infer_provider(
+        model, default_provider=configured[0].kind
+    )
     kind = _VENDOR_KINDS.get(wanted, wanted)
     named = next((provider for provider in configured if provider.name == wanted), None)
     return named or next((provider for provider in configured if provider.kind == kind), None)

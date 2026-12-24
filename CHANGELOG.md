@@ -22,16 +22,28 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi quickstart --base-url` works with `openai-compatible` and `ollama` too, and isn't ignored any more.
 - The last extra provider can be removed in the web UI, and chats no longer go to a removed provider.
 - The key and the headers of a provider stay with its server: an address that you set with `hachi config-set` or `hachi quickstart` doesn't get them, and saving the provider in the web UI keeps their values.
+- What a turn cost before an error counts toward the daily cap at once, not only when the conversation ends.
+- When the address in `base_url` has a mistake, such as a missing `http://`, Hachi says so and names the setting.
+- `[[routing.model_overrides]]` works: give a model that Hachi doesn't know a price, so that cost caps can stop it.
+- A Gemini provider with your own server in `base_url` no longer gets the Google key from the environment.
 - When the connection to Claude ends in the middle of an answer, Hachi says so, and never runs a tool with half of its arguments.
 - You can go back to version 0.4.0 after an update: its chats no longer stop with an error about the memory index.
 - `hachi config-validate` accepts a server of your own that needs no key, and `hachi doctor` asks for a key when `base_url` is the provider's own address.
 - `hachi doctor` shows the spending caps in force, also the ones from the settings, for a session, a turn, and a day.
+- A model call that Hachi gives up after `routing.resilience.timeout_s` counts toward your spending, because the provider can bill it.
+- The estimated cost of a stopped call is closer to the bill when the tools or the recalled memory changed just before, or when earlier answers were stopped too.
+- Titles, summaries, and facts use the next model of their list when the first one fails.
+- A chat goes back to the first model of a list after that model's provider works again.
+  Hachi tries it once after `routing.resilience.breaker_cooldown_s`, instead of staying with the fallback for the whole session.
+- Titles, summaries, and facts go to the same provider as chats with the same model.
+  A model of DeepSeek, Groq, or Together in `[routing.capabilities]` went to the provider in `[provider]` instead.
 - `/spend` and the spending caps also count a call for a title or for facts whose answer broke off.
 - When Hachi refuses an action in Telegram or another chat app because nobody can approve it there, it says where you can.
 - A conversation that you reload or resume shows again which tools each answer used, in the web chat and the terminal UI.
   `hachi session show --json` lists them too.
 - The history of a chat and `/model` in the web chat name the model that answers, also when a list or a fallback chose it.
 - A list in `[routing.capabilities]` keeps working when one of its models has no key or a broken server address.
+  Hachi also starts when such an address is in `[provider]` or belongs to a list for titles or summaries.
 - A model that you set with `hachi config-set provider.model` or in the settings is used for chats, also when a list in `[routing.capabilities]` already names it further down.
 - A list in `[routing.capabilities]` that names a model twice uses its first place, and an empty name no longer sends chats to a model that you never chose.
 - `hachi config-set provider.model` no longer says that a Claude model without a key goes before the model you set.

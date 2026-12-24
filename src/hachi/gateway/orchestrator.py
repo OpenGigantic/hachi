@@ -74,6 +74,7 @@ from hachi.core.events import (
     now_iso,
 )
 from hachi.core.llm import (
+    CLIENT_ERRORS,
     BaseLLMClient,
     Capability,
     CostTracker,
@@ -82,6 +83,7 @@ from hachi.core.llm import (
     UnconfiguredLLMClient,
     clamp_nonnegative_cost_delta,
     create_llm_client,
+    explain_address_mistake,
     identify_provider,
     record_last_spend,
     record_session_spend,
@@ -1315,7 +1317,12 @@ class AgentSession:
             ),
             report_failure(self._emit_event, turn_id),
         ):
-            return self._chat_impl_inner(user_input, turn_id=turn_id, surface=surface)
+            try:
+                return self._chat_impl_inner(user_input, turn_id=turn_id, surface=surface)
+            except BaseException:
+                # The model calls before the error cost money too (BB-600).
+                self._record_last_spend()
+                raise
 
     def _write_interaction_log(
         self,
@@ -1643,6 +1650,11 @@ class AgentSession:
 
         return response
 
+    def _record_last_spend(self) -> None:
+        """Save what the session spent since its last finished turn."""
+        tracker = getattr(self.loop, "cost_tracker", None)
+        record_last_spend(tracker, self._session_store, self._session_id)
+
     def shutdown(self) -> None:
         """Stop the running turn, save the session, and close everything that it holds."""
         self.end_turns()
@@ -1664,8 +1676,7 @@ class AgentSession:
             except Exception:
                 logger.warning("shutdown: failed to capture episodic summary", exc_info=True)
 
-        tracker = getattr(self.loop, "cost_tracker", None)
-        record_last_spend(tracker, self._session_store, self._session_id)
+        self._record_last_spend()
         # End the persistent session
         if self._session_store and self._session_id:
             try:
@@ -2361,7 +2372,7 @@ def _make_boot_client(
     """
     try:
         return create_llm_client(provider_config, secret_store=secret_store, max_tokens=max_tokens)
-    except ValueError as exc:
+    except CLIENT_ERRORS as exc:
         # Also covers "Unsupported provider kind": a bad config must not make the
         # whole session unopenable; the turn-level error explains it.
         logger.warning(
@@ -2372,7 +2383,7 @@ def _make_boot_client(
             provider_config.get("model", "?"),
             exc,
         )
-        return UnconfiguredLLMClient(str(exc))
+        return UnconfiguredLLMClient(explain_address_mistake(exc) or str(exc))
 
 
 def boot_agent(
