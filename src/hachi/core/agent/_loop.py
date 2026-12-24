@@ -32,6 +32,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from hachi.core.agent import _safety_guards, _spend_guard, _turn_outcome
+from hachi.core.agent._answer_room import AnswerRoom
 from hachi.core.agent._retry_wait import describe_retry, plan_retry
 from hachi.core.agent._tool_arguments import check_arguments, without_nulls
 from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, TOOL_THREAD_PREFIX, ToolResultBlocks
@@ -971,6 +972,7 @@ class ExecutionLoop:
         try:
             iterations = 0
             _tool_guard = _safety_guards.TurnToolGuard.for_loop(self)
+            room = AnswerRoom()
 
             while iterations < max_iterations:
                 iterations += 1
@@ -1050,6 +1052,7 @@ class ExecutionLoop:
                 # the cache-split parameter keep working unchanged.
                 if dynamic_system is not None:
                     gen_kwargs["dynamic_system"] = dynamic_system
+                room.add_note(gen_kwargs)
 
                 # BB-348: refuse a call that could cross a cap while it is still free.
                 refusal = self._refuse_next_call(gen_kwargs)
@@ -1144,6 +1147,8 @@ class ExecutionLoop:
                     assistant_content.append(tool_use_history_block(tc))
 
                 if not assistant_content:
+                    if iterations < max_iterations and room.allows_another_try(response):
+                        continue
                     # Empty response with no tool calls means the LLM stopped
                     # cleanly (e.g. max_tokens reached mid-token). Treat it as a
                     # graceful finish rather than falling through to the misleading
