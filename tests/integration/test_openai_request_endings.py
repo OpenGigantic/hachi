@@ -90,7 +90,9 @@ def _server(script: _Script) -> ThreadingHTTPServer:
 
 
 @pytest.fixture
-def script(isolated_hachi_home: Path) -> Iterator[_Script]:
+def script(isolated_hachi_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Script]:
+    # A hundredth of the usual waits, or a refused call is repeated for a minute (BB-778).
+    monkeypatch.setattr("hachi.core.agent._loop._LLM_RETRY_BASE_DELAY", 0.01)
     script = _Script()
     server = _server(script)
     thread = threading.Thread(target=server.serve_forever)
