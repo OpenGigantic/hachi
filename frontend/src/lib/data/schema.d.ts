@@ -1729,6 +1729,9 @@ export interface paths {
         /**
          * Get Spend
          * @description Return per-turn token/cost rows, compaction events, and model totals.
+         *
+         *     With ``session_id``, they are those of one session that the caller may use, by either
+         *     of its ids. Without it, they are those of the session that was opened last.
          */
         get: operations["get_spend_spend_get"];
         put?: never;
@@ -2379,7 +2382,8 @@ export interface components {
          * InteractionRecord
          * @description One row from ``interaction_log``: the per-turn ground truth for evals.
          *
-         *     ``tool_calls`` and ``memory_hits`` are decoded JSON arrays (lists of strings).
+         *     ``tool_calls`` and ``memory_hits`` are decoded JSON arrays (lists of strings). A memory hit
+         *     is the text of a fact, or the id of a past message or of a conversation's digest.
          *     Numeric fields are optional because they may be NULL for older rows.
          */
         InteractionRecord: {
