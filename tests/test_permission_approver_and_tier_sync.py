@@ -1,4 +1,4 @@
-"""Regression tests for RegistryApprover wiring, tier sync, and AskBefore rules (BB-355)."""
+"""Regression tests for RegistryApprover wiring, tier sync, and AskBefore rules (BB-357)."""
 
 from __future__ import annotations
 

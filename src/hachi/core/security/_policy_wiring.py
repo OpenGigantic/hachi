@@ -1,4 +1,4 @@
-"""Permission tier sync, approver selection, and AskBefore runtime checks (BB-355)."""
+"""Permission tier sync, approver selection, and AskBefore runtime checks (BB-357)."""
 
 from __future__ import annotations
 
