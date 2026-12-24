@@ -255,6 +255,16 @@ class SessionLinks:
             ).fetchone()
             return row is not None and row[0] > self._runs.get(saved_id, row[0])
 
+    def undo_end(self, saved_id: str) -> None:
+        """Note that a conversation goes on, because the agent that ended it wasn't its own.
+
+        Args:
+            saved_id: The conversation.
+        """
+        with self._lock:
+            self._conn.execute("UPDATE sessions SET ended_at = NULL WHERE id = ?", (saved_id,))
+            self._conn.commit()
+
     def close(self, saved_id: str) -> bool:
         """Mark a conversation as closed by its client, and return whether it was open.
 

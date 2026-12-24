@@ -475,7 +475,9 @@ def create_gateway_app(
     )
     og_router = build_og_router(control_plane, protected_dependencies)
     authoring_router = build_authoring_router(control_plane, protected_dependencies)
-    spend_router = build_spend_router(control_plane, protected_dependencies)
+    spend_router = build_spend_router(
+        control_plane, _require_auth, protected_dependencies, _check_session_ownership
+    )
 
     # ==========================================
     # OAuth 2.0 integration routes

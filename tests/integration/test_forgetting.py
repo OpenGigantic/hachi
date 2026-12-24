@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -245,6 +247,50 @@ def test_a_conversation_deleted_while_hachi_answers_leaves_nothing(
         _finish_jobs()
         assert _files_with_the_secret(isolated_hachi_home) == []
     assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+def test_a_deleted_conversation_is_not_in_what_another_one_recalled(
+    isolated_hachi_home: Path, model: ModelServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-725: the log of the other conversation's turn kept the digest of the deleted one."""
+    monkeypatch.setenv("HACHI_GATEWAY_MAX_SESSIONS", "1")  # So the first one rests.
+    model.facts = _facts("dog", OTHER_FACT)
+    with run_gateway() as gateway:
+        saved = _tell(gateway)
+        model.answer, model.title = "I don't know.", "A question"
+        _tell(gateway, "Which locker word should you please keep in mind?")
+        assert f"episode-{saved}" in _recalled()[-1]
+
+        gateway.http.delete(f"/sessions/{saved}").raise_for_status()
+
+    assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+def test_a_deletion_removes_the_digests_that_an_older_version_logged(
+    isolated_hachi_home: Path, model: ModelServer, stores: Stores
+) -> None:
+    """BB-725: 0.4.0 logged the text of each digest that a turn recalled."""
+    model.facts = _facts("dog", OTHER_FACT)
+    with run_gateway() as gateway:
+        saved = _tell(gateway)
+        model.answer, model.title = "I don't know.", "A question"
+        other = _tell(gateway, "How are you?")
+        hits = [OTHER_FACT, f"Episode: 1 turn(s)\n- User: {MESSAGE}", "turn:1"]
+        stores.sessions.log_interaction(
+            session_id=other, turn_id="t", user_input="Hi", agent_output="Hi", memory_hits=hits
+        )
+
+        gateway.http.delete(f"/sessions/{saved}").raise_for_status()
+
+    assert json.loads(_recalled()[-1]) == [OTHER_FACT, "turn:1"]
+    assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+def _recalled() -> list[str]:
+    """Return what each logged turn recalled, oldest first."""
+    with closing(sqlite3.connect(get_hachi_paths().sessions_db)) as database:
+        rows = database.execute("SELECT memory_hits FROM interaction_log ORDER BY rowid")
+        return [str(hits) for (hits,) in rows]
 
 
 @pytest.mark.parametrize("refused", ["DELETE ON sessions", "UPDATE OF closed_at ON sessions"])

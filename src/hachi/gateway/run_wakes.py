@@ -9,6 +9,28 @@ from hachi.jobs import Job
 
 if TYPE_CHECKING:
     from hachi.core.runtime.state import RunState
+    from hachi.gateway.orchestrator import AgentSession
+
+
+def wait_payload(session: AgentSession, reason: str, turn_id: str) -> dict[str, Any]:
+    """Return what to keep with a task that waits.
+
+    Args:
+        session: The session whose turn has just ended.
+        reason: Why the task waits.
+        turn_id: The turn.
+    """
+    run = session.scheduled_run
+    if run is None:
+        return {"reason": reason}
+    tracker = session.loop.cost_tracker
+    so_far = run.model_copy(
+        update={
+            "turns": (*run.turns, turn_id),
+            "request_tokens": tracker.spend_scope.fresh_since_request(tracker.snapshot()),
+        }
+    )
+    return {"reason": reason, "scheduled": so_far.model_dump(mode="json")}
 
 
 def wake_job(run: RunState, result: dict[str, Any]) -> Job:

@@ -9,18 +9,34 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.config import get_hachi_paths
+from hachi.core.errors import HachiError
 from hachi.core.events import RuntimeEvent, RuntimeReadModelStore, now_iso
-from hachi.gateway.schedule_runs import announced_run, boot_for_run, send_task
+from hachi.gateway.schedule_runs import (
+    SCHEDULE_SURFACE,
+    announced_run,
+    boot_for_run,
+    conversation_of,
+    restore_run,
+    send_task,
+)
 from hachi.gateway.shared_services import ProcessSharedServices
-from hachi.jobs.scheduler import RunNotStartedError, Scheduler, ScheduleRunner, ScheduleStore
+from hachi.jobs.scheduler import (
+    RunNotStartedError,
+    Scheduler,
+    ScheduleRunner,
+    ScheduleStore,
+    deliver_result,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from hachi.core.events import JobFailureSnapshot, JobSnapshot
+    from hachi.core.runtime.state import ScheduledRun
     from hachi.gateway.orchestrator import AgentSession
     from hachi.jobs.scheduler import RunResult, Schedule
 
@@ -36,15 +52,20 @@ class ScheduleService:
         self,
         boot: Callable[..., AgentSession],
         on_event: Callable[[str, dict[str, Any]], None] | None = None,
+        on_end: Callable[[AgentSession, str], None] | None = None,
     ) -> None:
         """Create the service. It reads no file and starts no thread until it is used.
 
         Args:
             boot: ``boot_agent``, which starts the agent of each run.
             on_event: Receives the events of the runs and of their agents.
+            on_end: Receives the agent of each run, after it has shut down, and the gateway id
+                of the conversation.
         """
         self._boot = boot
         self._on_event = on_event
+        self._on_end = on_end
+        self._one_at_a_time = threading.Lock()  # Held by the run in progress.
         self._jobs = RuntimeReadModelStore()
         self._lock = threading.Lock()
         self._stopping = threading.Event()
@@ -131,6 +152,61 @@ class ScheduleService:
         runner.request(schedule.schedule_id)
         return None
 
+    def continue_run(self, run: ScheduledRun, prompt: str) -> str | None:
+        """Carry on a run that waited, in an agent that ends with it, like any other run.
+
+        Args:
+            run: The run, with its turns so far.
+            prompt: What it waited for.
+
+        Returns:
+            The reply, or None if the agent couldn't start.
+
+        Raises:
+            RunNotStartedError: If another run is in progress, or Hachi is stopping.
+            HachiError: If the run can't go on at all. The message says why.
+        """
+        schedule = self._scheduler.get(run.schedule_id)
+        if schedule is None:
+            raise HachiError("Its schedule was deleted, so the task doesn't go on.")
+        is_free = not self._scheduler.is_running(schedule.schedule_id)  # In any process.
+        if not is_free or not self._one_at_a_time.acquire(blocking=False):
+            raise RunNotStartedError("Another scheduled run is in progress")
+        try:
+            agent = self._boot_agent(schedule)
+        except Exception:  # A boundary: an agent can fail to start in any way.
+            logger.warning("The agent of a run that waited didn't start", exc_info=True)
+            self._one_at_a_time.release()
+            return None
+        try:
+            with self._in_progress(schedule, agent):
+                restore_run(agent, run)
+                reply = agent.chat(prompt, surface=SCHEDULE_SURFACE)
+                deliver_result(schedule, reply)
+            return reply
+        finally:
+            self._one_at_a_time.release()
+
+    def stop_turn(self, session_id: str, *, for_good: bool = False) -> bool:
+        """Stop the run in progress if it belongs to a conversation.
+
+        Args:
+            session_id: The conversation, by its gateway id or its saved id.
+            for_good: Whether the agent may start no further turn either.
+
+        Returns:
+            Whether there was such a run.
+        """
+        with self._lock:
+            running = self._running
+        if running is None or session_id not in _ids(*running):
+            return False
+        if for_good:
+            running[1].end_turns()
+        else:
+            running[1].loop.cancel()
+        return True
+
     def active_jobs(self) -> tuple[JobSnapshot, ...]:
         """Return the run in progress, if there is one."""
         return self._jobs.active_jobs()
@@ -145,18 +221,27 @@ class ScheduleService:
             self._on_event(name, payload)
 
     def _fire(self, schedule: Schedule) -> RunResult:
-        if self._stopping.is_set():
-            raise RunNotStartedError("Hachi is stopping")
-        return announced_run(schedule, self._emit, lambda: self._run(schedule))
+        with self._one_at_a_time:  # A run that waited can go on now.
+            if self._stopping.is_set():
+                raise RunNotStartedError("Hachi is stopping")
+            return announced_run(schedule, self._emit, lambda: self._run(schedule))
 
     def _run(self, schedule: Schedule) -> RunResult:
         agent = self._boot_agent(schedule)
+        with self._in_progress(schedule, agent):
+            return send_task(agent, schedule)
+
+    @contextmanager
+    def _in_progress(self, schedule: Schedule, agent: AgentSession) -> Iterator[None]:
+        """Let others stop a run while it is in progress, and end its agent with it."""
         with self._lock:
             self._running = (schedule.schedule_id, agent)
         try:
             if self._stopping.is_set():
                 raise RunNotStartedError("Hachi is stopping")
-            return send_task(agent, schedule)
+            if self._scheduler.get(schedule.schedule_id) is None:
+                raise RunNotStartedError("The schedule was deleted")
+            yield
         finally:
             with self._lock:
                 self._running = None
@@ -164,6 +249,8 @@ class ScheduleService:
                 agent.shutdown()
             except Exception:  # A boundary: the run is over, and its result still counts.
                 logger.warning("Could not shut down a scheduled run's agent", exc_info=True)
+            if self._on_end is not None:
+                self._on_end(agent, conversation_of(schedule.schedule_id))
 
     def _boot_agent(self, schedule: Schedule) -> AgentSession:
         """Start the run's agent, and leave the event bus of the open chats in place."""
@@ -181,3 +268,8 @@ class ScheduleService:
             running = self._running
         if running is not None and schedule_id == running[0]:
             running[1].loop.cancel()
+
+
+def _ids(schedule_id: str, agent: AgentSession) -> tuple[str, str | None]:
+    """Return the ids of the conversation that a run is saved in."""
+    return conversation_of(schedule_id), agent._session_id

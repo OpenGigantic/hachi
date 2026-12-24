@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent import TurnOutcome, read_ending
 from hachi.core.events import RUN_RESUMED
-from hachi.core.runtime.state import RunState, RunStatus
+from hachi.core.runtime.state import RunState, RunStatus, ScheduledRun
 from hachi.core.security import redact_secrets
 from hachi.core.sessions import RESUMED_TASK, SessionStore
 
@@ -39,7 +39,15 @@ class HonestResumeError(Exception):
 
     This is the explicit-failure path: callers should surface this message to the
     operator rather than silently swallowing it.
+
+    Attributes:
+        retry_seconds: How long to wait before the next try. Nothing of the task was started.
     """
+
+    def __init__(self, reason: str, retry_seconds: float = 60.0) -> None:
+        """Say why no turn could start, and how long to wait before the next try."""
+        super().__init__(reason)
+        self.retry_seconds = retry_seconds
 
 
 def resume_run(run_id: str, result: dict[str, Any], retry_of: str = "") -> str:
@@ -83,9 +91,11 @@ def resume_run(run_id: str, result: dict[str, Any], retry_of: str = "") -> str:
         if not store.replace(run, running):
             return no_op
         try:
-            reply = _do_resume(run.session_id, _wake_message(run, result), run.resume_cursor)
+            reply = _do_resume(run.session_id, _wake_message(run, result), run.scheduled)
         except HonestResumeError:
             store.replace(running, run)
+            if cancel_in_closed_chat(store, run):
+                return "no-op: its chat was closed"
             raise
         except Exception as exc:  # A boundary: the turn can fail in any way.
             logger.exception("resume_run: the turn of run %r failed", run_id)
@@ -152,11 +162,12 @@ def _wake_message(run: RunState, result: dict[str, Any]) -> str:
     return f"{message}\n{_CUT_OFF_BEFORE}" if run.detail else message
 
 
-def _do_resume(session_id: str, message: str, cursor: int) -> str:
+def _do_resume(session_id: str, message: str, scheduled: ScheduledRun | None) -> str:
     """Internal: find or rehydrate the gateway session and start a new turn.
 
     ``continue_task`` runs the turn like a message in the conversation, and
     starts its agent from the saved transcript if the gateway was restarted.
+    The run of a schedule goes on in an agent of its own.
 
     No-runtime path: no active runtime is attached (standalone CLI) →
     ``HonestResumeError`` so callers get a clear, explicit failure.
@@ -179,7 +190,7 @@ def _do_resume(session_id: str, message: str, cursor: int) -> str:
             "Trigger via POST /runs/{run_id}/wake after starting the gateway."
         )
 
-    response: str | None = continue_task(runtime, session_id, message)
+    response: str | None = continue_task(runtime, session_id, message, scheduled)
     if response is None:
         raise HonestResumeError(
             f"resume_run: cold-start rehydration failed for session_id={session_id!r}. "

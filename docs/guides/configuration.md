@@ -858,7 +858,10 @@ The messages of all runs of a schedule are saved in one conversation, which has 
 | `limit` | A spending, step, or time [limit](#limits) stopped it. The caps for one session count for each run |
 | `failed` | The model or Hachi reported an error |
 | `waiting` | The task waits for something before it can go on |
-| `interrupted` | Hachi stopped or crashed during the run, or you deleted the schedule |
+| `interrupted` | Hachi stopped or crashed during the run, or you stopped it or deleted the schedule or its conversation |
+
+A run that waits goes on after its wake with only what was said in that run, and its answer goes where the schedule sends its results.
+If you delete the schedule before that, the run doesn't go on.
 
 Hachi doesn't repeat an interrupted run, because it may have sent a message already.
 A recurring schedule goes on with its next time.

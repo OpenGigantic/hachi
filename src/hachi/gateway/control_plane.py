@@ -719,8 +719,8 @@ class GatewayControlPlane:
 
         # Not live: check SQLite before raising so a page-refresh after a gateway
         # restart returns usable metadata rather than an error.
-        if self._is_session_in_store(session_id):
-            sessions = self.saved_sessions
+        sessions = self.saved_sessions
+        if self._is_session_in_store(session_id) or (sessions and sessions.is_saved(session_id)):
             tokens, cost_usd = sessions.read_totals(session_id) if sessions else (0, 0.0)
             return {
                 "session_id": session_id,
@@ -1324,7 +1324,8 @@ class GatewayControlPlane:
         the turn on its worker thread as well as the awaiting coroutine.
 
         Returns ``{"interrupted": True}`` when the signal was delivered to a live session,
-        ``{"interrupted": False}`` when the session is not live (safe, no exception).
+        ``{"interrupted": False}`` when nothing runs in it (safe, no exception). A scheduled
+        run is saved in a session that isn't live, so the runtime answers for each session.
 
         Args:
             session_id: The session to interrupt.
@@ -1332,17 +1333,12 @@ class GatewayControlPlane:
         Returns:
             Dict with a single boolean key ``interrupted``.
         """
-        normalized = session_id.strip()
-        with self._connections_lock:
-            is_live = normalized in self._connections
-        if not is_live:
-            return {"interrupted": False}
         if self._on_interrupt is None:
             # Runtime not attached (standalone gateway without --runtime): the
             # session connection record exists but there is no live loop to cancel.
             return {"interrupted": False}
         try:
-            result = self._on_interrupt(normalized)
+            result = self._on_interrupt(session_id.strip())
             return result if isinstance(result, dict) else {"interrupted": False}
         except Exception:
             return {"interrupted": False}

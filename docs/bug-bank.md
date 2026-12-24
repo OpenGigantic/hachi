@@ -7412,7 +7412,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Agents that a wake had started never rested.
 - Root cause: The wake started the agent in the runtime only, and the control plane, which holds the open chats, didn't know of it.
 - Fix: A task that wakes opens its chat through the control plane, like a message.
-  If every place is taken by a chat that answers, the job tries again a little later.
+  If every place is taken by a chat that answers, the job tries again until one is free (BB-716).
   A message from a channel also marks its chat as busy before it looks for the agent.
 - Avoid: Open a chat in one way only, whoever sends the message.
 - Locked by: `tests/integration/test_woken_quiet_chats.py`, `test_a_chat_can_go_to_rest_right_before_a_message_from_a_channel`.
@@ -7478,3 +7478,130 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `SavedSessions.place` gives the place of the chat that rests to the one that opens, under one lock.
 - Avoid: Don't free something and take it in two steps if others wait for it too.
 - Locked by: `test_a_chat_that_opens_gets_the_place_of_the_one_that_rests_for_it`.
+
+### BB-715: A saved setting waited for Ollama to load the model
+
+- Symptom: With Ollama, saving a setting took as long as loading the model, which can be minutes.
+  If Ollama didn't answer at that moment, Hachi assumed the usual size for the rest of the chat, and Ollama later refused most of its messages as too long.
+- Root cause: BB-710 made a new agent shorten the saved conversation when it starts.
+  For that it asked Ollama how much the model accepts, which loads the model, and it asked only once.
+- Fix: The agent starts with the whole saved conversation and shortens it when the next message arrives.
+  As long as Ollama doesn't say how much the model accepts, Hachi asks again before the next call.
+- Avoid: Don't call a model server while an agent starts, and don't keep "unknown" as an answer.
+- Locked by: `test_a_saved_conversation_comes_back_without_loading_the_model`, `test_a_server_that_does_not_answer_yet_is_asked_again`.
+
+### BB-716: A waiting task was lost when no place was free for a few seconds
+
+- Symptom: The time of a task came while every chat that may be open answered a message or waited for an approval.
+  After three seconds Hachi gave up.
+  The task stayed `waiting` for good, and nothing said why.
+- Root cause: The job that wakes a task has three attempts, 1 and 2 seconds apart, like any other job.
+  An attempt that found no place counted as a failed one.
+- Fix: A handler can raise `JobPostponedError`, which says that nothing was done yet and when to look again.
+  It counts as no attempt.
+  A task without a place looks for one every two seconds, and one whose agent can't start tries again every minute.
+- Avoid: Don't count "not yet" as a failure.
+- Locked by: `test_a_task_without_a_place_for_its_chat_waits_until_one_is_free`, `test_a_job_that_can_not_run_yet_is_never_given_up`, `test_a_task_whose_agent_cannot_start_is_tried_again_later`.
+
+### BB-717: Any token could read what a chat of another token had cost
+
+- Symptom: `GET /spend?session_id=...` returned the model, the tokens, the cost, and the number of turns of a chat, whoever asked.
+- Root cause: The route didn't know who asked.
+  Every other route that takes a session id checks that the caller may use the session.
+- Fix: The route checks it in the same way.
+  An id that the caller may not know of gets the answer of an unknown id, which is now an error, as in `GET /sessions/{id}`.
+- Avoid: A route that takes a session id resolves it through `SessionView`.
+- Locked by: `test_a_token_that_does_not_own_the_session_gets_the_answers_of_an_unknown_id`.
+
+### BB-718: A chat that rested before its first message seemed to be unknown
+
+- Symptom: `GET /sessions/{id}` answered `unknown_session` for a chat that was opened, not used, and then rested, although its next message was answered.
+- Root cause: A chat without an agent counted as saved only if it had a message.
+- Fix: A chat counts as saved as soon as it has a row in `sessions.db`.
+- Avoid: Ask the table of the chats whether a chat exists, not the table of the messages.
+- Locked by: `test_a_chat_that_rests_unused_is_not_unknown`.
+
+### BB-719: A chat that opened while a stricter tier was saved kept the old one
+
+- Symptom: You saved the tier `sandbox` in the moment in which a chat opened, came back from rest, or went on with a task that waited.
+  That chat kept the old tier, such as `unrestricted`, until the next change of a setting, and could still write files.
+  It kept an old model or provider in the same way.
+- Root cause: A saved setting replaces the agents of the open chats.
+  An agent that was still starting had read the old settings, and wasn't in that list yet.
+- Fix: Each save raises a number in the same step that lists the agents.
+  `start_agent` compares it before the chat gets its agent, and starts another one if a setting was saved in the meantime.
+  New chats and chats that come back now start in the same function.
+- Avoid: When you update everything that exists, think of what is being made at that moment.
+- Locked by: `test_a_chat_that_opens_while_the_tier_is_saved_has_the_new_one`.
+
+### BB-720: A saved setting could mark an open chat as ended
+
+- Symptom: `hachi session list` showed an end for a chat that was open.
+- Root cause: The chat rested and came back while the agent for the new setting was about to start.
+  That agent was then the newest one of the conversation, wasn't needed, and its end counted as the end of the chat.
+- Fix: After such an agent has ended, an open chat counts as open again.
+- Avoid: An agent that never served a chat must not leave a mark on it.
+- Locked by: `test_a_chat_that_came_back_while_a_setting_is_saved_does_not_count_as_ended`.
+
+### BB-721: A scheduled run that waited went on without its own task
+
+- Symptom: A scheduled run waited for an approval or a time.
+  After the wake, its model got the tasks and answers of the schedule's other runs too, and couldn't tell which one was meant.
+  The conversation stayed open as a chat.
+  If the schedule ran at the same time, the saved cost of the conversation was too low.
+  The answer didn't go to the schedule's webhook or log.
+- Root cause: All runs of a schedule are saved in one conversation.
+  The task that waited named only that conversation, so it went on like a chat with all of it.
+- Fix: The task names its schedule and the turns of its run.
+  The schedule service carries it on in an agent of its own, one run at a time, with only those messages.
+- Avoid: A conversation can hold the work of several agents.
+  Save which part belongs to a task that goes on later.
+- Locked by: `test_a_run_goes_on_with_its_own_task_and_no_other_run`, `test_a_run_that_waits_twice_still_knows_its_task`, `test_a_woken_run_leaves_no_chat_open`, `test_a_scheduled_run_waits_for_the_woken_run_in_progress`, `test_the_answer_after_the_wake_goes_where_the_schedule_sends_it`.
+
+### BB-722: Nothing could stop a scheduled run, and it saved a deleted conversation again
+
+- Symptom: You deleted the conversation of a schedule while it ran.
+  The run went on, and its text was in the journal and the search index afterwards.
+  "Stop" answered that nothing ran.
+- Root cause: The agent of a scheduled run belongs to no open chat, and both looked only at open chats.
+- Fix: Both ask the schedule service too.
+  After a run, Hachi removes what it saved of a conversation that is gone.
+- Avoid: What stops or deletes a conversation has to reach every agent that writes to it.
+- Locked by: `test_the_stop_button_ends_a_scheduled_run`, `test_a_conversation_deleted_during_a_run_leaves_nothing_of_it`.
+
+### BB-723: Hachi crashed when a chat ended while another request read the list of chats
+
+- Symptom: The whole gateway process ended with a segmentation fault, and with it every chat.
+  More often, a request that had nothing to do with the chat that ended got the status 500.
+- Root cause: A session store closed its database connection without its lock, so another thread could be in the middle of a query.
+  Python's `sqlite3` module doesn't protect against that.
+  Other threads were there because the gateway answered requests about all chats through the connection of any open chat.
+  Chats rest since BB-702, so connections close far more often.
+- Fix: The connection closes under the lock.
+  The gateway has a connection of its own for such requests, which stays open until it stops.
+- Avoid: Close a connection that threads share under the lock that guards its queries.
+  Don't borrow a connection whose owner can end at any time.
+- Locked by: `test_a_store_that_closes_during_reads_gives_an_error_and_no_crash`, `test_a_request_goes_on_when_a_chat_ends_that_it_has_nothing_to_do_with`.
+
+### BB-724: A new chat belonged to nobody, so its client couldn't use it
+
+- Symptom: With many chats at work, a client opened a chat and got the error `unknown_session` for its first message, and for each later one.
+- Root cause: The gateway saves whose chat it is just after it opens the chat.
+  In between, the chat could go to rest for a chat of another client.
+  The owner was then saved by the chat's id in the gateway, which isn't its id in the database.
+- Fix: The gateway looks up the saved chat by either id.
+- Avoid: An update that matches no row reports no error.
+  Look up the row first when more than one kind of id can arrive.
+- Locked by: `test_a_chat_that_rests_before_its_owner_is_saved_belongs_to_its_client`.
+
+### BB-725: A deleted conversation stayed in the log of a chat that had recalled it
+
+- Symptom: You deleted a conversation.
+  Another chat had recalled its digest before, and `GET /interactions` still showed the text of it.
+- Root cause: The log of a turn kept the whole text of each digest that the turn recalled.
+  Past messages were logged by their ids already.
+- Fix: Digests are logged by their ids too.
+  A deletion also removes the texts that an older version logged.
+- Avoid: A log that copies a text needs an owner who deletes the copy.
+  Log the id.
+- Locked by: `test_a_deleted_conversation_is_not_in_what_another_one_recalled`, `test_a_deletion_removes_the_digests_that_an_older_version_logged`.

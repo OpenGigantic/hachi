@@ -25,6 +25,7 @@ from hachi.cli.first_run import (
     _pre_flight_check,
     _run_first_launch_setup,
 )
+from hachi.cli.gateway_runtime import forget_late_writes
 from hachi.cli.gateway_server import (
     _resolve_gateway_auth_token,
     _start_gateway_server,
@@ -189,7 +190,9 @@ def _run_repl() -> None:
     for notice in _settings_notices(load_effective_config()):
         console.print(notice, style="yellow", markup=False)
 
-    schedules = ScheduleService(boot_agent, _render_event)
+    schedules = ScheduleService(
+        boot_agent, _render_event, lambda *ended: forget_late_writes([ended])
+    )
     schedules.start()
     try:
         stop_as_with_ctrl_c()

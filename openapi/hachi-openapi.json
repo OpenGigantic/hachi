@@ -4260,7 +4260,7 @@
           "spend"
         ],
         "summary": "Get Spend",
-        "description": "Return per-turn token/cost rows, compaction events, and model totals.",
+        "description": "Return per-turn token/cost rows, compaction events, and model totals.\n\nWith ``session_id``, they are those of one session that the caller may use, by either\nof its ids. Without it, they are those of the session that was opened last.",
         "operationId": "get_spend_spend_get",
         "parameters": [
           {
@@ -5847,7 +5847,7 @@
           "ts"
         ],
         "title": "InteractionRecord",
-        "description": "One row from ``interaction_log``: the per-turn ground truth for evals.\n\n``tool_calls`` and ``memory_hits`` are decoded JSON arrays (lists of strings).\nNumeric fields are optional because they may be NULL for older rows."
+        "description": "One row from ``interaction_log``: the per-turn ground truth for evals.\n\n``tool_calls`` and ``memory_hits`` are decoded JSON arrays (lists of strings). A memory hit\nis the text of a fact, or the id of a past message or of a conversation's digest.\nNumeric fields are optional because they may be NULL for older rows."
       },
       "LimitsRequest": {
         "properties": {

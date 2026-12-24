@@ -156,6 +156,18 @@ Until 1.0, a minor version can include breaking changes.
 - A setting that you save while a resting chat opens again no longer makes that chat start with an empty conversation.
 - After a restart, a long chat still knows how it began, and not only its last 40 messages.
 - The spending report of a chat that rests, or that a restart ended, shows what this chat has cost, and not another one.
+- With Ollama, a saved setting no longer waits until the model is loaded.
+- A task that waited is no longer lost when every open chat is busy at that moment.
+  It goes on as soon as one of them is quiet.
+- `GET /spend?session_id=...` answers only a token that may use the chat.
+- A chat that opens at the moment in which you save a stricter permission tier, or another setting, gets the new one.
+- A scheduled run that waits for an approval or a time goes on with its own task only.
+  Its answer goes where the schedule sends its results.
+- You can stop a scheduled run in its conversation, and a conversation that you delete during a run stays deleted.
+- Hachi no longer crashes when a chat ends while another request reads the list of chats.
+- A chat that you open while many others work always belongs to you.
+  Sometimes it answered every message with `unknown_session`.
+- Deleting a conversation also removes its summary from the logs of chats that recalled it.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

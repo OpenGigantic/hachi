@@ -11,9 +11,11 @@ from datetime import UTC, datetime
 import pytest
 
 from hachi.cli.gateway_runtime import set_active_runtime
+from hachi.core.runtime.job_handlers import handle_resume_run
 from hachi.core.runtime.resume import HonestResumeError, resume_run
 from hachi.core.runtime.state import RunState, RunStatus
 from hachi.core.runtime.store import RunStateStore
+from hachi.jobs.queue import JobPostponedError
 from tests.integration.gateway_restarts import Gateway, World, run_gateway
 
 _WAIT_SECONDS = 20.0
@@ -80,3 +82,12 @@ def _wait_for_requests(world: World, count: int) -> None:
             return
         waited.wait(0.02)
     raise AssertionError(f"the model got only {len(world.model.requests)} of {count} requests")
+
+
+def test_a_task_whose_agent_cannot_start_is_tried_again_later(gateway: Gateway) -> None:
+    """BB-716: three failed attempts within seconds lost the task."""
+    _session_with_waiting_task(gateway)
+    gateway.runtime.begin_shutdown()
+
+    with pytest.raises(JobPostponedError):
+        handle_resume_run("waiting", {"decision": "approved"})

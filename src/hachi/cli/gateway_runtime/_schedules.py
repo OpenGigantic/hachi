@@ -39,6 +39,17 @@ class _SchedulesMixin(_ReportsMixin):
             return {"ok": True, "schedule_id": schedule_id}
         return {"ok": False, "schedule_id": schedule_id, "detail": problem}
 
+    def interrupt_session(self, session_id: str) -> dict[str, Any]:
+        """Stop the session's turn, or the scheduled run that is saved in it."""
+        is_run = self._schedules.stop_turn(session_id)
+        answer = super().interrupt_session(session_id)
+        return {"interrupted": True} if is_run else answer
+
+    def delete_session_record(self, session_id: str) -> bool:
+        """Delete a saved session, and stop the scheduled run that would write to it."""
+        self._schedules.stop_turn(session_id, for_good=True)
+        return super().delete_session_record(session_id)
+
     def active_jobs(self, may_see: SessionFilter) -> list[dict[str, Any]]:
         """Return the jobs in progress, scheduled runs first. Every caller sees those."""
         scheduled = [asdict(job) for job in self._schedules.active_jobs()]

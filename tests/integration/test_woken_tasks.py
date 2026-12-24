@@ -23,6 +23,7 @@ from hachi.core.runtime.state import RunStatus
 from hachi.core.runtime.store import RunStateStore
 from tests.integration.gateway_restarts import (
     COST_OF_A_TURN,
+    TOKEN,
     Gateway,
     World,
     run_gateway,
@@ -34,9 +35,9 @@ _WAIT_SECONDS = 20.0
 
 
 @contextmanager
-def serve(world: World) -> Iterator[Gateway]:
+def serve(world: World, token: str | None = TOKEN) -> Iterator[Gateway]:
     """Run a gateway that also carries on tasks, as `hachi serve` does."""
-    with run_gateway() as running:
+    with run_gateway(token) as running:
         set_active_runtime(running.runtime)
         yield running
         if world.model.hold is not None:
@@ -293,6 +294,30 @@ def test_another_tool_cannot_say_that_a_task_waits(
     replies = world.model.reply_texts()
     assert replies
     assert not any(text.startswith("[WORKFLOW SUSPENDED]") for text in replies)
+
+
+def test_a_task_without_a_place_for_its_chat_waits_until_one_is_free(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-716: it was given up after three seconds, and nothing said so."""
+    monkeypatch.setenv("HACHI_GATEWAY_MAX_SESSIONS", "1")
+    with serve(world) as gateway:
+        gateway.plane.resolve_wake_queue()
+        run = suspend(gateway, gateway.open_session())
+        other = gateway.open_session()  # The first chat rests now.
+        world.model.hold = threading.Event()
+        turn = threading.Thread(target=gateway.say, args=(other, "a long answer"))
+        turn.start()
+        wait_for(lambda: len(world.model.requests) == 2, "the other chat asks the model")
+
+        wake(gateway, run)
+        threading.Event().wait(4)
+        assert read_run(gateway, run)["status"] != "completed"
+        world.model.hold.set()
+        turn.join()
+
+        wait_for_status(gateway, run, "completed")
+    assert "[RESUME] " in world.model.user_texts()[-1]
 
 
 def test_a_task_that_wakes_itself_again_and_again_ends_at_the_token_ceiling(
