@@ -45,8 +45,8 @@ _LOCAL_TOOLS = _words(
     "write_file edit_file run_terminal_command run_shell_script rollback_changes "
     "generate_presentation "
     "attach_file view_image save_skill set_agent_config add_mcp_server remove_mcp_server "
-    "delete_schedule cancel_schedule buffer_notification browse_web browser_screenshot get_audio_info play_audio "
-    "speak_text transcribe_audio transcribe_and_summarize"
+    "delete_schedule cancel_schedule buffer_notification browse_web browser_screenshot "
+    "get_audio_info play_audio speak_text transcribe_audio transcribe_and_summarize"
 )
 # Tools that ask through the session's approver themselves, with a better description.
 _TOOLS_THAT_ASK = _words(
