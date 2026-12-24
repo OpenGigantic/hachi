@@ -13,7 +13,8 @@ from hachi.core.security import _permissions as permissions
 
 def _write_perms(tmp_path: Path, value: str) -> Path:
     pfile = tmp_path / "device-permissions.og"
-    pfile.write_text(f"allowed_paths={value}\n", encoding="utf-8")
+    section = f"::node[filesystem]\n::config\nallowed_paths={value}\n"
+    pfile.write_text(section, encoding="utf-8")
     return pfile
 
 
@@ -28,10 +29,8 @@ def test_substring_path_is_not_falsely_deduped(tmp_path: Path, monkeypatch) -> N
     # 'ab' is a path-prefix substring of 'abc' but must still be added.
     onboarding._modify_permissions_path(pfile, "allowed_paths", str(ab), "add", Console())
 
-    tokens = [
-        t.strip()
-        for t in pfile.read_text(encoding="utf-8").split("allowed_paths=", 1)[1].split(",")
-    ]
+    line = pfile.read_text(encoding="utf-8").split("allowed_paths=", 1)[1].splitlines()[0]
+    tokens = [t.strip() for t in line.split(",")]
     assert str(abc.resolve()) in tokens
     assert str(ab.resolve()) in tokens
 
