@@ -57,6 +57,17 @@ class _FactModel(BaseLLMClient):
         return LLMResponse(content="", stop_reason="tool_use", tool_calls=[call])
 
 
+class _Reader(_FactModel):
+    """The same model, which keeps what it was told."""
+
+    def __init__(self) -> None:
+        self.told = ""
+
+    def generate(self, *args: Any, **kwargs: Any) -> LLMResponse:
+        self.told = kwargs["system_prompt"]
+        return super().generate(*args, **kwargs)
+
+
 def _fact_jobs() -> list[dict[str, Any]]:
     jobs = SQLiteJobQueue(recover=False).get_recent_jobs()
     return [job.payload for job in jobs if job.handler_name == "extract_fact"]
@@ -108,6 +119,30 @@ def test_text_that_the_user_did_not_type_is_not_read_for_facts(
     session.chat(message, surface=surface)
 
     assert _fact_jobs() == []
+
+
+def test_a_reminder_is_not_taken_for_a_fact(session: AgentSession) -> None:
+    """BB-834: a later chat deleted the fact, and the reminder still came."""
+    plants = {"name": "Plants", "task": "Water them.", "kind": "cron", "cron": "0 7 * * *"}
+    session.loop.llm_client = _Scripted(
+        ToolCall(id="t1", name="use_tools", input={"group": "schedule"}),
+        ToolCall(id="t2", name="create_schedule", input=plants),
+        "I'll remind you.",
+        "Good morning.",
+    )
+    told = {}
+
+    session.chat("Remind me every day at 7 to water the plants.")
+    session.chat("Hello, I live in Pune.")
+    for job in _fact_jobs():
+        reader = _Reader()
+        handle_extract_fact(**job, _llm_client_factory=lambda reader=reader: reader)
+        told[job["text"]] = "reminder" in reader.told
+
+    assert told == {
+        "Remind me every day at 7 to water the plants.": True,
+        "Hello, I live in Pune.": False,
+    }
 
 
 def test_a_fact_names_the_conversation_it_came_from(session: AgentSession) -> None:

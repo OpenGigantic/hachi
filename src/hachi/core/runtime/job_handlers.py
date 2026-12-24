@@ -128,7 +128,7 @@ def handle_extract_fact(
     provider_id: str = "",
     said_on: str = "",
     message_id: int = 0,
-    **_kwargs: Any,
+    **more: Any,
 ) -> str:
     """Durable handler for background fact extraction into the memory files.
 
@@ -181,7 +181,10 @@ def handle_extract_fact(
     from hachi.core.agent import SpendCapReachedError
 
     try:
-        result = _extract_unless_forgotten(ctx, text, message_id, said_on)
+        has_reminder = more.get("has_reminder") is True  # Older jobs in the queue don't say.
+        result = _extract_unless_forgotten(
+            ctx, text, message_id, said_on=said_on, has_reminder=has_reminder
+        )
         logger.debug("handle_extract_fact: completed session=%r result=%r", session_id, result)
         return result
     except SpendCapReachedError:
@@ -203,7 +206,9 @@ def handle_extract_fact(
             close()
 
 
-def _extract_unless_forgotten(ctx: JobContext, text: str, message_id: int, said_on: str) -> str:
+def _extract_unless_forgotten(
+    ctx: JobContext, text: str, message_id: int, *, said_on: str, has_reminder: bool
+) -> str:
     """Save the facts in a message, but none when the user takes it back before or meanwhile."""
     from hachi.core.memory import FactSource, extract_facts
 
@@ -218,6 +223,7 @@ def _extract_unless_forgotten(ctx: JobContext, text: str, message_id: int, said_
         memory_writer=ctx.memory_writer,
         session_id=session_id,
         said_on=said_on,
+        has_reminder=has_reminder,
     )
     if source and _is_taken_back(session_id, message_id):
         ctx.memory_writer.forget_message(source)

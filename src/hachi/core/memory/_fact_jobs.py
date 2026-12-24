@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from hachi.core.memory._own_text import without_files
 
 if TYPE_CHECKING:
+    from hachi.core.memory._fact_sources import FactSource
     from hachi.jobs.queue import JobQueue
 
 logger = logging.getLogger(__name__)
@@ -26,16 +27,16 @@ _BACKOFF_SECONDS = 10.0
 
 
 def queue_fact_job(
-    queue: JobQueue, typed: str, *, session_id: str, message_id: int, provider_id: str
+    queue: JobQueue, typed: str, *, source: FactSource, provider_id: str, has_reminder: bool
 ) -> None:
     """Queue one message for fact extraction.
 
     Args:
         queue: The durable queue.
         typed: The message. The text of attached files is left out.
-        session_id: The conversation it belongs to, or an empty string.
-        message_id: The message, or 0. Each fact names it as its source.
+        source: Where it was typed, which each fact names.
         provider_id: The model provider that may read it (BB-350).
+        has_reminder: Whether Hachi changed a schedule because of it.
     """
     from hachi.jobs.queue import Job, JobStatus
 
@@ -47,11 +48,12 @@ def queue_fact_job(
         name="fact_extraction",
         handler_name="extract_fact",
         payload={
-            "session_id": session_id,
-            "message_id": message_id,
+            "session_id": source.session_id,
+            "message_id": source.message_id,
             "text": text,
             "provider_id": provider_id,
             "said_on": datetime.now(UTC).astimezone().date().isoformat(),
+            "has_reminder": has_reminder,
         },
         status=JobStatus.PENDING,
         job_type="sync",

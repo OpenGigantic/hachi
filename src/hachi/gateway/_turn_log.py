@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 #: Where the requests of the OpenAI-compatible API come from.
 REQUEST_SURFACE = "openai-api"
 
+_REMINDER_TOOLS = frozenset({"create_schedule", "delete_schedule", "cancel_schedule"})
+
 
 def is_kept(surface: str) -> bool:
     """Return whether Hachi keeps the messages that come from *surface*."""
@@ -88,7 +90,12 @@ def log_turn(
     if provider is not None:
         for fact_id in turn.changes.saved:
             provider.add_fact_source(fact_id, FactSource(session_id, typed_id))
-    memory.queue_fact_extraction(turn.message, session_id=session_id, message_id=typed_id)
+    memory.queue_fact_extraction(
+        turn.message,
+        session_id=session_id,
+        message_id=typed_id,
+        has_reminder=not _REMINDER_TOOLS.isdisjoint(turn.tools or ()),
+    )
 
 
 def note_unsaved(turn_surface: str, answer: str, error: Exception) -> str:

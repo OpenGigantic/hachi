@@ -8801,3 +8801,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: After an unclear failure, `PictureRefusedError` says that the provider failed twice with a picture, and what it answered.
 - Avoid: When code acts on a guess, let its message say what happened, and not what was guessed.
 - Locked by: `test_view_image_does_not_call_a_failure_of_the_server_a_refusal`.
+
+### BB-834: A reminder came back as a habit, and a later chat canceled only the habit
+
+- Symptom: After "Remind me every day at 7 to water the plants", the memory held "User waters plants every morning at 7".
+  In a new chat, "Drop the one for the plants" deleted that fact, Hachi said it was done, and the reminder still came.
+- Root cause: The search for facts read each message by itself, so it didn't know that the scheduler already kept the request.
+- Fix: After a turn that changed a schedule, the model is told to leave the reminder out and to save only other facts.
+- Avoid: Don't keep the same thing in two places when a person can change only one of them.
+- Locked by: `test_a_reminder_is_not_taken_for_a_fact`.
