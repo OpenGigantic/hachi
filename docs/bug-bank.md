@@ -7360,3 +7360,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The end of the agent closes its queue, unless the whole process uses that one or a job still runs.
 - Avoid: What an agent opens at its start, it closes at its end.
 - Locked by: `test_a_closed_chat_leaves_no_file_open`.
+
+### BB-705: A saved setting made the model forget that a task waits
+
+- Symptom: You saved a setting while a task of the open chat waited, for example for an approval.
+  The model then read `[This message got no answer.]` for the task's message, and could do the first part of the task again.
+- Root cause: The new agent gets what was said without the steps of the turns, and a suspension is only in the result of a tool.
+- Fix: The hand-over turns the result of `core_suspend_workflow` into the reply that is also saved, `[WORKFLOW SUSPENDED]` with the reason.
+- Avoid: Compare what the model reads after a saved setting with what it reads after a restart.
+- Locked by: `test_a_setting_that_is_saved_while_a_task_waits_leaves_the_model_informed`.
