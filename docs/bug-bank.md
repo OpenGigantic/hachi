@@ -7931,3 +7931,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   An entry from an older version is found by its time: after the turn before, and until the end of this one.
 - Avoid: When a store keeps text that comes from a message, keep with it which turn it is from.
 - Locked by: `test_an_erased_message_takes_the_tasks_of_its_sub_agents_with_it`, `test_erasing_finds_a_sub_agents_task_of_an_older_version_by_its_time`, and `test_the_records_of_an_older_version_stay_readable`.
+
+### BB-766: Erasing a message left the reason of a task that waits
+
+- Symptom: You erased a message whose task waited for something.
+  `runs.db` still had the sentence that the model had written about it, such as "Clara confirms the word ...".
+- Root cause: BB-683 removed that text only when the whole conversation was deleted.
+- Fix: Erasing a message clears the reason of the task that its turn began.
+  The task itself stays and goes on, because nothing reads the saved reason, and to erase a text isn't to stop a task.
+- Avoid: When you find one more place that keeps a text, look at each way to remove it: the conversation, the fact, and the message.
+- Locked by: `test_an_erased_message_takes_the_reason_of_its_waiting_task_with_it` and `test_erasing_finds_a_waiting_task_of_an_older_version_by_its_time`.

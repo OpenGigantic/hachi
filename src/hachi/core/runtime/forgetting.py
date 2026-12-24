@@ -221,6 +221,12 @@ def _forget_notes(stores: Stores, messages: Iterable[Turn]) -> list[str]:
         What the facts said that Hachi learned from the answers of sub-agents.
     """
     spans = [stores.sessions.turns.read_span(message) for message in messages]
+    runs = RunStateStore()
+    try:
+        for span in spans:
+            runs.forget_reason(span)
+    finally:
+        runs.close()
     return [text for span in spans for text in stores.memory.forget_delegations(span)]
 
 

@@ -407,6 +407,31 @@ def test_erasing_finds_a_sub_agents_task_of_an_older_version_by_its_time(stores:
     assert SECRET.encode() not in records.read_bytes()
 
 
+def test_erasing_finds_a_waiting_task_of_an_older_version_by_its_time(stores: Stores) -> None:
+    """BB-766: until then, a run didn't name the turn that began to wait."""
+    first = _say(stores, "Wait for the mail.")
+    second = _say_more(stores, first, "Wait for this too.")
+    runs = RunStateStore()
+    for run_id, source in (("mail", first), (SECRET, second)):
+        runs.upsert(
+            RunState(
+                run_id=f"run-{source.message_id}",
+                session_id=first.session_id,
+                status=RunStatus.WAITING,
+                payload={"reason": run_id},
+                updated_at=(_said_at(stores, source) - timedelta(seconds=1)).isoformat(),
+            )
+        )
+    _learn(second, "word", "The user has a word.")
+
+    forget_fact(stores, "profile:word", erase=True)
+
+    assert {run.payload["reason"] for run in runs.waiting()} == {"mail", ""}
+    folder = get_hachi_paths().data_dir
+    assert not [file for file in folder.glob("runs.db*") if SECRET.encode() in file.read_bytes()]
+    runs.close()
+
+
 def _say_more(stores: Stores, earlier: FactSource, text: str) -> FactSource:
     """Save the next message of a conversation, one minute after the one before it."""
     session_id = earlier.session_id

@@ -12,9 +12,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from hachi.cli.gateway_runtime import set_active_runtime
 from hachi.cli.main import app
 from hachi.core.config import get_hachi_paths
 from hachi.core.runtime.forgetting import Stores, open_stores
+from hachi.core.runtime.store import RunStateStore
 from hachi.core.sessions import ERASED
 from tests.integration.gateway_restarts import OTHER_TOKEN, Gateway, run_gateway
 from tests.integration.model_server import ModelServer, configure
@@ -216,6 +218,49 @@ def test_an_erased_message_takes_the_tasks_of_its_sub_agents_with_it(
         assert _files_with_the_secret(isolated_hachi_home) == []
         _fact_id(stores, f"[delegation:researcher] {model.answer}")
     assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+@pytest.mark.parametrize("at_once", [True, False], ids=["at once", "later"])
+def test_an_erased_message_takes_the_reason_of_its_waiting_task_with_it(
+    isolated_hachi_home: Path, model: ModelServer, stores: Stores, at_once: bool
+) -> None:
+    """BB-766: `runs.db` kept the sentence that the model wrote from the message."""
+
+    def _wait_for(reason: str, message: str) -> None:
+        model.calls = [{"name": "core_suspend_workflow", "input": {"reason": reason}}]
+        gateway.say(chat, message)
+        _finish_jobs()
+
+    with run_gateway() as gateway:
+        set_active_runtime(gateway.runtime)
+        chat = gateway.open_session()
+        _wait_for(f"Clara confirms the word {SECRET}", MESSAGE)
+        model.facts = {"nodes": []}
+        _wait_for("Clara is back", "Tell me when Clara is back.")
+        assert any(
+            name.startswith("runs.db") for name in _files_with_the_secret(isolated_hachi_home)
+        )
+        later, first = gateway.http.get("/runs").json()["runs"]
+
+        fact = f"/memory/facts/{_fact_id(stores)}"
+        gateway.http.delete(fact, params={"erase_messages": at_once}).raise_for_status()
+        gateway.http.delete("/memory/forgotten").raise_for_status()
+
+        assert _files_with_the_secret(isolated_hachi_home) == []
+        with closing(RunStateStore()) as runs:
+            reasons = {run.run_id: run.payload["reason"] for run in runs.waiting()}
+        assert reasons == {first["run_id"]: "", later["run_id"]: "Clara is back"}
+
+        # The person asked to erase a text, and not to stop the task.
+        gateway.http.post(f"/runs/{first['run_id']}/wake").raise_for_status()
+        _finish_jobs()
+        [woken] = [
+            run
+            for run in gateway.http.get("/runs").json()["runs"]
+            if run["run_id"] == first["run_id"]
+        ]
+        assert woken["status"] == "completed"
+        set_active_runtime(None)
 
 
 def test_the_turn_that_forgets_a_fact_does_not_teach_it_again(
