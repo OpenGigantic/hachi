@@ -191,8 +191,8 @@ def add_or_update_provider(name: str, spec: dict[str, Any]) -> dict[str, Any]:
             kind=kind,
         )
 
+        sync_routing_for_provider_update(config, previous, ps)
         if name == "__primary__":
-            sync_routing_for_provider_update(config, previous, kind, ps.model)
             config.provider = ps
         else:
             if config.providers is None:

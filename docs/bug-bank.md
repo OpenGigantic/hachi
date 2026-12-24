@@ -6300,3 +6300,23 @@ The agent pays far more attention to a comment beside the function than to a doc
   A value that the voice settings can't use, such as a key in the place of a variable's name, gets 400.
 - Avoid: Give each route that saves something a Pydantic body.
 - Locked by: `test_a_wrong_value_is_refused_and_not_saved`.
+
+### BB-626: Chats kept asking for a model that a provider no longer had
+
+- Symptom: You changed the model of a second provider in the web UI, and the lists in `[routing]` still named the old one.
+  Chats then sent the old model's name to the main provider, which doesn't have it.
+- Root cause: Only an edit of the main provider and a removal touched the lists.
+- Fix: `sync_routing_for_provider_update` also handles named providers.
+  The new model takes the place of the old one, and a model that no provider has any more leaves the lists.
+- Avoid: Every change of what a provider offers goes through `provider_routing.py`.
+- Locked by: `test_chats_follow_a_new_model_of_another_provider`, `test_the_lists_forget_a_model_that_is_no_longer_allowed`.
+
+### BB-627: An edit of a provider reset settings that the form doesn't show
+
+- Symptom: After a change to another kind of provider, the retry settings and the model overrides in `[routing]` were back at their defaults.
+  After any edit, `stream_usage = false` was gone, and a server that rejects that option refused every chat.
+- Root cause: The gateway built new `RoutingSettings` and `ProviderSettings` objects from the form and put them in place of the saved ones.
+- Fix: The routing keeps its object, and only its models change.
+  `merge_provider_form` carries `stream_usage` over when the server is the same.
+- Avoid: Change the fields that a form has, and keep the rest of the saved object.
+- Locked by: `test_another_kind_keeps_the_retry_settings_and_model_overrides`, `test_an_edit_keeps_that_a_server_reports_no_tokens`.

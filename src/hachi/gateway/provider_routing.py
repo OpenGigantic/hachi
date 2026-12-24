@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from hachi.core.config import (
-    RoutingSettings,
     default_api_key_env_for,
     is_own_server,
     is_same_address,
@@ -17,7 +16,7 @@ from hachi.core.llm import Capability
 from hachi.gateway.control_plane import GatewayProtocolError
 
 if TYPE_CHECKING:
-    from hachi.core.config import ProviderSettings, ResolvedConfig
+    from hachi.core.config import ProviderSettings, ResolvedConfig, RoutingSettings
 
 # What the provider form gets to see instead of a header's value.
 HIDDEN_VALUE = "***"
@@ -104,13 +103,14 @@ def merge_provider_form(
     """
     kind = str(form.kind)
     refuse_old_address(previous, kind, form.base_url)
+    same = same_server(previous, kind, form.base_url)
     # Switching kind must not carry the previous provider's model id (BB-232).
     return form.model_copy(
         update={
             "model": resolve_updated_model(kind, form.model, previous),
-            "headers": fill_hidden_headers(
-                form.headers, same_server(previous, kind, form.base_url)
-            ),
+            "headers": fill_hidden_headers(form.headers, same),
+            # The form doesn't show it, and it belongs to the server (BB-627).
+            "stream_usage": same is None or same.stream_usage,
         }
     )
 
@@ -146,16 +146,38 @@ def carry_provider_key_fields(
 
 def forget_models_of(removed: ProviderSettings, config: ResolvedConfig) -> None:
     """Take the models of a *removed* provider out of saved routing, unless another has them."""
+    if config.routing is not None:
+        others = [config.provider, *(config.providers or {}).values()]
+        _forget_models(config.routing, _models_of(removed) - _models_of(*others))
+
+
+def _follow_named_provider(
+    config: ResolvedConfig, previous: ProviderSettings, edited: ProviderSettings
+) -> None:
+    """Keep saved routing on models that exist after an edit of a named provider.
+
+    Its new model takes the place of the old one, and the other models that it no longer has
+    leave the lists. A model that another provider has too stays.
+    """
     if config.routing is None:
         return
     others = [config.provider, *(config.providers or {}).values()]
-    left = {model for provider in others for model in (provider.model, *provider.allowed_models)}
-    gone = {removed.model, *removed.allowed_models} - left
-    if config.routing.default_model in gone:
-        config.routing.default_model = None
-    config.routing.capabilities = {
+    left = _models_of(edited, *(one for one in others if one is not previous))
+    if previous.model not in left:
+        retarget_routing_candidates(config.routing, previous.model, edited.model)
+    _forget_models(config.routing, _models_of(previous) - left)
+
+
+def _models_of(*providers: ProviderSettings) -> set[str]:
+    return {model for one in providers for model in (one.model, *one.allowed_models)}
+
+
+def _forget_models(routing: RoutingSettings, gone: set[str]) -> None:
+    if routing.default_model in gone:
+        routing.default_model = None
+    routing.capabilities = {
         cap: [model for model in models if model not in gone]
-        for cap, models in config.routing.capabilities.items()
+        for cap, models in routing.capabilities.items()
     }
 
 
@@ -171,28 +193,29 @@ def _sync_routing(
     if routing is None or previous_kind is None:
         return
     if previous_kind.strip().lower() != kind.strip().lower():
-        config.routing = RoutingSettings(
-            default_model=model,
-            capabilities={cap.value: [model] for cap in Capability},
-        )
+        # Only the models: the retry settings and overrides are the person's own (BB-627).
+        routing.default_model = model
+        routing.capabilities = {cap.value: [model] for cap in Capability}
     elif previous_model and previous_model != model:
         retarget_routing_candidates(routing, previous_model, model)
 
 
 def sync_routing_for_provider_update(
-    config: ResolvedConfig,
-    previous: ProviderSettings | None,
-    kind: str,
-    model: str,
+    config: ResolvedConfig, previous: ProviderSettings | None, edited: ProviderSettings
 ) -> None:
-    """Sync saved routing after a named or primary provider update."""
-    _sync_routing(
-        config,
-        str(previous.kind) if previous is not None else None,
-        str(previous.model) if previous is not None else None,
-        kind,
-        model,
-    )
+    """Sync saved routing after a named or primary provider update.
+
+    Args:
+        config: The settings, which still have the *previous* provider.
+        previous: The provider before the edit, or None for a new one.
+        edited: The provider after the edit.
+    """
+    if previous is None:
+        return
+    if previous is config.provider:
+        _sync_routing(config, previous.kind, previous.model, edited.kind, edited.model)
+    else:
+        _follow_named_provider(config, previous, edited)
 
 
 def sync_routing_after_provider_switch(
