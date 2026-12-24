@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from hachi.core.agent import SpendCapReachedError
 from hachi.gateway.errors import error_response
-from hachi.gateway.schemas.voice import VoiceSpeakBody
+from hachi.gateway.schemas.voice import VoiceConfigBody, VoiceConfigResponse, VoiceSpeakBody
 
 _log = logging.getLogger(__name__)
 
@@ -113,21 +113,31 @@ def _add_speech_routes(voice_router: APIRouter) -> None:
 def _add_config_routes(voice_router: APIRouter) -> None:
     """Add the routes that read and change the voice settings."""
     from hachi.gateway.voice_endpoints import (
+        VoiceConfigError,
+    )
+    from hachi.gateway.voice_endpoints import (
         set_voice_config as _voice_set_config,
     )
     from hachi.gateway.voice_endpoints import (
         voice_config as _voice_config,
     )
 
-    @voice_router.get("/config", summary="Get voice configuration")
+    @voice_router.get(
+        "/config", summary="Get voice configuration", response_model=VoiceConfigResponse
+    )
     async def route_voice_config() -> Any:
         """Return the current voice provider config summary for the UI."""
         return await anyio.to_thread.run_sync(_voice_config)
 
-    @voice_router.put("/config", summary="Update voice configuration")
-    async def route_voice_set_config(patch: dict[str, Any]) -> Any:
+    @voice_router.put(
+        "/config", summary="Update voice configuration", response_model=VoiceConfigResponse
+    )
+    async def route_voice_set_config(body: VoiceConfigBody) -> Any:
         """Persist voice config fields and return the updated summary."""
+        patch = body.model_dump(exclude_unset=True)
         try:
             return await anyio.to_thread.run_sync(lambda: _voice_set_config(patch))
+        except VoiceConfigError as exc:
+            return error_response(400, "invalid_voice_setting", str(exc))
         except Exception as exc:  # noqa: BLE001
             return error_response(500, "config_write_error", str(exc))

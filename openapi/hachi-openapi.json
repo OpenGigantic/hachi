@@ -4881,7 +4881,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Route Voice Config Voice Config Get"
+                  "$ref": "#/components/schemas/VoiceConfigResponse"
                 }
               }
             }
@@ -4907,9 +4907,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "type": "object",
-                "title": "Patch"
+                "$ref": "#/components/schemas/VoiceConfigBody"
               }
             }
           },
@@ -4921,7 +4919,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Route Voice Set Config Voice Config Put"
+                  "$ref": "#/components/schemas/VoiceConfigResponse"
                 }
               }
             }
@@ -5174,6 +5172,35 @@
         ],
         "title": "AuthoringSourceSaveRequest",
         "description": "Body for POST /authoring/targets/{name}/source (CONTRACT-AUTHORING-SAVE)."
+      },
+      "AvailableVoicesResponse": {
+        "properties": {
+          "tts_providers": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "elevenlabs"
+              ]
+            },
+            "type": "array",
+            "title": "Tts Providers"
+          },
+          "voices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Voices"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tts_providers",
+          "voices"
+        ],
+        "title": "AvailableVoicesResponse",
+        "description": "What the Voice page offers to choose from."
       },
       "Body_route_voice_transcribe_voice_transcribe_post": {
         "properties": {
@@ -6512,6 +6539,297 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VoiceConfigBody": {
+        "properties": {
+          "stt_provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "openai"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Provider"
+          },
+          "stt_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Model"
+          },
+          "stt_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Base Url"
+          },
+          "stt_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Api Key Env"
+          },
+          "tts_provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "openai",
+                  "elevenlabs"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Provider"
+          },
+          "tts_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Model"
+          },
+          "tts_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Base Url"
+          },
+          "tts_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Api Key Env"
+          },
+          "tts_voice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Voice"
+          },
+          "elevenlabs_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Api Key Env"
+          },
+          "elevenlabs_voice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Voice Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "VoiceConfigBody",
+        "description": "Body for PUT /voice/config.\n\nOnly the fields that are sent change. Null or an empty text clears one."
+      },
+      "VoiceConfigResponse": {
+        "properties": {
+          "stt_provider": {
+            "type": "string",
+            "title": "Stt Provider"
+          },
+          "stt_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Model"
+          },
+          "stt_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Base Url"
+          },
+          "stt_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Api Key Env"
+          },
+          "stt_server": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Server"
+          },
+          "tts_provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "elevenlabs"
+            ],
+            "title": "Tts Provider"
+          },
+          "tts_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Model"
+          },
+          "tts_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Base Url"
+          },
+          "tts_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Api Key Env"
+          },
+          "tts_server": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Server"
+          },
+          "tts_voice": {
+            "type": "string",
+            "title": "Tts Voice"
+          },
+          "elevenlabs_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Api Key Env"
+          },
+          "elevenlabs_voice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Voice Id"
+          },
+          "available": {
+            "$ref": "#/components/schemas/AvailableVoicesResponse"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stt_provider",
+          "stt_model",
+          "stt_base_url",
+          "stt_api_key_env",
+          "stt_server",
+          "tts_provider",
+          "tts_model",
+          "tts_base_url",
+          "tts_api_key_env",
+          "tts_server",
+          "tts_voice",
+          "elevenlabs_api_key_env",
+          "elevenlabs_voice_id",
+          "available",
+          "configured"
+        ],
+        "title": "VoiceConfigResponse",
+        "description": "The voice settings, with the names of the variables for keys and never a key.\n\nA name that is really a key shows as ``***``.\n\nAttributes:\n    tts_voice: The voice in force, saved or not.\n    stt_server: The address that recordings go to, or None when speech input is off.\n    tts_server: The address that text for speech goes to, or None when there is none.\n    configured: Whether speech works in at least one direction."
       },
       "VoiceSpeakBody": {
         "properties": {

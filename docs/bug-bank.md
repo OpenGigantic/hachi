@@ -6270,3 +6270,33 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: These routes call `_reload_agents` too, so the change counts after the reply that is running, and the chat keeps its history.
 - Avoid: Whoever writes the permissions file in a running gateway also calls `_reload_agents`.
 - Locked by: `test_a_change_counts_in_a_chat_that_is_already_open`.
+
+### BB-623: A new speech address got the key of the old one
+
+- Symptom: Someone changed the TTS base URL on the Voice page, and Hachi sent their text to the new server with the key for the old one.
+  The page couldn't show or clear a saved address or key name, and its fields stayed empty.
+- Root cause: The gateway merged each field of the page into the settings by itself.
+  `GET /voice/config` left out the addresses and key names, so the page skipped empty fields when it saved.
+- Fix: `set_voice_config` clears the key name when the address changes and the request doesn't name a key.
+  The answer has the addresses, the key names, and the server that each direction uses, and null or an empty text clears a field.
+  `HACHI_STT_API_KEY` and `HACHI_TTS_API_KEY` stay with the address next to them in the environment.
+- Avoid: Save an address and the name of its key as a pair, for speech as for chat (BB-335).
+- Locked by: `tests/integration/test_speech_settings.py` and `VoiceSettings.test.tsx`.
+
+### BB-624: Saving any setting turned off `HACHI_STT_MODEL` and `HACHI_TTS_MODEL`
+
+- Symptom: With the speech models in the environment and a `[voice]` table in the settings, a save of the spending caps made speech use `whisper-1` and `tts-1`.
+- Root cause: `write_global_config` wrote every field of `[voice]`, also the defaults that nobody chose, and a saved model counts more than a variable.
+  The Voice page also sent the defaults that it had loaded.
+- Fix: The writer leaves out the voice fields that aren't set, and the page sends only what the person changed.
+- Avoid: Don't write a default to the settings file when something else can set the same value.
+- Locked by: `test_a_save_of_something_else_keeps_what_the_environment_sets`.
+
+### BB-625: A wrong value for a voice setting was saved and broke the settings file
+
+- Symptom: `PUT /voice/config` with a number as `stt_model` answered 500, and after that Hachi couldn't read its settings.
+- Root cause: The route took any JSON object, and `model_copy` doesn't check values.
+- Fix: The route reads a `VoiceConfigBody`, which refuses wrong types and unknown fields with 422.
+  A value that the voice settings can't use, such as a key in the place of a variable's name, gets 400.
+- Avoid: Give each route that saves something a Pydantic body.
+- Locked by: `test_a_wrong_value_is_refused_and_not_saved`.

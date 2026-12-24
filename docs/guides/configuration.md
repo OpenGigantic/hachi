@@ -595,6 +595,10 @@ tts_api_key_env = "OPENAI_API_KEY"
 
 Until a server is set, the tool answers with the setting that is missing.
 
+A key stays with the address it was set for.
+If you change `stt_base_url` or `tts_base_url` in the web UI without naming the key next to it, Hachi clears the name of the old key.
+When `HACHI_STT_BASE_URL` is set too, `HACHI_STT_API_KEY` goes only to that address, not to another one in your settings.
+
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `HACHI_STT_API_KEY` | unset | API key for transcription. |

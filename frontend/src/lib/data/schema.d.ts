@@ -2087,6 +2087,16 @@ export interface components {
             /** Content */
             content: string;
         };
+        /**
+         * AvailableVoicesResponse
+         * @description What the Voice page offers to choose from.
+         */
+        AvailableVoicesResponse: {
+            /** Tts Providers */
+            tts_providers: ("openai" | "elevenlabs")[];
+            /** Voices */
+            voices: string[];
+        };
         /** Body_route_voice_transcribe_voice_transcribe_post */
         Body_route_voice_transcribe_voice_transcribe_post: {
             /** Audio */
@@ -2741,6 +2751,82 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * VoiceConfigBody
+         * @description Body for PUT /voice/config.
+         *
+         *     Only the fields that are sent change. Null or an empty text clears one.
+         */
+        VoiceConfigBody: {
+            /** Stt Provider */
+            stt_provider?: "openai" | null;
+            /** Stt Model */
+            stt_model?: string | null;
+            /** Stt Base Url */
+            stt_base_url?: string | null;
+            /** Stt Api Key Env */
+            stt_api_key_env?: string | null;
+            /** Tts Provider */
+            tts_provider?: ("openai" | "elevenlabs") | null;
+            /** Tts Model */
+            tts_model?: string | null;
+            /** Tts Base Url */
+            tts_base_url?: string | null;
+            /** Tts Api Key Env */
+            tts_api_key_env?: string | null;
+            /** Tts Voice */
+            tts_voice?: string | null;
+            /** Elevenlabs Api Key Env */
+            elevenlabs_api_key_env?: string | null;
+            /** Elevenlabs Voice Id */
+            elevenlabs_voice_id?: string | null;
+        };
+        /**
+         * VoiceConfigResponse
+         * @description The voice settings, with the names of the variables for keys and never a key.
+         *
+         *     A name that is really a key shows as ``***``.
+         *
+         *     Attributes:
+         *         tts_voice: The voice in force, saved or not.
+         *         stt_server: The address that recordings go to, or None when speech input is off.
+         *         tts_server: The address that text for speech goes to, or None when there is none.
+         *         configured: Whether speech works in at least one direction.
+         */
+        VoiceConfigResponse: {
+            /** Stt Provider */
+            stt_provider: string;
+            /** Stt Model */
+            stt_model: string | null;
+            /** Stt Base Url */
+            stt_base_url: string | null;
+            /** Stt Api Key Env */
+            stt_api_key_env: string | null;
+            /** Stt Server */
+            stt_server: string | null;
+            /**
+             * Tts Provider
+             * @enum {string}
+             */
+            tts_provider: "openai" | "elevenlabs";
+            /** Tts Model */
+            tts_model: string | null;
+            /** Tts Base Url */
+            tts_base_url: string | null;
+            /** Tts Api Key Env */
+            tts_api_key_env: string | null;
+            /** Tts Server */
+            tts_server: string | null;
+            /** Tts Voice */
+            tts_voice: string;
+            /** Elevenlabs Api Key Env */
+            elevenlabs_api_key_env: string | null;
+            /** Elevenlabs Voice Id */
+            elevenlabs_voice_id: string | null;
+            available: components["schemas"]["AvailableVoicesResponse"];
+            /** Configured */
+            configured: boolean;
         };
         /**
          * VoiceSpeakBody
@@ -6457,7 +6543,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["VoiceConfigResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -6478,9 +6564,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["VoiceConfigBody"];
             };
         };
         responses: {
@@ -6490,7 +6574,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["VoiceConfigResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */

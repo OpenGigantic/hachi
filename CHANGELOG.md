@@ -37,6 +37,10 @@ Until 1.0, a minor version can include breaking changes.
   The address, key, headers, and allowed models start fresh.
 - Running the setup wizard in the web UI again keeps your provider, its address, and its model, unless you enter a Claude key.
 - A folder or command that you add or remove under Permissions in the web UI also counts in open chats, after the reply that is running.
+- The Voice page shows the saved speech addresses, the names of their keys, and the servers that get your recordings and text.
+  You can clear each field.
+- When you change a speech address, Hachi doesn't send the old address's key to the new one.
+- Saving a setting doesn't turn off `HACHI_STT_MODEL`, `HACHI_TTS_MODEL`, or `HACHI_TTS_VOICE`.
 
 ## 0.4.0 - 2026-12-23
 
