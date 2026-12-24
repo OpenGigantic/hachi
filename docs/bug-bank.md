@@ -6275,3 +6275,25 @@ The agent pays far more attention to a comment beside the function than to a doc
   The shutdown then waits until every message that came in before has its answer.
 - Avoid: Close the entrance before you empty the room.
 - Locked by: `tests/integration/test_requests_while_the_gateway_stops.py`.
+
+### BB-583: Paid calls started after the signal to stop
+
+- Symptom: `hachi serve` with several sessions made up to five more model calls after `SIGTERM`, one for the facts in each message whose answer it had just stopped.
+  It then ended before most of them had an answer, so the next start paid for them again.
+- Root cause: The sessions end one after the other, and each one stopped its worker only at its turn.
+  All workers share one queue, so those of the other sessions took the new jobs.
+- Fix: `AgentSession.end_turns` also calls `ResidentWorkerThread.request_stop`, and the shutdown tells every session, scheduled run, and wake worker first.
+  The jobs stay in the queue, and the first session or scheduled run of the next start runs them.
+  A Stop from a person ends only the turn, so its facts are still saved at once.
+- Avoid: Stop everything that takes from a shared queue before you put the last jobs into it.
+- Locked by: `test_no_search_for_facts_starts_after_the_stop`, `test_a_turn_that_a_person_stops_still_gives_its_facts`.
+
+### BB-584: Each session with a background call made the stop two seconds longer
+
+- Symptom: With six sessions whose search for facts was in progress, `hachi serve` needed 12.7 seconds to stop.
+  Docker kills after 10 seconds, so the last sessions got no digest and no end.
+- Root cause: `ResidentWorkerThread.stop` waited up to two seconds for each session, one after the other.
+- Fix: Its time counts from the first request to stop, which all sessions get together.
+  The wait for the last turn of a session and for a scheduled run counts from there too.
+- Avoid: Give waits that follow each other one deadline, and start it when the signal comes.
+- Locked by: `test_sessions_with_background_calls_share_one_deadline`.

@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _STOP_SECONDS = 10.0
-_CANCEL_AGAIN_SECONDS = 0.2
 
 
 class ScheduleService:
@@ -49,6 +48,7 @@ class ScheduleService:
         self._jobs = RuntimeReadModelStore()
         self._lock = threading.Lock()
         self._stopping = threading.Event()
+        self._stopping_since = 0.0
         self._opened: Scheduler | None = None
         self._runner: ScheduleRunner | None = None
         self._running: tuple[str, AgentSession] | None = None
@@ -72,18 +72,25 @@ class ScheduleService:
                 self._runner.start()
             return self._runner
 
+    def request_stop(self) -> None:
+        """Start no further run, and tell the one in progress to end, without waiting."""
+        if not self._stopping.is_set():
+            self._stopping_since = time.monotonic()
+            self._stopping.set()
+        with self._lock:
+            running = self._running
+        if running is not None:
+            running[1].end_turns()
+
     def stop(self) -> None:
         """End the run in progress, which is recorded as interrupted, and the thread."""
-        self._stopping.set()
+        self.request_stop()
         with self._lock:
             runner = self._runner
         if runner is None:
             return
-        deadline = time.monotonic() + _STOP_SECONDS
-        runner.stop(timeout=0)
-        while runner.is_running and time.monotonic() < deadline:
-            self._cancel_run()  # A turn that is just starting forgets an earlier cancel.
-            runner.stop(timeout=_CANCEL_AGAIN_SECONDS)
+        left = self._stopping_since + _STOP_SECONDS - time.monotonic()
+        runner.stop(timeout=max(0.0, left))
         if runner.is_running:
             logger.warning("A scheduled run didn't end within %g seconds", _STOP_SECONDS)
 
@@ -119,7 +126,7 @@ class ScheduleService:
         if self._scheduler.is_running(schedule.schedule_id):
             return "This schedule is running already."
         runner = self._start()
-        if runner is None:
+        if runner is None or self._stopping.is_set():
             return "Hachi is stopping."
         runner.request(schedule.schedule_id)
         return None
@@ -168,9 +175,9 @@ class ScheduleService:
             shared.event_bus = event_bus
         return agent
 
-    def _cancel_run(self, schedule_id: str | None = None) -> None:
-        """Stop the turn in progress, if it belongs to *schedule_id* or that is None."""
+    def _cancel_run(self, schedule_id: str) -> None:
+        """Stop the turn in progress, if it belongs to *schedule_id*."""
         with self._lock:
             running = self._running
-        if running is not None and schedule_id in {None, running[0]}:
+        if running is not None and schedule_id == running[0]:
             running[1].loop.cancel()

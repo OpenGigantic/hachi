@@ -13,6 +13,8 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi serve` answers a client whose turn it stops, instead of closing the connection with a 500 error.
   An OpenAI client gets a 503 with the code `cancelled`, and a message that was still waiting is saved too.
 - While `hachi serve` stops, it refuses new sessions and messages with a 503, and no longer starts a paid answer that it can't finish.
+- A stop starts no further paid call in the background: the search for facts in your last messages waits for the next start.
+- `hachi serve` stops in about 2 seconds when many sessions still have work in the background, instead of 2 seconds for each, so Docker no longer kills it.
 - `hachi schedule run-now` and `run-due` end in order on Ctrl+C or `SIGTERM`, keep the run, and exit with status 130.
 - `SIGINT` from another program closes the full-screen chat.
 - Saving a provider or permission setting during an answer no longer hides that answer: Stop, closing the chat, and leaving Hachi reach it, and the web UI shows the rest of it.
