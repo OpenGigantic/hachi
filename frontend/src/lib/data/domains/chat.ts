@@ -20,6 +20,7 @@ import {
   loadApprovals,
 } from '../../../features/approvals/data';
 import { loadDailySpend } from './spend';
+import { extractInjectedAttachments } from './injectedAttachments';
 import * as recovery from './chat_recovery';
 import { bindTurn, keepTurns, type TurnSend } from './chatTurns';
 import { ensureNotificationPermission, notifyApprovalPending } from '../../notifications';
@@ -1179,32 +1180,11 @@ async function loadSessionEventsWindow(
   return { events: boundedEvents, lastSeq };
 }
 
+export { extractInjectedAttachments };
+
 /**
  * Replay an ordered list of gateway event records into a ChatMessage array.
  *
-/**
- * Strip tool-protocol injection blocks from a user message and return the
- * attachments they described.
- *
- * Pattern (multiline, global):
- *   \n?[Attached image|file: <name>]\n(Use the <tool> tool with path: <path>)
- *
- * Applied only to `role === 'you'` history messages, never to the live send path.
- */
-export function extractInjectedAttachments(text: string): {
-  text: string;
-  attachments: { name: string }[];
-} {
-  const attachments: { name: string }[] = [];
-  const pattern = /\n?\[Attached (?:image|file): ([^\]]+)\]\n\(Use the \w+ tool with path:[^)]*\)/g;
-  const cleaned = text.replace(pattern, (_match, name: string) => {
-    attachments.push({ name });
-    return '';
-  });
-  return { text: cleaned.trimEnd(), attachments };
-}
-
-/**
  * The gateway's GET /sessions/{id}/events endpoint returns the same event
  * envelopes that the SSE stream emits in real-time (confirmed by inspecting
  * events/_taxonomy.py). We walk them in order:

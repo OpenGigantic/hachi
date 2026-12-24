@@ -3692,6 +3692,15 @@ for (const logo of logos) {
 - Avoid: always pair process-wide runner start flags with a shutdown release/handoff path, stopping the departing thread before acquiring the handoff lock.
 - Locked by: `tests/test_agent_session_shutdown.py::TestScheduleRunnerHandoff`.
 
+### BB-355: Reopening a chat put file contents in the message bubble
+
+- Symptom: after a reload, your message showed text from the attached file and lost its attachment chip.
+- Root cause: the history reader expected every attachment to include a tool path.
+  The gateway appends extracted text or an extraction status for files.
+- Fix: read file headers at the gateway's paragraph boundary and keep the filenames in upload order.
+- Avoid: test replay with the file and image formats that the gateway writes.
+- Locked by: `frontend/src/lib/data/domains/chat.test.ts`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
