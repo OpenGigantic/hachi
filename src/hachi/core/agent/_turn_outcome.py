@@ -7,10 +7,12 @@ a marker, or ends with a note when the model's answer isn't whole.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from hachi.core.llm import LLMResponse
+    from collections.abc import Iterable
+
+    from hachi.core.llm import LLMResponse, Message
 
 # ExecutionLoop.run() does NOT raise when max_iterations is exhausted. It
 # returns this prefix in a partial-summary string instead (see run()'s
@@ -74,6 +76,22 @@ def is_from_model(content: object) -> bool:
     """Return whether a message with *content* has more in it than where the turn ended."""
     notes = (STOPPED_HERE, OUT_OF_TIME_HERE, SPENDING_LIMIT_HERE)
     return all(content != [{"type": "text", "text": note}] for note in notes)
+
+
+def count_whole_steps(history: Iterable[Message]) -> int:
+    """Return how many steps of the model a turn carried out.
+
+    A step that a spending limit cut short isn't one of them. The model may have written
+    something, but none of its tools ran (BB-585).
+    """
+    answers = [message.content for message in history if message.role == "assistant"]
+    return sum(not _ends_at_spending_limit(content) for content in answers)
+
+
+def _ends_at_spending_limit(content: str | list[dict[str, Any]]) -> bool:
+    if isinstance(content, str) or not content:
+        return False
+    return str(content[-1].get("text", "")).endswith(SPENDING_LIMIT_HERE)
 
 
 def stop_detail(reply: str, outcome: TurnOutcome) -> tuple[str, str]:

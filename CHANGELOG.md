@@ -29,6 +29,8 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi config-validate` accepts a server of your own that needs no key, and `hachi doctor` asks for a key when `base_url` is the provider's own address.
 - `hachi doctor` shows the spending caps in force, also the ones from the settings, for a session, a turn, and a day.
 - `/spend` and the spending caps also count a call for a title or for facts whose answer broke off.
+- Stopping an answer while a sub-agent waits for its model counts what that call cost.
+- A sub-agent that reached a spending limit before its first tool ran reports an error, also when it had written a sentence before.
 - The history of a chat and `/model` in the web chat name the model that answers, also when a list or a fallback chose it.
 - A list in `[routing.capabilities]` keeps working when one of its models has no key or a broken server address.
 - A model that you set with `hachi config-set provider.model` or in the settings is used for chats, also when a list in `[routing.capabilities]` already names it further down.

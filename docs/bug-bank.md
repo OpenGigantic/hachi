@@ -6297,3 +6297,23 @@ The agent pays far more attention to a comment beside the function than to a doc
   The wait for the last turn of a session and for a scheduled run counts from there too.
 - Avoid: Give waits that follow each other one deadline, and start it when the signal comes.
 - Locked by: `test_sessions_with_background_calls_share_one_deadline`.
+
+### BB-585: A sub-agent that did nothing before a spending limit reported success
+
+- Symptom: When a spending limit stopped a sub-agent after its first reply, and that reply had a sentence before its tool call, the report said `success` with one iteration, although no tool had run.
+  Without the sentence, it said `error`.
+- Root cause: The status counted the messages of the model.
+  Since BB-564, a reply that a limit cuts short stays in the history with its text, so it counted as a step.
+- Fix: `count_whole_steps` leaves out a step that ends with the note about the spending limit.
+- Avoid: Decide whether work was done from what ran, not from whether the model wrote something.
+- Locked by: `test_a_sub_agent_whose_first_tool_never_ran_reports_an_error`.
+
+### BB-586: What a stopped sub-agent's call cost was lost
+
+- Symptom: After a stop while a sub-agent of `delegate_task` waited for its model, the session and the day had only the main agent's calls in four of five runs.
+- Root cause: The turn ends at once, and the sub-agent notes its call up to 0.25 seconds later.
+  Only `delegate_parallel_tasks` saved what came in after that.
+- Fix: `TurnToolGuard` saves the late spending of any tool that its turn stopped waiting for.
+  Python waits for the tool's thread before the process ends.
+- Avoid: Whoever gives up on a tool saves what that tool still spends.
+- Locked by: `test_the_call_of_a_sub_agent_that_a_stop_ended_counts`.

@@ -6,6 +6,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ import pytest
 from hachi.core.llm import ToolCall
 from hachi.core.sessions import SessionStore
 from hachi.gateway.orchestrator import AgentSession
+from tests.integration.gateway_restarts import sql
 from tests.integration.model_server import ModelServer, configure
 from tests.integration.test_background_spending import (
     PRICE_OF_A_CALL,
@@ -93,6 +95,33 @@ def test_a_sub_agent_that_outlives_its_session_counts(
     [saved] = store.get_recent_sessions(limit=1)
     store.shutdown()
     assert saved["total_cost_usd"] == pytest.approx(total)
+
+
+def test_the_call_of_a_sub_agent_that_a_stop_ended_counts(
+    decoy: ModelServer, chosen: ModelServer, boot: Boot, let_it_answer: threading.Event
+) -> None:
+    """BB-586: the sub-agent notes its cost a moment later than the turn and the session end."""
+    configure(chosen, *PRICED)
+    chosen.calls = [
+        {"name": "use_tools", "input": {"group": "delegation"}},
+        {"name": "delegate_task", "input": {"role": "researcher", "task": TASK}},
+    ]
+    session = boot()
+    with ThreadPoolExecutor() as threads:
+        turn = threads.submit(session.chat, "Ask somebody else.")
+        chosen.wait_for(TASK)
+
+        session.shutdown()
+
+        assert turn.result(timeout=20).startswith("[CANCELLED]")
+    deadline = time.monotonic() + 10
+    while _spent_today() <= 2 * PRICE_OF_A_CALL and time.monotonic() < deadline:
+        time.sleep(0.05)
+    spent = _spent_today()
+    let_it_answer.set()
+    assert spent > 2 * PRICE_OF_A_CALL  # The two calls of the main agent had an answer.
+    [(in_session,)] = sql("SELECT total_cost_usd FROM sessions")
+    assert in_session == pytest.approx(spent)
 
 
 def test_what_a_tool_spends_after_the_last_turn_counts_when_the_session_ends(
