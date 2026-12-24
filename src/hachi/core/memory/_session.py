@@ -36,6 +36,7 @@ from hachi.core.config import read_env
 from hachi.core.llm import Message
 from hachi.core.memory import _checkpoint, _history_window
 from hachi.core.memory._fact_jobs import queue_fact_job
+from hachi.core.memory._open_questions import note_before
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -519,7 +520,7 @@ class MemoryManager:
         # BB-44: hold the lock across the append so a concurrent background
         # compaction (apply_pending_compaction) can never interleave with it.
         with self._history_lock:
-            self._history.append(message)
+            self._history += [*note_before(message, self._history), message]
         if not may_shorten:
             return
 

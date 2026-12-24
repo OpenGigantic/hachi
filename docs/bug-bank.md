@@ -6529,3 +6529,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   The job stays in the queue for the next start (BB-583).
 - Avoid: An app that ends its own gateway tells it so before it stops anything.
 - Locked by: `test_leaving_the_full_screen_chat_starts_no_search_for_facts`.
+
+### BB-647: After a failed call or an empty answer, some local models refused the rest of the chat
+
+- Symptom: The next request held two messages from the user in a row, and the chat templates of some local models refuse that.
+  Each further question made it worse, so only a new chat helped.
+- Root cause: BB-565 added its note only after a Stop or a limit, at the places where the loop ends a turn early.
+- Fix: The history itself puts a note between two questions, whatever ended the turn before.
+  A conversation that is opened again gets the same notes.
+- Avoid: Keep a rule about the history where messages enter it, not at each place that can break it.
+- Locked by: `tests/integration/test_unanswered_questions.py`.

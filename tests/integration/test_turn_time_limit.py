@@ -262,7 +262,7 @@ def test_a_stop_does_not_pay_for_a_summary_of_a_long_history(chosen: ModelServer
     """BB-565: the note about the Stop made the history too long, so the model was called again."""
     model = OpenAICompatibleClient(base_url=f"{chosen.url}/v1", model="m")
     memory = MemoryManager(llm_client=model, max_active_messages=12)
-    roles = ["user", "assistant"] * 5 + ["user"]
+    roles = ["assistant"] + ["user", "assistant"] * 5
     memory.seed_history([Message(role=role, content="hello") for role in roles])
     loop = ExecutionLoop(model, ToolRegistry(), memory)
     loop.on_event = lambda name, _data: loop.cancel() if name == "text_delta" else None

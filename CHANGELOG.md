@@ -26,6 +26,7 @@ Until 1.0, a minor version can include breaking changes.
 - Saving a provider or permission setting during an answer no longer hides that answer: Stop, closing the chat, and leaving Hachi reach it, and the web UI shows the rest of it.
 - The text that had arrived before a spending limit ended an answer stays in the chat.
 - A message after an answer that you stopped before its first word works with providers that don't accept two questions in a row.
+  It also works after a call that failed and after an empty answer.
 - `hachi quickstart` and the agent's own settings tool change the model that chats use, also after you picked one in the web UI.
 - `hachi quickstart --base-url` works with `openai-compatible` and `ollama` too, and isn't ignored any more.
 - The last extra provider can be removed in the web UI, and chats no longer go to a removed provider.

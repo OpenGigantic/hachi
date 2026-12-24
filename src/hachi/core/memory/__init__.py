@@ -49,6 +49,7 @@ from hachi.core.memory._importer import ImportResult, ingest, parse_file
 from hachi.core.memory._in_memory_provider import InMemoryProvider
 from hachi.core.memory._index import MemoryIndex, rrf_merge
 from hachi.core.memory._llm_client import get_llm_client
+from hachi.core.memory._open_questions import separate_questions
 from hachi.core.memory._own_text import is_own_text
 from hachi.core.memory._profiles import (
     LIMIT_REACHED,
@@ -152,6 +153,7 @@ __all__ = [
     "rrf_merge",
     "save_missing_episodes",
     "save_session_episode",
+    "separate_questions",
     "vector_search_supported",
     "watch_memory",
 ]

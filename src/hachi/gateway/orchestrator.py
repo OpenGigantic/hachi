@@ -105,6 +105,7 @@ from hachi.core.memory import (
     render_recall,
     save_missing_episodes,
     save_session_episode,
+    separate_questions,
     watch_memory,
 )
 from hachi.core.obs.trace import TraceContext
@@ -600,7 +601,7 @@ class AgentSession:
             transcript.append((role, content))
 
         self._resumed_transcript = transcript
-        return self.memory.seed_history(seeded)
+        return self.memory.seed_history(separate_questions(seeded))
 
     # ==========================================
     # TUI Read-Model Snapshots
