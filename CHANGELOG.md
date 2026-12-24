@@ -10,6 +10,7 @@ Until 1.0, a minor version can include breaking changes.
 
 - Ctrl+C, `SIGTERM`, or a closing window in the middle of an answer no longer loses the question, the text, the digest, and the cost of the turn.
   Hachi stops the turn, saves it, and then leaves, most often within a second.
+- After a power cut or a kill, the next start saves the digest of the conversation, so that later chats recall it.
 - Stop, Ctrl+C, and the end of the turn's time also end a command that is running, with everything it started.
   Before, the command ran on for up to two minutes.
 - A time limit of more than two minutes for commands in the permissions has an effect.

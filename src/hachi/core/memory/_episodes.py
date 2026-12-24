@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 # The newest turns an episode digests.
 _TURNS_DIGESTED = 50
 _NOT_KEPT = "[not kept]"
+# How many of the newest sessions a start looks at for a missing episode.
+_SESSIONS_CHECKED = 20
 
 
 def save_session_episode(provider: MemoryProvider, store: SessionStore, session_id: str) -> str:
@@ -50,6 +52,21 @@ def save_session_episode(provider: MemoryProvider, store: SessionStore, session_
         "save_session_episode: session %s gave %r (%d chars)", session_id, episode_id, len(summary)
     )
     return episode_id
+
+
+def save_missing_episodes(provider: MemoryProvider, store: SessionStore) -> None:
+    """Save the episodes of recent sessions that a kill or a power cut ended (BB-646).
+
+    A session that is still open in another window can be one of them. Its episode is saved
+    again when it ends.
+
+    Args:
+        provider: The memory provider of the session that starts.
+        store: The session store that logged the sessions' turns.
+    """
+    for session in store.get_recent_sessions(limit=_SESSIONS_CHECKED):
+        if session["ended_at"] is None and not provider.has_episode(session["id"]):
+            save_session_episode(provider, store, session["id"])
 
 
 def _keep_own_text(rows: list[dict[str, Any]], turns: list[Turn]) -> list[dict[str, Any]]:

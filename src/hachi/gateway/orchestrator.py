@@ -102,6 +102,7 @@ from hachi.core.memory import (
     message_texts,
     recall_for_message,
     render_recall,
+    save_missing_episodes,
     save_session_episode,
     watch_memory,
 )
@@ -2386,6 +2387,15 @@ def _make_boot_client(
         return UnconfiguredLLMClient(explain_address_mistake(exc) or str(exc))
 
 
+def _save_missing_episodes(provider: MemoryProvider, store: SessionStore) -> None:
+    """Save the digests that an earlier process had no time for."""
+    try:
+        save_missing_episodes(provider, store)
+    except Exception:
+        # Boundary: Hachi starts without them, and their messages can still be searched.
+        logger.warning("Could not save the digests of earlier conversations", exc_info=True)
+
+
 def boot_agent(
     on_event: Callable[..., None] | None = None,
     on_permission_request: Callable[[PermissionRequest], PermissionDecision] | None = None,
@@ -3054,6 +3064,8 @@ def boot_agent(
     # Stage-C: graph recall enabled flag from memory settings (default True).
     session._graph_recall = _memory_settings.graph_recall
     session.set_memory_provider(_provider)
+    if _shared.claim_background_task("missing_episodes"):
+        _save_missing_episodes(_provider, session_store)
     # Activate the durable title job path when the flag is on.
     if _jobs_cfg.durable_handlers:
         session._durable_title = True

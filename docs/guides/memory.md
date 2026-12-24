@@ -64,6 +64,7 @@ Every write goes through the memory guard first; a blocked one is kept in `memor
    `/remember` and `POST /memory/facts` do the same.
 3. Episodes: when a session ends, its turns are digested into an episode in `journal/<session>.og`.
    What isn't recalled on its own (see [Reading and recall](#reading-and-recall)) shows as `[not kept]` in it.
+   If Hachi was killed before that, the next start does it.
 
 A node whose name is already in its file gets the new text.
 Each profile holds at most 200 facts that someone asked to save; a save past that is refused, so the agent has to remove one first.

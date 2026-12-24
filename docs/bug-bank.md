@@ -6411,3 +6411,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A turn that ends with an error saves what its calls cost, before the error goes on.
 - Avoid: Save spending on every way out of a turn, not only on the successful one.
 - Locked by: `test_a_turn_that_fails_counts_at_once`.
+
+### BB-646: After a hard kill, later chats didn't recall the conversation
+
+- Symptom: When Hachi was killed, the power went out, or a turn took too long to end, the conversation had no digest.
+  Its messages could be searched, but later chats didn't recall it on their own.
+- Root cause: Only an orderly end saves the digest, and nothing looked for missing ones later.
+- Fix: The first session of a process saves the missing digests of the 20 newest conversations that never ended.
+- Avoid: Work that happens at the end needs a catch-up at the next start, because the end can fail to come.
+- Locked by: `tests/integration/test_digests_after_a_kill.py`.

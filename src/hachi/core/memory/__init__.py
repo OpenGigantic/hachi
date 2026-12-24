@@ -24,7 +24,11 @@ from hachi.core.memory._embeddings import (
     MiniLMEmbedder,
     download_minilm,
 )
-from hachi.core.memory._episodes import add_episodes, save_session_episode
+from hachi.core.memory._episodes import (
+    add_episodes,
+    save_missing_episodes,
+    save_session_episode,
+)
 from hachi.core.memory._fact_sources import FactHistory, FactSource
 from hachi.core.memory._file_providers import FTS5MemoryProvider, SqliteMemoryProvider
 from hachi.core.memory._gardener import (
@@ -146,6 +150,7 @@ __all__ = [
     "resolve_provider",
     "retrieve_and_compose",
     "rrf_merge",
+    "save_missing_episodes",
     "save_session_episode",
     "vector_search_supported",
     "watch_memory",
