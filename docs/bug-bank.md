@@ -7400,7 +7400,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Agents that a wake had started never rested.
 - Root cause: The wake started the agent in the runtime only, and the control plane, which holds the open chats, didn't know of it.
 - Fix: A task that wakes opens its chat through the control plane, like a message.
-  If every place is taken by a chat that answers, the job tries again a little later.
+  If every place is taken by a chat that answers, the job tries again until one is free (BB-716).
   A message from a channel also marks its chat as busy before it looks for the agent.
 - Avoid: Open a chat in one way only, whoever sends the message.
 - Locked by: `tests/integration/test_woken_quiet_chats.py`, `test_a_chat_can_go_to_rest_right_before_a_message_from_a_channel`.
@@ -7477,3 +7477,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   As long as Ollama doesn't say how much the model accepts, Hachi asks again before the next call.
 - Avoid: Don't call a model server while an agent starts, and don't keep "unknown" as an answer.
 - Locked by: `test_a_saved_conversation_comes_back_without_loading_the_model`, `test_a_server_that_does_not_answer_yet_is_asked_again`.
+
+### BB-716: A waiting task was lost when no place was free for a few seconds
+
+- Symptom: The time of a task came while every chat that may be open answered a message or waited for an approval.
+  After three seconds Hachi gave up.
+  The task stayed `waiting` for good, and nothing said why.
+- Root cause: The job that wakes a task has three attempts, 1 and 2 seconds apart, like any other job.
+  An attempt that found no place counted as a failed one.
+- Fix: A handler can raise `JobPostponedError`, which says that nothing was done yet and when to look again.
+  It counts as no attempt.
+  A task without a place looks for one every two seconds, and one whose agent can't start tries again every minute.
+- Avoid: Don't count "not yet" as a failure.
+- Locked by: `test_a_task_without_a_place_for_its_chat_waits_until_one_is_free`, `test_a_job_that_can_not_run_yet_is_never_given_up`, `test_a_task_whose_agent_cannot_start_is_tried_again_later`.

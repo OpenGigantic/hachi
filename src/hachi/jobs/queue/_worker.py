@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.config import RetentionSettings
 from hachi.core.events import JOB_RETRY
-from hachi.jobs.queue._job import Job, JobQueue, JobResult, JobStatus
+from hachi.jobs.queue._job import Job, JobPostponedError, JobQueue, JobResult, JobStatus
 
 if TYPE_CHECKING:
     from hachi.core.sessions import SessionStore
@@ -127,6 +127,9 @@ class JobWorker:
                     "label": job.name,
                 },
             )
+        except JobPostponedError as postponed:
+            logger.info("Job %s can't run now: %s", job.name, postponed)
+            self._run_later(job, postponed.delay_seconds)
         except Exception as e:  # noqa: BLE001 - a job can raise anything; it is retried or dead-lettered
             duration = (datetime.now(UTC) - start_time).total_seconds()
             job.attempt += 1
@@ -138,15 +141,7 @@ class JobWorker:
                     f"Job {job.name} attempt {job.attempt} failed: {e}. "
                     f"Will retry in {backoff:.1f}s"
                 )
-                job.scheduled_for = (datetime.now(UTC) + timedelta(seconds=backoff)).isoformat()
-                # Persist the incremented attempt counter and backoff timestamp.
-                # SQLiteJobQueue exposes update_attempt for this; fall back to
-                # update_status for the in-memory backend which tracks it in-object.
-                _update_attempt = getattr(self.queue, "update_attempt", None)
-                if callable(_update_attempt):
-                    _update_attempt(job.job_id, job.attempt, job.scheduled_for)
-                else:
-                    self.queue.update_status(job.job_id, JobStatus.PENDING)
+                self._run_later(job, backoff)
                 self.on_job_event(
                     JOB_RETRY,
                     {
@@ -193,6 +188,18 @@ class JobWorker:
             self.queue.update_status(job.job_id, result.status, result=result)
 
         return True
+
+    def _run_later(self, job: Job, delay_seconds: float) -> None:
+        """Put a job back into the queue, to run after a delay."""
+        job.scheduled_for = (datetime.now(UTC) + timedelta(seconds=delay_seconds)).isoformat()
+        # Persist the attempt counter and the time.
+        # SQLiteJobQueue exposes update_attempt for this; fall back to
+        # update_status for the in-memory backend which tracks it in-object.
+        _update_attempt = getattr(self.queue, "update_attempt", None)
+        if callable(_update_attempt):
+            _update_attempt(job.job_id, job.attempt, job.scheduled_for)
+        else:
+            self.queue.update_status(job.job_id, JobStatus.PENDING)
 
     def _next_job(self) -> Job | None:
         """Return the oldest job that this process may run, or None."""

@@ -470,17 +470,20 @@ def handle_resume_run(
     """Durable handler to resume a WAITING run.
 
     Dispatched by WaitConditionRegistry.resolve() → job queue so the wake is
-    durable and survives a restart between wake scheduling and execution.
+    durable and survives a restart between wake scheduling and execution. If no turn can
+    start now, the job runs again later, so the task isn't lost (BB-716).
     """
     if not run_id:
         logger.warning("handle_resume_run: missing run_id")
         return "error: missing run_id"
-    result = result or {}
-    try:
-        from hachi.core.runtime.resume import resume_run
+    from hachi.core.runtime.resume import HonestResumeError, resume_run
+    from hachi.jobs.queue import JobPostponedError
 
-        resume_run(run_id, result, *filter(None, [retry_of]))
-        return f"resumed:{run_id}"
+    try:
+        resume_run(run_id, result or {}, *filter(None, [retry_of]))
+    except HonestResumeError as exc:
+        raise JobPostponedError(str(exc), exc.retry_seconds) from exc
     except Exception as exc:
         logger.error("handle_resume_run: failed to resume %r: %s", run_id, exc)
         raise
+    return f"resumed:{run_id}"

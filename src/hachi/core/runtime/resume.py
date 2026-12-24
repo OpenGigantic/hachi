@@ -39,7 +39,15 @@ class HonestResumeError(Exception):
 
     This is the explicit-failure path: callers should surface this message to the
     operator rather than silently swallowing it.
+
+    Attributes:
+        retry_seconds: How long to wait before the next try. Nothing of the task was started.
     """
+
+    def __init__(self, reason: str, retry_seconds: float = 60.0) -> None:
+        """Say why no turn could start, and how long to wait before the next try."""
+        super().__init__(reason)
+        self.retry_seconds = retry_seconds
 
 
 def resume_run(run_id: str, result: dict[str, Any], retry_of: str = "") -> str:
@@ -86,6 +94,8 @@ def resume_run(run_id: str, result: dict[str, Any], retry_of: str = "") -> str:
             reply = _do_resume(run.session_id, _wake_message(run, result), run.resume_cursor)
         except HonestResumeError:
             store.replace(running, run)
+            if cancel_in_closed_chat(store, run):
+                return "no-op: its chat was closed"
             raise
         except Exception as exc:  # A boundary: the turn can fail in any way.
             logger.exception("resume_run: the turn of run %r failed", run_id)

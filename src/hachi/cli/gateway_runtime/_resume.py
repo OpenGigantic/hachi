@@ -9,8 +9,10 @@ from typing import TYPE_CHECKING
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.events import EVENTS_PER_RUN, SESSION_CHAT_STARTED, SESSION_PERSISTED
+from hachi.core.runtime.resume import HonestResumeError
 from hachi.gateway.control_plane import GatewayEvent, GatewayUnavailableError
 from hachi.gateway.conversation_search import find_conversations
+from hachi.gateway.saved_sessions import NoPlaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -20,6 +22,9 @@ if TYPE_CHECKING:
     from hachi.gateway.orchestrator import AgentSession
     from hachi.gateway.schemas.sessions import ConversationMatch
     from hachi.gateway.session_view import SessionFilter
+
+
+_SECONDS_BETWEEN_LOOKS = 2.0  # How often a task without a place looks for one.
 
 
 def continue_task(runtime: _RuntimeBase, session_id: str, prompt: str) -> str | None:
@@ -33,11 +38,16 @@ def continue_task(runtime: _RuntimeBase, session_id: str, prompt: str) -> str | 
     Returns:
         The reply, or None if nothing was started, because the agent can't boot or Hachi is
         stopping.
+
+    Raises:
+        HonestResumeError: If every place is taken by a chat that answers a message.
     """
     open_chat = runtime.open_for_task or partial(_open_without_clients, runtime)
     try:
         with open_chat(session_id) as gateway_id:
             return runtime.chat(gateway_id, prompt)
+    except NoPlaceError as exc:
+        raise HonestResumeError(str(exc), _SECONDS_BETWEEN_LOOKS) from exc
     except GatewayUnavailableError:
         return None
 

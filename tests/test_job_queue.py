@@ -3,9 +3,13 @@ from __future__ import annotations
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
 
 from hachi.core.events import RuntimeEvent, RuntimeReadModelStore, now_iso
-from hachi.jobs import InMemoryJobQueue, Job, JobStatus, JobWorker
+from hachi.jobs import InMemoryJobQueue, Job, JobQueue, JobStatus, JobWorker, SQLiteJobQueue
+from hachi.jobs.queue import JobPostponedError, JobRegistry
 
 
 def _event_sink(read_models: RuntimeReadModelStore):
@@ -188,6 +192,31 @@ def test_retry_backoff_prevents_immediate_reexecution() -> None:
     assert job.status == JobStatus.PENDING
     assert job.attempt == 1
     assert worker.execute_one() is False
+
+
+@pytest.mark.parametrize("is_durable", [False, True])
+def test_a_job_that_can_not_run_yet_is_never_given_up(tmp_path: Path, is_durable: bool) -> None:
+    queue: JobQueue = SQLiteJobQueue(tmp_path / "jobs.db") if is_durable else InMemoryJobQueue()
+    asked = []
+
+    def _wait_for_a_place() -> str:
+        asked.append(1)
+        if len(asked) <= 5:
+            raise JobPostponedError("There is no place", delay_seconds=0)
+        return "done"
+
+    registry = JobRegistry()
+    registry.register("wait", _wait_for_a_place)
+    worker = JobWorker(queue, registry=registry)
+    job_id = queue.enqueue(Job(job_id="", name="wait", handler_name="wait", max_retries=1))
+
+    while worker.execute_one():
+        pass
+
+    job = queue.get_job(job_id)
+    assert job is not None
+    assert (job.status, job.attempt, len(asked)) == (JobStatus.COMPLETED, 0, 6)
+    queue.shutdown()
 
 
 def test_cancelled_job_is_never_executed() -> None:

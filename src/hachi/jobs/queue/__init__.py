@@ -13,7 +13,7 @@ background; ``_drain_job_queue`` in AgentSession is demoted to a one-shot fallba
 used only when no resident worker is running.
 """
 
-from hachi.jobs.queue._job import Job, JobQueue, JobResult, JobStatus
+from hachi.jobs.queue._job import Job, JobPostponedError, JobQueue, JobResult, JobStatus
 from hachi.jobs.queue._memory import InMemoryJobQueue
 from hachi.jobs.queue._sqlite import SQLiteJobQueue
 from hachi.jobs.queue._worker import JobRegistry, JobWorker, ResidentWorkerThread
@@ -21,6 +21,7 @@ from hachi.jobs.queue._worker import JobRegistry, JobWorker, ResidentWorkerThrea
 __all__ = [
     "InMemoryJobQueue",
     "Job",
+    "JobPostponedError",
     "JobQueue",
     "JobRegistry",
     "JobResult",

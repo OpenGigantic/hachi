@@ -30,6 +30,10 @@ if TYPE_CHECKING:
 _CHATS_AWAKE = 20
 
 
+class NoPlaceError(GatewayProtocolError):
+    """Raised when every place for an open chat is taken by one that can't rest."""
+
+
 class SavedSessionRuntime(Protocol):
     """What the runtime behind the gateway does with saved conversations."""
 
@@ -176,6 +180,7 @@ class SavedSessions:
             The gateway id.
 
         Raises:
+            NoPlaceError: If every place is taken by a chat that can't rest.
             GatewayUnavailableError: If the chat can't be opened now, or was closed or deleted.
         """
         saved = self._runtime.find_saved_session(session_id)
@@ -183,6 +188,8 @@ class SavedSessions:
         with self._plane.running_turns.answer({session_id, gateway_id}, None):
             try:
                 self.resume(gateway_id, None)
+            except NoPlaceError:
+                raise
             except GatewayProtocolError as exc:
                 raise GatewayUnavailableError(str(exc)) from exc
             if not self.is_live(gateway_id):
@@ -205,9 +212,7 @@ class SavedSessions:
             if chat != gateway_id:
                 self._rest(chat, gateway_id)
         if not self._take_free_place(gateway_id, plane._max_active_sessions):
-            raise GatewayProtocolError(
-                f"Maximum active sessions reached ({plane._max_active_sessions})."
-            )
+            raise NoPlaceError(f"Maximum active sessions reached ({plane._max_active_sessions}).")
 
     def _take_free_place(self, gateway_id: str, places: int) -> bool:
         """Take one of so many places for a session, if the others leave one free."""
@@ -277,7 +282,7 @@ class SavedSessions:
         """Keep a place for a session while its agent starts.
 
         Raises:
-            GatewayProtocolError: If every place is taken by a session that can't rest.
+            NoPlaceError: If every place is taken by a session that can't rest.
         """
         try:
             self._take_place(gateway_id)
