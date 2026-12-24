@@ -82,7 +82,7 @@ def another_date() -> Iterator[None]:
     if not hasattr(time, "tzset"):
         pytest.skip("Windows can't change the time zone of one process")
     # 14 hours ahead of UTC, or 11 behind it. Etc/GMT names have the opposite sign.
-    zone = "Etc/GMT-14" if datetime.now(UTC).hour >= 12 else "Etc/GMT+11"
+    zone = "Etc/GMT-14" if datetime.now(UTC).hour >= 11 else "Etc/GMT+11"
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("TZ", zone)
         time.tzset()
