@@ -117,8 +117,9 @@ _CLIENT_FORWARDED_STATUSES: frozenset[int] = frozenset({400, 401, 403, 404, 409,
 
 def _failed_turn_response(*, status_code: int, code: str, message: str) -> JSONResponse:
     """Answer a request the model provider failed, and log why, with secrets removed."""
-    logger.error("Model error: %s", redact_secrets(message)[0])
-    return error_response(status_code=status_code, code=code, message=message)
+    shown, _ = redact_secrets(message)
+    logger.error("Model error: %s", shown)
+    return error_response(status_code=status_code, code=code, message=shown)
 
 
 def _extract_httpx_error_message(response: httpx.Response) -> str:

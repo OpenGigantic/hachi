@@ -97,6 +97,21 @@ def test_a_key_in_the_servers_error_is_not_shown(
     assert OWN_KEY not in caplog.text
 
 
+@pytest.mark.usefixtures("kind")
+def test_a_key_that_hachi_did_not_send_is_not_shown_either(chosen: ModelServer) -> None:
+    """BB-700: a gateway behind the address can name the key that it uses itself."""
+    other_key = "sk-proj-" + "a1B2c3D4" * 6
+    error = {"type": "error", "error": {"type": "e", "message": f"Key {other_key}"}}
+    chosen.raw = (200, EVENTS, f"event: error\ndata: {json.dumps(error)}\n\n")
+
+    with run_gateway() as gateway:
+        answer = gateway.post(gateway.open_session(), "Hello")
+
+    assert answer.status_code >= 400
+    assert "Key" in answer.json()["message"]
+    assert other_key not in answer.text
+
+
 @pytest.mark.parametrize("space", ["", " ", "  "])
 def test_a_stream_may_leave_out_the_space_after_data(
     chosen: ModelServer, boot: Boot, space: str

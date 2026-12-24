@@ -7137,3 +7137,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The answer describes the restored routing, and says that it holds until Hachi restarts or somebody saves settings.
 - Avoid: Answer with the state that the request changed, not with another copy of it.
 - Locked by: `test_a_rollback_shows_the_routing_it_restored_and_how_long_it_holds`.
+
+### BB-700: An error in a stream could show a key that Hachi didn't send
+
+- Symptom: When a server named one of its own keys in an error in the middle of a stream, the gateway's answer to the client had the key, although the log didn't.
+- Root cause: Each error handler had to take secrets out itself, and the one for this kind of error didn't.
+- Fix: The one function that answers for a failed turn takes them out for the log and the client alike.
+- Avoid: Clean a message where it leaves the process, not in each place that writes one.
+- Locked by: `test_a_key_that_hachi_did_not_send_is_not_shown_either`.
