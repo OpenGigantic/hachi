@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from fastapi.responses import JSONResponse
 
-from hachi.core.config import SettingsFileError
+from hachi.core.config import InvalidCostCapError, SettingsFileError
 from hachi.core.llm import (
     LLMNotConfiguredError,
     ProviderReplyError,
@@ -86,6 +86,13 @@ async def settings_error_handler(_request: Request, exc: SettingsFileError) -> J
     return error_response(status_code=exc.http_status, code="invalid_settings", message=message)
 
 
+async def cap_error_handler(_request: Request, exc: InvalidCostCapError) -> JSONResponse:
+    """Name the variable that isn't a cap, instead of a chat without the cap (BB-373)."""
+    logger.error("Hachi can't use a spending cap: %s", exc.detail)
+    message = f"{exc.detail}. No conversation can start until you correct it and restart Hachi."
+    return error_response(status_code=500, code="invalid_settings", message=message)
+
+
 async def storage_error_handler(
     _request: Request, exc: OSError | sqlite3.OperationalError
 ) -> JSONResponse:
@@ -115,6 +122,7 @@ def _storage_reason(exc: OSError | sqlite3.OperationalError) -> str:
 def register_local_error_handlers(app: FastAPI) -> None:
     """Register the handlers for Hachi's own settings, files, and databases."""
     app.exception_handler(SettingsFileError)(settings_error_handler)
+    app.exception_handler(InvalidCostCapError)(cap_error_handler)
     app.exception_handler(OSError)(storage_error_handler)
     app.exception_handler(sqlite3.OperationalError)(storage_error_handler)
 

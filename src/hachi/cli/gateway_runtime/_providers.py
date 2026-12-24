@@ -282,7 +282,7 @@ class _ProvidersMixin(_RuntimeBase):
                 },
             )
         except RuntimeError as exc:
-            raise GatewayProtocolError(f"secret backend unavailable: {exc}") from exc
+            raise GatewayProtocolError(f"The key wasn't saved. {exc}") from exc
         return {"ok": True, "name": name}
 
     def list_secret_names(self) -> dict[str, Any]:

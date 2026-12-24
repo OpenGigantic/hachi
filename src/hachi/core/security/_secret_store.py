@@ -311,6 +311,16 @@ class KeyringSecretStore:
             return {"status": "unavailable", "backend": "keyring", "reason": str(exc)}
 
 
+def _no_store_error() -> RuntimeError:
+    """Tell the user how to keep keys on a computer without a keychain."""
+    return RuntimeError(
+        "Hachi found no keychain that it can use on this computer. To keep keys in Hachi's own "
+        "file, add the line HACHI_SECRET_STORE=dotenv to "
+        f"{get_hachi_paths().config_dir / '.env'} and start Hachi again. To keep them "
+        "encrypted, set HACHI_SECRET_PASSPHRASE each time you start Hachi."
+    )
+
+
 class EncryptedFileSecretStore:
     def __init__(
         self, file_path: Path, passphrase: str | None, metadata_store: _MetadataStore | None = None
@@ -343,7 +353,7 @@ class EncryptedFileSecretStore:
 
     def _decrypt_all(self) -> dict[str, str]:
         if not self._passphrase:
-            raise RuntimeError("Encrypted fallback requires HACHI_SECRET_PASSPHRASE")
+            raise _no_store_error()
 
         blob = self._read_blob()
         salt_b64 = blob.get("salt", "")
@@ -362,7 +372,7 @@ class EncryptedFileSecretStore:
 
     def _encrypt_all(self, payload: dict[str, str]) -> None:
         if not self._passphrase:
-            raise RuntimeError("Encrypted fallback requires HACHI_SECRET_PASSPHRASE")
+            raise _no_store_error()
 
         # Generate a fresh random salt on every write so that two
         # ciphertexts of the same plaintext are never identical and the old

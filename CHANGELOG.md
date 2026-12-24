@@ -212,6 +212,8 @@ Until 1.0, a minor version can include breaking changes.
 - When a part of Hachi isn't installed, the answer names the command for your installation, and the model no longer tries to install it.
 - The agent finds its optional tools more often, for example to list your reminders or the MCP servers that are set up.
 - When your model provider allows only some requests per minute, Hachi waits for up to a minute and goes on, and Stop ends the wait.
+- A chat says which spending cap variable has a mistake, instead of "Internal server error".
+- On a computer without a keychain, `hachi set` and `hachi secrets --set` say how to save keys, instead of a traceback.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

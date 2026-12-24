@@ -10,6 +10,7 @@ from hachi.cli.commands._provider_key_names import (
     is_named_by_a_provider,
     print_other_keys,
 )
+from hachi.cli.commands._refused_saves import explaining_refused_saves
 from hachi.core.config import read_env
 from hachi.core.security import CredentialVault
 
@@ -123,7 +124,8 @@ def cred_set(
     for key, value in given:
         if key not in KNOWN_CREDENTIAL_KEYS and not is_named_by_a_provider(key):
             console.print(f"[yellow]Warning:[/yellow] unknown key {key!r}. Storing it anyway.")
-        vault.set_token(key, value)
+        with explaining_refused_saves(console):
+            vault.set_token(key, value)
         table.add_row("[green]Saved:[/green]", f"[cyan]{key}[/cyan]")
         saved.append(key)
 

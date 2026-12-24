@@ -8176,3 +8176,19 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Choose a wait by what failed: an overloaded server is back in seconds, and a limit per minute isn't.
   When an SDK repeats calls on its own, check that its waits obey a Stop.
 - Locked by: `tests/integration/test_rate_limits.py`.
+
+### BB-779: A cap variable with a mistake gave a chat no reason
+
+- Symptom: With `HACHI_MAX_DAILY_COST_USD=five`, a new chat said "Internal server error", and only the Spend page named the variable.
+- Root cause: `InvalidCostCapError` had no handler in the gateway, so it counted as an unexpected error.
+- Fix: `cap_error_handler` answers with the code `invalid_settings` and names the variable.
+- Avoid: When a new error can end a request, add its handler and a test that reads the answer.
+- Locked by: `test_a_variable_that_cannot_be_a_cap_is_named_and_the_settings_still_load`.
+
+### BB-780: Saving a key without a keychain ended in a traceback
+
+- Symptom: On a computer without a keychain, such as a server, `hachi set` and `hachi secrets --set` printed a traceback that ended with "Encrypted fallback requires HACHI_SECRET_PASSPHRASE".
+- Root cause: The commands didn't catch the error that the store raises on purpose, and its text named an internal part.
+- Fix: Both commands print one sentence, which names `HACHI_SECRET_STORE=dotenv`, the file that it belongs in, and the encrypted alternative.
+- Avoid: Try each command that saves something with `PYTHON_KEYRING_BACKEND=keyring.backends.fail.Keyring`.
+- Locked by: `test_without_a_keychain_the_error_names_the_way_out`.
