@@ -122,7 +122,8 @@ def find_mistake(command: str) -> str | None:
     if _LONE_AMPERSAND.search(bare) or any(sign in text for sign in _SHELL_OPERATORS):
         return (
             "Shell operators are not allowed in run_terminal_command. "
-            "Provide a single executable with arguments only."
+            "Provide a single executable with arguments only. query_file counts, sums, sorts, "
+            "and filters what is in a file, and finds duplicates."
         )
     return None
 

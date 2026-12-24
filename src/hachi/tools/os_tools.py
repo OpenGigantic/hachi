@@ -31,6 +31,7 @@ from hachi.tools._file_editing import EDIT_FILE_SCHEMA, EditError, read_editable
 from hachi.tools._file_labels import label_terminal_output
 from hachi.tools._file_reading import (
     READ_FILE_SCHEMA,
+    find_refusal,
     is_utf_8,
     read_labeled_file,
     read_text,
@@ -266,35 +267,10 @@ def _make_guarded_read_file(gate: Any) -> Callable[..., str]:
             normalized = _normalize_user_path(path)
         except UnusableNameError as exc:
             return f"Error: {exc}"
-        result = gate.check_path(str(normalized), "read")
-        if not result.allowed:
-            return f"Permission Denied: {result.reason}"
-
-        # Fail CLOSED on the size check. If we cannot determine the
-        # file size (e.g. a broken stat), refuse the read rather than swallowing the
-        # error and proceeding with an unbounded read.
-        #
-        # `exists()` and `is_file()` are themselves stat() calls, so they belong INSIDE
-        # the try: with the guard clause outside it, a broken stat raised OSError out of
-        # the tool instead of refusing, and the fail-closed path was unreachable. The
-        # tool must never propagate an exception for an unverifiable file.
-        target = normalized
-        try:
-            if target.exists() and target.is_file():
-                file_size = target.stat().st_size
-                if file_size > gate.max_file_size_bytes:
-                    return (
-                        "Permission Denied: File exceeds configured max_file_size_mb. "
-                        "Update device-permissions.og to raise the limit."
-                    )
-        except Exception as exc:
-            return (
-                f"Permission Denied: Cannot determine file size for '{target}': {exc}. "
-                "Read refused to avoid loading an unverified file."
-            )
-
-        if target.is_file():
-            return read_labeled_file(target, offset, limit)
+        if (refusal := find_refusal(gate, normalized)) is not None:
+            return refusal
+        if normalized.is_file():
+            return read_labeled_file(normalized, offset, limit)
         return _raw_read_file(str(normalized))
 
     return guarded_read_file

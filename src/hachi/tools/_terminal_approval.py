@@ -17,7 +17,8 @@ from hachi.tools._terminal_workspace_guard import (
 _CHANGED = "Permission Denied: a path changed while the request was waiting."
 _STILL_WORKS = (
     "Nobody can approve it now. The file tools, and commands such as ls, cat, head, and find, "
-    "work without approval."
+    "work without approval. query_file counts, sums, sorts, and filters what is in a file, "
+    "and finds duplicates."
 )
 
 

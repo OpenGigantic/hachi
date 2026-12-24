@@ -261,6 +261,7 @@ _CORE_TOOL_NAMES: frozenset[str] = frozenset(
         # filesystem / shell
         "read_file",
         "find_files",
+        "query_file",
         "write_file",
         "edit_file",
         "run_terminal_command",

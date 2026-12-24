@@ -356,7 +356,9 @@ def _build_extractor_chain() -> list[ContentExtractor]:
                 for ws in wb.worksheets:
                     lines.append(f"# Sheet: {ws.title}")
                     for row in ws.iter_rows(values_only=True):
-                        lines.append("\t".join("" if v is None else str(v) for v in row))
+                        # A line break in a cell must not look like the next row.
+                        cells = ("" if v is None else " ".join(str(v).split()) for v in row)
+                        lines.append("\t".join(cells))
                 return "\n".join(lines)
 
         chain.append(_XlsxExtractor())

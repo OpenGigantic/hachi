@@ -8212,3 +8212,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `check_arguments` compares the call with the tool's function first, and its message lists the arguments from the tool's definition.
 - Avoid: An error that a model reads names what it can do next.
 - Locked by: `tests/unit/core/agent/test_tool_arguments.py`
+
+### BB-783: A figure from a file was wrong or never came
+
+- Symptom: "Who spent the most in sales.csv?" had no right answer in 12 tries over files with 120 to 1,200 lines.
+  The model added up in its head, and ran into its output limit or named a wrong sum.
+- Root cause: No tool could calculate over a file.
+  Hachi's default tier doesn't allow `python3`, `awk`, or a pipe, so every way that the model knew was refused.
+- Fix: `query_file` answers one `SELECT` about the lines or the table of a file.
+  It works on a copy in memory, can only read, and ends after 20 seconds.
+  The refusals of commands name it.
+  A line break in a cell of a workbook no longer looks like the next row.
+- Avoid: When a rule refuses the usual way to do a common task, offer a safe way, and name it in the refusal.
+- Locked by: `tests/unit/tools/test_file_query.py`

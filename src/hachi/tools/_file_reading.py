@@ -22,6 +22,8 @@ from hachi.tools._file_labels import label_file_text
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from hachi.core.security import InteractivePermissionGate, PermissionGate
+
 # The execution loop cuts a tool result here, so a longer part would lose its end.
 MAX_PART_CHARS = 8_000
 _HEAD_BYTES = 65_536
@@ -92,6 +94,41 @@ def read_labeled_file(path: Path, offset: int | None = None, limit: int | None =
     except (OSError, UnreadableFileError) as exc:
         return f"Error reading file: {exc}"
     return take_part(label_file_text(content, path.name), offset, limit)
+
+
+def find_refusal(gate: PermissionGate | InteractivePermissionGate, target: Path) -> str | None:
+    """Return why the file at *target* may not be read, or None if it may.
+
+    Args:
+        gate: The session's permission gate.
+        target: The file, with links followed.
+    """
+    result = gate.check_path(str(target), "read")
+    if not result.allowed:
+        return f"Permission Denied: {result.reason}"
+
+    # Fail CLOSED on the size check. If we cannot determine the
+    # file size (e.g. a broken stat), refuse the read rather than swallowing the
+    # error and proceeding with an unbounded read.
+    #
+    # `exists()` and `is_file()` are themselves stat() calls, so they belong INSIDE
+    # the try: with the guard clause outside it, a broken stat raised OSError out of
+    # the tool instead of refusing, and the fail-closed path was unreachable. The
+    # tool must never propagate an exception for an unverifiable file.
+    try:
+        if target.exists() and target.is_file():
+            file_size = target.stat().st_size
+            if file_size > gate.max_file_size_bytes:
+                return (
+                    "Permission Denied: File exceeds configured max_file_size_mb. "
+                    "Update device-permissions.og to raise the limit."
+                )
+    except Exception as exc:
+        return (
+            f"Permission Denied: Cannot determine file size for '{target}': {exc}. "
+            "Read refused to avoid loading an unverified file."
+        )
+    return None
 
 
 def is_utf_8(path: Path) -> bool:

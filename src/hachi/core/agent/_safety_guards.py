@@ -43,6 +43,7 @@ _USE_THE_FILES = frozenset(
         "edit_file",
         "find_files",
         "python_sandbox",
+        "query_file",
         "read_file",
         "rollback_changes",
         "run_shell_script",
