@@ -290,6 +290,26 @@ export async function revertAuthoring(name: string): Promise<void> {
   }
 }
 
+/** Return the text of a file before a patch, or with it. The patch holds every line of the file. */
+function readPatch(patch: DiffLine[], side: 'before' | 'after'): string {
+  const other = side === 'before' ? 'add' : 'del';
+  const lines = patch.filter(([kind]) => kind !== other).map(([, text]) => text);
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+/** Take a patch out of a file that has it, and return the gateway's error, if any. */
+async function takeBack(name: string, patch: DiffLine[], source: string): Promise<unknown> {
+  try {
+    await apiSend('POST', `/authoring/targets/${encodeURIComponent(name)}/revert`, {});
+    return undefined;
+  } catch (err: unknown) {
+    // After a restart, the gateway no longer has the old text. The patch still does.
+    if (!(err instanceof ApiError) || err.status !== 400) return err;
+  }
+  const saved = await saveAuthoringSource(name, readPatch(patch, 'before'), source);
+  return saved.ok ? undefined : new Error(saved.message);
+}
+
 /**
  * Reject a patch that couldn't be applied, and leave the file without it.
  *
@@ -301,27 +321,28 @@ export async function revertAuthoring(name: string): Promise<void> {
  *   patch: The lines of the patch.
  *
  * Returns:
- *   Whether the file is without the patch.
+ *   Whether the patch is dealt with, and can leave the page.
  */
 export async function rejectAuthoring(name: string, patch: DiffLine[]): Promise<boolean> {
   const { rejectPatch, showToast } = useStore.getState();
-  const patched = patch.filter(([kind]) => kind !== 'del').map(([, text]) => text);
-  const isIn = (source: string) => source.trimEnd() === patched.join('\n').trimEnd();
+  const isIn = (source: string) => source.trimEnd() === readPatch(patch, 'after').trimEnd();
   const before = await loadAuthoringSource(name);
   if (before.fetchError) {
     showToast(before.fetchError, 'blocked');
     return false;
   }
-  if (!isIn(before.source)) {
+  if (before.source.trimEnd() === readPatch(patch, 'before').trimEnd()) {
     rejectPatch();
     return true;
   }
-  let error: unknown;
-  try {
-    await apiSend('POST', `/authoring/targets/${encodeURIComponent(name)}/revert`, {});
-  } catch (err: unknown) {
-    error = err;
+  if (!isIn(before.source)) {
+    showToast(
+      'The file has changed since then, so Hachi left it as it is. Check it for this change',
+      'blocked',
+    );
+    return true;
   }
+  const error = await takeBack(name, patch, before.source);
   // The gateway can restore the file and still fail, just like when it applied the patch.
   const after = await loadAuthoringSource(name);
   if (after.fetchError || isIn(after.source)) {
