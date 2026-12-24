@@ -408,7 +408,7 @@ def set_voice_config(patch: dict[str, Any]) -> dict[str, Any]:
     """Persist voice config fields and return the updated config summary.
 
     Writes changes to ``~/.hachi/settings.toml`` via
-    :func:`~hachi.core.config.write_global_config`.
+    :func:`~hachi.core.config.edit_saved_settings`.
 
     Accepted *patch* keys (all optional):
         - ``stt_provider``: ``"openai"``
@@ -435,7 +435,7 @@ def set_voice_config(patch: dict[str, Any]) -> dict[str, Any]:
     Raises:
         VoiceConfigError: If a value can't be used. Nothing is saved then.
     """
-    from hachi.core.config import VoiceSettings, load_effective_config, write_global_config
+    from hachi.core.config import VoiceSettings, edit_saved_settings
     from hachi.gateway._net_guard import is_safe_outbound_url
 
     _refuse_keys_as_names(patch)
@@ -465,9 +465,6 @@ def set_voice_config(patch: dict[str, Any]) -> dict[str, Any]:
             f"must be one of: {', '.join(sorted(_VALID_TTS_PROVIDERS))}"
         )
 
-    current = load_effective_config()
-    current_voice = current.voice or VoiceSettings()
-
     # Apply supported patch fields.
     allowed_fields = {
         "stt_provider",
@@ -488,8 +485,7 @@ def set_voice_config(patch: dict[str, Any]) -> dict[str, Any]:
     if not update:
         return voice_config()
 
-    new_voice = current_voice.model_copy(update=update)
-    new_config = current.model_copy(update={"voice": new_voice})
-    write_global_config(new_config)
+    with edit_saved_settings() as config:
+        config.voice = (config.voice or VoiceSettings()).model_copy(update=update)
 
     return voice_config()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, cast
 
 import typer
@@ -16,6 +17,7 @@ from hachi.core.config import (
     OnboardingService,
     SettingsFileError,
     apply_connection_answers,
+    edit_saved_settings,
     find_bad_values,
     find_unknown_keys,
     get_hachi_paths,
@@ -24,12 +26,12 @@ from hachi.core.config import (
     permissions_in_force,
     resolve_enforced_caps,
     save_permission_tier,
-    write_global_config,
+    use_provider_in_force,
 )
 from hachi.gateway.workspace import get_workspace_dir
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
     from hachi.core.config import (
         HachiPaths,
@@ -42,25 +44,11 @@ if TYPE_CHECKING:
 console = Console()
 
 
-def _load_or_exit(key: str = "", value: str = "") -> ResolvedConfig:
-    """Load the settings, or say which value Hachi can't use and exit.
-
-    Args:
-        key: The dotted key that the user is setting, if any. Its new value can replace
-            one that Hachi can't use, so the command can repair the file.
-        value: The new value.
-    """
+@contextmanager
+def _exit_at_unusable_settings() -> Iterator[None]:
+    """Say which value in the settings Hachi can't use, and exit."""
     try:
-        try:
-            return load_effective_config()
-        except SettingsFileError:
-            if not key:
-                raise
-            section, *fields = key.split(".")
-            override: Any = value
-            for field in reversed(fields):
-                override = {field: override}
-            return load_effective_config(cli_overrides={section: override})
+        yield
     except SettingsFileError as exc:
         console.print(
             f"[bold red]Hachi can't use your settings.[/bold red]\n{escape(exc.detail)}",
@@ -69,13 +57,23 @@ def _load_or_exit(key: str = "", value: str = "") -> ResolvedConfig:
         raise typer.Exit(1) from exc
 
 
+def _as_table(key: str, value: str) -> dict[str, Any]:
+    """Return the settings table that holds *value* at the dotted *key*."""
+    section, *fields = key.split(".")
+    table: Any = value
+    for field in reversed(fields):
+        table = {field: table}
+    return {section: table}
+
+
 def config(
     show_paths: bool = typer.Option(
         False, "--paths", help="Show canonical config/data/cache/state paths."
     ),
 ) -> None:
     """Show the effective resolved configuration."""
-    cfg = _load_or_exit().model_dump(mode="python", exclude_none=True)
+    with _exit_at_unusable_settings():
+        cfg = load_effective_config().model_dump(mode="python", exclude_none=True)
     console.print(
         Panel(Text(json.dumps(cfg, indent=2)), title="Effective Config", border_style="cyan")
     )
@@ -229,7 +227,8 @@ def config_get(
     Pass a key (dot-separated) to show a single value, or omit to show all
     top-level settings.  Read-only: use config-set to change values.
     """
-    cfg = _load_or_exit()
+    with _exit_at_unusable_settings():
+        cfg = load_effective_config()
     flat: dict[str, object] = {
         "provider.kind": cfg.provider.kind,
         "provider.model": cfg.provider.model,
@@ -281,6 +280,13 @@ def _parse_tier(value: str) -> PermissionTier:
     return cast("PermissionTier", value)
 
 
+def _parse_token_limit(value: str) -> int:
+    limit = int(value)
+    if limit < 1:
+        raise ValueError("a reply needs at least 1 token")
+    return limit
+
+
 def _set_switch(cfg: ResolvedConfig, key: str, value: str) -> None:
     """Turn the "Ask before…" switch that *key* names on or off."""
     if value not in ("true", "false"):
@@ -289,7 +295,14 @@ def _set_switch(cfg: ResolvedConfig, key: str, value: str) -> None:
 
 
 def _set_address(provider: ProviderSettings, base_url: str) -> str | None:
-    """Change the address of *provider*, and say so if that drops its key or headers."""
+    """Change the address of *provider*, and say so if that drops its key or headers.
+
+    An empty address stands for the provider's own.
+    """
+    from hachi.cli.wizard import normalize_base_url
+
+    if base_url.strip():
+        base_url = normalize_base_url(base_url)
     before = provider.model_copy()
     apply_connection_answers(provider, {"base_url": base_url}, kind_changed=False)
     credentials = [(p.api_key_env, p.api_key_ref, p.headers) for p in (before, provider)]
@@ -299,6 +312,37 @@ def _set_address(provider: ProviderSettings, base_url: str) -> str | None:
         "The saved key and headers belong to the old address, so the provider no longer uses "
         "them. If the new server needs a key, set it with hachi quickstart."
     )
+
+
+def _change_setting(cfg: ResolvedConfig, key: str, value: str) -> str | None:
+    """Set the setting that the dotted *key* names, and return what the user must know."""
+    if key.startswith("provider."):
+        use_provider_in_force(cfg)
+    if key == "provider.model":
+        from hachi.core.llm import set_chat_model
+
+        if not value.strip():
+            raise ValueError("a model needs a name")
+        return set_chat_model(cfg, value.strip())
+    if key == "provider.base_url":
+        return _set_address(cfg.provider, value)
+    if key == "permissions.tier":
+        cfg.permissions.tier = _parse_tier(value)
+    elif key == "agent.max_tokens":
+        cfg.agent.max_tokens = _parse_token_limit(value)
+    elif key == "limits.max_session_cost_usd":
+        cfg.limits.max_session_cost_usd = parse_cost_cap(value, key)
+    elif key in _switch_keys(cfg):
+        _set_switch(cfg, key, value)
+    else:
+        console.print(f"[red]Cannot set:[/red] {key!r}  (not a writable key)")
+        console.print(
+            "  Writable keys: provider.model, provider.base_url, permissions.tier "
+            "(safety_tier), agent.max_tokens (max_tokens), limits.max_session_cost_usd "
+            f"(session_cost_cap_usd), {', '.join(_switch_keys(cfg))}"
+        )
+        raise typer.Exit(1)
+    return None
 
 
 def config_set(
@@ -317,36 +361,17 @@ def config_set(
     Changes take effect on the next ``hachi run``.
     """
     canonical = _CONFIG_KEY_ALIASES.get(key, key)
-    cfg = _load_or_exit(canonical, value)
-    notice: str | None = None
+    new = _as_table(canonical, value)
     try:
-        if canonical == "provider.model":
-            from hachi.core.llm import set_chat_model
-
-            notice = set_chat_model(cfg, value)
-        elif canonical == "provider.base_url":
-            notice = _set_address(cfg.provider, value)
-        elif canonical == "permissions.tier":
-            cfg.permissions.tier = _parse_tier(value)
-        elif canonical == "agent.max_tokens":
-            cfg.agent.max_tokens = int(value)
-        elif canonical == "limits.max_session_cost_usd":
-            cfg.limits.max_session_cost_usd = parse_cost_cap(value, key)
-        elif canonical in _switch_keys(cfg):
-            _set_switch(cfg, canonical, value)
-        else:
-            console.print(f"[red]Cannot set:[/red] {key!r}  (not a writable key)")
-            console.print(
-                "  Writable keys: provider.model, provider.base_url, permissions.tier "
-                "(safety_tier), agent.max_tokens (max_tokens), limits.max_session_cost_usd "
-                f"(session_cost_cap_usd), {', '.join(_switch_keys(cfg))}"
-            )
-            raise typer.Exit(1)
+        with (
+            _exit_at_unusable_settings(),
+            edit_saved_settings(get_hachi_paths(), replacing=new) as cfg,
+        ):
+            notice = _change_setting(cfg, canonical, value)
     except (ValueError, TypeError) as exc:
         console.print(f"[red]Invalid value for {key}:[/red] {escape(str(exc))}")
         raise typer.Exit(1) from exc
 
-    write_global_config(cfg)
     notice = _save_tier(value) if canonical == "permissions.tier" else notice
 
     if as_json:

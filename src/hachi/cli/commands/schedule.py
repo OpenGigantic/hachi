@@ -77,6 +77,9 @@ def schedule_add(
     if len(selected) != 1:
         console.print("[red]Provide exactly one of --cron, --every, or --at.[/red]")
         raise typer.Exit(2)
+    if webhook_url and deliver_to.lower() != "webhook":
+        console.print("[red]Invalid schedule:[/red] --webhook-url needs --deliver-to webhook.")
+        raise typer.Exit(2)
     kind = selected[0][0]
     scheduler = _get_scheduler()
     try:

@@ -106,6 +106,7 @@ class MemorySettings(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
+    # Has no effect: Hachi always saves conversations (BB-609). Saved files name it.
     enable_session_history: bool = True
     enable_semantic_memory: bool = True
     # Download the ~90 MB embedding model when semantic memory first embeds text.

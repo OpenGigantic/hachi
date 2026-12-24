@@ -210,6 +210,13 @@ def _delete_secret(store: SecretStore, name: str) -> None:
     console.print(f"Deleted secret metadata and value for: [cyan]{name}[/cyan]")
 
 
+def _refuse_several_actions(*options: object) -> None:
+    """End the command if more than one of its actions was asked for."""
+    if sum(map(bool, options)) > 1:
+        console.print("[red]Use only one of --set, --delete, --list, and --check.[/red]")
+        raise typer.Exit(2)
+
+
 def secrets(
     list_only: bool = typer.Option(False, "--list", help="List stored secret metadata."),
     delete: str | None = typer.Option(None, "--delete", help="Delete a secret by logical name."),
@@ -221,7 +228,8 @@ def secrets(
         help="Store a secret. NAME=VALUE works without a terminal; NAME prompts for the value.",
     ),
 ) -> None:
-    """Inspect or manage secure secrets."""
+    """Inspect or manage secure secrets, with one of the options at a time."""
+    _refuse_several_actions(list_only, delete, check, set_key)
     store = create_default_secret_store()
 
     if check:

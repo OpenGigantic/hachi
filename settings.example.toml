@@ -1,8 +1,8 @@
 # settings.example.toml: Hachi configuration reference
 #
 # Copy to ~/.config/hachi/settings.toml (Linux/macOS) or
-#   %APPDATA%\hachi\settings.toml (Windows) for global settings, OR
-#   <project>/.hachi/settings.toml for project-local overrides.
+#   %APPDATA%\hachi\settings.toml (Windows).
+#   Hachi doesn't read a settings file in a project folder.
 #
 # Never commit the real settings.toml. It may contain API keys and is
 # listed in .gitignore. Commit this example file instead.
@@ -174,7 +174,8 @@ delete_files = true
 # ---------------------------------------------------------------------------
 [memory]
 # type: bool, default: true
-# effect: persist conversation transcripts in SQLite (sessions.db).
+# effect: none. Hachi always saves conversations in SQLite (sessions.db), because it needs
+#   them to resume a chat, to search, and for the web UI.
 enable_session_history = true
 
 # type: bool, default: true

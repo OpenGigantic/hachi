@@ -86,17 +86,11 @@ def store_apikey_fields(connector_id: str, fields: dict[str, str]) -> None:
 
 def _persist_tavily_search_provider() -> None:
     try:
-        from hachi.core.config import (
-            load_effective_config,
-            write_global_config,
-        )
+        from hachi.core.config import edit_saved_settings
 
-        _cfg = load_effective_config()
-        if _cfg.search.provider != "tavily":
-            _new_search = _cfg.search.model_copy(update={"provider": "tavily"})
-            _new_cfg = _cfg.model_copy(update={"search": _new_search})
-            write_global_config(_new_cfg)
-            _log.info("post_credentials: persisted [search] provider='tavily' to settings.toml")
+        with edit_saved_settings() as config:
+            config.search.provider = "tavily"
+        _log.info("post_credentials: persisted [search] provider='tavily' to settings.toml")
     except Exception:
         # Non-fatal: credential is stored, TOML update is best-effort.
         _log.warning(

@@ -123,7 +123,8 @@ snapshot = get_version(name, 2, skills_dir=skills_dir)
 ## Settings file security
 
 `settings.toml` may contain API key environment variable names and, in legacy configurations, direct credential references.
-It is listed in `.gitignore` at repo root and for project-local files (`**/.hachi/settings.toml`).
+It is listed in `.gitignore` at the repository root.
+Hachi reads only the file in your own config folder, and ignores a `.hachi/settings.toml` in a project.
 
 On POSIX the config loader checks that `settings.toml` is not world-writable.
 A world-writable settings file means any unprivileged process on the machine can inject a rogue provider URL or escalate permissions.

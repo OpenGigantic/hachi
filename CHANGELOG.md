@@ -86,6 +86,19 @@ Until 1.0, a minor version can include breaking changes.
 - The settings no longer say that a higher setup tier unlocks memory, integrations, or advanced controls.
 - A tool server that you turned off, removed, and added again in the web UI is on after the next start.
 - When `settings.toml` can't be read, the settings in the web UI say so and why, instead of showing a provider and caps that aren't yours.
+- Two saves of settings at the same time, such as `hachi config-set` next to the web UI, no longer lose one of the changes or break `settings.toml`.
+- `HACHI_MODEL`, `HACHI_MAX_TOKENS`, and a provider that Hachi found through a key in the environment count for that run only.
+  Saving another setting no longer writes them into `settings.toml`.
+- `hachi setup` and `hachi quickstart --yes` keep the provider you chose, with its model, address, key, and headers.
+  Before, `hachi setup --permission-tier sandbox` could replace a server of your own with Anthropic.
+- While `settings.toml` can't be read, Hachi calls no model, and says which line is wrong.
+  Before, new chats in a running gateway, schedules, and channels went to the default provider, without your spending caps.
+- `hachi permissions` applies `--tier`, `--allow`, and `--block` together, and exits with status 1 when a folder isn't saved.
+  Stopping `hachi permissions --reset` halfway keeps your rules.
+- `hachi mcp add` says when the server is turned off, and `hachi mcp remove` no longer leaves it turned off for later.
+- The guide no longer says that Hachi reads a `.hachi/settings.toml` in a project folder, or that `memory.enable_session_history = false` stops it from saving conversations.
+  Neither ever had an effect, and the agent and the terminal UI no longer offer the second one.
+- Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.
 
 ## 0.4.0 - 2026-12-23
 

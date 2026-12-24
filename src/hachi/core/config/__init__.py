@@ -3,8 +3,9 @@
 Code outside this package imports only the names below. The modules inside are
 private: ``_settings`` defines the settings models, ``_loader`` reads them from the
 settings files and the environment (the one place that reads environment
-variables), ``_validate`` checks the loaded settings, ``_settings_problems`` finds
-misspelled keys and bad values in the file, ``_cost_caps`` checks a spending cap that the
+variables), ``_saved_settings`` changes the settings file under a lock, ``_validate``
+checks the loaded settings, ``_settings_problems`` finds misspelled keys and bad values in
+the file, ``_cost_caps`` checks a spending cap that the
 user sets, ``_enforced_caps`` adds the caps that the environment sets, ``_paths``
 resolves Hachi's folders, ``_timezones`` resolves the user's timezone, ``_permission_tier``
 saves the permission tier and tells which one is in force, ``_onboarding`` runs
@@ -18,15 +19,18 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
-    from hachi.core.config._automatic_provider import find_ready_provider
+    from hachi.core.config._automatic_provider import find_chosen_provider, find_ready_provider
     from hachi.core.config._cost_caps import InvalidCostCapError, parse_cost_cap
     from hachi.core.config._enforced_caps import resolve_enforced_caps
-    from hachi.core.config._first_start import load_saved_settings, write_first_permissions
+    from hachi.core.config._first_start import (
+        load_saved_settings,
+        load_usable_config,
+        write_first_permissions,
+    )
     from hachi.core.config._installation import install_command
     from hachi.core.config._loader import (
         load_effective_config,
         read_env,
-        remove_mcp_server_setting,
         set_env,
         set_env_default,
         unset_env,
@@ -37,6 +41,7 @@ if TYPE_CHECKING:
         PROVIDER_KEY_URLS,
         OnboardingService,
         ProviderProbeResult,
+        SetupTier,
         default_api_key_env_for,
         default_model_for,
         forget_provider_api_key,
@@ -60,6 +65,13 @@ if TYPE_CHECKING:
         other_anthropic_address,
         sendable_key_variable,
         takes_anthropic_key,
+    )
+    from hachi.core.config._saved_settings import (
+        edit_saved_settings,
+        edit_settings_document,
+        lock_settings,
+        remove_mcp_server_setting,
+        use_provider_in_force,
     )
     from hachi.core.config._settings import (
         DEFAULT_MODEL,
@@ -90,6 +102,7 @@ if TYPE_CHECKING:
     from hachi.core.config._validate import validate_config
 
 _EXPORTS = {
+    "find_chosen_provider": "_automatic_provider",
     "find_ready_provider": "_automatic_provider",
     "SettingsProblem": "_settings_problems",
     "find_bad_values": "_settings_problems",
@@ -99,11 +112,11 @@ _EXPORTS = {
     "SettingsFileError": "_settings_problems",
     "resolve_enforced_caps": "_enforced_caps",
     "load_saved_settings": "_first_start",
+    "load_usable_config": "_first_start",
     "write_first_permissions": "_first_start",
     "install_command": "_installation",
     "load_effective_config": "_loader",
     "read_env": "_loader",
-    "remove_mcp_server_setting": "_loader",
     "set_env": "_loader",
     "set_env_default": "_loader",
     "unset_env": "_loader",
@@ -120,6 +133,7 @@ _EXPORTS = {
     "OnboardingService": "_onboarding",
     "PROVIDER_KEY_URLS": "_onboarding",
     "ProviderProbeResult": "_onboarding",
+    "SetupTier": "_onboarding",
     "default_api_key_env_for": "_onboarding",
     "default_model_for": "_onboarding",
     "is_own_server": "_onboarding",
@@ -134,6 +148,11 @@ _EXPORTS = {
     "HachiPaths": "_paths",
     "ensure_directories": "_paths",
     "get_hachi_paths": "_paths",
+    "edit_saved_settings": "_saved_settings",
+    "edit_settings_document": "_saved_settings",
+    "lock_settings": "_saved_settings",
+    "remove_mcp_server_setting": "_saved_settings",
+    "use_provider_in_force": "_saved_settings",
     "DEFAULT_MODEL": "_settings",
     "EvalReportSettings": "_settings",
     "EventsSettings": "_settings",
@@ -183,14 +202,18 @@ __all__ = [
     "SearchSettings",
     "SettingsFileError",
     "SettingsProblem",
+    "SetupTier",
     "VoiceSettings",
     "apply_connection_answers",
     "chips_for_context",
     "default_api_key_env_for",
     "default_config",
     "default_model_for",
+    "edit_saved_settings",
+    "edit_settings_document",
     "ensure_directories",
     "find_bad_values",
+    "find_chosen_provider",
     "find_ready_provider",
     "find_unknown_keys",
     "forget_provider_api_key",
@@ -200,6 +223,8 @@ __all__ = [
     "is_same_address",
     "load_effective_config",
     "load_saved_settings",
+    "load_usable_config",
+    "lock_settings",
     "looks_like_env_var_name",
     "other_anthropic_address",
     "parse_cost_cap",
@@ -222,6 +247,7 @@ __all__ = [
     "set_env_default",
     "takes_anthropic_key",
     "unset_env",
+    "use_provider_in_force",
     "validate_config",
     "write_first_permissions",
     "write_global_config",

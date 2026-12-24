@@ -21,7 +21,7 @@ from hachi.core.agent._spend_guard import (
     session_caps,
 )
 from hachi.core.agent._unfinished_calls import best_estimate, count_unfinished_calls
-from hachi.core.config import load_effective_config, resolve_enforced_caps
+from hachi.core.config import load_usable_config, resolve_enforced_caps
 from hachi.core.errors import HachiError
 from hachi.core.llm import (
     BaseLLMClient,
@@ -214,10 +214,13 @@ def read_saved_caps(session_id: str | None) -> tuple[Cap, ...]:
 
     Args:
         session_id: The session that pays, or None for only the daily cap.
+
+    Raises:
+        SettingsFileError: If Hachi can't use the settings file, so it doesn't know the caps.
     """
     from hachi.core.sessions import SessionStore
 
-    limits = resolve_enforced_caps(load_effective_config().limits.model_dump())
+    limits = resolve_enforced_caps(load_usable_config().limits.model_dump())
     daily_usd = limits.max_daily_cost_usd or 0.0
     session_usd = limits.max_session_cost_usd or 0.0
     session_tokens = limits.max_session_tokens or 0

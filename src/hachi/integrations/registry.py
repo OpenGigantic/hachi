@@ -73,7 +73,7 @@ def _gitlab_services(_approver: ActionApprover | None) -> tuple[IntegrationServi
 
 
 def _setup_hint(name: str) -> str:
-    return f"Run `hachi setup --tier enhanced` then connect {name} in setup or settings."
+    return f"Connect {name} in Integrations in the web UI, which `hachi serve` opens."
 
 
 NATIVE_INTEGRATIONS: tuple[NativeIntegration, ...] = (

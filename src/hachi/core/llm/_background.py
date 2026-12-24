@@ -12,7 +12,13 @@ import hashlib
 import logging
 from dataclasses import dataclass, field
 
-from hachi.core.config import ProviderSettings, ResolvedConfig, load_effective_config, read_env
+from hachi.core.config import (
+    ProviderSettings,
+    ResolvedConfig,
+    SettingsFileError,
+    load_usable_config,
+    read_env,
+)
 from hachi.core.errors import HachiError
 from hachi.core.llm._answer_wait import limit_first_answer
 from hachi.core.llm._client import (
@@ -103,9 +109,12 @@ def load_background_client(capability: Capability, provider_id: str = "") -> Bas
 
     Raises:
         BackgroundModelError: If the configured provider isn't the one the conversation
-            used, or has no usable key.
+            used, or has no usable key, or if Hachi can't use the settings file.
     """
-    config = load_effective_config()
+    try:
+        config = load_usable_config()
+    except SettingsFileError as exc:
+        raise BackgroundModelError(f"Hachi can't use your settings file: {exc.detail}") from exc
     if provider_id and provider_id != identify_provider(config.provider):
         raise BackgroundModelError(
             f"the conversation used the provider {provider_id.partition(':')[0]!r}, and the "

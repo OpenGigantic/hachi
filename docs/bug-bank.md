@@ -6746,3 +6746,105 @@ The agent pays far more attention to a comment beside the function than to a doc
   The routes for allowed folders and commands refuse too, because a change there starts the open chats again, and without the file these moved to another provider.
 - Avoid: Never show a default as if it were the user's setting, and never start a chat again from settings that can't be read.
 - Locked by: `tests/integration/test_unreadable_settings_pages.py`, `Settings.test.tsx`, `config.unusableSettings.test.ts`.
+### BB-602: Two saves at the same time broke `settings.toml` or lost a change
+
+- Symptom: With `hachi config-set` next to a running gateway, or two switches in the web UI, one of the two changes was missing afterward.
+  Sometimes the file couldn't be parsed any more, or a save failed with `No such file or directory`.
+- Root cause: Every save read the file, changed it, and wrote it back without a lock, so the last one won.
+  All of them wrote to the same `settings.toml.tmp`, so one could move the half-written text of another into place.
+- Fix: `edit_saved_settings` and `edit_settings_document` read, change, and write under one `file_lock`, for other processes too.
+  Each write has a temporary file of its own.
+- Avoid: Change the settings file only through these two.
+  Inside their block, don't call anything that saves a setting, because the lock isn't reentrant: `ensure_workspace` and `save_permission_tier` do.
+- Locked by: `test_saves_at_the_same_time_keep_each_other`, `test_saves_of_two_processes_keep_each_other`, `test_a_server_can_be_removed_before_the_skills_folder_exists`.
+
+### BB-603: A save wrote environment variables into `settings.toml`
+
+- Symptom: After a run with `HACHI_MODEL=other`, any save, such as a new spending cap, made `other` the model for good.
+  The same happened with `HACHI_MAX_TOKENS`, and with the provider that Hachi had found through a key in the environment.
+- Root cause: Each save started from `load_effective_config`, which includes the environment, and wrote all of it.
+- Fix: A save starts from `load_saved_settings`, which reads the file alone, and writes no provider that nobody chose.
+  A change of one field of the provider starts from the provider in force, so a model isn't saved for another provider.
+- Avoid: Save what `edit_saved_settings` hands out, never what `load_effective_config` returned.
+- Locked by: `test_a_save_leaves_what_the_environment_sets_out_of_the_file`, `test_a_save_does_not_choose_a_provider`, `test_a_model_is_saved_with_the_provider_that_it_is_for`.
+
+### BB-604: Changing the permission tier replaced the model provider
+
+- Symptom: `hachi setup --permission-tier sandbox` and `hachi quickstart --yes --tier sandbox` replaced a server of your own with Anthropic, and dropped its address, key name, and headers.
+  With an Anthropic key in the environment, the text of the next chat went there.
+  `hachi quickstart --yes` also saved a permission tier that only `HACHI_PERMISSION_TIER` named.
+- Root cause: `hachi setup` always put a provider in the setup plan, and `--yes` skipped the question whether to keep the current one.
+  The hint for a connector told people to run `hachi setup --tier enhanced`.
+- Fix: Both ask `find_chosen_provider` first, and a plan leaves out what the person didn't name.
+  `apply_setup` keeps the saved provider when the plan has none.
+  A default provider that a person chose stays chosen when a later setup names the tier `lightning`.
+- Avoid: Put into a setup plan only what the person named, also when the value looks the same.
+- Locked by: `test_a_provider_that_nobody_named_stays_as_it_is`, `test_a_model_that_was_named_goes_to_the_same_server`, `test_keeping_the_provider_in_the_menu_keeps_all_of_it`, `test_a_chosen_default_is_still_chosen_after_setup_ran_again`, `test_a_tier_for_one_run_is_not_saved`.
+
+### BB-605: A typo in the settings file sent chats to another company
+
+- Symptom: After a typo in any section of `settings.toml`, a new chat in a running gateway, a schedule, a channel, `hachi session retitle`, a background job, and the web UI's skill editor used Anthropic's model.
+  With an Anthropic key in the environment, private text went there, and without the spending caps in the file.
+- Root cause: `load_effective_config` goes on with the defaults when the file can't be parsed, and only `hachi` and `hachi run` checked the file first.
+- Fix: `load_usable_config` raises a `SettingsFileError` for such a file.
+  A new session, a background client, a title, a skill change, and the reading of the saved caps all use it.
+  Speech reads those caps first, so it isn't sent either, and `hachi setup` names the line instead of ending in a traceback.
+- Avoid: Read the settings with `load_usable_config` before you call a model or spend money.
+- Locked by: `tests/integration/test_broken_settings_file.py`.
+
+### BB-606: `hachi permissions` ignored options and deleted rules early
+
+- Symptom: `hachi permissions --allow A --block B` saved only the first folder and said nothing about the block.
+  `--reset` deleted the file with its blocked folders before the first question, so stopping there lost them.
+  `--block` without a permissions file printed a warning and exited with status 0.
+- Root cause: Each option returned from the command after its own work, and the failures only printed a line.
+- Fix: The command applies the tier, then the allowed folder, then the blocked one, and refuses `--reset` together with them.
+  The wizard replaces the file when the new one is saved, and a folder that isn't saved ends in status 1.
+- Avoid: Apply every option a person gave, or refuse the command.
+  Delete the old state only when the new one is ready.
+- Locked by: `tests/unit/cli/test_permissions_command.py`.
+
+### BB-607: `hachi mcp add` called a server active that stayed off
+
+- Symptom: A server that was turned off, removed, and added again stayed off, and the command said that a restart activates it.
+- Root cause: `hachi mcp remove` left the server's `enabled = false` table in `settings.toml`, and `hachi mcp add` didn't look for one.
+- Fix: Removing a server that has a file of its own removes its table too.
+  Adding a server that is turned off says so, and how to turn it on.
+  A table that turns a bundled server off still stays.
+- Avoid: Before a command promises what the next start does, check the settings that decide it.
+- Locked by: `tests/unit/cli/test_disabled_mcp_server.py`.
+
+### BB-608: The guide described project settings that Hachi never read
+
+- Symptom: The guide and `settings.example.toml` said that `<project>/.hachi/settings.toml` overrides your own settings.
+  A provider or a spending cap in that file had no effect, and nothing said so.
+- Root cause: `load_effective_config` takes a `project_dir`, and no command passes one.
+- Fix: The texts say that Hachi doesn't read that file.
+  The provider and the caps are the user's choice, not a project's.
+- Avoid: Describe a setting only after you have seen it change what a command does.
+- Locked by: `test_a_project_does_not_choose_the_provider`.
+  It passed before the change too, because only the texts were wrong.
+
+### BB-609: Hachi offered to stop saving conversations and still saved them
+
+- Symptom: With `memory.enable_session_history = false`, every conversation was still stored and could be searched.
+  The agent's settings tool offered the setting, and the terminal UI showed "session history off".
+- Root cause: No code reads the setting.
+  Resuming, search, turn ids, session owners, and the web UI's list all need the saved conversation, so it can't be skipped alone.
+- Fix: The guide says that the setting has no effect and how to delete conversations.
+  The agent isn't offered the key and gets that answer if it sets it anyway, and the terminal UI doesn't show it.
+- Avoid: Offer a switch only when code reads it, above all one for privacy.
+- Locked by: `tests/unit/tools/test_history_setting_has_no_effect.py`.
+
+### BB-610: Commands saved values that could not work
+
+- Symptom: `hachi config-set` said "Set" for an empty model, `max_tokens 0`, and an address such as `not a url`, and the next chat failed.
+  `hachi schedule add --deliver-to webhok`, or `webhook` without an address, was accepted, and each run dropped its result.
+  `hachi secrets --set A=1 --delete B` ignored the `--set`, `hachi set KEY=` said "Saved", `hachi setup --tier bogus` was saved as `lightning`, and `--permission-tier bogus` ended in a traceback.
+- Root cause: Each command took the text as it was, and only the code that used the value later could tell that it was wrong.
+- Fix: `config-set` checks the model, the token limit, and the address, which it reads as setup does.
+  `Scheduler.add` refuses a delivery that would drop the result, also when the agent makes the schedule, and `hachi schedule add` refuses a `--webhook-url` that has no use.
+  The setup tiers are choices of the options, and the two commands for secrets refuse what they would ignore.
+  Nothing is saved when a value is refused.
+- Avoid: Check a value where it enters, and refuse an option that you would ignore.
+- Locked by: `tests/unit/cli/test_refused_values.py`.

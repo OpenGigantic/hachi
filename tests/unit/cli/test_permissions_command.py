@@ -1,0 +1,119 @@
+"""`hachi permissions` does everything it was asked to, or says why it did nothing."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from click.testing import Result
+from typer.testing import CliRunner
+
+from hachi.cli.main import app
+from hachi.core.config import get_hachi_paths, save_permission_tier
+from hachi.core.security import PermissionGate
+
+pytestmark = pytest.mark.usefixtures("isolated_hachi_home")
+
+
+def _permissions(*options: str, answers: str = "") -> Result:
+    return CliRunner().invoke(app, ["permissions", *options], input=answers)
+
+
+def _gate() -> PermissionGate:
+    return PermissionGate(get_hachi_paths().permissions_file)
+
+
+def _reads(folder: Path) -> bool:
+    return bool(_gate().check_path(str(folder / "a.txt"), "read").allowed)
+
+
+@pytest.fixture
+def work(tmp_path: Path) -> Path:
+    return tmp_path / "work"
+
+
+@pytest.fixture
+def private(work: Path) -> Path:
+    """A folder inside *work*, so only a block keeps Hachi out of it."""
+    return work / "private"
+
+
+def test_every_option_is_applied(work: Path, private: Path) -> None:
+    """BB-606: --allow with --block saved only the first, and said nothing of the other."""
+    save_permission_tier("sandbox")
+
+    result = _permissions("--tier", "guided", "--allow", str(work), "--block", str(private))
+
+    assert result.exit_code == 0, result.output
+    assert _gate().tier == "guided"
+    assert _reads(work)
+    assert not _reads(private)
+
+
+def test_a_wrong_tier_changes_nothing(work: Path) -> None:
+    save_permission_tier("guided")
+    before = get_hachi_paths().permissions_file.read_bytes()
+
+    result = _permissions("--tier", "bogus", "--allow", str(work))
+
+    assert result.exit_code == 1
+    assert get_hachi_paths().permissions_file.read_bytes() == before
+
+
+def test_a_reset_with_another_option_is_refused(work: Path) -> None:
+    save_permission_tier("guided")
+    before = get_hachi_paths().permissions_file.read_bytes()
+
+    result = _permissions("--reset", "--allow", str(work), answers="1\n")
+
+    assert result.exit_code == 2
+    assert "--reset" in result.output
+    assert get_hachi_paths().permissions_file.read_bytes() == before
+
+
+def test_a_reset_that_was_stopped_changes_nothing(work: Path) -> None:
+    """BB-606: --reset deleted the blocked folders before the first question."""
+    save_permission_tier("unrestricted")
+    _permissions("--block", str(work))
+
+    stopped = _permissions("--reset", answers="")
+
+    assert stopped.exit_code == 1
+    assert _gate().tier == "unrestricted"
+    assert not _reads(work)
+
+
+def test_a_reset_that_cannot_be_saved_keeps_the_rules(work: Path) -> None:
+    """BB-606: the old rules were gone when settings.toml refused the new tier."""
+    save_permission_tier("unrestricted")
+    _permissions("--block", str(work))
+    before = get_hachi_paths().permissions_file.read_bytes()
+    get_hachi_paths().global_config_toml.write_text("[agent\n", encoding="utf-8")
+
+    result = _permissions("--reset", answers="1\n")
+
+    assert isinstance(result.exception, SystemExit)
+    assert result.exit_code == 1
+    assert "settings.toml" in "".join(result.output.split())
+    assert get_hachi_paths().permissions_file.read_bytes() == before
+
+
+def test_a_finished_reset_starts_from_scratch(work: Path) -> None:
+    save_permission_tier("unrestricted")
+    _permissions("--block", str(work))
+
+    result = _permissions("--reset", answers="3\n")
+
+    assert result.exit_code == 0, result.output
+    assert _reads(work)
+
+
+@pytest.mark.parametrize("option", ["--allow", "--block"])
+def test_a_folder_that_was_not_saved_is_a_failure(work: Path, option: str) -> None:
+    """BB-606: a script that blocked a folder got exit status 0, and nothing was blocked."""
+    get_hachi_paths().permissions_file.unlink(missing_ok=True)
+
+    result = _permissions(option, str(work))
+
+    assert result.exit_code == 1
+    assert "hachi permissions --reset" in " ".join(result.output.split())

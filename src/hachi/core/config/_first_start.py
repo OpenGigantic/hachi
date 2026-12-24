@@ -9,29 +9,41 @@ from __future__ import annotations
 import tomllib
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.config._settings import ProviderSettings
+from hachi.core.config._loader import _deep_merge, load_effective_config
+from hachi.core.config._paths import get_hachi_paths
+from hachi.core.config._settings import ProviderSettings, default_config
 from hachi.core.config._settings_problems import SettingsFileError, load_settings
 from hachi.core.security import generate_permissions_og
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Mapping
     from pathlib import Path
 
     from hachi.core.config._paths import HachiPaths
     from hachi.core.config._settings import PermissionTier, ResolvedConfig
 
 # A start records "lightning" when it sets Hachi up by itself. The guided setup records
-# another tier, so the same provider table is a choice when it comes from there.
+# another tier, so the same provider table is a choice when it comes from there. Its steps
+# stay recorded when a later setup keeps the provider and names the tier "lightning".
 _AUTOMATIC_SETUP_TIERS = (None, "lightning")
+_GUIDED_STEP = "memory"
+
+_NEXT_STEP = (
+    "Hachi calls no model until this is fixed. Check your settings with hachi config-validate."
+)
 
 # Models that earlier versions wrote when nobody had chosen one (BB-478).
 _EARLIER_DEFAULT_MODELS = ("claude-haiku-4-5",)
 
 
-def load_saved_settings(paths: HachiPaths) -> ResolvedConfig:
+def load_saved_settings(
+    paths: HachiPaths | None = None, overrides: Mapping[str, Any] | None = None
+) -> ResolvedConfig:
     """Read the user's settings file by itself, without environment variables.
 
     Args:
-        paths: The Hachi folders to use.
+        paths: The Hachi folders to use. Defaults to the platform folders.
+        overrides: Values that go before the ones in the file.
 
     Returns:
         The saved settings, with the default for everything the file leaves out.
@@ -39,12 +51,42 @@ def load_saved_settings(paths: HachiPaths) -> ResolvedConfig:
     Raises:
         SettingsFileError: If the file can't be parsed or holds an invalid value.
     """
-    saved = _read_table(paths.global_config_toml)
-    return load_settings(saved, {str(paths.global_config_toml): saved})
+    settings_file = (paths or get_hachi_paths()).global_config_toml
+    saved = _read_table(settings_file)
+    defaults = default_config().model_dump(include={"capabilities"})
+    merged = _deep_merge(_deep_merge(defaults, saved), dict(overrides or {}))
+    return load_settings(
+        merged, {str(settings_file): saved, "The command's options": overrides or {}}
+    )
+
+
+def load_usable_config(paths: HachiPaths | None = None) -> ResolvedConfig:
+    """Return the effective settings for something that calls a model or spends money.
+
+    ``load_effective_config`` goes on with the defaults when the file can't be parsed. They
+    name another provider and no spending caps, so a chat must not start on them (BB-605).
+
+    Args:
+        paths: The Hachi folders to use. Defaults to the platform folders.
+
+    Raises:
+        SettingsFileError: If the file can't be parsed, or if a source holds a value that
+            Hachi can't use. The message says what to do next.
+    """
+    paths = paths or get_hachi_paths()
+    try:
+        _read_table(paths.global_config_toml)
+        return load_effective_config(paths=paths)
+    except SettingsFileError as exc:
+        raise SettingsFileError(f"{exc.detail}\n{_NEXT_STEP}", exc.problems) from exc
 
 
 def has_chosen_provider(
-    paths: HachiPaths, project_dir: Path | None = None, *, setup_tier: str | None = None
+    paths: HachiPaths,
+    project_dir: Path | None = None,
+    *,
+    setup_tier: str | None = None,
+    steps: Collection[str] = (),
 ) -> bool:
     """Whether a settings file holds a provider that automatic setup must not replace.
 
@@ -56,6 +98,7 @@ def has_chosen_provider(
         paths: The Hachi folders to use.
         project_dir: A project whose own settings file counts too.
         setup_tier: The setup tier recorded for this home, or None if setup never ran.
+        steps: The setup steps recorded for this home.
     """
     try:
         saved = _read_table(paths.global_config_toml).get("provider")
@@ -66,7 +109,8 @@ def has_chosen_provider(
         )
     except SettingsFileError:
         return True
-    if saved and setup_tier in _AUTOMATIC_SETUP_TIERS and _is_written_by_default(saved):
+    was_automatic = setup_tier in _AUTOMATIC_SETUP_TIERS and _GUIDED_STEP not in steps
+    if saved and was_automatic and _is_written_by_default(saved):
         return bool(local)
     return bool(saved or local)
 

@@ -6,7 +6,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
 from rich.prompt import Prompt
@@ -21,9 +21,9 @@ from hachi.cli.wizard._providers import (
     PROVIDER_CATALOG,
     _build_provider_options,
     _configured_provider_for_quickstart,
-    _normalize_base_url,
     _prompt_custom_endpoint,
     _provider_label,
+    normalize_base_url,
 )
 from hachi.cli.wizard._screen import _SetupScreen
 from hachi.core.config import (
@@ -31,14 +31,18 @@ from hachi.core.config import (
     OnboardingService,
     ProviderProbeResult,
     default_api_key_env_for,
+    find_chosen_provider,
     find_ready_provider,
     get_hachi_paths,
-    load_effective_config,
+    load_saved_settings,
     parse_cost_cap,
     permissions_in_force,
     probe_provider_connection,
 )
 from hachi.core.security import TIER_DESCRIPTIONS
+
+if TYPE_CHECKING:
+    from hachi.core.config import ProviderSettings
 
 SAFETY_OPTIONS: tuple[SelectOption, ...] = (
     SelectOption(
@@ -86,6 +90,8 @@ class _SafetyChoice:
 
     tier: str
     allowed_paths: list[str] | None
+    is_new: bool = True
+    """Whether the person chose it now, instead of the tier in force before."""
 
 
 def run_guided_setup(
@@ -211,13 +217,14 @@ def _starting_limits(inputs: _SetupInputs, tier: str | None) -> tuple[_SafetyCho
     with no limit.
     """
     chosen_tier = _parse_tier(tier)
-    if not chosen_tier and inputs.paths.permissions_file.exists():
+    is_new = bool(chosen_tier) or not inputs.paths.permissions_file.exists()
+    if not is_new:
         chosen_tier = permissions_in_force(paths=inputs.paths).tier
     if not inputs.paths.global_config_toml.exists():
-        return _SafetyChoice(chosen_tier or "guided", None), None
-    config = load_effective_config(paths=inputs.paths)
+        return _SafetyChoice(chosen_tier or "guided", None, is_new), None
+    config = load_saved_settings(inputs.paths)
     return (
-        _SafetyChoice(chosen_tier or str(config.permissions.tier), None),
+        _SafetyChoice(chosen_tier or str(config.permissions.tier), None, is_new),
         config.limits.max_session_cost_usd,
     )
 
@@ -286,17 +293,12 @@ def _choose_provider(
     if base_url:
         chosen_kind = _provider_at_an_address(chosen_kind)
 
-    # Only offer "keep current" for the plain interactive flow. An explicit
-    # --provider/--model/--base-url means the caller wants to change those.
-    current_provider = (
-        _configured_provider_for_quickstart(inputs.service, inputs.paths)
-        if not chosen_kind and not inputs.model and not base_url and not inputs.yes
-        else None
-    )
-
+    current_provider = None if chosen_kind else _find_current_provider(inputs)
     model: str | None = None
     if not chosen_kind:
-        if inputs.yes:
+        if inputs.yes and current_provider is not None:
+            chosen_kind = KEEP_CURRENT_PROVIDER
+        elif inputs.yes:
             best = find_ready_provider(inputs.service) or {"kind": "anthropic"}
             chosen_kind, model = best["kind"], best.get("model")
             console.print(f"  [green]✓[/green] Auto-selected [bold]{chosen_kind}[/bold]")
@@ -318,12 +320,12 @@ def _choose_provider(
         chosen_kind = str(kept_provider.kind)
         console.print(
             f"  [green]✓[/green] Keeping [bold]{chosen_kind}[/bold] "
-            f"([cyan]{kept_provider.model}[/cyan])"
+            f"([cyan]{inputs.model or kept_provider.model}[/cyan])"
         )
 
     # "Custom / self-hosted" is collected here, then folded into the ordinary
     # openai-compatible flow so the rest of setup is identical.
-    custom_base_url = _normalize_base_url(base_url) if base_url else None
+    custom_base_url = normalize_base_url(base_url) if base_url else None
     if chosen_kind == CUSTOM_ENDPOINT_KIND:
         custom_base_url, model = _resolve_custom_endpoint(inputs, base_url)
         chosen_kind = "openai-compatible"
@@ -334,6 +336,19 @@ def _choose_provider(
         custom_base_url=custom_base_url,
         model=model,
     )
+
+
+def _find_current_provider(inputs: _SetupInputs) -> ProviderSettings | None:
+    """Return the provider to keep or to offer first, for a person who named none.
+
+    With ``--yes``, that is the one the person chose before (BB-604). The menu offers a
+    provider only if it can answer, and not to someone who named a model.
+    """
+    if inputs.yes:
+        return find_chosen_provider(inputs.service)
+    if inputs.model:
+        return None
+    return _configured_provider_for_quickstart(inputs.service, inputs.paths)
 
 
 def _provider_at_an_address(kind: str) -> str:
@@ -355,7 +370,7 @@ def _provider_at_an_address(kind: str) -> str:
 def _resolve_custom_endpoint(inputs: _SetupInputs, base_url: str | None) -> tuple[str, str | None]:
     """Take the custom endpoint from --base-url, or ask for it."""
     if base_url:
-        return _normalize_base_url(base_url), (inputs.model or "").strip() or None
+        return normalize_base_url(base_url), (inputs.model or "").strip() or None
     if inputs.yes:
         raise ValueError(
             "The custom provider needs an endpoint. Pass --base-url, e.g. "
@@ -426,9 +441,10 @@ def _save_setup(
     """Write the provider, safety tier, folders, and spending limit in one plan."""
     answers: dict[str, Any] = {
         "provider": _build_provider_payload(choice, connection),
-        "permission_tier": safety.tier,
         "limits": {"max_session_cost_usd": session_cap},
     }
+    if safety.is_new:
+        answers["permission_tier"] = safety.tier
     if safety.allowed_paths is not None:
         answers["allowed_paths"] = safety.allowed_paths
 
@@ -439,31 +455,24 @@ def _save_setup(
 def _build_provider_payload(choice: _ProviderChoice, connection: _Connection) -> dict[str, Any]:
     """Build the provider section that the setup plan writes to settings.toml."""
     if choice.kept is not None:
-        # Preserve the exact credential wiring (custom env var + secret-store ref)
-        # instead of replacing it with the kind's conventional OPENAI_API_KEY.
-        provider_payload = {
-            "kind": connection.kind,
-            "model": connection.model,
-            "api_key_env": getattr(choice.kept, "api_key_env", None),
-            "api_key_ref": getattr(choice.kept, "api_key_ref", None),
-        }
-    else:
-        conventional_env = default_api_key_env_for(connection.kind) or None
-        if connection.is_custom:
-            # Only claim the conventional OPENAI_API_KEY when the user actually gave a
-            # key. Otherwise a keyless local server would inherit a real OpenAI key that
-            # happens to be exported in their environment.
-            conventional_env = conventional_env if connection.entered_key else None
+        # Setup keeps every field that a plan leaves out: the address, the key's name, and
+        # the headers.
+        return {"model": connection.model}
+    conventional_env = default_api_key_env_for(connection.kind) or None
+    if connection.is_custom:
+        # Only claim the conventional OPENAI_API_KEY when the user actually gave a
+        # key. Otherwise a keyless local server would inherit a real OpenAI key that
+        # happens to be exported in their environment.
+        conventional_env = conventional_env if connection.entered_key else None
 
-        provider_payload = {
-            "kind": connection.kind,
-            "model": connection.model,
-            "api_key_env": conventional_env,
-            # A key for any address but the provider's own is found only by reference.
-            "api_key_ref": conventional_env if connection.entered_key else None,
-        }
-    provider_payload["base_url"] = connection.base_url
-    return provider_payload
+    return {
+        "kind": connection.kind,
+        "model": connection.model,
+        "api_key_env": conventional_env,
+        # A key for any address but the provider's own is found only by reference.
+        "api_key_ref": conventional_env if connection.entered_key else None,
+        "base_url": connection.base_url,
+    }
 
 
 def _ask_next_action(inputs: _SetupInputs, *, can_customize: bool = False) -> str:

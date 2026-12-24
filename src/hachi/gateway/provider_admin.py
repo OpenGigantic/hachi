@@ -1,7 +1,7 @@
 """Provider admin: pure config-layer functions for multi-provider management.
 
 Exposed via GatewayControlPlane injected handlers; called by FastAPI routes.
-All persistence goes through load_effective_config / write_global_config (no
+All persistence goes through load_effective_config / edit_saved_settings (no
 direct file I/O here).  Secrets are stored via CredentialVault, never in the
 config file.
 """
@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import threading
 from typing import Any, get_args
 
 import httpx
@@ -21,9 +20,10 @@ from hachi.core.config import (
     ProviderSettings,
     RoutingSettings,
     default_api_key_env_for,
+    edit_saved_settings,
     load_effective_config,
     read_env,
-    write_global_config,
+    use_provider_in_force,
 )
 from hachi.core.llm import BUNDLED_MODEL_DEFAULTS, Capability, RoutingPolicy
 from hachi.core.security import CredentialVault, ValidationResult, create_default_secret_store
@@ -48,10 +48,6 @@ from hachi.gateway.provider_routing import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Lock protecting all load→mutate→write critical sections to prevent lost-update
-# races between concurrent callers (e.g. two simultaneous PUT /config/providers).
-_CONFIG_LOCK = threading.Lock()
 
 # All valid provider kinds (derived from the Literal type so settings.py stays canonical)
 _VALID_KINDS: frozenset[str] = frozenset(get_args(ProviderKind))
@@ -163,8 +159,9 @@ def add_or_update_provider(name: str, spec: dict[str, Any]) -> dict[str, Any]:
     )
     raw_api_key: str = str(spec.get("api_key") or "").strip()
 
-    with _CONFIG_LOCK:
-        config = load_effective_config()
+    with edit_saved_settings() as config:
+        if name == "__primary__":
+            use_provider_in_force(config)
         previous = find_saved_provider(config, name)
         ps = merge_provider_form(previous, form)
 
@@ -199,7 +196,6 @@ def add_or_update_provider(name: str, spec: dict[str, Any]) -> dict[str, Any]:
                 config.providers = {}
             config.providers[name] = ps
 
-        write_global_config(config)
     return _mask_provider(name, ps)
 
 
@@ -226,8 +222,7 @@ def remove_provider(name: str) -> dict[str, Any]:
     if not re.match(r"^[A-Za-z0-9_-]+$", name):
         raise ValueError("provider name must be alphanumeric/_/- only")
 
-    with _CONFIG_LOCK:
-        config = load_effective_config()
+    with edit_saved_settings() as config:
         if name not in (config.providers or {}):
             raise ValueError(f"provider {name!r} not found")
 
@@ -243,7 +238,6 @@ def remove_provider(name: str) -> dict[str, Any]:
         except Exception:
             pass
 
-        write_global_config(config)
     return {"ok": True, "name": name}
 
 
@@ -299,9 +293,7 @@ def set_routing(default_model: str, capabilities: dict[str, list[str]]) -> dict[
     Returns:
         The new get_routing() snapshot.
     """
-    with _CONFIG_LOCK:
-        config = load_effective_config()
-
+    with edit_saved_settings() as config:
         # Validate capability keys
         valid_cap_names = {c.value for c in Capability}
         filtered: dict[str, list[str]] = {}
@@ -316,11 +308,11 @@ def set_routing(default_model: str, capabilities: dict[str, list[str]]) -> dict[
             config.routing = RoutingSettings()
 
         # The form shows the provider's model when the settings name no default (BB-548).
+        shown = load_effective_config().provider.model
         default = default_model.strip() or config.routing.default_model
-        config.routing.default_model = None if default == config.provider.model else default
+        config.routing.default_model = None if default == shown else default
         config.routing.capabilities = filtered
 
-        write_global_config(config)
     return get_routing()
 
 
