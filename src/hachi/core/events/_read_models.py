@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from hachi.core.events._taxonomy import (
+    JOB_RETRY,
     SESSION_CHAT_COMPLETED,
     SESSION_CHAT_FAILED,
     SESSION_CHAT_STARTED,
@@ -224,8 +225,10 @@ def advance_activity(
         SESSION_CHAT_FAILED,
         "job.completed",
         "job.failed",
+        JOB_RETRY,
     ):
-        # A finished background job (success OR failure) returns activity to idle.
+        # A finished background job (success OR failure) returns activity to idle, and so
+        # does one that waits for its next try.
         # A failed job is already surfaced via the warn counter and the jobs snapshot;
         # it must NOT flip the main activity status to "Failed", or a successful chat
         # turn would render the whole session as failed. Only a real boot failure
@@ -379,7 +382,7 @@ class RuntimeReadModelStore:
                     status="running",
                 )
 
-            if event.name == "job.completed":
+            if event.name in ("job.completed", JOB_RETRY):
                 job_id = str(event.payload.get("job_id", "job:unknown"))
                 current = self._jobs.get(job_id)
                 self._jobs[job_id] = JobSnapshot(

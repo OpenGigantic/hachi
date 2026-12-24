@@ -1128,7 +1128,7 @@
           "sessions"
         ],
         "summary": "Cleanup Empty Sessions",
-        "description": "Delete all empty sessions (no messages) from the SQLite store.\n\nSafe to call at any time. Sessions that are still booting (in memory with\nno messages yet) are not affected, because they have no database row yet.\n\nReturns:\n    ``{\"removed\": <count>}``, the number of rows deleted.",
+        "description": "Delete all empty sessions (no messages) from the SQLite store.\n\nSafe to call at any time. A session that is open is not affected, also if its first\nmessage is still to come.\n\nReturns:\n    ``{\"removed\": <count>}``, the number of rows deleted.",
         "operationId": "cleanup_empty_sessions_sessions_cleanup_empty_post",
         "responses": {
           "200": {

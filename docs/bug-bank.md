@@ -7601,7 +7601,143 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: The log of a turn kept the whole text of each digest that the turn recalled.
   Past messages were logged by their ids already.
 - Fix: Digests are logged by their ids too.
-  A deletion also removes the texts that an older version logged.
+  A deletion also removes the digest of the deleted conversation where an older version logged its text.
 - Avoid: A log that copies a text needs an owner who deletes the copy.
   Log the id.
-- Locked by: `test_a_deleted_conversation_is_not_in_what_another_one_recalled`, `test_a_deletion_removes_the_digests_that_an_older_version_logged`.
+- Locked by: `test_a_deleted_conversation_is_not_in_what_another_one_recalled`, `test_a_deletion_removes_the_digest_that_an_older_version_logged`.
+
+### BB-726: The page for rating answers showed ids for what they had recalled
+
+- Symptom: The Review page showed labels such as `turn:12` below an answer.
+- Root cause: The log names a past message by its id, so that its text goes away with its chat.
+  The page printed every entry of the log as it was.
+  With BB-725, the ids of summaries would have come on top.
+- Fix: The page says how many earlier messages and chats an answer recalled, and shows the text of facts as before.
+- Avoid: When a log changes from a text to an id, change the places that show it too.
+- Locked by: `InteractionCard.test.tsx` ("counts past messages and chats, and shows the text of facts").
+
+### BB-727: The session cap started again each time a scheduled run woke
+
+- Symptom: A scheduled run waited for a time or an approval, went on, and waited again.
+  `limits.max_session_cost_usd` never stopped it, however much the whole run cost.
+- Root cause: A run that goes on gets a new agent.
+  It took along how much of the token ceiling the run had used, but not its tokens and its cost.
+- Fix: A waiting run also saves its tokens and its cost, and the caps of the next agent start from them.
+- Avoid: When a task moves to another agent, list every counter that a limit reads, and move each of them.
+- Locked by: `test_a_cap_counts_all_that_a_run_did_before_it_waited`, `test_a_cap_counts_an_attempt_that_was_stopped`.
+
+### BB-728: After a stop, a scheduled run forgot what it had already done
+
+- Symptom: A woken run sent a mail, and then a stop, a cap, or a failed call cut it off.
+  At the next wake, the model didn't know about the mail, so it could send the mail twice.
+- Root cause: A run's own messages were noted only when it waited.
+  An attempt that something cut off noted nothing.
+- Fix: Each turn of the run is noted, and the run is saved after every attempt.
+- Avoid: Save the state of a task where an attempt ends, not only where it ends well.
+- Locked by: `test_the_next_attempt_knows_what_the_stopped_one_did`, `test_an_attempt_that_was_stopped_before_it_said_anything_can_be_repeated`.
+
+### BB-729: Facts of a deleted conversation stayed in the logs of other chats
+
+- Symptom: You deleted a conversation together with the facts it had taught.
+  `GET /interactions` still showed the text of a fact, if another chat had recalled it.
+- Root cause: The log of a turn holds the text of each fact that the turn recalled.
+  Forgetting one fact cleaned the log, but deleting a conversation with its facts didn't.
+- Fix: Both clean the log, also of the older versions of a fact.
+- Avoid: When two commands delete the same thing, give them one function that knows every copy.
+- Locked by: `test_a_conversation_deleted_with_its_facts_is_not_in_what_another_one_recalled`, `test_a_fact_that_another_conversation_replaced_goes_with_its_own_from_the_log`.
+
+### BB-730: A task that waited for a free place was listed as running
+
+- Symptom: All chats were busy, so a woken task waited for a place.
+  `GET /jobs/active` listed it as running.
+  Its chat got a new event every 2 seconds, which pushed the older events out of the chat's list.
+- Root cause: The worker reported a start each time it looked for a place, and never the end of that look.
+  A failed job that waited for its next try stayed in the list of running jobs too.
+- Fix: The worker reports the first look and that the task waits, and is silent until the task ends.
+  A job that waits for its next try isn't listed as running.
+- Avoid: Each "started" event needs an event that ends it, on every path.
+- Locked by: `test_a_job_that_waits_for_its_turn_is_not_listed_as_running`, `test_a_job_that_failed_is_not_listed_as_running_until_its_next_try`.
+
+### BB-731: A conversation deleted during `hachi schedule run-now` came back in part
+
+- Symptom: You deleted a schedule's conversation while `hachi schedule run-now` or `run-due` was doing the run.
+  The task and the answer stayed in the memory files and in the log.
+- Root cause: The end of a turn saves a log entry and a digest.
+  The gateway cleans them up when the conversation is gone, but these two commands didn't.
+- Fix: The commands clean up in the same way.
+- Avoid: Look for every place that starts an agent when you add a step to an agent's end.
+- Locked by: `test_a_conversation_deleted_during_its_run_stays_deleted`.
+
+### BB-732: A chat never saved again after another program had locked the database
+
+- Symptom: Another program wrote to `sessions.db` for a long time.
+  From then on, every answer of a chat ended with "Hachi couldn't save this message", although the lock was gone.
+  The daily spending cap also counted too little.
+- Root cause: A write that failed left its transaction open.
+  Such a transaction keeps the database as it was, and once another connection has written, SQLite refuses each later write.
+- Fix: The lock that guards the connection undoes a change that fails.
+  Messages that wait to be committed stay.
+- Avoid: Whoever starts a transaction ends it, also after an error.
+  Do that in the one place that every write goes through.
+- Locked by: `test_a_store_saves_again_after_the_database_was_locked`, `test_a_write_that_fails_keeps_the_messages_before_it`.
+
+### BB-733: After `hachi restore`, a running gateway kept reading the old database
+
+- Symptom: You restored a backup while the gateway was running.
+  The list still showed the old chats, new chats didn't appear in it, and soon no chat could be opened.
+- Root cause: The gateway keeps its connection to the saved chats open.
+  It opened another one only when the path of the file changed, and a restore puts another file at the same path.
+- Fix: The gateway checks whether it is still the same file.
+  The question before a restore also says to stop Hachi first.
+- Avoid: A path doesn't identify a file.
+  Compare the file itself when you keep it open.
+- Locked by: `test_a_running_gateway_has_the_chats_of_the_backup`, `test_a_running_gateway_starts_a_new_database_when_the_old_one_is_deleted`.
+
+### BB-734: A scheduled run that was starting kept the old permission tier
+
+- Symptom: You chose a stricter tier at the moment when a scheduled run started.
+  The whole run still had the wider one.
+- Root cause: The run's agent had read the settings already.
+  Chats start another agent in that case (BB-719), but schedules didn't.
+- Fix: They do too.
+- Avoid: When you fix a race in one place that starts agents, look at each of the others.
+- Locked by: `test_a_scheduled_run_that_starts_while_the_tier_is_saved_has_the_new_one`.
+
+### BB-735: The cleanup of empty chats deleted an open one
+
+- Symptom: `POST /sessions/cleanup-empty` ran while a chat was open that had no message yet.
+  None of its later answers could be saved, and the chat never appeared in the list.
+- Root cause: The cleanup took every chat without messages for an abandoned one.
+- Fix: It leaves a chat alone that any Hachi process has open.
+- Avoid: "Has no messages" can mean "not yet".
+  Ask who has it open before you delete it.
+- Locked by: `test_the_cleanup_of_empty_chats_spares_an_open_one`.
+
+### BB-736: A chat that was opening missed a change of the tool servers
+
+- Symptom: You turned off or deleted a tool server while a chat was opening.
+  The chat could still use its tools.
+  A server that you added at that moment was missing in the chat.
+- Root cause: The change was applied to the chats that were open, and the agent of this one had read the old settings already.
+- Fix: Such an agent is replaced before a message can reach it, as after any other change of the settings.
+- Avoid: Every change of a setting has to raise the settings number.
+- Locked by: `test_a_chat_that_opens_while_a_tool_server_changes_has_the_change`.
+
+### BB-737: `hachi run --resume` could begin an empty conversation
+
+- Symptom: You resumed a conversation and saved a setting while it opened.
+  Hachi didn't remember anything of the conversation.
+- Root cause: The second agent resumed what the first one had, which was a new conversation without messages.
+- Fix: The second agent resumes the same conversation as the first.
+- Avoid: To repeat a step, use its original input, not what the first try made of it.
+- Locked by: `test_the_conversation_to_resume_is_kept_when_a_setting_is_saved_during_the_start`.
+
+### BB-738: A stricter tier was reported as saved, but an open chat kept the wider one
+
+- Symptom: The agent of an open chat couldn't restart after you chose a stricter tier.
+  The answer was still a success, and the chat could do what it could before.
+- Root cause: A failed restart keeps the old agent, so that the chat stays usable.
+  Only the log said so.
+- Fix: The answer is an error, which says that the change is saved and how many chats didn't get it.
+- Avoid: When a change of what Hachi may do is applied only in part, tell the user.
+- Locked by: `test_a_tier_that_an_open_chat_did_not_get_is_not_reported_as_saved_for_it`.

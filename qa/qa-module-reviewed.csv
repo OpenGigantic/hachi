@@ -640,3 +640,5 @@ tests/integration/test_long_resting_chats.py,API & Gateway
 tests/unit/core/memory/test_restored_conversation.py,Memory & Context
 tests/integration/test_scheduled_waits.py,Jobs & Scheduling
 tests/unit/core/sessions/test_store_closes.py,Persistence & Data Integrity
+tests/integration/test_replaced_database.py,Persistence & Data Integrity
+tests/unit/core/sessions/test_failed_writes.py,Persistence & Data Integrity

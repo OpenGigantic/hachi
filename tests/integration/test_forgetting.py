@@ -266,7 +266,7 @@ def test_a_deleted_conversation_is_not_in_what_another_one_recalled(
     assert _files_with_the_secret(isolated_hachi_home) == []
 
 
-def test_a_deletion_removes_the_digests_that_an_older_version_logged(
+def test_a_deletion_removes_the_digest_that_an_older_version_logged(
     isolated_hachi_home: Path, model: ModelServer, stores: Stores
 ) -> None:
     """BB-725: 0.4.0 logged the text of each digest that a turn recalled."""
@@ -275,14 +275,50 @@ def test_a_deletion_removes_the_digests_that_an_older_version_logged(
         saved = _tell(gateway)
         model.answer, model.title = "I don't know.", "A question"
         other = _tell(gateway, "How are you?")
-        hits = [OTHER_FACT, f"Episode: 1 turn(s)\n- User: {MESSAGE}", "turn:1"]
+        fact = "Episode: 12 of the podcast is recorded on Friday."
+        kept = [
+            OTHER_FACT,
+            fact,
+            "Episode: 1 turn(s)\n- User: How are you?\n  Agent: Fine",
+            "turn:1",
+        ]
+        digest = (
+            f"Episode: 2 turn(s)\n- User: {MESSAGE}\n  Agent: Noted.\n- User: Bye\n  Agent: Bye"
+        )
         stores.sessions.log_interaction(
-            session_id=other, turn_id="t", user_input="Hi", agent_output="Hi", memory_hits=hits
+            session_id=other,
+            turn_id="t",
+            user_input="Hi",
+            agent_output="Hi",
+            memory_hits=[digest, *kept],
         )
 
         gateway.http.delete(f"/sessions/{saved}").raise_for_status()
 
-    assert json.loads(_recalled()[-1]) == [OTHER_FACT, "turn:1"]
+    assert json.loads(_recalled()[-1]) == kept
+    assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+def test_a_conversation_deleted_with_its_facts_is_not_in_what_another_one_recalled(
+    isolated_hachi_home: Path, model: ModelServer, stores: Stores
+) -> None:
+    """BB-729: the log of the other conversation's turn kept the text of the fact."""
+    with run_gateway() as gateway:
+        saved = _tell(gateway)
+        model.answer, model.title, model.facts = "I don't know.", "A question", {}
+        other = _tell(gateway, "Which locker word should you please keep in mind?")
+        stores.sessions.log_interaction(
+            session_id=other,
+            turn_id="t",
+            user_input="Hi",
+            agent_output="Hi",
+            memory_hits=[OTHER_FACT, FACT],
+        )
+
+        answer = gateway.http.delete(f"/sessions/{saved}", params={"with_facts": True})
+        answer.raise_for_status()
+
+    assert json.loads(_recalled()[-1]) == [OTHER_FACT]
     assert _files_with_the_secret(isolated_hachi_home) == []
 
 

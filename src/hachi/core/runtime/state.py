@@ -47,7 +47,7 @@ class WaitCondition(BaseModel):
 
 
 class ScheduledRun(BaseModel):
-    """Which part of a conversation belongs to one run of a schedule.
+    """Which part of a conversation belongs to one run of a schedule, and what it has used.
 
     All runs of a schedule are saved in one conversation. A run that waits goes on with its
     own turns, and not with those of the other runs (BB-721).
@@ -58,6 +58,9 @@ class ScheduledRun(BaseModel):
     schedule_id: str
     turns: tuple[str, ...] = Field(default=(), description="Its turns so far, oldest first")
     request_tokens: int = Field(default=0, description="What it has used of the token ceiling")
+    total_tokens: int = Field(default=0, description="All its tokens, which the caps count")
+    cost_usd: float = Field(default=0.0, description="What it has cost, which the caps count")
+    task_id: str = Field(default="", description="The waiting task that it goes on from")
 
 
 class RunState(BaseModel):
@@ -76,7 +79,7 @@ class RunState(BaseModel):
     def scheduled(self) -> ScheduledRun | None:
         """The run of a schedule that this one carries on, or None for the task of a chat."""
         saved = self.payload.get("scheduled")
-        return ScheduledRun.model_validate(saved) if saved else None
+        return ScheduledRun.model_validate({**saved, "task_id": self.run_id}) if saved else None
 
     def moved_to(self, status: RunStatus, detail: str = "") -> RunState:
         """Return this run as it is from now on.

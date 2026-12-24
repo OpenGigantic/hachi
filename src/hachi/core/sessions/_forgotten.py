@@ -116,19 +116,20 @@ def drop_recalled(conn: sqlite3.Connection, texts: list[str]) -> None:
     """Remove what earlier turns recalled from the log, where it repeats one of *texts*."""
     for text in filter(None, texts):
         conn.execute(
-            "UPDATE interaction_log SET memory_hits = '[]' WHERE EXISTS"
-            " (SELECT 1 FROM json_each(memory_hits) WHERE instr(value, ?) > 0)",
+            "UPDATE interaction_log SET memory_hits = (SELECT json_group_array(value)"
+            " FROM json_each(memory_hits) WHERE instr(value, ?1) = 0)"
+            " WHERE EXISTS (SELECT 1 FROM json_each(memory_hits) WHERE instr(value, ?1) > 0)",
             (text,),
         )
 
 
-def drop_digests(conn: sqlite3.Connection) -> None:
-    """Remove the digests from what earlier turns recalled.
+def read_logged_digests(conn: sqlite3.Connection) -> list[str]:
+    """Return the digests that earlier turns recalled, if the log has their text.
 
-    The log of 0.4.0 has their text. Newer entries name a digest by its id (BB-725).
+    0.4.0 logged it. Newer entries name a digest by its id (BB-725).
     """
-    conn.execute(
-        "UPDATE interaction_log SET memory_hits = (SELECT json_group_array(value)"
-        " FROM json_each(memory_hits) WHERE instr(value, 'Episode: ') != 1)"
-        " WHERE instr(memory_hits, '\"Episode: ') > 0"
+    rows = conn.execute(
+        "SELECT DISTINCT value FROM interaction_log, json_each(memory_hits)"
+        " WHERE instr(memory_hits, '\"Episode: ') > 0 AND value GLOB 'Episode: [0-9]* turn(s)*'"
     )
+    return [str(text) for (text,) in rows]

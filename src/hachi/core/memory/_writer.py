@@ -273,12 +273,14 @@ class MemoryWriter:
             partial(without_sessions, session_ids=session_ids, with_facts=with_facts)
         )
 
-    def read_facts_of(self, session_id: str) -> dict[str, str]:
-        """Return the current facts that only one conversation taught, by id."""
+    def read_facts_of(self, session_id: str, *, with_ended: bool = False) -> dict[str, str]:
+        """Return the facts that only one conversation taught, by id, without replaced ones."""
         return {
             f"{path.relative_to(self._memory_dir).with_suffix('').as_posix()}:{name}": text
             for path in sorted(self._memory_dir.rglob("*.og"))
-            for name, text in read_facts_of(_read_file(path), session_id).items()
+            for name, text in read_facts_of(
+                _read_file(path), session_id, with_ended=with_ended
+            ).items()
         }
 
     def forget_message(self, message: FactSource) -> None:

@@ -56,19 +56,25 @@ def _carry_on(session: AgentSession, reopened: ReopenedSession) -> None:
         tracker.spend_scope.earlier_tokens = reopened.total_tokens
         tracker.spend_scope.earlier_usd = reopened.total_cost_usd
     else:
-        _count_earlier_turns(session, reopened)
+        count_earlier_spend(session, reopened.total_tokens, reopened.total_cost_usd)
     # A task that goes on by itself doesn't get a new allowance with each agent (BB-711).
     tracker.spend_scope.carry_over_request(tracker.snapshot(), reopened.request_tokens)
 
 
-def _count_earlier_turns(session: AgentSession, reopened: ReopenedSession) -> None:
+def count_earlier_spend(session: AgentSession, total_tokens: int, total_usd: float) -> None:
+    """Let the caps of *session* count what other agents spent before it.
+
+    Args:
+        session: The agent's session, which has not run a turn yet.
+        total_tokens: All the tokens that the caps should count from now on.
+        total_usd: What they cost.
+    """
     session.loop.cost_tracker.carry_over(
-        reopened.total_tokens - session._last_recorded_tokens,
-        reopened.total_cost_usd - session._last_recorded_cost_usd,
+        total_tokens - session._last_recorded_tokens, total_usd - session._last_recorded_cost_usd
     )
     # The daily ledger holds this cost already, so only what comes on top is added to it.
-    session._last_recorded_cost_usd = reopened.total_cost_usd
-    session._last_recorded_tokens = reopened.total_tokens
+    session._last_recorded_cost_usd = total_usd
+    session._last_recorded_tokens = total_tokens
 
 
 def count_other_turns(session: AgentSession) -> None:

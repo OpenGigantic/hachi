@@ -66,6 +66,13 @@ class LiveMarks:
         """
         return self._holder(key, least_rank) not in {None, _THIS_PROCESS}
 
+    def read_held(self) -> set[str]:
+        """Return every key that a running process holds."""
+        if not self._folder.is_dir():
+            return set()
+        with file_lock(self._folder / "all"):
+            return {mark.key for mark in self._read_living()}
+
     def _holder(self, key: str, least_rank: int = 0) -> str | None:
         if not self._folder.is_dir():
             return None

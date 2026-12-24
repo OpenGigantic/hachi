@@ -15,12 +15,12 @@ from typing import TYPE_CHECKING, Any
 from hachi.core.config import get_hachi_paths
 from hachi.core.errors import HachiError
 from hachi.core.events import RuntimeEvent, RuntimeReadModelStore, now_iso
+from hachi.gateway._waiting_runs import restore_run, save_run_so_far
 from hachi.gateway.schedule_runs import (
     SCHEDULE_SURFACE,
     announced_run,
     boot_for_run,
     conversation_of,
-    restore_run,
     send_task,
 )
 from hachi.gateway.shared_services import ProcessSharedServices
@@ -53,6 +53,7 @@ class ScheduleService:
         boot: Callable[..., AgentSession],
         on_event: Callable[[str, dict[str, Any]], None] | None = None,
         on_end: Callable[[AgentSession, str], None] | None = None,
+        settings_number: Callable[[], int] = lambda: 0,
     ) -> None:
         """Create the service. It reads no file and starts no thread until it is used.
 
@@ -61,10 +62,12 @@ class ScheduleService:
             on_event: Receives the events of the runs and of their agents.
             on_end: Receives the agent of each run, after it has shut down, and the gateway id
                 of the conversation.
+            settings_number: Returns another number after each change of the settings.
         """
         self._boot = boot
         self._on_event = on_event
         self._on_end = on_end
+        self._settings_number = settings_number
         self._one_at_a_time = threading.Lock()  # Held by the run in progress.
         self._jobs = RuntimeReadModelStore()
         self._lock = threading.Lock()
@@ -181,7 +184,10 @@ class ScheduleService:
         try:
             with self._in_progress(schedule, agent):
                 restore_run(agent, run)
-                reply = agent.chat(prompt, surface=SCHEDULE_SURFACE)
+                try:
+                    reply = agent.chat(prompt, surface=SCHEDULE_SURFACE)
+                finally:
+                    save_run_so_far(agent)
                 deliver_result(schedule, reply)
             return reply
         finally:
@@ -245,18 +251,24 @@ class ScheduleService:
         finally:
             with self._lock:
                 self._running = None
-            try:
-                agent.shutdown()
-            except Exception:  # A boundary: the run is over, and its result still counts.
-                logger.warning("Could not shut down a scheduled run's agent", exc_info=True)
+            _shut_down(agent)
             if self._on_end is not None:
                 self._on_end(agent, conversation_of(schedule.schedule_id))
 
     def _boot_agent(self, schedule: Schedule) -> AgentSession:
-        """Start the run's agent, and leave the event bus of the open chats in place."""
+        """Start the run's agent, and leave the event bus of the open chats in place.
+
+        If a setting is saved meanwhile, the agent can have the old one, such as a wider tier.
+        Then another agent starts in its place (BB-734).
+        """
         before = ProcessSharedServices.instance()
         event_bus = before.event_bus if before is not None else None
+        settings = self._settings_number()  # Before the agent reads them.
         agent = boot_for_run(schedule, self._boot, self._on_event)
+        while (saved := self._settings_number()) != settings:
+            _shut_down(agent)
+            settings = saved
+            agent = boot_for_run(schedule, self._boot, self._on_event)
         shared = ProcessSharedServices.instance()
         if shared is not None:
             shared.event_bus = event_bus
@@ -268,6 +280,13 @@ class ScheduleService:
             running = self._running
         if running is not None and schedule_id == running[0]:
             running[1].loop.cancel()
+
+
+def _shut_down(agent: AgentSession) -> None:
+    try:
+        agent.shutdown()
+    except Exception:  # A boundary: the run is over, and its result still counts.
+        logger.warning("Could not shut down a scheduled run's agent", exc_info=True)
 
 
 def _ids(schedule_id: str, agent: AgentSession) -> tuple[str, str | None]:

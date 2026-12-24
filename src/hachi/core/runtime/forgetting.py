@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from hachi.core.memory import save_session_episode
+from hachi.core.memory import build_episode_summary, save_session_episode
 from hachi.core.runtime.store import RunStateStore
 
 if TYPE_CHECKING:
@@ -176,6 +176,7 @@ def forget_conversations(
     Returns:
         How many conversations were deleted.
     """
+    _forget_recalled(stores, session_ids, with_facts=with_facts)
     stores.sessions.turns.drop_replies(session_ids)
     deleted = sum(stores.sessions.delete_session(session_id) for session_id in session_ids)
     _forget_leftovers(stores, session_ids, with_facts=with_facts)
@@ -184,7 +185,11 @@ def forget_conversations(
 
 def forget_taught_facts(stores: Stores, session_id: str) -> int:
     """Forget the facts that only one conversation taught, and return how many there were."""
-    return stores.memory.forget_sessions([session_id], with_facts=True)
+    texts = _read_taught_facts(stores, session_id)
+    forgotten = stores.memory.forget_sessions([session_id], with_facts=True)
+    stores.sessions.turns.drop_recalled(texts)
+    stores.sessions.turns.overwrite_deleted()
+    return forgotten
 
 
 def forget_conversations_before(stores: Stores, cutoff_iso: str) -> int:
@@ -198,10 +203,38 @@ def forget_conversations_before(stores: Stores, cutoff_iso: str) -> int:
         How many conversations were deleted.
     """
     session_ids = stores.sessions.links.find_started_before(cutoff_iso)
+    _forget_recalled(stores, session_ids, with_facts=False)
     stores.sessions.turns.drop_replies(session_ids)
     deleted = stores.sessions.delete_sessions_before(cutoff_iso)
     _forget_leftovers(stores, session_ids, with_facts=False)
     return deleted
+
+
+def _forget_recalled(stores: Stores, session_ids: Collection[str], *, with_facts: bool) -> None:
+    """Take what other conversations recalled from these out of the log, before their end."""
+    turns = stores.sessions.turns
+    texts = []
+    if digests := turns.read_logged_digests():
+        said = [line for session_id in session_ids for line in _digest_lines(stores, session_id)]
+        texts = [digest for digest in digests if any(line in digest for line in said)]
+    if with_facts:
+        texts += [text for one in session_ids for text in _read_taught_facts(stores, one)]
+    turns.drop_recalled(texts)
+
+
+def _digest_lines(stores: Stores, session_id: str) -> list[str]:
+    """Return how the digest of a conversation repeats each message of the user."""
+    said = {row["user_input"] for row in stores.sessions.get_interactions(session_id, limit=-1)}
+    digests = [build_episode_summary([{"user_input": text}]) for text in said if text]
+    return [digest.partition("\n")[2] for digest in digests]
+
+
+def _read_taught_facts(stores: Stores, session_id: str) -> list[str]:
+    """Return the texts of the facts that only one conversation taught, with older versions."""
+    facts = stores.memory.read_facts_of(session_id, with_ended=True)
+    histories = [stores.memory.read_fact(fact_id) for fact_id in facts]
+    older = [text for history in histories if history for text in history.texts]
+    return list(dict.fromkeys([*facts.values(), *older]))
 
 
 def _forget_leftovers(stores: Stores, session_ids: Collection[str], *, with_facts: bool) -> None:
@@ -214,7 +247,6 @@ def _forget_leftovers(stores: Stores, session_ids: Collection[str], *, with_fact
     finally:
         runs.close()
     stores.memory.forget_sessions(session_ids, with_facts=with_facts)
-    stores.sessions.turns.drop_recalled_digests()
     stores.sessions.turns.overwrite_deleted()
 
 

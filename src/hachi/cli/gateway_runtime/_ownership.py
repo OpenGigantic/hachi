@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 import threading
 from collections.abc import Callable
 from typing import TYPE_CHECKING, TypeVar
@@ -34,7 +33,7 @@ class SavedChats:
         self._find_path = find_path
         self._lock = threading.Lock()
         self._store: SessionStore | None = None
-        self._path: Path | None = None
+        self._file: tuple[int, int] | None = None
 
     def use(
         self, read: Callable[[SessionStore], _T], *, create_if_missing: bool = True
@@ -50,17 +49,15 @@ class SavedChats:
         """
         with self._lock:
             path = self._find_path()
-            if self._store is None or path != self._path:
-                if not create_if_missing and not path.exists():
-                    return None
+            file = _identify(path)
+            if file is None and not create_if_missing:
+                return None
+            if self._store is None or file != self._file:  # `hachi restore` replaces it (BB-733).
                 self._close()
-                self._store, self._path = SessionStore(db_path=str(path)), path
+                self._store = SessionStore(db_path=str(path))
+                self._file = _identify(path)
             store = self._store
-        try:
-            return read(store)
-        except sqlite3.Error:
-            store.roll_back()
-            raise
+        return read(store)
 
     def close(self) -> None:
         """Close the connection. The next use opens it again."""
@@ -71,6 +68,15 @@ class SavedChats:
         if self._store is not None:
             self._store.shutdown()
             self._store = None
+
+
+def _identify(path: Path) -> tuple[int, int] | None:
+    """Return what tells a file from another one with the same path, or None if there is none."""
+    try:
+        found = path.stat()
+    except FileNotFoundError:
+        return None
+    return found.st_dev, found.st_ino
 
 
 class _OwnershipMixin:

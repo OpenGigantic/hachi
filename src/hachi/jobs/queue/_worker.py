@@ -41,6 +41,7 @@ class JobWorker:
         self.on_job_event = on_job_event or (lambda *_a, **_kw: None)
         self.registry = registry
         self._running = False
+        self._postponed: set[str] = set()  # The jobs that were said to wait, by their ids.
 
     def execute_one(self) -> bool:
         """Fetch and execute one pending job.
@@ -58,17 +59,7 @@ class JobWorker:
         if not claimed:
             return False
 
-        self.on_job_event(
-            "job.started",
-            {
-                "job_id": job.job_id,
-                "job_name": job.name,
-                "job_type": job.job_type,
-                "kind": job.job_type,
-                "label": job.name,
-            },
-        )
-
+        self._report_start(job)
         start_time = datetime.now(UTC)
         result = None
 
@@ -128,8 +119,8 @@ class JobWorker:
                 },
             )
         except JobPostponedError as postponed:
-            logger.info("Job %s can't run now: %s", job.name, postponed)
-            self._run_later(job, postponed.delay_seconds)
+            self._postpone(job, postponed)
+            return True
         except Exception as e:  # noqa: BLE001 - a job can raise anything; it is retried or dead-lettered
             duration = (datetime.now(UTC) - start_time).total_seconds()
             job.attempt += 1
@@ -142,18 +133,7 @@ class JobWorker:
                     f"Will retry in {backoff:.1f}s"
                 )
                 self._run_later(job, backoff)
-                self.on_job_event(
-                    JOB_RETRY,
-                    {
-                        "job_id": job.job_id,
-                        "job_name": job.name,
-                        "kind": job.job_type,
-                        "label": job.name,
-                        "attempt": job.attempt,
-                        "error": str(e),
-                        "backoff_seconds": backoff,
-                    },
-                )
+                self._report_wait(job, e, backoff)
             else:
                 # Retries exhausted and the handler exists: route to dead-letter so
                 # the job is preserved for re-drive rather than silently discarded.
@@ -184,10 +164,50 @@ class JobWorker:
                     },
                 )
 
+        self._postponed.discard(job.job_id)
         if result:
             self.queue.update_status(job.job_id, result.status, result=result)
 
         return True
+
+    def _report_start(self, job: Job) -> None:
+        """Say that a job starts, unless it was said to wait and this can be one more look."""
+        if job.job_id in self._postponed:
+            return
+        self.on_job_event(
+            "job.started",
+            {
+                "job_id": job.job_id,
+                "job_name": job.name,
+                "job_type": job.job_type,
+                "kind": job.job_type,
+                "label": job.name,
+            },
+        )
+
+    def _postpone(self, job: Job, postponed: JobPostponedError) -> None:
+        """Try a job later that can't run now, and say so once (BB-730)."""
+        if job.job_id not in self._postponed:
+            self._postponed.add(job.job_id)
+            logger.info("Job %s can't run now: %s", job.name, postponed)
+            self._report_wait(job, postponed, postponed.delay_seconds)
+        self._run_later(job, postponed.delay_seconds)
+
+    def _report_wait(self, job: Job, reason: Exception, seconds: float) -> None:
+        """Say that a job waits for its next try, so it isn't listed as running."""
+        self.on_job_event(
+            JOB_RETRY,
+            {
+                "job_id": job.job_id,
+                "job_name": job.name,
+                "kind": job.job_type,
+                "status": JobStatus.PENDING.value,
+                "label": job.name,
+                "attempt": job.attempt,
+                "error": str(reason),
+                "backoff_seconds": seconds,
+            },
+        )
 
     def _run_later(self, job: Job, delay_seconds: float) -> None:
         """Put a job back into the queue, to run after a delay."""

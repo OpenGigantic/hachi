@@ -64,7 +64,6 @@ class SessionStore:
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
 
         self._db_path = db_path
-        self._lock = threading.Lock()
 
         # Commit-batching. Rows are INSERTed synchronously (so foreign-key
         # violations raise immediately and same-connection reads see the row and its
@@ -83,6 +82,7 @@ class SessionStore:
     def _init_connection(self, conn: sqlite3.Connection) -> None:
         """Bind the opened connection and initialize the schema."""
         self._conn = conn
+        self._lock = _open.ConnectionLock(conn)
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -734,15 +734,6 @@ class SessionStore:
         self._uncommitted = 0
         self._last_flush = time.monotonic()
 
-    def roll_back(self) -> None:
-        """Undo a change that failed halfway, because the database stays locked until then.
-
-        Messages that weren't committed yet are lost with it.
-        """
-        with self._lock, suppress(sqlite3.Error):
-            self._conn.rollback()
-            self._uncommitted = 0
-
     def flush_sync(self) -> None:
         """Immediately flush all pending message writes to SQLite.
 
@@ -976,7 +967,8 @@ class SessionStore:
 
         A session is an "abandoned ghost" only when it has NO real signal at all:
         no messages, no recorded cost, no title, and no turns. Sessions with any of
-        those are preserved (mirrors the get_recent_sessions visibility predicate).
+        those are preserved (mirrors the get_recent_sessions visibility predicate), and so
+        is one that an agent has open, because its first message is still to come (BB-735).
 
         Called by the gateway's maintenance route and the CLI ``doctor`` command.
 
@@ -984,16 +976,15 @@ class SessionStore:
             Number of session rows deleted (0 if none found).
         """
         with self._lock:
-            ghost_ids = [
-                row[0]
-                for row in self._conn.execute(
-                    "SELECT id FROM sessions "
-                    "WHERE NOT EXISTS "
-                    "(SELECT 1 FROM messages WHERE messages.session_id = sessions.id) "
-                    "AND COALESCE(total_cost_usd, 0) = 0 AND title IS NULL "
-                    "AND COALESCE(total_turns, 0) = 0"
-                ).fetchall()
-            ]
+            ghosts = self._conn.execute(
+                "SELECT id FROM sessions "
+                "WHERE NOT EXISTS "
+                "(SELECT 1 FROM messages WHERE messages.session_id = sessions.id) "
+                "AND COALESCE(total_cost_usd, 0) = 0 AND title IS NULL "
+                "AND COALESCE(total_turns, 0) = 0"
+            ).fetchall()
+            open_ids = self.links.read_open() if ghosts else set()
+            ghost_ids = [row[0] for row in ghosts if row[0] not in open_ids]
             if not ghost_ids:
                 return 0
             placeholders = ",".join("?" * len(ghost_ids))

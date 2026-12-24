@@ -137,6 +137,7 @@ from hachi.gateway._running_turns import report_failure, start_turn
 from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn, note_unsaved
 from hachi.gateway._turn_totals import read_totals
+from hachi.gateway._waiting_runs import note_turn
 from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
 from hachi.gateway.run_wakes import timed_wake_job, wait_payload
@@ -1410,6 +1411,7 @@ class AgentSession:
         for the wake/recover/sweep machinery or ``GET /runs``. Best-effort: a
         persistence failure must never break the turn.
         """
+        note_turn(self, turn_id)
         suspend = getattr(self.loop, "last_suspend", None)
         if suspend is None or not self._session_id or not is_kept(self.surface):
             return
@@ -1436,7 +1438,7 @@ class AgentSession:
                 # resume_cursor=0: a warm wake resumes the still-live in-memory session.
                 # Precise cursor + cold-start replay are the separate deferred resume work.
                 resume_cursor=0,
-                payload=wait_payload(self, suspend.reason, turn_id),
+                payload=wait_payload(self, suspend.reason),
                 updated_at=now,
             )
             RunStateStore().upsert(run)
