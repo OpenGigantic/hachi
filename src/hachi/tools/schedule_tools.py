@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from typing import TypedDict, Unpack
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.config import resolve_tzinfo
@@ -26,6 +27,15 @@ _WHERE_THE_RESULT_IS = {
     "webhook": "Each result goes to the webhook.",
     "log": "The user sees each result with: hachi schedule show.",
 }
+
+
+class _When(TypedDict, total=False):
+    """The inputs of ``create_schedule`` that say when it runs."""
+
+    cron: str | None
+    interval_seconds: int | None
+    run_at: str | None
+    days_before: object
 
 
 def _find_moment(run_at: str, days_before: object) -> str:
@@ -58,21 +68,19 @@ def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
         name: str,
         task: str,
         kind: str,
-        cron: str | None = None,
-        interval_seconds: int | None = None,
-        run_at: str | None = None,
-        days_before: object = 0,
         deliver_to: str = "chat",
         webhook_url: str | None = None,
+        **when: Unpack[_When],
     ) -> str:
+        run_at = when.get("run_at")
         try:
             schedule = scheduler.add(
                 name=name,
                 task=task,
                 kind=kind,
-                cron=cron,
-                interval_seconds=interval_seconds,
-                run_at=_find_moment(run_at, days_before) if run_at else run_at,
+                cron=when.get("cron"),
+                interval_seconds=when.get("interval_seconds"),
+                run_at=_find_moment(run_at, when.get("days_before", 0)) if run_at else run_at,
                 timezone="local",
                 deliver_to=deliver_to,
                 webhook_url=webhook_url,
