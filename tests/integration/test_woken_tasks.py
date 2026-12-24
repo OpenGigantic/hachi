@@ -10,6 +10,7 @@ import sqlite3
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -235,6 +236,25 @@ def test_a_chat_that_closes_while_its_agent_starts_gets_no_answer(world: World) 
     assert len(world.model.requests) == 1
 
 
+def test_a_chat_that_is_deleted_during_a_woken_task_leaves_nothing_of_it(
+    world: World, gateway: Gateway
+) -> None:
+    session = gateway.open_session()
+    run = suspend(gateway, session)
+    worker = gateway.runtime._agents[session]._resident_worker
+    assert worker is not None
+    release = hold_the_model(world, gateway, run)
+
+    gateway.http.delete(f"/sessions/{read_run(gateway, run)['session_id']}").raise_for_status()
+    release.set()
+
+    wait_for(lambda: not worker.is_running, "the woken task ends")
+    assert gateway.http.get("/runs").json() == {"runs": []}
+    for folder in (get_hachi_paths().data_dir, get_hachi_paths().state_dir):
+        left = [file.name for file in folder.rglob("*.db*") if b"Clara" in read_file(file)]
+        assert left == []
+
+
 def suspend(gateway: Gateway, session: str) -> str:
     """Let the model suspend a task, and return the run's id."""
     gateway.call_tool(session, "core_suspend_workflow", reason="Clara has to approve the order")
@@ -266,6 +286,10 @@ def read_run(gateway: Gateway, run_id: str) -> dict[str, Any]:
 def wait_for_status(gateway: Gateway, run_id: str, status: str) -> dict[str, Any]:
     wait_for(lambda: read_run(gateway, run_id)["status"] == status, f"the run is {status}")
     return read_run(gateway, run_id)
+
+
+def read_file(path: Path) -> bytes:
+    return path.read_bytes() if path.is_file() else b""
 
 
 def job_statuses() -> list[str]:

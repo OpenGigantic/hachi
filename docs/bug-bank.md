@@ -6931,3 +6931,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   If the chat is closed after the wake, the run ends as `cancelled`, and an agent that was just starting for it is shut down again (`rehydrate_session`).
 - Avoid: Whatever starts a turn in a saved chat has to check that the chat wasn't closed, before it starts and again when its agent is ready.
 - Locked by: `tests/integration/test_woken_tasks.py`.
+
+### BB-683: Deleting a chat during its resumed task left the task behind
+
+- Symptom: You deleted a chat while its resumed task ran.
+  The task stayed on the Work screen, and the reason that the model wrote for it, with names from the chat, stayed in `runs.db`.
+- Root cause: The end of the task saved the run with an insert, which brought the deleted row back after everything was cleaned up.
+- Fix: `RunStateStore.replace` changes a run only if it is still there.
+- Avoid: Work that ends later may update what it started from, and never insert it again.
+- Locked by: `test_a_chat_that_is_deleted_during_a_woken_task_leaves_nothing_of_it`.
