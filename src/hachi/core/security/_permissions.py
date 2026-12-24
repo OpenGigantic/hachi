@@ -158,8 +158,6 @@ _SAFE_COMMANDS = (
     "pip",
     "pip3",
     "git",
-    "npm",
-    "npx",
     "code",
     "notepad",
     # System info (read-only)
@@ -867,6 +865,11 @@ class PermissionGate:
         return self._term.timeout
 
     @property
+    def blocked_commands(self) -> tuple[str, ...]:
+        """Blocked command patterns configured for terminal execution."""
+        return self._term.blocked_commands
+
+    @property
     def max_file_size_bytes(self) -> int:
         """Max bytes allowed for filesystem read/write operations."""
         return self._fs.max_file_size_mb * 1024 * 1024
@@ -908,6 +911,10 @@ class InteractivePermissionGate:
     @property
     def terminal_timeout(self) -> int:
         return self._base.terminal_timeout
+
+    @property
+    def blocked_commands(self) -> tuple[str, ...]:
+        return self._base.blocked_commands
 
     @property
     def tier(self) -> str:
