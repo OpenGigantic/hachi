@@ -6330,3 +6330,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   Before a save, it gets the current routing and puts only the person's changes on top (`applyRoutingChanges`).
 - Avoid: A page that sends a whole table must compare it with what it loaded.
 - Locked by: `ProviderSettings.test.tsx`.
+
+### BB-629: Saving any setting answered with the passwords in the settings file
+
+- Symptom: `PUT /config/limits`, `/config/memory`, `/config/permissions`, and `/config/provider` answered with the value of every provider header, which can be a password.
+  `GET /config` hid those (BB-57), and still showed the header and environment values of MCP servers.
+- Root cause: Each handler dumped the whole settings by itself, and only the one for GET masked the provider tables.
+- Fix: The `/config` routes pass every answer through `hide_secrets`, which keeps the names and hides the values.
+- Avoid: Hide secrets where answers leave the gateway, not in each handler.
+- Locked by: `tests/integration/test_settings_answers.py`.

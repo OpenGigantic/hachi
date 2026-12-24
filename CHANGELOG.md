@@ -44,6 +44,7 @@ Until 1.0, a minor version can include breaking changes.
 - When you change the model of an additional provider in the web UI, the tasks that used the old model use the new one.
 - An edit of a provider in the web UI keeps `stream_usage`, the retry settings, and the model overrides.
 - Saving the routing in the web UI changes only the tasks that you changed, and doesn't bring back a removed provider's model.
+- The gateway no longer answers with the values of provider headers when you save a setting, or with the header and environment values of MCP servers.
 
 ## 0.4.0 - 2026-12-23
 

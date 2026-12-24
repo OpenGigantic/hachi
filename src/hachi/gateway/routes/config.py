@@ -9,6 +9,7 @@ import anyio
 from fastapi import APIRouter, HTTPException, params
 
 from hachi.gateway.control_plane import GatewayControlPlane
+from hachi.gateway.masked_settings import hide_secrets
 from hachi.gateway.schemas.config import (
     AllowedCommandRequest,
     AllowedFolderRequest,
@@ -39,12 +40,13 @@ def _add_settings_routes(config: APIRouter, control_plane: GatewayControlPlane) 
 
     @config.get("")
     async def get_config() -> Any:
-        return control_plane.get_config()
+        return hide_secrets(control_plane.get_config())
 
     @config.put("/provider")
     async def put_provider(payload: ProviderRequest) -> Any:
         provider = payload.model_dump(mode="python")
-        return await anyio.to_thread.run_sync(control_plane.update_provider, provider)
+        saved = await anyio.to_thread.run_sync(control_plane.update_provider, provider)
+        return hide_secrets(saved)
 
     @config.post("/provider/validate")
     async def post_provider_validate(payload: ProviderRequest) -> Any:
@@ -53,11 +55,12 @@ def _add_settings_routes(config: APIRouter, control_plane: GatewayControlPlane) 
     @config.put("/permissions")
     async def put_permissions(payload: PermissionsRequest) -> Any:
         permissions = payload.model_dump(mode="python")
-        return await anyio.to_thread.run_sync(control_plane.update_permissions, permissions)
+        saved = await anyio.to_thread.run_sync(control_plane.update_permissions, permissions)
+        return hide_secrets(saved)
 
     @config.put("/memory")
     async def put_memory(payload: MemoryRequest) -> Any:
-        return control_plane.update_memory(payload.model_dump(mode="python"))
+        return hide_secrets(control_plane.update_memory(payload.model_dump(mode="python")))
 
     # PUT /config/limits (spend caps)
     @config.put("/limits")
@@ -66,7 +69,7 @@ def _add_settings_routes(config: APIRouter, control_plane: GatewayControlPlane) 
 
         Body: ``{"per_task_cap_usd": 1.0, "daily_cap_usd": 5.0}``
         """
-        return control_plane.update_limits(payload.model_dump(mode="python"))
+        return hide_secrets(control_plane.update_limits(payload.model_dump(mode="python")))
 
 
 def _add_permission_list_routes(config: APIRouter, control_plane: GatewayControlPlane) -> None:
