@@ -138,6 +138,34 @@ def test_a_start_does_not_begin_a_task_that_nobody_expects(world: World, why: st
     assert len(world.model.requests) == 1
 
 
+@pytest.mark.parametrize("wait_kind", ["user", "time"])
+def test_a_task_that_was_not_saved_says_so(gateway: Gateway, wait_kind: str) -> None:
+    """BB-761: only the log knew that the task was lost."""
+    session = gateway.open_session()
+    with _no_room_for("runs"):
+        answer = _suspend(gateway, session, wait_kind)
+
+    assert answer["outcome"] == "suspended"
+    assert answer["notice"] == (
+        "The task is waiting for something before it can go on. Remind me. "
+        "Hachi couldn't save this task: database or disk is full. "
+        "It won't go on by itself, so ask again later."
+    )
+    assert gateway.http.get("/runs").json() == {"runs": []}
+
+
+def test_a_task_without_a_wake_says_when_it_goes_on(gateway: Gateway) -> None:
+    session = gateway.open_session()
+    with _no_room_for("wakes"):
+        answer = _suspend(gateway, session, "time")
+
+    assert answer["notice"].endswith(
+        "Remind me. Hachi couldn't plan this task for its time: database or disk is full. "
+        "It goes on only after the next start of Hachi, so ask again if that is too late."
+    )
+    assert _status() == RunStatus.WAITING
+
+
 def test_the_model_learns_that_a_time_is_unusable(world: World, gateway: Gateway) -> None:
     session = gateway.open_session()
 
@@ -154,6 +182,14 @@ def _suspend_for(gateway: Gateway, session: str, seconds: float) -> datetime:
     at = datetime.now().astimezone() + timedelta(seconds=seconds)
     gateway.call_tool(session, "core_suspend_workflow", **_wait_until(at))
     return at
+
+
+def _suspend(gateway: Gateway, session: str, wait_kind: str) -> dict[str, str]:
+    """Let the model suspend a task for an hour or for a person, and return the answer."""
+    wait = _wait_until(datetime.now().astimezone() + timedelta(hours=1)) | {"wait_kind": wait_kind}
+    call = json.dumps({"name": "core_suspend_workflow", "input": wait})
+    answer: dict[str, str] = gateway.post(session, f"CALL {call}").json()
+    return answer
 
 
 @contextmanager

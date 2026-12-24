@@ -1,34 +1,95 @@
-"""The jobs that carry on a suspended task."""
+"""Save a suspended task, and queue the jobs that carry it on."""
 
 from __future__ import annotations
 
+import logging
+import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.runtime.state import WaitKind
-from hachi.core.runtime.store import RunStateStore
+from hachi.core.events import RUN_SUSPENDED, now_iso
+from hachi.core.runtime import store, waits
+from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
 from hachi.gateway._waiting_runs import run_so_far
 from hachi.jobs import Job
 
 if TYPE_CHECKING:
-    from hachi.core.runtime.state import RunState
+    from hachi.core.agent import SuspendWorkflow
     from hachi.gateway.orchestrator import AgentSession
     from hachi.jobs import JobQueue
+
+logger = logging.getLogger(__name__)
 
 _WAKE = "resume_run"
 
 
-def wait_payload(session: AgentSession, turn_id: str, reason: str) -> dict[str, Any]:
-    """Return what to keep with a task that waits.
+def save_wait(session: AgentSession, turn_id: str, wait: SuspendWorkflow) -> str:
+    """Save the task that a turn suspended, so that a wake or its time can carry it on.
 
     Args:
         session: The session whose turn has just ended.
         turn_id: The turn.
-        reason: Why the task waits.
+        wait: What the task waits for.
+
+    Returns:
+        What to add to the turn's reply if the task won't go on as promised, or nothing.
     """
-    run = run_so_far(session)
-    scheduled = {"scheduled": run.model_dump(mode="json")} if run else {}
-    return {"reason": reason, "turn_id": turn_id, **scheduled}
+    run = _build_run(session, turn_id, wait)
+    try:
+        store.RunStateStore().upsert(run)
+    except Exception as exc:  # A boundary: the turn has ended, and its reply says what failed.
+        logger.warning("Could not save the task that turn %s suspended", turn_id, exc_info=True)
+        return (
+            f"\n\n[Hachi couldn't save this task: {exc}. "
+            "It won't go on by itself, so ask again later.]"
+        )
+    _announce(session, turn_id, run)
+    try:
+        if run.wait and run.wait.kind is WaitKind.TIME and session._job_queue is not None:
+            session._job_queue.enqueue(timed_wake_job(run, run.wait.key))
+    except Exception as exc:  # A boundary, as above. ``queue_missing_wakes`` repairs it.
+        logger.warning("Could not queue the wake of run %s", run.run_id, exc_info=True)
+        return (
+            f"\n\n[Hachi couldn't plan this task for its time: {exc}. It goes on only after "
+            "the next start of Hachi, so ask again if that is too late.]"
+        )
+    return ""
+
+
+def _build_run(session: AgentSession, turn_id: str, wait: SuspendWorkflow) -> RunState:
+    """Return the saved form of a task that waits. An unknown wait is one for a person."""
+    now, scheduled = now_iso(), run_so_far(session)
+    kind = WaitKind(wait.wait_kind) if wait.wait_kind in set(WaitKind) else WaitKind.USER
+    payload: dict[str, Any] = {"reason": wait.reason, "turn_id": turn_id}
+    if scheduled:
+        payload["scheduled"] = scheduled.model_dump(mode="json")
+    return RunState(
+        run_id=str(uuid.uuid4()),
+        session_id=session._session_id or "",
+        status=RunStatus.WAITING,
+        wait=WaitCondition(kind=kind, key=wait.wait_key, created_at=now),
+        payload=payload,
+        updated_at=now,
+    )
+
+
+def _announce(session: AgentSession, turn_id: str, run: RunState) -> None:
+    """Tell this process that a task waits. The task is saved, whether or not that works."""
+    if run.wait is None:
+        return
+    event = {
+        "run_id": run.run_id,
+        "session_id": run.session_id,
+        "turn_id": turn_id,
+        "wait_kind": run.wait.kind.value,
+        "wait_key": run.wait.key,
+        "reason": run.payload["reason"],
+    }
+    try:
+        waits.get_wait_registry().arm(run.run_id, run.wait)
+        session._emit_event(RUN_SUSPENDED, event)
+    except Exception:  # A boundary: a listener that fails must not take the reply away.
+        logger.warning("Could not announce that run %s waits", run.run_id, exc_info=True)
 
 
 def wake_job(run: RunState, result: dict[str, Any]) -> Job:
@@ -70,11 +131,11 @@ def queue_missing_wakes(queue: JobQueue) -> None:
     Args:
         queue: The queue whose worker carries on tasks.
     """
-    store = RunStateStore()
+    runs = store.RunStateStore()
     try:
-        waiting = [run for run in store.waiting() if run.turn_id and not run.detail]
+        waiting = [run for run in runs.waiting() if run.turn_id and not run.detail]
     finally:
-        store.close()
+        runs.close()
     queued = {job.payload.get("run_id") for job in queue.find_unfinished(_WAKE)}
     for run in waiting:
         if run.wait and run.wait.kind is WaitKind.TIME and run.run_id not in queued:

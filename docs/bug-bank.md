@@ -7870,3 +7870,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   It leaves out a task that was cut off, and one from version 0.4.0, which never woke a task.
 - Avoid: When two databases have to agree, let the start of Hachi repair what a crash left between the two writes.
 - Locked by: `test_a_task_that_lost_its_job_goes_on_after_the_next_start`, `test_a_start_leaves_one_job_for_each_task`, and `test_a_start_does_not_begin_a_task_that_nobody_expects`.
+
+### BB-761: A task that couldn't be saved said that it was waiting
+
+- Symptom: Hachi was to go on with a task later, and `runs.db` was locked or the disk was full.
+  The answer said that the task was waiting, but it never went on and `GET /runs` didn't have it.
+- Root cause: The code that saves a suspended task logged each error and went on.
+  It also put saving the task, queuing its wake, and telling listeners into one `try`, so nobody could say what had failed.
+- Fix: The answer ends with a note that says that the task won't go on by itself, or only after the next start if just its wake wasn't saved.
+  The notice in a chat then leaves out the advice to reply 'continue'.
+- Avoid: When Hachi can't keep a promise that its answer makes, say so in that answer.
+- Locked by: `test_a_task_that_was_not_saved_says_so` and `test_a_task_without_a_wake_says_when_it_goes_on`.

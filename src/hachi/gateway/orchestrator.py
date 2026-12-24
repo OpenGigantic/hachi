@@ -140,7 +140,7 @@ from hachi.gateway._turn_totals import read_totals
 from hachi.gateway._waiting_runs import note_turn
 from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
-from hachi.gateway.run_wakes import timed_wake_job, wait_payload
+from hachi.gateway.run_wakes import save_wait
 from hachi.gateway.schedule_runs import run_in_chat
 from hachi.gateway.shared_services import ProcessSharedServices, close_own_queue
 from hachi.gateway.skill_library import list_skills, reload_tool_servers
@@ -1400,64 +1400,20 @@ class AgentSession:
                 "_chat_impl: failed to write interaction_log for turn %s", turn_id, exc_info=True
             )
 
-    def _persist_suspended_run_if_any(self, *, turn_id: str) -> None:
-        """Record a durable WAITING run when the turn ended by ``core_suspend_workflow``.
+    def _persist_suspended_run_if_any(self, *, turn_id: str) -> str:
+        """Save a durable WAITING run when the turn ended by ``core_suspend_workflow``.
 
-        It also arms the run's wait condition. This is the producer half of the
-        durable-run subsystem.
+        Without it, the loop's ``[WORKFLOW SUSPENDED]`` string would be the only trace, and
+        nothing could wake, recover, or list the task.
 
-        Without it, the loop's ``[WORKFLOW SUSPENDED]`` string would be the only trace and
-        the structured wait condition would be lost, so no ``RunState(WAITING)`` would exist
-        for the wake/recover/sweep machinery or ``GET /runs``. Best-effort: a
-        persistence failure must never break the turn.
+        Returns:
+            What to add to the reply if the task won't go on, or nothing (BB-761).
         """
         note_turn(self, turn_id)
         suspend = getattr(self.loop, "last_suspend", None)
         if suspend is None or not self._session_id or not is_kept(self.surface):
-            return
-        try:
-            import uuid as _uuid
-
-            from hachi.core.events import RUN_SUSPENDED, now_iso
-            from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
-            from hachi.core.runtime.store import RunStateStore
-            from hachi.core.runtime.waits import get_wait_registry
-
-            now = now_iso()
-            try:
-                kind = WaitKind(suspend.wait_kind)
-            except ValueError:
-                # Unknown wait_kind from the model → safest default is human approval.
-                kind = WaitKind.USER
-            wait = WaitCondition(kind=kind, key=suspend.wait_key, created_at=now)
-            run = RunState(
-                run_id=str(_uuid.uuid4()),
-                session_id=self._session_id,
-                status=RunStatus.WAITING,
-                wait=wait,
-                # resume_cursor=0: a warm wake resumes the still-live in-memory session.
-                # Precise cursor + cold-start replay are the separate deferred resume work.
-                resume_cursor=0,
-                payload=wait_payload(self, turn_id, suspend.reason),
-                updated_at=now,
-            )
-            RunStateStore().upsert(run)
-            if kind is WaitKind.TIME and self._job_queue is not None:
-                self._job_queue.enqueue(timed_wake_job(run, wait.key))
-            get_wait_registry().arm(run.run_id, wait)
-            self._emit_event(
-                RUN_SUSPENDED,
-                {
-                    "run_id": run.run_id,
-                    "session_id": self._session_id,
-                    "turn_id": turn_id,
-                    "wait_kind": kind.value,
-                    "wait_key": suspend.wait_key,
-                    "reason": suspend.reason,
-                },
-            )
-        except Exception:
-            logger.warning("failed to persist suspended run for turn %s", turn_id, exc_info=True)
+            return ""
+        return save_wait(self, turn_id, suspend)
 
     def _daily_cap_exceeded(self) -> str | None:
         """Return a reason string if today's rolling spend cap is hit, else ``None``.
@@ -1578,7 +1534,7 @@ class AgentSession:
         # 5b. If the loop suspended this turn, persist a durable WAITING run + arm its wait
         #     condition. This gives the wake/recover/sweep subsystem and
         #     GET /runs their inputs. No-op on a normal turn.
-        self._persist_suspended_run_if_any(turn_id=turn_id)
+        response += self._persist_suspended_run_if_any(turn_id=turn_id)
 
         # 6. Queue prefetch for the NEXT turn
         self._enqueue_prefetch_job(user_input, turn_id)
