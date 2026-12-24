@@ -48,7 +48,8 @@ def continue_task(runtime: _RuntimeBase, session_id: str, prompt: str) -> str | 
 def may_continue_task(runtime: _RuntimeBase, session_id: str) -> bool:
     """Return whether a runtime is the one to continue the tasks of a conversation.
 
-    It isn't when it is stopping, or when another Hachi has the conversation open.
+    It isn't when it is stopping, or when another Hachi has the conversation open. A chat of
+    ``hachi run --repl`` or ``hachi channel`` doesn't count, because it can't continue a task.
 
     Args:
         runtime: The runtime of this process.
@@ -57,7 +58,8 @@ def may_continue_task(runtime: _RuntimeBase, session_id: str) -> bool:
     if runtime.gate.is_closed:
         return False
     is_elsewhere = runtime._with_session_store(
-        lambda store: store.links.is_open_elsewhere(session_id), create_if_missing=False
+        lambda store: store.links.is_open_elsewhere(session_id, least_run=1),
+        create_if_missing=False,
     )
     return not is_elsewhere
 

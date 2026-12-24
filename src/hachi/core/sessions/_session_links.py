@@ -213,26 +213,15 @@ class SessionLinks:
         """End what :meth:`hold` began."""
         self._held.close()
 
-    def is_open(self, session_id: str) -> bool:
-        """Return whether an agent of a running process has a conversation open.
+    def is_open_elsewhere(self, session_id: str, least_run: int = 0) -> bool:
+        """Return whether the agent that has a conversation open is another process's.
 
         Args:
             session_id: The conversation, by its saved id or its gateway session's id.
+            least_run: 1 to count only agents that serve a gateway session.
         """
         saved = self.find(session_id)
-        return saved is not None and self._open.is_held(saved.saved_id)
-
-    def is_open_elsewhere(self, session_id: str) -> bool:
-        """Return whether a gateway session of another process has a conversation open.
-
-        An agent without one, as in ``hachi run --repl`` or ``hachi channel``, doesn't count,
-        because it can't carry on the conversation's tasks.
-
-        Args:
-            session_id: The conversation, by its saved id or its gateway session's id.
-        """
-        saved = self.find(session_id)
-        return saved is not None and self._open.is_held_elsewhere(saved.saved_id, least_rank=1)
+        return saved is not None and self._open.is_held_elsewhere(saved.saved_id, least_run)
 
     def is_carried_on(self, saved_id: str) -> bool:
         """Return whether another agent has carried on a conversation of this store's agent.

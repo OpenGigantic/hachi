@@ -27,6 +27,11 @@ store.links.hold(sys.argv[1], int(sys.argv[2]))
 print("open", flush=True)
 sys.stdin.read()
 """
+_LOOK = """
+import sys
+from hachi.core.sessions import SessionStore
+print(SessionStore().links.is_open_elsewhere(sys.argv[1]))
+"""
 
 
 @pytest.fixture
@@ -75,16 +80,16 @@ def test_a_chat_that_can_not_carry_on_its_task_does_not_hold_it_up(gateway: Gate
 def test_a_chat_is_open_until_its_last_agent_ends(gateway: Gateway) -> None:
     session = gateway.open_session()
     saved = _saved_id(gateway, session)
-    store = SessionStore()
-    assert store.links.is_open(saved)
+    assert _looks_open_to_another_process(saved)
 
     gateway.runtime.update_permissions({"tier": "guided"})
-    assert store.links.is_open(saved)
+    assert _looks_open_to_another_process(saved)
+    store = SessionStore()
     assert not store.links.is_open_elsewhere(saved)
+    store.shutdown()
 
     gateway.http.delete(f"/sessions/{session}").raise_for_status()
-    assert not store.links.is_open(saved)
-    store.shutdown()
+    assert not _looks_open_to_another_process(saved)
 
 
 def test_a_job_that_another_process_has_to_run_does_not_hold_up_the_others() -> None:
@@ -125,6 +130,12 @@ def _open_in_another_process(saved_id: str, run: int) -> Iterator[None]:
         assert other.stdout.readline() == "open\n"
         yield
         other.kill()
+
+
+def _looks_open_to_another_process(saved_id: str) -> bool:
+    command = [sys.executable, "-c", _LOOK, saved_id]
+    answer = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    return {"True": True, "False": False}[answer.strip()]
 
 
 def _job() -> tuple[str, int]:
