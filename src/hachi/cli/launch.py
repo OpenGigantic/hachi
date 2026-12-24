@@ -211,7 +211,7 @@ def _talk(agent: AgentSession) -> None:
 
             # Render the final response
             console.print(Rule("[bold magenta]Hachi[/bold magenta]", style="magenta"))
-            console.print(Markdown(response if response.strip() else read_ending(response).notice))
+            console.print(Markdown(read_ending(response).as_one_text()))
 
         except KeyboardInterrupt:
             console.print("\n[dim]Session interrupted. Shutting down...[/dim]")

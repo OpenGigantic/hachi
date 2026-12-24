@@ -9,7 +9,9 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
+from typer.testing import CliRunner
 
+from hachi.cli.main import app
 from hachi.core.agent import TurnOutcome, read_ending
 from hachi.core.llm import ToolCall
 from hachi.core.runtime.forgetting import open_stores
@@ -119,3 +121,10 @@ def test_a_sub_agent_whose_task_is_declined_reports_an_error(
 
     assert "Status: error" in report
     assert "Result: [DECLINED]" in report
+
+
+def test_the_plain_terminal_chat_says_what_to_do(picky: ModelServer) -> None:
+    chat = CliRunner().invoke(app, ["run", "--repl"], input="How do padlocks open?\nexit\n")
+
+    assert "Say it in other words" in " ".join(chat.output.split())
+    assert "[DECLINED]" not in chat.output
