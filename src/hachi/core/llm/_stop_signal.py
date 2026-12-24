@@ -70,6 +70,11 @@ def stop_requested() -> bool:
     return any(stop.is_set() for stop in _stops.get())
 
 
+def seconds_left() -> float:
+    """Return how long the turn that this thread works for may still take."""
+    return _ends_at.get() - time.monotonic()
+
+
 def pause(seconds: float) -> None:
     """Wait for *seconds* before a model call is repeated.
 

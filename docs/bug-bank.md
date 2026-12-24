@@ -8278,3 +8278,38 @@ The agent pays far more attention to a comment beside the function than to a doc
   The keychain store reads the entry back after it deletes it.
 - Avoid: Test a delete with each store absent, and check afterwards that the key is gone.
 - Locked by: `test_keys_without_a_keychain.py`.
+### BB-786: An overloaded Claude server ended the turn sooner than before
+
+- Symptom: A Claude server that was overloaded and sent `Retry-After: 1` failed a turn after 3 seconds, although it was back after 6.
+  With `Retry-After: 120` the turn failed at once.
+  Both were answered before BB-778.
+- Root cause: For any status with `Retry-After`, `AnthropicHttpClient` turned off the SDK's own tries, which were 9 in all.
+  `plan_retry` replaced them with 3, and with none when more than a minute was asked, which is right only for a limit on requests.
+- Fix: `plan_retry` allows 9 tries for a server that names a wait with another status than 429, and ignores a wait of more than a minute there.
+  The waits of one call take at most 65 seconds together.
+  The loop also repeats a server error that names a wait, and `retry-after-ms` counts as one.
+- Avoid: When you take over the retries of a library, count its tries and the statuses that it repeats, and give at least as many.
+- Locked by: `tests/integration/test_rate_limit_waits.py`.
+
+### BB-787: A list of models made a rate limit worse
+
+- Symptom: With a second model in `[routing.capabilities]`, a Stop had no effect while a second Claude model was limited.
+  If both asked for a minute, one turn waited more than 10 minutes.
+  If the second model was not running or refused its key, the turn ended at once, although waiting for the first would have answered it.
+- Root cause: `ResilientClient` asks a fallback for its answer in one piece, and the SDK waited by itself for those.
+  It raised the error of the last model, so the loop didn't see that another one was only limited.
+- Fix: Inside `leave_waits_to_caller`, the SDK leaves the wait to the loop.
+  A chain raises the error of a model that is limited for a time, also while its circuit breaker keeps it from being asked.
+- Avoid: Try each way of waiting with a list of models, where the second one is limited, dead, or has a wrong key.
+- Locked by: `tests/integration/test_rate_limit_waits.py`.
+
+### BB-788: After a wait, the reason was lost or the wait started over
+
+- Symptom: With 5 seconds left and a provider that asked for 30, the turn waited and said only that its time was up.
+  `/v1/chat/completions` answered 429 after Hachi's waits, and an OpenAI client then repeated all of them by itself.
+- Root cause: The loop didn't look at the time that was left before it chose a wait.
+  The answer lacked `x-should-retry: false`, which the OpenAI SDK obeys.
+- Fix: The loop gives up when a wait doesn't fit in the turn's time, so the provider's error reaches the person.
+  `plan_retry` marks an error that asked for a wait when it gives up, and the `/v1` route tells the client not to repeat.
+- Avoid: When Hachi waits for a provider, tell the layers above that it did, so that they don't wait again.
+- Locked by: `test_a_wait_that_cannot_fit_names_the_limit` and `test_a_client_does_not_repeat_by_itself_a_wait_that_hachi_gave_up`.

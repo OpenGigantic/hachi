@@ -2,35 +2,40 @@
 
 from __future__ import annotations
 
-import math
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from typing import Any
+
+from hachi.core.llm import give_up, is_rate_limit, read_retry_after, seconds_left
 
 # The waits between the tries, in units of the first one. Providers count requests per
 # minute, so the waits after a rate limit last a minute together.
 _USUAL_WAITS = (1.0, 2.0)
 _RATE_LIMIT_WAITS = (5.0, 15.0, 40.0)
+# For a server that names a wait with another status, such as an overloaded one. The
+# Anthropic SDK doesn't wait for it by itself then, so these are as many tries as both made.
+_BUSY_WAITS = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0)
 # After a longer wait, the person is no longer there. A limit per day asks for hours.
 _LONGEST_WAIT_SECONDS = 60.0
+# The most that the waits of one call take together, with room for what a provider rounds up.
+_ALL_WAITS_SECONDS = 65.0
 
 
-def plan_retry(exc: Exception, attempt: int, first_wait: float) -> float | None:
+def plan_retry(exc: Exception, attempt: int, first_wait: float, waited: float) -> float | None:
     """Return the seconds to wait before a call is repeated, or None to give up.
+
+    It gives up when the wait doesn't fit in what is left of the turn's time, so the turn
+    ends with the provider's error instead of saying only that the time is up.
 
     Args:
         exc: Why the call failed. The caller has checked that repeating it can help.
         attempt: How often the call was tried, from 1 on.
         first_wait: The seconds to wait after the first failure.
+        waited: The seconds that the waits of this call have taken so far.
     """
-    waits = _RATE_LIMIT_WAITS if _is_rate_limit(exc) else _USUAL_WAITS
-    asked = _read_retry_after(exc)
-    if attempt > len(waits) or (asked or 0.0) > _LONGEST_WAIT_SECONDS:
+    wait = _choose_wait(exc, attempt, first_wait, waited)
+    if wait is None or waited + wait > _ALL_WAITS_SECONDS or wait >= seconds_left():
+        give_up(exc)
         return None
-    if asked is not None and attempt == 1:
-        return max(asked, first_wait)
-    # Some providers ask for a second each time, for as long as the limit lasts.
-    return max(asked or 0.0, first_wait * waits[attempt - 1])
+    return wait
 
 
 def describe_retry(exc: Exception, attempt: int, wait: float) -> dict[str, Any]:
@@ -39,30 +44,26 @@ def describe_retry(exc: Exception, attempt: int, wait: float) -> dict[str, Any]:
         "attempt": attempt,
         "error": str(exc),
         "wait_seconds": wait,
-        "rate_limited": _is_rate_limit(exc),
+        "rate_limited": is_rate_limit(exc),
     }
 
 
-def _is_rate_limit(exc: Exception) -> bool:
-    """Return whether the provider refused a call because there were too many.
-
-    An account without credit gets the same status from OpenAI, and waiting doesn't help it.
-    """
-    response = getattr(exc, "response", None)
-    status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
-    return status == 429 and "insufficient_quota" not in getattr(response, "text", "")
-
-
-def _read_retry_after(exc: Exception) -> float | None:
-    """Return how many seconds the provider asks to wait, if it says so."""
-    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
-    value = str(headers.get("retry-after", "")).strip()
-    try:
-        seconds = float(value)
-    except ValueError:
-        try:
-            until = parsedate_to_datetime(value)
-        except ValueError:
+def _choose_wait(exc: Exception, attempt: int, first_wait: float, waited: float) -> float | None:
+    asked = read_retry_after(exc)
+    waits: tuple[float, ...]
+    if is_rate_limit(exc):
+        if (asked or 0.0) > _LONGEST_WAIT_SECONDS:
             return None
-        seconds = (until.astimezone(UTC) - datetime.now(UTC)).total_seconds()
-    return max(0.0, seconds) if math.isfinite(seconds) else None
+        waits = _RATE_LIMIT_WAITS
+    else:
+        waits = _USUAL_WAITS if asked is None else _BUSY_WAITS
+        # An overloaded server is often back much sooner than such a header says.
+        if asked is not None and asked > _LONGEST_WAIT_SECONDS:
+            asked = 0.0
+    if attempt > len(waits):
+        return None
+    if asked is not None and attempt == 1:
+        return max(asked, first_wait)
+    own = min(first_wait * waits[attempt - 1], _ALL_WAITS_SECONDS - waited)
+    # Some providers ask for a second each time, for as long as the limit lasts.
+    return max(asked or 0.0, own)
