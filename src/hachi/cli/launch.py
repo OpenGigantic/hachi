@@ -40,7 +40,9 @@ from hachi.cli.stop_signals import (
 )
 from hachi.cli.waiting_notice import WaitingNotice
 from hachi.core.agent import TOOL_THREAD_PREFIX, TurnOutcome, read_ending, turn_outcome
-from hachi.core.config import permissions_in_force
+from hachi.core.config import ResolvedConfig, load_effective_config, permissions_in_force
+from hachi.core.events import BUDGET_UNENFORCED
+from hachi.core.llm import find_model_mistakes
 from hachi.core.sessions import SessionStore
 from hachi.core.storage import is_damage
 from hachi.gateway.errors import explain_failed_call
@@ -178,7 +180,7 @@ def _run_repl() -> None:
             border_style="magenta",
         )
     )
-    if notice := permissions_in_force().notice:
+    for notice in _settings_notices(load_effective_config()):
         console.print(notice, style="yellow", markup=False)
 
     schedules = ScheduleService(boot_agent, _render_event)
@@ -384,8 +386,7 @@ def _run_once(prompt: str) -> None:
     Hachi's log records go to its log file.
     """
     _start_log_file()
-    _load_usable_settings(errors)
-    if notice := permissions_in_force().notice:
+    for notice in _settings_notices(_load_usable_settings(errors)):
         _say_notice(notice)
     stop_if_database_damaged()
     with WaitingNotice(_say_notice) as waiting:
@@ -418,6 +419,12 @@ def _run_once(prompt: str) -> None:
         raise typer.Exit(run_status(outcome))
 
 
+def _settings_notices(settings: ResolvedConfig) -> list[str]:
+    """Return what the user should know about their settings before a session starts."""
+    tier_notice = permissions_in_force().notice
+    return [*([tier_notice] if tier_notice else []), *find_model_mistakes(settings)]
+
+
 def _say_error(label: str, reason: str) -> None:
     """Print a failure on stderr, with *reason* as plain text on the same line."""
     errors.print(Text.assemble((label, "bold red"), " ", reason), soft_wrap=True)
@@ -430,8 +437,14 @@ def _say_notice(line: str) -> None:
 
 def _boot_for_one_task(waiting: WaitingNotice) -> AgentSession:
     """Boot the agent for one task, or say why it can't start and exit."""
+
+    def _on_event(event_type: str, data: dict[str, Any]) -> None:
+        if event_type == BUDGET_UNENFORCED:
+            _say_notice(data["message"])
+        waiting.on_event(event_type, data)
+
     try:
-        return boot_agent(on_event=waiting.on_event)
+        return boot_agent(on_event=_on_event)
     except Exception as exc:  # noqa: BLE001 - any boot failure is a clean exit 1
         if is_damage(exc):
             stop_if_database_damaged(thorough=True)

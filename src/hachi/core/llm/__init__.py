@@ -73,7 +73,7 @@ if TYPE_CHECKING:
     from hachi.core.llm._routing.classifier import classify_turn_capability
     from hachi.core.llm._routing.descriptor import BUNDLED_MODEL_DEFAULTS, ModelDescriptor
     from hachi.core.llm._routing.policy import RoutingPolicy
-    from hachi.core.llm._routing.registry import ModelRegistry
+    from hachi.core.llm._routing.registry import ModelRegistry, find_model_mistakes
     from hachi.core.llm._routing.router import (
         CLIENT_ERRORS,
         ModelRouter,
@@ -163,6 +163,7 @@ _EXPORTS = {
     "ModelDescriptor": "_routing.descriptor",
     "RoutingPolicy": "_routing.policy",
     "ModelRegistry": "_routing.registry",
+    "find_model_mistakes": "_routing.registry",
     "CLIENT_ERRORS": "_routing.router",
     "ModelRouter": "_routing.router",
     "NoRouteError": "_routing.router",
@@ -216,6 +217,7 @@ __all__ = [
     "current_stops",
     "explain_address_mistake",
     "filled_window",
+    "find_model_mistakes",
     "find_provider_access",
     "has_logged_requests",
     "identify_provider",

@@ -24,6 +24,7 @@ from hachi.core.config import (
     read_env,
     resolve_enforced_caps,
 )
+from hachi.core.llm import find_model_mistakes
 from hachi.core.mcp import configured_servers
 from hachi.core.memory import describe_backend
 from hachi.core.security import PermissionGate, create_default_secret_store
@@ -131,6 +132,7 @@ def doctor(
 
     damaged = find_damaged(thorough=True)
     permissions = permissions_in_force()
+    mistakes = find_model_mistakes(cfg)
     checks = {
         "python_version": sys.version.split()[0],
         "config_dir_exists": paths.config_dir.exists(),
@@ -142,6 +144,7 @@ def doctor(
         "provider_api_key": "ok" if provider_ok else provider_msg,
         "permissions_tier": permissions.tier,
         "permissions_notice": permissions.notice,
+        "model_mistakes": list(mistakes),
         "skills_loaded": skill_count,
         "skills_health": skills_health,
         "skills_parse_failures": (
@@ -209,8 +212,8 @@ def doctor(
         f"[cyan]•[/cyan] Skills: {skills_health}",
         f"[cyan]•[/cyan] Readable files: {escape(str(checks['readable_files']))}",
     ]
-    if permissions.notice:
-        summary_lines.append(f"[yellow]![/yellow] {escape(permissions.notice)}")
+    for notice in filter(None, (permissions.notice, *mistakes)):
+        summary_lines.append(f"[yellow]![/yellow] {escape(notice)}")
     if live_probe_msg is not None:
         mark = "[green]✓[/green]" if live_probe_ok else "[red]✗[/red]"
         summary_lines.append(f"{mark} Live probe: {escape(live_probe_msg)}")

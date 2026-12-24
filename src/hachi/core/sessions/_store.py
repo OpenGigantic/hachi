@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.config import get_hachi_paths
-from hachi.core.sessions import _modality_spend, _open, _session_links, _turn_search
+from hachi.core.sessions import _modality_spend, _open, _saved_costs, _session_links, _turn_search
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +160,7 @@ class SessionStore:
         self._conn.commit()
         _modality_spend.ensure_modality_spend_table(self._conn)
         self._migrate_schema()
+        _saved_costs.repair_saved_costs(self._conn)
         self.turns = _turn_search.TurnStore(self._conn, self._lock)
         self.links = _session_links.SessionLinks(self._conn, self._lock)
 

@@ -6918,3 +6918,34 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When you price a call, say whose prices count.
   Check that the refusal and the ledger use the same ones.
 - Locked by: `tests/integration/test_prices_of_background_calls.py`.
+
+### BB-672: A price of -1 or nan turned the cost caps off
+
+- Symptom: With `input_per_mtok = -1` or `nan` in `[[routing.model_overrides]]`, no cost cap stopped the model, and nothing said so.
+  With `1e308`, the day's total became infinite.
+  A mistake in `model-registry.json` also took away the price that Hachi knows for that model.
+- Root cause: `parse_entry` only checked that a price is a number.
+  A negative price lowers the total with each call, and no comparison with NaN is true.
+- Fix: `Pricing` and `ModelDescriptor` accept only prices and factors from 0 to 1,000,000 and sizes above 0.
+  An entry with another value has no effect, so what Hachi knew before still counts.
+- Avoid: Check the range of each number that a limit is compared with where it enters, not only its type.
+- Locked by: `test_an_entry_with_an_unusable_value_has_no_effect` and `test_a_mistake_in_the_registry_file_leaves_the_known_price`.
+
+### BB-673: Only the log named a price that had no effect
+
+- Symptom: A typo in a price, or a cap that can't stop a model without a price, showed up in the log and the web UI.
+  `hachi run` said nothing, and `hachi config-validate` and `hachi doctor` said that everything was fine.
+- Root cause: The mistakes went straight to a logger, and the event `budget.unenforced` went to a listener that drops it.
+- Fix: `find_model_mistakes` returns the same lines, and the three commands show them.
+  `hachi run` also prints the message of the event.
+- Avoid: When a setting has no effect, say so on each surface that the user starts Hachi from.
+- Locked by: `tests/integration/test_mistakes_in_prices.py`.
+
+### BB-674: One impossible cost in the database broke the caps from then on
+
+- Symptom: After a price such as `1e308` was corrected, every chat was still refused with "~$inf".
+  After a negative price, a chat could spend more than its cap.
+- Root cause: The totals in `sessions.db` were added to and compared as they were.
+- Fix: `repair_saved_costs` sets a cost that is negative, infinite, or beyond any price to $0 when the database is opened, and logs it.
+- Avoid: When you stop accepting a bad value, also look at the places where it was saved before.
+- Locked by: `tests/unit/core/sessions/test_saved_costs.py`.
