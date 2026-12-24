@@ -1497,10 +1497,10 @@ class AgentSession(TurnRewindMixin):
         )
 
         # 5. Add user message and run with TurnContext (no mutation)
-        checkpoint = self.memory.capture_turn_checkpoint()
-        user_message = self.loop.add_user_message(user_input)
-        # loop.run() may return None (e.g. empty content path); normalize to str
-        response: str = self.loop.run(turn_context=turn_context) or ""
+        # BB-354: rolls back memory if loop.run() raises so a retry doesn't duplicate it.
+        user_message, checkpoint, response = self._run_turn_with_rollback(
+            user_input, turn_id=turn_id, turn_context=turn_context
+        )
 
         # 5b. If the loop suspended this turn, persist a durable WAITING run + arm its wait
         #     condition. This gives the wake/recover/sweep subsystem and

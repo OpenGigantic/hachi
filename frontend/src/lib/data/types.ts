@@ -335,7 +335,9 @@ export interface ChatMessage {
   text: string;
   cards: ActionCard[];
   routine?: RoutineProposal | null;
-  attachments?: Pick<PendingAttachment, 'name' | 'mediaType' | 'size'>[];
+  attachments?: (Pick<PendingAttachment, 'name' | 'mediaType' | 'size'> & {
+    fileId?: string;
+  })[];
   /** Unix-ms when the message was created; absent for historical messages with no server timestamp. */
   ts?: number;
   /** Structural error flag: true when the hachi bubble represents a failed turn. */

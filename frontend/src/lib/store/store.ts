@@ -1186,6 +1186,7 @@ export const useStore = create<State & Actions>()(
                 routine: null,
                 ts: Date.now(),
                 attachments: attachmentSnapshot.map((a) => ({
+                  fileId: a.fileId,
                   name: a.name,
                   mediaType: a.mediaType,
                   size: a.size,
@@ -1286,18 +1287,19 @@ export const useStore = create<State & Actions>()(
         retryLastMessage: () => {
           // Find the last user prompt and the trailing (failed) assistant bubble.
           const msgs = get().messages;
-          let youText: string | null = null;
-          let rewindTo: string | undefined;
+          let youMsg: ChatMessage | null = null;
           let hachiId: number | null = null;
           for (let i = msgs.length - 1; i >= 0; i -= 1) {
             if (hachiId === null && msgs[i].role === 'hachi') hachiId = msgs[i].id;
             if (msgs[i].role === 'you') {
-              youText = msgs[i].text;
-              rewindTo = msgs[i].rewindTo;
+              youMsg = msgs[i];
               break;
             }
           }
-          if (!youText || hachiId === null) return;
+          const attachmentIds = (youMsg?.attachments ?? [])
+            .map((a) => a.fileId)
+            .filter((id): id is string => Boolean(id));
+          if (!youMsg || hachiId === null || (!youMsg.text && attachmentIds.length === 0)) return;
           const retryHachiId = hachiId;
           // Reset the failed assistant bubble IN PLACE. Appending a new you/hachi pair
           // was the source of the duplicated user message on retry.
@@ -1305,11 +1307,13 @@ export const useStore = create<State & Actions>()(
             streaming: true,
             inContext: null,
             messages: s.messages.map((m) =>
-              m.id === retryHachiId ? { ...m, text: '', cards: [] } : m,
+              m.id === retryHachiId ? { ...m, text: '', cards: [], error: false } : m,
             ),
           }));
           if (get().dataMode === 'live') {
-            startTaskLive(youText, retryHachiId, [], { rewindTo }).catch(() => {
+            startTaskLive(youMsg.text, retryHachiId, attachmentIds, {
+              rewindTo: youMsg.rewindTo,
+            }).catch(() => {
               set((s) => ({
                 streaming: false,
                 messages: s.messages.map((m) =>
