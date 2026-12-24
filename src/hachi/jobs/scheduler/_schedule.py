@@ -17,6 +17,14 @@ class ScheduleKind(StrEnum):
     INTERVAL = "interval"  # fire every interval_seconds
     CRON = "cron"  # fire on a 5-field cron expression
 
+    @classmethod
+    def _missing_(cls, value: object) -> ScheduleKind | None:
+        """Say which kinds exist, because a model goes on guessing otherwise (BB-859)."""
+        raise ValueError(
+            f"There is no kind '{value}'. Use 'once' with run_at for a single time, 'interval' "
+            "with interval_seconds, or 'cron' with cron."
+        )
+
 
 def _now() -> datetime:
     return datetime.now(UTC)

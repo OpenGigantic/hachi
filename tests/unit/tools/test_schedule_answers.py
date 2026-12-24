@@ -197,3 +197,14 @@ def test_a_number_of_days_from_today_contradicts_nothing(scheduler: Scheduler) -
     )
 
     assert json.loads(answer)["status"] == "scheduled"
+
+
+def test_an_unknown_kind_is_answered_with_the_kinds_that_exist(scheduler: Scheduler) -> None:
+    """BB-859: the model tried "reminder", "alert", and "event", and then made it yearly."""
+    asked = {"name": "visa", "task": "Renew it.", "run_at": "2050-02-24T09:00:00"}
+
+    answer = _call(scheduler, "create_schedule", **asked, kind="reminder")
+
+    assert json.loads(answer)["status"] == "error"
+    for each in ("'once' with run_at", "'interval' with interval_seconds", "'cron' with cron"):
+        assert each in answer
