@@ -28,6 +28,12 @@ _SENDING = ("Before sending anything outside your machine", "network_egress")
 _DELETING = ("Before deleting files", "delete_files")
 _MAX_SHOWN_CHARACTERS = 2_000
 
+# Says why an action is refused in a turn without a person to ask, as in a chat app.
+NEEDS_A_PERSON = (
+    "This action needs human approval, and nobody can be asked here. "
+    "Ask for it in the terminal UI or the web chat, where you can approve it"
+)
+
 
 def _words(text: str) -> frozenset[str]:
     return frozenset(text.split())

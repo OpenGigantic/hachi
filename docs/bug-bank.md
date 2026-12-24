@@ -6268,3 +6268,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   The results of the tools aren't saved, so these cards have no details, and in the web chat a card that is already there keeps its own.
 - Avoid: When a live event shows something new, check that the saved conversation shows it too.
 - Locked by: `test_a_saved_conversation_shows_the_tools_of_each_answer`, `chatTurns.test.ts` (shows the tools of an answer).
+
+### BB-643: Advice that doesn't help in a chat app
+
+- Symptom: In Telegram and other chat apps, a refused action came with "Connect the TUI or web companion to approve".
+  With the web chat open, the same message to the chat app was refused again.
+- Root cause: Only turns that start in the terminal UI or the web chat can ask, and the text was written before that rule.
+- Fix: The refusal says that nobody can be asked here, and to ask for the action in the terminal UI or the web chat.
+- Avoid: When a rule about who can approve changes, read the refusals again.
+- Locked by: `test_the_reason_says_where_somebody_can_be_asked`.
