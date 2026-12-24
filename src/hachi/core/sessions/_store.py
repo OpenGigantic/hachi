@@ -893,7 +893,8 @@ class SessionStore:
                 chronological order). Bounds context bloat on very long sessions.
 
         Returns:
-            List of dicts with role, content, tool_name, timestamp, model, turn_id; oldest first.
+            List of dicts with role, content, tool_name, timestamp, model, turn_id, and tools, the
+            names of the tools that an answer used; oldest first.
         """
         self.flush_sync()
         with self._lock:
@@ -904,7 +905,7 @@ class SessionStore:
             ).fetchall()
 
         # Fetched newest-first to honor the limit, then reversed to chronological.
-        return [dict(row) for row in reversed(rows)]
+        return self.turns.names.with_tools(session_id, reversed(rows))
 
     def delete_session(self, session_id: str) -> bool:
         """Permanently delete a session and all its messages from the store.

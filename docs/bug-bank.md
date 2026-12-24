@@ -6259,3 +6259,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `run_terminal_command` and `run_shell_script` ask for their time with `take_time`, as delegated tasks do.
 - Avoid: A tool with its own time limit asks for that time with `take_time`.
 - Locked by: `test_a_command_may_take_longer_than_other_tools`.
+
+### BB-642: A saved conversation no longer showed which tools were used
+
+- Symptom: After a reload of the web chat, or with `/resume` in the terminal UI, the answers of a conversation had lost their tool cards.
+- Root cause: The store keeps the names of a turn's tools in `interaction_log`, and the events of a saved conversation were built from `messages` alone.
+- Fix: `SessionStore.get_session_messages` names the tools of each answer, and `build_saved_events` makes a `tool.call.completed` event for each.
+  The results of the tools aren't saved, so these cards have no details.
+- Avoid: When a live event shows something new, check that the saved conversation shows it too.
+- Locked by: `test_a_saved_conversation_shows_the_tools_of_each_answer`.

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from hachi.core.agent import read_ending
 from hachi.core.config import DEFAULT_MODEL
 from hachi.gateway._running_turns import RunningTurns
+from hachi.gateway._saved_events import build_saved_events
 from hachi.gateway._session_ownership import OwnerAccess
 from hachi.gateway._startup import GatewayStartup, startup_timeout_seconds
 from hachi.gateway.turn_endings import ending_fields
@@ -652,69 +653,10 @@ class GatewayControlPlane:
     def _synthesize_history_events(
         self, session_id: str, after: int, limit: int
     ) -> list[dict[str, Any]]:
-        """Turn a stored transcript into the event envelopes the client replays.
-
-        user msg  → ``session.turn.started`` {user_text}
-        assistant → ``text.stream.delta`` {text} + ``session.chat.completed``
-        tool msg  → ``tool.call.completed`` {name, result_preview}
-        """
+        """Return the events of a stored transcript, which the client shows like live ones."""
         if self._get_session_messages is None:
             return []
-        messages = self._get_session_messages(session_id, 500) or []
-        events: list[dict[str, Any]] = []
-        seq = 0
-        for msg in messages:
-            role = msg.get("role")
-            content = msg.get("content") or ""
-            ts = msg.get("time") or msg.get("timestamp") or ""
-            turn_id = msg.get("turn_id")
-            if role == "user":
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "session.turn.started",
-                        "payload": {"user_text": content},
-                        "time": ts,
-                        "turn_id": turn_id,
-                    }
-                )
-            elif role == "assistant":
-                ending = read_ending(content)
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "text.stream.delta",
-                        "payload": {"text": ending.text},
-                        "time": ts,
-                        "turn_id": turn_id,
-                    }
-                )
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "session.chat.completed",
-                        "payload": {"model": msg.get("model"), **ending_fields(ending)},
-                        "time": ts,
-                        "turn_id": turn_id,
-                    }
-                )
-            elif role == "tool":
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "tool.call.completed",
-                        "payload": {
-                            "name": msg.get("tool_name") or "tool",
-                            "result_preview": content,
-                        },
-                        "time": ts,
-                        "turn_id": turn_id,
-                    }
-                )
+        events = build_saved_events(self._get_session_messages(session_id, 500) or [])
         # Honor pagination: drop events at/below `after`, cap to `limit`.
         return [e for e in events if e["sequence"] > after][:limit]
 
