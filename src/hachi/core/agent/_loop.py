@@ -1330,7 +1330,7 @@ class ExecutionLoop:
                     # can persist RunState(WAITING) + arm the registry. Without this
                     # the wait_kind/wait_key were lost inside the return string.
                     self._last_suspend = suspend_exc
-                    return f"[WORKFLOW SUSPENDED] {suspend_exc.reason}"
+                    return f"[WORKFLOW SUSPENDED] {' '.join(suspend_exc.reason.split())}"
 
             self.on_event(
                 SESSION_ITERATION_LIMIT,

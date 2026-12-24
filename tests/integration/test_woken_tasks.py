@@ -5,6 +5,7 @@ The real job worker runs it (BB-680), in a real gateway. Only the model is fake.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import threading
@@ -12,6 +13,7 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -221,6 +223,26 @@ def test_canceling_a_task_stops_its_turn(world: World, gateway: Gateway) -> None
     release.set()
     world.model.hold = None
     assert gateway.say(session, "hello") == "RESULT hello"
+
+
+def test_a_canceled_task_does_not_begin_to_wait_again(world: World, gateway: Gateway) -> None:
+    """BB-771: the turn could set a new time just as the task was canceled, and went on then."""
+    at = datetime.now().astimezone() + timedelta(hours=1)
+    wait = {"reason": "Later", "wait_kind": "time", "wait_key": at.isoformat()}
+    call = f"CALL {json.dumps({'name': 'core_suspend_workflow', 'input': wait})}"
+    session = gateway.open_session()
+    run = suspend(gateway, session)
+    asked = len(world.model.requests)
+    world.model.hold = threading.Event()
+    gateway.http.post(f"/runs/{run}/wake", json={"result": {"next": call}}).raise_for_status()
+    wait_for(lambda: len(world.model.requests) > asked, "the woken task asks the model")
+
+    gateway.http.delete(f"/runs/{run}").raise_for_status()
+    world.model.hold.set()
+
+    wait_for(lambda: job_statuses() == ["completed"], "the turn ends")
+    statuses = [run["status"] for run in gateway.http.get("/runs").json()["runs"]]
+    assert statuses == ["cancelled"]
 
 
 def test_canceling_a_task_that_waits_leaves_the_answer_in_progress(

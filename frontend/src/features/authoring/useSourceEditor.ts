@@ -51,6 +51,7 @@ export function useSourceEditor(target: string, source: string): SourceEditor {
     if (result.ok) {
       setEditMode(false);
     } else {
+      if (result.isSaved) setOriginal(editContent); // The next save starts from this text.
       setSaveError(result.message ?? 'Save failed.');
     }
   }

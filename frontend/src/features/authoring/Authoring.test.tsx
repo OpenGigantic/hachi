@@ -301,6 +301,20 @@ describe('Authoring manual edit', () => {
     expect(editor.value).toBe('node changed meanwhile');
   });
 
+  it('goes on from a text that was saved although a chat kept the old one', async () => {
+    data.saveAuthoringSource.mockResolvedValue({ ok: false, message: 'Again.', isSaved: true });
+    show();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const editor = screen.getByLabelText('Source editor');
+    fireEvent.change(editor, { target: { value: 'first' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Again.');
+    fireEvent.change(editor, { target: { value: 'second' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await vi.waitFor(() => expect(data.saveAuthoringSource).toHaveBeenCalledTimes(2));
+    expect(data.saveAuthoringSource.mock.lastCall?.slice(1)).toEqual(['second', 'first']);
+  });
+
   it('shows a save error you can dismiss, and stays in the editor', async () => {
     data.saveAuthoringSource.mockResolvedValue({ ok: false, message: 'does not parse' });
     show();

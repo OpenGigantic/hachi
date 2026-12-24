@@ -21,6 +21,7 @@ from hachi.cli.wizard import run_guided_setup
 from hachi.core.agent import SubAgentRuntime
 from hachi.core.config import (
     get_hachi_paths,
+    key_variable_for,
     load_effective_config,
     probe_provider_connection,
 )
@@ -425,6 +426,31 @@ def test_a_server_never_gets_the_key_of_another_one(
     assert os.environ[name] == "key-of-the-first"
     boot().chat("Hello")
     assert {key for _model, key in second.chats} == {""}
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("https://llm.example.com/team-a/v1", "https://llm.example.com/team-b/v1"),
+        ("https://llm.example.com/v1", "https://llm-example.com/v1"),
+        ("https://llm.example.com/v1", "http://llm.example.com/v1"),
+        ("https://münchen.example/v1", "https://mönchen.example/v1"),
+        ("https://日本.example/v1", "https://中国.example/v1"),
+        ("llm.example.com/v1", "llm.example.org/v1"),
+    ],
+)
+def test_each_address_has_a_key_name_of_its_own(first: str, second: str) -> None:
+    """One company server with a path for each team got the key of the other team."""
+    names = [key_variable_for("openai-compatible", address) for address in (first, second)]
+
+    assert names[0] != names[1]
+    assert all(re.fullmatch(r"HACHI_SERVER_[A-Z0-9_]+_API_KEY", name) for name in names)
+
+
+def test_an_address_keeps_its_key_name_in_another_spelling() -> None:
+    addresses = ("https://LLM.example.com/v1", "https://llm.example.com/v1/")
+
+    assert len({key_variable_for("openai-compatible", address) for address in addresses}) == 1
 
 
 def test_a_rejected_key_deletes_no_key_of_another_server(

@@ -246,12 +246,15 @@ class FTS5MemoryProvider(MemoryProvider):
         if self._records is None:
             return []
         learned = {f"core_memory:{fact_name(fact)}" for fact in self._records.read_facts_of(span)}
-        facts = self.read_facts_of([span.session_id]) if learned else {}
-        gone = {fact_id: text for fact_id, text in facts.items() if fact_id in learned}
-        for fact_id in gone:
-            self.forget_fact(fact_id)
+        gone: list[str] = []
+        for fact_id in learned:
+            fact = self.read_fact(fact_id)
+            # Another conversation can have taught it too. 0.4.0 saved no conversation.
+            if fact and {source.session_id for source in fact.sources} <= {span.session_id}:
+                self.forget_fact(fact_id)
+                gone.extend(fact.texts)
         self._records.forget_turn(span)
-        return list(gone.values())
+        return gone
 
     def _overwrite_forgotten(self) -> None:
         """Take what facts that are gone said out of the search index's file."""

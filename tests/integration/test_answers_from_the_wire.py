@@ -182,17 +182,18 @@ def _stream_calls(
     return drain_stream(client.generate_stream([Message(role="user", content="Hello")]))[1]
 
 
+@pytest.mark.parametrize("ends", ["tool_calls", "tool_use", "eos"])
 @pytest.mark.parametrize("arguments", ["", None, "null", {}], ids=repr)
 def test_a_tool_that_takes_no_arguments_runs_without_them(
-    chosen: ModelServer, arguments: object
+    chosen: ModelServer, arguments: object, ends: str
 ) -> None:
     """Some servers leave them out, and the call was refused as one that was cut off."""
     function = {"name": "list_roles", "arguments": arguments}
     call = {"index": 0, "id": "c1", "function": function}
 
-    [streamed] = _stream_calls(chosen, call, ends="tool_calls").tool_calls
+    [streamed] = _stream_calls(chosen, call, ends=ends).tool_calls
     message = {"content": None, "tool_calls": [call]}
-    whole = {"choices": [{"message": message, "finish_reason": "tool_calls"}]}
+    whole = {"choices": [{"message": message, "finish_reason": ends}]}
     chosen.raw = (200, JSON, json.dumps(whole))
     client = OpenAICompatibleClient(f"{chosen.url}/v1", "m", api_key="k")
     [plain] = client.generate([Message(role="user", content="Hello")]).tool_calls
@@ -243,6 +244,36 @@ def test_two_tool_calls_without_an_id_stay_two(chosen: ModelServer, index: dict[
     calls = _stream_calls(chosen, *fragments, ends="tool_calls").tool_calls
 
     assert [call.input for call in calls] == [{"path": "a.txt"}, {"path": "b.txt"}]
+
+
+def test_a_new_id_for_each_piece_does_not_split_a_tool_call(chosen: ModelServer) -> None:
+    fragments = [
+        {"id": "c1", "function": {"name": "read_file", "arguments": '{"path": '}},
+        {"id": "c2", "function": {"name": "read_file", "arguments": '"a.txt"}'}},
+    ]
+
+    [call] = _stream_calls(chosen, *fragments, ends="tool_calls").tool_calls
+
+    assert call.input == {"path": "a.txt"}
+
+
+@pytest.mark.parametrize("first", [None, "", '{"path": "a.txt"}'])
+@pytest.mark.parametrize("second", [None, ""])
+def test_a_tool_without_arguments_does_not_get_those_of_another_one(
+    chosen: ModelServer, first: str | None, second: str | None
+) -> None:
+    """Some servers send neither a number, nor an id, nor arguments for it."""
+    fragments = [
+        {"function": {"name": "read_file", "arguments": first}},
+        {"function": {"name": "list_roles", "arguments": second}},
+    ]
+
+    calls = _stream_calls(chosen, *fragments, ends="tool_calls").tool_calls
+
+    assert [(call.name, call.input) for call in calls] == [
+        ("read_file", {"path": "a.txt"} if first else {}),
+        ("list_roles", {}),
+    ]
 
 
 def test_a_stream_that_ends_after_its_comments_was_broken_off(

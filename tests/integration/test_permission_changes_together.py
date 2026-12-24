@@ -174,6 +174,23 @@ def test_the_editor_does_not_undo_what_changed_since_it_was_opened(
     assert _is_blocked(private)
 
 
+@pytest.mark.parametrize("line_end", ["\r\n", "\r"])
+def test_a_proposal_with_other_line_ends_can_be_undone(
+    chosen: ModelServer, permissions_file: Path, line_end: str
+) -> None:
+    """The file gives each line end back as one kind, so it looked like a later change."""
+    before = permissions_file.read_text(encoding="utf-8")
+    chosen.title = f"{before}\n<!-- mine -->".replace("\n", line_end)
+    url = f"/authoring/targets/{permissions_file.name}"
+
+    with run_gateway() as gateway:
+        for step in ("generate", "apply", "revert"):
+            body = {"prompt": "Add a comment."}
+            gateway.http.post(f"{url}/{step}", json=body).raise_for_status()
+
+    assert permissions_file.read_text(encoding="utf-8") == before
+
+
 def test_undoing_a_proposal_does_not_undo_a_later_change(
     chosen: ModelServer, permissions_file: Path, tmp_path: Path
 ) -> None:

@@ -21,6 +21,7 @@ from hachi.core.memory import (
     MemoryRecords,
     MemoryWriter,
     build_episode_summary,
+    delegation_fact,
 )
 from hachi.core.runtime.forgetting import (
     Stores,
@@ -30,7 +31,7 @@ from hachi.core.runtime.forgetting import (
     forget_fact,
     open_stores,
 )
-from hachi.core.runtime.state import RunState, RunStatus
+from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
 from hachi.core.runtime.store import RunStateStore
 from hachi.jobs import Job, JobStatus
 
@@ -407,6 +408,55 @@ def test_erasing_finds_a_sub_agents_task_of_an_older_version_by_its_time(stores:
     assert SECRET.encode() not in records.read_bytes()
 
 
+def test_erasing_finds_a_sub_agents_task_of_0_4_0(stores: Stores) -> None:
+    """BB-765: 0.4.0 didn't save the conversation either, so the next turn to end has it."""
+    others = _say(stores, "Look up the weather.")
+    said = _say(stores, "Look it up.")
+    later = _say(stores, "Look up the news.")
+    sessions_db, now = get_hachi_paths().sessions_db, _said_at(stores, others)
+    for minutes, source in enumerate((others, said, later)):
+        where = ("session_id", source.session_id)
+        _set_time(sessions_db, "messages", "timestamp", where, now + timedelta(minutes=minutes))
+    records = get_hachi_paths().memory_records_db
+    answer = "That is all there is to know about it."
+    for task, source in (("the weather", others), (SECRET, said), ("the news", later)):
+        text = f"{task}. {answer}"
+        stores.memory.log_delegation(Delegation("analyst", task, "success", text))
+        _set_time(records, "delegations", "created_at", ("task", task), _said_at(stores, source))
+        stores.memory.upsert(delegation_fact("analyst", text), category="delegation_result")
+    _learn(said, "word", "The user has a word.")
+
+    forget_fact(stores, "profile:word", erase=True)
+
+    left = [entry.text for entry in MemoryRecords(records).read_delegations(10)]
+    assert [text.split("\n")[0] for text in left] == [
+        "[analyst] [success] the news",
+        "[analyst] [success] the weather",
+    ]
+    facts = (get_hachi_paths().memory_dir / "core_memory.og").read_text(encoding="utf-8")
+    assert [task in facts for task in ("the weather", SECRET, "the news")] == [True, False, True]
+    assert SECRET.encode() not in records.read_bytes()
+
+
+def test_a_fact_that_another_sub_agent_found_too_stays(stores: Stores) -> None:
+    answer = "The office is open from nine to five on weekdays."
+    first = _say(stores, "Look up when the office is open.")
+    second = _say_more(stores, first, "When is the office open?")
+    records = get_hachi_paths().memory_records_db
+    for task, source in (("first", first), ("second", second)):
+        stores.memory.log_delegation(
+            Delegation("analyst", task, "success", answer, session_id=first.session_id)
+        )
+        _set_time(records, "delegations", "created_at", ("task", task), _said_at(stores, source))
+    fact_id = stores.memory.upsert(delegation_fact("analyst", answer), category="delegation_result")
+    stores.memory.add_fact_source(fact_id, FactSource(first.session_id, 0))
+    _learn(first, "word", "The user has a word.")
+
+    forget_fact(stores, "profile:word", erase=True)
+
+    assert stores.memory.read_fact(fact_id) is not None
+
+
 def test_erasing_finds_a_waiting_task_of_an_older_version_by_its_time(stores: Stores) -> None:
     """BB-766: until then, a run didn't name the turn that began to wait."""
     first = _say(stores, "Wait for the mail.")
@@ -418,6 +468,7 @@ def test_erasing_finds_a_waiting_task_of_an_older_version_by_its_time(stores: St
                 run_id=f"run-{source.message_id}",
                 session_id=first.session_id,
                 status=RunStatus.WAITING,
+                wait=WaitCondition(kind=WaitKind.USER, key=run_id, created_at=""),
                 payload={"reason": run_id},
                 updated_at=(_said_at(stores, source) - timedelta(seconds=1)).isoformat(),
             )
@@ -427,6 +478,7 @@ def test_erasing_finds_a_waiting_task_of_an_older_version_by_its_time(stores: St
     forget_fact(stores, "profile:word", erase=True)
 
     assert {run.payload["reason"] for run in runs.waiting()} == {"mail", ""}
+    assert {run.wait.key for run in runs.waiting() if run.wait} == {"mail", ""}
     folder = get_hachi_paths().data_dir
     assert not [file for file in folder.glob("runs.db*") if SECRET.encode() in file.read_bytes()]
     runs.close()

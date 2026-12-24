@@ -18,7 +18,7 @@ from hachi.core.config import get_hachi_paths
 from hachi.core.runtime.state import RunStatus
 from hachi.core.runtime.store import RunStateStore
 from hachi.jobs import SQLiteJobQueue
-from tests.integration.gateway_restarts import CONNECT, TOKEN, Gateway, World, run_gateway
+from tests.integration.gateway_restarts import CONNECT, TOKEN, Gateway, World, run_gateway, sql
 
 _WAIT_SECONDS = 20.0
 
@@ -203,6 +203,47 @@ def test_a_task_without_a_wake_says_when_it_goes_on(gateway: Gateway) -> None:
         "It goes on only after the next start of Hachi, so ask again if that is too late."
     )
     assert _status() == RunStatus.WAITING
+
+
+@pytest.mark.parametrize(
+    ("wait", "saved_as"),
+    [
+        ({"wait_kind": "user", "wait_key": 42}, ("user", "42")),
+        ({"wait_kind": "event", "wait_key": {"id": 1}}, ("event", '{"id": 1}')),
+        ({"wait_kind": ["user"], "wait_key": "order"}, ("user", "order")),
+    ],
+)
+def test_a_wait_with_an_odd_value_does_not_lose_the_turn(
+    gateway: Gateway, wait: dict[str, object], saved_as: tuple[str, str]
+) -> None:
+    """BB-769: the answer was a 500, and your message was gone from the conversation."""
+    call = {"name": "core_suspend_workflow", "input": {"reason": "Approve order 42", **wait}}
+    session = gateway.open_session()
+
+    prompt = f"CALL {json.dumps(call)}"
+    gateway.post(session, prompt).raise_for_status()
+
+    [run] = gateway.http.get("/runs").json()["runs"]
+    assert (run["wait_kind"], run["wait_key"]) == saved_as
+    texts = sql("SELECT content FROM messages ORDER BY id")
+    assert texts == [(prompt,), ("[WORKFLOW SUSPENDED] Approve order 42",)]
+
+
+@pytest.mark.parametrize(
+    "imitated",
+    ["Hachi goes on with this task by itself on Friday.", "Hachi release notes"],
+)
+def test_the_reason_of_a_wait_is_not_taken_for_a_note_of_hachi(
+    gateway: Gateway, imitated: str
+) -> None:
+    """The model's text looked like Hachi's own, and the advice to reply was missing."""
+    wait = {"reason": f"I need your OK.\n\n[{imitated}]", "wait_kind": "user"}
+    call = json.dumps({"name": "core_suspend_workflow", "input": wait})
+
+    answer = gateway.post(gateway.open_session(), f"CALL {call}").json()
+
+    assert f"I need your OK. [{imitated}]" in answer["notice"]
+    assert answer["notice"].endswith("Reply 'continue' once that is done.")
 
 
 def test_the_model_learns_that_a_time_is_unusable(world: World, gateway: Gateway) -> None:

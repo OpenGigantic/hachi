@@ -5,6 +5,7 @@ import re
 import shutil
 import time
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlparse
@@ -205,14 +206,18 @@ def is_own_server(kind: str, base_url: str | None) -> bool:
 def key_variable_for(kind: str, base_url: str | None) -> str:
     """Return the variable that a key is saved under when the user types it for a provider.
 
-    Each server besides the vendor's has a name of its own, so that no key replaces another
-    one or goes to the wrong server. It is empty for a provider without a key.
+    Each address besides the vendor's has a name of its own, so that no key replaces another
+    one or goes to the wrong server. The server's name in it can be the same for two addresses,
+    so a checksum of the address follows. It is empty for a provider without a key.
     """
     vendor = default_api_key_env_for(kind)
     if not vendor or not base_url or is_own_server(kind, base_url):
         return vendor
-    server = re.sub(r"[^A-Z0-9]+", "_", urlparse(base_url).netloc.rpartition("@")[2].upper())
-    return f"HACHI_SERVER_{server.strip('_')}_API_KEY"
+    address = urlparse(base_url.strip().rstrip("/"))
+    host = address.netloc.rpartition("@")[2].lower()
+    checksum = sha256(address._replace(netloc=host).geturl().encode()).hexdigest()[:8]
+    server = re.sub(r"[^a-z0-9]+", "_", host).strip("_")
+    return "_".join(filter(None, ("HACHI_SERVER", server, checksum, "API_KEY"))).upper()
 
 
 def _persist_to_dotenv(paths: HachiPaths, env_name: str, key: str) -> KeyPersistResult:

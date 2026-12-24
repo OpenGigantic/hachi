@@ -20,28 +20,35 @@ class TurnSpan:
         session_id: The conversation.
         turn_id: The turn's id, or an empty string if unknown.
         after: Each record of the turn is younger than this. It is empty for the first turn.
+        after_any: The same, if the turns of all conversations count. It is for a record that
+            doesn't name its conversation, which then belongs to the next turn that ended.
         until: No record of the turn is younger than this.
     """
 
     session_id: str
     turn_id: str
     after: str
+    after_any: str
     until: str
 
 
 def build_span(
-    session_id: str, turn_id: str, previous_end: datetime | None, end: datetime
+    session_id: str,
+    turn_id: str,
+    previous_ends: tuple[datetime | None, datetime | None],
+    end: datetime,
 ) -> TurnSpan:
     """Return the span of a turn.
 
     Args:
         session_id: The conversation.
         turn_id: The turn's id, or an empty string if unknown.
-        previous_end: When the turn before it was logged, or None for the first one.
+        previous_ends: When the turn before it was logged, in its conversation and in any. Each
+            one is None if there was none.
         end: When the turn was logged, which happens at its end.
     """
-    after = _write_time(previous_end + _LATE) if previous_end else ""
-    return TurnSpan(session_id, turn_id, after, _write_time(end + _LATE))
+    after, after_any = (_write_time(moment + _LATE) if moment else "" for moment in previous_ends)
+    return TurnSpan(session_id, turn_id, after, after_any, _write_time(end + _LATE))
 
 
 def _write_time(moment: datetime) -> str:

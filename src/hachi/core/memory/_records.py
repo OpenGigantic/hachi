@@ -49,10 +49,15 @@ _ADD_COLUMNS = {
     "session_id": "ALTER TABLE delegations ADD COLUMN session_id TEXT NOT NULL DEFAULT ''",
     "turn_id": "ALTER TABLE delegations ADD COLUMN turn_id TEXT NOT NULL DEFAULT ''",
 }
-# A delegation without a turn is from an older version. Only its time tells the turn.
+# A delegation without a turn is from an older version. Only its time tells the turn. In 0.4.0
+# it didn't name its conversation either.
 _OF_TURN = """
-session_id = :session_id AND iif(
-    turn_id = '', created_at > :after AND created_at <= :until, turn_id = :turn_id)
+CASE
+    WHEN session_id = '' THEN created_at > :after_any AND created_at <= :until
+    WHEN session_id <> :session_id THEN 0
+    WHEN turn_id = '' THEN created_at > :after AND created_at <= :until
+    ELSE turn_id = :turn_id
+END
 """
 
 # The longest task and result a logged delegation's text shows.
@@ -264,13 +269,15 @@ class MemoryRecords:
             )
 
     def read_facts_of(self, span: TurnSpan) -> set[str]:
-        """Return the facts that the answers of a turn's sub-agents are remembered as."""
+        """Return the facts that only the answers of a turn's sub-agents are remembered as."""
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT role, summary FROM delegations WHERE {_OF_TURN}",  # noqa: S608 (constants)
+                f"SELECT {_OF_TURN}, role, summary FROM delegations",  # noqa: S608 (constants)
                 asdict(span),
             ).fetchall()
-        return {delegation_fact(role, summary) for role, summary in rows}
+        facts = [(is_of_turn, delegation_fact(role, text)) for is_of_turn, role, text in rows]
+        others = {fact for is_of_turn, fact in facts if not is_of_turn}
+        return {fact for is_of_turn, fact in facts if is_of_turn} - others
 
     def forget_turn(self, span: TurnSpan) -> None:
         """Delete the delegations that a turn asked for."""

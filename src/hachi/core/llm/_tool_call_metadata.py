@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # How a server says that the model had finished, and that no limit or fault ended the answer.
-_FINISHED = ("tool_calls", "function_call", "stop")
+_FINISHED = ("tool_calls", "function_call", "tool_use", "stop", "eos", "eos_token", "end_turn")
 
 
 def extract_extra_content(raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -83,15 +83,20 @@ def _is_next_call(
     last: Mapping[str, Any], tc_delta: Mapping[str, Any], function: Mapping[str, Any]
 ) -> bool:
     """Return whether a delta with a name begins another call than *last*, of the same number."""
+    arguments = "".join(last["args"])
+    if arguments and not _is_complete(arguments):
+        return False  # A server can repeat the name with each piece, or even a new id.
     if last["id"] and tc_delta.get("id"):
         return bool(last["id"] != tc_delta["id"])
-    if not function.get("arguments"):
-        return False
+    return function["name"] != last["name"] or bool(arguments and function.get("arguments"))
+
+
+def _is_complete(arguments: str) -> bool:
     try:
-        json.loads("".join(last["args"]))
+        json.loads(arguments)
     except json.JSONDecodeError:
         return False
-    return True  # The arguments of the last one are complete, and here come more.
+    return True
 
 
 def read_arguments(

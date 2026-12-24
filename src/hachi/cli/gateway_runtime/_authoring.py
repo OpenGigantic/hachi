@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import stat
+import tomllib
 from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -84,9 +85,30 @@ def _replace_source(file_path: Path, text: str, expected: str | None) -> str:
 def _read_expected(file_path: Path, expected: str | None, text: str) -> str:
     """Return a target's text, if it is the expected one or already has the new one."""
     source = file_path.read_text(encoding="utf-8")
-    if expected is not None and source not in (expected, text):
+    if expected is not None and source not in (_as_read(expected), _as_read(text)):
         raise SourceChangedError
     return source
+
+
+def _as_read(text: str) -> str:
+    """Return a text as a file gives it back, where each line ends in the same way."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _changes_access(file_path: Path, prior: str, text: str) -> bool:
+    """Return whether the new text of a target changes what Hachi may do."""
+    paths = get_hachi_paths()
+    if file_path == paths.global_config_toml:
+        return _read_access(prior) != _read_access(text)
+    return file_path == paths.permissions_file and prior != _as_read(text)
+
+
+def _read_access(settings: str) -> object:
+    """Return the permissions in the text of ``settings.toml``, or the text if it has a mistake."""
+    try:
+        return tomllib.loads(settings).get("permissions")
+    except tomllib.TOMLDecodeError:
+        return settings
 
 
 class _AuthoringMixin(_RuntimeBase):
@@ -320,12 +342,15 @@ class _AuthoringMixin(_RuntimeBase):
                 "This file changed since the change was generated. Generate it again."
             ) from exc
 
-        # Store revert snapshot AFTER successful write.
+        # Store revert snapshot AFTER successful write. The second try after a chat couldn't
+        # restart changes nothing, so it must not replace the snapshot (BB-764).
         with self._authoring_lock:
-            self._revert_snapshots[name] = prior
+            if prior != _as_read(proposed) or name not in self._revert_snapshots:
+                self._revert_snapshots[name] = prior
             self._applied_sources[name] = proposed
+        self._reach_open_chats(file_path, prior, proposed)
+        with self._authoring_lock:
             self._pending_proposals.pop(name, None)
-        self._reach_open_chats(file_path, is_modified=prior != proposed)
 
         # Trigger skill-engine re-index for .og files.
         reindexed_ms = 0
@@ -414,7 +439,7 @@ class _AuthoringMixin(_RuntimeBase):
             except Exception:
                 pass
 
-        self._reach_open_chats(file_path, is_modified=prior != content)
+        self._reach_open_chats(file_path, prior, content)
         return {"ok": True, "name": name}
 
     def authoring_revert(self, name: str) -> dict[str, Any]:
@@ -452,24 +477,22 @@ class _AuthoringMixin(_RuntimeBase):
                 "Edit the file instead."
             ) from exc
 
+        self._reach_open_chats(file_path, prior, snapshot)
         with self._authoring_lock:
             self._revert_snapshots.pop(name, None)
-
-        self._reach_open_chats(file_path, is_modified=prior != snapshot)
         return {"ok": True}
 
-    def _reach_open_chats(self, file_path: Path, *, is_modified: bool) -> None:
-        """Let a change of the permissions file count in the open chats too (BB-764).
+    def _reach_open_chats(self, file_path: Path, prior: str, text: str) -> None:
+        """Let a change of the permissions count in the open chats too (BB-764, BB-770).
 
-        Args:
-            file_path: The target that was saved. Another one needs nothing.
-            is_modified: Whether its text is a new one. If not, only a chat that couldn't
-                restart after an earlier change needs the reload.
+        If the text changes nothing, only a chat that couldn't restart after an earlier change
+        needs the reload.
 
         Raises:
             GatewayUnavailableError: If a chat can still do what was allowed before.
         """
-        if file_path != get_hachi_paths().permissions_file:
+        paths = get_hachi_paths()
+        if file_path not in (paths.permissions_file, paths.global_config_toml):
             return
-        if is_modified or self.outdated_agents:
+        if self.outdated_agents or _changes_access(file_path, prior, text):
             reload_for_access(self)

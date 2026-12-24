@@ -311,13 +311,17 @@ class TurnStore:
     def read_span(self, message: Turn) -> TurnSpan:
         """Return the id and the time of the turn that a message of the user began."""
         with self._lock:
-            [(turn_id, previous)] = self._conn.execute(
+            [(turn_id, previous, previous_any)] = self._conn.execute(
                 "SELECT (SELECT turn_id FROM message_turns WHERE id = ?1), (SELECT timestamp"
-                " FROM messages WHERE session_id = ?2 AND id < ?1 ORDER BY id DESC LIMIT 1)",
+                " FROM messages WHERE session_id = ?2 AND id < ?1 ORDER BY id DESC LIMIT 1),"
+                " (SELECT timestamp FROM messages WHERE id < ?1 ORDER BY id DESC LIMIT 1)",
                 (message.id, message.session_id),
             ).fetchall()
-        previous_end = _read_time(previous) if previous else None
-        return build_span(message.session_id, turn_id or "", previous_end, message.said_at)
+        ends = (
+            _read_time(previous) if previous else None,
+            _read_time(previous_any) if previous_any else None,
+        )
+        return build_span(message.session_id, turn_id or "", ends, message.said_at)
 
     def forget(self, session_id: str, message_id: int, *, erase: bool = False) -> bool:
         """Stop using a message of the user and the answer to it.

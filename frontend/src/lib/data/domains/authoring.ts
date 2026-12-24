@@ -224,12 +224,16 @@ interface GatewaySaveSourceResponse {
  *   content: The edited text.
  *   original: The text that the editor opened with. The gateway saves nothing if the file
  *     has another text by now, and the page then loads that text (BB-763).
+ *
+ * Returns:
+ *   Whether all went well. `isSaved` says that the file has the text although an open chat
+ *   didn't take it over.
  */
 export async function saveAuthoringSource(
   name: string,
   content: string,
   original: string,
-): Promise<{ ok: boolean; message?: string }> {
+): Promise<{ ok: boolean; message?: string; isSaved?: boolean }> {
   if (USE_MOCKS) {
     // In mock mode, update the store so the viewer reflects the edit immediately.
     const lines = content.split('\n').map((line): DiffLine => ['', line]);
@@ -249,8 +253,12 @@ export async function saveAuthoringSource(
     await loadAuthoringSource(name);
     return { ok: true };
   } catch (err: unknown) {
-    if (err instanceof ApiError && err.status === 409) await loadAuthoringSource(name);
     const message = err instanceof Error ? err.message : 'Save failed. Try again.';
+    if (err instanceof ApiError && err.status === 409) await loadAuthoringSource(name);
+    if (err instanceof ApiError && err.status === 503) {
+      const { source } = await loadAuthoringSource(name);
+      return { ok: false, message, isSaved: source === content };
+    }
     return { ok: false, message };
   }
 }

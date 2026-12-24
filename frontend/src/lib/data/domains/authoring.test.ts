@@ -159,4 +159,17 @@ describe('saveAuthoringSource (BB-763)', () => {
     });
     expect(useStore.getState().authSource).toEqual([['', 'node a, changed']]);
   });
+
+  it.each([
+    ['saved', 'tier=sandbox', true],
+    ['not saved', 'tier=guided', false],
+  ])('says after an error whether the text was %s', async (_what, inTheFile, isSaved) => {
+    apiSendMock.mockRejectedValue(new ApiError("A chat couldn't restart.", 503));
+    apiGetMock.mockResolvedValue({ name: 'a.og', source: inTheFile });
+    expect(await saveAuthoringSource('a.og', 'tier=sandbox', 'tier=guided')).toEqual({
+      ok: false,
+      message: "A chat couldn't restart.",
+      isSaved,
+    });
+  });
 });

@@ -54,7 +54,8 @@ _MIGRATIONS: list[tuple[str, str]] = [("detail", "TEXT NOT NULL DEFAULT ''")]
 
 # A run without a turn is from an older version. Only its time tells the turn.
 _FORGET_REASON = """
-UPDATE runs SET payload = json_replace(payload, '$.reason', '')
+UPDATE runs SET payload = json_replace(payload, '$.reason', ''),
+    wait_key = iif(wait_kind = 'user', '', wait_key)
 WHERE session_id = :session_id AND iif(
     json_extract(payload, '$.turn_id') IS NULL,
     updated_at > :after AND updated_at <= :until,
