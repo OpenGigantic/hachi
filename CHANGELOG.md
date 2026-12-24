@@ -43,6 +43,7 @@ Until 1.0, a minor version can include breaking changes.
 - Saving a setting doesn't turn off `HACHI_STT_MODEL`, `HACHI_TTS_MODEL`, or `HACHI_TTS_VOICE`.
 - When you change the model of an additional provider in the web UI, the tasks that used the old model use the new one.
 - An edit of a provider in the web UI keeps `stream_usage`, the retry settings, and the model overrides.
+- Saving the routing in the web UI changes only the tasks that you changed, and doesn't bring back a removed provider's model.
 
 ## 0.4.0 - 2026-12-23
 

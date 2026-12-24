@@ -6320,3 +6320,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   `merge_provider_form` carries `stream_usage` over when the server is the same.
 - Avoid: Change the fields that a form has, and keep the rest of the saved object.
 - Locked by: `test_another_kind_keeps_the_retry_settings_and_model_overrides`, `test_an_edit_keeps_that_a_server_reports_no_tokens`.
+
+### BB-628: Saving the routing brought back models that were gone
+
+- Symptom: You removed a provider and then saved the routing on the same page, and the next chat asked for the removed provider's model.
+  If the model changed in another window or on the command line, a save on a page that was still open put the old one back.
+- Root cause: The page sent every task's model as it had loaded it, and it didn't load the routing again after a removal.
+- Fix: The page loads its data again after a removal.
+  Before a save, it gets the current routing and puts only the person's changes on top (`applyRoutingChanges`).
+- Avoid: A page that sends a whole table must compare it with what it loaded.
+- Locked by: `ProviderSettings.test.tsx`.
