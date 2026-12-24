@@ -8570,7 +8570,8 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A retry goes on from the form that the provider was busy for.
   After an unclear failure, there is one smaller form: the pictures that were answered before.
   If that fails too, the pictures aren't the reason, and the next retry has them again.
-  A server that is down gets one more call for a message than without pictures.
+  For a server that is down, a message with an unanswered picture costs one more try.
+  That is one request for an OpenAI-compatible provider, and three for Claude, whose SDK repeats it twice.
 - Avoid: Count the calls of a retry inside a retry.
 - Locked by: `test_a_refused_picture_is_not_sent_again_to_a_busy_provider` and `test_a_server_that_is_down_gets_one_more_call_at_most_for_each_message`.
 
