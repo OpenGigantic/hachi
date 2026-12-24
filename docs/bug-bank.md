@@ -7881,3 +7881,17 @@ The agent pays far more attention to a comment beside the function than to a doc
   The notice in a chat then leaves out the advice to reply 'continue'.
 - Avoid: When Hachi can't keep a promise that its answer makes, say so in that answer.
 - Locked by: `test_a_task_that_was_not_saved_says_so` and `test_a_task_without_a_wake_says_when_it_goes_on`.
+
+### BB-762: A task that waited for a time asked for a reply, and then was done twice
+
+- Symptom: A task waited until 17:00, and the chat said "Reply 'continue' once that is done."
+  You replied, and Hachi did the task.
+  At 17:00 it started another turn for the same task.
+- Root cause: The notice of a suspended turn was written when nothing carried on a task by itself, and it stayed when BB-685 changed that.
+  The wake message told the model to go on without a word about what had happened since.
+- Fix: The gateway adds to the answer when Hachi goes on by itself, and the notice then doesn't ask for a reply.
+  A process without the gateway, such as `hachi run --once`, names `hachi serve`.
+  The wake message tells the model not to repeat what the conversation shows as done.
+  A message in the chat still doesn't end the task, because it can be about something else.
+- Avoid: When Hachi begins to do something by itself, look for each text that asks the user to do it.
+- Locked by: `test_a_timed_task_says_that_it_goes_on_by_itself`, `test_a_reply_to_a_timed_task_is_known_when_its_time_comes`, and `test_a_task_that_waits_says_who_carries_it_on`.

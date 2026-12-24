@@ -138,6 +138,45 @@ def test_a_start_does_not_begin_a_task_that_nobody_expects(world: World, why: st
     assert len(world.model.requests) == 1
 
 
+@pytest.mark.parametrize(
+    ("is_served", "otherwise"),
+    [
+        (True, ", or after its next start if it isn't running then."),
+        (False, " if `hachi serve` is running then, or after its next start."),
+    ],
+)
+def test_a_timed_task_says_that_it_goes_on_by_itself(
+    gateway: Gateway, is_served: bool, otherwise: str
+) -> None:
+    """BB-762: it asked for a reply, and then the task was done twice."""
+    set_active_runtime(gateway.runtime if is_served else None)
+    session = gateway.open_session()
+    answer = _suspend(gateway, session, "time")
+
+    [run] = RunStateStore().waiting()
+    assert run.wait is not None
+    at = datetime.fromisoformat(run.wait.key)
+    assert answer["notice"] == (
+        "The task is waiting for something before it can go on. Remind me. Hachi goes on with "
+        f"this task by itself on {at:%A}, {at.day} {at:%B %Y}, at {at:%H:%M}{otherwise}"
+    )
+    assert answer["notice"] in json.dumps(gateway.events(session), ensure_ascii=False)
+
+
+def test_a_reply_to_a_timed_task_is_known_when_its_time_comes(
+    world: World, gateway: Gateway
+) -> None:
+    """The model could send a report twice, once for the reply and once at the time."""
+    session = gateway.open_session()
+    _suspend_for(gateway, session, seconds=1.5)
+    gateway.post(session, "continue").raise_for_status()
+    _wait_until_done()
+
+    assert world.model.user_texts()[-1].endswith(
+        "Don't repeat what this conversation shows as done since the task began to wait."
+    )
+
+
 @pytest.mark.parametrize("wait_kind", ["user", "time"])
 def test_a_task_that_was_not_saved_says_so(gateway: Gateway, wait_kind: str) -> None:
     """BB-761: only the log knew that the task was lost."""

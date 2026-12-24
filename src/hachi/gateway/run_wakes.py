@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.events import RUN_SUSPENDED, now_iso
 from hachi.core.runtime import store, waits
+from hachi.core.runtime.resume import can_resume
 from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
 from hachi.gateway._waiting_runs import run_so_far
 from hachi.jobs import Job
@@ -32,7 +34,8 @@ def save_wait(session: AgentSession, turn_id: str, wait: SuspendWorkflow) -> str
         wait: What the task waits for.
 
     Returns:
-        What to add to the turn's reply if the task won't go on as promised, or nothing.
+        What to add to the turn's reply: when the task goes on by itself, or that it couldn't
+        be saved. It is empty for a task that waits for something else than a time.
     """
     run = _build_run(session, turn_id, wait)
     try:
@@ -44,16 +47,33 @@ def save_wait(session: AgentSession, turn_id: str, wait: SuspendWorkflow) -> str
             "It won't go on by itself, so ask again later.]"
         )
     _announce(session, turn_id, run)
+    if run.wait is None or run.wait.kind is not WaitKind.TIME or session._job_queue is None:
+        return ""
     try:
-        if run.wait and run.wait.kind is WaitKind.TIME and session._job_queue is not None:
-            session._job_queue.enqueue(timed_wake_job(run, run.wait.key))
+        session._job_queue.enqueue(timed_wake_job(run, run.wait.key))
     except Exception as exc:  # A boundary, as above. ``queue_missing_wakes`` repairs it.
         logger.warning("Could not queue the wake of run %s", run.run_id, exc_info=True)
         return (
             f"\n\n[Hachi couldn't plan this task for its time: {exc}. It goes on only after "
             "the next start of Hachi, so ask again if that is too late.]"
         )
-    return ""
+    return f"\n\n[{_promise_wake(run.wait.key, run.session_id)}]"
+
+
+def _promise_wake(time: str, session_id: str) -> str:
+    """Say when a task goes on by itself, in the computer's time zone (BB-762)."""
+    at = datetime.fromisoformat(time).astimezone()
+    day = f"{at:%A}, {at.day} {at:%B %Y}"
+    try:
+        is_served = can_resume(session_id)
+    except sqlite3.Error:  # The other sentence is true as well.
+        is_served = False
+    otherwise = (
+        ", or after its next start if it isn't running then."
+        if is_served
+        else " if `hachi serve` is running then, or after its next start."
+    )
+    return f"Hachi goes on with this task by itself on {day}, at {at:%H:%M}{otherwise}"
 
 
 def _build_run(session: AgentSession, turn_id: str, wait: SuspendWorkflow) -> RunState:
