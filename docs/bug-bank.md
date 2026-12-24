@@ -7908,3 +7908,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A lock protects only what happens under it.
   When a person edits a copy, compare the original with the file before you write.
 - Locked by: `test_the_editor_does_not_undo_what_changed_since_it_was_opened`, `test_undoing_a_proposal_does_not_undo_a_later_change`, `authoring.test.ts`, and `Authoring.test.tsx`.
+
+### BB-764: A folder that was blocked in the editor stayed open in open chats
+
+- Symptom: You blocked a folder, or chose a stricter tier, in the web UI's editor.
+  An open chat still read the folder and wrote files, and only a new chat obeyed.
+- Root cause: The routes that change access reload the agents of the open chats, but the editor only read the skills again.
+- Fix: Saving, applying, or undoing a change of `device-permissions.og` in the editor reloads the agents of the open chats too.
+  If one can't restart, the answer says so, and saving again tries it again.
+- Avoid: When a file decides what Hachi may do, let each way to save it take the same last step.
+- Locked by: `test_a_change_in_the_editor_counts_in_a_chat_that_is_already_open` and `test_saving_in_the_editor_again_reaches_the_chat_that_could_not_restart`.

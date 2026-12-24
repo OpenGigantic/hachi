@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
+from hachi.cli.gateway_runtime._reload import reload_for_access
 from hachi.core.config import (
     SettingsFileError,
     get_hachi_paths,
@@ -69,20 +70,21 @@ def _replace_source(file_path: Path, text: str, expected: str | None) -> str:
     try:
         if file_path == paths.permissions_file:
             with lock_permissions(file_path):
-                prior = _read_expected(file_path, expected)
+                prior = _read_expected(file_path, expected, text)
                 write_permissions(file_path, text)
             return prior
         with lock_settings(paths) if file_path == paths.global_config_toml else nullcontext():
-            prior = _read_expected(file_path, expected)
+            prior = _read_expected(file_path, expected, text)
             atomic_write_text(file_path, text, mode=stat.S_IMODE(file_path.stat().st_mode))
         return prior
     except (GrantError, SettingsFileError) as exc:
         raise GatewayProtocolError(exc.detail) from exc
 
 
-def _read_expected(file_path: Path, expected: str | None) -> str:
+def _read_expected(file_path: Path, expected: str | None, text: str) -> str:
+    """Return a target's text, if it is the expected one or already has the new one."""
     source = file_path.read_text(encoding="utf-8")
-    if expected is not None and source != expected:
+    if expected is not None and source not in (expected, text):
         raise SourceChangedError
     return source
 
@@ -318,6 +320,7 @@ class _AuthoringMixin(_RuntimeBase):
             self._revert_snapshots[name] = prior
             self._applied_sources[name] = proposed
             self._pending_proposals.pop(name, None)
+        self._reach_open_chats(file_path, is_modified=prior != proposed)
 
         # Trigger skill-engine re-index for .og files.
         reindexed_ms = 0
@@ -392,7 +395,7 @@ class _AuthoringMixin(_RuntimeBase):
                     except Exception:
                         pass
 
-        _replace_source(file_path, content, original)
+        prior = _replace_source(file_path, content, original)
 
         # Trigger skill-engine re-index for .og files.
         if name.endswith(".og"):
@@ -406,6 +409,7 @@ class _AuthoringMixin(_RuntimeBase):
             except Exception:
                 pass
 
+        self._reach_open_chats(file_path, is_modified=prior != content)
         return {"ok": True, "name": name}
 
     def authoring_revert(self, name: str) -> dict[str, Any]:
@@ -436,7 +440,7 @@ class _AuthoringMixin(_RuntimeBase):
 
         file_path = self._resolve_authoring_target_path(name)
         try:
-            _replace_source(file_path, snapshot, applied)
+            prior = _replace_source(file_path, snapshot, applied)
         except SourceChangedError as exc:
             raise SourceChangedError(
                 "This file changed since the change was applied, so Hachi can't undo only that. "
@@ -446,4 +450,21 @@ class _AuthoringMixin(_RuntimeBase):
         with self._authoring_lock:
             self._revert_snapshots.pop(name, None)
 
+        self._reach_open_chats(file_path, is_modified=prior != snapshot)
         return {"ok": True}
+
+    def _reach_open_chats(self, file_path: Path, *, is_modified: bool) -> None:
+        """Let a change of the permissions file count in the open chats too (BB-764).
+
+        Args:
+            file_path: The target that was saved. Another one needs nothing.
+            is_modified: Whether its text is a new one. If not, only a chat that couldn't
+                restart after an earlier change needs the reload.
+
+        Raises:
+            GatewayUnavailableError: If a chat can still do what was allowed before.
+        """
+        if file_path != get_hachi_paths().permissions_file:
+            return
+        if is_modified or self.outdated_agents:
+            reload_for_access(self)

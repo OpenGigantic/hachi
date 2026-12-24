@@ -169,6 +169,8 @@ When you choose a tier with `hachi config-set safety_tier`, `hachi permissions -
 A choice in a UI applies to open sessions too, once the turn that is running ends.
 A scheduled run in progress also keeps the tier that it started with, so stop it if it shouldn't go on.
 Every other choice applies to the next session.
+The same goes for your folders and commands: a change in a UI, also in the editor of the web UI, applies to open sessions too.
+A folder that you allow or block with `hachi permissions` in a terminal reaches an open chat only when you open the chat again or restart Hachi.
 
 If you edit one of the two files by hand and they name different tiers, Hachi uses the stricter one, because it can't tell which one you meant.
 `hachi doctor`, `hachi permissions`, and both UIs show the tier in force and which file says what.
