@@ -2041,12 +2041,38 @@ export interface components {
             command: string;
         };
         /**
+         * AllowedCommandResponse
+         * @description The command that was added or removed, and what is granted after that.
+         */
+        AllowedCommandResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Command */
+            command: string;
+            /** Modified */
+            modified: boolean;
+            granted?: components["schemas"]["GrantedAccessResponse"] | null;
+        };
+        /**
          * AllowedFolderRequest
          * @description Body for POST /config/permissions/folders (G1-T3).
          */
         AllowedFolderRequest: {
             /** Path */
             path: string;
+        };
+        /**
+         * AllowedFolderResponse
+         * @description The folder that was added or removed, and what is granted after that.
+         */
+        AllowedFolderResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Path */
+            path: string;
+            /** Modified */
+            modified: boolean;
+            granted?: components["schemas"]["GrantedAccessResponse"] | null;
         };
         /**
          * AlwaysAllowRequest
@@ -2284,6 +2310,29 @@ export interface components {
             time: string;
             /** Turn Id */
             turn_id?: string | null;
+        };
+        /**
+         * GrantedAccessResponse
+         * @description What Hachi may use without asking, at the safety level in force.
+         *
+         *     Attributes:
+         *         folders: The allowed folders. Empty when *all_folders* is true.
+         *         commands: The allowed commands. Empty when *all_commands* is true.
+         *         all_folders: Whether every folder is allowed that isn't blocked.
+         *         all_commands: Whether every command is allowed that isn't blocked.
+         *         runs_commands: Whether Hachi may run commands at all.
+         */
+        GrantedAccessResponse: {
+            /** Folders */
+            folders: string[];
+            /** Commands */
+            commands: string[];
+            /** All Folders */
+            all_folders: boolean;
+            /** All Commands */
+            all_commands: boolean;
+            /** Runs Commands */
+            runs_commands: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -4745,7 +4794,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AllowedFolderResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -4785,7 +4834,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AllowedFolderResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -4825,7 +4874,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AllowedCommandResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */
@@ -4865,7 +4914,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AllowedCommandResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */

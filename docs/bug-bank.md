@@ -6351,3 +6351,26 @@ The agent pays far more attention to a comment beside the function than to a doc
   The page shows all of that, and offers "Remove" only for a cap in the settings.
 - Avoid: Show a limit through the function that enforces it, as for `hachi doctor` (BB-579).
 - Locked by: `tests/integration/test_caps_in_force.py`, `SpendSection.test.tsx`.
+
+### BB-631: The permission settings showed no folders and commands after a reload
+
+- Symptom: "Folders Hachi may use" and "Commands allowed" were empty until you added something, although Hachi could use several folders and commands.
+  You couldn't see or remove those, and the page looked the same when everything was allowed.
+  Removing a folder that came from the safety level's defaults answered that it was removed, and Hachi could still use it.
+- Root cause: The gateway had no answer that named the granted items, and the page started with two empty lists.
+  The four routes edited the line in the permissions file by hand, so they didn't know the defaults that count when the file has no such line.
+- Fix: `permissions.granted` in the `/config` answers comes from the gate that enforces it (`describe_access`), and so does the answer of each change.
+  `grant` and `revoke` read the items in force, with the defaults, and save the new list as the user's own rule (BB-371).
+  The page shows them, and says when every folder or command is allowed or when Hachi runs no commands.
+- Avoid: Show what is allowed through the gate that decides it, and never show a list that wasn't loaded as an empty one.
+- Locked by: `tests/integration/test_granted_access.py`, `config.test.ts`, `PermissionsSection.test.tsx`.
+
+### BB-632: A folder with a comma in its name allowed two other folders
+
+- Symptom: Adding `/data/plans, 2026` under Permissions allowed `/data/plans` and a folder `2026`, and removing it again changed nothing.
+  A command with a line break could write another rule into the permissions file.
+- Root cause: The permissions file separates its entries with commas and lines, and the routes wrote what they got without a check.
+- Fix: `grant` refuses an item with a comma or a line break, and `*`, with a reason that the page shows.
+  `revoke` removes each part of such an item, so entries from before can go.
+- Avoid: Before you write a value into a line format, check that reading it gives the same value back.
+- Locked by: `tests/integration/test_granted_access.py`.

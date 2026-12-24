@@ -1,4 +1,4 @@
-"""Request models for the ``/config`` routes."""
+"""Request and response models for the ``/config`` routes."""
 
 from __future__ import annotations
 
@@ -65,3 +65,39 @@ class AllowedCommandRequest(BaseModel):
     """Body for POST /config/permissions/commands (G1-T3)."""
 
     command: str
+
+
+class GrantedAccessResponse(BaseModel):
+    """What Hachi may use without asking, at the safety level in force.
+
+    Attributes:
+        folders: The allowed folders. Empty when *all_folders* is true.
+        commands: The allowed commands. Empty when *all_commands* is true.
+        all_folders: Whether every folder is allowed that isn't blocked.
+        all_commands: Whether every command is allowed that isn't blocked.
+        runs_commands: Whether Hachi may run commands at all.
+    """
+
+    folders: list[str]
+    commands: list[str]
+    all_folders: bool
+    all_commands: bool
+    runs_commands: bool
+
+
+class AllowedFolderResponse(BaseModel):
+    """The folder that was added or removed, and what is granted after that."""
+
+    ok: bool
+    path: str
+    modified: bool
+    granted: GrantedAccessResponse | None = None
+
+
+class AllowedCommandResponse(BaseModel):
+    """The command that was added or removed, and what is granted after that."""
+
+    ok: bool
+    command: str
+    modified: bool
+    granted: GrantedAccessResponse | None = None

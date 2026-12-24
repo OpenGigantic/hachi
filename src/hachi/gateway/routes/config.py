@@ -12,7 +12,9 @@ from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.masked_settings import hide_secrets
 from hachi.gateway.schemas.config import (
     AllowedCommandRequest,
+    AllowedCommandResponse,
     AllowedFolderRequest,
+    AllowedFolderResponse,
     LimitsRequest,
     MemoryRequest,
     PermissionsRequest,
@@ -76,7 +78,7 @@ def _add_permission_list_routes(config: APIRouter, control_plane: GatewayControl
     """Add the routes that add and remove allowed folders and commands."""
 
     # POST /config/permissions/folders (add allowed folder)
-    @config.post("/permissions/folders")
+    @config.post("/permissions/folders", response_model=AllowedFolderResponse)
     async def post_allowed_folder(payload: AllowedFolderRequest) -> Any:
         """Append a folder path to the allowed_paths list and persist to device-permissions.og."""
         return await anyio.to_thread.run_sync(
@@ -84,7 +86,7 @@ def _add_permission_list_routes(config: APIRouter, control_plane: GatewayControl
         )
 
     # POST /config/permissions/commands (add allowed command)
-    @config.post("/permissions/commands")
+    @config.post("/permissions/commands", response_model=AllowedCommandResponse)
     async def post_allowed_command(payload: AllowedCommandRequest) -> Any:
         """Append a command to the allowed_commands list and persist to device-permissions.og."""
         return await anyio.to_thread.run_sync(
@@ -92,7 +94,7 @@ def _add_permission_list_routes(config: APIRouter, control_plane: GatewayControl
         )
 
     # DELETE /config/permissions/folders (remove allowed folder)
-    @config.delete("/permissions/folders")
+    @config.delete("/permissions/folders", response_model=AllowedFolderResponse)
     async def delete_allowed_folder(payload: AllowedFolderRequest) -> Any:
         """Remove a folder path from the allowed_paths list and persist to device-permissions.og."""
         return await anyio.to_thread.run_sync(
@@ -100,7 +102,7 @@ def _add_permission_list_routes(config: APIRouter, control_plane: GatewayControl
         )
 
     # DELETE /config/permissions/commands (remove allowed command)
-    @config.delete("/permissions/commands")
+    @config.delete("/permissions/commands", response_model=AllowedCommandResponse)
     async def delete_allowed_command(payload: AllowedCommandRequest) -> Any:
         """Remove a command from the allowed_commands list and persist to device-permissions.og."""
         return await anyio.to_thread.run_sync(

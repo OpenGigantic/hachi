@@ -2487,7 +2487,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Post Allowed Folder Config Permissions Folders Post"
+                  "$ref": "#/components/schemas/AllowedFolderResponse"
                 }
               }
             }
@@ -2535,7 +2535,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Delete Allowed Folder Config Permissions Folders Delete"
+                  "$ref": "#/components/schemas/AllowedFolderResponse"
                 }
               }
             }
@@ -2585,7 +2585,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Post Allowed Command Config Permissions Commands Post"
+                  "$ref": "#/components/schemas/AllowedCommandResponse"
                 }
               }
             }
@@ -2633,7 +2633,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Delete Allowed Command Config Permissions Commands Delete"
+                  "$ref": "#/components/schemas/AllowedCommandResponse"
                 }
               }
             }
@@ -5093,6 +5093,40 @@
         "title": "AllowedCommandRequest",
         "description": "Body for POST /config/permissions/commands (G1-T3)."
       },
+      "AllowedCommandResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "modified": {
+            "type": "boolean",
+            "title": "Modified"
+          },
+          "granted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GrantedAccessResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "command",
+          "modified"
+        ],
+        "title": "AllowedCommandResponse",
+        "description": "The command that was added or removed, and what is granted after that."
+      },
       "AllowedFolderRequest": {
         "properties": {
           "path": {
@@ -5106,6 +5140,40 @@
         ],
         "title": "AllowedFolderRequest",
         "description": "Body for POST /config/permissions/folders (G1-T3)."
+      },
+      "AllowedFolderResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "modified": {
+            "type": "boolean",
+            "title": "Modified"
+          },
+          "granted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GrantedAccessResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "path",
+          "modified"
+        ],
+        "title": "AllowedFolderResponse",
+        "description": "The folder that was added or removed, and what is granted after that."
       },
       "AlwaysAllowRequest": {
         "properties": {
@@ -5555,6 +5623,46 @@
         ],
         "title": "GatewayEventPayload",
         "description": "One event from a session's event stream."
+      },
+      "GrantedAccessResponse": {
+        "properties": {
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Folders"
+          },
+          "commands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Commands"
+          },
+          "all_folders": {
+            "type": "boolean",
+            "title": "All Folders"
+          },
+          "all_commands": {
+            "type": "boolean",
+            "title": "All Commands"
+          },
+          "runs_commands": {
+            "type": "boolean",
+            "title": "Runs Commands"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folders",
+          "commands",
+          "all_folders",
+          "all_commands",
+          "runs_commands"
+        ],
+        "title": "GrantedAccessResponse",
+        "description": "What Hachi may use without asking, at the safety level in force.\n\nAttributes:\n    folders: The allowed folders. Empty when *all_folders* is true.\n    commands: The allowed commands. Empty when *all_commands* is true.\n    all_folders: Whether every folder is allowed that isn't blocked.\n    all_commands: Whether every command is allowed that isn't blocked.\n    runs_commands: Whether Hachi may run commands at all."
       },
       "HTTPValidationError": {
         "properties": {

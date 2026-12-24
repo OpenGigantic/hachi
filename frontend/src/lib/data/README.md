@@ -144,7 +144,7 @@ Shapes are derived from `src/hachi/`; verify against the source if unsure.
 - `POST /config/provider/validate` body `{ provider: {...} }` → `{ ok, errors[], warnings[] }`.
 - `PUT /config/permissions` body `{ permissions: { tier } }` → updated config.
 - `PUT /config/memory` body `{ memory: { enable_session_history?, enable_semantic_memory? } }` → updated config.
-- Map config → UI `safety` (tier: sandbox→guarded, guided→standard, unrestricted→open), `provider`, `allowedFolders`/`allowedCommands` (from permissions if present, else keep fixtures), and `askRules`/`opTools` (keep fixtures; no backing field).
+- Map config → UI `safety` (tier: sandbox→guarded, guided→standard, unrestricted→open), `provider`, `grantedAccess`/`allowedFolders`/`allowedCommands` (from `permissions.granted`), and `askRules`/`opTools` (keep fixtures; no backing field).
   Models → the provider model dropdown.
 
 ### Setup wizard (`components/overlays/SetupWizard.tsx`)

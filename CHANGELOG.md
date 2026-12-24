@@ -46,6 +46,9 @@ Until 1.0, a minor version can include breaking changes.
 - Saving the routing in the web UI changes only the tasks that you changed, and doesn't bring back a removed provider's model.
 - The gateway no longer answers with the values of provider headers when you save a setting, or with the header and environment values of MCP servers.
 - The Spend page shows every cap in force, names the environment variable that sets one, and says that an open conversation keeps its caps.
+- The Permissions page shows the folders and commands that Hachi may use, also after a reload, and says when all of them are allowed.
+- A folder or command from the safety level's defaults can be removed in the web UI.
+- A folder or command with a comma in its name is refused in the web UI, because it would allow each part, and one from before can be removed.
 
 ## 0.4.0 - 2026-12-23
 

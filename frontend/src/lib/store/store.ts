@@ -93,6 +93,7 @@ import type {
   SafetyLevel,
   PendingAttachment,
   AgentInteraction,
+  GrantedAccess,
 } from '../data/types';
 
 // Alias used in consent overlay state
@@ -159,6 +160,8 @@ interface State extends ConversationHistory {
   askRules: AskRule[];
   allowedFolders: string[];
   allowedCommands: string[];
+  /** Whether those two lists are all that is allowed, once the gateway has reported it. */
+  grantedAccess?: GrantedAccess;
   opTools: OpTool[];
   provider: Provider;
   /** True once loadConfig has received a real response (success or error-with-defaults). */

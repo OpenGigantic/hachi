@@ -3,6 +3,7 @@
 // Source: logic class state (Hachi Web App.dc.html lines 1476–1722)
 // ============================================================
 
+import type { components } from './schema';
 import type { SpendCap } from './spendCap';
 
 export type SafetyLevel = 'guarded' | 'standard' | 'open';
@@ -215,6 +216,10 @@ export interface AuthTarget {
 }
 
 export type DiffLine = ['' | 'add' | 'del', string];
+
+// ----- permissions -----
+/** The folders and commands that Hachi may use without asking. */
+export type GrantedAccess = components['schemas']['GrantedAccessResponse'];
 
 // ----- spend -----
 export interface SpendTurn {

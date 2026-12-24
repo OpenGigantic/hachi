@@ -1,4 +1,4 @@
-"""Change the tier in the user's permissions file, and nothing else that they wrote."""
+"""Change one thing in the user's permissions file, and nothing else that they wrote."""
 
 from __future__ import annotations
 
@@ -94,6 +94,28 @@ def set_permissions_tier(path: Path, tier: str, folders: Sequence[str] | None = 
         if _says(read_rules(path), rules):
             return TierChange(kept=_describe(rules))
     return _replace_unreadable(path, tier, chosen)
+
+
+def save_user_rule(path: Path, name: str, value: str) -> bool:
+    """Set one rule in the permissions file at *path* to a value that the user chose.
+
+    Args:
+        path: The permissions file.
+        name: The rule, such as ``filesystem.allowed_paths``.
+        value: Its new value.
+
+    Returns:
+        Whether the file holds the rule now. If its layout doesn't allow that, the file is
+        left as it was.
+    """
+    text = path.read_text(encoding="utf-8")
+    saved = read_rules(path)
+    rules = set_by_user(saved, name, value)
+    _write(path, _with_rules(text, saved, rules))
+    if _says(read_rules(path), rules):
+        return True
+    _write(path, text)
+    return False
 
 
 def _replace_unreadable(path: Path, tier: str, folders: list[str] | None) -> TierChange:

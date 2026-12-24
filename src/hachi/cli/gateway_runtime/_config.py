@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
 from typing import Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
@@ -20,7 +21,7 @@ from hachi.core.config import (
     save_permission_tier,
     write_global_config,
 )
-from hachi.core.security import create_default_secret_store
+from hachi.core.security import create_default_secret_store, describe_access
 from hachi.gateway.control_plane import GatewayProtocolError
 from hachi.gateway.provider_routing import (
     refuse_old_address,
@@ -48,10 +49,12 @@ def _set_switches(config: ResolvedConfig, switches: dict[str, object]) -> None:
 
 
 def _show_tier_in_force(config: dict[str, Any]) -> None:
-    """Put the tier that new sessions get into a config response, and why it differs."""
+    """Put the tier and the access that new sessions get into a config response."""
     permissions = permissions_in_force(get_permissions_file())
     config.setdefault("permissions", {}).update(
-        tier=permissions.tier, tier_notice=permissions.notice
+        tier=permissions.tier,
+        tier_notice=permissions.notice,
+        granted=asdict(describe_access(permissions.gate)),
     )
 
 
