@@ -223,6 +223,25 @@ class AnthropicHttpClient(ModelHttpClient, anthropic.DefaultHttpxClient):
         limits = httpx.Timeout(timeout or SILENCE_SECONDS, connect=CONNECT_SECONDS)
         super().__init__(limits, timeout or FIRST_ANSWER_SECONDS)
 
+    def send(
+        self,
+        request: httpx.Request,
+        *,
+        stream: bool = False,
+        auth: _Auth = httpx.USE_CLIENT_DEFAULT,
+        follow_redirects: bool | UseClientDefault = httpx.USE_CLIENT_DEFAULT,
+    ) -> httpx.Response:
+        """Send *request*, and keep the SDK from a wait that no Stop can end.
+
+        The loop repeats a stream itself. The SDK would sleep for as long as the server asks.
+        """
+        response = super().send(
+            request, stream=stream, auth=auth, follow_redirects=follow_redirects
+        )
+        if stream and (response.status_code == 429 or "retry-after" in response.headers):
+            response.headers["x-should-retry"] = "false"
+        return response
+
 
 def limit_first_answer(client: object, seconds: float) -> None:
     """Set how long *client* waits for its server to open an answer.

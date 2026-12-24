@@ -24,6 +24,7 @@ Concurrency and caching:
 
 import concurrent.futures
 import contextlib
+import itertools
 import logging
 import threading
 import time
@@ -31,6 +32,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from hachi.core.agent import _safety_guards, _spend_guard, _turn_outcome
+from hachi.core.agent._retry_wait import describe_retry, plan_retry
 from hachi.core.agent._tool_arguments import without_nulls
 from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, TOOL_THREAD_PREFIX, ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
@@ -73,7 +75,6 @@ logger = logging.getLogger(__name__)
 # Transient HTTP statuses worth retrying on (rate limit, overloaded, gateway errors).
 _RETRYABLE_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}
 _RETRYABLE_HINTS = ("overloaded", "rate limit", "timeout", "timed out", "temporarily", "connection")
-_MAX_LLM_RETRIES = 3
 _LLM_RETRY_BASE_DELAY = 1.0
 
 # Tool-output compression: cap text results before they enter history.
@@ -671,9 +672,8 @@ class ExecutionLoop:
     def _stream_generate(self, on_delta: Callable[[str], None], **kwargs: Any) -> LLMResponse:
         """Drive generate_stream(), emit per-chunk callbacks, return the LLMResponse.
 
-        Retries on pre-stream transient errors (bounded exponential backoff,
-        same retry/backoff constants used elsewhere in this module). Does NOT
-        retry mid-stream failures to avoid emitting duplicate output.
+        Retries on pre-stream transient errors, after the wait that ``plan_retry``
+        gives. Does NOT retry mid-stream failures to avoid emitting duplicate output.
 
         Checks the cancel flag and wall-clock deadline after each chunk so an
         in-flight generation can be interrupted promptly by cancel() or a timeout.
@@ -682,7 +682,7 @@ class ExecutionLoop:
         can commit partial text and return a clean result without touching LLMResponse.
         """
         delay = 0.0
-        for attempt in range(1, _MAX_LLM_RETRIES + 1):
+        for attempt in itertools.count(1):
             chunks_yielded = 0
             streamed_parts: list[str] = []
             sent: dict[str, Any] = {}
@@ -705,21 +705,17 @@ class ExecutionLoop:
                 raise  # propagate to run() without retry
             except Exception as exc:
                 self._raise_if_over(streamed_parts, sent, exc)
-                if (
-                    chunks_yielded > 0
-                    or attempt >= _MAX_LLM_RETRIES
-                    or not _is_retryable_llm_error(exc)
-                ):
+                wait = plan_retry(exc, attempt, _LLM_RETRY_BASE_DELAY)
+                if chunks_yielded > 0 or wait is None or not _is_retryable_llm_error(exc):
                     raise
-                delay = delay * 2 or _LLM_RETRY_BASE_DELAY
+                delay = wait
                 logger.warning(
-                    "LLM stream failed pre-output (attempt %d/%d): %s; retrying in %.1fs",
+                    "LLM stream failed pre-output (attempt %d): %s; retrying in %.1fs",
                     attempt,
-                    _MAX_LLM_RETRIES,
                     exc,
                     delay,
                 )
-                self.on_event(LLM_RETRY, {"attempt": attempt, "error": str(exc)})
+                self.on_event(LLM_RETRY, describe_retry(exc, attempt, delay))
         return LLMResponse()  # unreachable; satisfies type checker
 
     def _raise_if_over(

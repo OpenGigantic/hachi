@@ -6,7 +6,7 @@ import contextlib
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from types import TracebackType
 from typing import Any
 
@@ -38,6 +38,16 @@ _TURNED_OFF = ("disabled by operator", "filesystem MCP disabled by permissions")
 
 _Describe = Callable[[dict[str, Any]], str]
 
+
+def _describe_retry(payload: Mapping[str, Any]) -> str:
+    if not payload.get("rate_limited"):
+        return "The model did not answer, trying again"
+    return (
+        "The model provider gets too many requests from you, trying again in "
+        f"{payload['wait_seconds']:.0f} seconds"
+    )
+
+
 # The symbol, its color, and the sentence for each event worth a line. Lines name
 # what happened, never what the user or a tool wrote.
 _LINES: dict[str, tuple[str, str, _Describe]] = {
@@ -52,7 +62,7 @@ _LINES: dict[str, tuple[str, str, _Describe]] = {
         "yellow",
         lambda _: "This model has no known price: set a token cap, not a cost cap",
     ),
-    LLM_RETRY: ("!", "yellow", lambda _: "The model did not answer, trying again"),
+    LLM_RETRY: ("!", "yellow", _describe_retry),
     MCP_SERVER_READY: ("✓", "green", lambda p: f"Connected to {p.get('server')}"),
     MCP_SERVER_FAILED: ("!", "yellow", lambda p: f"Could not connect to {p.get('server')}"),
 }

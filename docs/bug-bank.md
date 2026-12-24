@@ -8163,3 +8163,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   Each of the nine tools has a group that tells its purpose.
 - Avoid: When you add a tool that isn't always sent, give it a group, and try whether a model finds it by a question that doesn't name it.
 - Locked by: `tests/integration/test_finding_tools.py`.
+
+### BB-778: A rate limit ended the answer after three seconds
+
+- Symptom: When a provider allowed only some requests per minute, a chat that used many tools failed with status 429, and its whole answer was lost.
+  With Claude, a Stop had no effect while the limit lasted, for up to a minute.
+- Root cause: The loop tried three times within 3 seconds after any passing failure, and didn't read `Retry-After`.
+  Anthropic's SDK did wait for as long as the server asked, but in a sleep that nothing can end.
+- Fix: `plan_retry` in `core/agent/_retry_wait.py` waits as long as the provider asks, or 5, 15, and 40 seconds.
+  It gives up at once if the provider asks for more than a minute.
+  `AnthropicHttpClient` leaves that wait to the loop, where a Stop and the time limit end it.
+- Avoid: Choose a wait by what failed: an overloaded server is back in seconds, and a limit per minute isn't.
+  When an SDK repeats calls on its own, check that its waits obey a Stop.
+- Locked by: `tests/integration/test_rate_limits.py`.
