@@ -43,16 +43,37 @@ def test_each_page_gets_the_reason_until_the_file_is_fixed(settings: Path) -> No
     assert [answer.status_code for answer in fixed] == [200] * 5
 
 
-def test_a_folder_can_be_taken_back_while_the_file_is_broken(
-    settings: Path, tmp_path: Path
+@pytest.mark.parametrize("method", ["POST", "DELETE"])
+def test_an_open_chat_stays_with_its_server_when_a_folder_is_changed(
+    settings: Path, tmp_path: Path, chosen: ModelServer, decoy: ModelServer, method: str
 ) -> None:
-    set_tier("guided", tmp_path)
+    """The change starts every open chat again, and that used Claude and no caps."""
+    granted, other = (tmp_path / name for name in ("granted", "other"))
+    for folder in (granted, other):
+        folder.mkdir()
+    set_tier("guided", granted)
+    before = get_hachi_paths().permissions_file.read_text(encoding="utf-8")
+    item = str((granted if method == "DELETE" else other).resolve())
 
     with run_gateway() as gateway:
+        chat = gateway.open_session()
+        gateway.say(chat, "hello")
         settings.write_text("[limits\n", encoding="utf-8")
-        removed = gateway.http.request(
-            "DELETE", "/config/permissions/folders", json={"path": str(tmp_path.resolve())}
-        )
+        change = gateway.http.request(method, "/config/permissions/folders", json={"path": item})
+        chosen.requests.clear()
+        gateway.post(chat, "private text")
 
-    assert removed.status_code == 200, removed.text
-    assert removed.json()["granted"]["folders"] == []
+    assert [r for r in decoy.requests if "private text" in str(r["body"])] == []
+    assert any("private text" in str(r["body"]) for r in chosen.requests)
+    assert change.json()["code"] == "invalid_settings"
+    assert get_hachi_paths().permissions_file.read_text(encoding="utf-8") == before
+
+
+def test_the_settings_open_without_a_settings_file(decoy: ModelServer) -> None:
+    file = get_hachi_paths().global_config_toml
+
+    with run_gateway() as gateway:
+        file.unlink(missing_ok=True)
+        answers = [gateway.http.get(page) for page in PAGES]
+
+    assert [answer.status_code for answer in answers] == [200] * len(PAGES)

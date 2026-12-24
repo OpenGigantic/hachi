@@ -6443,6 +6443,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: `load_effective_config` goes on with the defaults when the file can't be parsed, and the routes for the settings, the caps, and the voice answered with those.
 - Fix: These routes depend on `require_readable_settings`, so they answer `invalid_settings` with the file and the reason (BB-373).
   The page shows that instead of the section, with a button to try again.
-  The routes for allowed folders and commands use another file and keep working.
-- Avoid: Never show a default as if it were the user's setting.
+  The routes for allowed folders and commands refuse too, because a change there starts the open chats again, and without the file these moved to another provider.
+- Avoid: Never show a default as if it were the user's setting, and never start a chat again from settings that can't be read.
 - Locked by: `tests/integration/test_unreadable_settings_pages.py`, `Settings.test.tsx`, `config.unusableSettings.test.ts`.

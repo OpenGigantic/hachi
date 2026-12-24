@@ -30,19 +30,15 @@ def build_config_router(
     control_plane: GatewayControlPlane, protected_dependencies: Sequence[params.Depends]
 ) -> APIRouter:
     """Build the config router, with its handlers bound to what create_gateway_app passes in."""
+    # A change starts the open chats again, so without its settings a chat would move to the
+    # default provider (BB-639).
     readable = [*protected_dependencies, Depends(require_readable_settings)]
-    config = APIRouter()
-    for add_routes, dependencies in (
-        (_add_settings_routes, readable),
-        # The permissions have a file of their own, so a person can always take access back.
-        (_add_permission_list_routes, protected_dependencies),
-        (_add_named_provider_routes, readable),
-        (_add_provider_check_routes, readable),
-        (_add_routing_routes, readable),
-    ):
-        router = APIRouter(prefix="/config", tags=["config"], dependencies=dependencies)
-        add_routes(router, control_plane)
-        config.include_router(router)
+    config = APIRouter(prefix="/config", tags=["config"], dependencies=readable)
+    _add_settings_routes(config, control_plane)
+    _add_permission_list_routes(config, control_plane)
+    _add_named_provider_routes(config, control_plane)
+    _add_provider_check_routes(config, control_plane)
+    _add_routing_routes(config, control_plane)
     return config
 
 
