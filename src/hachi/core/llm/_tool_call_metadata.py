@@ -83,12 +83,15 @@ def _is_next_call(
     last: Mapping[str, Any], tc_delta: Mapping[str, Any], function: Mapping[str, Any]
 ) -> bool:
     """Return whether a delta with a name begins another call than *last*, of the same number."""
+    has_ids = bool(last["id"] and tc_delta.get("id"))
+    if not last["name"] or (has_ids and last["id"] == tc_delta["id"]):
+        return False
+    if function["name"] != last["name"]:
+        return True
     arguments = "".join(last["args"])
     if arguments and not _is_complete(arguments):
         return False  # A server can repeat the name with each piece, or even a new id.
-    if last["id"] and tc_delta.get("id"):
-        return bool(last["id"] != tc_delta["id"])
-    return function["name"] != last["name"] or bool(arguments and function.get("arguments"))
+    return has_ids or bool(arguments and function.get("arguments"))
 
 
 def _is_complete(arguments: str) -> bool:

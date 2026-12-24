@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from hachi.core.config._cost_caps import InvalidCostCapError, parse_cost_cap
     from hachi.core.config._enforced_caps import resolve_enforced_caps
     from hachi.core.config._first_start import (
+        check_settings_text,
         load_saved_settings,
         load_usable_config,
         write_first_permissions,
@@ -118,6 +119,7 @@ _EXPORTS = {
     "parse_cost_cap": "_cost_caps",
     "SettingsFileError": "_settings_problems",
     "resolve_enforced_caps": "_enforced_caps",
+    "check_settings_text": "_first_start",
     "load_saved_settings": "_first_start",
     "load_usable_config": "_first_start",
     "write_first_permissions": "_first_start",
@@ -217,6 +219,7 @@ __all__ = [
     "SetupTier",
     "VoiceSettings",
     "apply_connection_answers",
+    "check_settings_text",
     "chips_for_context",
     "default_api_key_env_for",
     "default_config",

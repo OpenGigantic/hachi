@@ -51,9 +51,7 @@ _NEXT_IN_A_CHAT = {
 
 # A note that the gateway added to a reply, and the ones that say what becomes of the task.
 _NOTE = re.compile(r"\n+\[(?=Hachi )")
-_TASK_NOTE = re.compile(
-    r"Hachi (?:couldn't save|couldn't plan|won't go on with|goes on with) this task"
-)
+_TASK_NOTE = re.compile(r"Hachi (?:couldn't save|couldn't plan|goes on with) this task")
 
 
 @dataclass(frozen=True, slots=True)

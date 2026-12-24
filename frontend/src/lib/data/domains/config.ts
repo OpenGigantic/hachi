@@ -325,9 +325,7 @@ export async function setAskRuleLive(id: string, on: boolean): Promise<void> {
   } catch (err) {
     // Roll back the optimistic flip, because a silently-failed write must not look saved.
     useStore.getState().hydrate({ askRules: previousRules });
-    const message =
-      settingsRefusal(err) ?? `Could not update "${ruleLabel}". Check that Hachi is running.`;
-    useStore.getState().showToast(message, 'blocked');
+    await reportAccessFailure(err, `Could not update "${ruleLabel}". Check that Hachi is running.`);
   }
 }
 

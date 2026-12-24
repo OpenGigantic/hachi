@@ -249,8 +249,8 @@ class FTS5MemoryProvider(MemoryProvider):
         gone: list[str] = []
         for fact_id in learned:
             fact = self.read_fact(fact_id)
-            # Another conversation can have taught it too. 0.4.0 saved no conversation.
-            if fact and {source.session_id for source in fact.sources} <= {span.session_id}:
+            # Another conversation can have taught it too, or nobody knows which one (0.4.0).
+            if fact and {source.session_id for source in fact.sources} == {span.session_id}:
                 self.forget_fact(fact_id)
                 gone.extend(fact.texts)
         self._records.forget_turn(span)

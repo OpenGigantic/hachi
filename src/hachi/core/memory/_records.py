@@ -50,10 +50,11 @@ _ADD_COLUMNS = {
     "turn_id": "ALTER TABLE delegations ADD COLUMN turn_id TEXT NOT NULL DEFAULT ''",
 }
 # A delegation without a turn is from an older version. Only its time tells the turn. In 0.4.0
-# it didn't name its conversation either.
+# it didn't name its conversation either, and a turn didn't have an id.
 _OF_TURN = """
 CASE
-    WHEN session_id = '' THEN created_at > :after_any AND created_at <= :until
+    WHEN session_id = '' THEN
+        :turn_id = '' AND created_at > :after_any AND created_at <= :until
     WHEN session_id <> :session_id THEN 0
     WHEN turn_id = '' THEN created_at > :after AND created_at <= :until
     ELSE turn_id = :turn_id

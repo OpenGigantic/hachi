@@ -12,6 +12,7 @@ from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.cli.gateway_runtime._reload import reload_for_access
 from hachi.core.config import (
     SettingsFileError,
+    check_settings_text,
     get_hachi_paths,
     load_usable_config,
     lock_settings,
@@ -74,12 +75,24 @@ def _replace_source(file_path: Path, text: str, expected: str | None) -> str:
                 prior = _read_expected(file_path, expected, text)
                 write_permissions(file_path, text)
             return prior
+        if file_path == paths.global_config_toml:
+            _require_usable_settings(text)
         with lock_settings(paths) if file_path == paths.global_config_toml else nullcontext():
             prior = _read_expected(file_path, expected, text)
             atomic_write_text(file_path, text, mode=stat.S_IMODE(file_path.stat().st_mode))
         return prior
     except (GrantError, SettingsFileError) as exc:
         raise GatewayProtocolError(exc.detail) from exc
+
+
+def _require_usable_settings(text: str) -> None:
+    """Refuse a settings file that would keep every chat from starting."""
+    try:
+        check_settings_text(text)
+    except SettingsFileError as exc:
+        raise GatewayProtocolError(
+            f"Hachi can't use these settings, so nothing was saved. {exc.detail}"
+        ) from exc
 
 
 def _read_expected(file_path: Path, expected: str | None, text: str) -> str:
@@ -345,7 +358,10 @@ class _AuthoringMixin(_RuntimeBase):
         # Store revert snapshot AFTER successful write. The second try after a chat couldn't
         # restart changes nothing, so it must not replace the snapshot (BB-764).
         with self._authoring_lock:
-            if prior != _as_read(proposed) or name not in self._revert_snapshots:
+            is_second_try = (
+                self._applied_sources.get(name) == proposed and _as_read(proposed) == prior
+            )
+            if not is_second_try or name not in self._revert_snapshots:
                 self._revert_snapshots[name] = prior
             self._applied_sources[name] = proposed
         self._reach_open_chats(file_path, prior, proposed)
