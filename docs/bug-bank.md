@@ -8200,5 +8200,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: The page took any failed apply for one that wrote nothing.
   The gateway writes the file first, and then restarts the open chats (BB-764).
 - Fix: After a failed apply, `rejectAuthoring` reads the file, and takes the change back if it's there.
+  Taking it back can restore the file and still fail in the same way, so it reads the file once more.
 - Avoid: Before a page says what is in a file after an error, read the file.
 - Locked by: `rejectAuthoring` in `authoring.test.ts`, and `usePatchDraft.test.ts`.

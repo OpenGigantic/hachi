@@ -268,12 +268,11 @@ export async function saveAuthoringSource(
  * In live mode: POSTs to the gateway first; only restores dirty state on 2xx.
  * On error shows an error toast and leaves authApplied true so the user can retry.
  * In mock mode: reverts optimistically as before.
- * Resolves to whether the patch was reverted.
  */
-export async function revertAuthoring(name: string): Promise<boolean> {
+export async function revertAuthoring(name: string): Promise<void> {
   if (USE_MOCKS) {
     useStore.getState().revertPatch(name);
-    return true;
+    return;
   }
   try {
     await apiSend<{ ok: boolean }>(
@@ -284,12 +283,10 @@ export async function revertAuthoring(name: string): Promise<boolean> {
     useStore.getState().revertPatch(name);
     // Refresh target list
     await loadAuthoring();
-    return true;
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Revert failed. Try again.';
     useStore.getState().showToast(msg, 'blocked');
     // Network errors surface the reconnecting banner via client.ts callback.
-    return false;
   }
 }
 
@@ -307,19 +304,37 @@ export async function revertAuthoring(name: string): Promise<boolean> {
  *   Whether the file is without the patch.
  */
 export async function rejectAuthoring(name: string, patch: DiffLine[]): Promise<boolean> {
-  const { source, fetchError } = await loadAuthoringSource(name);
   const { rejectPatch, showToast } = useStore.getState();
-  if (fetchError) {
-    showToast(fetchError, 'blocked');
+  const patched = patch.filter(([kind]) => kind !== 'del').map(([, text]) => text);
+  const isIn = (source: string) => source.trimEnd() === patched.join('\n').trimEnd();
+  const before = await loadAuthoringSource(name);
+  if (before.fetchError) {
+    showToast(before.fetchError, 'blocked');
     return false;
   }
-  const patched = patch.filter(([kind]) => kind !== 'del').map(([, text]) => text);
-  if (source.trimEnd() !== patched.join('\n').trimEnd()) {
+  if (!isIn(before.source)) {
     rejectPatch();
     return true;
   }
-  if (!(await revertAuthoring(name))) return false;
-  await loadAuthoringSource(name);
-  showToast('Rejected. The change was already in the file, and Hachi took it back', 'success');
+  let error: unknown;
+  try {
+    await apiSend('POST', `/authoring/targets/${encodeURIComponent(name)}/revert`, {});
+  } catch (err: unknown) {
+    error = err;
+  }
+  // The gateway can restore the file and still fail, just like when it applied the patch.
+  const after = await loadAuthoringSource(name);
+  if (after.fetchError || isIn(after.source)) {
+    showToast(error instanceof Error ? error.message : 'Reject failed. Try again.', 'blocked');
+    return false;
+  }
+  if (error) {
+    showToast(
+      "Rejected, and the file is as before. An open chat couldn't restart, so restart Hachi",
+      'blocked',
+    );
+  } else {
+    showToast('Rejected. The change was already in the file, and Hachi took it back', 'success');
+  }
   return true;
 }
