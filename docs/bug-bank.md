@@ -8691,3 +8691,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When a rule picks an error by its kind, check what the caller does with it.
   The caller gave up here, because the wait was too long.
 - Locked by: `test_a_long_limit_of_one_model_does_not_hide_a_short_failure_of_the_other`.
+
+### BB-823: A failure of the server was reported as a refused picture
+
+- Symptom: When the server of the vision model answered with status 500 again and again, `view_image` said that the provider had refused a picture.
+  With Claude, it said so in the first call, and otherwise from the second one on.
+- Root cause: Some servers answer a picture with a 500, so after two of them the picture counts as the likely reason.
+  A chain needs that to ask the next model, but the text of the error stated it as a fact.
+- Fix: After an unclear failure, `PictureRefusedError` says that the provider failed twice with a picture, and what it answered.
+- Avoid: When code acts on a guess, let its message say what happened, and not what was guessed.
+- Locked by: `test_view_image_does_not_call_a_failure_of_the_server_a_refusal`.

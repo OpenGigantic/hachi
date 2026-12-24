@@ -437,3 +437,26 @@ def test_view_image_asks_a_model_that_refused_only_once_in_a_call(
 
     assert _SIGHTED in _use_tool(boot(), "view_image", path=str(image))
     assert _pictures(first) == [1]
+
+
+@pytest.mark.usefixtures("decoy", "slept")
+@pytest.mark.parametrize("name", ["claude-opus-5-6", "gpt-4o"])
+def test_view_image_does_not_call_a_failure_of_the_server_a_refusal(
+    servers: tuple[ModelServer, ModelServer],
+    chosen: ModelServer,
+    boot: Boot,
+    image: Path,
+    name: str,
+) -> None:
+    """BB-823: the second failure was reported as "refused a picture"."""
+    for server in servers:
+        server.raw = _error(500, "Something broke")
+    both = '"claude-opus-5-6", "gpt-4o"'
+    models = _name_two_vision_models(*servers).replace(both, f'"{name}"')
+    configure(chosen, more=MAY_READ + models)
+    session = boot()
+
+    results = [_use_tool(session, "view_image", path=str(image)) for _call in range(2)]
+
+    assert not any("refused" in result for result in results)
+    assert "failed twice with a picture. The reason: Something broke." in results[1]

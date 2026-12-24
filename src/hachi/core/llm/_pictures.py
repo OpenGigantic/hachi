@@ -11,6 +11,7 @@ from collections import deque
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import TYPE_CHECKING, Any, NoReturn
 from weakref import WeakValueDictionary, ref
 
@@ -64,10 +65,17 @@ _required: ContextVar[bool] = ContextVar("hachi.pictures_required", default=Fals
 
 
 class PictureRefusedError(ProviderReplyError):
-    """A model's provider doesn't take a picture that the call can't do without."""
+    """A model's provider doesn't take a picture that the call can't do without.
 
-    def __init__(self, reason: str = "") -> None:
-        super().__init__(f"The model's provider refused a picture.{_quote(reason)}")
+    Args:
+        reason: What the provider said.
+        is_clear: Whether it said that the request is wrong. Some servers answer a picture
+            with a failure that any request can have.
+    """
+
+    def __init__(self, reason: str = "", *, is_clear: bool = True) -> None:
+        what = "refused a picture" if is_clear else "failed twice with a picture"
+        super().__init__(f"The model's provider {what}.{_quote(reason)}")
 
 
 @contextmanager
@@ -158,8 +166,9 @@ class PictureMemory:
     def __init__(self) -> None:
         # What was proven, and what the next request for the same message begins with.
         self._usual = self._now = _Choice()
-        # Why the provider refused that message inside ``require_pictures``, if it did.
-        self._turned_down: str | None = None
+        # Builds the error if the provider refused that message inside ``require_pictures``.
+        # The error itself would keep the message and its pictures in memory.
+        self._turned_down: Callable[[], PictureRefusedError] | None = None
         # The last message of the person.
         self._asked: ref[Message] | None = None
         # The pictures of each request that was answered, unless another one had them all.
@@ -170,7 +179,7 @@ class PictureMemory:
 
     def takes(self, messages: Sequence[Message]) -> bool:
         """Return whether a request has every picture of the chat, as far as is known."""
-        return self._find_reason(self._read(messages)) is None
+        return self._find_refusal(self._read(messages)) is None
 
     def generate(
         self, messages: Sequence[Message], send: Callable[[list[Message]], LLMResponse]
@@ -224,17 +233,19 @@ class PictureMemory:
     def _begin(self, messages: Sequence[Message]) -> list[str]:
         """Return the pictures of a chat, and refuse it if the caller requires a hidden one."""
         pictures = self._read(messages)
-        reason = self._find_reason(pictures)
-        if _required.get() and reason is not None:
-            raise PictureRefusedError(reason)
+        refusal = self._find_refusal(pictures)
+        if _required.get() and refusal is not None:
+            raise refusal
         return pictures
 
-    def _find_reason(self, pictures: Sequence[str]) -> str | None:
+    def _find_refusal(self, pictures: Sequence[str]) -> PictureRefusedError | None:
         """Return why the provider doesn't take all *pictures*, or None if it may take them."""
-        if self._turned_down is not None or len(self._now.take(pictures)) == len(pictures):
-            return self._turned_down
+        if self._turned_down is not None:
+            return self._turned_down()
+        if len(self._now.take(pictures)) == len(pictures):
+            return None
         reasons = {**self._now.refused, **self._now.resting}
-        return next(reversed(reasons.values()), "")
+        return PictureRefusedError(next(reversed(reasons.values()), ""))
 
     def _read(self, messages: Sequence[Message]) -> list[str]:
         """Return each picture of a chat once, in the order in which they were last loaded.
@@ -284,7 +295,7 @@ class PictureMemory:
             self._now = self._usual  # The request itself is wrong, so nothing is known.
             raise exc
         if is_refusal and _required.get():
-            self._turn_down(exc)
+            self._turn_down(exc, is_clear=True)
         after = self._after_refusal if is_refusal else self._after_failure
         smaller = after(choice, pictures, exc)
         if smaller is None:
@@ -292,13 +303,13 @@ class PictureMemory:
             self._now = replace(choice, resting=self._now.resting)
             raise exc
         if _required.get():
-            self._turn_down(exc)
+            self._turn_down(exc, is_clear=False)
         return smaller
 
-    def _turn_down(self, exc: Exception) -> NoReturn:
+    def _turn_down(self, exc: Exception, *, is_clear: bool) -> NoReturn:
         """Refuse the message for a caller that requires its pictures."""
-        self._turned_down = read_reason(exc)
-        raise PictureRefusedError(self._turned_down) from exc
+        self._turned_down = partial(PictureRefusedError, read_reason(exc), is_clear=is_clear)
+        raise self._turned_down() from exc
 
     def _after_refusal(
         self, choice: _Choice, pictures: Sequence[str], exc: Exception
