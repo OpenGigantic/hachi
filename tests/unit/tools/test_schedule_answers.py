@@ -67,7 +67,7 @@ def test_a_cron_time_is_on_the_clock_of_the_user(scheduler: Scheduler) -> None:
     [
         ("2099-01-05T08:00:00", "2099-01-05T02:30:00+00:00"),
         ("2099-01-05T08:00:00+05:30", "2099-01-05T02:30:00+00:00"),
-        ("2099-01-05T08:00:00Z", "2099-01-05T08:00:00+00:00"),
+        ("2099-01-05T08:00:00+01:00", "2099-01-05T07:00:00+00:00"),
     ],
 )
 def test_a_single_time_without_an_offset_is_on_the_clock_of_the_user(
@@ -78,6 +78,18 @@ def test_a_single_time_without_an_offset_is_on_the_clock_of_the_user(
     [schedule] = scheduler.list_schedules()
     assert schedule.next_run is not None
     assert datetime.fromisoformat(schedule.next_run) == datetime.fromisoformat(in_utc)
+
+
+@pytest.mark.parametrize("run_at", ["2099-01-05T08:00:00Z", "2099-01-05T08:00:00+00:00"])
+def test_a_time_in_utc_is_sent_back(scheduler: Scheduler, run_at: str) -> None:
+    """BB-862: a reminder "at 9" was set for 9:00 UTC, which is 14:30, and announced for 9:00."""
+    asked = {"name": "call", "task": "Say it.", "kind": "once", "run_at": run_at}
+
+    answer = json.loads(_call(scheduler, "create_schedule", **asked))
+
+    assert answer["status"] == "error"
+    assert "which is 2099-01-05 13:30 for the user" in answer["reason"]
+    assert scheduler.list_schedules() == []
 
 
 def test_a_time_that_is_not_one_is_refused(scheduler: Scheduler) -> None:
@@ -100,7 +112,7 @@ def test_the_list_shows_when_each_schedule_runs_on_the_clock_of_the_user(
 
 def test_a_reminder_for_a_time_that_is_over_is_refused(scheduler: Scheduler) -> None:
     """BB-852: a birthday in March of the past year came at once, and in March nothing did."""
-    over = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    over = (datetime.now().astimezone() - timedelta(days=2)).replace(tzinfo=None).isoformat()
     asked = {"name": "birthday", "task": "Say it.", "kind": "once", "run_at": over}
 
     answer = json.loads(_call(scheduler, "create_schedule", **asked))
@@ -157,6 +169,7 @@ def test_a_day_that_seems_wrong_is_refused(scheduler: Scheduler, task: str) -> N
     assert json.loads(refused)["status"] == "error"
     assert "2050-02-24 is 5 days before Tuesday, 2050-03-01" in refused
     assert "one week before is 2050-02-22, two weeks before is 2050-02-15" in refused
+    assert "four weeks before is 2050-02-01, one month before is 2050-02-01." in refused
     assert json.loads(accepted)["status"] == "scheduled"
     assert len(scheduler.list_schedules()) == 1
 
@@ -169,6 +182,8 @@ def test_a_day_that_seems_wrong_is_refused(scheduler: Scheduler, task: str) -> N
         "The visa ends on 1 March 2050. The flight is on 5 March.",
         "Pick up the visa that ended on 1 February 2050.",
         "Book the flight for 1 May 2050.",
+        "The lease ends on 24 March 2050, one month before that.",
+        "The lease ends on 27 March 2050, 31 days before this.",
         "Take the pills twice a day until 3 March 2050.",
         "Train three times a week before the race on 10 March.",
         "The notice must arrive two weeks before the lease ends on 17 March 2050.",
@@ -205,3 +220,13 @@ def test_an_unknown_kind_is_answered_with_the_kinds_that_exist(scheduler: Schedu
     assert json.loads(answer)["status"] == "error"
     for each in ("'once' with run_at", "'interval' with interval_seconds", "'cron' with cron"):
         assert each in answer
+
+
+def test_a_month_is_not_taken_for_four_weeks(scheduler: Scheduler) -> None:
+    """In 9 of 16 chats, "four weeks before 31 May" was 30 April."""
+    asked = {"name": "lease", "task": "The lease ends on 31 May 2050.", "kind": "once"}
+
+    answer = _call(scheduler, "create_schedule", **asked, run_at="2050-04-30T10:00:00")
+
+    assert json.loads(answer)["status"] == "error"
+    assert "four weeks before is 2050-05-03, one month before is 2050-04-30" in answer

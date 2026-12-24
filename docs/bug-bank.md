@@ -9066,3 +9066,19 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The answer repeats the text of the deleted fact and tells the model to save the rest again.
 - Avoid: When a tool removes more than what was asked for, say what is gone.
 - Locked by: `test_the_rest_of_a_forgotten_fact_can_be_saved_again`.
+
+### BB-861: Taking a message back removed the facts of other messages
+
+- Symptom: If a user took a message back in the moment in which its facts were saved, a fact from an older message and one from a newer message of the same conversation were gone too.
+- Root cause: BB-851 removed each fact of the conversation that was new since the last look, whatever message it came from.
+- Fix: Only a fact that has no other source than this message is removed.
+- Avoid: Decide by the source that a fact names, and not by when it appeared.
+- Locked by: `test_a_message_taken_back_during_the_save_takes_only_its_own_facts`.
+
+### BB-862: A reminder at 9 was set for 9:00 UTC
+
+- Symptom: In about 1 of 700 reminders, the model wrote the time with `+00:00`, so it came at 14:30 in India, and the answer said 9:00.
+- Root cause: The tool took each offset as it was, and the model copied the hour from the request.
+- Fix: `create_schedule` sends a time in UTC back, with the time that it is for the user, if the user's clock isn't in UTC.
+- Avoid: If a value can be meant in two ways, ask for the unambiguous form.
+- Locked by: `test_a_time_in_utc_is_sent_back`.

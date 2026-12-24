@@ -38,22 +38,27 @@ def _with_offset(run_at: str, text: str) -> str:
 
     Raises:
         ValueError: If that time is over, because the scheduler would run the task at once, or if
-            it seems to be the wrong day for the date that *text* names.
+            it seems to be the wrong hour or the wrong day for the date that *text* names.
     """
     try:
         moment = datetime.fromisoformat(run_at)
     except ValueError:
         return run_at  # The scheduler refuses it, and says why.
-    here = moment if moment.tzinfo else moment.replace(tzinfo=resolve_tzinfo())
-    now = datetime.now(here.tzinfo)
+    zone = resolve_tzinfo()
+    here = moment if moment.tzinfo else moment.replace(tzinfo=zone)
+    on_clock, now = here.astimezone(zone), datetime.now(zone)
+    if on_clock.utcoffset() and not here.utcoffset():
+        # The model then tells the user the same hour on their own clock (BB-862).
+        raise ValueError(
+            f"{run_at} is in UTC, which is {on_clock:%Y-%m-%d %H:%M} for the user. Give the time "
+            "on the user's clock, without an offset."
+        )
     # In UTC, because one hour in autumn comes twice on the clock.
     if here.astimezone(UTC) < now.astimezone(UTC) - _A_MOMENT:
-        raise ValueError(f"{here:%Y-%m-%d %H:%M} is over. Now it is {now:%A, %Y-%m-%d %H:%M}.")
-    zone = resolve_tzinfo()
-    days = [each.astimezone(zone).date() for each in (here, now)]
-    if doubt := find_doubt(days[0], text, today=days[1]):
+        raise ValueError(f"{on_clock:%Y-%m-%d %H:%M} is over. Now it is {now:%A, %Y-%m-%d %H:%M}.")
+    if doubt := find_doubt(on_clock.date(), text, today=now.date()):
         raise ValueError(doubt)
-    return run_at if moment.tzinfo else here.isoformat()
+    return here.isoformat()
 
 
 def _describe_next_run(schedule: Schedule) -> str | None:
