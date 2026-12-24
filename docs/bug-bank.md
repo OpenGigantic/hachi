@@ -7466,3 +7466,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `SavedSessions.place` gives the place of the chat that rests to the one that opens, under one lock.
 - Avoid: Don't free something and take it in two steps if others wait for it too.
 - Locked by: `test_a_chat_that_opens_gets_the_place_of_the_one_that_rests_for_it`.
+
+### BB-715: A saved setting waited for Ollama to load the model
+
+- Symptom: With Ollama, saving a setting took as long as loading the model, which can be minutes.
+  If Ollama didn't answer at that moment, Hachi assumed the usual size for the rest of the chat, and Ollama later refused most of its messages as too long.
+- Root cause: BB-710 made a new agent shorten the saved conversation when it starts.
+  For that it asked Ollama how much the model accepts, which loads the model, and it asked only once.
+- Fix: The agent starts with the whole saved conversation and shortens it when the next message arrives.
+  As long as Ollama doesn't say how much the model accepts, Hachi asks again before the next call.
+- Avoid: Don't call a model server while an agent starts, and don't keep "unknown" as an answer.
+- Locked by: `test_a_saved_conversation_comes_back_without_loading_the_model`, `test_a_server_that_does_not_answer_yet_is_asked_again`.

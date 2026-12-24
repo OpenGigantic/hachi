@@ -110,7 +110,7 @@ def _hand_over(old: AgentSession, fresh: AgentSession) -> None:
     fresh.surface = getattr(old, "surface", "cli")
     fresh.memory.reset()
     # Without the steps of a turn that failed, its question comes right before the next one.
-    fresh.memory.seed_history(separate_questions(_read_said(old.memory.history)))
+    fresh.memory.restore_conversation(separate_questions(_read_said(old.memory.history)))
 
 
 def _read_said(history: list[Message]) -> Iterator[Message]:
