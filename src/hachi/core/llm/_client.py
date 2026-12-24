@@ -716,7 +716,8 @@ class OpenAICompatibleClient(BaseLLMClient):
         response = self._http.post(
             f"{self.base_url}/chat/completions", headers=headers, json=payload
         )
-        response.raise_for_status()
+        if blocked := _provider_reply.read_filter_reason(response):
+            return LLMResponse(stop_reason="content_filter", refusal=blocked)
         data = response.json()
 
         choices = data.get("choices", [])
@@ -766,8 +767,8 @@ class OpenAICompatibleClient(BaseLLMClient):
         with self._http.stream(
             "POST", f"{self.base_url}/chat/completions", headers=headers, json=payload
         ) as resp:
-            resp.read() if resp.is_error else None
-            resp.raise_for_status()
+            if blocked := _provider_reply.read_filter_reason(resp):
+                return LLMResponse(stop_reason="content_filter", refusal=blocked)
             for line in resp.iter_lines():
                 if not check.is_event(line):
                     continue

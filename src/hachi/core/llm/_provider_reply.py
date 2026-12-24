@@ -8,6 +8,7 @@ empty answer (BB-354).
 from __future__ import annotations
 
 import json
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -93,6 +94,27 @@ def raise_reported_failure(data: Mapping[str, Any], base_url: str) -> None:
         transient=None,
         status_code=code if isinstance(code, int) else None,
     )
+
+
+def read_filter_reason(response: httpx.Response) -> str:
+    """Say why a filter in front of the model stopped the request, or return "" if none did.
+
+    Azure answers such a request with the status 400 and the code ``content_filter``. That is
+    an answer like the one of a model that declines, and not a failure (BB-701).
+
+    Raises:
+        httpx.HTTPStatusError: The answer has another error status.
+    """
+    if response.status_code == httpx.codes.BAD_REQUEST:
+        with suppress(ValueError):
+            body = json.loads(response.read())
+            error = body.get("error") if isinstance(body, dict) else None
+            if isinstance(error, dict) and error.get("code") == "content_filter":
+                return str(error.get("message") or "Its content filter stopped the message.")
+    elif response.is_error:
+        response.read()
+    response.raise_for_status()
+    return ""
 
 
 def unreadable_message(server: str) -> str:

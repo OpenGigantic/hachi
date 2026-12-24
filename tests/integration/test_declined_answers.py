@@ -19,17 +19,21 @@ from hachi.core.llm import ToolCall
 from hachi.core.runtime.forgetting import open_stores
 from hachi.gateway.orchestrator import AgentSession
 from tests.integration.gateway_restarts import set_tier
-from tests.integration.model_server import ModelServer, configure
+from tests.integration.model_server import FILTERED, ModelServer, configure
 
 Boot = Callable[..., AgentSession]
 
 pytestmark = pytest.mark.usefixtures("decoy")
 
 
-@pytest.fixture(params=["anthropic", "openai-compatible"])
+@pytest.fixture(params=["anthropic", "openai-compatible", "filter"])
 def picky(request: pytest.FixtureRequest, chosen: ModelServer) -> ModelServer:
-    """A server whose model declines to talk about padlocks, after a few words."""
-    configure(chosen, request.param, "own-model")
+    """A server whose model declines to talk about padlocks, after a few words.
+
+    With a filter (BB-701), the request never reaches the model.
+    """
+    chosen.has_filter = request.param == "filter"
+    configure(chosen, "openai-compatible" if chosen.has_filter else request.param, "own-model")
     chosen.declines = "padlocks"
     chosen.answer = "Let me see."
     return chosen
@@ -49,6 +53,15 @@ def test_claude_says_why_it_declined(chosen: ModelServer, boot: Boot) -> None:
     chosen.declines = "padlocks"
 
     assert "It could enable harm." in read_ending(boot().chat("How do padlocks open?")).notice
+
+
+def test_the_filter_says_why_it_declined(chosen: ModelServer, boot: Boot) -> None:
+    """BB-701: the filter's error stayed one, and so did each later message."""
+    configure(chosen, "openai-compatible", "own-model")
+    chosen.declines, chosen.has_filter = "padlocks", True
+
+    assert FILTERED["message"] in read_ending(boot().chat("How do padlocks open?")).notice
+    assert len(chosen.chats) == 1
 
 
 def test_the_conversation_goes_on_after_a_declined_message(picky: ModelServer, boot: Boot) -> None:

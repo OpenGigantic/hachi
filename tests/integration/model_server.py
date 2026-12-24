@@ -15,6 +15,8 @@ EXCHANGE = f"User: remember this. {SECRET} Assistant: Noted."
 OWN_KEY = "key-of-the-chosen-provider"
 NODES = {"nodes": [{"name": "deploy-day", "role": "fact", "dense": SECRET}]}
 DECLINED = {"type": "refusal", "category": "cyber", "explanation": "It could enable harm."}
+# What a filter in front of the model says when it stops a request.
+FILTERED = {"message": "The prompt was filtered.", "code": "content_filter", "param": "prompt"}
 NO_TOOLS = "registry.ollama.ai/library/gemma:2b does not support tools"
 
 # Every variable that could point a model call at another provider.
@@ -43,6 +45,8 @@ class ModelServer(ThreadingHTTPServer):
         self.cuts_off = ""
         # A text that the model declines, for as long as a request contains it.
         self.declines = ""
+        # Whether a filter in front of the model stops such a request, as on Azure.
+        self.has_filter = False
         # Why its answers end, as Claude says it.
         self.stop_reason = "end_turn"
         self.answer = "Noted."
@@ -122,6 +126,8 @@ class ModelHandler(BaseHTTPRequestHandler):
             self._send(404, json.dumps({"error": {"message": "There is no such model."}}))
         elif extracts and self.server.refuses_tools:
             self._send(400, json.dumps({"error": {"message": NO_TOOLS}}))
+        elif self.server.has_filter and self._declines(request):
+            self._send(400, json.dumps({"error": FILTERED}))
         elif self.path.endswith("/messages"):
             self._send(200, self._anthropic_reply(request, extracts))
         else:
@@ -184,9 +190,11 @@ class ModelHandler(BaseHTTPRequestHandler):
         """Return the answer, or the few words that came before the model declined."""
         return "First," if self._stop_reason(request) == "refusal" else self.server.answer
 
+    def _declines(self, request: dict[str, Any]) -> bool:
+        return bool(self.server.declines) and self.server.declines in json.dumps(request)
+
     def _stop_reason(self, request: dict[str, Any]) -> str:
-        declines = self.server.declines and self.server.declines in json.dumps(request)
-        return "refusal" if declines else self.server.stop_reason
+        return "refusal" if self._declines(request) else self.server.stop_reason
 
     def _finish_reason(self, request: dict[str, Any]) -> str:
         as_openai = {"refusal": "content_filter", "max_tokens": "length"}

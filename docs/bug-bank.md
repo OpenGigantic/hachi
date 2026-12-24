@@ -7240,3 +7240,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The events that start and end a turn say what the session has used by then, and `read_turn_costs` adds up what each turn used.
 - Avoid: To show a part of a running total, record the total where the part begins and where it ends.
 - Locked by: `tests/integration/test_costs_of_turns.py`, `tests/unit/cli/test_turn_costs.py`.
+
+### BB-701: A message that the provider's filter stopped blocked the rest of the chat
+
+- Symptom: On a service like Azure, which checks a message before the model sees it, the chat showed an error, and each later message got the same error.
+- Root cause: The filter answers with the status 400 and the code `content_filter`, which Hachi took for a failed call.
+  The message of a failed call stays in the conversation, so the filter found it again each time.
+- Fix: That answer counts as one of a model that declines (BB-650), with the filter's reason.
+- Avoid: Read the code of an error before you treat all errors with one status alike.
+- Locked by: the `filter` cases in `tests/integration/test_declined_answers.py`.
