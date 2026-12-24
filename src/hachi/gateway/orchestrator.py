@@ -134,7 +134,7 @@ from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
 from hachi.gateway._running_turns import report_failure, start_turn
 from hachi.gateway._session_conversation import open_conversation
-from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn
+from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn, note_unsaved
 from hachi.gateway._turn_totals import read_totals
 from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
@@ -1566,6 +1566,7 @@ class AgentSession:
         self._enqueue_prefetch_job(user_input, turn_id)
 
         # 7. Log messages to session store (non-critical, fire-and-forget)
+        unsaved = ""
         if self._session_store and self._session_id:
             try:
                 used = getattr(self.loop, "last_tool_calls", None)
@@ -1583,11 +1584,12 @@ class AgentSession:
                         "messages_written": 2 if is_kept(surface) else 0,
                     },
                 )
-            except Exception:
-                # Log session log failures instead of swallowing them.
+            except Exception as exc:
                 logger.warning(
                     "_chat_impl: failed to log turn %s to session store", turn_id, exc_info=True
                 )
+                unsaved = note_unsaved(surface, response, exc)
+                self._emit_event("text_delta", {"text": unsaved})
 
             # Save the session's totals once more, with what a tool or a sub-agent spent
             # after the last call, and work out what this turn used.
@@ -1647,7 +1649,7 @@ class AgentSession:
                 else:
                     self._enqueue_title_job(self._session_id, user_input, response or "")
 
-        return self._complete_turn(turn_id, response)
+        return self._complete_turn(turn_id, response + unsaved)
 
     def _complete_turn(self, turn_id: str, response: str) -> str:
         """Report the end of a turn, and return its *response*."""

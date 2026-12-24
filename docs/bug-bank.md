@@ -7381,3 +7381,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   The notice says how much was used and that another message goes on.
 - Avoid: A limit that nobody set needs a way on, and its message must name it.
 - Locked by: `tests/integration/test_token_ceiling.py`, `test_a_task_that_wakes_itself_again_and_again_ends_at_the_token_ceiling`.
+
+### BB-707: A full disk lost parts of a chat without a word
+
+- Symptom: With no room on the disk, a chat went on as usual, and its new messages were gone after a restart.
+  Saving a setting answered "An unexpected error occurred."
+- Root cause: A turn that can't be saved was only a line in the log, and the gateway had no handler for errors of its own files.
+- Fix: The answer ends with a note that names the cause.
+  An error of Hachi's files or databases is answered with 507 and the cause, without the path.
+- Avoid: When something isn't saved, tell the person in the same place where they would look for it.
+- Locked by: `tests/integration/test_full_disk.py`.
