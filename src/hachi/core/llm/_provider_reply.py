@@ -96,6 +96,18 @@ def raise_reported_failure(data: Mapping[str, Any], base_url: str) -> None:
     )
 
 
+def read_reason(exc: Exception) -> str:
+    """Return what the provider itself said about a call that failed, or "" if it said nothing."""
+    if isinstance(exc, ProviderReplyError):
+        return exc.detail
+    body = getattr(exc, "body", None)  # The Anthropic SDK has read it already.
+    response = getattr(exc, "response", None)
+    if body is None and isinstance(response, httpx.Response):
+        with suppress(ValueError, httpx.StreamError):
+            body = json.loads(response.text)
+    return _reported_failure(body) or ""
+
+
 def holds_failure(text: bytes) -> bool:
     """Return whether a body, or a line of a stream, describes a failure or isn't JSON at all.
 

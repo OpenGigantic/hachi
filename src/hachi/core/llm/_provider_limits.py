@@ -12,6 +12,13 @@ _BUSY_STATUSES = frozenset({503, 529})
 _GIVEN_UP = "hachi_gave_up"
 
 
+def read_status(exc: Exception) -> int | None:
+    """Return the HTTP status that a provider answered with, or None without one."""
+    response = getattr(exc, "response", None)
+    status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
+    return status if isinstance(status, int) else None
+
+
 def read_retry_after(exc: Exception) -> float | None:
     """Return how many seconds the provider asks to wait, if it says so."""
     headers = getattr(getattr(exc, "response", None), "headers", None) or {}
@@ -33,12 +40,12 @@ def is_rate_limit(exc: Exception) -> bool:
     An account without credit gets the same status from OpenAI, and waiting doesn't help it.
     """
     response = getattr(exc, "response", None)
-    return _read_status(exc) == 429 and "insufficient_quota" not in getattr(response, "text", "")
+    return read_status(exc) == 429 and "insufficient_quota" not in getattr(response, "text", "")
 
 
 def is_limited_for_a_time(exc: Exception) -> bool:
     """Return whether the same provider may answer the call after a wait."""
-    status = _read_status(exc)
+    status = read_status(exc)
     if status == 429:
         return is_rate_limit(exc)
     return status in _BUSY_STATUSES or (status is not None and read_retry_after(exc) is not None)
@@ -53,12 +60,6 @@ def give_up(exc: Exception) -> None:
 def was_given_up(exc: BaseException) -> bool:
     """Return whether Hachi stopped waiting for the provider that *exc* came from."""
     return getattr(exc, _GIVEN_UP, False)
-
-
-def _read_status(exc: Exception) -> int | None:
-    response = getattr(exc, "response", None)
-    status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
-    return status if isinstance(status, int) else None
 
 
 def _read_number(value: object) -> float | None:

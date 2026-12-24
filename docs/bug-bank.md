@@ -8361,3 +8361,42 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `write_cell` leaves midnight out.
 - Avoid: Look at a date from a workbook as the person sees it there.
 - Locked by: `test_a_day_in_a_workbook_has_no_time`.
+
+### BB-805: Two short failures of the server cost a good picture for the rest of the chat
+
+- Symptom: A model had answered with a picture, and its server then failed twice and came back.
+  From then on, the picture was replaced with "The model's provider refused this picture", also after `view_image` loaded it again.
+  A status 500, an error in the stream without a status, and a stream that stopped early all did it.
+- Root cause: `PictureMemory` counted an unclear failure against a picture when it came twice (BB-789), and kept whatever form was answered next.
+  Nothing remembered that the provider had answered with the picture before.
+- Fix: The memory notes which pictures were answered together, and an unclear failure never counts against those.
+  For others, it leaves them out until the next message or until they are loaded again.
+  Only a client error for a picture alone, with an answer without it, counts for the rest of the chat, and the note then holds the provider's reason.
+- Avoid: Keep a conclusion only as long as its evidence lasts.
+  An error that any request can have is no evidence against one part of the request.
+- Locked by: `tests/integration/test_pictures_after_failures.py`.
+
+### BB-806: One unreadable picture limited the chat to one picture at a time
+
+- Symptom: The model opened a picture that the provider couldn't read and a good one in the same step.
+  From then on, each new picture hid the earlier ones, and the model read that the provider takes only one at a time.
+- Root cause: After a refusal, the newest picture alone was answered, and the memory took that for a limit of the provider.
+  The other picture could just as well be the reason.
+- Fix: There is no such mode any more.
+  The pictures that were refused together with others are set aside, and each comes back when it's loaded again.
+  The note about one picture at a time appears only when the provider had answered with each of them before.
+- Avoid: When two explanations fit, don't act on one of them for good.
+- Locked by: `test_an_unreadable_picture_does_not_limit_the_later_ones` and `test_two_pictures_that_do_not_fit_together_do_not_limit_the_later_ones`.
+
+### BB-807: A refused picture multiplied the calls to a busy or broken provider
+
+- Symptom: With two refused pictures and a busy server, each retry made 4 calls.
+  A server that was down got 27 calls from a chat with Claude, and 9 from one without pictures.
+- Root cause: A refusal was forgotten when the smaller form met a 429, 503, 529, or 500, so each retry began with all pictures again.
+  A status 500 also led to a try of each smaller form.
+- Fix: A retry goes on from the form that the provider was busy for.
+  After an unclear failure, there is one smaller form: the pictures that were answered before.
+  If that fails too, the pictures aren't the reason, and the next retry has them again.
+  A server that is down gets one more call for a message than without pictures.
+- Avoid: Count the calls of a retry inside a retry.
+- Locked by: `test_a_refused_picture_is_not_sent_again_to_a_busy_provider` and `test_a_server_that_is_down_gets_one_more_call_at_most_for_each_message`.
