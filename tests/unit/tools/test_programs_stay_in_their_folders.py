@@ -716,6 +716,7 @@ def test_another_refused_command_names_the_tool_that_calculates(computer: _Compu
     assert "query_file counts" in computer.run("for f in *.txt; do wc -l $f; done")
     assert "query_file counts" in computer.run("sed -n '1,3p' note.txt | sort -i")
     assert "query_file counts" in computer.run("sort a.txt >> b.txt")
+    assert "query_file counts" in computer.run("perl -MList::Util=sum -lane 'print sum @F' a.txt")
 
 
 @pytest.mark.parametrize(

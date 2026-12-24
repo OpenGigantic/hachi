@@ -44,7 +44,8 @@ _REMINDERS_ELSEWHERE = (
 
 
 def _is_reminder(fact: Mapping[str, object]) -> bool:
-    is_tagged = "reminder" in str(fact.get("category", "")).lower()
+    # Such as task_reminder. The category reminder_preferences is for a wish.
+    is_tagged = str(fact.get("category", "")).lower().endswith(("reminder", "reminders"))
     return is_tagged or str(fact.get("content", "")).lower().startswith("reminder:")
 
 

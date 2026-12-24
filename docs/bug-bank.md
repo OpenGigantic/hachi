@@ -8904,3 +8904,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The answer names the tools with a similar name, and the group that shows what they take.
 - Avoid: If a model asks for something under a wrong name, tell it the right one.
 - Locked by: `tests/unit/core/agent/test_unknown_tools.py`.
+
+### BB-845: A wish about reminders wasn't saved under its own category
+
+- Symptom: `core_save_memory` refused a fact such as "The user likes reminders in the evening" if its category was `reminder_preferences`, and with it all other facts of the call.
+- Root cause: Any category with the word "reminder" counted as a reminder (BB-827).
+- Fix: Only a category that ends with that word does, such as `task_reminder`.
+- Avoid: Look at what models really send before you match a word.
+- Locked by: `test_a_wish_about_reminders_is_a_fact`.

@@ -87,12 +87,13 @@ def test_a_reminder_is_not_saved_as_a_fact(tmp_path: Path, fact: dict[str, str])
     assert "No relevant" in _run(registry, "core_search_memory", query="Tara notice")
 
 
+@pytest.mark.parametrize("category", ["preference", "reminder_preferences"])
 @pytest.mark.parametrize(
     "content",
     ["The user likes reminders in the evening.", "Always remind the user to commit."],
 )
-def test_a_wish_about_reminders_is_a_fact(tmp_path: Path, content: str) -> None:
-    fact = {"content": content, "category": "preference"}
+def test_a_wish_about_reminders_is_a_fact(tmp_path: Path, content: str, category: str) -> None:
+    fact = {"content": content, "category": category}
 
     assert "Saved 1 fact" in _run(_registry(tmp_path), "core_save_memory", facts=[fact])
 

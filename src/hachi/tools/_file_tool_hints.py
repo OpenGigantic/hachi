@@ -17,8 +17,8 @@ _PROGRAMS_FOR_TEXT = re.compile(
     r"python[0-9.]*|csvsql|sqlite3)\b",
     re.MULTILINE,
 )
-# Such as sed -i and perl -pi, also behind find -exec or in a loop.
-_REPLACES = re.compile(r"\b(?:sed|perl)\b(?:\s+-\w+)*?\s+(?:-\w*i|--in-place)")
+# Such as sed -i and perl -pi, also behind find -exec or in a loop, but not perl -MList::Util.
+_REPLACES = re.compile(r"\b(?:sed|perl)\b(?:\s+-\w+)*?\s+(?:-(?![MmI])\w*i|--in-place)")
 _REPLACE = (
     "edit_file replaces a text in a file and leaves everything else as it is, with replace_all "
     "in every place. Call it once for each file."
