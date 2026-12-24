@@ -15,9 +15,22 @@ resume_run raises HonestResumeError so callers get a clear, explicit failure.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    import threading
 
 logger = logging.getLogger(__name__)
+
+
+class _LiveAgent(Protocol):
+    def chat(self, prompt: str) -> str: ...
+
+
+class _LiveRuntime(Protocol):
+    _agents_lock: threading.Lock
+    _agents: dict[str, _LiveAgent]
+    _chat_locks: dict[str, threading.Lock]
 
 
 class HonestResumeError(Exception):
@@ -141,14 +154,22 @@ def _do_resume(session_id: str, context: dict[str, Any], cursor: int) -> str:
     wait_result = context.get("wait_result", {})
     inject_text = f"[RESUME] Wait condition satisfied. Result: {wait_result}"
 
-    # --- Hot path: session is already live ---
-    with runtime._agents_lock:
-        agent_session = runtime._agents.get(session_id)
-
+    # --- Hot path: session is already live (keyed by gateway id or store _session_id) ---
+    live_key, agent_session, session_lock = _lookup_live_session(runtime, session_id)
     if agent_session is not None:
-        logger.info("_do_resume: hot path; session %r is live, injecting turn", session_id)
-        response: str = agent_session.chat(inject_text)
-        return response
+        logger.info(
+            "_do_resume: hot path; session %r is live (key=%r), injecting turn",
+            session_id,
+            live_key,
+        )
+        if session_lock is not None:
+            with session_lock:
+                with runtime._agents_lock:
+                    current = runtime._agents.get(live_key)
+                if current is not None:
+                    return str(current.chat(inject_text))
+        else:
+            return str(agent_session.chat(inject_text))
 
     # --- Cold path: session not live (gateway restarted) → rehydrate ---
     logger.info(
@@ -167,8 +188,30 @@ def _do_resume(session_id: str, context: dict[str, Any], cursor: int) -> str:
         "_do_resume: rehydration succeeded for session %r; injecting resumed turn",
         session_id,
     )
-    response = rehydrated.chat(inject_text)
+    response: str = rehydrated.chat(inject_text)
     return response
+
+
+def _lookup_live_session(
+    runtime: _LiveRuntime, session_id: str
+) -> tuple[str | None, _LiveAgent | None, threading.Lock | None]:
+    """Find a live agent and its chat lock by gateway id or backing store session id."""
+    with runtime._agents_lock:
+        live_key: str | None = session_id if session_id in runtime._agents else None
+        agent = runtime._agents.get(live_key) if live_key is not None else None
+        if agent is None:
+            for key, candidate in runtime._agents.items():
+                if getattr(candidate, "_session_id", None) == session_id:
+                    live_key = key
+                    agent = candidate
+                    break
+        chat_locks = getattr(runtime, "_chat_locks", None)
+        lock = (
+            chat_locks.get(live_key)
+            if agent is not None and live_key is not None and chat_locks is not None
+            else None
+        )
+    return (live_key, agent, lock) if agent is not None else (None, None, None)
 
 
 def _try_emit(event_name: str, payload: dict[str, Any]) -> None:

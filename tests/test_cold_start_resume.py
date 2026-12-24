@@ -295,6 +295,44 @@ class TestLiveSessionPath:
 
         assert reply.startswith("scripted-reply:")
 
+    def test_live_session_reused_when_keyed_by_gateway_id(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Hot path: live agent keyed under a gateway id matches RunState's store _session_id."""
+        session_store = _make_store(tmp_path)
+        run_store = _make_run_store(tmp_path)
+
+        store_sid = session_store.start_session(model="scripted")
+        run = _waiting_run("run-live-gw-001", store_sid, run_store)
+
+        from hachi.cli.gateway_runtime import _InProcessGatewayRuntime
+
+        runtime = _InProcessGatewayRuntime()
+        live_agent = _ScriptedAgent(session_store, resume_session_id=None)
+        live_agent._session_id = store_sid  # type: ignore[attr-defined]
+        runtime._agents["gw-conn-1"] = live_agent
+        runtime._chat_locks["gw-conn-1"] = threading.Lock()
+
+        boot_call_count = 0
+
+        def _fake_boot_agent(**kwargs: Any) -> _ScriptedAgent:
+            nonlocal boot_call_count
+            boot_call_count += 1
+            return _ScriptedAgent(session_store, kwargs.get("resume_session_id"))  # type: ignore[return-value]
+
+        monkeypatch.setattr("hachi.cli.gateway_runtime._base.boot_agent", _fake_boot_agent)
+        monkeypatch.setattr("hachi.core.runtime.store.RunStateStore", lambda: run_store)
+        from hachi.cli.gateway_runtime import _base as runtime_base
+
+        monkeypatch.setattr(runtime_base, "_ACTIVE_RUNTIME", runtime)
+
+        reply = resume_run(run.run_id, {"decision": "approved"})
+
+        assert boot_call_count == 0, "must reuse live gateway agent instead of rehydrating"
+        assert list(runtime._agents.keys()) == ["gw-conn-1"]
+        assert live_agent.chat_calls and "[RESUME]" in live_agent.chat_calls[0]
+        assert reply.startswith("scripted-reply:")
+
 
 # ---------------------------------------------------------------------------
 # Test 3, no runtime: HonestResumeError preserved
