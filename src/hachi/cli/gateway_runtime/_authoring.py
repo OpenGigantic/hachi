@@ -313,7 +313,12 @@ class _AuthoringMixin(_RuntimeBase):
             raise GatewayProtocolError(f"No pending proposal for '{name}'. Call /generate first.")
 
         file_path = self._resolve_authoring_target_path(name)
-        prior = _replace_source(file_path, proposed, original)
+        try:
+            prior = _replace_source(file_path, proposed, original)
+        except SourceChangedError as exc:
+            raise SourceChangedError(
+                "This file changed since the change was generated. Generate it again."
+            ) from exc
 
         # Store revert snapshot AFTER successful write.
         with self._authoring_lock:
