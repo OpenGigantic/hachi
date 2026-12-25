@@ -48,6 +48,14 @@ _NAME_IN_A_LIST = re.compile(
     rf"(?={_NAME}\s+(?:not\s+)?in\s*\(([^()]*)\))(?<!\w)(?<!\.)", re.IGNORECASE
 )
 _IN_ONE_SIZE = re.compile(rf"\b(?:lower|upper)\s*\(\s*{_NAME}\s*\)", re.IGNORECASE)
+_SIGN = r"\s*(?:==?|<>|!=)\s*"
+_WITHOUT_LETTERS = re.compile(  # Such a question knows that the letters can be different.
+    rf"\blower\s*\(\s*{_NAME}\s*\){_SIGN}lower\s*\(\s*{_NAME}\s*\)"
+    rf"|\bupper\s*\(\s*{_NAME}\s*\){_SIGN}upper\s*\(\s*{_NAME}\s*\)"
+    rf"|{_NAME}{_SIGN}{_NAME}\s*collate\s+nocase\b"
+    rf"|{_NAME}\s*collate\s+nocase{_SIGN}{_NAME}",
+    re.IGNORECASE,
+)
 _NAME_BEHIND_WHEN = re.compile(rf"\bwhen\s+{_NAME}", re.IGNORECASE)
 _QUOTED = re.compile(r"'((?:[^']|'')*)'")
 _KEEPS_APART = re.compile(r"\bcollate\s+binary\b", re.IGNORECASE)
@@ -108,7 +116,8 @@ def _write_list(names: list[str]) -> str:
 def _find_compared(finding: Finding) -> frozenset[str]:
     """Return the columns of texts that a question compares, as in ``winner = home``.
 
-    ``CASE winner WHEN home THEN 1 END`` and ``winner IN (home, away)`` do that, too.
+    ``CASE winner WHEN home THEN 1 END`` and ``winner IN (home, away)`` do that, too. If it also
+    compares them without a difference between large and small letters, it means both.
     """
     texts = {
         column.name.lower()
@@ -122,8 +131,10 @@ def _find_compared(finding: Finding) -> frozenset[str]:
         pairs += [(case[1], when[1]) for when in _NAME_BEHIND_WHEN.finditer("when" + case[2])]
     for found in _NAME_IN_A_LIST.finditer(code):
         pairs += [(found[1], each.rpartition(".")[2].strip()) for each in found[2].split(",")]
-    read = [{unquote(name).lower() for name in pair} for pair in pairs]
-    return frozenset().union(*(pair for pair in read if pair <= texts))
+    known = [tuple(filter(None, each.groups())) for each in _WITHOUT_LETTERS.finditer(code)]
+    both = {frozenset(unquote(name).lower() for name in pair) for pair in known}
+    read = [frozenset(unquote(name).lower() for name in pair) for pair in pairs]
+    return frozenset().union(*(pair for pair in read if pair <= texts and pair not in both))
 
 
 def _holds_texts(column: Column) -> bool:

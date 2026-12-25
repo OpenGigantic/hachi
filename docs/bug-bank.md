@@ -10801,3 +10801,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: For a new name, the question runs once more, and the tool refuses only if a text arrives beside the number.
 - Avoid: A name that is calculated from a column doesn't have its kind.
 - Locked by: `tests/unit/tools/test_numbers_calculated_from_codes.py`.
+
+
+### BB-1020: A question for names that differ only in capital letters was refused
+
+- Symptom: `LOWER(a) = LOWER(b) AND a <> b` was refused, and with the first advice, `LOWER` around both names everywhere, nothing was found.
+- Root cause: The check for two columns with other spellings didn't see that the question compares them in both ways.
+- Fix: If a question also compares two columns with `LOWER`, `UPPER`, or `COLLATE NOCASE`, the check leaves this pair out.
+- Avoid: Don't explain a difference to a question that asks for it.
+- Locked by: `tests/unit/tools/test_differences_in_letters.py`.
