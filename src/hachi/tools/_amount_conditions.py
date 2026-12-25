@@ -10,6 +10,7 @@ import re
 from typing import TYPE_CHECKING
 
 from hachi.tools._file_table import show_name
+from hachi.tools._parts_of_amounts import convert_clock
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -32,14 +33,16 @@ _IN_QUOTES = (
     "without quotes, which is {number} for {text!r}."
 )
 _GIVES_A_NUMBER = (
-    r"\b(?P<{}>to_number|sum|avg|total|count|abs|round|length)"
-    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+    r"\b(?:(?:min|max)\s*\(\s*)?(?P<{}>to_number|sum|avg|total|count|abs|round|length)"
+    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)(?:\s*\))?"
 )
 _BESIDE_A_NUMBER = re.compile(
     rf"{_GIVES_A_NUMBER.format('first')}\s*(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*'([^']*)'"
     rf"|'(?P<before>[^']*)'\s*[<>=!]+\s*{_GIVES_A_NUMBER.format('last')}",
     re.IGNORECASE,
 )
+
+_CLOCK = re.compile(r"'(h:mm|m:ss)'\s*\)")
 
 _CASE = re.compile(r"\bcase\b(?:(?!\bcase\b|\bend\b).)*\bend\b", re.IGNORECASE | re.DOTALL)
 _IIF = re.compile(
@@ -100,7 +103,10 @@ def find_number_in_quotes(sql: str, reader: AmountReader) -> str:
     """
     for found in _BESIDE_A_NUMBER.finditer(sql):
         text = found["before"] or found[2] or ""
-        if (number := reader.find_number(text)) is not None:
+        way = _CLOCK.search(found[0])
+        number = convert_clock(text, way[1]) if way else None
+        number = reader.find_number(text) if number is None else number
+        if number is not None:
             function = found["first"] or found["last"]
             return _IN_QUOTES.format(function=function, number=f"{number:.15g}", text=text)
     return ""

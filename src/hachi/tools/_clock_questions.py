@@ -112,6 +112,7 @@ _FORM = re.compile(r"\s*(?P<hour>[0-9]+)(?:(?P<sign>[.:h])[0-9]+)?(?P<word>.*)",
 _HALF_OF_A_DAY = re.compile(r"(?P<space>\s?)[ap](?P<rest>\.?m\.?)", re.IGNORECASE)
 _HOURS_OF_HALF_A_DAY = 12
 _A_NUMBER, _A_TEXT, _HOURS, _AS_WRITTEN = 1, 2, 3, 4
+_SHIFT = 1e-15  # In a day, that is far below the 12 digits that an answer shows.
 
 
 class _Mark(NamedTuple):
@@ -200,8 +201,9 @@ def _find_asked_times(finding: Finding, columns: list[Column]) -> set[str]:
 class _Times:
     """The times in some columns, each as a number that no other cell has.
 
-    That number is the next one above the hours, or one a few steps further. So 7.5 hours in a
-    column of times differ from a price of 7.5, but no sum shows it.
+    That number is a little above the hours. So 7.5 hours in a column of times differ from a price
+    of 7.5, but no sum shows it. How far it is above them grows with the square of the hours, so
+    18.5 hours less 8 are never the number for 10.5, and the order of the times stays.
 
     Attributes:
         clocks: The columns.
@@ -243,7 +245,7 @@ class _Times:
         return "REAL", _write
 
     def _mark(self, mark: _Mark) -> float:
-        number = mark.hours
+        number = mark.hours * (1 + _SHIFT * mark.hours)
         for _ in range(mark.kind):
             number = math.nextafter(number, math.inf)
         self.marks.setdefault(number, mark)

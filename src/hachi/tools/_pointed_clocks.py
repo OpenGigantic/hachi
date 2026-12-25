@@ -31,10 +31,10 @@ _ONLY_TIMES = frozenset(
     "uhrzeit pukul abfahrt ankunft departure arrival departs arrives salida llegada partenza "  # noqa: SIM905
     "arrivo départ arrivée".split()
 )
-_CAN_BE_A_TIME = frozenset(
-    "von bis from to until fra til dari sampai time zeit jam hora heure ora open opens close "  # noqa: SIM905
-    "closes in out".split()
+_HALVES_OF_A_SPAN = frozenset(
+    "von bis from to until fra til dari sampai open opens close closes in out".split()  # noqa: SIM905
 )
+_CAN_BE_A_TIME = _HALVES_OF_A_SPAN | {"time", "zeit", "jam", "hora", "heure", "ora"}
 _BESIDE_THEM = frozenset(
     "shift schicht work arbeit arbeits kerja train zug actual planned scheduled expected estimated "  # noqa: SIM905
     "ist soll plan geplant tatsächlich rencana jadwal real prevista effettivo prévu réel".split()
@@ -102,22 +102,36 @@ class PointedClockFinder:
             self.is_padded &= len(found["hour"]) > 1
             self.has_zero |= found["hour"].startswith("0") and len(found["hour"]) > 1
 
-    def fits(self, name: str) -> bool:
-        """Return whether the name and the cells allow that these are times of day."""
+    def fits(self, name: str, *, is_in_a_span: bool = False) -> bool:
+        """Return whether the name and the cells allow that these are times of day.
+
+        Args:
+            name: The name of the column.
+            is_in_a_span: Whether another column that can be the other half of a span, as in from
+                and to, has times.
+        """
         words = set(_WORDS.findall(name.lower()))
         if not (self.can_be and self.signs) or self.texts >= self.cells:
             return False
         if self.cells < _LEAST_CELLS or words - _BEGINS_OR_ENDS - _CAN_BE_A_TIME - _BESIDE_THEM:
             return False
-        can_be = words & _CAN_BE_A_TIME and self.minutes <= _QUARTERS  # From and to have prices.
-        return bool(words & _BEGINS_OR_ENDS or can_be)
+        # From and to also have prices, but none is written like 08.10.
+        is_sure = self.is_like_a_clock or self.minutes <= _QUARTERS
+        is_other_half = is_in_a_span and words & _HALVES_OF_A_SPAN
+        return bool(
+            words & _BEGINS_OR_ENDS or (words & _CAN_BE_A_TIME and is_sure) or is_other_half
+        )
+
+    @property
+    def is_like_a_clock(self) -> bool:
+        """Whether each hour has two digits, and one of them begins with a zero."""
+        return self.is_padded and self.has_zero
 
     @property
     def is_certain(self) -> bool:
         """Whether a column that fits has times, whatever the other columns have."""
-        is_like_a_clock = self.is_padded and self.has_zero
         has_quarters = self.has_hours and self.minutes <= _QUARTERS and self.latest >= _LEAST_HOUR
-        return self.has_word or is_like_a_clock or len(self.signs) > 1 or has_quarters
+        return self.has_word or self.is_like_a_clock or len(self.signs) > 1 or has_quarters
 
     @property
     def has_only_quarters(self) -> bool:
@@ -135,9 +149,19 @@ def find_pointed_clocks(names: Sequence[str], finders: Sequence[PointedClockFind
         names: The names of the columns.
         finders: What looked at the cells of each one.
     """
+    is_in_a_span = any(
+        finder.is_like_a_clock and finder.fits(name) and _names(_HALVES_OF_A_SPAN, name)
+        for name, finder in zip(names, finders, strict=True)
+    )
     pairs = enumerate(zip(names, finders, strict=True))
-    found = {place: finder for place, (name, finder) in pairs if finder.fits(name)}
-    if not any(each.is_certain or _names_a_time(names[place]) for place, each in found.items()):
+    found = {
+        place: finder
+        for place, (name, finder) in pairs
+        if finder.fits(name, is_in_a_span=is_in_a_span)
+    }
+    if not any(
+        each.is_certain or _names(_ONLY_TIMES, names[place]) for place, each in found.items()
+    ):
         found = {place: each for place, each in found.items() if each.has_only_quarters}
         is_enough = sum(each.cells for each in found.values()) >= _LEAST_CELLS_OF_TWO
         has_odd_ones = any(each.minutes & _ODD_QUARTERS for each in found.values())
@@ -145,5 +169,5 @@ def find_pointed_clocks(names: Sequence[str], finders: Sequence[PointedClockFind
     return [place for place, finder in found.items() if finder.example]
 
 
-def _names_a_time(name: str) -> bool:
-    return not _ONLY_TIMES.isdisjoint(_WORDS.findall(name.lower()))
+def _names(words: frozenset[str], name: str) -> bool:
+    return not words.isdisjoint(_WORDS.findall(name.lower()))

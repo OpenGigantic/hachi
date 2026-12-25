@@ -10460,3 +10460,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Advice is an answer, too.
   Follow it literally on random questions, and compare the result with an independent calculation.
 - Locked by: `tests/unit/tools/test_advice_for_written_dates.py`.
+
+### BB-989: A shift from 8.00 to 18.30 took 10.3 hours, if somebody began at 10.30
+
+- Symptom: `SELECT Bis - Von` for one day gave 10.3 without a word, and not 10.5, as soon as `10.30` was a time in the file.
+  Below `Von` and `Bis`, times such as `08.10` and `16.35` were added up as numbers, although the same cells below `Beginn` and `Ende` are asked about.
+  `HAVING MIN(to_number(Beginn, 'h:mm')) < '7.30 Uhr'` was true for everybody.
+- Root cause: In the second answer, each time is a number a few steps above its hours, so that Hachi knows it again.
+  18.5 less 8 is exactly as many steps above 10.5 as the time `10.30`.
+  `Von` and `Bis` needed minutes that are all at a quarter of an hour, also if an hour begins with a zero.
+- Fix: How far the number is above the hours grows with their square, so no sum and no difference of two times is a third one.
+  A zero in front is enough for `Von`, `Bis`, and names like them, and it counts for the other half of the span, too.
+  `MIN` and `MAX` of a number are numbers, and beside `'h:mm'`, the advice for `'7.30'` is 7.5.
+- Avoid: If you mark values with small differences, prove that calculating with two of them can't give a third.
+- Locked by: `tests/unit/tools/test_lengths_of_shifts.py`.
