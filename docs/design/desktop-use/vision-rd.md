@@ -222,8 +222,15 @@ export HACHI_PIPER_BIN="$(which piper)"
 export HACHI_PIPER_MODEL="$HOME/.hachi/voices/jarvis/jarvis-medium.onnx"
 ```
 
+## Phase 10: product wiring, CLI launcher, and helper packaging
+
+- `src/hachi/core/config/_settings.py` and `settings.example.toml`: add opt-in `[desktop]` (`DesktopSettings`) and local `[voice]` (`apple` STT and `piper` TTS with `jarvis-rs` cadence defaults).
+- `src/hachi/core/providers/_local_speech_factory.py` and `src/hachi/core/providers/speech.py`: wire `build_stt_provider` (`"apple"` -> `AppleSpeechProvider`) and `build_tts_provider` (`"piper"` -> `PiperSpeechProvider`).
+- `src/hachi/core/devices/_desktop_helper_runtime.py`: resolves the signed helper bundle in deterministic order (`[desktop].helper_path` -> `HACHI_DESKTOP_HELPER` -> `<data_dir>/bin/Hachi Desktop Helper.app` -> `PATH`) and probes macOS Screen Recording TCC plus local speech readiness.
+- `src/hachi/cli/commands/desktop.py` and `src/hachi/cli/commands/diagnostics.py`: expose `hachi desktop status`, `hachi desktop run "<goal>"` (with `--app`, `--full-display`, `--orb`, `--jarvis`, `--confirm-risky`), and `desktop_and_voice` TCC checks in `hachi doctor`.
+- `docs/architecture/adr/0013-macos-desktop-vision-helper-packaging.md`: records the separate signed/notarized `.app` bundle packaging decision (DU-05).
+
 ## Remaining ship checklist
 
-- Wire `desktop_tools`, `AppleSpeechProvider`, and `PiperSpeechProvider` registration from `settings.toml` with a CLI/TUI launcher (`hachi desktop`).
-- Record native Swift helper packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006) and add TCC checks to `hachi doctor`.
+- Provision Developer ID signing and notarization credentials in CI for `Hachi Desktop Helper.app` releases (ADR-0013).
 - Evaluate optional `IOHIDPostEvent` relative mouse injection if 3D pointer-locked apps enter scope.

@@ -21,6 +21,11 @@ if TYPE_CHECKING:
         AppleSpeechTranscript,
     )
     from hachi.core.devices._browser import BrowserController, BrowserUnavailable
+    from hachi.core.devices._desktop_helper_runtime import (
+        DesktopHelperCheck,
+        probe_desktop_environment,
+        resolve_desktop_helper_path,
+    )
     from hachi.core.devices._desktop_receipts import (
         DesktopActionReceipt,
         DesktopApprovalScope,
@@ -95,6 +100,9 @@ _EXPORTS = {
     "AppleSpeechTranscript": "_apple_speech",
     "BrowserController": "_browser",
     "BrowserUnavailable": "_browser",
+    "DesktopHelperCheck": "_desktop_helper_runtime",
+    "probe_desktop_environment": "_desktop_helper_runtime",
+    "resolve_desktop_helper_path": "_desktop_helper_runtime",
     "DesktopActionReceipt": "_desktop_receipts",
     "DesktopApprovalScope": "_desktop_receipts",
     "DesktopControlMode": "_desktop_receipts",
@@ -173,6 +181,7 @@ __all__ = [
     "DesktopClickRequest",
     "DesktopControlMode",
     "DesktopDisplaySummary",
+    "DesktopHelperCheck",
     "DesktopInspectRegionRequest",
     "DesktopNotifier",
     "DesktopObserveRequest",
@@ -211,6 +220,8 @@ __all__ = [
     "parse_desktop_step_proposal",
     "picture_pixel_to_desktop_point",
     "probe_audio_info",
+    "probe_desktop_environment",
+    "resolve_desktop_helper_path",
     "recommend_reasoning_effort",
     "recommend_settle_ms",
     "require_risky_confirmation",

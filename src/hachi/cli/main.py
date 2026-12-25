@@ -22,6 +22,7 @@ from hachi.cli.commands.config import register as register_config_commands
 from hachi.cli.commands.credentials import keys_app
 from hachi.cli.commands.credentials import register as register_credentials_commands
 from hachi.cli.commands.daemon import daemon_app
+from hachi.cli.commands.desktop import desktop_app
 from hachi.cli.commands.diagnostics import register as register_diagnostics_commands
 from hachi.cli.commands.eval import eval_app
 from hachi.cli.commands.gateway import register as register_gateway_commands
@@ -55,6 +56,7 @@ app.add_typer(mcp_app, name="mcp")
 app.add_typer(memory_app, name="memory")
 app.add_typer(session_app, name="session")
 app.add_typer(daemon_app, name="daemon")
+app.add_typer(desktop_app, name="desktop")
 app.add_typer(ogpack_app, name="pack")
 app.add_typer(jobs_app, name="jobs")
 app.add_typer(eval_app, name="eval")

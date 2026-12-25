@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from hachi.core.config._paths import HachiPaths, ensure_directories, get_hachi_paths
     from hachi.core.config._provider_answers import apply_connection_answers, is_same_address
     from hachi.core.config._settings import (
+        DesktopSettings,
         EvalReportSettings,
         EventsSettings,
         JobsSettings,
@@ -82,6 +83,7 @@ _EXPORTS = {
     "HachiPaths": "_paths",
     "ensure_directories": "_paths",
     "get_hachi_paths": "_paths",
+    "DesktopSettings": "_settings",
     "EvalReportSettings": "_settings",
     "EventsSettings": "_settings",
     "JobsSettings": "_settings",
@@ -108,6 +110,7 @@ _EXPORTS = {
 __all__ = [
     "DEFAULT_TIMEZONE",
     "PROVIDER_KEY_URLS",
+    "DesktopSettings",
     "EvalReportSettings",
     "EventsSettings",
     "HachiPaths",

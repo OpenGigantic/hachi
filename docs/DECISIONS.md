@@ -2641,3 +2641,9 @@ Keep Hatchling and Python as the default because neither building nor running Ha
 Test the binding against the Python decision reference, then use the read-only ObjectGraph parser to test a larger boundary.
 This proposal does not add or approve a dependency.
 Native implementation and publication need separate approval.
+
+## Proposed: Package the macOS desktop vision helper as an opt-in app bundle (2026-12-26) (ADR)
+
+[ADR-0013](architecture/adr/0013-macos-desktop-vision-helper-packaging.md) proposes shipping the native Swift vision and speech helper as a separate signed and notarized macOS arm64 application bundle (`Hachi Desktop Helper.app`).
+Keeping the helper outside `hachi-og`'s default Python wheel preserves cross-platform installs with zero Swift build dependencies while giving macOS TCC a stable bundle identifier across upgrades.
+Helper resolution and Screen Recording TCC checks surface in `hachi doctor` and `hachi desktop status`.

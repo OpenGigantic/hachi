@@ -381,6 +381,30 @@ metrics_enabled = false
 # turn_decision_backend = "python"
 
 # ---------------------------------------------------------------------------
+# [desktop]: opt-in native macOS pure-vision desktop automation (ADR-0013)
+# ---------------------------------------------------------------------------
+# [desktop]
+# enabled = false
+# helper_path = null                     # overrides HACHI_DESKTOP_HELPER and <data_dir>/bin
+# allow_full_display = false             # opt-in full-screen capture (Menu Bar + Dock)
+# approved_owners = ["Calculator", "TextEdit"]
+# require_confirm_for_risky = true       # require confirmed=true on delete/send actions
+# show_overlay = true
+# show_orb = true
+# max_actions = 40
+# inline_images = true
+
+# [voice]: local macOS Apple Speech STT and Piper Jarvis TTS (optional)
+# stt_provider = "apple"                 # "openai" | "apple"
+# tts_provider = "piper"                 # "openai" | "elevenlabs" | "piper"
+# apple_locale = "en_US"
+# apple_wake_word = "hachi"
+# piper_bin = "/path/to/piper"
+# piper_model = "/path/to/en_GB-jarvis-medium.onnx"
+# piper_length_scale = 1.035             # matches jarvis-rs cadence
+# jarvis_inline_narration = false
+
+# ---------------------------------------------------------------------------
 # [channels]: inbound messaging channels
 # ---------------------------------------------------------------------------
 [channels.telegram]
