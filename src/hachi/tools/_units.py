@@ -43,7 +43,7 @@ _MEASURES: dict[str, dict[str, float]] = {
     "energy": {"Wh": 1, "kWh": 1e3, "MWh": 1e6},
     "food": {"kJ": 1, "kcal": 4.184},
     "power": {"W": 1, "kW": 1e3, "MW": 1e6},
-    "data": {"KB": 1, "MB": 1e3, "GB": 1e6, "TB": 1e9},
+    "data": {"B": 1, "bytes byte Byte Bytes": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12},
 }
 # None of these can be converted into another one.
 _OTHERS = ("°C", "°F", "%", "pcs pc piece pieces", "Stück Stk", "items item", "units unit")

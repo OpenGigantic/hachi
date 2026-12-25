@@ -9557,3 +9557,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   Of 9,000 generated questions about times, 56 of 100 were answered wrongly before, and none now.
 - Avoid: Ask for each kind of everyday value (amount, time, date, version) whether its letters have the order of its meaning.
 - Locked by: `tests/unit/tools/test_times_and_durations.py`.
+
+### BB-910: The largest file was the one with 850 bytes
+
+- Symptom: `MAX(size)` of 1.2 KB, 850 B, and 3 MB gave 850 B, and a sum of the sizes left it out.
+  The heaviest of 2 kg, 900 g, and 3 stone was the one with 900 g.
+- Root cause: A byte was no known unit, and one value that can't be converted made the whole column plain text, which goes by letters without a word.
+  The description of such a column still said that `to_number` "converts all of them".
+- Fix: A byte is a unit, except where "B" is the only one, because 12 B is a room there.
+  If a column has two units that can be converted and at least half of its values are amounts, its order by letters is refused, and the advice names a text that is left out.
+- Avoid: One value that a rule doesn't know must not switch the rule off without a word.
+- Locked by: `tests/unit/tools/test_unknown_units.py`.

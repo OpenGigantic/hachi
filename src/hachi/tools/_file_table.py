@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from hachi.tools._amounts import Sign
 
 _MOST_COLUMNS = 500
+_MOST_CHARS_SHOWN = 30
 _ROWS_TO_COMPARE = 20
 _CHARS_TO_COMPARE = 65_536
 _CELLS_TO_LOOK_AT = 1_000
@@ -112,6 +113,7 @@ _SQL_WORDS = frozenset(
     }
 )
 _MOSTLY = 0.9
+_HALF = 0.5
 
 
 @dataclass
@@ -186,7 +188,10 @@ class Column:
     def has_mostly_amounts(self) -> bool:
         """Whether it holds amounts for people, and not texts of which some look like one."""
         first = min(self.values, _CELLS_TO_LOOK_AT)
-        is_most = bool(self.amount) and self.amounts + self.numbers >= first * _MOSTLY
+        # Two units that can be converted are no accident, so 3 stone beside them is a weight too.
+        are_measured = len(self.writing.known_units) > 1 and not self.writing.mixes_measures
+        least = first * (_HALF if are_measured else _MOSTLY)
+        is_most = bool(self.amount) and self.amounts + self.numbers >= least
         return is_most or self.has_words
 
     @property
@@ -232,7 +237,8 @@ class Column:
         self.decimal = self.writing.find_decimal(usual if is_known else None)
         if self.numbers:
             self.writing.units[None] += self.numbers
-        if self.writing.mixes_measures:
+        self.has_mixed_cells = self.has_mixed_cells or self.writing.names_rooms
+        if self.writing.mixes_measures or self.writing.names_rooms:
             self.amount, self.amounts = "", 0
 
     def _can_have_three_decimals(self, usual: Sign) -> bool:
@@ -256,7 +262,9 @@ class Column:
     def advise(self) -> str:
         """Return how a question gets the numbers in the amounts of this column."""
         if len(units := self.writing.known_units) > 1:
-            return describe_conversion(show_name(self.name), units)
+            use = describe_conversion(show_name(self.name), units)
+            others = f"all but texts such as {self.writing.other[:_MOST_CHARS_SHOWN]!r}"
+            return use.replace("all of them", others) if self.writing.others else use
         if not self.amount:
             return f"to_number({show_name(self.name)})"
         is_unclear = self.writing.is_unclear and self.decimal is None

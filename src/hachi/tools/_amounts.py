@@ -169,6 +169,7 @@ class AmountFinder:
 
     Attributes:
         others: How many texts are no amount that can be read.
+        other: The first one of them.
         only_point: How many can only be read with a point before the decimals.
         only_comma: How many can only be read with a comma there.
         with_comma: How many are like ``1,200``, which could be 1200 or 1.2.
@@ -183,6 +184,7 @@ class AmountFinder:
     """
 
     others: int = 0
+    other: str = ""
     only_point: int = 0
     only_comma: int = 0
     with_comma: int = 0
@@ -200,6 +202,7 @@ class AmountFinder:
         as_point, as_comma = _read_both_ways(cell)
         if as_point is None and as_comma is None:
             self.others += 1
+            self.other = self.other or cell
             return
         unit = find_unit_of(cell)
         self.units[unit] += 1
@@ -233,6 +236,11 @@ class AmountFinder:
     def known_units(self) -> list[Unit]:
         """The units, those first that most amounts have."""
         return [unit for unit, _ in self.units.most_common() if unit]
+
+    @property
+    def names_rooms(self) -> bool:
+        """Whether 12 B is a room or a house in it. Beside 3 MB, a B is a byte."""
+        return [unit.name for unit in self.known_units] == ["B"]
 
     @property
     def mixes_measures(self) -> bool:
