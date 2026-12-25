@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
+import sysconfig
 from importlib import import_module, machinery, metadata, util
 from itertools import product
 from pathlib import Path
@@ -188,11 +188,29 @@ def _check_command(
     raise RuntimeError(f"{label} {failure}.\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
 
 
+def console_script_path(scripts_dir: Path, *, windows: bool) -> Path:
+    """Return the installed console script path for the current interpreter.
+
+    Args:
+        scripts_dir: The interpreter's script directory.
+        windows: Whether the environment uses the Windows ``Scripts`` layout.
+
+    Returns:
+        The resolved console script path.
+
+    Raises:
+        RuntimeError: If the console script is missing.
+    """
+    candidate = scripts_dir / ("hachi.exe" if windows else "hachi")
+    if not candidate.is_file():
+        raise RuntimeError(f"The installed hachi console script was not found at {candidate}.")
+    return candidate.resolve()
+
+
 def _verify_product() -> None:
-    executable = shutil.which("hachi")
-    if executable is None:
-        raise RuntimeError("The installed hachi console script was not found on PATH.")
-    executable = str(Path(executable).absolute())
+    executable = str(
+        console_script_path(Path(sysconfig.get_path("scripts")), windows=os.name == "nt")
+    )
 
     with TemporaryDirectory(prefix="hachi-verify-") as temporary:
         root = Path(temporary)

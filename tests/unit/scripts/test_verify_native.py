@@ -10,7 +10,12 @@ import pytest
 
 from hachi.core.agent._model_response import choose_model_response_action
 from hachi.core.eval.corpus import DEFAULT_REPLAY_SUITE
-from scripts.verify_native import compare_decisions, parity_inputs, require_distribution_path
+from scripts.verify_native import (
+    compare_decisions,
+    console_script_path,
+    parity_inputs,
+    require_distribution_path,
+)
 
 _EDGE_REASONS = (
     None,
@@ -88,3 +93,20 @@ def test_require_distribution_path_rejects_files_outside_the_root(tmp_path: Path
     require_distribution_path(installed_file, root)
     with pytest.raises(RuntimeError, match="outside the distribution root"):
         require_distribution_path(other_file, root)
+
+
+@pytest.mark.parametrize(("windows", "name"), [(False, "hachi"), (True, "hachi.exe")])
+def test_console_script_path_uses_the_platform_name(
+    tmp_path: Path, windows: bool, name: str
+) -> None:
+    """Find the console script in the interpreter's own scripts directory."""
+    script = tmp_path / name
+    script.touch()
+
+    assert console_script_path(tmp_path, windows=windows) == script.resolve()
+
+
+def test_console_script_path_reports_a_missing_script(tmp_path: Path) -> None:
+    """Reject an environment that did not install the hachi entry point."""
+    with pytest.raises(RuntimeError, match="console script was not found"):
+        console_script_path(tmp_path, windows=False)
