@@ -166,7 +166,7 @@ class TestGhCliToken:
             ) as run,
         ):
             assert _gh_cli.gh_cli_token() == "gho_token"
-        assert run.call_args.args[0] == ["gh", "auth", "token", "--hostname", "github.com"]
+        assert run.call_args.args[0] == ["/usr/bin/gh", "auth", "token", "--hostname", "github.com"]
         assert "shell" not in run.call_args.kwargs
 
     def test_returns_none_when_gh_is_logged_out(self) -> None:

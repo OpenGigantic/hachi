@@ -8,9 +8,14 @@ import subprocess
 _GH_TIMEOUT_S = 5.0
 
 
+def _gh_cli_path() -> str | None:
+    """Return the full path of the gh CLI, or None when it is not on PATH."""
+    return shutil.which("gh")
+
+
 def gh_cli_installed() -> bool:
     """Return True when the gh CLI is on PATH."""
-    return shutil.which("gh") is not None
+    return _gh_cli_path() is not None
 
 
 def gh_cli_token() -> str | None:
@@ -20,11 +25,12 @@ def gh_cli_token() -> str | None:
     without restarting Hachi. The command runs without a shell and with a short
     timeout so a hung CLI cannot block a GitHub tool call.
     """
-    if not gh_cli_installed():
+    gh_path = _gh_cli_path()
+    if not gh_path:
         return None
     try:
-        result = subprocess.run(
-            ["gh", "auth", "token", "--hostname", "github.com"],
+        result = subprocess.run(  # noqa: S603 -- resolved gh path, fixed arguments, shell=False
+            [gh_path, "auth", "token", "--hostname", "github.com"],
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
