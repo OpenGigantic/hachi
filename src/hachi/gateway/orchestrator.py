@@ -13,7 +13,6 @@ Runtime correctness:
     - Durable job queue for background work (replaces daemon threads)
 """
 
-import contextlib
 import importlib.util
 import logging
 import os
@@ -1355,6 +1354,7 @@ class AgentSession(TurnRewindMixin):
             import uuid as _uuid
 
             from hachi.core.events import RUN_SUSPENDED, now_iso
+            from hachi.core.runtime.resolvers import compute_resume_cursor
             from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
             from hachi.core.runtime.waits import get_wait_registry
 
@@ -1370,9 +1370,7 @@ class AgentSession(TurnRewindMixin):
                 session_id=self._session_id,
                 status=RunStatus.WAITING,
                 wait=wait,
-                # resume_cursor=0: a warm wake resumes the still-live in-memory session.
-                # Precise cursor + cold-start replay are the separate deferred resume work.
-                resume_cursor=0,
+                resume_cursor=compute_resume_cursor(getattr(self, "memory", None)),
                 payload={"reason": suspend.reason, "turn_id": turn_id},
                 updated_at=now,
             )
@@ -1909,82 +1907,13 @@ def _boot_recover_runs(
     wait_registry: Any,
     emit: Any,
 ) -> None:
-    """Restart-recovery pass for durable runs.
-
-    Scans the RunStateStore on boot and:
-    - **WAITING** runs: re-arm each WaitCondition in the in-process registry so
-      EVENT/TIME/USER wakes can still fire.
-    - **RUNNING** runs left by a crash: if a ``resume_cursor`` exists, enqueue a
-      ``resume_run`` job to replay from the last turn; otherwise mark as FAILED
-      with a clear message so the operator knows work was lost.
-
-    This is best-effort: any exception per run is logged and skipped so one
-    corrupt record never blocks a whole boot.
-    """
+    """Restart-recovery pass for durable runs (delegated to core.runtime.resolvers)."""
+    _ = (registry, emit)
     try:
-        from hachi.core.events import now_iso
-        from hachi.core.runtime.state import RunStatus
-        from hachi.jobs import Job, JobStatus
+        from hachi.core.runtime.resolvers import recover_durable_runs
 
         with open_run_state_store() as store:
-            waiting_runs = store.waiting()
-            for run in waiting_runs:
-                try:
-                    if run.wait is not None:
-                        wait_registry.arm(run.run_id, run.wait)
-                        logger.info(
-                            "_boot_recover_runs: re-armed WAITING run %r (kind=%s key=%s)",
-                            run.run_id,
-                            run.wait.kind.value if run.wait else "?",
-                            run.wait.key if run.wait else "?",
-                        )
-                except Exception:
-                    logger.warning(
-                        "_boot_recover_runs: failed to re-arm run %r", run.run_id, exc_info=True
-                    )
-
-            # Recover RUNNING runs (crashed mid-turn).
-            all_runs = store.list_all(limit=500)
-            for run in all_runs:
-                if run.status != RunStatus.RUNNING:
-                    continue
-                try:
-                    if run.resume_cursor and run.resume_cursor > 0:
-                        job = Job(
-                            job_id="",
-                            name="resume_run_recovery",
-                            handler_name="resume_run",
-                            payload={"run_id": run.run_id, "result": {"reason": "crash_recovery"}},
-                            status=JobStatus.PENDING,
-                            session_id=run.session_id,
-                        )
-                        job_queue.enqueue(job)
-                        logger.info(
-                            "_boot_recover_runs: re-enqueued resume for crashed run %r",
-                            run.run_id,
-                        )
-                    else:
-                        run = run.model_copy(
-                            update={
-                                "status": RunStatus.FAILED,
-                                "payload": {
-                                    **run.payload,
-                                    "error": "Process crashed while RUNNING; no resume cursor",
-                                },
-                                "updated_at": now_iso(),
-                            }
-                        )
-                        store.upsert(run)
-                        logger.info(
-                            "_boot_recover_runs: marked crashed run %r as FAILED (no cursor)",
-                            run.run_id,
-                        )
-                except Exception:
-                    logger.warning(
-                        "_boot_recover_runs: failed to recover RUNNING run %r",
-                        run.run_id,
-                        exc_info=True,
-                    )
+            recover_durable_runs(store, job_queue, wait_registry)
     except Exception:
         logger.warning("_boot_recover_runs: recovery pass failed", exc_info=True)
 
@@ -2092,74 +2021,10 @@ def _sweep_once(
     now: "Any | None" = None,
     store: "Any | None" = None,
 ) -> list[str]:
-    """Sweep WAITING runs whose timeout_at is in the past.
+    """Sweep WAITING runs past their ``WaitKind.TIME`` key or ``timeout_at`` (BB-369)."""
+    from hachi.core.runtime.resolvers import sweep_due_runs
 
-    Args:
-        job_queue: Queue to enqueue ``resume_run`` wake jobs.
-        now:       Override "current time" as a ``datetime.datetime`` (for
-                   deterministic tests). When ``None``, uses ``datetime.UTC`` now.
-        store:     Optional ``RunStateStore`` override (for testing). When ``None``,
-                   uses the default store (platform data dir).
-
-    Returns:
-        List of run_ids that were swept (woken with timeout result).
-    """
-    import datetime
-
-    from hachi.jobs import Job, JobStatus
-
-    _now = now or datetime.datetime.now(datetime.UTC)
-    swept: list[str] = []
-
-    try:
-        with contextlib.ExitStack() as _stack:
-            active_store = store or _stack.enter_context(open_run_state_store())
-            waiting = active_store.waiting()
-        for run in waiting:
-            if run.wait is None or run.wait.timeout_at is None:
-                continue
-            try:
-                timeout_dt = datetime.datetime.fromisoformat(run.wait.timeout_at)
-                # Ensure both are offset-aware for comparison.
-                if timeout_dt.tzinfo is None:
-                    timeout_dt = timeout_dt.replace(tzinfo=datetime.UTC)
-            except Exception:
-                continue  # malformed timeout_at: skip
-
-            if _now >= timeout_dt:
-                try:
-                    job = Job(
-                        job_id="",
-                        name=f"timeout_sweep:{run.run_id[:8]}",
-                        handler_name="resume_run",
-                        payload={
-                            "run_id": run.run_id,
-                            "result": {
-                                "reason": "timeout",
-                                "wait_kind": run.wait.kind.value if run.wait else "unknown",
-                                "timeout_at": run.wait.timeout_at if run.wait else None,
-                            },
-                        },
-                        status=JobStatus.PENDING,
-                        session_id=run.session_id,
-                    )
-                    job_queue.enqueue(job)
-                    swept.append(run.run_id)
-                    logger.info(
-                        "_sweep_once: timed-out WAITING run %r swept (timeout_at=%s)",
-                        run.run_id,
-                        run.wait.timeout_at if run.wait else "?",
-                    )
-                except Exception:
-                    logger.warning(
-                        "_sweep_once: failed to enqueue timeout wake for run %r",
-                        run.run_id,
-                        exc_info=True,
-                    )
-    except Exception:
-        logger.debug("_sweep_once: store read failed", exc_info=True)
-
-    return swept
+    return sweep_due_runs(job_queue, now=now, store=store)
 
 
 # ==========================================
@@ -3088,6 +2953,9 @@ def boot_agent(
 
         # Restart recovery: re-arm WAITING runs; transition crash-RUNNING runs.
         _boot_recover_runs(job_queue, _job_registry, _wait_registry, emit_runtime_event)
+        from hachi.core.runtime.resolvers import start_event_wait_bridge
+
+        start_event_wait_bridge(_event_bus, _wait_registry, job_queue, _shared)
 
         logger.info("boot_agent: durable-run machinery active (durable_handlers=true)")
     else:
@@ -3174,7 +3042,13 @@ def boot_agent(
             {"job_id": job_id, "job_name": s.name, "kind": "schedule", "label": s.name},
         )
         try:
-            result_text = session.chat(s.task, surface="schedule")
+            run_schedule_turn = lambda: session.chat(s.task, surface="schedule")  # noqa: E731
+            lock_runner = getattr(session, "_schedule_lock_runner", None)
+            result_text = (
+                lock_runner(session._session_id, run_schedule_turn)
+                if callable(lock_runner) and session._session_id
+                else run_schedule_turn()
+            )
             # The resident runner must honor deliver_to/webhook_url too, the same as
             # `hachi schedule run-due`. deliver_result redacts outbound secrets before
             # any webhook POST.

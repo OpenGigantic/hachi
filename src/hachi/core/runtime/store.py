@@ -60,7 +60,8 @@ class RunStateStore:
     """
 
     def __init__(self, db_path: Path | None = None) -> None:
-        """
+        """Open (and initialize) the durable run state SQLite store.
+
         Args:
             db_path: Path to the SQLite database file.
                      Defaults to ``<hachi-data-dir>/runs.db``.
@@ -137,6 +138,38 @@ class RunStateStore:
         if row is None:
             return None
         return self._row_to_run(row)
+
+    def claim_waiting(self, run_id: str, updated_at: str) -> RunState | None:
+        """Atomically transition a ``WAITING`` run to ``RUNNING`` (BB-369).
+
+        Uses a conditional ``UPDATE ... WHERE status = 'waiting'`` so two
+        concurrent wake callers can never both claim the same run.
+
+        Returns:
+            The claimed ``RunState`` in ``RUNNING`` status, or ``None`` if the
+            run does not exist or was not in ``WAITING`` status.
+        """
+        with self._db() as conn:
+            cursor = conn.execute(
+                "UPDATE runs SET status = ?, updated_at = ? WHERE run_id = ? AND status = ?",
+                (RunStatus.RUNNING.value, updated_at, run_id, RunStatus.WAITING.value),
+            )
+            if cursor.rowcount != 1:
+                return None
+            row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        return self._row_to_run(row) if row is not None else None
+
+    def requeue_crashed_running(self, run_id: str, updated_at: str) -> RunState | None:
+        """Atomically move a crashed ``RUNNING`` run back to ``WAITING`` for replay."""
+        with self._db() as conn:
+            cursor = conn.execute(
+                "UPDATE runs SET status = ?, updated_at = ? WHERE run_id = ? AND status = ?",
+                (RunStatus.WAITING.value, updated_at, run_id, RunStatus.RUNNING.value),
+            )
+            if cursor.rowcount != 1:
+                return None
+            row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        return self._row_to_run(row) if row is not None else None
 
     def waiting(self) -> list[RunState]:
         """Return all runs in WAITING status (for restart recovery)."""

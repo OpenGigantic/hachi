@@ -3815,6 +3815,14 @@ for (const logo of logos) {
 - Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
 - Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
+### BB-369: Durable runs lacked atomic claims, time and event resolvers, boot recovery, and session-lock serialization
+
+- Symptom: concurrent wakes could double-execute a `WAITING` run; `_persist_suspended_run_if_any` wrote `resume_cursor=0` and `_boot_recover_runs` enqueued `resume_run` for `RUNNING` runs without resetting them to `WAITING` (so `resume_run` returned a no-op); `WaitKind.TIME` and `WaitKind.EVENT` waits never fired; `_do_resume` bypassed `_chat_locks` and left rehydrated sessions out of `GatewayControlPlane._connections`; and gateway boot waited for the first chat session before recovering runs.
+- Root cause: `resume_run` used a non-atomic `get` + `upsert` check, `_sweep_once` checked only `timeout_at`, no `EventBus` subscriber bridged `WaitKind.EVENT` patterns, `_do_resume` called `agent.chat` directly, and `_build_gateway_control_plane` did not run durable recovery or register a rehydration callback.
+- Fix: added atomic `claim_waiting` and `requeue_crashed_running` in `src/hachi/core/runtime/store.py`, added `src/hachi/core/runtime/resolvers.py` (`compute_resume_cursor`, `sweep_due_runs`, `EventWaitBridge`, `recover_durable_runs`), routed `_do_resume` through `runtime.chat` with rehydration registration in `src/hachi/gateway/control_plane.py`, added `run_with_session_lock` in `src/hachi/cli/gateway_runtime/_base.py`, and wired boot recovery in `src/hachi/cli/gateway_server.py` and `src/hachi/gateway/orchestrator.py`.
+- Avoid: always claim `WAITING` runs via atomic conditional SQLite updates, reset crashed `RUNNING` runs to `WAITING` before enqueueing recovery, resolve `TIME` and `EVENT` waits idempotently through `WaitConditionRegistry`, and run resumed or scheduled turns through the session's chat lock.
+- Locked by: `tests/test_durable_runs_and_scheduler_lifecycle.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
