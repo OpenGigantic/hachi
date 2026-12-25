@@ -10039,3 +10039,31 @@ The agent pays far more attention to a comment beside the function than to a doc
   If the question names a unit and each unit has its own constant factor, the sum is a conversion.
 - Avoid: For each refusal, write down a question that is right and looks almost the same.
 - Locked by: `test_a_sum_with_a_given_rate_is_answered`, `test_a_table_of_rates_is_a_conversion`, and `test_a_sum_without_a_rate_for_each_currency_is_refused` in `tests/unit/tools/test_units_in_questions.py`.
+
+### BB-952: Lower case only worked for English letters
+
+- Symptom: `LOWER(city) = 'köln'` and `city LIKE 'köln'` found `Köln`, but not `KÖLN`, and a search for a Russian name missed the one in capitals.
+- Root cause: SQLite's own `LOWER`, `UPPER`, `LIKE`, and `NOCASE` only know the letters from A to Z.
+- Fix: If a file or the question has other letters, `query_file` gives the database functions that know them.
+  Other files keep the faster ones.
+- Avoid: Test texts with umlauts and in another alphabet wherever case matters.
+- Locked by: `test_letters_outside_a_to_z_have_two_sizes` and `test_like_finds_what_it_finds_in_sqlite` in `tests/unit/tools/test_spellings.py`.
+
+### BB-953: There were no sales in a city, because of one capital letter
+
+- Symptom: `WHERE city = 'paris'` had an empty total for a file with `Paris`, and `WHERE city = 'Paris'` left out the rows with `paris`.
+- Root cause: SQLite compares the letters, and an empty or a smaller total doesn't show that.
+- Fix: If a cell has the text in another spelling and that changes the answer, the question is sent back with the spellings from the file.
+  `COLLATE BINARY` asks for one spelling only.
+- Avoid: A question that finds nothing needs a reason that the user can check.
+- Locked by: `test_a_text_in_another_spelling_is_not_missed`, `test_an_accent_that_is_left_out_is_named`, and `test_what_a_question_spells_out_is_answered` in `tests/unit/tools/test_spellings.py`.
+
+### BB-954: The city with the largest total was the wrong one
+
+- Symptom: With `Paris` and `paris` in a file, the best city was another one, `COUNT(DISTINCT city)` was one too many, and a join by name lost rows.
+- Root cause: SQLite takes two spellings for two values, and nobody saw that behind a `LIMIT` or a count.
+- Fix: The question also runs with one spelling for each text.
+  If that changes the answer, it's sent back with `LOWER(...)` to count them as one and `COLLATE BINARY` to keep them apart.
+  This also changed `test_texts_with_a_number_stay_texts`, which counted `iPhone 15` and `IPHONE 15` as two: it has the same numbers, and now says `COLLATE BINARY`.
+- Avoid: Put one row in another spelling into each test about groups.
+- Locked by: `test_two_spellings_are_not_two_cities`, `test_groups_that_say_what_they_mean_are_answered`, and `test_a_join_finds_a_name_in_another_spelling` in `tests/unit/tools/test_spellings.py`.

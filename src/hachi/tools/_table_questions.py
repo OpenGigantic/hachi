@@ -32,9 +32,12 @@ from hachi.tools._file_table import (
 from hachi.tools._last_days import find_early_ends
 from hachi.tools._line_questions import find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
+from hachi.tools._other_spellings import find_other_spellings
 from hachi.tools._question_mistakes import LINES, find_mistake
 from hachi.tools._second_answer import find_lost_values
+from hachi.tools._split_spellings import find_split_spellings
 from hachi.tools._stopped_clock import stop_the_clock
+from hachi.tools._text_functions import add_text_functions
 from hachi.tools._unit_sums import only_adds_up
 from hachi.tools._words_among_dates import find_words_among_dates
 from hachi.tools._words_for_no_value import find_words_for_no_value
@@ -309,6 +312,7 @@ class _Desk:
     names: set[str] = field(default_factory=set)
     unreadable: set[str] = field(default_factory=set)  # Names of files that should be tables.
     size: int = 0
+    is_ascii: bool = True  # Whether the files only have the letters from A to Z.
     amounts: AmountReader = field(default_factory=AmountReader)
     dates: DateReader = field(default_factory=DateReader)
 
@@ -374,6 +378,7 @@ class _Desk:
             _fill(self.db, table, self.amounts, self.dates)
         self.tables += tables
         self.size += len(text)
+        self.is_ascii &= text.isascii()
         return tables
 
     def _add_lines(self, name: str, lines: Iterator[str]) -> None:
@@ -398,7 +403,7 @@ class _Desk:
         self.amounts.quoted = frozenset(_QUOTED.findall(sql))
         tried: set[str] = set()
         while True:
-            used = _limit(self.db, self.size)
+            used = _limit(self.db, self.size, is_ascii=self.is_ascii and sql.isascii())
             try:
                 return self.db.execute(sql), sql, used
             except sqlite3.OperationalError as exc:
@@ -428,6 +433,8 @@ class _Desk:
             find_words_for_no_value,
             find_early_ends,
             find_dropped_rests,
+            find_other_spellings,
+            find_split_spellings,
         )
         finding = replace(finding, sql=stop_the_clock(finding.sql, datetime.now(UTC)))
         return next(filter(None, (self._compare(finding, find) for find in checks)), "")
@@ -438,7 +445,7 @@ class _Desk:
             desk = _Desk(other, amounts=self.amounts, dates=self.dates)
 
             def _begin() -> None:
-                _limit(desk.db, self.size)
+                _limit(desk.db, self.size, is_ascii=self.is_ascii and finding.sql.isascii())
                 _stop_after(_SECONDS_FOR_A_CHECK, desk.db, self.db)
 
             try:
@@ -496,18 +503,19 @@ def _note_cells(
         yield row
 
 
-def _limit(db: sqlite3.Connection, size: int) -> set[str]:
+def _limit(db: sqlite3.Connection, size: int, *, is_ascii: bool) -> set[str]:
     """Allow nothing but reading the tables, for a limited time.
 
     Args:
         db: The database with the tables.
         size: How many characters the files have. A value can't be much larger than that.
+        is_ascii: Whether they only have the letters from A to Z.
 
     Returns:
         A set that gets the name of each table that a question reads.
     """
     used: set[str] = set()
-    db.create_function("split_part", 3, _split_part, deterministic=True)
+    add_text_functions(db, is_ascii=is_ascii)
     db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, max(_LEAST_VALUE_BYTES, 4 * size))
     db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
     if sys.version_info >= (3, 12):
@@ -538,16 +546,6 @@ def _lift_limits(db: sqlite3.Connection) -> None:
     db.set_authorizer(None)
     db.set_progress_handler(None, 0)
     db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _MOST_VALUE_BYTES)
-
-
-def _split_part(text: object, separator: object, number: object) -> str | None:
-    """Return the part with a *number* from 1 on, or from the end if negative."""
-    if text is None or not separator:
-        return None
-    parts = str(text).split(str(separator))
-    place = int(str(number))
-    index = place - 1 if place > 0 else len(parts) + place
-    return parts[index] if place and 0 <= index < len(parts) else ""
 
 
 def _show(finding: Finding) -> str:

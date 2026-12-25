@@ -73,6 +73,7 @@ def read_quoted_texts(sql: str) -> Iterator[QuotedText]:
             inside.form = inside.form or found[0][1:-1]
         elif word == "(":
             is_call = before[:1].isalpha() and words[place - 1].end() == found.start()
+            is_call = is_call or before == "in"
             open_ones.append(_Bracket(before if is_call else ""))
         elif word == ")" and len(open_ones) > 1:
             closed = open_ones.pop()

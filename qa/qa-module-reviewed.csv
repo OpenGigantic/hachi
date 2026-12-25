@@ -697,3 +697,4 @@ tests/unit/tools/test_units_by_their_column.py,Files & Workspace
 tests/unit/tools/test_other_meanings.py,Files & Workspace
 tests/unit/tools/test_dates_for_sqlite.py,Files & Workspace
 tests/unit/tools/test_units_in_questions.py,Files & Workspace
+tests/unit/tools/test_spellings.py,Files & Workspace

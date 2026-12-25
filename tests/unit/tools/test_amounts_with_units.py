@@ -213,12 +213,12 @@ def test_two_columns_can_have_a_unit_each(ask: Ask) -> None:
     ],
 )
 def test_texts_with_a_number_stay_texts(ask: Ask, cells: tuple[str, ...]) -> None:
-    """They keep the order of texts, none is lost, and no question about them is refused."""
+    """They keep the order of texts, and none is lost if the question keeps spellings apart."""
     table = "\n".join(["name", *cells, cells[0].upper()]) + "\n"
 
     in_order = ask(table, "SELECT name FROM data ORDER BY name")
     assert in_order == " / ".join(sorted([*cells, cells[0].upper()]))
-    assert ask(table, "SELECT COUNT(DISTINCT name) FROM data") == str(
+    assert ask(table, "SELECT COUNT(DISTINCT name COLLATE BINARY) FROM data") == str(
         len({*cells, cells[0].upper()})
     )
 
