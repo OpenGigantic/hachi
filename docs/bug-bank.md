@@ -10910,3 +10910,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   A check that refused every number of hours in a date function was taken back, because it also refused parts of a day such as `time(hours / 24.0 + 0.5)`, with advice that was wrong for minutes.
 - Avoid: Follow an advice literally in the question that it is for.
 - Locked by: `tests/unit/tools/test_hours_in_date_functions.py`.
+
+
+### BB-1041: An inch sign in a text switched checks off
+
+- Symptom: `WHERE vat > 0.15 AND item <> 'Monitor 27"'` answered with wrong rows, although `vat > 0.15` alone is refused with the right number.
+- Root cause: To see whether a column stands in a longer name such as `"Unit Price"`, BB-1017 counted the quotes behind it, and also the one in `'27"'`.
+- Fix: A quote in a text or in a comment doesn't count.
+- Avoid: Whatever counts signs in a question leaves out its texts first.
+- Locked by: `tests/unit/tools/test_inch_signs.py`.

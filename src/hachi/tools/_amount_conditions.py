@@ -58,6 +58,10 @@ _READS_A_COLUMN = re.compile(
     r"\bto_number\s*\(\s*([^(),]*[^(),\s])\s*(?:,\s*'(?P<unit>[^']*)')?", re.IGNORECASE
 )
 _LONGEST_NUMBER = 15
+# Behind it, each name in quotes is whole, so it isn't in one itself. The " in '5"' is no quote.
+_IS_OUTSIDE = (
+    r"(?=(?:--[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|[^\"])*+\Z)"
+)
 _CLOCK = re.compile(r"'(h:mm|m:ss)'\s*\)")
 
 _CASE = re.compile(r"\bcase\b(?:(?!\bcase\b|\bend\b).)*\bend\b", re.IGNORECASE | re.DOTALL)
@@ -256,6 +260,5 @@ def write_pattern(name: str) -> str:
     names = "|".join(map(re.escape, dict.fromkeys((name, name.replace('"', '""')))))
     names = f"(?i:{names})"
     in_quotes = rf"\"{names}\"|`{names}`|\[{names}\]"
-    is_outside = r"(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)"  # As many quotes begin behind it as end.
-    alone = rf"(?<![\"`\[]){names}(?![\w$\"`\]]){is_outside}"
+    alone = rf"(?<![\"`\[]){names}(?![\w$\"`\]]){_IS_OUTSIDE}"
     return rf"(?:\w+\s*\.\s*)?(?<![\w$])(?:{in_quotes}|{alone})(?!\s*\()"
