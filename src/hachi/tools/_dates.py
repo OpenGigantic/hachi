@@ -71,6 +71,11 @@ class DateFinder:
         return not self._dates
 
     @property
+    def has_words(self) -> bool:
+        """Whether there are texts without digits among the dates, such as ``TBD``."""
+        return not all(any(map(str.isdigit, other)) for other in self._others)
+
+    @property
     def order(self) -> Order | None:
         """What comes first, or None if no date tells.
 

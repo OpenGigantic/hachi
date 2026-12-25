@@ -189,6 +189,11 @@ class Column:
         return self.dates.are_dates(self.values, is_named_version=self.is_named_version)
 
     @property
+    def has_words_among_dates(self) -> bool:
+        """Whether it is a column of dates in which some cells have a word, such as ``n/a``."""
+        return self.is_date and (self.dates.has_words or any(self.gaps))
+
+    @property
     def seems_a_number(self) -> bool:
         """Whether it counts as text, although some of its values are numbers or amounts."""
         return bool(self.numbers or self.amount) and not self.is_number and not self.is_code

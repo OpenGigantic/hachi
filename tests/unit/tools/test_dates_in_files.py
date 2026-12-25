@@ -210,7 +210,7 @@ def test_a_word_among_the_dates_does_not_come_last(ask: Ask) -> None:
     """TBD is above each date letter by letter, so it was the newest one."""
     text = "id,due\n1,2026-02-28\n2,TBD\n3,2026-03-05\n"
     answer = ask(text, "SELECT id FROM data ORDER BY due DESC LIMIT 1")
-    assert "'TBD' in due is no date, and DESC puts it first. Use to_date(due)" in answer
+    assert "'TBD' in due is no date, but SQLite puts it after each date" in answer
     answer = ask(text, "SELECT id FROM data ORDER BY to_date(due) DESC LIMIT 1")
     assert answer == "3 / to_date found no date in 'TBD'."
 

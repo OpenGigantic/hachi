@@ -12,9 +12,15 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from hachi.tools._column_uses import KEEPS_THE_VALUE, find_meanings, find_uses
 from hachi.tools._date_forms import DAY_FIRST, MONTH_FIRST
-from hachi.tools._file_table import choose_kind, quote, show_name
+from hachi.tools._file_table import show_name
 from hachi.tools._quoted_texts import read_quoted_texts
-from hachi.tools._second_answer import COMPARES_ALL, IS_RANDOM, are_same, copy_the_rest
+from hachi.tools._second_answer import (
+    COMPARES_ALL,
+    IS_RANDOM,
+    are_same,
+    copy_table,
+    copy_the_rest,
+)
 from hachi.tools._select_items import WORD, asks_for_all_columns
 
 if TYPE_CHECKING:
@@ -27,6 +33,7 @@ if TYPE_CHECKING:
     from hachi.tools._dates import DateReader
     from hachi.tools._file_table import Column, Table
     from hachi.tools._quoted_texts import QuotedText
+    from hachi.tools._second_answer import Change
     from hachi.tools._table_questions import Finding
 
 _BY_LETTERS = (
@@ -37,13 +44,8 @@ _JOIN_WITH_ON = " Join with ON, because NATURAL and USING compare the texts."
 _OTHER_FORM = (
     "The dates here are compared as texts such as '2026-02-28', so write {day} instead of {text!r}."
 )
-_NO_DATE_FIRST = (
-    "{text!r} in {name} is no date, and DESC puts it first. Use to_date({name}), which has no "
-    "value there."
-)
 _OR = " or "
 _READS_DATES = frozenset({"to_date", "strftime", "date", "time", "datetime", "julianday"})
-_TAKES_THE_LAST = re.compile(r"\border\s+by\b.*\bdesc\b.*\blimit\b", re.IGNORECASE | re.DOTALL)
 _JOINS_BY_NAME = re.compile(r"\b(?:natural|using)\b", re.IGNORECASE)
 _READ_BY_FORM = re.compile(r"\bto_date\s*\(\s*(?:[^(),\"]|\"[^\"]*\")+,\s*'([^']*)'", re.IGNORECASE)
 
@@ -97,17 +99,9 @@ def find_misread_dates(
     is_open = is_open or any(_OR in text.day for text in texts.values())
     orders = _find_orders(finding.sql) if is_open else (None,)
     is_same = all(_is_same(_Check(finding, uses, order, places=places)) for order in orders)
-    if not is_same or any(_is_unreadable(db, column, finding.sql) for column in columns):
-        return _explain(finding.sql, columns, next(iter(texts.values()), None))
-    column = next((each for each in columns if each.dates.other), None)
-    has_last_first = uses.is_sorted_by_them and _TAKES_THE_LAST.search(finding.sql)
-    if (
-        column
-        and has_last_first
-        and not _is_same(_Check(finding, uses, orders[0], places=places, other=""))
-    ):
-        return _NO_DATE_FIRST.format(text=column.dates.other, name=show_name(column.name))
-    return ""
+    if is_same and not any(_is_unreadable(db, column, finding.sql) for column in columns):
+        return ""
+    return _explain(finding.sql, columns, next(iter(texts.values()), None))
 
 
 def _find_date_columns(finding: Finding) -> list[Column]:
@@ -137,7 +131,6 @@ def _find_used_columns(
     """
     compares_all = bool(COMPARES_ALL.search(finding.sql))
     dated = [column for column in dated if column.is_date or is_open]
-    is_open = is_open or bool(_TAKES_THE_LAST.search(finding.sql))
     dated = [column for column in dated if column.dates.example or is_open]
     uses = find_uses(finding.sql, find_meanings(finding, dated), _READS_DATES)
     return [each for each in dated if compares_all or each.name.lower() in uses.read], uses
@@ -190,13 +183,7 @@ class _Check:
     """Compares the answer of a question with that on a copy whose dates can be sorted."""
 
     def __init__(
-        self,
-        finding: Finding,
-        uses: Uses,
-        order: Order | None,
-        *,
-        places: Collection[int],
-        other: str | None = None,
+        self, finding: Finding, uses: Uses, order: Order | None, *, places: Collection[int]
     ) -> None:
         """Take the question, and how to read its dates.
 
@@ -205,11 +192,9 @@ class _Check:
             uses: What it does with the columns of dates.
             order: What comes first in dates that can be two days.
             places: Where the question has dates in another form.
-            other: What to write for a text that is no date, or None to keep it.
         """
         self._sql = finding.sql
         self._dates = finding.dates
-        self._other = other
         self._places = places
         self._uses = uses
         self._order = order
@@ -222,32 +207,17 @@ class _Check:
         columns: Sequence[Column],
     ) -> None:
         """Copy a table from *db* to *other*, with dates that can be sorted in some *columns*."""
-        are_dates = [any(column is each for each in columns) for column in table.columns]
-        # A question that takes the texts of a column apart needs them as they are. Then only
-        # their order goes by the dates.
-        are_written = [
-            is_date and column.name.lower() not in self._uses.as_texts
-            for column, is_date in zip(table.columns, are_dates, strict=True)
-        ]
+
+        def _find_change(column: Column) -> Change | None:
+            if not any(column is each for each in columns):
+                return None
+            # A question that takes the texts of a column apart needs them as they are. Then only
+            # their order goes by the dates.
+            is_text = column.name.lower() in self._uses.as_texts
+            return "TEXT COLLATE day", (lambda cell: cell) if is_text else self._write
+
         other.create_collation("day", self._compare)
-        kinds = ", ".join(
-            f"{quote(column.name)} {'TEXT COLLATE day' if is_date else choose_kind(column)}"
-            for column, is_date in zip(table.columns, are_dates, strict=True)
-        )
-        other.execute(f"DROP TABLE IF EXISTS {quote(table.name)}")
-        other.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
-        rows = db.execute(f"SELECT * FROM {quote(table.name)}")  # noqa: S608 (quoted)
-        places = ", ".join("?" * len(table.columns))
-        other.executemany(
-            f"INSERT INTO {quote(table.name)} VALUES ({places})",  # noqa: S608 (quoted)
-            (
-                [
-                    self._write(cell) if is_written else cell
-                    for cell, is_written in zip(row, are_written, strict=True)
-                ]
-                for row in rows
-            ),
-        )
+        copy_table(db, other, table, _find_change)
 
     def is_same(self, db: sqlite3.Connection, other: sqlite3.Connection) -> bool:
         """Return whether both answers have the same rows, apart from ties at a limit."""
@@ -269,8 +239,7 @@ class _Check:
 
     def _find_place(self, cell: str) -> str:
         """Return a text with the place that a cell has in the order of the dates."""
-        found = self._dates.find_date(cell, self._order)
-        return found or (cell if self._other is None or cell[:1].isdigit() else self._other)
+        return self._dates.find_date(cell, self._order) or cell
 
     def _compare(self, first: str, second: str) -> int:
         one, two = self._find_place(first), self._find_place(second)

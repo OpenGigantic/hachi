@@ -9732,3 +9732,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   Columns with other numbers of that form stay texts.
 - Avoid: One cell must not decide what a column is.
 - Locked by: `test_one_date_in_another_order_changes_no_other` and `test_dates_in_both_orders_are_asked_about` in `tests/unit/tools/test_ways_to_write_a_date.py`.
+
+### BB-925: A word such as TBD counted as a date in the far future
+
+- Symptom: Among dates such as 2026-02-28 there were TBD and n/a.
+  `MAX(due)` gave n/a, and `due > '2026-03-01'` counted these rows, too, so 5 of 7 bills were due later instead of 3.
+- Root cause: SQLite compares letter by letter, and letters are above digits.
+  The check for dates only looked at columns with dates in another form, and at `ORDER BY … DESC LIMIT`.
+- Fix: `_words_among_dates.py` asks the question again without the words, and refuses it if the answer changes.
+  A question that names a word, such as `due = 'TBD'`, or only shows them, is answered.
+- Avoid: That a column can be compared letter by letter holds only for the cells that have its form.
+- Locked by: `tests/unit/tools/test_words_among_dates.py`.

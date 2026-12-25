@@ -31,6 +31,7 @@ from hachi.tools._question_mistakes import LINES, find_mistake
 from hachi.tools._second_answer import find_lost_values
 from hachi.tools._stopped_clock import stop_the_clock
 from hachi.tools._unit_sums import only_adds_up
+from hachi.tools._words_among_dates import find_words_among_dates
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
@@ -419,7 +420,7 @@ class _Desk:
 
     def compare_answers(self, finding: Finding) -> str:
         """Return what to change if SQLite compares amounts or dates letter by letter."""
-        checks = (find_lost_values, find_misread_dates)
+        checks = (find_lost_values, find_misread_dates, find_words_among_dates)
         finding = replace(finding, sql=stop_the_clock(finding.sql, datetime.now(UTC)))
         return next(filter(None, (self._compare(finding, find) for find in checks)), "")
 

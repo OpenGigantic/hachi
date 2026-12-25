@@ -59,8 +59,8 @@ class Uses:
     Attributes:
         read: Those that it names.
         as_texts: Those whose text it looks at.
-        by_size: Those that it calculates with, asks to be above or below something, or sorts to
-            take the first ones.
+        compared: Those that it calculates with, or asks to be above or below something.
+        by_size: These, and those that it sorts to take the first ones.
         is_sorted_by_them: Whether the rows of the answer are sorted by one of them.
         limit: Where the ``LIMIT`` of the answer begins, or how long the question is.
     """
@@ -68,6 +68,7 @@ class Uses:
     limit: int
     read: set[str] = field(default_factory=set)
     as_texts: set[str] = field(default_factory=set)
+    compared: set[str] = field(default_factory=set)
     by_size: set[str] = field(default_factory=set)
     is_sorted_by_them: bool = False
 
@@ -183,13 +184,16 @@ class _Reader:
             self._words[first - 2] + before,
             after + self._words[number + 2],
         )
+        is_at_least = self._words[first - 2] if before == "=" else ""  # In 100 <= price.
         is_by_size = not _GOES_BY_SIZE.isdisjoint(self._functions) or (
-            not is_unequal and not _SIGNS_OF_SIZE.isdisjoint((before, after))
+            not is_unequal and not _SIGNS_OF_SIZE.isdisjoint((before, after, is_at_least))
         )
         is_passed_on = not _PASSES_ON.isdisjoint(self._functions) or before in ("then", "else")
         is_counted = "count" in self._functions
         is_ranked = self._is_in_order[-1] and self._takes_the_first and not is_counted
-        if is_by_size or is_ranked or (is_passed_on and self._asks_for_sizes):
+        if is_by_size or (is_passed_on and self._asks_for_sizes):
+            self._uses.compared |= columns
+        if is_ranked or not columns.isdisjoint(self._uses.compared):
             self._uses.by_size |= columns
         self._uses.is_sorted_by_them |= self._is_in_order[0] and not is_counted
 

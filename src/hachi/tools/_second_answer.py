@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from hachi.tools._quoted_texts import QuotedText
     from hachi.tools._table_questions import Finding
 
+    Change = tuple[str, Callable[[Value], Value]]
+
 _LOST = (
     "SQLite compares amounts letter by letter behind a function, a calculation, or another "
     "SELECT, and that changes the answer here. Use {advice}, instead of the column alone, also in "
@@ -77,7 +79,7 @@ def find_lost_values(
     numbers = [*columns, *_find_texts_with_numbers(finding, uses)] if keeps_words else columns
     copy = _Copy(numbers, finding.amounts, keeps_words=keeps_words)
     for table in finding.tables:
-        copy.add(db, other, table)
+        copy_table(db, other, table, copy.find_change)
     if not keeps_words and len(copy.words) > 1 and _lists_words(finding.sql, columns, meanings):
         return ""
     copy_the_rest(db, other, finding)
@@ -93,6 +95,39 @@ def find_lost_values(
             return ""
     advice = " and ".join(dict.fromkeys(copy.advise(column) for column in columns))
     return _LOST.format(advice=advice) + (_NO_NAMES if _JOINS_BY_NAME.search(finding.sql) else "")
+
+
+def copy_table(
+    db: sqlite3.Connection,
+    other: sqlite3.Connection,
+    table: Table,
+    find_change: Callable[[Column], Change | None],
+) -> None:
+    """Copy a table to another database, with other cells in some columns.
+
+    Args:
+        db: The database with the table.
+        other: Where it goes. If it is there already, the new copy takes its place.
+        table: The table.
+        find_change: Returns the type of a column in the copy, and what to write for a cell there,
+            or None if the column stays as it is.
+    """
+    changes = [find_change(column) or (choose_kind(column), None) for column in table.columns]
+    kinds = ", ".join(
+        f"{quote(column.name)} {kind}"
+        for column, (kind, _) in zip(table.columns, changes, strict=True)
+    )
+    other.execute(f"DROP TABLE IF EXISTS {quote(table.name)}")
+    other.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
+    rows = db.execute(f"SELECT * FROM {quote(table.name)}")  # noqa: S608 (quoted)
+    places = ", ".join("?" * len(table.columns))
+    other.executemany(
+        f"INSERT INTO {quote(table.name)} VALUES ({places})",  # noqa: S608 (quoted)
+        (
+            [write(cell) if write else cell for cell, (_, write) in zip(row, changes, strict=True)]
+            for row in rows
+        ),
+    )
 
 
 def copy_the_rest(db: sqlite3.Connection, other: sqlite3.Connection, finding: Finding) -> None:
@@ -198,26 +233,10 @@ class _Copy:
     keeps_words: bool
     words: set[str] = field(default_factory=set)
 
-    def add(self, db: sqlite3.Connection, other: sqlite3.Connection, table: Table) -> None:
-        """Copy a table from *db* to *other*."""
-        are_numbers = [any(column is each for each in self.numbers) for column in table.columns]
-        kinds = ", ".join(
-            f"{quote(column.name)} {'REAL' if is_number else choose_kind(column)}"
-            for column, is_number in zip(table.columns, are_numbers, strict=True)
-        )
-        other.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
-        rows = db.execute(f"SELECT * FROM {quote(table.name)}")  # noqa: S608 (quoted)
-        places = ", ".join("?" * len(table.columns))
-        other.executemany(
-            f"INSERT INTO {quote(table.name)} VALUES ({places})",  # noqa: S608 (quoted)
-            (
-                [
-                    self._read(cell) if is_number else cell
-                    for cell, is_number in zip(row, are_numbers, strict=True)
-                ]
-                for row in rows
-            ),
-        )
+    def find_change(self, column: Column) -> Change | None:
+        """Return what to write for the cells of a column, or None if it stays as it is."""
+        is_number = any(column is each for each in self.numbers)
+        return ("REAL", self._read) if is_number else None
 
     def _read(self, cell: Value) -> Value:
         number = _find_number(cell, self.amounts)
