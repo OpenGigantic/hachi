@@ -10792,3 +10792,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't take a name for a column because the words fit.
   Look at the values in that place.
 - Locked by: `tests/unit/tools/test_factors_with_the_name_of_texts.py`.
+
+
+### BB-1019: A share above 0.5 was taken for a version
+
+- Symptom: `AVG(version = '3.9') AS share` with `HAVING share > 0.5` was refused, and with the advised text `'0.5'` no group was found.
+- Root cause: The check for versions without quotes also took each name that is calculated from a version for a version.
+- Fix: For a new name, the question runs once more, and the tool refuses only if a text arrives beside the number.
+- Avoid: A name that is calculated from a column doesn't have its kind.
+- Locked by: `tests/unit/tools/test_numbers_calculated_from_codes.py`.

@@ -7,18 +7,18 @@ text is true, so ``WHERE done`` finds nothing and ``WHERE NOT done`` finds every
 from __future__ import annotations
 
 import re
-import sqlite3
 from typing import TYPE_CHECKING
 
 from hachi.tools._amount_conditions import write_pattern
 from hachi.tools._column_uses import find_meanings
 from hachi.tools._file_table import quote, show_name
+from hachi.tools._places import Look, find_places
 from hachi.tools._select_items import read_new_names
 
 if TYPE_CHECKING:
+    import sqlite3
     from collections.abc import Callable, Collection
 
-    from hachi.tools._amounts import Value
     from hachi.tools._file_table import Column, Table
     from hachi.tools._table_questions import Finding
 
@@ -59,7 +59,7 @@ def find_truth_value(db: sqlite3.Connection, finding: Finding) -> str:
     """Return what to change if a question takes a column of texts for truth values."""
     code = _leave_out_texts(finding.sql)
     calculated = _find_calculated(finding.sql)
-    look = _Look(db, finding.sql, "_see_factor")
+    look = Look(db, finding.sql, "_see_factor")
     for table in finding.used_tables:
         for column in table.columns:
             is_other = column.name.lower() in calculated
@@ -74,7 +74,7 @@ def find_truth_value(db: sqlite3.Connection, finding: Finding) -> str:
             if not texts or (not is_true and len(texts) > _MOST_VALUES):
                 continue
             # A calculation can have a new number with that name, or a table: d.amount * d.id.
-            if is_named or look.see(_find_uses(column.name, code, _IS_A_FACTOR)):
+            if is_named or _see(look, find_places(column.name, code, _IS_A_FACTOR)):
                 return _advise(show_name(column.name), texts)
     return ""
 
@@ -98,87 +98,26 @@ def find_hidden_truth_value(
     if len(_SELECTS.findall(finding.sql)) < len(("inner", "outer")):
         return ""
     code = _leave_out_texts(finding.sql)
-    look = _Look(db, finding.sql, "_see_truth", limit)
+    look = Look(db, finding.sql, "_see_truth", limit)
     places = "|".join((_IS_TRUE, _IS_ONE, _IS_BARE, _IS_A_FACTOR))
     for table in finding.used_tables:
         for column in table.columns:
             if column.numbers or column.is_date or column.amount:
                 continue
             names = [name for name, inside in find_meanings(finding, [column]).items() if inside]
-            uses = [found for name in names if (found := _find_uses(name, code, places))]
+            uses = [found for name in names if (found := find_places(name, code, places))]
             known = _read_texts(db, table, column) if uses else []
             if not 0 < len(known) <= _MOST_VALUES:
                 continue
             for found in uses:
-                if texts := look.see(found):
+                if texts := _see(look, found):
                     return _advise(finding.sql[slice(*found[0])], texts, known)
     return ""
 
 
-def _find_uses(name: str, code: str, places: str) -> list[tuple[int, int]]:
-    """Return where a name is in one of these places, with the name of its table before it."""
-    pattern = write_pattern(name)
-    uses = re.finditer(f"(?=({places.replace('{name}', pattern)}))", code, re.IGNORECASE)
-    found = [use.span(1) for use in uses]
-    names = [each.span() for each in re.finditer(pattern, code)]
-    return [
-        (start, end)
-        for start, end in names
-        if any(first <= start and end <= last for first, last in found)
-    ]
-
-
-class _Look:
-    """Runs a question again, and sees which texts are in some places of it.
-
-    Args:
-        db: The database with the tables.
-        sql: The question.
-        name: The function that sees them. Each use gets its own, because SQLite can't replace
-            one while a question is open.
-        limit: Limits how long this can take.
-    """
-
-    def __init__(
-        self,
-        db: sqlite3.Connection,
-        sql: str,
-        name: str,
-        limit: Callable[[], object] = lambda: None,
-    ) -> None:
-        self._db = db
-        self._sql = sql
-        self._name = name
-        self._limit = limit
-        self._count = 0
-
-    def see(self, places: Collection[tuple[int, int]]) -> list[str]:
-        """Return a few texts that are in one of these places.
-
-        Raises:
-            sqlite3.Error: If the question takes too long.
-        """
-        texts: dict[str, None] = {}
-
-        def _see(value: Value) -> Value:
-            if isinstance(value, str) and len(texts) <= _MOST_VALUES and not _DIGIT.search(value):
-                texts[value] = None
-            return value
-
-        self._count += 1
-        function, sql = f"{self._name}_{self._count}", self._sql
-        for start, end in sorted(places, reverse=True):
-            sql = f"{sql[:start]}{function}({sql[start:end]}){sql[end:]}"
-        self._db.create_function(function, 1, _see)
-        self._limit()
-        try:
-            for _ in self._db.execute(sql):
-                pass
-        except sqlite3.OperationalError as exc:
-            if "interrupted" in str(exc):
-                raise
-            return []  # There is no value, such as in paid.n for a table that is called paid.
-        return list(texts)
+def _see(look: Look, places: Collection[tuple[int, int]]) -> list[str]:
+    """Return a few of the texts without digits that arrive in some places of a question."""
+    return look.see(places, _MOST_VALUES + 1, lambda text: not _DIGIT.search(text))
 
 
 def _advise(name: str, texts: list[str], known: Collection[str] = ()) -> str:

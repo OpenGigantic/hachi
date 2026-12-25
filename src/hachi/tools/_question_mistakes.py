@@ -15,8 +15,9 @@ from hachi.tools._column_uses import find_meanings
 from hachi.tools._file_table import quote, show_name
 from hachi.tools._line_questions import find_split_table
 from hachi.tools._parts_of_amounts import find_cut_clock
+from hachi.tools._places import Look, find_places
 from hachi.tools._quoted_texts import read_quoted_texts
-from hachi.tools._select_items import WORD
+from hachi.tools._select_items import WORD, read_new_names
 from hachi.tools._sorted_places import find_sorted_places
 from hachi.tools._truth_values import find_truth_value
 from hachi.tools._unit_sums import find_mixed_sum
@@ -75,6 +76,13 @@ _TAKES_MODIFIERS = frozenset({"date", "time", "datetime", "julianday", "unixepoc
 _IN_PLACE_OF_A_CAST = {"DATE": "date(to_date(...))", "TIME": "time(to_date(...))"}
 _OR_IN_BRACKETS = re.compile(r"\)\s*or\s*\(")
 _BEGINS_ANOTHER_PART = frozenset({"select", "from", "where", "having", "union", "except"})
+_NUMBER = r"([0-9]+\.[0-9]+)(?![\w.])"
+_BESIDE_A_NUMBER = (
+    rf"{{name}}\s*(?:[<>=!]+|between|(?:not\s+)?in\s*\((?:[^()]*,)?)\s*{_NUMBER}"
+    rf"|\bcase\s+{{name}}\s+(?:(?!\bend\b).)*?\bwhen\s+{_NUMBER}"
+    rf"|{_NUMBER}\s*[<>=!]+\s*{{name}}"
+)
+_AS_A_NUMBER = r"\bcast\s*\(\s*{name}\s+as\s+(?:real|float|double|decimal|numeric)[^()]*\)"
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _PART = (
     r"\b(split_part|substr|substring|strftime|to_date|date|time|datetime|l?trim|rtrim|replace|lower|upper)"
@@ -104,7 +112,7 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     reads_lines = LINES in finding.used_line_tables and finding.tables
     mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
     mistake = mistake or _find_other_unit(finding) or find_truth_value(db, finding)
-    mistake = mistake or _find_code_without_quotes(finding) or _find_point_in_a_time(finding)
+    mistake = mistake or _find_code_without_quotes(db, finding) or _find_point_in_a_time(finding)
     mistake = mistake or _find_lost_zero(finding)
     mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
     mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
@@ -201,28 +209,34 @@ def _find_lost_zero(finding: Finding) -> str:
     return ""
 
 
-def _find_code_without_quotes(finding: Finding) -> str:
+def _find_code_without_quotes(db: sqlite3.Connection, finding: Finding) -> str:
     """Return what to change in ``pos = 1.10``, which finds 1.1, or an empty text."""
-    code = _NOT_NAMES.sub("''", finding.sql)
+    code = _NOT_NAMES.sub(lambda found: "'" * len(found[0]), finding.sql)
+    look = Look(db, finding.sql, "_see_code")
+    new_names = {name.lower() for name in read_new_names(finding.sql)}
+
+    def _is_a_text(name: str, use: str) -> bool:
+        """Return whether a code is in this place, and not a number that was made of codes."""
+        places = find_places(name, code, use)
+        return bool(places) and (name not in new_names or bool(look.see(places, 1, bool)))
+
     for table in finding.used_tables:
         for column in table.columns:
-            if not column.is_code:
-                continue
-            names = [name for name, inside in find_meanings(finding, [column]).items() if inside]
-            name = f"(?:{'|'.join(map(write_pattern, names))})"
-            number = r"(?P<number>[0-9]+\.[0-9]+)(?![\w.])"
-            uses = (
-                rf"{name}\s*(?:[<>=!]+|between|(?:not\s+)?in\s*\((?:[^()]*,)?)\s*{number}",
-                rf"\bcase\s+{name}\s+(?:(?!\bend\b).)*?\bwhen\s+{number}",
-                rf"{number}\s*[<>=!]+\s*{name}",
-            )
-            cast = rf"\bcast\s*\(\s*{name}\s+as\s+(?:real|float|double|decimal|numeric)[^()]*\)"
-            sorted_ones = {finding.sql[slice(*place)] for place in find_sorted_places(finding.sql)}
-            if any(re.fullmatch(cast, each, re.IGNORECASE) for each in sorted_ones):
-                return _IS_NO_NUMBER.format(name=show_name(column.name))
-            searches = (re.search(use, code, re.IGNORECASE | re.DOTALL) for use in uses)
-            if found := next(filter(None, searches), None):
-                return _NOT_IN_QUOTES.format(
-                    name=column.name, code=column.dotted.example, number=found["number"]
-                )
+            names = find_meanings(finding, [column]).items() if column.is_code else ()
+            for name in (name for name, inside in names if inside):
+                if _is_sorted_as_a_number(finding.sql, name) and _is_a_text(name, _AS_A_NUMBER):
+                    return _IS_NO_NUMBER.format(name=show_name(column.name))
+                pattern = _BESIDE_A_NUMBER.replace("{name}", write_pattern(name))
+                found = re.search(pattern, code, re.IGNORECASE | re.DOTALL)
+                if found and _is_a_text(name, _BESIDE_A_NUMBER):
+                    number = next(filter(None, found.groups()))
+                    return _NOT_IN_QUOTES.format(
+                        name=column.name, code=column.dotted.example, number=number
+                    )
     return ""
+
+
+def _is_sorted_as_a_number(sql: str, name: str) -> bool:
+    cast = _AS_A_NUMBER.replace("{name}", write_pattern(name))
+    places = (sql[slice(*place)] for place in find_sorted_places(sql))
+    return any(re.fullmatch(cast, each, re.IGNORECASE) for each in places)
