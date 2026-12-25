@@ -12,7 +12,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Sequence
 
 
 class Unit(NamedTuple):
@@ -43,6 +43,8 @@ _MEASURES: dict[str, dict[str, float]] = {
     "time": {"ms": 1}
     | {"s sec secs second seconds sek Sekunden seg segundos secondi secondes sn": 1e3}
     | {"min mins minute minutes Minuten minut minuter minuti minuto minutos minuty": 6e4}
+    | {"mnt phút λεπτά λεπ דק דק' דק\u05f3 דקות": 6e4, "giờ ώρες ώρα שעות שעה hodiny": 3.6e6}
+    | {"dny dnů ngày ημέρες päivää": 8.64e7, "týdny týden viikkoa săptămâni tuần": 6.048e8}
     | {"dk dakika menit perc": 6e4, "h hr hrs hour hours Std Stunde Stunden hs hora horas": 3.6e6}
     | {"heure heures ora ore uur uren tim timme timmar timer tunti tuntia hod hodin": 3.6e6}
     | {"godz godziny godzin óra saat sa jam": 3.6e6, "days day Tage Tag jour jours": 8.64e7}
@@ -51,24 +53,50 @@ _MEASURES: dict[str, dict[str, float]] = {
     | {"semana semanas semaine semaines settimana settimane vecka veckor uke uker": 6.048e8}
     | {"tydz tygodnie hafta minggu": 6.048e8},
     "calendar": {"months month mo mos mth mths Monate Monat mois mes meses mese mesi": 1.0}
+    | {"měsíc měsíce měsíců miesiąc miesiące miesięcy kuukautta hónap luni tháng": 1}
+    | {"let roky roků vuotta év ani năm thn": 12}
     | {"maand maanden mnd månad månader måned måneder mies ay bulan": 1}
     | {"years year yrs yr Jahre Jahr ans an año años ano anos anno anni jaar": 12}
     | {"år lat rok y\u0131l tahun": 12},
     "speed": {"km/h kmh kph": 1, "mph": 1.609344, "m/s": 3.6},
     "energy": {"Wh": 1, "kWh": 1e3, "MWh": 1e6},
     "food": {"kJ": 1, "kcal": 4.184},
+    "frequency": {"Hz": 1, "kHz": 1e3, "MHz": 1e6, "GHz": 1e9},
+    "transfer": {"kbps": 1, "Mbps Mbit/s MBit/s": 1e3, "Gbps Gbit/s GBit/s": 1e6},
     "power": {"W": 1, "kW": 1e3, "MW": 1e6},
     "data": {"B": 1, "bytes byte Byte Bytes": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12},
 }
 # None of these can be converted into another one.
 _OTHERS = (
     *("°C", "°F", "%", "x", "people person persons", "points point pts"),
-    *("pages page", "items item", "units unit", "pcs pc pce pces piece pieces", "Stück Stk Stck"),
+    *("pages page pp p pg pgs págs pág pags pag Seiten Seite str strony stron стр",),
+    *(
+        "mmol",
+        "bpm",
+        "mmHg",
+        "ppm",
+        "rpm",
+        "psi",
+        "hPa",
+        "mAh",
+        "dB",
+        "items item",
+        "units unit",
+        "pcs pc pce pces piece pieces",
+        "Stück Stk Stck",
+    ),
     *("st stuks stks styck", "szt sztuk sztuki", "ks kus kusy", "kom", "db darab", "buc bucăți"),
     *("adet tane", "uds ud unidades unidad unids", "pzas pza pzs pieza piezas", "pz pezzi pezzo"),
     *("un unités unité", "pièces pièce", "kpl", "buah pcs", "boxes box bx", "ctn ctns cartons"),
     *("Kartons Karton Ktn", "Kisten Kiste", "cajas caja", "caixas caixa", "scatole scatola"),
-    *("koli", "kutu", "bottles bottle btl btls", "Flaschen Flasche Fl", "bouteilles bouteille"),
+    *("koli", "doboz", "krabice krabic", "docenas docena", "paket"),
+    *(
+        "sièges siège",
+        "kutu",
+        "bottles bottle btl btls",
+        "Flaschen Flasche Fl",
+        "bouteilles bouteille",
+    ),
     *("botellas botella", "garrafas garrafa", "bottiglie bottiglia", "flessen fles"),
     *("flaskor flaska flasker flaske", "butelki butelka butelek", "packs pack pkt pkts pk"),
     *("Packungen Packung Pck", "paquets paquet", "paquetes paquete", "rolls roll"),
@@ -82,19 +110,20 @@ _OTHERS = (
     *("tickets ticket", "sessions session", "copies copy", "guests guest"),
 )
 _OTHER_SCRIPTS: dict[str, dict[str, float]] = {
-    "time": {"分 분 мин": 6e4, "時間 小时 시간 час": 3.6e6, "日 天 일 дн дней": 8.64e7}
+    "time": {"сек 秒 초": 1e3, "分 분 мин хв 分钟": 6e4, "ч часа часов": 3.6e6}
+    | {"時間 小时 시간 час": 3.6e6, "日 天 일 дн дней": 8.64e7}
     | {"週間 周 주 нед": 6.048e8},
     "calendar": {"ヶ月 か月 个月 個月 개월 мес": 1, "年 년 год лет": 12},
     "mass": {"克": 1e3, "кг 公斤 千克": 1e6, "т 吨 トン": 1e9},
     "volume": {"мл 毫升": 1, "л 升": 1e3},
     "length": {"см 厘米": 10, "м 米": 1e3, "км 公里": 1e6},
 }
-_COUNTS = ("шт", *"個个本枚件台箱瓶袋人名泊席개명박병")
+_COUNTS = ("шт", "чел", *"個个本枚件台箱瓶袋人名泊席개명박병")
 _CURRENCIES = (
     *("€ EUR EURO EUROS", "$ USD US$", "₹ INR RS", "£ GBP", "CHF FR SFR", "¥", "JPY 円 YEN", "KR"),
     *("CNY 元 RMB", "CZK KČ", "PLN ZŁ", "BRL R$", "AUD A$ AU$", "CAD C$ CA$", "NZD NZ$", "HKD HK$"),
-    *("SGD S$", "MXN MX$", "MYR RM", "IDR RP", "RON LEI", "TRY TL ₺", "R ZAR", "KRW ₩ 원"),
-    *("RUB ₽ РУБ", "UAH ₴ ГРН", "BGN ЛВ", "VND ₫", "XOF FCFA CFA", "PESOS", "REAIS"),
+    *("SGD S$", "MXN MX$", "MYR RM", "IDR RP", "RON LEI", "TRY TL ₺", "R ZAR", "KRW ₩ 원 WON"),
+    *("RUB ₽ РУБ", "UAH ₴ ГРН", "BGN ЛВ", "VND ₫ Đ VNĐ", "XOF FCFA CFA", "PESOS", "REAIS"),
 )
 # Some of these are words too, so they only count in capitals.
 _CODES = frozenset(
@@ -110,11 +139,21 @@ _NEEDS_ITS_CASE = frozenset(
     | {"os", "set", "tim", "un"}
 )
 _LONGEST_IN_ANY_CASE = 3
+_LONGEST = 10  # That is long for a part of a rate.
 
 
 _AREA = re.compile(r"(?<=[0-9])(?P<first>\s?[ck]?m)(?P<power>[23])$")
 _ENDS_OF_AN_AREA = ("m2", "m3", "t", "T", "m", "M", ".")
 _SQUARE = re.compile(r"(?<=[0-9])(\s?)sq\.?\s?(ft|m)\.?$", re.IGNORECASE)
+
+
+def _find_rate(text: str) -> Unit | None:
+    """Return a unit such as ``mmol/L`` and ``€/h``, of which one part is known."""
+    parts = text.split("/")
+    is_rate = len(parts) == len(("mmol", "L")) and all(0 < len(part) <= _LONGEST for part in parts)
+    if not is_rate or not any(map(find_unit, parts)):
+        return None
+    return Unit(text.lower(), text.lower())
 
 
 def write_area(amount: str) -> str:
@@ -139,6 +178,7 @@ def _list_units() -> dict[str, Unit]:
 
 
 _UNITS = _list_units()
+METER, MINUTE, MONTH = _UNITS["m"], _UNITS["min"], _UNITS["mo"]
 _IN_ANY_CASE = {
     name.lower(): unit for name, unit in _UNITS.items() if name.lower() not in _NEEDS_ITS_CASE
 }
@@ -178,4 +218,28 @@ def find_unit(text: str) -> Unit | None:
     # KG and Kg are kg, but "48 Hours" is a title.
     is_plain = len(text) > 1 and (len(text) <= _LONGEST_IN_ANY_CASE or text.isupper())
     folded = _IN_ANY_CASE.get(text.lower()) if is_plain and text not in _CODES else None
-    return folded or find_currency(text)
+    return folded or find_currency(text) or _find_rate(text)
+
+
+def describe_mix(name: str, units: Collection[Unit]) -> str:
+    """Return why the amounts of a column can't be used as numbers, and what to change."""
+    names = " and ".join(sorted(unit.name for unit in units))
+    use = describe_conversion(name, list(units))
+    if are_of_one_kind(units):
+        return f"{name} has amounts in {names}. Use {use}."
+    return f"{name} has amounts in {names}, which can't be added up or compared. Use {use}."
+
+
+def describe_conversion(name: str, units: Sequence[Unit]) -> str:
+    """Return how a question gets numbers from amounts with different units.
+
+    Args:
+        name: The column, as a question has to write it.
+        units: Its units, the most frequent one first.
+    """
+    if are_of_one_kind(units):
+        return f"to_number({name}, {units[0].name!r}), which converts all of them"
+    return (
+        f"SELECT unit_of({name}), SUM(to_number({name})) ... GROUP BY unit_of({name}), "
+        f"or to_number({name}) with WHERE unit_of({name}) = {units[0].name!r}"
+    )

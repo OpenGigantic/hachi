@@ -14,7 +14,6 @@ from hachi.tools._amounts import (
     DATE,
     NUMBER,
     AmountFinder,
-    describe_conversion,
     describe_reading,
     is_amount,
     is_missing,
@@ -22,6 +21,7 @@ from hachi.tools._amounts import (
 )
 from hachi.tools._dates import DateFinder
 from hachi.tools._parts_of_amounts import describe_clock
+from hachi.tools._units import describe_conversion
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence

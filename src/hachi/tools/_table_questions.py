@@ -471,7 +471,7 @@ def _fill(db: sqlite3.Connection, table: Table, amounts: AmountReader, dates: Da
     kinds = ", ".join(f"{quote(column.name)} {choose_kind(column)}" for column in table.columns)
     db.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
     for column in table.columns:
-        amounts.learn_units(show_name(column.name), column.writing.known_units)
+        amounts.learn_units(show_name(column.name), column.writing)
         if column.is_date and column.dates.order:
             dates.learn_order(column.dates.order)
         dates.offsets |= column.dates.offsets

@@ -693,3 +693,4 @@ tests/unit/tools/test_months_in_questions.py,Files & Workspace
 tests/unit/tools/test_unknown_modifiers.py,Files & Workspace
 tests/unit/tools/test_cut_dates.py,Files & Workspace
 tests/unit/tools/test_unlike_amounts.py,Files & Workspace
+tests/unit/tools/test_units_by_their_column.py,Files & Workspace

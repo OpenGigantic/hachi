@@ -9915,3 +9915,27 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A currency never counts as that mark.
 - Avoid: Compare a whole word, and run each rule about a word on the list of all words that are known.
 - Locked by: `test_an_amount_in_any_currency_is_above_zero` in `tests/unit/tools/test_amounts_with_units.py`.
+
+### BB-940: A car with 39k was the one with the most kilometers
+
+- Symptom: Beside `58,000 km` and `112000`, a car with `39k` came first, and `MAX(sugar)` over cells such as `5.4 mmol/L` was the word "pending".
+  In 80 files that a model had invented, 12 of 192 columns of numbers had cells that `to_number` couldn't read.
+- Root cause: Short forms for thousands and millions weren't known, and neither were rates such as `mmol/L` and `€/h`.
+  A column with too many unknown cells goes by letters.
+- Fix: `39k`, `$1.2M`, `195rb`, and `3.5 lakh` are read as whole numbers.
+  Two parts with a slash are a unit if one of them is known.
+  A letter counts only where nothing else can be meant, so `5 K`, `38M`, and `1.250k` stay texts.
+- Avoid: Test with files that somebody else has made up, from other countries and trades.
+- Locked by: `test_short_forms_and_rates_are_read` and `test_other_letters_stand_for_no_zeros` in `tests/unit/tools/test_units_by_their_column.py`.
+
+### BB-941: The longest break wasn't the longest
+
+- Symptom: With `30 min`, `45m`, and `1 hr` in a column, `AVG(break)` was 25.9 instead of 34.4, without a word.
+  The same happened to warranties of `24m` beside `1 yr`, and to pages in a list with `96 s.` and `150 str.`.
+- Root cause: An `m` was always a meter.
+  A column with a length and times has no common measure, so it counted as text, and nothing looked at it.
+- Fix: A column says what its units mean.
+  An `m` is a minute beside minutes and hours, and a month beside months and years.
+  Where most cells are plain numbers, units that don't go together are only remarks.
+- Avoid: Read a short word together with its neighbors.
+- Locked by: `test_an_m_is_a_minute_or_a_month_beside_others`, `test_a_break_of_45m_is_not_overlooked`, `test_an_m_stays_a_meter_where_another_column_has_meters`, and `test_stray_units_among_numbers_are_only_remarks`.

@@ -12,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from hachi.tools._amounts import describe_mix, find_unit_of, has_more, is_amount
+from hachi.tools._amounts import has_more, is_amount
 from hachi.tools._misread_amounts import (
     holds_a_number,
     is_misread,
@@ -22,6 +22,7 @@ from hachi.tools._misread_amounts import (
     tells_units_apart,
 )
 from hachi.tools._select_items import TAKES_THE_FIRST
+from hachi.tools._units import describe_mix
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -126,7 +127,7 @@ class Look:
         mix = self._find_mix(text, amount)
         if mix:
             units = self.units.setdefault(place, set())
-            units.add(find_unit_of(amount))
+            units.add(self.reader.find_unit_of(amount))
             if len(units) > 1:  # A question about the ones in € only can add them up.
                 self.mistake = describe_mix(*mix)
                 raise ValueError
@@ -165,8 +166,8 @@ class Look:
             text: The value.
             amount: The amount in the file, from which the question can have removed the unit.
         """
-        mix = self.reader.find_mix(find_unit_of(amount)) if is_amount(amount) else None
-        has_its_unit = find_unit_of(text) is not None
+        mix = self.reader.find_mix(self.reader.find_unit_of(amount)) if is_amount(amount) else None
+        has_its_unit = self.reader.find_unit_of(text) is not None
         return mix if mix and (has_its_unit or not tells_units_apart(self.sql, mix[1])) else None
 
     def at_sorted(self, place: int, value: Value) -> Value:

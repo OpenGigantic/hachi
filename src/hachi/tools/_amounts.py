@@ -20,10 +20,20 @@ from hachi.tools._parts_of_amounts import (
     is_ratio,
     read_whole,
 )
-from hachi.tools._units import Unit, are_of_one_kind, find_currency, find_unit, write_area
+from hachi.tools._short_numbers import write_cents, write_out
+from hachi.tools._units import (
+    METER,
+    MINUTE,
+    MONTH,
+    Unit,
+    are_of_one_kind,
+    describe_mix,
+    find_currency,
+    find_unit,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Collection
 
     Value = str | bytes | int | float | None
 
@@ -41,8 +51,6 @@ _MEASURED = re.compile(  # 21st is a place.
 )
 _PARTS = re.compile(r"(?P<before>[^0-9]*)(?P<number>[0-9][0-9.,'\u2019\s]*)(?P<after>[^0-9]*)")
 _IN_BRACKETS = re.compile(r"([^0-9()]*)\(([^()]*[0-9][^()]*)\)([^0-9()]*)")  # $ (300.00)
-_WITHOUT_CENTS = re.compile(r"(?<=[.,])[-\u2212\u2013]{1,2}(?=[^0-9]*$)")
-_WITHOUT_CENTS_AT_ALL = re.compile(r"(?<=[0-9])\s?(?:/-*|:-)$")  # In India and in Sweden.
 _TWO_DECIMALS = re.compile(r"[.,][0-9]{1,2}$")
 _MOST_DIGITS = 15  # Of more, a number loses the last ones, so two ids would be the same.
 _CODE = re.compile(r"\+?0[0-9]|[0-9]+-$|.*\+$")  # A phone number, 2- as a grade, and 18+.
@@ -56,6 +64,7 @@ _WRONG_SIGN = (
 _DIGITS_KEPT = 6  # Behind the point. 1.1 * 1000 is 1100.0000000000002.
 _MOST_KEPT = 100_000
 _MOST_CHARS_SHOWN = 30
+_MOSTLY_PLAIN = 0.7  # Beside 312 and 184, "96 s." and "150 str." are numbers of pages, too.
 
 
 def is_missing(cell: str) -> bool:
@@ -69,17 +78,14 @@ def is_amount(cell: str) -> bool:
         return True
     if not 0 < sum(map(str.isdigit, cell)) <= _MOST_DIGITS or DATE.search(cell):
         return False
-    cell = _write_cents(cell)
+    cell = write_cents(cell)
     rest = _AMOUNT_SIGNS.sub("", cell)
     if not rest or rest.upper() in _SIDES or find_currency(rest):
         return True
+    if find_currency(rest.partition("/")[0]) and find_unit(rest):  # € 45/h
+        return True
     measured = _MEASURED.fullmatch(cell.strip())  # Of the others, none is before the number.
     return bool(measured and find_unit(measured["unit"]))
-
-
-def _write_cents(cell: str) -> str:
-    """Return ``1.200,00`` for ``1.200,-``, 1,200 for ``1,200/-``, and ``85 m²`` for ``85 m2``."""
-    return _WITHOUT_CENTS_AT_ALL.sub("", _WITHOUT_CENTS.sub("00", write_area(cell)))
 
 
 def find_unit_of(amount: str) -> Unit | None:
@@ -90,7 +96,7 @@ def find_unit_of(amount: str) -> Unit | None:
 
 def read_unit(amount: str) -> str:
     """Return what is beside the number in an amount, such as ``%`` and ``€``."""
-    return re.sub(r"^[-+\u2212]|[0-9.,'\u2019()\s]", "", write_area(amount))
+    return re.sub(r"^[-+\u2212]|[0-9.,'\u2019()\s]", "", write_out(amount))
 
 
 def has_more(amount: str) -> bool:
@@ -118,7 +124,7 @@ def read_amount(cell: str, decimal: Sign) -> float | None:
 
 def _split(cell: str) -> tuple[str, bool] | None:
     """Return the digits of an amount with the signs between them, and whether it is below zero."""
-    text = _write_cents(cell.strip())
+    text = write_cents(cell.strip())
     in_brackets = _IN_BRACKETS.fullmatch(text)
     found = _PARTS.fullmatch("".join(in_brackets.groups()) if in_brackets else text)
     if not found or not is_amount(text) or found["before"].strip() in (".", ","):
@@ -263,7 +269,27 @@ class AmountFinder:
     @property
     def known_units(self) -> list[Unit]:
         """The units, those first that most amounts have."""
-        return [unit for unit, _ in self.units.most_common() if unit]
+        written = [unit for unit, _ in self.units.most_common() if unit]
+        meant = self.find_meanings(written)
+        return list(dict.fromkeys(unit for each in written if (unit := meant.get(each, each))))
+
+    def find_meanings(self, written: Collection[Unit]) -> dict[Unit, Unit | None]:
+        """Return the units that mean something else beside the others, or nothing.
+
+        An m is a minute beside ``30 min``, and a month beside ``1 year``. Where most cells are
+        plain numbers, and the units have nothing to do with each other, they are only remarks.
+
+        Args:
+            written: The units as they are written.
+        """
+        if are_of_one_kind(written):
+            return {}
+        others = {unit.kind for unit in written if unit != METER and unit.name != "ms"}
+        for unit in (MINUTE, MONTH):
+            if METER in written and others == {unit.kind}:
+                return {METER: unit}
+        is_stray = self.units[None] > sum(self.units.values()) * _MOSTLY_PLAIN
+        return dict.fromkeys(written) if is_stray else {}
 
     @property
     def is_named_only(self) -> bool:
@@ -326,6 +352,7 @@ class AmountReader:
         self.keeps_units_apart = False
         self.quoted: Collection[str] = ()
         self._units: dict[str, tuple[str, list[Unit]]] = {}  # Each column and its units.
+        self._meant: dict[Unit, Unit | None] = {}  # An m that is a minute, for example.
         self._seen: set[Unit] = set()  # Those of the amounts that became numbers.
         self._known: dict[str, float | None] = {}  # What can be read in two ways, by its column.
         self._undecided: set[str] = set()  # The same, but in columns that don't tell.
@@ -359,15 +386,23 @@ class AmountReader:
         if (whole := read_whole(cell)) and whole.is_open:
             self._undecided.add(cell)
 
-    def learn_units(self, name: str, units: Collection[Unit]) -> None:
+    def learn_units(self, name: str, writing: AmountFinder) -> None:
         """Note which units a column has. Files that have a column in common add to it.
 
         Args:
             name: The column, as a question has to write it.
-            units: Its units, the most frequent one first.
+            writing: How it writes its amounts.
         """
         known = self._units.setdefault(name.lower(), (name, []))[1]
-        known += [unit for unit in units if unit not in known]
+        known += [unit for unit in writing.known_units if unit not in known]
+        self._meant |= writing.find_meanings([unit for unit in writing.units if unit])
+
+    def find_unit_of(self, amount: str) -> Unit | None:
+        """Return the unit of an amount, by what its column means with it."""
+        unit = find_unit_of(amount)
+        if unit is None or any(unit in units for _, units in self._units.values()):
+            return unit
+        return self._meant.get(unit, unit)
 
     @property
     def has_mixes(self) -> bool:
@@ -405,7 +440,7 @@ class AmountReader:
                 self._places.clear()
             number = self._read(text, is_from_question=True)
             if number is not None:
-                place = _Place(0, number, find_unit_of(text))
+                place = _Place(0, number, self.find_unit_of(text))
             else:
                 place = _Place(1 if text else -1, text)
             self._places[text] = place
@@ -420,14 +455,14 @@ class AmountReader:
 
     def find_size(self, cell: str) -> float | None:
         """Return the number in a cell, in the smallest unit if there are several of a kind."""
-        number, unit = self.find_number(cell), find_unit_of(cell)
+        number, unit = self.find_number(cell), self.find_unit_of(cell)
         if number is None or unit is None or not (self.find_mix(unit) or self.asks_beside(unit)):
             return number
         return _measure(_Place(0, number, unit))
 
     def asks_beside(self, unit: Unit) -> bool:
         """Return whether the question names an amount in another unit of the same kind."""
-        asked = (find_unit_of(text) for text in self.quoted)
+        asked = (self.find_unit_of(text) for text in self.quoted)
         return any(other and other.kind == unit.kind and other != unit for other in asked)
 
     def to_number(self, value: Value, decimal: Value = None) -> Value:
@@ -467,12 +502,12 @@ class AmountReader:
     def unit_of(self, value: Value) -> Value:
         """Return the unit of an amount, or None if it has none."""
         text = value.strip() if isinstance(value, str) else ""
-        unit = find_unit_of(text) if is_amount(text) else None
+        unit = self.find_unit_of(text) if is_amount(text) else None
         return unit.name if unit else None
 
     def _note_unit(self, text: str) -> None:
         """Note the unit of an amount that becomes a number, and whether another one did before."""
-        unit = find_unit_of(text)
+        unit = self.find_unit_of(text)
         if self.keeps_units_apart or unit is None or unit in self._seen or not is_amount(text):
             return
         self._seen.add(unit)
@@ -488,7 +523,7 @@ class AmountReader:
             self.mistake = f"{text!r} has no unit. Use {describe_clock('...', text)}."
             return None
         is_hours = whole and not (whole.unit or whole.is_open)
-        unit = find_unit("h") if is_hours else find_unit_of(text)
+        unit = find_unit("h") if is_hours else self.find_unit_of(text)
         number = self._read(text, is_from_question=False)
         if number is None or unit == wanted:
             return number
@@ -537,30 +572,6 @@ def _measure(place: _Place) -> float:
     """Return an amount in the smallest unit of its kind."""
     size = place.unit.size if place.unit else 1
     return round(float(place.key) * size, _DIGITS_KEPT)
-
-
-def describe_mix(name: str, units: Collection[Unit]) -> str:
-    """Return why the amounts of a column can't be used as numbers, and what to change."""
-    names = " and ".join(sorted(unit.name for unit in units))
-    use = describe_conversion(name, list(units))
-    if are_of_one_kind(units):
-        return f"{name} has amounts in {names}. Use {use}."
-    return f"{name} has amounts in {names}, which can't be added up or compared. Use {use}."
-
-
-def describe_conversion(name: str, units: Sequence[Unit]) -> str:
-    """Return how a question gets numbers from amounts with different units.
-
-    Args:
-        name: The column, as a question has to write it.
-        units: Its units, the most frequent one first.
-    """
-    if are_of_one_kind(units):
-        return f"to_number({name}, {units[0].name!r}), which converts all of them"
-    return (
-        f"SELECT unit_of({name}), SUM(to_number({name})) ... GROUP BY unit_of({name}), "
-        f"or to_number({name}) with WHERE unit_of({name}) = {units[0].name!r}"
-    )
 
 
 def describe_reading(name: str, amount: str, decimal: Sign | None, *, is_unclear: bool) -> str:

@@ -15,8 +15,9 @@ from functools import partial
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from hachi.tools._amounts import describe_mix, find_unit_of, is_amount
+from hachi.tools._amounts import is_amount
 from hachi.tools._select_items import WORD
+from hachi.tools._units import describe_mix
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -121,7 +122,9 @@ class _Sum:
         if not isinstance(value, (int, float)):
             return  # CASE leaves out what isn't meant here.
         self._values[value] += times
-        unit = find_unit_of(cell) if isinstance(cell, str) and is_amount(cell) else None
+        unit = (
+            self._reader.find_unit_of(cell) if isinstance(cell, str) and is_amount(cell) else None
+        )
         if unit:
             self._units[unit] += times
 
