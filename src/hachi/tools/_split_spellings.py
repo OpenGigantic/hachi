@@ -84,7 +84,7 @@ class _Spellings:
 
     def has(self, column: Column) -> bool:
         """Return whether a question names a column of texts."""
-        is_text = not (column.is_number or column.is_date or column.is_amount)
+        is_text = not (column.is_number or column.is_date or column.is_amount or column.is_code)
         return is_text and column.name.lower() in self._sql
 
     def learn(self, column: Column, cells: Iterator[Value]) -> None:

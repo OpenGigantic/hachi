@@ -208,4 +208,4 @@ def write_pattern(name: str) -> str:
         name: The column.
     """
     names = "|".join(map(re.escape, dict.fromkeys((name, name.replace('"', '""')))))
-    return rf"(?:\w+\s*\.\s*)?(?<![\w$])[\"`\[]?(?i:{names})[\"`\]]?(?![\w$])"
+    return rf"(?:\w+\s*\.\s*)?(?<![\w$])[\"`\[]?(?i:{names})[\"`\]]?(?![\w$]|\s*\()"

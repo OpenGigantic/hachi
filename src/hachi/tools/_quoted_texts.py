@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from hachi.tools._file_table import quote
 from hachi.tools._select_items import WORD, unquote
 
 if TYPE_CHECKING:
+    import re
     from collections.abc import Iterator, Sequence
 
 _BETWEEN_VALUES = frozenset(
@@ -50,12 +49,6 @@ class QuotedText:
 class _Bracket:
     function: str = ""
     form: str = ""
-
-
-def write_name_pattern(name: str) -> str:
-    """Return a pattern for the name of a column in a question, also with its table in front."""
-    bare = rf"(?<![\w'\"]){re.escape(name)}(?![\w'\"(])"
-    return rf"(?:\w+\s*\.\s*)?(?:{re.escape(quote(name))}|{bare})"
 
 
 def read_quoted_texts(sql: str) -> Iterator[QuotedText]:

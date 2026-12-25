@@ -10093,3 +10093,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The name stands for its form.
 - Avoid: Test each rule about an expression with its name in an outer question, in `HAVING`, and in `CASE`.
 - Locked by: `test_a_month_can_have_a_name` in `tests/unit/tools/test_other_meanings.py`.
+
+### BB-958: The newest version was an old one, and two positions were one
+
+- Symptom: In a list of releases, 3.9 was newer than 3.11.
+  In a bill of quantities, `GROUP BY pos` added up the costs of 1.1 and 1.10, and `pos = '1.10'` found both.
+- Root cause: Versions were sorted letter by letter, and a column of positions counted as numbers, in which 1.1 and 1.10 are the same.
+- Fix: Such columns go by the parts between their points.
+  A column holds versions by its name, and positions by its name or by its order, for example if 1.10 follows on 1.9.
+  `pos = 1.10` without quotes is sent back, because SQLite reads 1.1 there.
+  This also changed two cases of `test_what_is_no_column_of_other_dates_is_sorted_as_text`, which had versions in the order of their letters: `test_versions_are_not_sorted_as_dates` has them in the right one.
+- Avoid: When a value isn't a number or a date, ask what its order is before it becomes a text.
+- Locked by: `test_the_parts_of_a_code_give_its_order`, `test_a_code_without_quotes_is_no_code`, `test_prices_stay_numbers`, and `test_the_order_of_codes` in `tests/unit/tools/test_dotted_numbers.py`, and `test_versions_are_not_sorted_as_dates` in `tests/unit/tools/test_dates_in_files.py`.

@@ -5,7 +5,11 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from hachi.tools._amount_conditions import find_misleading_condition, find_number_in_quotes
+from hachi.tools._amount_conditions import (
+    find_misleading_condition,
+    find_number_in_quotes,
+    write_pattern,
+)
 from hachi.tools._amount_questions import find_wrong_amounts
 from hachi.tools._file_table import quote
 from hachi.tools._line_questions import find_split_table
@@ -40,6 +44,10 @@ _OTHER_NAME = (
     "unit_of(...) gives {name!r} for these amounts, so {text!r} is none of its values. Write "
     "{name!r} there."
 )
+_NOT_IN_QUOTES = (
+    "{name} has codes such as {code!r}, and for SQLite, {number} without quotes is a number, in "
+    "which 1.1 and 1.10 are the same. Write it as a text: '{number}'."
+)
 _TAKES_MODIFIERS = frozenset({"date", "time", "datetime", "julianday", "unixepoch"})
 _IN_PLACE_OF_A_CAST = {"DATE": "date(to_date(...))", "TIME": "time(to_date(...))"}
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
@@ -71,6 +79,7 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     reads_lines = LINES in finding.used_line_tables and finding.tables
     mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
     mistake = mistake or _find_other_unit(finding) or find_truth_value(db, finding)
+    mistake = mistake or _find_code_without_quotes(finding)
     mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
     mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
     mistake = mistake or find_cut_clock(finding.sql, columns)
@@ -115,4 +124,21 @@ def _find_unknown_modifier(db: sqlite3.Connection, sql: str) -> str:
         ask = f"SELECT COALESCE({each.inside}('2026-01-01', ?1), {each.inside}(1767225600, ?1))"  # noqa: S608 (a known function)
         if db.execute(ask, (each.text,)).fetchone() == (None,):
             return _NO_MODIFIER.format(text=each.text, function=each.inside)
+    return ""
+
+
+def _find_code_without_quotes(finding: Finding) -> str:
+    """Return what to change in ``pos = 1.10``, which finds 1.1, or an empty text."""
+    code = _NOT_NAMES.sub("''", finding.sql)
+    for table in finding.used_tables:
+        for column in table.columns:
+            if not column.is_code:
+                continue
+            name, number = write_pattern(column.name), r"(?P<number>[0-9]+\.[0-9]+)(?![\w.])"
+            found = re.search(rf"{name}\s*(?:[<>=!]+|between)\s*{number}", code, re.IGNORECASE)
+            found = found or re.search(rf"{number}\s*[<>=!]+\s*{name}", code, re.IGNORECASE)
+            if found:
+                return _NOT_IN_QUOTES.format(
+                    name=column.name, code=column.dotted.example, number=found["number"]
+                )
     return ""

@@ -20,6 +20,7 @@ from hachi.tools._amounts import (
     read_unit,
 )
 from hachi.tools._dates import DateFinder
+from hachi.tools._dotted_numbers import DottedFinder
 from hachi.tools._parts_of_amounts import describe_clock
 from hachi.tools._units import describe_conversion
 
@@ -141,6 +142,7 @@ class Column:
     different_words: set[str] = field(default_factory=set)
     odd: int = 0  # How many have digits, but are no amount, such as 12a and 180 bol.
     dates: DateFinder = field(default_factory=DateFinder)
+    dotted: DottedFinder = field(default_factory=DottedFinder)
 
     def add(self, cell: str) -> None:
         """Count a cell, which has no spaces around it."""
@@ -148,6 +150,7 @@ class Column:
             self.gaps.add(cell.lower())
             return
         self.values += 1
+        self.dotted.add(cell)
         if NUMBER.fullmatch(cell):
             self.numbers += 1
             if "." in cell:
@@ -265,7 +268,9 @@ class Column:
         """
         self.name = name
         self.is_named_version = bool(_VERSION.search(name))
-        self.is_code = self.points > 0 and self.is_named_version
+        self.is_code = not self.is_date and self.dotted.are_codes(
+            name, is_version=self.is_named_version, has_points=self.points > 0
+        )
         usual: Sign = "," if separator == ";" or signs == {","} else "."
         if usual == "," and 0 < self.points == self.groups and signs != {"."}:
             self.amount, self.amounts, self.numbers = self.grouped, self.numbers, 0
@@ -291,8 +296,9 @@ class Column:
         if self.is_date and self.dates.example:
             use = self.dates.advise(name)
             return f"{name} (dates; to sort, compare, or calculate use {use})"
-        if self.is_number:
-            return f"{name} (number)"
+        if self.is_number or (self.is_code and self.dotted.example):
+            codes = f"codes such as {self.dotted.example!r}, sorted by their parts"
+            return f"{name} ({'number' if self.is_number else codes})"
         if self.is_amount:
             return f"{name} (amounts, sorted by their value; to calculate use {self.advise()})"
         if self.numbers and not self.is_code:
@@ -321,6 +327,8 @@ def choose_kind(column: Column) -> str:
     """Return what SQLite is told about a column when its table is made."""
     if column.is_number:
         return "NUMERIC"
+    if column.is_code:
+        return "TEXT COLLATE parts"
     return "TEXT COLLATE amount" if column.is_amount else "TEXT"
 
 

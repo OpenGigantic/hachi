@@ -18,6 +18,7 @@ from hachi.tools._cut_dates import find_cut_dates
 from hachi.tools._date_questions import find_misread_dates
 from hachi.tools._dates import DateReader
 from hachi.tools._dates_for_sqlite import find_unread_dates
+from hachi.tools._dotted_numbers import compare_parts
 from hachi.tools._dropped_rests import find_dropped_rests
 from hachi.tools._empty_cells_first import find_empty_cells_first
 from hachi.tools._file_table import (
@@ -319,6 +320,7 @@ class _Desk:
     def __post_init__(self) -> None:
         self.dates.add_to(self.db)
         self.db.create_collation("amount", self.amounts.compare)
+        self.db.create_collation("parts", compare_parts)
         for count in (1, 2, 3):
             self.db.create_function("to_number", count, self.amounts.to_number)
         self.db.create_function("unit_of", 1, self.amounts.unit_of)

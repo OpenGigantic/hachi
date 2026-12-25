@@ -83,7 +83,7 @@ def _is_compared(each: QuotedText) -> bool:
 
 
 def _holds_texts(column: Column) -> bool:
-    return not (column.is_number or column.is_date)
+    return not (column.is_number or column.is_date or column.is_code)
 
 
 def _find_never(each: QuotedText) -> str:

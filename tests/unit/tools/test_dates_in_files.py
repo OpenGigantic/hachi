@@ -218,8 +218,6 @@ def test_a_word_among_the_dates_does_not_come_last(ask: Ask) -> None:
 @pytest.mark.parametrize(
     ("column", "cells"),
     [
-        ("release", ("3.10.12", "3.9.8", "3.10.2")),
-        ("version", ("13.2.24", "13.1.12", "9.4.10")),
         ("d", ("28/02/2026", "2/28/2026", "3/4/2026")),
         ("d", ("2026-02-28", "2026-03-05", "2025-12-17")),
     ],
@@ -227,9 +225,20 @@ def test_a_word_among_the_dates_does_not_come_last(ask: Ask) -> None:
 def test_what_is_no_column_of_other_dates_is_sorted_as_text(
     ask: Ask, column: str, cells: tuple[str, ...]
 ) -> None:
-    """Versions, contradicting dates, and sorted dates keep the order of their letters."""
+    """Contradicting dates and sorted dates keep the order of their letters."""
     text = f"{column}\n" + "".join(f"{cell}\n" for cell in cells)
     assert ask(text, f"SELECT {column} FROM data ORDER BY {column}") == " / ".join(sorted(cells))
+
+
+@pytest.mark.parametrize(
+    ("column", "rows"),
+    [("release", "3.9.8 / 3.10.2 / 3.10.12"), ("version", "9.4.10 / 13.1.12 / 13.2.24")],
+)
+def test_versions_are_not_sorted_as_dates(ask: Ask, column: str, rows: str) -> None:
+    """They go by their parts. As dates, 9.4.10 would be a day in 2010."""
+    text = "\n".join([column, *reversed(rows.split(" / "))]) + "\n"
+
+    assert ask(text, f"SELECT {column} FROM data ORDER BY {column}") == rows
 
 
 @pytest.mark.parametrize(

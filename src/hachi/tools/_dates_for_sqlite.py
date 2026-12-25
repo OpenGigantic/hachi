@@ -10,10 +10,10 @@ import re
 import sqlite3
 from typing import TYPE_CHECKING, NamedTuple
 
+from hachi.tools._amount_conditions import write_pattern
 from hachi.tools._dates import write_out_date
 from hachi.tools._file_table import quote, show_name
 from hachi.tools._parts_of_amounts import read_whole
-from hachi.tools._quoted_texts import write_name_pattern
 from hachi.tools._second_answer import IS_RANDOM, are_same, show_rows
 
 if TYPE_CHECKING:
@@ -91,7 +91,7 @@ def _read_calls(sql: str) -> Iterator[_Call]:
 
 def _names(inside: str, column: Column) -> bool:
     code = _IN_QUOTES.sub("''", inside)
-    return bool(re.search(write_name_pattern(column.name), code, re.IGNORECASE))
+    return bool(re.search(write_pattern(column.name), code, re.IGNORECASE))
 
 
 def _find_unread(
@@ -102,9 +102,7 @@ def _find_unread(
         return ()
     inside = call.inside
     for column in columns:
-        inside = re.sub(
-            write_name_pattern(column.name), quote(column.name), inside, flags=re.IGNORECASE
-        )
+        inside = re.sub(write_pattern(column.name), quote(column.name), inside, flags=re.IGNORECASE)
     names = ", ".join(quote(column.name) for column in columns)
     have_digits = " AND ".join(f"{quote(column.name)} {_HAS_A_DIGIT}" for column in columns)
     sql = (
@@ -141,7 +139,7 @@ def _find_other_zones(db: sqlite3.Connection, finding: Finding, calls: list[_Cal
     for column in columns:
         if len(column.dates.offsets) < len(("+01:00", "+02:00")):
             continue
-        name, sql, shown = write_name_pattern(column.name), finding.sql, ""
+        name, sql, shown = write_pattern(column.name), finding.sql, ""
         alone = re.compile(
             rf"(?:'[^']*'\s*,)?\s*(?P<time>to_date\s*\(\s*{name}\s*\)|{name})\s*", re.IGNORECASE
         )

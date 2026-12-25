@@ -9,8 +9,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from hachi.tools._amount_conditions import write_pattern
 from hachi.tools._file_table import quote, show_name
-from hachi.tools._quoted_texts import write_name_pattern
 
 if TYPE_CHECKING:
     import sqlite3
@@ -42,7 +42,7 @@ def find_truth_value(db: sqlite3.Connection, finding: Finding) -> str:
         for column in table.columns:
             if column.numbers or column.is_date or column.amount:
                 continue
-            name = write_name_pattern(column.name)
+            name = write_pattern(column.name)
             is_true = _search(_IS_TRUE, name, code)
             if not is_true and not _search(f"{_IS_ONE}|{_IS_BARE}", name, code):
                 continue
