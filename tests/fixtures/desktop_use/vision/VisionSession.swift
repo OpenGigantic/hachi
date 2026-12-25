@@ -46,6 +46,39 @@ struct WindowSummary: Codable, Equatable {
     let bounds: WindowRect
 }
 
+struct DisplaySummary: Codable, Equatable {
+    let displayId: UInt32
+    let isMain: Bool
+    let backingScale: Double
+    let bounds: WindowRect
+}
+
+@MainActor
+func listActiveDisplays() -> [DisplaySummary] {
+    let mainID = CGMainDisplayID()
+    let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+    var results: [DisplaySummary] = []
+    for screen in NSScreen.screens {
+        guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            continue
+        }
+        let did = CGDirectDisplayID(num.uint32Value)
+        let cgRect = CGRect(
+            x: screen.frame.origin.x,
+            y: primaryHeight - screen.frame.maxY,
+            width: screen.frame.width,
+            height: screen.frame.height
+        )
+        results.append(DisplaySummary(
+            displayId: did,
+            isMain: did == mainID,
+            backingScale: Double(screen.backingScaleFactor),
+            bounds: WindowRect(cgRect: cgRect)
+        ))
+    }
+    return results
+}
+
 func listVisibleAppWindows(ownerContains: String? = nil) -> [WindowSummary] {
     guard let list = CGWindowListCopyWindowInfo(
         [.optionOnScreenOnly, .excludeDesktopElements],
@@ -86,6 +119,8 @@ func listVisibleAppWindows(ownerContains: String? = nil) -> [WindowSummary] {
 struct VisionObservationRecord {
     let id: UUID
     let frameGeneration: UInt64
+    let scope: CaptureScope
+    let displayID: CGDirectDisplayID?
     let mode: CaptureMode
     let imageFormat: ImageFormat
     let image: CGImage
@@ -95,6 +130,7 @@ struct VisionObservationRecord {
     let windowBounds: WindowRect
     let backingScale: Double
     let captureScale: Double
+    let maxDimension: Int?
     let observedAtNs: UInt64
     let captureMs: Double
     let encodeMs: Double
@@ -270,6 +306,8 @@ final class VisionDesktopSession {
 
     private var scWindow: SCWindow?
     private var warmStream: WarmWindowStream?
+    private var warmStreamScope: CaptureScope = .window
+    private var warmStreamDisplayID: CGDirectDisplayID?
     private var warmStreamScale: Double = 0
     private var warmStreamMaxDim: Int?
     private var frameGeneration: UInt64 = 0
@@ -415,6 +453,7 @@ final class VisionDesktopSession {
 
     private func ensureWarmStream(scale: Double, maxDimension: Int? = nil) async throws -> WarmWindowStream {
         if let existing = warmStream,
+           warmStreamScope == .window,
            abs(warmStreamScale - scale) < 0.001,
            warmStreamMaxDim == maxDimension
         {
@@ -428,9 +467,116 @@ final class VisionDesktopSession {
         let stream = WarmWindowStream(window: win, captureScale: scale, maxDimension: maxDimension)
         try await stream.start()
         warmStream = stream
+        warmStreamScope = .window
+        warmStreamDisplayID = nil
         warmStreamScale = scale
         warmStreamMaxDim = maxDimension
         return stream
+    }
+
+    private func ensureWarmDisplayStream(
+        displayID: CGDirectDisplayID,
+        scale: Double,
+        maxDimension: Int?
+    ) async throws -> (WarmWindowStream, SCDisplay) {
+        let (display, filter) = try await makeDisplayFilter(displayID: displayID)
+        if let existing = warmStream,
+           warmStreamScope == .display,
+           warmStreamDisplayID == display.displayID,
+           abs(warmStreamScale - scale) < 0.001,
+           warmStreamMaxDim == maxDimension
+        {
+            return (existing, display)
+        }
+        if let old = warmStream {
+            await old.stop()
+            warmStream = nil
+        }
+        let stream = WarmWindowStream(
+            filter: filter,
+            logicalSize: display.frame.size,
+            captureScale: scale,
+            maxDimension: maxDimension,
+            ignoreWindowShadows: false
+        )
+        try await stream.start()
+        warmStream = stream
+        warmStreamScope = .display
+        warmStreamDisplayID = display.displayID
+        warmStreamScale = scale
+        warmStreamMaxDim = maxDimension
+        return (stream, display)
+    }
+
+    func observeDisplay(
+        mode: CaptureMode,
+        displayID: CGDirectDisplayID? = nil,
+        captureScale: Double? = nil,
+        imageFormat: ImageFormat = .jpeg,
+        jpegQuality: Double = 0.80,
+        maxDimension: Int? = 1440
+    ) async throws -> VisionObservationRecord {
+        try ensureCapturePermission()
+        let targetID = displayID ?? CGMainDisplayID()
+        let displays = listActiveDisplays()
+        let summary = displays.first(where: { $0.displayId == targetID }) ?? displays.first
+        let backingScale = summary?.backingScale ?? Double(NSScreen.main?.backingScaleFactor ?? 2.0)
+        let scale = captureScale ?? min(backingScale, 1.5)
+
+        let frame: CapturedFrame
+        let resolvedDisplay: SCDisplay
+        switch mode {
+        case .onDemand:
+            let (display, filter) = try await makeDisplayFilter(displayID: targetID)
+            resolvedDisplay = display
+            captureSequence &+= 1
+            frame = try await captureOnDemand(
+                filter: filter,
+                logicalSize: display.frame.size,
+                captureScale: scale,
+                sequence: captureSequence,
+                maxDimension: maxDimension,
+                ignoreWindowShadows: false
+            )
+        case .warmStream:
+            let (stream, display) = try await ensureWarmDisplayStream(
+                displayID: targetID,
+                scale: scale,
+                maxDimension: maxDimension
+            )
+            resolvedDisplay = display
+            frame = try stream.latestFrame()
+        }
+
+        let bounds = summary?.bounds ?? WindowRect(cgRect: resolvedDisplay.frame)
+        let id = UUID()
+        let imageURL = scratchDir.appendingPathComponent("disp_\(id.uuidString).\(imageFormat.fileExtension)")
+        let encoded = try writeImage(frame.image, to: imageURL, format: imageFormat, jpegQuality: jpegQuality)
+        frameGeneration &+= 1
+        physicalMonitor.arm()
+
+        let record = VisionObservationRecord(
+            id: id,
+            frameGeneration: frameGeneration,
+            scope: .display,
+            displayID: resolvedDisplay.displayID,
+            mode: mode,
+            imageFormat: imageFormat,
+            image: frame.image,
+            imageWidth: frame.image.width,
+            imageHeight: frame.image.height,
+            imageBytes: encoded.byteCount,
+            windowBounds: bounds,
+            backingScale: backingScale,
+            captureScale: scale,
+            maxDimension: maxDimension,
+            observedAtNs: DispatchTime.now().uptimeNanoseconds,
+            captureMs: frame.captureDurationMs,
+            encodeMs: encoded.encodeMs,
+            imagePath: imageURL.path
+        )
+        activeObservation = record
+        return record
     }
 
     func benchmarkCapturePaths(samples: Int = 30, warmup: Int = 5, captureScale: Double? = nil) async throws -> CaptureBenchmarkReport {
@@ -520,6 +666,8 @@ final class VisionDesktopSession {
         let record = VisionObservationRecord(
             id: id,
             frameGeneration: frameGeneration,
+            scope: .window,
+            displayID: nil,
             mode: mode,
             imageFormat: imageFormat,
             image: frame.image,
@@ -529,6 +677,7 @@ final class VisionDesktopSession {
             windowBounds: bounds,
             backingScale: backingScale,
             captureScale: scale,
+            maxDimension: maxDimension,
             observedAtNs: DispatchTime.now().uptimeNanoseconds,
             captureMs: frame.captureDurationMs,
             encodeMs: encoded.encodeMs,
@@ -556,6 +705,17 @@ final class VisionDesktopSession {
         if now - obs.observedAtNs > observationTTLNs {
             throw VisionRefusal.staleObservation
         }
+        if obs.scope == .display {
+            let targetID = obs.displayID ?? CGMainDisplayID()
+            guard let liveDisplay = listActiveDisplays().first(where: { $0.displayId == targetID }),
+                  liveDisplay.bounds == obs.windowBounds,
+                  abs(liveDisplay.backingScale - obs.backingScale) <= 0.001
+            else {
+                frameGeneration &+= 1
+                throw VisionRefusal.staleObservation
+            }
+            return obs
+        }
         try ensureFrontmost()
 
         guard let liveRect = currentCGWindowBounds(windowID: windowID) else {
@@ -570,14 +730,31 @@ final class VisionDesktopSession {
     }
 
     private func grabPreDispatchFrame(for obs: VisionObservationRecord) async throws -> (CapturedFrame, WarmWindowStream?) {
-        if obs.mode == .warmStream, let stream = warmStream, abs(warmStreamScale - obs.captureScale) < 0.001 {
+        if obs.mode == .warmStream,
+           let stream = warmStream,
+           warmStreamScope == obs.scope,
+           abs(warmStreamScale - obs.captureScale) < 0.001
+        {
             return (try stream.latestFrame(), stream)
+        }
+        if obs.scope == .display {
+            let (display, filter) = try await makeDisplayFilter(displayID: obs.displayID ?? CGMainDisplayID())
+            let frame = try await captureOnDemand(
+                filter: filter,
+                logicalSize: display.frame.size,
+                captureScale: obs.captureScale,
+                sequence: captureSequence &+ 1,
+                maxDimension: obs.maxDimension,
+                ignoreWindowShadows: false
+            )
+            return (frame, nil)
         }
         let win = try await resolveSCWindow()
         let frame = try await captureOnDemand(
             window: win,
             captureScale: obs.captureScale,
-            sequence: captureSequence &+ 1
+            sequence: captureSequence &+ 1,
+            maxDimension: obs.maxDimension
         )
         return (frame, nil)
     }
@@ -606,7 +783,7 @@ final class VisionDesktopSession {
             imageHeight: obs.imageHeight,
             windowBounds: obs.windowBounds
         )
-        if isPointOccluded(windowID: windowID, desktopPoint: desktopPoint) {
+        if obs.scope == .window && isPointOccluded(windowID: windowID, desktopPoint: desktopPoint) {
             throw VisionRefusal.targetOccluded
         }
 
@@ -711,7 +888,7 @@ final class VisionDesktopSession {
             imageHeight: obs.imageHeight,
             windowBounds: obs.windowBounds
         )
-        if isPointOccluded(windowID: windowID, desktopPoint: startPt) {
+        if obs.scope == .window && isPointOccluded(windowID: windowID, desktopPoint: startPt) {
             throw VisionRefusal.targetOccluded
         }
         try executor.drag(from: startPt, to: endPt, steps: steps) { [physicalMonitor] in
@@ -737,7 +914,7 @@ final class VisionDesktopSession {
             imageHeight: obs.imageHeight,
             windowBounds: obs.windowBounds
         )
-        if isPointOccluded(windowID: windowID, desktopPoint: pt) {
+        if obs.scope == .window && isPointOccluded(windowID: windowID, desktopPoint: pt) {
             throw VisionRefusal.targetOccluded
         }
         try executor.scroll(at: pt, deltaX: deltaX, deltaY: deltaY)

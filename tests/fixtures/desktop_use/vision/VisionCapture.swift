@@ -19,6 +19,11 @@ enum CaptureMode: String, Codable {
     case warmStream = "warm_stream"
 }
 
+enum CaptureScope: String, Codable {
+    case window
+    case display
+}
+
 enum ImageFormat: String, Codable {
     case png
     case jpeg
@@ -103,15 +108,33 @@ func findSCWindow(windowID: CGWindowID) async throws -> SCWindow {
     return match
 }
 
-func makeWindowStreamConfiguration(
-    window: SCWindow,
+func makeDisplayFilter(displayID: CGDirectDisplayID) async throws -> (SCDisplay, SCContentFilter) {
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    guard let display = content.displays.first(where: { $0.displayID == displayID })
+        ?? content.displays.first
+    else {
+        throw CaptureError.windowNotFound
+    }
+    let selfPID = getpid()
+    let excludedApps = content.applications.filter { $0.processID == selfPID }
+    let filter = SCContentFilter(
+        display: display,
+        excludingApplications: excludedApps,
+        exceptingWindows: []
+    )
+    return (display, filter)
+}
+
+func makeStreamConfiguration(
+    logicalSize: CGSize,
     captureScale: Double,
     fps: Int32 = 30,
-    maxDimension: Int? = nil
+    maxDimension: Int? = nil,
+    ignoreWindowShadows: Bool = true
 ) -> SCStreamConfiguration {
     let config = SCStreamConfiguration()
-    var width = Double(window.frame.width) * captureScale
-    var height = Double(window.frame.height) * captureScale
+    var width = Double(logicalSize.width) * captureScale
+    var height = Double(logicalSize.height) * captureScale
     if let cap = maxDimension, cap > 0 {
         let longest = max(width, height)
         if longest > Double(cap) {
@@ -124,25 +147,42 @@ func makeWindowStreamConfiguration(
     config.height = max(1, Int(height.rounded()))
     config.pixelFormat = kCVPixelFormatType_32BGRA
     config.showsCursor = false
-    config.ignoreShadowsSingleWindow = true
+    config.ignoreShadowsSingleWindow = ignoreWindowShadows
     config.scalesToFit = true
     config.queueDepth = 3
     config.minimumFrameInterval = CMTime(value: 1, timescale: fps)
     return config
 }
 
-func captureOnDemand(
+func makeWindowStreamConfiguration(
     window: SCWindow,
     captureScale: Double,
-    sequence: UInt64,
+    fps: Int32 = 30,
     maxDimension: Int? = nil
+) -> SCStreamConfiguration {
+    makeStreamConfiguration(
+        logicalSize: window.frame.size,
+        captureScale: captureScale,
+        fps: fps,
+        maxDimension: maxDimension,
+        ignoreWindowShadows: true
+    )
+}
+
+func captureOnDemand(
+    filter: SCContentFilter,
+    logicalSize: CGSize,
+    captureScale: Double,
+    sequence: UInt64,
+    maxDimension: Int? = nil,
+    ignoreWindowShadows: Bool = true
 ) async throws -> CapturedFrame {
     let started = DispatchTime.now().uptimeNanoseconds
-    let filter = SCContentFilter(desktopIndependentWindow: window)
-    let config = makeWindowStreamConfiguration(
-        window: window,
+    let config = makeStreamConfiguration(
+        logicalSize: logicalSize,
         captureScale: captureScale,
-        maxDimension: maxDimension
+        maxDimension: maxDimension,
+        ignoreWindowShadows: ignoreWindowShadows
     )
     let image = try await SCScreenshotManager.captureImage(
         contentFilter: filter,
@@ -158,7 +198,23 @@ func captureOnDemand(
     )
 }
 
-/// Maintains a single warm SCStream and retains only the latest frame in memory.
+func captureOnDemand(
+    window: SCWindow,
+    captureScale: Double,
+    sequence: UInt64,
+    maxDimension: Int? = nil
+) async throws -> CapturedFrame {
+    try await captureOnDemand(
+        filter: SCContentFilter(desktopIndependentWindow: window),
+        logicalSize: window.frame.size,
+        captureScale: captureScale,
+        sequence: sequence,
+        maxDimension: maxDimension,
+        ignoreWindowShadows: true
+    )
+}
+
+/// Maintains a single warm SCStream (window or full display) and retains only the latest frame in memory.
 final class WarmWindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private struct Slot {
         var image: CGImage?
@@ -170,24 +226,44 @@ final class WarmWindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unche
     private let queue = DispatchQueue(label: "org.opengigantic.hachi.vision.stream", qos: .userInteractive)
     private let slot = OSAllocatedUnfairLock(initialState: Slot())
     private var stream: SCStream?
-    private let window: SCWindow
+    private let filter: SCContentFilter
+    private let logicalSize: CGSize
     private let captureScale: Double
     private let maxDimension: Int?
+    private let ignoreWindowShadows: Bool
 
-    init(window: SCWindow, captureScale: Double, maxDimension: Int? = nil) {
-        self.window = window
+    init(
+        filter: SCContentFilter,
+        logicalSize: CGSize,
+        captureScale: Double,
+        maxDimension: Int? = nil,
+        ignoreWindowShadows: Bool = true
+    ) {
+        self.filter = filter
+        self.logicalSize = logicalSize
         self.captureScale = captureScale
         self.maxDimension = maxDimension
+        self.ignoreWindowShadows = ignoreWindowShadows
         super.init()
     }
 
+    convenience init(window: SCWindow, captureScale: Double, maxDimension: Int? = nil) {
+        self.init(
+            filter: SCContentFilter(desktopIndependentWindow: window),
+            logicalSize: window.frame.size,
+            captureScale: captureScale,
+            maxDimension: maxDimension,
+            ignoreWindowShadows: true
+        )
+    }
+
     func start() async throws {
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        let config = makeWindowStreamConfiguration(
-            window: window,
+        let config = makeStreamConfiguration(
+            logicalSize: logicalSize,
             captureScale: captureScale,
             fps: 30,
-            maxDimension: maxDimension
+            maxDimension: maxDimension,
+            ignoreWindowShadows: ignoreWindowShadows
         )
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
