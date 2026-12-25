@@ -139,7 +139,7 @@ class Column:
     gaps: set[str] = field(default_factory=set)  # The texts in its cells without a value.
     words: int = 0  # How many cells have no digit, such as TBD.
     different_words: set[str] = field(default_factory=set)
-    has_mixed_cells: bool = False  # Whether some have digits, but are no amount, such as 12a.
+    odd: int = 0  # How many have digits, but are no amount, such as 12a and 180 bol.
     dates: DateFinder = field(default_factory=DateFinder)
 
     def add(self, cell: str) -> None:
@@ -157,12 +157,12 @@ class Column:
             return
         if self.values <= _CELLS_TO_LOOK_AT or not self.dates.is_empty:
             self.dates.add(cell)
-        if not self.has_mixed_cells:
+        if self.values <= _CELLS_TO_LOOK_AT or not self.has_mixed_cells:
             is_word = not any(map(str.isdigit, cell))
             self.words += is_word
             if is_word and len(self.different_words) < _MOST_WORDS:
                 self.different_words.add(cell)
-            self.has_mixed_cells = not is_word and not is_amount(cell)
+            self.odd += not is_word and not is_amount(cell)
         if self.values <= _CELLS_TO_LOOK_AT:
             self._look_at(cell)
         else:
@@ -178,6 +178,11 @@ class Column:
             self.amount = self.amount or cell
         if not self.date and DATE.search(cell):
             self.date = cell
+
+    @property
+    def has_mixed_cells(self) -> bool:
+        """Whether many of them have digits, but are no amount, such as 12a."""
+        return self.odd > self.values * (1 - _MOSTLY) or self.writing.is_named_only
 
     @property
     def is_number(self) -> bool:
@@ -224,10 +229,14 @@ class Column:
 
     @property
     def has_words(self) -> bool:
-        """Whether it holds numbers or amounts, and fewer words, such as TBD in most cells."""
-        amounts = self.values - self.words
-        has_few = self.words <= amounts or len(self.different_words) < min(amounts, _MOST_WORDS)
-        return self.seems_a_number and not self.has_mixed_cells and self.words > 0 and has_few
+        """Whether it holds numbers or amounts, and fewer words, such as TBD in most cells.
+
+        A few cells like ``180 bol.`` count as words, too.
+        """
+        others = self.words + self.odd
+        amounts = self.values - others
+        has_few = others <= amounts or len(self.different_words) < min(amounts, _MOST_WORDS)
+        return self.seems_a_number and not self.has_mixed_cells and others > 0 and has_few
 
     @property
     def signs(self) -> set[Sign]:
@@ -258,7 +267,6 @@ class Column:
         self.decimal = self.writing.find_decimal(usual if is_known else None)
         if self.numbers:
             self.writing.units[None] += self.numbers
-        self.has_mixed_cells = self.has_mixed_cells or self.writing.is_named_only
         if self.writing.mixes_measures or self.writing.is_named_only:
             self.amount, self.amounts = "", 0
 

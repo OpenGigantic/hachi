@@ -9831,3 +9831,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Collect such a list from texts that others write, and count what is missing.
   Look at each short spelling for a second meaning: SEK is no second, and Box can be a name.
 - Locked by: `test_the_amounts_of_many_languages_are_read` and `test_names_with_a_number_stay_texts` in `tests/unit/tools/test_units_of_many_languages.py`.
+
+### BB-932: One odd cell switched off the checks of a column
+
+- Symptom: The event with the most tickets sold was one with 96, although another one had 400.
+  One of 20 cells was `180 bol.`, and that isn't a number that `query_file` can read.
+- Root cause: A column with a cell that has digits, but no amount, counted as a column of names such as the room 12a.
+  So SQLite compared its numbers letter by letter, and nothing said so.
+- Fix: Up to a tenth of the cells can be like that.
+  They are treated like TBD in a calculation, and `to_number` names them.
+  When a question counts the values, they count.
+- Avoid: Don't let one cell decide about a column.
+  Real tables have a note in a cell here and there.
+- Locked by: `test_an_odd_cell_does_not_change_the_order` and `test_an_odd_cell_is_a_value` in `tests/unit/tools/test_odd_cells_among_numbers.py`.

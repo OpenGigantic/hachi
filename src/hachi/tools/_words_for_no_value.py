@@ -91,7 +91,7 @@ def _has_words_for_no_value(column: Column) -> bool:
         return True
     has_measures = bool(column.amount or column.points)
     is_rare = column.words * _RARELY <= column.values and len(column.different_words) < _RARELY
-    return column.has_words and (has_measures or is_rare)
+    return column.has_words and column.words > 0 and (has_measures or is_rare)
 
 
 def _show_a_word(rows: Iterable[tuple[object, ...]], words: Iterable[set[str]]) -> bool:
