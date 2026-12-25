@@ -277,6 +277,7 @@ Until 1.0, a minor version can include breaking changes.
 - After you make Hachi forget something, an earlier answer that said it in other words no longer brings it back, and Hachi checks past messages that may say it too.
 - A fact that you tell Hachi is saved once, no longer in two wordings.
 - A fact about someone whose name you didn't give goes to a file such as `people/sister.og`, no longer to `people/the.og`.
+- If files can't be deleted, the model no longer refuses to delete a reminder or a memory.
 - An answer that begins with words such as `[CANCELLED]` or `[INCOMPLETE]` is an answer like any other, not a stopped task.
 - The plain terminal chat (`hachi run --repl`) says why an answer stopped and what to do, instead of printing a marker such as `[INCOMPLETE]`.
 - Commands refuse values that can't work instead of saving them: `hachi config-set` an empty model, 0 tokens, or something that isn't an address, `hachi schedule add` an unknown or incomplete delivery, `hachi setup` an unknown tier, and `hachi set` an empty value.

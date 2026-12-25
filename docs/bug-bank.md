@@ -9787,3 +9787,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The further lines of a fact are indented in the block, and a fact is compared with all of its lines.
 - Avoid: If a text is taken apart again later, write it so that its parts can be told apart.
 - Locked by: `test_a_fact_with_several_lines_that_changed_leaves_the_block` and `test_a_new_fact_with_several_lines_is_shown_whole` in `tests/unit/core/test_memory_snapshot.py`.
+
+### BB-928: A model said that it isn't allowed to delete a reminder
+
+- Symptom: "Drop the one for the plants" was refused in about one of three tries of the same chat.
+  The model named the device permissions as the reason, without calling a tool.
+- Root cause: The system prompt said "Delete Operations: DISABLED" if files can't be deleted.
+  Haiku 5.5 took that for a ban on deleting anything.
+- Fix: The line speaks of deleting files, and says that reminders and memories can still be deleted.
+- Avoid: Name what a ban is about in its first words, and what it isn't about.
+  Send a request that went wrong again, 30 times with each wording, before you choose one.
+- Locked by: `test_the_ban_on_deleting_files_is_about_files_only` in `tests/test_permission_gate_hardening.py`.

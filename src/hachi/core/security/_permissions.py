@@ -856,7 +856,7 @@ class PermissionGate:
             lines.append("Terminal: DISABLED — do NOT use run_terminal_command")
 
         if not self._fs.allow_delete:
-            lines.append("Delete Operations: DISABLED — do NOT delete files")
+            lines.append("Deleting files: DISABLED (you can still delete reminders and memories)")
 
         lines.append(
             "If a tool returns '⛔ Permission Denied', do NOT retry. "

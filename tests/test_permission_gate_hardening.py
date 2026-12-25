@@ -415,3 +415,12 @@ def test_timeout_bound_long_running_command_is_terminated(tmp_path: Path) -> Non
 
     result = registry._tools["run_terminal_command"](command=command)
     assert "timed out" in result.lower()
+
+
+def test_the_ban_on_deleting_files_is_about_files_only(tmp_path: Path) -> None:
+    """BB-928: a model took it for a ban on deleting a reminder, too."""
+    prompt = PermissionGate(_write_permissions_file(tmp_path)).get_system_prompt_injection()
+
+    ban = next(line for line in prompt.splitlines() if "DISABLED" in line and "elet" in line)
+    assert ban.startswith("Deleting files: DISABLED")
+    assert "you can still delete reminders and memories" in ban
