@@ -1,9 +1,10 @@
-# Native decision module
+# Native extension module
 
-`native/` holds the optional Rust extension for Hachi's model response decision.
+`native/` holds the optional Rust extension for Hachi's model response decision and read-only ObjectGraph parser pilot.
 The host package, `hachi-og`, stays pure Python and works on its own.
-The `hachi-og-native` wheel contains the compiled `hachi_native` module.
+The `hachi-og-native` wheel contains the compiled `hachi_native` module (`choose_model_response_action` and `parse_og_str`).
 The host package stays on Python and does not load the native module by default.
+File reads, parser error handling, ranking, authoring, writes, and security-policy parsing stay in Python.
 
 ## Supported targets
 
