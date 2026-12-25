@@ -44,6 +44,16 @@ if TYPE_CHECKING:
         find_extractor,
     )
     from hachi.core.storage._migrations import apply_migrations
+    from hachi.core.storage._retention import (
+        MaintenancePolicy,
+        MaintenanceReport,
+        checkpoint_and_compact_sqlite,
+        prune_dead_letter_jobs,
+        prune_files_and_orphan_blobs,
+        prune_old_sessions,
+        prune_terminal_runs,
+        run_storage_maintenance,
+    )
 
 _EXPORTS = {
     "ChecksumError": "_atomic_io",
@@ -72,6 +82,14 @@ _EXPORTS = {
     "_build_extractor_chain": "_files",
     "find_extractor": "_files",
     "apply_migrations": "_migrations",
+    "MaintenancePolicy": "_retention",
+    "MaintenanceReport": "_retention",
+    "checkpoint_and_compact_sqlite": "_retention",
+    "prune_dead_letter_jobs": "_retention",
+    "prune_files_and_orphan_blobs": "_retention",
+    "prune_old_sessions": "_retention",
+    "prune_terminal_runs": "_retention",
+    "run_storage_maintenance": "_retention",
 }
 
 __all__ = [
@@ -84,6 +102,8 @@ __all__ = [
     "FilePipeline",
     "FileTooLargeError",
     "LocalStorageProvider",
+    "MaintenancePolicy",
+    "MaintenanceReport",
     "NoOpScanner",
     "RejectAllScanner",
     "ScanResult",
@@ -97,10 +117,16 @@ __all__ = [
     "atomic_write_chunks",
     "atomic_write_json",
     "atomic_write_text",
+    "checkpoint_and_compact_sqlite",
     "file_lock",
     "find_extractor",
+    "prune_dead_letter_jobs",
+    "prune_files_and_orphan_blobs",
+    "prune_old_sessions",
+    "prune_terminal_runs",
     "quarantine_corrupt_file",
     "resolve_scanner",
+    "run_storage_maintenance",
 ]
 
 if not TYPE_CHECKING:

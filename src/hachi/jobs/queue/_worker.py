@@ -1,6 +1,7 @@
 """Run queued jobs: the worker, the handler registry, and the resident thread."""
 
 import logging
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -334,6 +335,26 @@ class ResidentWorkerThread:
             )
         return steps
 
+    def _checkpoint_wal_stores(self) -> None:
+        """Run a best-effort passive WAL checkpoint after periodic retention sweeps (BB-374)."""
+        queue_conn = getattr(self._worker.queue, "_db_conn", None)
+        queue_lock = getattr(self._worker.queue, "_lock", None)
+        if queue_conn is not None and queue_lock is not None:
+            try:
+                with queue_lock:
+                    queue_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                logger.debug("RetentionSweep: jobs.db WAL checkpoint skipped", exc_info=True)
+        store = self._session_store
+        store_conn = getattr(store, "_conn", None)
+        store_lock = getattr(store, "_lock", None)
+        if store_conn is not None and store_lock is not None:
+            try:
+                with store_lock:
+                    store_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                logger.debug("RetentionSweep: sessions.db WAL checkpoint skipped", exc_info=True)
+
     def _do_sweep(self) -> None:
         """Run all retention-cleanup routines (BB-72).
 
@@ -346,3 +367,4 @@ class ResidentWorkerThread:
                     logger.info(pruned_message, n)
             except Exception:
                 logger.exception(error_message)
+        self._checkpoint_wal_stores()
