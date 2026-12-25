@@ -136,15 +136,19 @@ A saved table keeps every value that you didn't ask to change as it was.
 Amounts can be written as people write them, such as `1,200.50 €`, `1.200,50`, `Rs.12,500`, or `(300)` for money that was paid.
 Hachi sorts, compares, and adds them up by their value.
 
-- Weights, distances, times, and other common units work too.
+- Weights, distances, file sizes, and durations such as `1:30` and `1h 30min` work too.
   Hachi converts them where a column has several, such as `2 kg` and `500 g`.
+  It doesn't convert cups, stone, or degrees.
+- Dates can be written as `28.02.2026`, `2/28/2026`, or `28 Feb 2026`.
+  If all days in a file are below 13, say whether `3/4/2026` is in March or in April.
 - If a file doesn't tell whether `1.200` is 1200 or 1.2, say which one it is.
 - If a column has several currencies, ask for one total for each of them, because Hachi doesn't convert them there.
 
 Word, Excel, and PDF files can be read with the [`files` extra](configuration.md#optional-features-extras).
 Hachi doesn't write them: it saves a web page that Word opens, or a CSV file that Excel opens.
 
-Hachi keeps a copy of each file before it changes it, so you can ask it to undo the change.
+Hachi keeps a copy of each file before its file tools change it, so you can ask it to undo the change.
+A terminal command that changes a file, such as `cp` or `sed -i`, leaves no copy.
 What it may read and change depends on your [permission tier](#permissions--security-tiers).
 
 ## Switch model providers
