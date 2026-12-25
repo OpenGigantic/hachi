@@ -19,6 +19,17 @@ _PLACE = re.compile(
     r"article|paragraph|kapitel|abschnitt|artikel|punkt|ziffer|gliederung|rule)(?![^\W\d_])|\u00a7",
     re.IGNORECASE,
 )
+_VERSION = re.compile(
+    r"(?i:(?<![a-z])(?:versions?|releases?|ver)(?![a-z]))|(?<=[a-z])(?:Version|Release)(?![a-z])"
+)
+# The price of an item is no item, and a position in metres is no place in a list.
+_MEASURE = re.compile(
+    r"(?<![^\W\d_])(?:prices?|costs?|fees?|amounts?|totals?|sums?|values?|rates?|scores?|hours?|"
+    r"minutes?|seconds?|time|duration|length|width|height|depth|size|weight|distance|dose|count|"
+    r"preis|kosten|betrag|summe|wert|stunden|dauer|l\u00e4nge|breite|h\u00f6he|gewicht|menge|prix|"
+    r"precio|costo|mm|cm|m|km|g|kg|s|h|eur|usd)(?![^\W\d_])|[%\u20ac$\u00a3]"
+)
+_NEXT_WORD = re.compile(r"(?<=[a-z])(?=[A-Z])")  # In releasePrice.
 _BEFORE_A_RELEASE = re.compile(
     r"(?:rc|alpha|beta|dev|pre|preview|snapshot|nightly|canary)(?![a-z])|[ab](?=[0-9])"
 )
@@ -64,7 +75,7 @@ class DottedFinder:
 
     def _add_number(self, cell: str) -> None:
         points = cell.count(".")
-        self._is_deep |= points > 1
+        self._is_deep |= points > 1 and not _GROUPED.fullmatch(cell)
         if points <= 1:
             self._has_twins |= self._texts.setdefault(float(cell), cell) != cell
         if self._last and self._rises:
@@ -90,8 +101,17 @@ class DottedFinder:
         if self._has_letters or self._is_grouped:
             return False
         is_a_list = self._rises and self._falls
-        is_place = bool(_PLACE.search(name)) and (is_a_list or self._has_twins)
+        is_place = _names(_PLACE, name) and (is_a_list or self._has_twins)
         return self._is_deep or is_place or (is_a_list and self._goes_by_steps)
+
+
+def names_a_version(name: str) -> bool:
+    return _names(_VERSION, name)
+
+
+def _names(kind: re.Pattern[str], name: str) -> bool:
+    """Return whether a column has that kind of codes by its name, and not a measure of them."""
+    return bool(kind.search(name)) and not _MEASURE.search(_NEXT_WORD.sub(" ", name).lower())
 
 
 def _read_parts(cell: str) -> tuple[int, ...]:

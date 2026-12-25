@@ -20,7 +20,7 @@ from hachi.tools._amounts import (
     read_unit,
 )
 from hachi.tools._dates import DateFinder
-from hachi.tools._dotted_numbers import DottedFinder
+from hachi.tools._dotted_numbers import DottedFinder, names_a_version
 from hachi.tools._parts_of_amounts import describe_clock
 from hachi.tools._pointed_clocks import (
     PointedClockFinder,
@@ -45,9 +45,6 @@ _MOST_WORDS = 20  # Different ones among amounts, such as TBD, free, and on requ
 _SHEET = "# Sheet: "
 _SEPARATORS = "\t;|,"  # The first one wins if several fit, because 1,5 can be a number.
 THOUSANDS = re.compile(r"-?[1-9][0-9]{0,2}(?:\.[0-9]{3})+")
-_VERSION = re.compile(
-    r"(?i:(?<![a-z])(?:versions?|releases?|ver)(?![a-z]))|(?<=[a-z])(?:Version|Release)(?![a-z])"
-)
 _MONTH = re.compile(
     r"(?:(?:0?[1-9]|1[0-2])[-./])?(?:19|20)[0-9]{2}|(?:19|20)[0-9]{2}[-/][01]?[0-9]"
 )
@@ -275,7 +272,7 @@ class Column:
             signs: The signs that are certainly before decimals in the file.
         """
         self.name = name
-        self.is_named_version = bool(_VERSION.search(name))
+        self.is_named_version = names_a_version(name)
         self.is_code = not self.is_date and self.dotted.are_codes(
             name, is_version=self.is_named_version, has_points=self.points > 0
         )

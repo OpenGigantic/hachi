@@ -69,6 +69,16 @@ def test_prices_stay_numbers(ask: Ask, cells: tuple[str, ...], total: str, diffe
     assert ask(table, "SELECT COUNT(DISTINCT price) FROM data") == different
 
 
+@pytest.mark.parametrize(
+    "name", ["item price", "releasePrice", "position (m)", "section length", "Kosten pro Pos", "x"]
+)
+def test_a_measure_of_a_place_is_a_number(ask: Ask, name: str) -> None:
+    """By their parts, 1.2 would come before 1.15."""
+    table = f"id,{name}\n1,1.15\n2,1.10\n3,1.2\n4,1.1\n"
+
+    assert ask(table, f'SELECT id FROM data WHERE "{name}" > 1.12 ORDER BY "{name}"') == "1 / 3"
+
+
 def test_the_order_of_codes() -> None:
     """Each one is above the one before it, and no two different ones are equal."""
     codes = [

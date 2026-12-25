@@ -10102,9 +10102,10 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Such columns go by the parts between their points.
   A column holds versions by its name, and positions by its name or by its order, for example if 1.10 follows on 1.9.
   `pos = 1.10` without quotes is sent back, because SQLite reads 1.1 there.
+  A name such as `item price` or `position (m)` speaks of a measure, so that column stays one of numbers.
   This also changed two cases of `test_what_is_no_column_of_other_dates_is_sorted_as_text`, which had versions in the order of their letters: `test_versions_are_not_sorted_as_dates` has them in the right one.
 - Avoid: When a value isn't a number or a date, ask what its order is before it becomes a text.
-- Locked by: `test_the_parts_of_a_code_give_its_order`, `test_a_code_without_quotes_is_no_code`, `test_prices_stay_numbers`, and `test_the_order_of_codes` in `tests/unit/tools/test_dotted_numbers.py`, and `test_versions_are_not_sorted_as_dates` in `tests/unit/tools/test_dates_in_files.py`.
+- Locked by: `test_the_parts_of_a_code_give_its_order`, `test_a_code_without_quotes_is_no_code`, `test_prices_stay_numbers`, `test_a_measure_of_a_place_is_a_number`, and `test_the_order_of_codes` in `tests/unit/tools/test_dotted_numbers.py`, and `test_versions_are_not_sorted_as_dates` in `tests/unit/tools/test_dates_in_files.py`.
 
 ### BB-959: Half past seven was 18 minutes after seven
 
