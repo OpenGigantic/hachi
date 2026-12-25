@@ -10330,3 +10330,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   The advice names both columns, because `LOWER` around one of them finds nothing.
 - Avoid: When a check gets an exception to its exception, list the ways to write it, and try the shortest one first.
 - Locked by: `test_two_columns_side_by_side_are_compared` in `tests/unit/tools/test_signs_in_texts.py`.
+
+### BB-979: There were two prices in $ and none in USD
+
+- Symptom: `COUNT(*) FILTER (WHERE unit_of(price) = '$')` beside the same count for `'USD'` gave 2 and 0, although both mean the same prices.
+- Root cause: The fix of BB-965 let a second name for a unit pass as soon as the question had the right one anywhere.
+- Fix: The second name only passes in the same list, in the same `CASE`, or in a condition that `OR` connects with the right one.
+- Avoid: An exception for two things that stand side by side has to check that they do.
+- Locked by: `test_two_counts_for_one_currency_are_a_mistake` and `test_a_second_name_of_a_currency_does_no_harm` in `tests/unit/tools/test_units_in_questions.py`.

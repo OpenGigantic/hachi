@@ -16,6 +16,7 @@ from hachi.tools._file_table import quote, show_name
 from hachi.tools._line_questions import find_split_table
 from hachi.tools._parts_of_amounts import find_cut_clock
 from hachi.tools._quoted_texts import read_quoted_texts
+from hachi.tools._select_items import WORD
 from hachi.tools._truth_values import find_truth_value
 from hachi.tools._unit_sums import find_mixed_sum
 from hachi.tools._written_dates import find_dates_out_of_order, is_put_in_order
@@ -23,6 +24,7 @@ from hachi.tools._written_dates import find_dates_out_of_order, is_put_in_order
 if TYPE_CHECKING:
     import sqlite3
 
+    from hachi.tools._quoted_texts import QuotedText
     from hachi.tools._table_questions import Finding
 
 LINES = "lines"
@@ -61,6 +63,8 @@ _IS_NO_NUMBER = (
 )
 _TAKES_MODIFIERS = frozenset({"date", "time", "datetime", "julianday", "unixepoch"})
 _IN_PLACE_OF_A_CAST = {"DATE": "date(to_date(...))", "TIME": "time(to_date(...))"}
+_OR_IN_BRACKETS = re.compile(r"\)\s*or\s*\(")
+_BEGINS_ANOTHER_PART = frozenset({"select", "from", "where", "having", "union", "except"})
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _PART = (
     r"\b(split_part|substr|substring|strftime|to_date|date|time|datetime|l?trim|rtrim|replace|lower|upper)"
@@ -123,12 +127,28 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
 def _find_other_unit(finding: Finding) -> str:
     """Return what to change if a unit is compared with a name that ``unit_of`` doesn't give."""
     texts = [each for each in read_quoted_texts(finding.sql) if each.function == "unit_of"]
-    asked = {(each.name, each.text) for each in texts}
     for each in texts:
         name = finding.amounts.find_name(each.text)
-        if name and (each.name, name) not in asked:  # Beside 'kg', a 'KG' does no harm.
+        beside = (one for one in texts if (one.name, one.text) == (each.name, name))
+        if name and not any(_are_together(finding.sql, each, one) for one in beside):
             return _OTHER_NAME.format(name=name, text=each.text)
     return ""
+
+
+def _are_together(sql: str, one: QuotedText, other: QuotedText) -> bool:
+    """Return whether two texts are in one list, one ``CASE``, or in conditions side by side.
+
+    In ``IN ('kg', 'KG')``, the second name does no harm. Alone in a count, it counts nothing.
+    """
+    first, second = sorted((one.found, other.found), key=lambda found: found.start())
+    between = _OR_IN_BRACKETS.sub(" or ", sql[first.end() : second.start()].lower())
+    depth = 0
+    for word in (found[0] for found in WORD.finditer(between)):
+        depth += (word == "(") - (word == ")")
+        is_next = word == "," and depth == 0 and one.inside != "in"
+        if depth < 0 or is_next or word in _BEGINS_ANOTHER_PART:
+            return False
+    return True
 
 
 def _find_unknown_modifier(db: sqlite3.Connection, sql: str) -> str:

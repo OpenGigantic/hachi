@@ -143,6 +143,8 @@ def test_the_code_says_which_dollar_it_is(ask: Ask, amount: str, unit: str) -> N
         ("unit_of(fare) IN ('$', 'USD')", "2"),
         ("unit_of(fare) IN ('EUR', '€')", "2"),
         ("unit_of(fare) = '€' OR unit_of(fare) = 'EUR'", "2"),
+        ("(unit_of(fare) = '€') OR (unit_of(fare) = 'EUR' AND id > 0)", "2"),
+        ("CASE unit_of(fare) WHEN '$' THEN 1 WHEN 'USD' THEN 1 END", "2"),
         ("unit_of(fare) <> 'CHF'", "4"),
         ("unit_of(fare) = 'CHF'", "0"),
         ("unit_of(fare) = 'CAD'", "0"),
@@ -151,6 +153,27 @@ def test_the_code_says_which_dollar_it_is(ask: Ask, amount: str, unit: str) -> N
 def test_a_second_name_of_a_currency_does_no_harm(ask: Ask, condition: str, count: str) -> None:
     """BB-965: both names in one list were refused, and for CHF the advice was to write $."""
     assert ask(_FARES, f"SELECT COUNT(*) FROM data WHERE {condition}") == count
+
+
+@pytest.mark.parametrize(
+    "counts",
+    [
+        "COUNT(*) FILTER (WHERE {}), COUNT(*) FILTER (WHERE {})",
+        "SUM({}), SUM({})",
+        "SUM(CASE WHEN {} THEN 1 END), SUM(CASE WHEN {} THEN 1 END)",
+        "{}, {}",
+        "(SELECT COUNT(*) FROM data WHERE {}), (SELECT COUNT(*) FROM data WHERE {})",
+    ],
+)
+@pytest.mark.parametrize("units", [("$", "USD"), ("USD", "$")])
+def test_two_counts_for_one_currency_are_a_mistake(
+    ask: Ask, counts: str, units: tuple[str, str]
+) -> None:
+    """There were two fares in $ and none in USD, which is the same."""
+    conditions = (f"unit_of(fare) = '{unit}'" for unit in units)
+    refused = ask(_FARES, f"SELECT {counts.format(*conditions)} FROM data")
+
+    assert "so 'USD' is none of its values" in refused
 
 
 def test_a_unit_in_two_ways_does_no_harm(ask: Ask) -> None:
