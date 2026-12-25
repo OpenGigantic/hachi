@@ -10576,3 +10576,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A column with two or three such texts is found as a part of a calculation and in a `CAST`, also under a new name.
 - Avoid: If a text has no value as a condition, it has none as a number either, so look for both.
 - Locked by: `tests/unit/tools/test_texts_as_factors.py`.
+
+### BB-1000: The latest shift couldn't be asked for, because the breaks were in minutes
+
+- Symptom: `SELECT Worker, to_number(Start) AS h FROM data ORDER BY h` was refused with the advice to use `to_number(Start)`.
+  It took times such as `6:30am` or `2.5 h`, and another column with hours and minutes.
+- Root cause: The second answer comes from a copy with a number for each amount.
+  If a file has several units of a kind, these numbers count in the smallest one, and `to_number` gave them as they are.
+- Fix: In the copy, `to_number` returns the number of the cell that a number stands for.
+  If two cells such as `1 kg` and `1000 g` have the same size, the check finds nothing.
+- Avoid: Ask with the expression that Hachi itself recommends, for each column of all test files, after each change to a check.
+- Locked by: `tests/unit/tools/test_numbers_of_sizes.py`.

@@ -84,6 +84,7 @@ def find_lost_values(
         return ""
     copy_the_rest(db, other, finding)
     other.create_function(_READ, 1, partial(_find_number, amounts=finding.amounts))
+    other.create_function("to_number", 1, copy.to_number)
     limit()
     # Without an order by the amounts, rows that tie can change places, also at the limit.
     whole = finding.sql if uses.is_sorted_by_them else finding.sql[: uses.limit]
@@ -93,6 +94,8 @@ def find_lost_values(
         shown = map(copy.show, rows), map(copy.show, others)
         if are_same(*shown, is_ordered=uses.is_sorted_by_them):
             return ""
+    if copy.is_unclear:
+        return ""
     advice = " and ".join(dict.fromkeys(copy.advise(column) for column in columns))
     return _LOST.format(advice=advice) + (_NO_NAMES if _JOINS_BY_NAME.search(finding.sql) else "")
 
@@ -228,12 +231,31 @@ class _Copy:
         keeps_words: Whether their words, such as TBD, are in the copy. Otherwise, they are
             missing there.
         words: The words that were found.
+        cells: A cell for each number in the copy. The number for ``2 kg`` is in milligrams there
+            if another column has grams.
+        other_cells: The other cells for the same number, such as ``2000 g``.
+        is_unclear: Whether the question asked for the number of a cell that has two.
     """
 
     numbers: Sequence[Column]
     amounts: AmountReader
     keeps_words: bool
     words: set[str] = field(default_factory=set)
+    cells: dict[Value, str] = field(default_factory=dict)
+    other_cells: dict[Value, set[str]] = field(default_factory=dict)
+    is_unclear: bool = False
+
+    def to_number(self, value: Value) -> Value:
+        """Return what ``to_number`` gives for the cell that a number in the copy stands for."""
+        if not isinstance(value, (int, float)):
+            return self.amounts.to_number(value)
+        if value not in self.cells:
+            return value
+        cells = {self.cells[value], *self.other_cells.get(value, ())}
+        numbers = {self.amounts.find_number(cell) for cell in cells}
+        self.is_unclear = self.is_unclear or len(numbers) > 1
+        number = numbers.pop()
+        return value if number is None else number
 
     def find_change(self, column: Column) -> Change | None:
         """Return what to write for the cells of a column, or None if it stays as it is."""
@@ -245,6 +267,8 @@ class _Copy:
         if isinstance(number, str) and not any(map(str.isdigit, number)):
             self.words.add(number)
             return number if self.keeps_words else None
+        if isinstance(cell, str) and self.cells.setdefault(number, cell) != cell:
+            self.other_cells.setdefault(number, set()).add(cell)
         return number
 
     def show(self, row: tuple[Value, ...]) -> tuple[str, ...]:
