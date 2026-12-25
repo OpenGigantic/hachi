@@ -38,13 +38,14 @@ explicit synthetic ``TurnTrajectory``.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+import json
+import logging
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
-from typing import Any
 
 from hachi.core.agent import ExecutionLoop, SubAgentMemory, ToolRegistry
 from hachi.core.eval.runner import EvalCase, EvalCaseResult, TurnTrajectory, run_case
-from hachi.core.llm import LLMResponse
+from hachi.core.llm import BaseLLMClient, LLMResponse, Message
 
 # ---------------------------------------------------------------------------
 # Scripted LLM client: production copy of the test harness client.
@@ -52,10 +53,12 @@ from hachi.core.llm import LLMResponse
 # independent ensures each file is independently runnable and readable.
 # ---------------------------------------------------------------------------
 
-_EMPTY_SCHEMA: dict[str, Any] = {"type": "object", "properties": {}}
+logger = logging.getLogger(__name__)
+_REPLAY_LIMIT = 10
+_EMPTY_SCHEMA: dict[str, object] = {"type": "object", "properties": {}}
 
 
-def _tool_schema(name: str, description: str = "") -> dict[str, Any]:
+def _tool_schema(name: str, description: str = "") -> dict[str, object]:
     """Return a minimal valid tool schema for use with ToolRegistry.register()."""
     return {
         "name": name,
@@ -64,45 +67,94 @@ def _tool_schema(name: str, description: str = "") -> dict[str, Any]:
     }
 
 
-class ScriptedLLMClient:
-    """Offline LLM client that replays a pre-recorded queue of ``LLMResponse`` objects.
+@dataclass(frozen=True, slots=True)
+class ReplayModelRequest:
+    """Snapshot of the prompt, messages, and tool schemas sent to the model."""
 
-    Every call to ``generate()`` returns the next response in the queue.  When
-    the queue is exhausted it replays the last response indefinitely (so a
-    misconfigured script doesn't raise an index error mid-loop; it stalls as a
-    no-op final reply, which the loop catches as a clean finish).
+    messages: tuple[str, ...]
+    system_prompt: str | None
+    dynamic_system: str | None
+    tools: tuple[str, ...]
 
-    This is a PRODUCTION class. It is imported by both ``corpus.py`` and any
-    user-authored ``--suite`` file.  It is intentionally a mirror of the one in
-    ``tests/test_eval_runner.py`` so both remain independently readable.
 
-    Attributes
-    ----------
-    model:
-        A fixed model name string so ``ExecutionLoop._resolve_turn_client`` and
-        tracing helpers don't crash trying to read it.
-    calls:
-        Number of times ``generate()`` has been called (useful for debugging).
+@dataclass(frozen=True, slots=True)
+class ReplayEvent:
+    """Name and canonical JSON payload of a loop event."""
+
+    name: str
+    payload: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayTrace:
+    """Ordered model requests and loop events, followed by the turn outcome."""
+
+    steps: tuple[ReplayModelRequest | ReplayEvent, ...]
+    output: str
+    error: str | None
+
+
+def _canonical_json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+class ScriptedLLMClient(BaseLLMClient):
+    """Replay model responses in order, repeating the final one if exhausted.
+
+    Attributes:
+        model: Fixed name for model selection and tracing.
+        calls: Number of requests seen by the client.
     """
 
     model: str = "scripted-replay-model"
 
-    def __init__(self, responses: list[LLMResponse]) -> None:
+    def __init__(
+        self,
+        responses: list[LLMResponse],
+        *,
+        on_request: Callable[[ReplayModelRequest], None] | None = None,
+    ) -> None:
         if not responses:
             raise ValueError("ScriptedLLMClient requires at least one LLMResponse.")
         self._responses = responses
+        self._on_request = on_request
         self.calls: int = 0
 
-    def generate(self, **kwargs: Any) -> LLMResponse:
-        """Return the next scripted response (repeats the last when exhausted)."""
+    def generate(
+        self,
+        messages: list[Message] | None = None,
+        system_prompt: str | None = None,
+        tools: list[dict[str, object]] | None = None,
+        dynamic_system: str | None = None,
+        **kwargs: object,
+    ) -> LLMResponse:
+        """Return the next scripted response and record the request if enabled."""
+        if self._on_request is not None:
+            self._on_request(
+                ReplayModelRequest(
+                    messages=tuple(
+                        _canonical_json(message.model_dump()) for message in messages or ()
+                    ),
+                    system_prompt=system_prompt,
+                    dynamic_system=dynamic_system,
+                    tools=tuple(_canonical_json(tool) for tool in tools or ()),
+                )
+            )
         idx = min(self.calls, len(self._responses) - 1)
         resp = self._responses[idx]
         self.calls += 1
         return resp
 
-    def generate_stream(self, **kwargs: Any) -> Generator[str, None, LLMResponse]:
-        """Thin streaming shim: delegates to ``generate()`` and yields the content."""
-        response = self.generate(**kwargs)
+    def generate_stream(
+        self,
+        messages: list[Message] | None = None,
+        system_prompt: str | None = None,
+        tools: list[dict[str, object]] | None = None,
+        dynamic_system: str | None = None,
+        **kwargs: object,
+    ) -> Generator[str, None, LLMResponse]:
+        """Yield the response content, then return the full scripted response."""
+        response = self.generate(messages, system_prompt, tools, dynamic_system, **kwargs)
 
         def _gen() -> Generator[str, None, LLMResponse]:
             if response.content:
@@ -121,21 +173,14 @@ class ScriptedLLMClient:
 class ToolSpec:
     """A tool definition for use in a ``ReplayCase``.
 
-    Attributes
-    ----------
-    name:
-        The tool name (used as the key in ``ToolRegistry`` and what the LLM
-        script should reference via ``ToolCall.name``).
-    callable:
-        A deterministic callable that the ``ExecutionLoop`` will invoke when
-        the scripted LLM requests this tool.  Keep it trivial and side-effect
-        free (e.g. ``lambda **kw: "result"``).
-    description:
-        Human-readable description embedded in the schema sent to the LLM.
+    Attributes:
+        name: Key the model uses to request the tool.
+        callable: Deterministic, side-effect-free handler the loop invokes.
+        description: Description included in the model request.
     """
 
     name: str
-    callable: Callable[..., Any]
+    callable: Callable[..., object]
     description: str = ""
 
 
@@ -155,18 +200,10 @@ class ReplayCase:
     - ``tools`` lists any tools the script will call (must be registered so the
       ``ToolRegistry.execute()`` path doesn't hit "tool not registered" errors).
 
-    Attributes
-    ----------
-    case:
-        The :class:`~hachi.core.eval.runner.EvalCase` to run.
-    llm_script:
-        Ordered list of ``LLMResponse`` objects.  Must have at least one element.
-        The last element is replayed indefinitely when the list is shorter than the
-        number of LLM calls the loop makes.
-    tools:
-        Optional list of :class:`ToolSpec` objects.  Register every tool the
-        ``llm_script`` will call via ``ToolCall``; an unregistered tool causes a
-        "tool not registered" error that makes the assertion ``no_error()`` fail.
+    Attributes:
+        case: User input and assertions to run.
+        llm_script: Ordered model responses, with at least one entry.
+        tools: Deterministic handlers to register for calls in the script.
     """
 
     case: EvalCase
@@ -197,33 +234,88 @@ def make_replay_turn_fn(rc: ReplayCase) -> Callable[[str], TurnTrajectory]:
         A callable ``(user_input: str) -> TurnTrajectory`` suitable for passing
         to :func:`~hachi.core.eval.runner.run_case`.
     """
-    llm = ScriptedLLMClient(rc.llm_script)
-    reg = ToolRegistry()
-    for ts in rc.tools:
-        reg.register(_tool_schema(ts.name, ts.description), ts.callable)
-    mem = SubAgentMemory()
-    loop = ExecutionLoop(
-        llm_client=llm,
-        registry=reg,
-        memory=mem,
-        base_system_prompt="eval-replay",
-    )
+    loop = _build_replay_loop(rc, ScriptedLLMClient(rc.llm_script))
 
     def turn_fn(user_input: str) -> TurnTrajectory:
-        loop.add_user_message(user_input)
-        try:
-            output = loop.run(max_iterations=10)
-            tool_names = loop.last_tool_calls
-            return TurnTrajectory(
-                output=output,
-                tool_calls=tool_names,
-                cost_usd=0.0,  # scripted LLM has no real cost meter
-                error=None,
-            )
-        except Exception as exc:  # noqa: BLE001
-            return TurnTrajectory(error=str(exc))
+        return _run_replay_turn(loop, user_input)
 
     return turn_fn
+
+
+def _build_replay_loop(
+    replay: ReplayCase,
+    client: ScriptedLLMClient,
+    on_event: Callable[[str, Mapping[str, object]], None] | None = None,
+) -> ExecutionLoop:
+    registry = ToolRegistry()
+    for tool in replay.tools:
+        registry.register(_tool_schema(tool.name, tool.description), tool.callable)
+    return ExecutionLoop(
+        llm_client=client,
+        registry=registry,
+        memory=SubAgentMemory(),
+        base_system_prompt="eval-replay",
+        on_event=on_event,
+    )
+
+
+def _run_replay_turn(loop: ExecutionLoop, user_input: str) -> TurnTrajectory:
+    loop.add_user_message(user_input)
+    try:
+        output = loop.run(max_iterations=_REPLAY_LIMIT)
+        return TurnTrajectory(output=output, tool_calls=loop.last_tool_calls)
+    except Exception as exc:  # noqa: BLE001 - A failed eval turn becomes a failed trajectory.
+        logger.exception("Replay turn failed")
+        return TurnTrajectory(error=str(exc))
+
+
+def capture_replay_trace(replay: ReplayCase) -> ReplayTrace:
+    """Run a fresh scripted turn and capture its observed behavior.
+
+    Args:
+        replay: Synthetic input, responses, and deterministic local tools.
+            Use fixed tool call IDs and keep secrets and live data out of fixtures.
+
+    Returns:
+        The ordered model requests and loop events, with the returned output or error.
+    """
+    steps: list[ReplayModelRequest | ReplayEvent] = []
+
+    def record_event(name: str, payload: Mapping[str, object]) -> None:
+        steps.append(ReplayEvent(name, _canonical_json(dict(payload))))
+
+    client = ScriptedLLMClient(replay.llm_script, on_request=steps.append)
+    loop = _build_replay_loop(replay, client, record_event)
+    try:
+        trajectory = _run_replay_turn(loop, replay.case.user_input)
+    finally:
+        loop.shutdown()
+    return ReplayTrace(tuple(steps), trajectory.output, trajectory.error)
+
+
+def compare_replay_traces(reference: ReplayTrace, candidate: ReplayTrace) -> tuple[str, ...]:
+    """Return the first divergent step and any outcome fields that differ.
+
+    Args:
+        reference: Expected trace captured from the reference backend.
+        candidate: Observed trace from the backend under test.
+
+    Returns:
+        Field paths for differences, or an empty tuple if the traces match.
+    """
+    differences: list[str] = []
+    for index, (expected, actual) in enumerate(zip(reference.steps, candidate.steps, strict=False)):
+        if expected != actual:
+            differences.append(f"steps[{index}]")
+            break
+    else:
+        if len(reference.steps) != len(candidate.steps):
+            differences.append(f"steps[{min(len(reference.steps), len(candidate.steps))}]")
+    if reference.output != candidate.output:
+        differences.append("output")
+    if reference.error != candidate.error:
+        differences.append("error")
+    return tuple(differences)
 
 
 # ---------------------------------------------------------------------------
