@@ -257,7 +257,10 @@ mod tests {
     fn interrupt_checks_cancellation_before_wall_deadline() {
         let state = TurnBoundaryState::new(base_config());
         // Before deadline and not cancelled -> continue.
-        assert_eq!(state.check_interrupt(false, 99.9), InterruptAction::Continue);
+        assert_eq!(
+            state.check_interrupt(false, 99.9),
+            InterruptAction::Continue
+        );
         // Exact deadline match stops with time limit.
         assert_eq!(
             state.check_interrupt(false, 100.0),
