@@ -458,7 +458,7 @@ def test_a_file_that_is_no_table_is_not_saved_as_one(desk: _Desk) -> None:
 
 
 def test_a_saved_comparison_with_a_text_is_mentioned(desk: _Desk) -> None:
-    source = desk.put("a.csv", 'id,amount,note\n1,"1,200",7\n2,900,x\n3,50,y\n')
+    source = desk.put("a.csv", "id,amount,note\n1,on request,7\n2,900,x\n3,50,y\n")
     target = desk.folder / "big.csv"
 
     answer = desk.save(source, "SELECT * FROM data WHERE amount = 900", target)

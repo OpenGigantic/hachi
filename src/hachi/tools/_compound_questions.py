@@ -10,9 +10,10 @@ import re
 import sqlite3
 from contextlib import suppress
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from hachi.tools._select_items import WORD, asks_for_all_columns
+from hachi.tools._select_items import WORD, asks_for_all_columns, find_ordered_items
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -51,6 +52,7 @@ class Compound:
         is_union_all: Whether it only collects the rows, and doesn't look for equal ones.
         is_searched: Whether a value is looked for in its rows, with ``IN``.
         outside: The question around it, or empty if there is nothing around it.
+        order: Its own ``ORDER BY``, which can name a column by its place.
     """
 
     parts: Sequence[str]
@@ -58,6 +60,7 @@ class Compound:
     is_union_all: bool
     is_searched: bool
     outside: str
+    order: str
 
     def mixes_columns(self, known: AbstractSet[str]) -> bool:
         """Return whether a column of a file is below another one, as far as their names tell.
@@ -102,7 +105,9 @@ class Compound:
     def _compares(self, column: str) -> bool:
         if not self.is_union_all or self.is_searched:
             return True
-        code = " ".join(word for word, _start, _end in _read_words(self.outside))
+        if self._is_in_order(column):
+            return True
+        code = " ".join(word for word, _start, _end in _read_words(_spell_out(self.outside)))
         if _ALL_COLUMNS.search(code):
             return True
         code = re.sub(r"\S+ \. ", "", code)  # Such as p.id, where p is a table.
@@ -116,6 +121,24 @@ class Compound:
             and (place > first or not _COMPARE_ONE.isdisjoint(words[max(0, place - 1) : place + 2]))
             for place, word in enumerate(words)
         )
+
+    def _is_in_order(self, column: str) -> bool:
+        words = [word.strip('"`[]') for word, _start, _end in _read_words(self.order)]
+        places = {place for place, name in enumerate(self.columns[0], 1) if name == column}
+        return any(
+            word == column or (before in ("by", ",") and word.isdecimal() and int(word) in places)
+            for before, word in pairwise(words)
+        )
+
+
+def _spell_out(sql: str) -> str:
+    """Return *sql* with what is meant instead of the names and places in ``GROUP BY 1``."""
+    parts, done = [], 0
+    for place, (start, end) in sorted(find_ordered_items(sql, with_groups=True).items()):
+        found = WORD.match(sql, place)
+        parts += [sql[done:place], sql[start:end]]
+        done = found.end() if found else place
+    return "".join([*parts, sql[done:]])
 
 
 def find_compounds(db: sqlite3.Connection, sql: str) -> list[Compound]:
@@ -135,7 +158,10 @@ def find_compounds(db: sqlite3.Connection, sql: str) -> list[Compound]:
                 cursor = db.execute(f"SELECT * FROM ({part}\n) LIMIT 0")  # noqa: S608 (the question)
                 columns.append([str(column[0]).lower() for column in cursor.description])
         if len(columns) == len(parts):
-            found.append(Compound(parts, columns, level.is_union_all, level.is_searched, outside))
+            order = "" if level.end is None else sql[level.end : level.last]
+            found.append(
+                Compound(parts, columns, level.is_union_all, level.is_searched, outside, order)
+            )
     return found
 
 
@@ -169,6 +195,7 @@ class _Level:
         spans: Where each SELECT before that one begins and ends.
         is_union_all: Whether each word between them was ``UNION ALL``.
         end: Where the ``ORDER BY`` or the ``LIMIT`` for all of them begins.
+        last: Where all of it ends.
         before: The last word.
     """
 
@@ -178,6 +205,7 @@ class _Level:
     spans: list[tuple[int, int]] = field(default_factory=list)
     is_union_all: bool = True
     end: int | None = None
+    last: int = 0
     before: str = ""
 
     def read(self, word: str, start: int, end: int) -> None:
@@ -194,6 +222,7 @@ class _Level:
 
     def close(self, end: int) -> bool:
         """Add the last SELECT, and return whether there are several."""
+        self.last = end
         if self.spans:
             self.spans.append((self.begin, end if self.end is None else self.end))
         return bool(self.spans)

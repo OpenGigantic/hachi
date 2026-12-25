@@ -431,14 +431,15 @@ def test_amounts_that_were_made_numbers_keep_their_name(desk: _Desk) -> None:
     answer = desk.ask("bank.csv", f"WITH c AS ({clean}) SELECT SUM(amount) AS total FROM c")
 
     assert _rows(answer) == ["1220"]
-    assert "REPLACE" in desk.ask("bank.csv", "SELECT SUM(amount) AS amount FROM data")
+    assert "to_number" in desk.ask("bank.csv", "SELECT SUM(amount) AS amount FROM data")
 
 
-def test_a_sign_in_front_of_an_amount_is_named(desk: _Desk) -> None:
-    """Without its removal, the advised conversion makes 0 of $1,200.00."""
+def test_a_sign_in_front_of_an_amount_is_no_obstacle(desk: _Desk) -> None:
+    """CAST makes 0 of $1,200.00."""
     desk.put("bank.csv", 'text,amount\nRent,"$1,200.00"\nTea,"$20.00"\n')
 
-    assert "'$'" in desk.ask("bank.csv", "SELECT SUM(amount) FROM data")
+    assert "which is 1200 for '$1,200.00'" in desk.ask("bank.csv", "SELECT SUM(amount) FROM data")
+    assert _rows(desk.ask("bank.csv", "SELECT SUM(to_number(amount)) FROM data")) == ["1220"]
 
 
 def test_a_check_for_a_missing_value_compares_nothing(desk: _Desk) -> None:
@@ -484,8 +485,8 @@ def test_prices_are_compared_as_numbers(desk: _Desk) -> None:
 
     answer = desk.ask("old.csv", 'SELECT * FROM "new.csv" EXCEPT SELECT * FROM "old.csv"')
 
-    assert "AS REAL" in answer
+    assert "Use to_number(...) for this column" in answer
     assert "AS TEXT" not in answer
-    price = "sku, CAST(REPLACE(price, ',', '') AS REAL) AS price"
+    price = "sku, to_number(price) AS price"
     changed = f'SELECT {price} FROM "new.csv" EXCEPT SELECT {price} FROM "old.csv"'
     assert _rows(desk.ask("old.csv", f"SELECT sku FROM ({changed})")) == ["A2"]

@@ -8857,7 +8857,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: If a question could add up or sort amounts as texts, it runs once with a look at these values, and it's refused at the first one that SQLite misreads.
   The advice names a currency in front of the amount, because the conversion gives 0 with it.
 - Avoid: Look at the values if the words of a question don't settle it.
-- Locked by: `test_what_sqlite_reads_right_is_answered`, `test_amounts_that_were_made_numbers_keep_their_name`, and `test_a_sign_in_front_of_an_amount_is_named`.
+- Locked by: `test_what_sqlite_reads_right_is_answered`, `test_amounts_that_were_made_numbers_keep_their_name`, and `test_a_sign_in_front_of_an_amount_is_no_obstacle`.
 
 ### BB-840: A block of lines couldn't be deleted after a failed try
 
@@ -9048,7 +9048,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   It also refuses to compare the text of a function such as `substr` with a number.
 - Avoid: Check all the ways in which a question can use a value, and not only the one from the report.
   Count wrong answers and needless refusals with generated questions.
-- Locked by: `test_amounts_in_the_order_of_their_letters_are_refused`, `test_a_right_order_is_kept`, and `test_a_comparison_does_not_hide_the_amounts_behind_it`.
+- Locked by: `test_amounts_have_the_order_of_their_numbers`, `test_a_wrong_order_or_sum_is_refused_with_a_way_out`, and `test_a_comparison_does_not_hide_the_amounts_behind_it`.
 
 ### BB-859: A reminder for one day became a yearly one
 
@@ -9082,3 +9082,52 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `create_schedule` sends a time in UTC back, with the time that it is for the user, if the user's clock isn't in UTC.
 - Avoid: If a value can be meant in two ways, ask for the unambiguous form.
 - Locked by: `test_a_time_in_utc_is_sent_back`.
+
+### BB-863: A file name without quotes switched the look at the amounts off
+
+- Symptom: `SELECT COUNT(*) FROM items.csv WHERE CAST(price AS REAL) > (…)` counted 28 items above the average, and 11 were right.
+- Root cause: `query_file` puts quotes around such a name before it asks SQLite, but the look at the amounts got the question without them.
+  Its query failed, and the error was taken for "nothing to see".
+- Fix: Every check gets the question that SQLite answers.
+  A look that fails refuses the question and names a form that needs no look.
+- Avoid: Don't swallow an error inside a check, because the check is off then and nobody notices.
+- Locked by: `test_a_file_whose_name_has_no_quotes_is_looked_at_too`.
+
+### BB-864: Prices with a comma were refused, and the advice led to wrong numbers
+
+- Symptom: A question about the most expensive item needed several tries, and in a German file, removing the points and commas gave a sum that was 100 times too large.
+  A column in rupees counted as unclear because of the point in "Rs.".
+- Root cause: BB-850 and BB-858 refused such questions and proposed `CAST(REPLACE(…))`.
+  The right conversion is different for `1,200.50`, `1.200,50 €`, `(300)`, and `500 DR`, and the advice only fit the first one.
+- Fix: Hachi finds out how a column writes its amounts.
+  Such a column is sorted, compared, and grouped by its numbers, and `to_number(price)` gives the number to calculate with.
+  If the file doesn't tell whether `1.200` is 1200 or 1.2, the refusal asks for `to_number(price, ',')` or `to_number(price, '.')`.
+- Avoid: Test the advice of a refusal, too.
+  If a model needs the same long expression again and again, give it a function.
+- Locked by: `test_amounts_have_the_order_of_their_numbers`, `test_a_wrong_order_or_sum_is_refused_with_a_way_out`, `test_an_amount_is_read_as_it_is_written`, and `test_an_amount_that_can_be_read_in_two_ways_is_not_guessed`.
+
+### BB-865: A conversion lost the minus of the payments
+
+- Symptom: The balance of a bank statement was 128,813.28, because each payment in brackets, such as `(1,200.50)`, had lost its separators or its sign.
+- Root cause: The look judged the text after the conversion, and `1200.50` looks right there.
+- Fix: The look compares the converted text with the amount in the file.
+  A payment without its minus is refused, unless the question itself looks for the bracket or for `DR`.
+- Avoid: To check a conversion, compare its result with where it came from.
+- Locked by: `test_a_payment_does_not_lose_its_sign`.
+
+### BB-866: The rows of two files were sorted apart
+
+- Symptom: With the rows of two files below each other, `ORDER BY id` and `GROUP BY 1` put all numbers in front of all texts, so 101 of one file and 101 of the other were two groups.
+- Root cause: BB-849 looked for the name of a column, and not for its place or for the order that belongs to the `UNION`.
+- Fix: The places in `ORDER BY` and `GROUP BY` are read as the columns that they stand for.
+- Avoid: SQL has several ways to name a column: its name, a new name, and its place.
+- Locked by: `test_the_rows_of_two_files_are_sorted_together`.
+
+### BB-867: Numbers were compared with texts that never match them
+
+- Symptom: `price NOT IN (SELECT price FROM "old.csv")` listed each item as changed if only one of the files had amounts such as 1,200.00.
+  `strftime('%Y', day) AS year` with `WHERE year = 2024` found no rows.
+- Root cause: For SQLite, a number and a text are never equal, and the check only knew comparisons without a subquery and with the function itself.
+- Fix: Both are refused, and the refusal names `to_number`.
+- Avoid: An answer without rows is an answer too, so check what can't match.
+- Locked by: `test_numbers_of_one_file_are_not_compared_with_amounts_of_another` and `test_a_part_of_a_text_is_no_number_under_another_name`.

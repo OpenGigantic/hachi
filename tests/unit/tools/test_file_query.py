@@ -89,9 +89,10 @@ def test_the_first_of_each_double_line_is_kept_in_order(files: _Files) -> None:
 @pytest.mark.parametrize(
     ("cells", "note"),
     [
-        (["₹1,20,000", "₹8,450"], "such as '₹1,20,000'"),
-        (["1.200,50 €", "3,00 €"], "such as '1.200,50 €'"),
-        (["12", "about 9"], "1 of 2 are numbers"),
+        (["₹1,20,000", "₹8,450"], "cost (amounts, sorted by their value; to calculate use to_num"),
+        (["1.200,50 €", "3,00 €"], "to_number(cost), which is 1200.5 for '1.200,50 €'"),
+        (["12", "about 9"], "cost (text, because only 1 of 2 are numbers)"),
+        (["12", "about 9", "1.300 €"], "1 of 3 are numbers; to calculate use to_number(cost), wh"),
     ],
 )
 def test_amounts_that_are_no_numbers_are_named(files: _Files, cells: list[str], note: str) -> None:
@@ -99,7 +100,6 @@ def test_amounts_that_are_no_numbers_are_named(files: _Files, cells: list[str], 
 
     answer = files.ask("costs.csv", table, "SELECT SUM(cost) FROM data")
 
-    assert "cost (text" in answer
     assert note in answer
 
 
@@ -245,7 +245,9 @@ def test_a_point_between_thousands_is_no_decimal_point(files: _Files) -> None:
 
     answer = files.ask("t.csv", table, "SELECT SUM(cost) AS s FROM data")
 
-    assert "cost (text such as '1.200', so use REPLACE and CAST" in answer
+    assert "to_number(cost), which is 1200 for '1.200'" in answer
+    total = files.ask("t.csv", table, "SELECT SUM(to_number(cost)) AS s FROM data")
+    assert _rows(total) == ["s", "5600"]
 
 
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="Python 3.11 can't switch it off")
@@ -500,8 +502,6 @@ def test_a_single_row_is_a_value_if_it_looks_like_one(files: _Files, row: str, c
     [
         "SUM(Amount)",
         "AVG(Amount)",
-        "MAX(data.Amount)",
-        'MIN("amount")',
         "ROUND(SUM(Amount * 1.19), 2)",
         "SUM(CASE WHEN Party = 'Ann' THEN Amount ELSE 0 END)",
     ],
@@ -513,7 +513,9 @@ def test_amounts_for_people_are_not_added_up_as_they_are(files: _Files, sql: str
     answer = files.ask("bank.csv", content, f"SELECT Party, {sql} AS Total FROM data GROUP BY 1")
 
     assert answer.startswith("Error")
-    assert "REPLACE" in answer
+    assert "Use to_number(Amount), which is 123456.5 for '1,23,456.50'" in answer
+    total = files.ask("bank.csv", content, "SELECT SUM(to_number(Amount)) AS Total FROM data")
+    assert _rows(total) == ["Total", "126036.5"]
 
     fixed = "SELECT SUM(CAST(REPLACE(Amount, ',', '') AS REAL)) AS Total FROM data"
     assert _rows(files.ask("bank.csv", content, fixed))[1] == "126036.5"

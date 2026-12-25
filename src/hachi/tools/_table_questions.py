@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from hachi.core.errors import HachiError
 from hachi.tools._amount_questions import find_wrong_amounts
+from hachi.tools._amounts import AmountReader
 from hachi.tools._compound_questions import find_compounds
 from hachi.tools._file_table import (
     find_tables,
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Set as AbstractSet
 
     from hachi.tools._compound_questions import Compound
-    from hachi.tools._file_table import Table
+    from hachi.tools._file_table import Column, Table
 
     FindOther = Callable[[str], "Source | None"]
 
@@ -79,6 +80,7 @@ _NO_TABLE = (
 _LINES = "lines"
 _ALLOWED_ACTIONS = frozenset({sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_RECURSIVE})
 _MOSTLY = 0.9
+_MOST_TEXTS_SHOWN = 5
 
 
 class QueryError(HachiError):
@@ -125,6 +127,7 @@ class Finding:
         described: The tables and columns that a question can use, in words from the files.
         used: The names of the tables that the question reads, in lower case.
         compounds: The places where it puts the rows of several SELECTs together.
+        amounts: What read the amounts in the files.
     """
 
     cursor: sqlite3.Cursor
@@ -134,6 +137,7 @@ class Finding:
     described: str
     used: AbstractSet[str]
     compounds: Sequence[Compound]
+    amounts: AmountReader
 
     @property
     def columns(self) -> list[str]:
@@ -170,8 +174,18 @@ class Finding:
         return lines, different
 
     def warn(self) -> str:
-        """Return a sentence about a question that easily misleads, or an empty text."""
+        """Return a sentence about a question that easily misleads, or an empty text.
+
+        Only after its rows were read, it is known which texts have no number.
+        """
+        if unread := sorted(self.amounts.unread):
+            others = " and others" if len(unread) > _MOST_TEXTS_SHOWN else ""
+            shown = ", ".join(map(repr, unread[:_MOST_TEXTS_SHOWN]))
+            return f" to_number found no number in {shown}{others}, so they weren't counted."
         code = _NOT_CODE.sub("''", self.sql)
+        if "to_number" in code.lower() and (mixed := self._find_mixed_units()):
+            units = " and ".join(sorted(mixed.writing.units)[:_MOST_TEXTS_SHOWN])
+            return f" to_number reads only the numbers of {mixed.name}, which has both {units}."
         if "/" in code and not _DECIMALS.search(code):
             return (
                 " A division of two whole numbers drops the rest, so 1 / 2 is 0. "
@@ -193,6 +207,11 @@ class Finding:
                 )
         return ""
 
+    def _find_mixed_units(self) -> Column | None:
+        columns = (column for table in self.used_tables for column in table.columns)
+        named = (column for column in columns if _is_word_in(column.name, self.sql))
+        return next((column for column in named if len(column.writing.units) > 1), None)
+
     def describe_texts(self) -> str:
         """Return a sentence about each text that a question compares or sorts like numbers."""
         found = _COMPARES.search(self.sql)
@@ -200,7 +219,8 @@ class Finding:
             column.describe()
             for table in self.used_tables
             for column in table.columns
-            if found and column.seems_a_number and _is_word_in(column.name, found[0])
+            if found and column.seems_a_number and not column.is_amount
+            if _is_word_in(column.name, found[0])
         ]
         return f" Compared letter by letter: {', '.join(texts)}." if texts else ""
 
@@ -210,17 +230,17 @@ def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
 
     A note beside a wrong answer isn't enough, because a model goes on with the answer.
     """
+    columns = [column for table in finding.used_tables for column in table.columns]
+    if mistake := find_wrong_amounts(db, finding.sql, columns, finding.amounts):
+        return mistake
     code = _NOT_NAMES.sub("''", finding.sql)
     if part := _COMPARES_A_PART.search(code):
         return _PART_IS_TEXT.replace("{function}", part[1])
-    columns = [column for table in finding.used_tables for column in table.columns]
-    if mistake := find_wrong_amounts(db, finding.sql, columns):
-        return mistake
     for compound in finding.compounds:
         if mixed := compound.find_mixed_kinds(db):
-            amount = "CAST(REPLACE(..., ',', '') AS REAL)"
-            text = "CAST(... AS TEXT), or CAST(... AS REAL) to sort numbers,"
-            conversion = amount if mixed.has_decimals else text
+            conversion = "to_number(...)"
+            if not mixed.has_decimals:
+                conversion += " for numbers and amounts, or CAST(... AS TEXT) for codes,"
             message = _MIXED_KINDS.replace("{conversion}", conversion)
             return message.replace("{column}", quote(mixed.column))
     return ""
@@ -262,18 +282,26 @@ def open_question(
         desk = _Desk(db)
         desk.add_first(source, needs_lines=_LINES in sql.lower())
         try:
-            cursor, used = desk.execute(sql, find_other)
+            cursor, sql, used = desk.execute(sql, find_other)
             described = desk.describe()
             compounds = find_compounds(db, sql) if _UNION.search(_NOT_CODE.sub("", sql)) else []
             finding = Finding(
-                cursor, sql, desk.tables, desk.line_tables, described, used, compounds
+                cursor,
+                sql,
+                desk.tables,
+                desk.line_tables,
+                described,
+                used,
+                compounds,
+                desk.amounts,
             )
             if mistake := _find_mistake(db, finding):
                 raise QueryError(mistake, described)
             yield finding
         # Before Python 3.12, a second statement is a warning.
         except (sqlite3.Error, sqlite3.Warning, OverflowError, ValueError) as exc:
-            raise QueryError(_explain(exc), desk.describe() + desk.find_value(exc)) from exc
+            detail = desk.amounts.mistake or _explain(exc)
+            raise QueryError(detail, desk.describe() + desk.find_value(exc)) from exc
 
 
 @dataclass(slots=True)
@@ -286,6 +314,12 @@ class _Desk:
     names: set[str] = field(default_factory=set)
     unreadable: set[str] = field(default_factory=set)  # Names of files that should be tables.
     size: int = 0
+    amounts: AmountReader = field(default_factory=AmountReader)
+
+    def __post_init__(self) -> None:
+        self.db.create_collation("amount", self.amounts.compare)
+        self.db.create_function("to_number", 1, self.amounts.to_number)
+        self.db.create_function("to_number", 2, self.amounts.to_number)
 
     def add_first(self, source: Source, *, needs_lines: bool) -> None:
         """Add the file that the question is about, as ``data`` and as ``lines``."""
@@ -333,7 +367,7 @@ class _Desk:
     def _add_tables(self, text: str, kind: str, name: str) -> list[Table]:
         tables = find_tables(text, kind, name)
         for table in tables:
-            _fill(self.db, table)
+            _fill(self.db, table, self.amounts)
         self.tables += tables
         self.size += len(text)
         return tables
@@ -350,13 +384,17 @@ class _Desk:
                 view = f"CREATE VIEW {quote(name)} AS SELECT * FROM {quote(table)}"  # noqa: S608
                 self.db.execute(view)
 
-    def execute(self, sql: str, find_other: FindOther) -> tuple[sqlite3.Cursor, set[str]]:
-        """Run *sql*, and add each file whose name it uses as a table."""
+    def execute(self, sql: str, find_other: FindOther) -> tuple[sqlite3.Cursor, str, set[str]]:
+        """Run *sql*, and add each file whose name it uses as a table.
+
+        Returns:
+            The rows, the question with the names of files in quotes, and the tables that it reads.
+        """
         tried: set[str] = set()
         while True:
             used = _limit(self.db, self.size)
             try:
-                return self.db.execute(sql), used
+                return self.db.execute(sql), sql, used
             except sqlite3.OperationalError as exc:
                 _, is_missing, name = str(exc).partition(_MISSING_TABLE)
                 if not is_missing or name.lower() in tried:
@@ -387,15 +425,28 @@ def _put_in_quotes(sql: str, name: str) -> str:
     return re.sub(pattern, _replace, sql, flags=re.IGNORECASE) if "." in name else sql
 
 
-def _fill(db: sqlite3.Connection, table: Table) -> None:
-    kinds = ", ".join(
-        f"{quote(column.name)} {'NUMERIC' if column.is_number else 'TEXT'}"
-        for column in table.columns
-    )
+def _fill(db: sqlite3.Connection, table: Table, amounts: AmountReader) -> None:
+    kinds = ", ".join(f"{quote(column.name)} {_choose_kind(column)}" for column in table.columns)
     db.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
     places = ", ".join("?" * len(table.columns))
     sql = f"INSERT INTO {quote(table.name)} VALUES ({places})"  # noqa: S608 (quoted)
-    db.executemany(sql, read_cells(table))
+    db.executemany(sql, _note_amounts(table, amounts))
+
+
+def _choose_kind(column: Column) -> str:
+    if column.is_number:
+        return "NUMERIC"
+    return "TEXT COLLATE amount" if column.is_amount else "TEXT"
+
+
+def _note_amounts(table: Table, amounts: AmountReader) -> Iterator[list[str | None]]:
+    """Yield the cells of each row, and tell *amounts* how each column writes them."""
+    places = [(n, column.decimal) for n, column in enumerate(table.columns) if column.amount]
+    for row in read_cells(table):
+        for place, decimal in places:
+            if decimal and (cell := row[place]):
+                amounts.learn(cell, decimal)
+        yield row
 
 
 def _limit(db: sqlite3.Connection, size: int) -> set[str]:

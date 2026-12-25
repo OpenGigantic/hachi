@@ -5,14 +5,25 @@ from __future__ import annotations
 import csv
 import io
 import re
-import unicodedata
 from contextlib import suppress
 from dataclasses import dataclass, field
 from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 
+from hachi.tools._amounts import (
+    DATE,
+    NUMBER,
+    AmountFinder,
+    describe_reading,
+    is_amount,
+    is_missing,
+    read_unit,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
+
+    from hachi.tools._amounts import Sign
 
 _MOST_COLUMNS = 500
 _ROWS_TO_COMPARE = 20
@@ -21,20 +32,15 @@ _CELLS_TO_LOOK_AT = 1_000
 
 _SHEET = "# Sheet: "
 _SEPARATORS = "\t;|,"  # The first one wins if several fit, because 1,5 can be a number.
-_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]{0,17})(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,2})?")
 THOUSANDS = re.compile(r"-?[1-9][0-9]{0,2}(?:\.[0-9]{3})+")
 _VERSION = re.compile(
     r"(?i:(?<![a-z])(?:versions?|releases?|ver)(?![a-z]))|(?<=[a-z])(?:Version|Release)(?![a-z])"
 )
-_DATE = re.compile(r"[0-9][-/:][0-9]|[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{2,4}")
 _MONTH = re.compile(
     r"(?:(?:0?[1-9]|1[0-2])[-./])?(?:19|20)[0-9]{2}|(?:19|20)[0-9]{2}[-/][01]?[0-9]"
 )
-_UP_TO_A_DATE = re.compile(rf".*?(?:{_DATE.pattern})[0-9./:-]*")
+_UP_TO_A_DATE = re.compile(rf".*?(?:{DATE.pattern})[0-9./:-]*")
 _PLAIN_NAME = re.compile(r"[^\W\d]\w*")
-_AMOUNT_SIGNS = re.compile(r"[0-9.,'%+()\-\s]")
-_CURRENCIES = frozenset({"EUR", "USD", "INR", "GBP", "RS", "CHF", "JPY", "CNY", "KR", "CR", "DR"})
-_NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
 _MOSTLY = 0.9
 
 
@@ -52,13 +58,15 @@ class Column:
     date: str = ""  # The first cell with a date or a time, if it is among the first cells.
     grouped: str = ""
     is_code: bool = False  # Whether 3.1 and 3.10 are different here.
+    writing: AmountFinder = field(default_factory=AmountFinder)
+    decimal: Sign | None = None  # The sign before the decimals, if the amounts tell.
 
     def add(self, cell: str) -> None:
         """Count a cell, which has no spaces around it."""
-        if _is_missing(cell):
+        if is_missing(cell):
             return
         self.values += 1
-        if _NUMBER.fullmatch(cell):
+        if NUMBER.fullmatch(cell):
             self.numbers += 1
             if "." in cell:
                 self.points += 1
@@ -66,14 +74,18 @@ class Column:
                 self.grouped = self.grouped or cell
         elif self.values <= _CELLS_TO_LOOK_AT:
             self._look_at(cell)
-        elif not self.amount and is_amount(cell):
-            self.amount = cell
+        else:
+            if not self.amount and is_amount(cell):
+                self.amount = cell
+            if not self.writing.others:  # Otherwise, it isn't a column of amounts.
+                self.writing.add(cell)
 
     def _look_at(self, cell: str) -> None:
+        self.writing.add(cell)
         if is_amount(cell):
             self.amounts += 1
             self.amount = self.amount or cell
-        elif not self.date and _DATE.search(cell):
+        elif not self.date and DATE.search(cell):
             self.date = cell
 
     @property
@@ -84,6 +96,12 @@ class Column:
     def seems_a_number(self) -> bool:
         """Whether it counts as text, although some of its values are numbers or amounts."""
         return bool(self.numbers or self.amount) and not self.is_number and not self.is_code
+
+    @property
+    def is_amount(self) -> bool:
+        """Whether it holds nothing but numbers and amounts, and it is clear what they are."""
+        is_clear = self.decimal is not None or not self.writing.is_unclear
+        return self.seems_a_number and bool(self.amount) and self.writing.is_readable() and is_clear
 
     @property
     def has_mostly_amounts(self) -> bool:
@@ -100,19 +118,29 @@ class Column:
         self.is_code = self.points > 0 and bool(_VERSION.search(name))
         if separator == ";" and 0 < self.points == self.groups:
             self.amount, self.amounts, self.numbers = self.grouped, self.numbers, 0
+        self.writing.only_point += self.points - self.groups
+        self.writing.with_point += self.groups
+        self.writing.example = self.writing.example or self.grouped
+        self.decimal = self.writing.find_decimal(separator)
 
     def describe(self) -> str:
-        name = self.name if _PLAIN_NAME.fullmatch(self.name) else quote(self.name)
+        name = show_name(self.name)
         if self.is_number:
             return f"{name} (number)"
+        if self.is_amount:
+            return f"{name} (amounts, sorted by their value; to calculate use {self.advise()})"
         if self.numbers and not self.is_code:
-            return f"{name} (text, because only {self.numbers} of {self.values} are numbers)"
+            use = f"; to calculate use {self.advise()}" if self.amount else ""
+            return f"{name} (text, because only {self.numbers} of {self.values} are numbers{use})"
         if self.amount:
-            return (
-                f"{name} (text such as {self.amount[:30]!r}, so use REPLACE and CAST before "
-                "you calculate)"
-            )
+            return f"{name} (text; to calculate use {self.advise()})"
         return name
+
+    def advise(self) -> str:
+        """Return how a question gets the numbers in the amounts of this column."""
+        is_unclear = self.writing.is_unclear and self.decimal is None
+        example = self.writing.example if is_unclear else self.amount
+        return describe_reading(show_name(self.name), example, self.decimal, is_unclear=is_unclear)
 
 
 class Row(NamedTuple):
@@ -262,7 +290,7 @@ def _holds_names(cells: Sequence[str], table: Table) -> bool:
 
 
 def _looks_like_a_value(cell: str) -> bool:
-    is_number = _NUMBER.fullmatch(cell) or is_amount(cell) or _DATE.search(cell)
+    is_number = NUMBER.fullmatch(cell) or is_amount(cell) or DATE.search(cell)
     return bool(is_number) and not _MONTH.fullmatch(cell)
 
 
@@ -272,11 +300,11 @@ def _is_value(cell: str, column: Column) -> bool:
     A number is one, except a year or a month. ``65+``, ``7%``, and a date can be names, so they
     are only values above others that are written like them.
     """
-    if _is_missing(cell) or _MONTH.fullmatch(cell):
+    if is_missing(cell) or _MONTH.fullmatch(cell):
         return False
-    if _DATE.search(cell):
+    if DATE.search(cell):
         return _show_date_form(cell) == _show_date_form(column.date)
-    if _NUMBER.fullmatch(cell):
+    if NUMBER.fullmatch(cell):
         return True
     if not is_amount(cell):
         return False
@@ -288,11 +316,6 @@ def _show_date_form(cell: str) -> str:
     """Return how a cell is written up to its date, such as ``a 0.0.0`` for ``Mon 02.01.2026``."""
     found = _UP_TO_A_DATE.match(cell)
     return re.sub(r"[0-9]+", "0", re.sub(r"[^\W\d]+", "a", found[0])) if found else ""
-
-
-def read_unit(amount: str) -> str:
-    """Return what is beside the number in an amount, such as ``%`` and ``€``."""
-    return re.sub(r"^[-+]|[0-9.,'()\s]", "", amount)
 
 
 def _name_columns(cells: Sequence[str], width: int) -> list[str]:
@@ -311,19 +334,6 @@ def _name_columns(cells: Sequence[str], width: int) -> list[str]:
     return names
 
 
-def _is_missing(cell: str) -> bool:
-    """Return whether a cell says that there is no value."""
-    return cell.lower() in _NO_VALUE
-
-
-def is_amount(cell: str) -> bool:
-    """Return whether the cell is an amount in a form for people, such as ``1.200,50 €``."""
-    if not any(sign.isdigit() for sign in cell) or _DATE.search(cell):
-        return False
-    rest = _AMOUNT_SIGNS.sub("", cell)
-    return all(unicodedata.category(sign) == "Sc" for sign in rest) or rest.upper() in _CURRENCIES
-
-
 def quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
@@ -335,10 +345,11 @@ def show_name(name: str) -> str:
 
 def read_cells(table: Table) -> Iterator[list[str | None]]:
     """Yield the cells of each row without spaces around them, and None for a missing value."""
+    are_numbers = [column.is_number or column.is_amount for column in table.columns]
     for _, cells in table.rows():
         yield [
-            None if not cell or (column.is_number and _is_missing(cell)) else cell
-            for cell, column in zip(map(str.strip, cells), table.columns, strict=True)
+            None if not cell or (is_number and is_missing(cell)) else cell
+            for cell, is_number in zip(map(str.strip, cells), are_numbers, strict=True)
         ]
 
 
