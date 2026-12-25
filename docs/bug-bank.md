@@ -10780,3 +10780,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A name in quotes has to match as a whole, and a word between two quotes isn't the name of a column.
 - Avoid: Test a pattern for names with names that contain each other.
 - Locked by: `tests/unit/tools/test_names_in_longer_names.py`.
+
+
+### BB-1018: A share of the paid amount was refused
+
+- Symptom: `100.0 * paid.n / total.n` was refused with the reason that no text is true, and so was `paid * 2` for a new number with the name of a column.
+- Root cause: The check looked only for the name of a column of texts beside a sign.
+  A table, an alias, and a new number can have the same name.
+- Fix: The question runs once more with a function around these places, and the tool refuses only if a text arrives there.
+  Each look has a function of its own, because SQLite can't replace one while a question is open.
+- Avoid: Don't take a name for a column because the words fit.
+  Look at the values in that place.
+- Locked by: `tests/unit/tools/test_factors_with_the_name_of_texts.py`.

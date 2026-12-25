@@ -732,3 +732,4 @@ tests/unit/tools/test_advice_for_times.py,Files & Workspace
 tests/unit/tools/test_a_quarter_or_a_time.py,Files & Workspace
 tests/unit/tools/test_points_made_colons.py,Files & Workspace
 tests/unit/tools/test_names_in_longer_names.py,Files & Workspace
+tests/unit/tools/test_factors_with_the_name_of_texts.py,Memory & Context
