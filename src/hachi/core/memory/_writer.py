@@ -38,7 +38,7 @@ from hachi.core.memory._fact_sources import (
 )
 from hachi.core.memory._validity import has_ended, read_node_edges
 from hachi.core.security import scan as guard_scan
-from hachi.core.storage import atomic_write_text, file_lock
+from hachi.core.storage import atomic_write_text, file_lock, read_content
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator
@@ -151,6 +151,8 @@ def _node_block(node: MemoryNode, session_id: str = "") -> str:
 # File routing
 # ---------------------------------------------------------------------------
 
+_NOBODY = frozenset({"a", "an", "node", "the", "user", "user-s"})
+
 
 def _route(node: MemoryNode, memory_dir: Path) -> Path:
     """Return the .og file path for this node."""
@@ -160,8 +162,10 @@ def _route(node: MemoryNode, memory_dir: Path) -> Path:
     if role == "rule":
         return memory_dir / "agent.og"
     if role == "person":
-        slug = node.person_slug or _slugify(node.dense.split()[0] if node.dense else "person")
-        return memory_dir / "people" / f"{slug}.og"
+        first = _slugify(node.dense.partition(" ")[0])
+        if first in _NOBODY:
+            first = _slugify(next(iter(read_content(node.dense)), "person"))
+        return memory_dir / "people" / f"{node.person_slug or first}.og"
     if role in ("event", "episode"):
         session = node.session_id or "unknown"
         return memory_dir / "journal" / f"{session}.og"

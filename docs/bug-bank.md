@@ -9641,3 +9641,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   With that, one model left out 16 of 229 facts, and important ones lost their mark.
   Compare afterwards, and count lost facts as well as double ones.
 - Locked by: `tests/unit/core/memory/test_known_facts.py` and `test_a_fact_that_a_tool_saved_is_not_learned_again`.
+
+### BB-917: Facts about everybody were in one file named after "the"
+
+- Symptom: The memory folder had `people/the.og`, `people/user-s.og`, and `people/user.og`, with facts about a sister, a husband, and a friend side by side.
+  In recorded chats, 61 of 231 such files were named like that.
+- Root cause: `_route` names the file after the person, and after the first word of the fact when the model leaves the person out.
+  Most facts begin with "The user's" or "User's".
+- Fix: If the first word is one of those, the first word that says something names the file, such as `people/sister.og`.
+- Avoid: When you change where facts go, replay the recorded ones.
+  The simpler rule would also have moved "Jean-Luc" and "Will", and an existing file must keep getting its person's facts.
+- Locked by: `test_a_fact_about_a_person_without_a_name_goes_to_a_file_that_says_who_it_is`.
