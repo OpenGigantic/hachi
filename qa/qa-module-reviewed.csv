@@ -683,3 +683,4 @@ tests/unit/core/memory/test_known_facts.py,Memory & Context
 tests/unit/tools/test_ways_to_write_a_date.py,Files & Workspace
 tests/unit/tools/test_dates_beside_versions.py,Files & Workspace
 tests/unit/tools/test_questions_about_today.py,Files & Workspace
+tests/unit/tools/test_dates_without_a_name.py,Files & Workspace

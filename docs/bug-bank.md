@@ -9691,3 +9691,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Before a check leaves a kind of question out, count how many people ask that kind.
   What changes from one answer to the next can often be held still.
 - Locked by: `tests/unit/tools/test_questions_about_today.py`.
+
+### BB-921: A wrong order of dates was found and not reported
+
+- Symptom: `SELECT * FROM data ORDER BY 2 DESC LIMIT 1` gave the bill of 28.02.2026 as the last one, although there was one of 15.01.2027.
+  The same happened behind `WITH t(a, b) AS (SELECT * FROM data)`, and for a column with quotes in its name.
+- Root cause: The check compared both answers and saw the difference.
+  Its advice was made from the columns that the question named, and without one it returned an empty text, which means that all is well.
+- Fix: If the question takes all columns or joins by name, the advice names each column of dates.
+- Avoid: Don't let the same value mean "no fault" and "a fault that I can't explain".
+- Locked by: `tests/unit/tools/test_dates_without_a_name.py`.

@@ -15,7 +15,7 @@ from hachi.tools._date_forms import DAY_FIRST, MONTH_FIRST
 from hachi.tools._file_table import choose_kind, quote, show_name
 from hachi.tools._quoted_texts import read_quoted_texts
 from hachi.tools._second_answer import COMPARES_ALL, IS_RANDOM, are_same, copy_the_rest
-from hachi.tools._select_items import WORD
+from hachi.tools._select_items import WORD, asks_for_all_columns
 
 if TYPE_CHECKING:
     import sqlite3
@@ -33,6 +33,7 @@ _BY_LETTERS = (
     "Dates such as {example!r} are texts for SQLite. It compares them letter by letter, and that "
     "changes the answer here. Use {advice}"
 )
+_JOIN_WITH_ON = " Join with ON, because NATURAL and USING compare the texts."
 _OTHER_FORM = (
     "The dates here are compared as texts such as '2026-02-28', so write {day} instead of {text!r}."
 )
@@ -43,6 +44,7 @@ _NO_DATE_FIRST = (
 _OR = " or "
 _READS_DATES = frozenset({"to_date", "strftime", "date", "time", "datetime", "julianday"})
 _TAKES_THE_LAST = re.compile(r"\border\s+by\b.*\bdesc\b.*\blimit\b", re.IGNORECASE | re.DOTALL)
+_JOINS_BY_NAME = re.compile(r"\b(?:natural|using)\b", re.IGNORECASE)
 _READ_BY_FORM = re.compile(r"\bto_date\s*\(\s*(?:[^(),\"]|\"[^\"]*\")+,\s*'([^']*)'", re.IGNORECASE)
 
 
@@ -293,13 +295,17 @@ class _Check:
 
 def _explain(sql: str, columns: Sequence[Column], text: _OtherForm | None) -> str:
     """Return what to change, or nothing if the question reads all dates with ``to_date``."""
-    bare = [column for column in columns if column.dates.example and _is_used_bare(column, sql)]
+    written = [column for column in columns if column.dates.example]
+    bare = [column for column in written if _is_used_bare(column, sql)]
+    if not bare and (asks_for_all_columns(sql) or _JOINS_BY_NAME.search(sql)):
+        bare = written
     if not bare:
         return _OTHER_FORM.format(text=text.text, day=text.day) if text else ""
     advice = " and ".join(
         dict.fromkeys(column.dates.advise(show_name(column.name)) for column in bare)
     )
     other = f", and write {text.day} instead of {text.text!r}." if text else "."
+    other += _JOIN_WITH_ON if _JOINS_BY_NAME.search(sql) else ""
     return _BY_LETTERS.format(example=bare[0].dates.example, advice=advice) + other
 
 
@@ -329,10 +335,16 @@ def _is_unreadable(db: sqlite3.Connection, column: Column, sql: str) -> bool:
 
 def _write_name(column: Column) -> str:
     """Return a pattern for a column, also with its table in front."""
-    return rf"(?:\w+\s*\.\s*)?[\"`\[]?{re.escape(column.name)}[\"`\]]?"
+    return rf"(?:\w+\s*\.\s*)?[\"`\[]?{_escape(column)}[\"`\]]?"
+
+
+def _escape(column: Column) -> str:
+    """Return a pattern for the name of a column, whose quotes are doubled inside of quotes."""
+    names = {column.name, column.name.replace('"', '""')}
+    return f"(?:{'|'.join(map(re.escape, sorted(names)))})"
 
 
 def _is_used_bare(column: Column, sql: str) -> bool:
     """Return whether a question names a column outside of ``to_date``."""
     rest = _drop_reading(column, sql)
-    return bool(re.search(rf"(?<!\w){re.escape(column.name)}(?!\w)", rest, re.IGNORECASE))
+    return bool(re.search(rf"(?<!\w){_escape(column)}(?!\w)", rest, re.IGNORECASE))
