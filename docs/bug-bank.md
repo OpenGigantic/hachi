@@ -10716,3 +10716,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A text behind `>=` or `<=` is a limit, and no other spelling of it is looked for.
 - Avoid: When a pattern looks for a sign, think of the longer signs that contain it.
 - Locked by: `test_a_text_as_a_limit_has_no_other_spellings` in `tests/unit/tools/test_spellings.py`.
+
+### BB-1011: The advice for a CASE left out the column behind the second WHEN
+
+- Symptom: For `CASE winner WHEN home THEN 1 WHEN away THEN 100 END`, the advice was `LOWER` around `winner` and `home`.
+  With that, no win of the second team counted.
+- Root cause: The advice named the columns with a text in several spellings, and `away` had only one spelling of each.
+  But small letters on one side need small letters on the other side.
+- Fix: The advice names each column that the question compares with one of these, also behind `WHEN` and in `IN (home, away)`.
+- Avoid: Follow the advice on a question with three columns, not only with two.
+- Locked by: `test_advice_names_each_compared_column` in `tests/unit/tools/test_advice_for_spellings.py`.

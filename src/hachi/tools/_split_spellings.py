@@ -44,6 +44,9 @@ _TWO_NAMES = re.compile(
     re.IGNORECASE,
 )
 _CASE_OF_A_NAME = re.compile(rf"\bcase\s+{_NAME}\s+when\b(.*?)\bend\b", re.IGNORECASE | re.DOTALL)
+_NAME_IN_A_LIST = re.compile(
+    rf"(?={_NAME}\s+(?:not\s+)?in\s*\(([^()]*)\))(?<!\w)(?<!\.)", re.IGNORECASE
+)
 _IN_ONE_SIZE = re.compile(rf"\b(?:lower|upper)\s*\(\s*{_NAME}\s*\)", re.IGNORECASE)
 _NAME_BEHIND_WHEN = re.compile(rf"\bwhen\s+{_NAME}", re.IGNORECASE)
 _QUOTED = re.compile(r"'((?:[^']|'')*)'")
@@ -68,10 +71,11 @@ def find_split_spellings(
     if _KEEPS_APART.search(sql) or IS_RANDOM.search(sql):
         return ""
     # Yes in one column and yes in another only matter if the question compares the two.
-    is_shared = bool(_COMPARES_COLUMNS.search(sql)) or _compares_two(finding)
+    compared = _find_compared(finding)
+    is_shared = bool(_COMPARES_COLUMNS.search(sql) or compared)
     if not is_shared and not _PUTS_TOGETHER.search(sql):
         return ""
-    spellings = _Spellings(finding.sql, is_shared=is_shared)
+    spellings = _Spellings(finding.sql, compared, is_shared=is_shared)
     for table in finding.used_tables:
         for column in filter(spellings.has, table.columns):
             query = f"SELECT DISTINCT {quote(column.name)} FROM {quote(table.name)}"  # noqa: S608 (quoted)
@@ -101,10 +105,10 @@ def _write_list(names: list[str]) -> str:
     return f"{', '.join(others)}, and {last}" if len(names) > 2 else " and ".join(names)  # noqa: PLR2004
 
 
-def _compares_two(finding: Finding) -> bool:
-    """Return whether a question compares two columns of texts, as in ``winner = home``.
+def _find_compared(finding: Finding) -> frozenset[str]:
+    """Return the columns of texts that a question compares, as in ``winner = home``.
 
-    ``CASE winner WHEN home THEN 1 END`` does that, too.
+    ``CASE winner WHEN home THEN 1 END`` and ``winner IN (home, away)`` do that, too.
     """
     texts = {
         column.name.lower()
@@ -116,7 +120,10 @@ def _compares_two(finding: Finding) -> bool:
     pairs = [found.groups() for found in _TWO_NAMES.finditer(code)]
     for case in _CASE_OF_A_NAME.finditer(code):
         pairs += [(case[1], when[1]) for when in _NAME_BEHIND_WHEN.finditer("when" + case[2])]
-    return any({unquote(name).lower() for name in pair} <= texts for pair in pairs)
+    for found in _NAME_IN_A_LIST.finditer(code):
+        pairs += [(found[1], each.rpartition(".")[2].strip()) for each in found[2].split(",")]
+    read = [{unquote(name).lower() for name in pair} for pair in pairs]
+    return frozenset().union(*(pair for pair in read if pair <= texts))
 
 
 def _holds_texts(column: Column) -> bool:
@@ -130,7 +137,8 @@ class _Spellings:
         example: The column with a second spelling of a text, and both spellings, or nothing.
     """
 
-    def __init__(self, sql: str, *, is_shared: bool) -> None:
+    def __init__(self, sql: str, compared: frozenset[str], *, is_shared: bool) -> None:
+        self._compared = compared
         self.example: tuple[str, str, str] | None = None
         self._sql = sql
         code = _QUOTED.sub("''", sql).lower()
@@ -161,11 +169,16 @@ class _Spellings:
                 self.example = self.example or (column.name, first, cell)
 
     def find_columns(self) -> list[str]:
-        """Return the names of the columns with a text that has several spellings."""
+        """Return the names of the columns that need ``LOWER``."""
         if not self._is_shared and self.example:
             return [self.example[0]]
-        found = [self._columns[key] for key in self._columns if key in self._split_ones]
-        return list({small: name for names in found for small, name in names.items()}.values())
+        found: dict[str, str] = {}
+        others: dict[str, str] = {}
+        for key, names in self._columns.items():
+            (found if key in self._split_ones else others).update(names)
+        if not self._compared.isdisjoint(found):  # LOWER around one of them needs all of them.
+            found |= {small: name for small, name in others.items() if small in self._compared}
+        return list(found.values())
 
     def find_change(self, column: Column) -> Change | None:
         """Return what to write for the cells of a column, or None if it stays as it is."""

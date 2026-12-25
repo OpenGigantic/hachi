@@ -102,3 +102,29 @@ def test_a_column_in_small_letters_is_not_blamed(ask: Ask, small: str) -> None:
 
     assert "Use LOWER(Nach) to take them for the same" in ask(trips, sql.format("Nach"))
     assert ask(trips, sql.format("LOWER(Nach)")) == "29 / 91"
+
+
+@pytest.mark.parametrize(
+    ("sql", "better", "row"),
+    [
+        (
+            "SUM(CASE winner WHEN home THEN 1 WHEN away THEN 100 END)",
+            "SUM(CASE LOWER(winner) WHEN LOWER(home) THEN 1 WHEN LOWER(away) THEN 100 END)",
+            "101",
+        ),
+        ("SUM(winner IN (home, away))", "SUM(LOWER(winner) IN (LOWER(home), LOWER(away)))", "2"),
+        (
+            'SUM(d.winner NOT IN (d.home, d."away"))',
+            "SUM(LOWER(winner) NOT IN (LOWER(home), LOWER(away)))",
+            "0",
+        ),
+    ],
+)
+def test_advice_names_each_compared_column(ask: Ask, sql: str, better: str, row: str) -> None:
+    """BB-1011: without LOWER around away, LOWER(winner) isn't the same as Zug."""
+    games = "home,away,winner\nBern,Zug,BERN\nThun,Zug,Zug\n"
+
+    advice = ask(games, f"SELECT {sql} FROM data d")
+
+    assert all(f"LOWER({name})" in advice for name in ("home", "away", "winner"))
+    assert ask(games, f"SELECT {better} FROM data") == row
