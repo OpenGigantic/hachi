@@ -28,7 +28,7 @@ _PART_IS_TEXT = (
 )
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _PART = (
-    r"\b(split_part|substr|substring|strftime|date|time|datetime|l?trim|rtrim|replace|lower|upper)"
+    r"\b(split_part|substr|substring|strftime|to_date|date|time|datetime|l?trim|rtrim|replace|lower|upper)"
     r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*"
 )
 _COMPARES_A_PART = re.compile(

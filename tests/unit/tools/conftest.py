@@ -35,7 +35,7 @@ def ask(tmp_path: Path) -> Callable[..., str]:
         rows = answer.split("\n\n", 1)[1].splitlines()[1:]
         end, count = next((n, row) for n, row in enumerate(rows) if _COUNT.match(row))
         remark = _COUNT.sub("", count)
-        is_about_amounts = "to_number" in remark or "counted as 0" in remark
-        return " / ".join([*rows[:end], *([remark] if is_about_amounts else [])])
+        is_about_values = any(each in remark for each in ("to_number", "to_date", "counted as 0"))
+        return " / ".join([*rows[:end], *([remark] if is_about_values else [])])
 
     return _ask

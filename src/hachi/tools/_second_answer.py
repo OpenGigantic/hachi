@@ -41,7 +41,7 @@ _LOST = (
 )
 _NO_NAMES = " NATURAL JOIN and USING can't do that, so compare the columns with ON."
 _JOINS_BY_NAME = re.compile(r"\b(?:natural|using)\b", re.IGNORECASE)
-_COMPARES_ALL = re.compile(
+COMPARES_ALL = re.compile(
     r"\b(?:natural|using|distinct|union|except|intersect)\b|\(\s*select\s+(?:\w+\s*\.\s*)?\*",
     re.IGNORECASE,
 )
@@ -84,7 +84,7 @@ def find_lost_values(
         copy.add(db, other, table)
     if not keeps_words and len(copy.words) > 1 and _lists_words(finding.sql, columns, meanings):
         return ""
-    _copy_the_rest(db, other, finding)
+    copy_the_rest(db, other, finding)
     other.create_function(_READ, 1, partial(_find_number, amounts=finding.amounts))
     limit()
     # Without an order by the amounts, rows that tie can change places, also at the limit.
@@ -93,13 +93,13 @@ def find_lost_values(
         rows = db.execute(asked)
         others = other.execute(_write_numbers(asked, meanings, finding.amounts))
         shown = map(copy.show, rows), map(copy.show, others)
-        if _are_same(*shown, is_ordered=uses.is_sorted_by_them):
+        if are_same(*shown, is_ordered=uses.is_sorted_by_them):
             return ""
     advice = " and ".join(dict.fromkeys(copy.advise(column) for column in columns))
     return _LOST.format(advice=advice) + (_NO_NAMES if _JOINS_BY_NAME.search(finding.sql) else "")
 
 
-def _copy_the_rest(db: sqlite3.Connection, other: sqlite3.Connection, finding: Finding) -> None:
+def copy_the_rest(db: sqlite3.Connection, other: sqlite3.Connection, finding: Finding) -> None:
     """Copy the lines of the files, and the other names of the tables."""
     for name in finding.line_tables:
         other.execute(f"CREATE TABLE {quote(name)} (number INTEGER PRIMARY KEY, text TEXT)")
@@ -112,7 +112,7 @@ def _copy_the_rest(db: sqlite3.Connection, other: sqlite3.Connection, finding: F
 
 def _find_number_columns(finding: Finding) -> list[Column]:
     """Return the columns of amounts that the question may compare, and whose text it ignores."""
-    is_open = bool(_COMPARES_ALL.search(finding.sql))
+    is_open = bool(COMPARES_ALL.search(finding.sql))
     tables = finding.tables if is_open else finding.used_tables  # NATURAL JOIN isn't noted there.
     amounts = [column for table in tables for column in table.columns]
     amounts = [
@@ -195,7 +195,7 @@ def _lists_words(sql: str, columns: Sequence[Column], meanings: Meanings) -> boo
     names = [name for name, inside in meanings.items() if not with_words.isdisjoint(inside)]
     listed = "|".join([*map(write_pattern, names), r"(?<![\w.])[0-9]+(?![\w.])"])
     lists = rf"\b(?:group|partition)\s+by\b[^()]*(?:{listed})"
-    return bool(names) and bool(_COMPARES_ALL.search(sql) or re.search(lists, sql, re.IGNORECASE))
+    return bool(names) and bool(COMPARES_ALL.search(sql) or re.search(lists, sql, re.IGNORECASE))
 
 
 @dataclass(slots=True)
@@ -269,7 +269,7 @@ def _find_number(cell: Value, amounts: AmountReader) -> Value:
     return cell if number is None else number
 
 
-def _are_same(
+def are_same(
     rows: Iterator[tuple[str, ...]], others: Iterator[tuple[str, ...]], *, is_ordered: bool
 ) -> bool:
     """Return whether two answers have the same rows, also in the same order if it matters."""

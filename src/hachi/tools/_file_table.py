@@ -20,6 +20,7 @@ from hachi.tools._amounts import (
     is_missing,
     read_unit,
 )
+from hachi.tools._dates import DateFinder
 from hachi.tools._parts_of_amounts import describe_clock
 
 if TYPE_CHECKING:
@@ -131,11 +132,13 @@ class Column:
     date: str = ""  # The first cell with a date or a time, if it is among the first cells.
     grouped: str = ""
     is_code: bool = False  # Whether 3.1 and 3.10 are different here.
+    is_named_version: bool = False
     writing: AmountFinder = field(default_factory=AmountFinder)
     decimal: Sign | None = None  # The sign before the decimals, if the amounts tell.
     gaps: set[str] = field(default_factory=set)  # The texts in its cells without a value.
     words: int = 0  # How many cells have no digit, such as TBD.
     has_mixed_cells: bool = False  # Whether some have digits, but are no amount, such as 12a.
+    dates: DateFinder = field(default_factory=DateFinder)
 
     def add(self, cell: str) -> None:
         """Count a cell, which has no spaces around it."""
@@ -150,6 +153,8 @@ class Column:
                 self.groups += THOUSANDS.fullmatch(cell) is not None
                 self.grouped = self.grouped or cell
             return
+        if self.values <= _CELLS_TO_LOOK_AT or not self.dates.is_empty:
+            self.dates.add(cell)
         if not self.has_mixed_cells:
             is_word = not any(map(str.isdigit, cell))
             self.words += is_word
@@ -173,6 +178,11 @@ class Column:
     @property
     def is_number(self) -> bool:
         return 0 < self.numbers == self.values and not self.is_code
+
+    @property
+    def is_date(self) -> bool:
+        """Whether at least half of its values are dates, and it is clear how they are written."""
+        return self.dates.are_dates(self.values, is_named_version=self.is_named_version)
 
     @property
     def seems_a_number(self) -> bool:
@@ -227,7 +237,8 @@ class Column:
             signs: The signs that are certainly before decimals in the file.
         """
         self.name = name
-        self.is_code = self.points > 0 and bool(_VERSION.search(name))
+        self.is_named_version = bool(_VERSION.search(name))
+        self.is_code = self.points > 0 and self.is_named_version
         usual: Sign = "," if separator == ";" or signs == {","} else "."
         if usual == "," and 0 < self.points == self.groups and signs != {"."}:
             self.amount, self.amounts, self.numbers = self.grouped, self.numbers, 0
@@ -249,6 +260,9 @@ class Column:
 
     def describe(self) -> str:
         name = show_name(self.name)
+        if self.is_date and self.dates.example:
+            use = self.dates.advise(name)
+            return f"{name} (dates; to sort, compare, or calculate use {use})"
         if self.is_number:
             return f"{name} (number)"
         if self.is_amount:

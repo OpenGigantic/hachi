@@ -9584,3 +9584,19 @@ The agent pays far more attention to a comment beside the function than to a doc
   A time with seconds begins with hours, so it can be converted.
 - Avoid: Test a new kind of value also in a column that mixes two of its forms.
 - Locked by: `tests/unit/tools/test_hours_or_minutes.py`.
+
+### BB-912: The oldest bill was the first one by its letters
+
+- Symptom: With dates such as `1 Apr 2026` or `31.12.2025`, "which bill is the oldest" named the bill with the smallest text, and "how much was paid between 15 February and 10 March" added up other payments, or none.
+  In live chats with sarvam-105b, the first question was right in 1 of 4 chats, and the second in none of 4.
+- Root cause: SQLite has no dates.
+  It sorts and compares them as texts, which only works for `2026-02-28`.
+  It said nothing about it, and `strptime`, which a model tries next, doesn't exist there.
+- Fix: `to_date(date)` reads a date in the usual forms and gives `2026-02-28`.
+  Whether the day or the month comes first is decided for the whole column, by a value above 12.
+  If no value tells, a question gets both readings and has to choose one.
+  `query_file` also runs a question on a copy with dates that can be sorted, and refuses it with the right form if the two answers differ.
+  A question that takes the dates apart itself is answered as before.
+- Avoid: A text that looks like a value of another kind is sorted as a text.
+  Compare the answer with that on sorted dates before you give it, and never guess what 3/4/2026 is.
+- Locked by: `test_a_wrong_answer_by_letters_is_refused`, `test_the_advice_gives_the_right_answer`, `test_a_question_that_the_letters_do_not_change_is_answered`, `test_nobody_knows_which_day_3_4_2026_is`, `test_a_form_that_the_column_contradicts_is_refused`, `test_a_word_among_the_dates_does_not_come_last`, and `test_what_is_no_column_of_other_dates_is_sorted_as_text` in `tests/unit/tools/test_dates_in_files.py`.

@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 from hachi.core.errors import HachiError
 from hachi.tools._amounts import AmountReader
 from hachi.tools._compound_questions import find_compounds
+from hachi.tools._date_questions import find_misread_dates
+from hachi.tools._dates import DateReader
 from hachi.tools._file_table import (
     choose_kind,
     find_tables,
@@ -36,6 +38,8 @@ if TYPE_CHECKING:
     from hachi.tools._file_table import Table
 
     FindOther = Callable[[str], "Source | None"]
+    Limit = Callable[[], object]
+    Check = Callable[[sqlite3.Connection, sqlite3.Connection, "Finding", Limit], str]
 
 MOST_SECONDS = 20.0
 _SECONDS_FOR_A_CHECK = 3.0
@@ -67,6 +71,9 @@ _DECIMALS = re.compile(
     r"[0-9]\.[0-9]|\b(?:real|float)\b|\b(?:avg|total)\s*\(|[0-9]e[0-9]", re.IGNORECASE
 )
 _MISSING_TABLE = "no such table: "
+_UNKNOWN_DATE_FUNCTION = re.compile(
+    r"no such function: \w*(?:date|time|strp|parse|year|month|day|week)", re.IGNORECASE
+)
 _MISSING_COLUMN = re.compile(r"no such column: \"?(?:\w+\.)?([^\"]+?)\"?(?: - .*)?$")
 _NO_TABLE = (
     "can't be read as a table. It is empty, it has over 500 columns, or a cell is too long, for "
@@ -122,6 +129,7 @@ class Finding:
         used: The names of the tables that the question reads, in lower case.
         compounds: The places where it puts the rows of several SELECTs together.
         amounts: What read the amounts in the files.
+        dates: What read the dates in them.
     """
 
     cursor: sqlite3.Cursor
@@ -132,6 +140,7 @@ class Finding:
     used: AbstractSet[str]
     compounds: Sequence[Compound]
     amounts: AmountReader
+    dates: DateReader
 
     @property
     def columns(self) -> list[str]:
@@ -172,13 +181,8 @@ class Finding:
 
         Only after its rows were read, it is known which texts have no number.
         """
-        if self.amounts.unread and not _KEEPS_WORDS.search(self.sql):
-            is_first = _SORTS_UP.search(self.sql)
-            hint = " ORDER BY puts them first. Write NULLS LAST behind it." if is_first else ""
-            shown = _show_some(self.amounts.unread)
-            return f" to_number found no number in {shown}, so they weren't counted.{hint}"
-        if self.amounts.zeros:
-            return f" {_show_some(self.amounts.zeros)} counted as 0, because it isn't a number."
+        if remark := self._warn_about_words():
+            return remark
         code = _NOT_CODE.sub("''", self.sql)
         if "/" in code and not _DECIMALS.search(code):
             return (
@@ -199,6 +203,19 @@ class Finding:
                     "To count kinds of lines, group by the part that says the kind, such as "
                     "split_part(text, ' ', 3)."
                 )
+        return ""
+
+    def _warn_about_words(self) -> str:
+        """Return a sentence about the texts that ``to_number`` or ``to_date`` couldn't read."""
+        is_first = _SORTS_UP.search(self.sql)
+        hint = " ORDER BY puts them first. Write NULLS LAST behind it." if is_first else ""
+        if self.amounts.unread and not _KEEPS_WORDS.search(self.sql):
+            shown = _show_some(self.amounts.unread)
+            return f" to_number found no number in {shown}, so they weren't counted.{hint}"
+        if self.amounts.zeros:
+            return f" {_show_some(self.amounts.zeros)} counted as 0, because it isn't a number."
+        if self.dates.unread:
+            return f" to_date found no date in {_show_some(self.dates.unread)}.{hint}"
         return ""
 
     def describe_texts(self) -> str:
@@ -267,13 +284,15 @@ def open_question(
                 used,
                 compounds,
                 desk.amounts,
+                desk.dates,
             )
-            if mistake := find_mistake(db, finding) or desk.find_lost_values(finding):
+            if mistake := find_mistake(db, finding) or desk.compare_answers(finding):
                 raise QueryError(mistake, described)
             yield finding
         # Before Python 3.12, a second statement is a warning.
         except (sqlite3.Error, sqlite3.Warning, OverflowError, ValueError) as exc:
-            detail = desk.amounts.mistake or _explain(exc) + desk.find_table(exc, sql)
+            mistake = desk.amounts.mistake or desk.dates.mistake
+            detail = mistake or _explain(exc) + desk.find_table(exc, sql)
             raise QueryError(detail, desk.describe() + desk.find_value(exc)) from exc
 
 
@@ -288,8 +307,10 @@ class _Desk:
     unreadable: set[str] = field(default_factory=set)  # Names of files that should be tables.
     size: int = 0
     amounts: AmountReader = field(default_factory=AmountReader)
+    dates: DateReader = field(default_factory=DateReader)
 
     def __post_init__(self) -> None:
+        self.dates.add_to(self.db)
         self.db.create_collation("amount", self.amounts.compare)
         self.db.create_function("to_number", 1, self.amounts.to_number)
         self.db.create_function("to_number", 2, self.amounts.to_number)
@@ -347,7 +368,7 @@ class _Desk:
     def _add_tables(self, text: str, kind: str, name: str) -> list[Table]:
         tables = find_tables(text, kind, name)
         for table in tables:
-            _fill(self.db, table, self.amounts)
+            _fill(self.db, table, self.amounts, self.dates)
         self.tables += tables
         self.size += len(text)
         return tables
@@ -392,17 +413,22 @@ class _Desk:
                 tried.add(name.lower())
                 sql = _put_in_quotes(sql, name)
 
-    def find_lost_values(self, finding: Finding) -> str:
-        """Return what to change if SQLite doesn't compare the amounts by their numbers."""
+    def compare_answers(self, finding: Finding) -> str:
+        """Return what to change if SQLite compares amounts or dates letter by letter."""
+        checks = (find_lost_values, find_misread_dates)
+        return next(filter(None, (self._compare(finding, find) for find in checks)), "")
+
+    def _compare(self, finding: Finding, find: Check) -> str:
+        """Return what one of the checks finds, or nothing if it takes too long."""
         with closing(sqlite3.connect(":memory:", isolation_level=None)) as other:
-            desk = _Desk(other, amounts=self.amounts)
+            desk = _Desk(other, amounts=self.amounts, dates=self.dates)
 
             def _begin() -> None:
                 _limit(desk.db, self.size)
                 _stop_after(_SECONDS_FOR_A_CHECK, desk.db, self.db)
 
             try:
-                return find_lost_values(self.db, other, finding, _begin)
+                return find(self.db, other, finding, _begin)
             except sqlite3.OperationalError as exc:
                 if "interrupted" not in str(exc):
                     raise
@@ -425,18 +451,23 @@ def _put_in_quotes(sql: str, name: str) -> str:
     return re.sub(pattern, _replace, sql, flags=re.IGNORECASE) if "." in name else sql
 
 
-def _fill(db: sqlite3.Connection, table: Table, amounts: AmountReader) -> None:
+def _fill(db: sqlite3.Connection, table: Table, amounts: AmountReader, dates: DateReader) -> None:
     kinds = ", ".join(f"{quote(column.name)} {choose_kind(column)}" for column in table.columns)
     db.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
     for column in table.columns:
         amounts.learn_units(show_name(column.name), column.writing.known_units)
+        if column.is_date and column.dates.order:
+            dates.learn_order(column.dates.order)
     places = ", ".join("?" * len(table.columns))
     sql = f"INSERT INTO {quote(table.name)} VALUES ({places})"  # noqa: S608 (quoted)
-    db.executemany(sql, _note_amounts(table, amounts))
+    db.executemany(sql, _note_cells(table, amounts, dates))
 
 
-def _note_amounts(table: Table, amounts: AmountReader) -> Iterator[list[str | None]]:
-    """Yield the cells of each row, and tell *amounts* how each column writes them."""
+def _note_cells(
+    table: Table, amounts: AmountReader, dates: DateReader
+) -> Iterator[list[str | None]]:
+    """Yield the cells of each row, and tell *amounts* and *dates* how each column writes them."""
+    dated = [(n, column) for n, column in enumerate(table.columns) if column.is_date]
     places = [(n, column) for n, column in enumerate(table.columns) if column.amount]
     for row in read_cells(table):
         for place, column in places:
@@ -444,6 +475,9 @@ def _note_amounts(table: Table, amounts: AmountReader) -> Iterator[list[str | No
                 amounts.leave_open(cell)
             elif cell:
                 amounts.learn(cell, column.decimal)
+        for place, column in dated:
+            if (cell := row[place]) and column.dates.opened:
+                dates.learn(cell, column.dates.order)
         yield row
 
 
@@ -539,5 +573,10 @@ def _explain(exc: Exception) -> str:
         return (
             f"{detail}. The tables are named below. Another text file or table of the same "
             'folder is a table by its name in double quotes, such as "prices.csv".'
+        )
+    if _UNKNOWN_DATE_FUNCTION.match(detail):
+        return (
+            f"{detail}. to_date(x) reads a date in any form and gives '2026-02-28', which "
+            "strftime, date, and julianday can read."
         )
     return detail

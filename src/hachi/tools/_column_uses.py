@@ -88,16 +88,23 @@ def find_meanings(finding: Finding, columns: Collection[Column]) -> Meanings:
     return meanings
 
 
-def find_uses(sql: str, meanings: Meanings) -> Uses:
-    """Return what a question does with the columns that are in some names."""
-    return _Reader(sql, meanings).read()
+def find_uses(sql: str, meanings: Meanings, keeping: Collection[str] = ()) -> Uses:
+    """Return what a question does with the columns that are in some names.
+
+    Args:
+        sql: The question.
+        meanings: Which of the columns are in each name.
+        keeping: Further functions that don't take the text of a value apart.
+    """
+    return _Reader(sql, meanings, keeping).read()
 
 
 class _Reader:
     """Reads a question word by word, and knows in which brackets it is."""
 
-    def __init__(self, sql: str, meanings: Meanings) -> None:
+    def __init__(self, sql: str, meanings: Meanings, keeping: Collection[str]) -> None:
         self._sql = sql
+        self._keep_the_value = _KEEPS_THE_VALUE.union(keeping)
         self._meanings = meanings
         self._found = [each for each in WORD.finditer(sql) if not each[0].startswith(("--", "/*"))]
         self._words = ["", *(each[0].lower() for each in self._found), "", "", ""]
@@ -186,7 +193,7 @@ class _Reader:
     def _is_text(self, before: str, after: str, behind: str) -> bool:
         """Return whether the question looks at the text of a value, by the words around it."""
         return (
-            not _KEEPS_THE_VALUE.issuperset(self._functions)
+            not self._keep_the_value.issuperset(self._functions)
             or not _LOOKS_AT_THE_TEXT.isdisjoint((before, after))
             or (after == "not" and behind in _LOOKS_AT_THE_TEXT)
             or (after == "as" and behind in _TO_A_TEXT)
