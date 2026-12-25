@@ -9855,3 +9855,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   Yen, a price that ends with a slash, and the Scandinavian `9/3 2026` and `9/3-2026` are read.
 - Avoid: If a unit has two meanings, look at the units beside it before you give up.
 - Locked by: `test_words_for_the_same_measure_are_converted` and `test_an_american_ton_is_not_converted` in `tests/unit/tools/test_units_of_many_languages.py`, and `test_a_date_is_read_as_people_write_it` in `tests/unit/tools/test_ways_to_write_a_date.py`.
+
+### BB-934: The largest flat had 95 m2, although one had 120
+
+- Symptom: `MAX(area)` for `95 m2` and `120 m2` was `95 m2`, and `950 sq ft` was a text, too.
+- Root cause: The digit behind the letter made a name of it, such as the room 12a, and a unit was one word.
+- Fix: `m2`, `m3`, `km2`, and `sq ft` are read like `m²`, `m³`, `km²`, and `ft²`.
+- Avoid: Try units as people type them, not as a standard writes them.
+- Locked by: `test_the_amounts_of_many_languages_are_read` in `tests/unit/tools/test_units_of_many_languages.py`.

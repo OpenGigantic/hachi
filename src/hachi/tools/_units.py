@@ -6,6 +6,7 @@ those stay texts.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from functools import lru_cache
 from typing import TYPE_CHECKING, NamedTuple
@@ -36,7 +37,7 @@ _MEASURES: dict[str, dict[str, float]] = {
     | {"t Tonne Tonnen tonne tonnes ton tons": 1e9, "oz": 28_349.523125, "lb lbs": 453_592.37},
     "length": {"mm": 1, "cm": 10, "m mtr mts": 1e3, "km kms": 1e6}
     | {"in inch inches": 25.4, "ft": 304.8, "yd": 914.4, "mi mile miles": 1_609_344},
-    "area": {"cm²": 1, "m² sqm qm mq kvm": 1e4, "ha": 1e8, "km²": 1e10},
+    "area": {"cm²": 1, "ft² sqft sft": 929.0304, "m² sqm qm mq kvm": 1e4, "ha": 1e8, "km²": 1e10},
     "volume": {"ml": 1, "cl": 10, "dl": 100, "l L ltr ltrs lt lts Liter": 1e3}
     | {"liter liters litre litres litro litros litri": 1e3, "m³ cbm": 1e6},
     "time": {"ms": 1}
@@ -109,6 +110,20 @@ _NEEDS_ITS_CASE = frozenset(
     | {"os", "set", "tim", "un"}
 )
 _LONGEST_IN_ANY_CASE = 3
+
+
+_AREA = re.compile(r"(?<=[0-9])(?P<first>\s?[ck]?m)(?P<power>[23])$")
+_ENDS_OF_AN_AREA = ("m2", "m3", "t", "T", "m", "M", ".")
+_SQUARE = re.compile(r"(?<=[0-9])(\s?)sq\.?\s?(ft|m)\.?$", re.IGNORECASE)
+
+
+def write_area(amount: str) -> str:
+    """Return ``85 m²`` for ``85 m2``, ``950 ft²`` for ``950 sq ft``, and others as they are."""
+    if not amount.endswith(_ENDS_OF_AN_AREA):  # That is much faster than to search.
+        return amount
+    if found := _AREA.search(amount):
+        return amount[: found.end("first")] + {"2": "²", "3": "³"}[found["power"]]
+    return _SQUARE.sub(r"\1\2²", amount)
 
 
 def _list_units() -> dict[str, Unit]:

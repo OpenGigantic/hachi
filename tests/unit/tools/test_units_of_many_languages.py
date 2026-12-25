@@ -31,6 +31,9 @@ def _table(*cells: str) -> str:
         (("2x", "10x", "1"), "13", "10x"),
         (("2 nights", "10 nights", "1 night"), "13", "10 nights"),
         (("5 個", "12 個"), "17", "12 個"),
+        (("85 m2", "120 m2", "9 m²"), "214", "120 m2"),
+        (("1.200 m3", "95,5 m3"), "1295.5", "1.200 m3"),
+        (("950 sq ft", "2 150 sq. ft.", "1 200 sqft"), "4300", "2 150 sq. ft."),
         (("2,012,400 yen", "3,200 yen", "JPY 9,800", "-1,200"), "2024200", "2,012,400 yen"),
         (("₹1,01,500", "₹1,200/", "Rs. 300/-", "₹950"), "103950", "₹1,01,500"),
         (("3 \u0448\u0442.", "20 \u0448\u0442."), "23", "20 \u0448\u0442."),
@@ -95,6 +98,7 @@ def test_a_turkish_amount_is_not_cut_at_its_point(ask: Ask, sql: str) -> None:
         ("9 AM", "10 AM", "5 PM"),
         ("7 Samurai", "12 Monkeys", "9 Songs"),
         ("DIN 912", "DIN 7", "DIN 10"),
+        ("5m2a", "12m2a"),
     ],
 )
 def test_names_with_a_number_stay_texts(ask: Ask, cells: tuple[str, ...]) -> None:

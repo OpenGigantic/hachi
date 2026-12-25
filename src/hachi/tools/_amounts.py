@@ -20,7 +20,7 @@ from hachi.tools._parts_of_amounts import (
     is_ratio,
     read_whole,
 )
-from hachi.tools._units import Unit, are_of_one_kind, find_currency, find_unit
+from hachi.tools._units import Unit, are_of_one_kind, find_currency, find_unit, write_area
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -78,8 +78,8 @@ def is_amount(cell: str) -> bool:
 
 
 def _write_cents(cell: str) -> str:
-    """Return ``1.200,00`` for ``1.200,-``, 1,200 for ``1,200/-``, and other texts as they are."""
-    return _WITHOUT_CENTS_AT_ALL.sub("", _WITHOUT_CENTS.sub("00", cell))
+    """Return ``1.200,00`` for ``1.200,-``, 1,200 for ``1,200/-``, and ``85 m²`` for ``85 m2``."""
+    return _WITHOUT_CENTS_AT_ALL.sub("", _WITHOUT_CENTS.sub("00", write_area(cell)))
 
 
 def find_unit_of(amount: str) -> Unit | None:
@@ -90,7 +90,7 @@ def find_unit_of(amount: str) -> Unit | None:
 
 def read_unit(amount: str) -> str:
     """Return what is beside the number in an amount, such as ``%`` and ``€``."""
-    return re.sub(r"^[-+\u2212]|[0-9.,'\u2019()\s]", "", amount)
+    return re.sub(r"^[-+\u2212]|[0-9.,'\u2019()\s]", "", write_area(amount))
 
 
 def has_more(amount: str) -> bool:
