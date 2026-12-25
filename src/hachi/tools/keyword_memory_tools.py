@@ -261,7 +261,8 @@ def _forget_words(stores: Stores, words: str) -> str:
     )
     return (
         f"No saved fact says {words!r}, but {forgotten.kept} message(s) did. They aren't used any "
-        f"more, but {_say_where(forgotten)}\n{said}{_list_what_is_left(forgotten)}"
+        f"more, but {_say_where(forgotten)} If one of them also says something else, save that "
+        f"again with core_save_memory:\n{said}{_list_what_is_left(forgotten)}"
     )
 
 

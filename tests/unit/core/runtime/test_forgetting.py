@@ -524,6 +524,7 @@ def test_what_only_messages_say_can_be_forgotten_too(stores: Stores) -> None:
     assert "core_delete_memory with the fact_id 'locker code'" in searched
     assert "No saved fact says 'locker code', but 2 message(s) did" in answer
     assert "My locker code is 7781." in answer
+    assert "If one of them also says something else, save that again" in answer
     assert "hachi memory erase-forgotten" in answer
     assert changes.has_forgotten
     left = stores.sessions.turns.search("locker code 7781", limit=9)

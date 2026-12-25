@@ -9175,5 +9175,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   The messages that said the code were still recalled.
 - Fix: If no fact has the ID, `core_delete_memory` takes it for words, and stops using up to ten messages that say them.
   A search that finds no fact names this way if there are such messages.
+  The answer lists them, because one can also say something that the user wants kept.
 - Avoid: Whatever recall can bring back needs a way to be forgotten.
 - Locked by: `test_what_only_messages_say_can_be_forgotten_too` and `test_messages_are_not_forgotten_for_a_vague_reason`.
