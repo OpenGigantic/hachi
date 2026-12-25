@@ -60,6 +60,16 @@ _IS_NO_NUMBER = (
     "{name} has codes, and as a number, 3.10 is 3.1, which is below 3.9. {name} alone is sorted "
     "and compared by its parts. If its cells are numbers, use to_number({name})."
 )
+_HAS_A_COLON = (
+    "The times in {name} have a colon in this table, such as '07:30' for 07.30, so {text!r} isn't "
+    "in them. Write ':' there, or use to_number({name}) for the hours, which is 7.5 for it."
+)
+_LOSES_A_ZERO = (
+    "{name} has numbers, and the text of {number} is '{short}', so {text!r} misses it. "
+    "Write printf('%.2f', {name}) in place of {name} there."
+)
+_BEGINS_WITH_THE_HOUR = re.compile(r"([0-9]+)\.[%*]")
+_ENDS_WITH_A_ZERO = re.compile(r"[%*]?([0-9]*)\.([0-9])0")
 _TAKES_MODIFIERS = frozenset({"date", "time", "datetime", "julianday", "unixepoch"})
 _IN_PLACE_OF_A_CAST = {"DATE": "date(to_date(...))", "TIME": "time(to_date(...))"}
 _OR_IN_BRACKETS = re.compile(r"\)\s*or\s*\(")
@@ -93,7 +103,8 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     reads_lines = LINES in finding.used_line_tables and finding.tables
     mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
     mistake = mistake or _find_other_unit(finding) or find_truth_value(db, finding)
-    mistake = mistake or _find_code_without_quotes(finding)
+    mistake = mistake or _find_code_without_quotes(finding) or _find_point_in_a_time(finding)
+    mistake = mistake or _find_lost_zero(finding)
     mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
     mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
     mistake = mistake or find_cut_clock(finding.sql, columns)
@@ -156,6 +167,36 @@ def _find_unknown_modifier(db: sqlite3.Connection, sql: str) -> str:
         ask = f"SELECT COALESCE({each.inside}('2026-01-01', ?1), {each.inside}(1767225600, ?1))"  # noqa: S608 (a known function)
         if db.execute(ask, (each.text,)).fetchone() == (None,):
             return _NO_MODIFIER.format(text=each.text, function=each.inside)
+    return ""
+
+
+def _find_point_in_a_time(finding: Finding) -> str:
+    """Return what to change if a question looks for the point of ``07.30``, which is ``07:30``."""
+    columns = [column for table in finding.used_tables for column in table.columns]
+    names = {column.name.lower(): column.name for column in columns if column.gets_colons}
+    for each in read_quoted_texts(finding.sql) if names else ():
+        is_part = each.before in ("like", "glob") or each.inside in ("split_part", "instr")
+        if is_part and each.name in names and "." in each.text:
+            return _HAS_A_COLON.format(name=show_name(names[each.name]), text=each.text)
+    return ""
+
+
+def _find_lost_zero(finding: Finding) -> str:
+    """Return what to change in ``price LIKE '%.50'``, where the text of 7.50 is 7.5."""
+    columns = [column for table in finding.used_tables for column in table.columns]
+    numbers = {column.name.lower(): column for column in columns if column.is_number}
+    for each in read_quoted_texts(finding.sql):
+        column = numbers.get(each.name)
+        if not column or each.function or each.before not in ("like", "glob"):
+            continue
+        if zero := _ENDS_WITH_A_ZERO.fullmatch(each.text):
+            number = f"{zero[1] or 7}.{zero[2]}0"
+        elif 0 in column.clocks.minutes and (hour := _BEGINS_WITH_THE_HOUR.fullmatch(each.text)):
+            number = f"{hour[1]}.00"
+        else:
+            continue
+        name, short = show_name(column.name), f"{float(number):g}"
+        return _LOSES_A_ZERO.format(name=name, number=number, short=short, text=each.text)
     return ""
 
 

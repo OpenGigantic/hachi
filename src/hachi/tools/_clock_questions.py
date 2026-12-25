@@ -4,6 +4,8 @@ A file with ``7.30`` below ``Beginn`` mostly means half past seven. To sort or t
 times, their numbers are right. For the hours between two of them, they aren't, and nothing tells
 for certain whether ``7.30`` is a time, a price, or 7.3 hours. So the question also runs with 7.5
 hours in place of ``7.30``. If the answer is another one, the question has to say which it means.
+
+For the times in a column that gets a colon, that only matters if the question writes a point.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ _IS_A_TIME = (
 )
 _IS_IN_HOURS = (
     "to_number gives hours for the times in {name}, so {time} is {hours} there. "
-    "Write {hours}{other}."
+    "Write {number}{other}."
 )
 _HAS_ITS_FORM = (
     "The times in {name} are written like {cell}, and SQLite compares {time} with them in another "
@@ -47,6 +49,7 @@ _IS_NO_NUMBER = (
     "to_number({name}, 'h:mm'), which is {hours} there."
 )
 _LIKE, _TEXT, _TEXT_ONLY = "_like_the_cells", "_as_in_the_file", "_as_a_text_in_the_file"
+_WITH_COLON = "_with_a_colon"
 _PARTS_OF_AN_HOUR = frozenset(("00", "25", "50", "75"))  # 7.50 can be meant in hours.
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _KEYWORDS = (
@@ -100,9 +103,16 @@ _TAKES_A_TEXT = re.compile(
     rf"(?:[^()]*,)?\s*(?P<name>{_NAME})\s*(?=[,)])",
     re.IGNORECASE,
 )
+_READS_A_DAY = re.compile(
+    r"\b(?:(?:date|time|datetime|julianday|unixepoch)\s*\(|strftime\s*\(\s*'_*'\s*,)"
+    rf"\s*(?P<name>{_NAME})\s*(?=[,)])",
+    re.IGNORECASE,
+)
 _MAKES_A_NUMBER = re.compile(  # Of a text such as REPLACE(x, ' Uhr', '').
     r"\b(?:cast|to_number)\s*\(\s*\w+\s*\(|\breplace\s*\([^()]*\)\s*[-+*/]", re.IGNORECASE
 )
+_HAS_A_POINT = re.compile(r"(?<![0-9.])[0-9]{1,2}\.[0-5][0-9](?![0-9.])")
+_ADDS = re.compile(r"[-+]")
 _A_CLOCK = re.compile(r"\s*[0-2]?[0-9]:[0-5][0-9](?::00)?\s*(?:uhr)?\s*", re.IGNORECASE)
 _READS_A_TIME = (
     r"\b(?:time\s*\(|strftime\s*\(\s*'_*'\s*,)\s*(?:{name})|"
@@ -113,6 +123,7 @@ _HALF_OF_A_DAY = re.compile(r"(?P<space>\s?)[ap](?P<rest>\.?m\.?)", re.IGNORECAS
 _HOURS_OF_HALF_A_DAY = 12
 _A_NUMBER, _A_TEXT, _HOURS, _AS_WRITTEN = 1, 2, 3, 4
 _SHIFT = 1e-15  # In a day, that is far below the 12 digits that an answer shows.
+_STEP = 2.0**-42
 
 
 class _Mark(NamedTuple):
@@ -136,7 +147,7 @@ class _Mark(NamedTuple):
     @property
     def is_as_written(self) -> bool:
         """Whether half past seven is 7.30 there, and not 7.5."""
-        return self.kind != _HOURS and not self.column.clocks.has_word
+        return self.kind != _HOURS and not (self.column.clocks.has_word or self.column.gets_colons)
 
 
 def find_misread_clocks(
@@ -153,12 +164,53 @@ def find_misread_clocks(
     Raises:
         sqlite3.Error: If one of the answers takes too long.
     """
+    clocks = [each for each in _find_clocks(finding) if not each.gets_colons]
+    return _compare(db, other, _Times(clocks, finding), limit)
+
+
+def find_misread_lengths(
+    db: sqlite3.Connection, other: sqlite3.Connection, finding: Finding, limit: Callable[[], object]
+) -> str:
+    """Return what to change if a question looks for the exact hours between two times.
+
+    In the copy for ``find_misread_clocks``, they are never exactly 8.5. This one also finds a
+    point beside the times that have a colon in the table.
+
+    Args:
+        db: The database with the tables.
+        other: An empty one with the same functions. It gets the tables with the hours.
+        finding: The question.
+        limit: Limits what a question can do in the other one, and for how long.
+
+    Raises:
+        sqlite3.Error: If one of the answers takes too long.
+    """
+    clocks = _find_clocks(finding)
+    if not _ADDS.search(_NOT_NAMES.sub("", finding.sql)):
+        clocks = [each for each in clocks if each.gets_colons]
+    return _compare(db, other, _Times(clocks, finding, keeps_lengths=True), limit)
+
+
+def _find_clocks(finding: Finding) -> list[Column]:
+    """Return the columns of times that the question can take for numbers."""
     columns = [each for table in finding.used_tables for each in table.columns]
     asked = _find_asked_times(finding, columns)
-    clocks = [each for each in columns if _has_clocks(each) or each.name.lower() in asked]
-    if not clocks or IS_RANDOM.search(finding.sql):
+    has_a_point = bool(_HAS_A_POINT.search(finding.sql))
+    return [
+        each
+        for each in columns
+        if each.has_pointed_clocks
+        or (each.gets_colons and has_a_point)
+        or each.name.lower() in asked
+    ]
+
+
+def _compare(
+    db: sqlite3.Connection, other: sqlite3.Connection, times: _Times, limit: Callable[[], object]
+) -> str:
+    finding = times.finding
+    if not times.clocks or IS_RANDOM.search(finding.sql):
         return ""
-    times = _Times(clocks, finding)
     for table in finding.tables:
         copy_table(db, other, table, times.find_change)
     copy_the_rest(db, other, finding)
@@ -167,6 +219,7 @@ def find_misread_clocks(
     other.create_function("unit_of", 1, times.unit_of)
     other.create_function(_TEXT, 1, times.find_cell)
     other.create_function(_TEXT_ONLY, 1, times.find_text)
+    other.create_function(_WITH_COLON, 1, times.find_clock)
     other.create_function(_LIKE, 3, times.read_like)
     limit()
     rows = map(times.show, db.execute(finding.sql))
@@ -174,11 +227,6 @@ def find_misread_clocks(
     if are_same(rows, others, is_ordered="order by" in finding.sql.lower()):
         return ""
     return times.advise()
-
-
-def _has_clocks(column: Column) -> bool:
-    has_words = column.clocks.has_word and "." in column.clocks.signs
-    return column.has_pointed_clocks or has_words
 
 
 def _find_asked_times(finding: Finding, columns: list[Column]) -> set[str]:
@@ -205,9 +253,13 @@ class _Times:
     of 7.5, but no sum shows it. How far it is above them grows with the square of the hours, so
     18.5 hours less 8 are never the number for 10.5, and the order of the times stays.
 
+    But then the length of a shift isn't exactly 8.5 hours. For questions that look for such a
+    length, all times can be the same small step above the hours.
+
     Attributes:
         clocks: The columns.
         finding: The question.
+        keeps_lengths: Whether the hours between two times are exact.
         marks: The times by their numbers.
         texts: How the times look in both answers, by their texts in the file.
         examples: A cell of each column, by its name.
@@ -217,6 +269,7 @@ class _Times:
 
     clocks: list[Column]
     finding: Finding
+    keeps_lengths: bool = False
     marks: dict[float, _Mark] = field(default_factory=dict)
     texts: dict[str, str] = field(default_factory=dict)
     examples: dict[str, str | float] = field(default_factory=dict)
@@ -245,9 +298,12 @@ class _Times:
         return "REAL", _write
 
     def _mark(self, mark: _Mark) -> float:
-        number = mark.hours * (1 + _SHIFT * mark.hours)
-        for _ in range(mark.kind):
-            number = math.nextafter(number, math.inf)
+        if self.keeps_lengths:
+            number = mark.hours + mark.kind * _STEP
+        else:
+            number = mark.hours * (1 + _SHIFT * mark.hours)
+            for _ in range(mark.kind):
+                number = math.nextafter(number, math.inf)
         self.marks.setdefault(number, mark)
         return number
 
@@ -264,12 +320,19 @@ class _Times:
         cell = self.find_cell(value)
         return cell if isinstance(cell, str) else value
 
+    def find_clock(self, value: Value) -> Value:
+        """Return a time as SQLite's own functions read it, or any other value as it is."""
+        mark = self._find_mark(value)
+        minutes = round(mark.hours * 60) if mark else 0
+        return f"{minutes // 60:02}:{minutes % 60:02}" if mark else value
+
     def to_number(self, value: Value, *ways: Value) -> Value:
         """Return what ``to_number`` gives for a cell, and note that this is still a time."""
         mark = self._find_mark(value)
         number = self.finding.amounts.to_number(self.find_cell(value), *ways)
-        if mark and HOURS_FIRST in ways:
+        if mark and (HOURS_FIRST in ways or mark.column.gets_colons):
             self.hours.setdefault(number, mark.column)
+            return number
         if not mark or ways or not isinstance(number, (int, float)):
             return number
         kind = _HOURS if mark.column.clocks.has_word else _AS_WRITTEN
@@ -316,7 +379,7 @@ class _Times:
             if mark and written != like_the_cells.strip("'"):
                 self._note(_HAS_ITS_FORM, column, time=repr(written), better=like_the_cells)
             elif not mark:
-                self._note(_IS_IN_HOURS, column, time=repr(written), hours=f"{clock:.6g}")
+                self._note(_IS_IN_HOURS, column, time=repr(written), **_write_hours(clock))
             return clock
         minutes = written.partition(".")[2]
         if len(minutes) != len("30"):
@@ -328,7 +391,7 @@ class _Times:
         if minutes in _PARTS_OF_AN_HOUR:
             return number
         other = f", or {like_the_cells} beside the column" if mark else ""
-        self._note(_IS_IN_HOURS, column, time=written, hours=f"{clock:.6g}", other=other)
+        self._note(_IS_IN_HOURS, column, time=written, other=other, **_write_hours(clock))
         return clock
 
     def _note(self, message: str, column: Column, **parts: str) -> None:
@@ -374,6 +437,13 @@ def _leave_out(found: re.Match[str]) -> str:
     return f"'{'_' * (size - 2)}'" if found[0][0] == "'" else " " * size
 
 
+def _write_hours(clock: float) -> dict[str, str]:
+    """Return a time as hours, and what a question has to write for exactly these."""
+    hours, minutes = f"{clock:.6g}", round(clock * 60)
+    exact = f"to_number('{minutes // 60}:{minutes % 60:02}', 'h:mm')"
+    return {"hours": hours, "number": hours if float(hours) == clock else exact}
+
+
 def _write_question(sql: str) -> str:
     """Return a question with its times in the form that the copy needs."""
     code = _ENDS_A_CASE.sub(r"\1###", _NOT_NAMES.sub(_leave_out, sql))
@@ -381,6 +451,8 @@ def _write_question(sql: str) -> str:
     for use in _SHOWS_ITS_TEXT:
         for found in use.finditer(code):
             changes[found.span("name")] = f"{_TEXT}({sql[slice(*found.span('name'))]})"
+    for found in _READS_A_DAY.finditer(code):
+        changes[found.span("name")] = f"{_WITH_COLON}({sql[slice(*found.span('name'))]})"
     if not _MAKES_A_NUMBER.search(code):
         for found in _TAKES_A_TEXT.finditer(code):
             changes[found.span("name")] = f"{_TEXT_ONLY}({sql[slice(*found.span('name'))]})"

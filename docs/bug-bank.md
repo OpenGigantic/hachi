@@ -10587,3 +10587,20 @@ The agent pays far more attention to a comment beside the function than to a doc
   If two cells such as `1 kg` and `1000 g` have the same size, the check finds nothing.
 - Avoid: Ask with the expression that Hachi itself recommends, for each column of all test files, after each change to a check.
 - Locked by: `tests/unit/tools/test_numbers_of_sizes.py`.
+### BB-1001: A time such as 08.30 was a text with a point, and strftime found nothing in it
+
+- Symptom: In a plan with `08.30` below `Beginn`, `strftime('%H', Beginn) = '08'` and `time(Ende) >= '15:00'` found no row, without a word.
+  `Beginn <= '08:30'` was refused up to three times, and the last advice had the rounded number 9.66666666666667, which misses 9:40.
+  `to_number(Hours, 'h:mm')` read a calculated 15.5 as 15:50, and 7.5 beside 8.25 as 7:50.
+- Root cause: BB-959 kept every time with a point as the file writes it, because `7.30` can also be a price.
+  That also covered the times that can be nothing else.
+  The copy that checks a question about times also had no exact length of a shift, so `Ende - Beginn = 8.5` found nothing in both answers.
+- Fix: A column gets a colon in the table if its cells have a word such as `Uhr`, or if they are like `08.10` in steps of five minutes, or if it is one half of a pair such as `Beginn` and `Ende` in which each hour has two digits.
+  Days such as `08.10` and `22.12` stay as they are.
+  A question that writes a point beside such a column gets the right form as advice.
+  For the other columns, a second copy with exact lengths checks the question too, and `strftime` gets a real time there.
+  `'h:mm'` only turns a number into a time if the number is in the file and can be a time.
+  Where a rounded number would miss the time, the advice is `to_number('9:40', 'h:mm')`.
+- Avoid: Don't treat what is certain like what is unclear, only because both look alike in some files.
+  Look at what a change takes away before you extend it.
+- Locked by: `tests/unit/tools/test_certain_times.py`, `test_a_certain_time_is_read`.

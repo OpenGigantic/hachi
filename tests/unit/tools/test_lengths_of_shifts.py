@@ -29,7 +29,7 @@ _LENGTH = "SELECT to_number(Bis, 'h:mm') - to_number(Von, 'h:mm') FROM data WHER
 def test_the_length_of_one_shift_is_asked_for(ask: Ask, table: str, day: str, hours: str) -> None:
     refused = ask(table, f"SELECT Bis - Von FROM data WHERE Tag = '{day}'")
 
-    assert "'h:mm') for the hours" in refused
+    assert ("'h:mm') for the hours" if table == _SHOP else "Use to_number(Bis)") in refused
     assert ask(table, _LENGTH.format(day)) == hours
 
 

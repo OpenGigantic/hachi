@@ -32,6 +32,10 @@ _IN_QUOTES = (
     "{function} gives a number, and SQLite puts every number below every text. Write the number "
     "without quotes, which is {number} for {text!r}."
 )
+_IS_LONG_IN_QUOTES = (
+    "{function} gives a number, and SQLite puts every number below every text. Write {better} "
+    "there, which is {number}."
+)
 _GIVES_A_NUMBER = (
     r"\b(?:(?:min|max)\s*\(\s*)?(?P<{}>to_number|sum|avg|total|count|abs|round|length)"
     r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)(?:\s*\))?"
@@ -42,6 +46,7 @@ _BESIDE_A_NUMBER = re.compile(
     re.IGNORECASE,
 )
 
+_LONGEST_NUMBER = 15
 _CLOCK = re.compile(r"'(h:mm|m:ss)'\s*\)")
 
 _CASE = re.compile(r"\bcase\b(?:(?!\bcase\b|\bend\b).)*\bend\b", re.IGNORECASE | re.DOTALL)
@@ -108,7 +113,11 @@ def find_number_in_quotes(sql: str, reader: AmountReader) -> str:
         number = reader.find_number(text) if number is None else number
         if number is not None:
             function = found["first"] or found["last"]
-            return _IN_QUOTES.format(function=function, number=f"{number:.15g}", text=text)
+            if len(shown := f"{number:.15g}") < _LONGEST_NUMBER:
+                return _IN_QUOTES.format(function=function, number=shown, text=text)
+            form = f", '{way[1]}'" if way else ""
+            better = f"to_number('{text}'{form})"  # 9.66666666666667 isn't what 9:40 gives.
+            return _IS_LONG_IN_QUOTES.format(function=function, better=better, number=shown)
     return ""
 
 

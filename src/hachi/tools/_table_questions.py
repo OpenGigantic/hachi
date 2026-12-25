@@ -29,6 +29,7 @@ from hachi.tools._file_table import (
 )
 from hachi.tools._line_questions import find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
+from hachi.tools._pointed_clocks import find_times_in_numbers
 from hachi.tools._question_mistakes import ASK_FOR_LESS, LINES, find_mistake
 from hachi.tools._select_items import asks_for_all_columns, write_backticks
 from hachi.tools._stopped_clock import stop_the_clock
@@ -476,6 +477,10 @@ def _fill(
     places = ", ".join("?" * len(table.columns))
     sql = f"INSERT INTO {quote(table.name)} VALUES ({places})"  # noqa: S608 (quoted)
     db.executemany(sql, _note_cells(table, question, amounts, dates))
+    if ":" in question:  # As in to_number(ende, 'h:mm').
+        for column in filter(lambda each: each.is_number, table.columns):
+            cells = db.execute(f"SELECT DISTINCT {quote(column.name)} FROM {quote(table.name)}")  # noqa: S608 (quoted)
+            amounts.pointed_times |= find_times_in_numbers(column, {cell for (cell,) in cells})
 
 
 def _note_cells(

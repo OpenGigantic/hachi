@@ -21,9 +21,19 @@ from hachi.tools._amounts import (
 )
 from hachi.tools._dates import DateFinder
 from hachi.tools._dotted_numbers import DottedFinder, names_a_version
-from hachi.tools._lines_above import ROWS_TO_LOOK_AT, count_lines_above, find_given_separator
-from hachi.tools._mixed_times import find_unlike_number, have_decimal_hours
-from hachi.tools._pointed_clocks import PointedClockFinder, find_pointed_clocks
+from hachi.tools._lines_above import (
+    ROWS_TO_LOOK_AT,
+    count_lines_above,
+    find_given_separator,
+    show_lines,
+)
+from hachi.tools._mixed_times import look_at_numbers
+from hachi.tools._pointed_clocks import (
+    PointedClockFinder,
+    find_certain_clocks,
+    find_pointed_clocks,
+    write_with_colon,
+)
 from hachi.tools._units import describe_conversion
 
 if TYPE_CHECKING:
@@ -36,7 +46,6 @@ _MOST_COLUMNS = 500
 _MOST_CHARS_SHOWN = 30
 _ROWS_TO_COMPARE = 20
 _CHARS_TO_COMPARE = 65_536
-_LONGEST_LINE = 60
 _CELLS_TO_LOOK_AT = 1_000
 _MOST_WORDS = 20  # Different ones among amounts, such as TBD, free, and on request.
 
@@ -145,6 +154,7 @@ class Column:
     dotted: DottedFinder = field(default_factory=DottedFinder)
     clocks: PointedClockFinder = field(default_factory=PointedClockFinder)
     has_pointed_clocks: bool = False  # Whether 7.30 seems to be half past seven.
+    gets_colons: bool = False  # Whether 07.30 is certainly that, and is 07:30 in the table.
 
     def add(self, cell: str) -> None:
         """Count a cell, which has no spaces around it."""
@@ -373,7 +383,7 @@ class Table:
         title = f" (sheet {self.title!r})" if self.title else ""
         columns = ", ".join(column.describe() for column in self.columns)
         rows = "row" if self.count == 1 else "rows"
-        above = f" below {_show_lines(self.above)}" if self.above else ""
+        above = f" below {show_lines(self.above)}" if self.above else ""
         return f"{show_name(self.name)}{title} has {self.count} {rows}{above}: {columns}"
 
 
@@ -475,7 +485,12 @@ def _measure(table: Table) -> bool:
     else:
         _count_row(table, head)
     names = _name_columns(head if table.heading else [], len(table.columns))
-    _look_at_times(table)
+    for place in find_certain_clocks(names, [column.clocks for column in table.columns]):
+        column = table.columns[place] = Column("", gets_colons=True)
+        for row in table.rows():
+            column.add(write_with_colon(row.cells[place].strip()))
+        column.writing.open_clock = ""  # Beside 7:30 Uhr, 15:15 begins with hours, too.
+    look_at_numbers(table)
     for place in find_pointed_clocks(names, [column.clocks for column in table.columns]):
         table.columns[place].has_pointed_clocks = True
     signs = {sign for column in table.columns for sign in column.signs}
@@ -484,28 +499,11 @@ def _measure(table: Table) -> bool:
     return len(table.columns) <= _MOST_COLUMNS
 
 
-def _look_at_times(table: Table) -> None:
-    for place, column in enumerate(table.columns):
-        if column.numbers and column.writing.has_times:
-            cells = [row.cells[place].strip() for row in table.rows()]
-            numbers = [cell for cell in cells if NUMBER.fullmatch(cell)]
-            column.writing.unlike = find_unlike_number(cells, numbers)
-            column.writing.has_decimal_hours = have_decimal_hours(numbers)
-
-
 def _find_lines_above(table: Table) -> list[str]:
     head = list(islice(table.read_rows(), ROWS_TO_LOOK_AT))
     count = count_lines_above([row.cells for row in head], _looks_like_a_value)
     filled = (row.text for row in head if any(cell.strip() for cell in row.cells))
     return list(islice(filled, count))
-
-
-def _show_lines(lines: Sequence[str]) -> str:
-    """Return the first line, and how many more there are."""
-    first = " ".join(lines[0].split())
-    shown = first if len(first) <= _LONGEST_LINE else f"{first[:_LONGEST_LINE]}…"
-    more = f" and {len(lines) - 1} more above the names" if len(lines) > 1 else ""
-    return f"{shown!r}{more}"
 
 
 def _count_row(table: Table, cells: Sequence[str]) -> None:
@@ -581,10 +579,14 @@ def show_name(name: str) -> str:
 def read_cells(table: Table) -> Iterator[list[str | None]]:
     """Yield the cells of each row without spaces around them, and None for a missing value."""
     are_numbers = [column.is_number or column.is_amount for column in table.columns]
-    for _, cells in table.rows():
+    clocks = [place for place, column in enumerate(table.columns) if column.gets_colons]
+    for _, row in table.rows():
+        cells = [cell.strip() for cell in row]
+        for place in clocks:
+            cells[place] = write_with_colon(cells[place])
         yield [
             None if not cell or (is_number and is_missing(cell)) else cell
-            for cell, is_number in zip(map(str.strip, cells), are_numbers, strict=True)
+            for cell, is_number in zip(cells, are_numbers, strict=True)
         ]
 
 

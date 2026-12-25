@@ -22,18 +22,18 @@ _WITH_A_WORD = {
     "with a colon": _GERMAN.replace(".", ":"),
     "with an h": _BARE.replace(".", "h"),
     "in English": "tag,beginn,ende\n1,7.30am,3.15pm\n2,8.00am,4.45pm\n3,10.15am,6.00pm\n",
+    "in one of two columns": _GERMAN.replace("15 Uhr", "15").replace("45 Uhr", "45"),
+    "with a zero in front": _PADDED,
 }
 _ALONE = {
-    "with a zero in front": _PADDED,
-    "without one": _BARE,
-    "in one of two columns": _GERMAN.replace("15 Uhr", "15").replace("45 Uhr", "45"),
+    "without a zero in front": _BARE,
     "with an h that can be a unit": _GERMAN.replace("Uhr", "h"),
 }
 _ASKS_BACK = "seems to have times"
 
 
 @pytest.mark.parametrize("table", _WITH_A_WORD.values(), ids=_WITH_A_WORD)
-def test_a_time_with_a_word_is_read(ask: Ask, table: str) -> None:
+def test_a_certain_time_is_read(ask: Ask, table: str) -> None:
     """They were 24.15 hours instead of 24.25, with the advice that 7.30 Uhr is 7.3."""
     assert ask(table, _HOURS) == "24.25"
     assert ask(table, "SELECT tag FROM data ORDER BY beginn DESC") == "3 / 2 / 1"
@@ -66,10 +66,9 @@ def test_a_question_says_whether_these_are_times(ask: Ask, table: str) -> None:
         "SELECT MIN(time(beginn)) FROM data",
     ],
 )
-@pytest.mark.parametrize("table", [_BARE, _PADDED], ids=["bare", "padded"])
-def test_each_way_to_calculate_with_times_is_found(ask: Ask, table: str, sql: str) -> None:
+def test_each_way_to_calculate_with_times_is_found(ask: Ask, sql: str) -> None:
     """As a number, 15.30 is 15.3, and its minutes would be 3. As a day, it is 15:36."""
-    assert _ASKS_BACK in ask(table, sql)
+    assert _ASKS_BACK in ask(_BARE, sql)
 
 
 @pytest.mark.parametrize(
@@ -80,10 +79,10 @@ def test_each_way_to_calculate_with_times_is_found(ask: Ask, table: str, sql: st
         (_BARE, "ende > '15:30'", "15.30", "2 / 3"),
         (_BARE, "'08:00' <= beginn", "8.00", "2 / 3"),
         (_BARE, "beginn IN ('07:30')", "7.30", "1"),
-        (_PADDED, "beginn = '7:30'", "'07.30'", "1"),
-        (_GERMAN, "beginn = '7.30'", "'7.30 Uhr'", "1"),
-        (_GERMAN, "beginn > '7.30'", "'7.30 Uhr'", "2 / 3"),
-        (_WITH_A_WORD["in English"], "ende = '16.45'", "'4.45pm'", "2"),
+        (_PADDED, "beginn = '7.30'", "'07:30'", "1"),
+        (_GERMAN, "beginn = '7.30'", "'7:30 Uhr'", "1"),
+        (_GERMAN, "beginn > '7.30'", "'7:30 Uhr'", "2 / 3"),
+        (_WITH_A_WORD["in English"], "ende = '16.45'", "'4:45pm'", "2"),
     ],
 )
 def test_a_time_in_another_form_is_compared(
@@ -99,18 +98,18 @@ def test_a_time_in_another_form_is_compared(
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "rows"),
     [
-        "SELECT tag FROM data ORDER BY beginn",
-        "SELECT tag FROM data WHERE beginn < '7.45 Uhr'",
-        "SELECT SUM(to_number(beginn)) FROM data",
+        ("SELECT tag FROM data ORDER BY beginn, tag", "1 / 2 / 4 / 3"),
+        ("SELECT tag FROM data WHERE beginn < '7.45 Uhr'", "1 / 2"),
+        ("SELECT SUM(to_number(beginn)) FROM data", "30.75"),
     ],
 )
-def test_a_word_in_some_cells_counts_for_all(ask: Ask, sql: str) -> None:
+def test_a_word_in_some_cells_counts_for_all(ask: Ask, sql: str, rows: str) -> None:
     """7.45 came before 7.30 Uhr, which counts as 7.5."""
     table = "tag;beginn\n1;7.30 Uhr\n2;7.30\n3;8.00 Uhr\n4;7.45\n"
 
-    assert _ASKS_BACK in ask(table, sql)
+    assert ask(table, sql) == rows
     by_hours = "SELECT tag FROM data ORDER BY to_number(beginn, 'h:mm'), tag"
     assert ask(table, by_hours) == "1 / 2 / 4 / 3"
     assert ask(table, "SELECT SUM(to_number(beginn, 'h:mm')) FROM data") == "30.75"
@@ -120,7 +119,7 @@ def test_a_word_in_some_cells_counts_for_all(ask: Ask, sql: str) -> None:
     ("sql", "rows"),
     [
         ("SELECT REPLACE(beginn, '.', ':') FROM data WHERE tag = 1", "7:30 Uhr"),
-        ("SELECT SUBSTR(beginn, 1, INSTR(beginn, ' ') - 1) FROM data WHERE tag < 3", "7.30 / 8.00"),
+        ("SELECT SUBSTR(beginn, 1, INSTR(beginn, ' ') - 1) FROM data WHERE tag < 3", "7:30 / 8:00"),
         ("SELECT tag FROM data WHERE to_number(ende) - to_number(beginn) > 7.40", "1 / 2 / 3"),
         ("SELECT tag FROM data WHERE CASE WHEN beginn < 9.30 THEN 1 END = 1", "1 / 2"),
     ],
@@ -130,8 +129,8 @@ def test_a_question_that_is_right_with_a_word_is_answered(ask: Ask, sql: str, ro
     assert ask(_GERMAN, sql) == rows
 
 
-def test_the_letters_of_a_time_are_those_of_the_file(ask: Ask) -> None:
-    """07.30 is a text there, but 7.30 is a number, and its letters are 7.3."""
+def test_the_letters_of_a_time_are_read(ask: Ask) -> None:
+    """07.30 is 07:30 in the table, but 7.30 is a number there, and its letters are 7.3."""
     sql = "SELECT REPLACE(beginn, '.', ':') FROM data"
 
     assert ask(_PADDED, sql) == "07:30 / 08:00 / 10:15"
@@ -143,10 +142,12 @@ def test_a_time_is_compared_with_the_planned_one(ask: Ask) -> None:
 
     late = 'SELECT Train FROM data WHERE "Actual departure" > Departure'
     assert ask(table, late) == "1 / 3"
-    assert "Write '16.20' there" in ask(table, "SELECT Train FROM data WHERE Departure = 16.20")
-    assert ask(table, "SELECT Train FROM data WHERE Departure = '16.20'") == "3"
+    planned = "SELECT Train FROM data WHERE Departure = {}"
+    assert "or '16:20' beside the column" in ask(table, planned.format("16.20"))
+    assert "Write '16:20' there" in ask(table, planned.format("'16.20'"))
+    assert ask(table, planned.format("'16:20'")) == "3"
     as_number = "SELECT Train FROM data WHERE CAST(Departure AS REAL) > 7.35"
-    assert ask(table, as_number) == "3"
+    assert "Use to_number(Departure)" in ask(table, as_number)
 
 
 def test_a_column_can_be_called_end(ask: Ask) -> None:

@@ -203,6 +203,7 @@ class AmountReader:
         has_conflicts: Whether two columns write the same text for different numbers.
         keeps_units_apart: Whether the question sees itself to the units.
         quoted: The texts that it has in quotes. They are written like the amounts in the files.
+        pointed_times: The numbers in the files, such as 7.3, that can be times with a point.
     """
 
     def __init__(self) -> None:
@@ -212,6 +213,7 @@ class AmountReader:
         self.has_conflicts = False
         self.keeps_units_apart = False
         self.quoted: Collection[str] = ()
+        self.pointed_times: set[Value] = set()
         self._units: dict[str, tuple[str, list[Unit]]] = {}  # Each column and its units.
         self._words: tuple[str, ...] = ()  # Units that aren't listed, from the columns.
         self._meant: dict[Unit, Unit | None] = {}  # An m that is a minute, for example.
@@ -380,7 +382,8 @@ class AmountReader:
                 count as equal, or if *way* is neither a sign nor a unit.
         """
         if isinstance(value, (int, float)) and way in (HOURS_FIRST, MINUTES_FIRST):
-            value = f"{value:.2f}"  # 7.3 was 7.30 in the file.
+            is_from_a_file = second_way is not None or value in self.pointed_times
+            value = f"{value:.2f}" if is_from_a_file else value  # 7.3 was 7.30 there.
         if not isinstance(value, str):
             return None if isinstance(value, bytes) else value
         text = value.strip()

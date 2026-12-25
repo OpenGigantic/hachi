@@ -10,12 +10,14 @@ import re
 from statistics import median
 from typing import TYPE_CHECKING, NamedTuple
 
-from hachi.tools._amounts import find_unit_of, read_both_ways
+from hachi.tools._amounts import NUMBER, find_unit_of, read_both_ways
 from hachi.tools._parts_of_amounts import HOURS_FIRST, MINUTES_FIRST, read_whole
 from hachi.tools._units import HOUR
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+
+    from hachi.tools._file_table import Table
 
 _PAST = re.compile(r"\.[0-5][0-9]$")  # In 7.45, but not in 7.5 and 7.75.
 _TIMES_AS_LARGE = 6  # Between 1, for 8 beside 7:30, and 60, for 45 beside 0:45.
@@ -51,7 +53,21 @@ class UnlikeNumber(NamedTuple):
         )
 
 
-def find_unlike_number(cells: Iterable[str], numbers: Iterable[str]) -> UnlikeNumber | None:
+def look_at_numbers(table: Table) -> None:
+    """Note what the plain numbers in each column of times are.
+
+    Args:
+        table: The table, whose columns have counted their cells.
+    """
+    for place, column in enumerate(table.columns):
+        if column.numbers and column.writing.has_times:
+            cells = [row.cells[place].strip() for row in table.rows()]
+            numbers = [cell for cell in cells if NUMBER.fullmatch(cell)]
+            column.writing.unlike = _find_unlike_number(cells, numbers)
+            column.writing.has_decimal_hours = _have_decimal_hours(numbers)
+
+
+def _find_unlike_number(cells: Iterable[str], numbers: Iterable[str]) -> UnlikeNumber | None:
     """Return one of the numbers if they are far too large to be hours like the times.
 
     Args:
@@ -71,7 +87,7 @@ def find_unlike_number(cells: Iterable[str], numbers: Iterable[str]) -> UnlikeNu
     return UnlikeNumber(max(sizes, key=lambda number: sizes[number]), time)
 
 
-def have_decimal_hours(numbers: Iterable[str]) -> bool:
+def _have_decimal_hours(numbers: Iterable[str]) -> bool:
     """Return whether one of the numbers beside times can't be a time, such as 7.5 and 7.75."""
     return any("." in number and not _PAST.search(number) for number in numbers)
 

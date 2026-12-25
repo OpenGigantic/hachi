@@ -21,12 +21,25 @@ _YEAR = re.compile(r"(?:19|20)[0-9]{2}")
 ROWS_TO_LOOK_AT = 60
 _MOST_LINES_ABOVE = 25
 _LEAST_ROWS_BELOW = 2
+_LONGEST_LINE = 60
 
 
 def find_given_separator(head: str) -> str:
     """Return the separator that the first line names, as in ``sep=;``, or an empty text."""
     found = _SEPARATOR_LINE.fullmatch(head.partition("\n")[0])
     return found[1] if found else ""
+
+
+def show_lines(lines: Sequence[str]) -> str:
+    """Return the first line, and how many more there are.
+
+    Args:
+        lines: The lines above the names.
+    """
+    first = " ".join(lines[0].split())
+    shown = first if len(first) <= _LONGEST_LINE else f"{first[:_LONGEST_LINE]}…"
+    more = f" and {len(lines) - 1} more above the names" if len(lines) > 1 else ""
+    return f"{shown!r}{more}"
 
 
 def count_lines_above(

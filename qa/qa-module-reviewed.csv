@@ -722,3 +722,4 @@ tests/unit/tools/test_truth_in_an_inner_question.py,Files & Workspace
 tests/unit/tools/test_case_with_a_value.py,Files & Workspace
 tests/unit/tools/test_texts_as_factors.py,Memory & Context
 tests/unit/tools/test_numbers_of_sizes.py,Files & Workspace
+tests/unit/tools/test_certain_times.py,Files & Workspace

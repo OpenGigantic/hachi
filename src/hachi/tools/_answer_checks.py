@@ -6,7 +6,7 @@ returns what to change in the question, or an empty text.
 
 from __future__ import annotations
 
-from hachi.tools._clock_questions import find_misread_clocks
+from hachi.tools._clock_questions import find_misread_clocks, find_misread_lengths
 from hachi.tools._cut_dates import find_cut_dates
 from hachi.tools._date_questions import find_misread_dates
 from hachi.tools._dates_for_sqlite import find_unread_dates
@@ -24,6 +24,7 @@ from hachi.tools._words_for_no_value import find_words_for_no_value
 
 CHECKS = (
     find_misread_clocks,
+    find_misread_lengths,
     find_lost_orders,
     find_lost_values,
     find_misread_dates,

@@ -1,8 +1,9 @@
 """Find columns of times that are written with a point, such as ``07.30`` below ``Beginn``.
 
-As a number, ``7.30`` is 18 minutes after 7. Hours, prices, and seconds look the same, so no rule
-can tell for certain. The table keeps the numbers of the file, and a question that calculates with
-them has to say which of the two they are.
+As a number, ``7.30`` is 18 minutes after 7. A column of the times ``07.30`` and ``16.45``, or of
+``7.30 Uhr``, gets a colon in the table, so SQLite reads them. Hours, prices, and seconds look like
+``7.30``, so no rule can tell for certain. There, the table keeps the numbers of the file, and a
+question that calculates with them has to say which of the two they are.
 """
 
 from __future__ import annotations
@@ -13,6 +14,9 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from hachi.tools._amounts import Value
+    from hachi.tools._file_table import Column
 
 _TIME = re.compile(
     r"(?P<hour>[01]?[0-9]|2[0-4])(?:(?P<sign>[.:])(?P<minute>[0-5][0-9]))?"
@@ -45,7 +49,13 @@ _CAN_BE_A_TIME_HERE = (
 )
 _QUARTERS = frozenset((0, 15, 30, 45))
 _ODD_QUARTERS = frozenset((15, 45))  # Half an hour is also 7.50, and 7.30 can be any number.
+_MONTHS = 12
+_MINUTES_OF_A_PLAN = 5  # Most plans count in such steps. The seconds of a race don't.
+_MINUTES_OF_AN_HOUR = 60
+_PARTS_OF_AN_HOUR = frozenset(("25", "5", "75"))  # Behind the point of a number.
+_HALF_PAST = "3"
 _LEAST_CELLS = 2
+_LEAST_TIMES_OF_A_PLAN = 4
 _LEAST_CELLS_OF_TWO = 6  # What two columns need if nothing but their minutes tells.
 _LEAST_HOUR = 5  # A list of working hours has a later one. The parts of a short film don't.
 
@@ -149,8 +159,87 @@ class PointedClockFinder:
         return self.has_word or self.is_like_a_clock or len(self.signs) > 1 or has_quarters
 
     @property
+    def is_a_plan(self) -> bool:
+        """Whether the times are like ``08.10`` and ``16.35``, in steps of five minutes.
+
+        Among two or three of them, seconds such as ``09.55`` can look the same by chance.
+        """
+        is_enough = self.cells >= _LEAST_TIMES_OF_A_PLAN or self.minutes <= _QUARTERS
+        has_steps = all(each % _MINUTES_OF_A_PLAN == 0 for each in self.minutes)
+        return self.is_like_a_clock and is_enough and has_steps
+
+    @property
+    def can_be_a_day(self) -> bool:
+        """Whether all of them can also be days of a year, such as ``08.10`` and ``22.12``."""
+        return not self.has_word and all(1 <= each <= _MONTHS for each in self.minutes)
+
+    @property
     def has_only_quarters(self) -> bool:
         return self.minutes <= _QUARTERS and self.latest >= _LEAST_HOUR
+
+
+def find_certain_clocks(names: Sequence[str], finders: Sequence[PointedClockFinder]) -> list[int]:
+    """Return the places of the columns that can't be anything but times of day.
+
+    Below ``Ende``, ``16.45`` is one if ``Beginn`` has ``08.15``. A price beside a column ``Time``
+    isn't, because these two are no pair.
+
+    Args:
+        names: The names of the columns.
+        finders: What looked at the cells of each one.
+    """
+    pointed = {place: finder for place, finder in enumerate(finders) if "." in finder.signs}
+    certain = {place for place, finder in pointed.items() if finder.can_be and finder.has_word}
+    padded = {
+        place: finder
+        for place, finder in pointed.items()
+        if finder.is_padded
+        and finder.fits(names[place], is_in_a_span=True)
+        and not finder.can_be_a_day
+    }
+    certain |= {
+        place
+        for place, finder in padded.items()
+        if finder.is_a_plan or (finder.is_like_a_clock and _names(_ONLY_TIMES, names[place]))
+    }
+    for pair in (_BEGINS_OR_ENDS, _HALVES_OF_A_SPAN):
+        both = {place for place in pointed if _names(pair, names[place])}
+        halves = {place for place in both if place in padded}
+        if both & certain or (len(halves) > 1 and any(padded[each].has_zero for each in halves)):
+            certain |= halves
+    return sorted(certain)
+
+
+def write_with_colon(cell: str) -> str:
+    """Return ``7.30 Uhr`` as ``7:30 Uhr``, and any other text as it is.
+
+    Args:
+        cell: A cell of a column that has times for certain.
+    """
+    found = _TIME.fullmatch(cell)
+    if not found or found["sign"] != ".":
+        return cell
+    return f"{cell[: found.start('sign')]}:{cell[found.end('sign') :]}"
+
+
+def find_times_in_numbers(column: Column, numbers: set[Value]) -> set[Value]:
+    """Return the numbers of a column if they can be times, such as 7.3 for ``7.30``.
+
+    Next to ``8.25``, a 7.5 is a number of hours, and stays one if a question reads it as a time.
+
+    Args:
+        column: The column.
+        numbers: All different numbers in it.
+    """
+    plain = [number for number in numbers if isinstance(number, (int, float))]
+    decimals = {f"{number:.10g}".partition(".")[2] for number in plain} - {""}
+    if any(int(f"{each:0<2}") >= _MINUTES_OF_AN_HOUR for each in decimals):
+        return set()
+    cut = {each for each in decimals if len(each) == 1}  # 7.3 in a workbook can be 7.30.
+    has_odd_ones = bool(decimals - cut - _PARTS_OF_AN_HOUR)
+    is_like_the_file = column.clocks.can_be or cut <= {_HALF_PAST}
+    has_others = is_like_the_file and bool(decimals - _PARTS_OF_AN_HOUR)
+    return numbers if column.has_pointed_clocks or has_odd_ones or has_others else set()
 
 
 def find_pointed_clocks(names: Sequence[str], finders: Sequence[PointedClockFinder]) -> list[int]:
