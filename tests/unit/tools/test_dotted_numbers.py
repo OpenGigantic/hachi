@@ -93,25 +93,6 @@ def test_the_order_of_codes() -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "cells", "order"),
-    [
-        ("Price", "12.75|3.50|1.234.50|3.25", None),
-        ("pH", "7.1|7.35|6.9.1|7.4", "6.9.1 / 7.1 / 7.35 / 7.4"),
-        ("Oz", "8.5|16.90|16.9|8.25", "8.25 / 8.5 / 16.9 / 16.9"),
-        ("Step", "0.5|0.25|0.125", "0.125 / 0.25 / 0.5"),
-        ("Item", "0.5|0.25|0.50", "0.25 / 0.5 / 0.5"),
-        ("weight", "1.8|1.9|1.10|1.11", "1.1 / 1.11 / 1.8 / 1.9"),
-    ],
-)
-def test_one_odd_cell_makes_no_versions(ask: Ask, name: str, cells: str, order: str | None) -> None:
-    """BB-969: with 1.234.50 among them, the prices were sorted as versions."""
-    table = f"id;{name}\n" + "".join(f"{n};{cell}\n" for n, cell in enumerate(cells.split("|")))
-    rows = ask(table, f"SELECT {name} FROM data ORDER BY {name}")
-
-    assert rows == order if order else "to_number" in rows
-
-
-@pytest.mark.parametrize(
     ("name", "cells"),
     [
         ("firmware", "1.2.3|1.9.1|1.10.0"),
@@ -119,7 +100,6 @@ def test_one_odd_cell_makes_no_versions(ask: Ask, name: str, cells: str, order: 
         ("Item", "2.1|1.1.2|1.3|1.10"),
         ("python", "3.9|3.10|3.8|3.11.2|3.12"),
         ("python", "3.12|3.10|3.11|3.9.18"),
-        ("python", "3.9|3.10|3.8|3.12"),
         ("app", "1.9|1.10|1.10.1|2.0|1.2"),
         ("Step", "1.1|1.2|1.9|1.10|2.1"),
         ("OZ", "1.1|1.3|1.10|2.1|2.4"),

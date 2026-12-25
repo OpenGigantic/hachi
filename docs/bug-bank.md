@@ -10235,8 +10235,9 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: One cell with two points was enough for a column of codes, and `Oz` and `Step` counted as names for places.
 - Fix: Without a name for versions or places, at least half of the cells with a point need two of them, or the cells rise from place to place.
   `Oz` and `Step` are no such names anymore, and cells below 1 only count as places in a list that goes on step by step.
+  BB-1054 took all of this back, because later repairs of it did more damage.
 - Avoid: Don't let one cell decide about a column.
-- Locked by: `test_one_odd_cell_makes_no_versions` and `test_a_list_with_deeper_places_keeps_its_order` in `tests/unit/tools/test_dotted_numbers.py`.
+- Locked by: `test_a_list_with_deeper_places_keeps_its_order` in `tests/unit/tools/test_dotted_numbers.py`.
 
 ### BB-970: The newest version was compared as a text
 
@@ -10298,9 +10299,10 @@ The agent pays far more attention to a comment beside the function than to a doc
   The tests of BB-969 looked for a remark in a text that never holds it, so they passed on the wrong code, too.
 - Fix: One cell with two points is enough again, unless the others look like prices or the name is a measure.
   A 1.10 beside a 1.9 in a column that rises from place to place is a sign of a list, also below 1.
+  BB-1054 took this back, too, so without a third part the highest version is 3.9 again.
 - Avoid: Before you tighten a rule, count on random columns of both kinds how often it is right.
   See each new test fail for the reason that its name gives.
-- Locked by: `test_one_odd_cell_makes_no_versions` and `test_a_list_with_deeper_places_keeps_its_order` in `tests/unit/tools/test_dotted_numbers.py`.
+- Locked by: `test_a_list_with_deeper_places_keeps_its_order` in `tests/unit/tools/test_dotted_numbers.py`.
 
 ### BB-975: Nobody was between 18-24, because the file has a longer dash
 
@@ -10497,6 +10499,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Under a name that can mean both, the cells decide.
   They are versions if few different numbers stand in front of the point, and those behind it are at most 30 and don't begin with a zero.
   They are places if they rise by their parts and fall as numbers.
+  BB-1054 took the range of versions back, so plain numbers below such a name are numbers.
 - Avoid: If a name can stand for two things, let it open the question, and let the cells answer it.
 - Locked by: `tests/unit/tools/test_columns_named_after_products.py`.
 
@@ -10626,7 +10629,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Under a new name, `v = 3.10` found nothing, because it is the number 3.1.
 - Root cause: Numbers that are close to each other, with two digits behind the point, counted as versions if the column had the name of a product.
   Rates are just as close to each other.
-- Fix: Each product has a range of versions that exist, and a list that isn't sorted has to have most of its places.
+- Fix: Each product had a range of versions that exist, until BB-1054 took that back.
   The check for versions without quotes follows new names.
   The check for times no longer reads a function in a name such as `"Lead time (days)"`.
 - Avoid: If a name can stand for two things, try the cells of both, also on short lists.
@@ -10815,7 +10818,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Checks for the questions that this changes looked at words such as `DESC`, and missed most ways to ask.
 - Fix: Both changes were taken back.
   In a column named after versions, n/a and unknown are texts above all versions, as before, so the highest one can be such a word.
-  In a column such as `python`, which looks like numbers, n/a is an empty cell, and other words there leave it a column of texts.
+  In a column such as `python`, n/a is an empty cell only beside plain numbers.
 - Avoid: Don't change what a cell is because some questions about it go wrong.
 - Locked by: `tests/unit/tools/test_versions_or_measures.py`.
 
@@ -11032,3 +11035,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The advice names the column that the check found, and mentions a function only if that reads a column of times.
 - Avoid: Follow each piece of advice literally in the test.
 - Locked by: `tests/unit/tools/test_advice_about_times.py`.
+
+### BB-1054: Addresses and seconds were taken for versions, and versions for thousands
+
+- Symptom: In a column of addresses such as `192.168.178.9`, the highest one was wrong, because each was read as thousands.
+  Seconds below `python` and `node` were sorted as versions, `Firmware MB` too, and `n/a` below `python` was an empty cell.
+- Root cause: BB-969, BB-974, BB-990, BB-1002, and BB-1021 changed one after the other how a column of versions is recognized.
+  Each one repaired the damage of the one before it, and each did new damage.
+- Fix: All of these changes to the recognition were taken back.
+  Below a name such as `python`, 3.9 and 3.10 are numbers again if no cell has three parts, so the highest one is 3.9.
+  That was so before, too.
+- Avoid: If the third repair of a guess does damage again, take the guess back.
+- Locked by: `test_the_name_of_a_product_changes_no_cell` in `tests/unit/tools/test_versions_or_measures.py`.
