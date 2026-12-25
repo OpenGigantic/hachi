@@ -15,6 +15,7 @@ from vision_protocol import (  # noqa: E402
     VisionProtocolError,
     WindowFrame,
     parse_model_proposal,
+    parse_step_proposal,
     picture_pixel_to_desktop_point,
 )
 
@@ -117,3 +118,67 @@ class TestParseModelProposal:
                 image_height=704,
             )
         assert exc_info.value.code == "vision.invalid_proposal"
+
+
+class TestParseStepProposal:
+    """Verify multi-step vision proposal parsing across mouse, keyboard, and done actions."""
+
+    def test_parses_hotkey_and_type_text(self) -> None:
+        hotkey = parse_step_proposal(
+            '{"action":"hotkey","combo":"cmd+s","candidates":1,"reason":"Save file"}',
+            image_width=480,
+            image_height=352,
+        )
+        assert hotkey.action == "hotkey"
+        assert hotkey.combo == "cmd+s"
+
+        typed = parse_step_proposal(
+            '{"action":"type_text","text":"Hello Hachi","candidates":1,"reason":"Enter text"}',
+            image_width=480,
+            image_height=352,
+        )
+        assert typed.action == "type_text"
+        assert typed.text == "Hello Hachi"
+
+    def test_parses_drag_and_rejects_out_of_bounds_destination(self) -> None:
+        valid = parse_step_proposal(
+            '{"action":"drag","x":50,"y":60,"to_x":200,"to_y":180,"reason":"Drag slider"}',
+            image_width=480,
+            image_height=352,
+        )
+        assert valid.action == "drag"
+        assert valid.to_x == pytest.approx(200.0)
+
+        with pytest.raises(VisionProtocolError) as exc_info:
+            parse_step_proposal(
+                '{"action":"drag","x":50,"y":60,"to_x":500,"to_y":180,"reason":"Out"}',
+                image_width=480,
+                image_height=352,
+            )
+        assert exc_info.value.code == "vision.out_of_bounds"
+
+    def test_coerces_ambiguous_click_step_to_refusal(self) -> None:
+        proposal = parse_step_proposal(
+            '{"action":"click","x":100,"y":120,"candidates":2,"reason":"Duplicate"}',
+            image_width=480,
+            image_height=352,
+        )
+        assert proposal.action == "refuse"
+        assert proposal.candidates == 2
+
+    def test_parses_done_with_answer(self) -> None:
+        done = parse_step_proposal(
+            '{"action":"done","answer":"378","reason":"Result visible"}',
+            image_width=480,
+            image_height=352,
+        )
+        assert done.action == "done"
+        assert done.answer == "378"
+
+    def test_rejects_empty_text_or_hotkey(self) -> None:
+        with pytest.raises(VisionProtocolError):
+            parse_step_proposal(
+                '{"action":"type_text","text":""}', image_width=480, image_height=352
+            )
+        with pytest.raises(VisionProtocolError):
+            parse_step_proposal('{"action":"hotkey","combo":""}', image_width=480, image_height=352)

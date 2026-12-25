@@ -85,7 +85,8 @@ def _request_click_proposal(
     task: str,
 ) -> tuple[VisionClickProposal, float]:
     image_bytes = Path(observation.image_path).read_bytes()
-    b64_png = base64.b64encode(image_bytes).decode("ascii")
+    b64_img = base64.b64encode(image_bytes).decode("ascii")
+    mime = "image/jpeg" if observation.image_format == "jpeg" else "image/png"
     w = observation.image_width
     h = observation.image_height
     prompt = (
@@ -112,7 +113,7 @@ def _request_click_proposal(
                     {"type": "text", "text": prompt},
                     {
                         "type": "image_url",
-                        "image_url": {"url": f"data:image/png;base64,{b64_png}"},
+                        "image_url": {"url": f"data:{mime};base64,{b64_img}"},
                     },
                 ],
             }
@@ -159,12 +160,19 @@ def _run_mode_trials(
     mode: Literal["on_demand", "warm_stream"],
     trials: int,
     capture_scale: float | None,
+    image_format: Literal["png", "jpeg"] = "png",
+    jpeg_quality: float = 0.80,
 ) -> list[TrialTiming]:
     results: list[TrialTiming] = []
     for _ in range(trials):
         client.mutate_fixture("reset")
         t0 = time.perf_counter()
-        obs = client.observe(mode=mode, capture_scale=capture_scale)
+        obs = client.observe(
+            mode=mode,
+            capture_scale=capture_scale,
+            image_format=image_format,
+            jpeg_quality=jpeg_quality,
+        )
         proposal, proposal_ms = _request_click_proposal(
             http_client,
             endpoint,
@@ -244,6 +252,13 @@ def main() -> None:
     parser.add_argument("--model", default=None)
     parser.add_argument("--trials", type=int, default=5)
     parser.add_argument("--capture-scale", type=float, default=None)
+    parser.add_argument("--image-format", default="png", choices=("png", "jpeg"))
+    parser.add_argument("--jpeg-quality", type=float, default=0.80)
+    parser.add_argument(
+        "--benchmark-matrix",
+        action="store_true",
+        help="Benchmark PNG vs JPEG across 1.0x and 2.0x capture scales on warm_stream.",
+    )
     args = parser.parse_args()
 
     endpoint = _load_provider_endpoint(args.provider, args.model)
@@ -277,6 +292,33 @@ def main() -> None:
             f"warm_stream p50={ws.p50_ms:.2f}ms p95={ws.p95_ms:.2f}ms\n"
         )
 
+        if args.benchmark_matrix:
+            for fmt in ("png", "jpeg"):
+                for scale in (2.0, 1.0):
+                    client.mutate_fixture("reset")
+                    probe = client.observe(
+                        mode="warm_stream",
+                        capture_scale=scale,
+                        image_format=fmt,
+                        jpeg_quality=args.jpeg_quality,
+                    )
+                    timings = _run_mode_trials(
+                        client,
+                        http_client,
+                        endpoint,
+                        mode="warm_stream",
+                        trials=args.trials,
+                        capture_scale=scale,
+                        image_format=fmt,
+                        jpeg_quality=args.jpeg_quality,
+                    )
+                    label = (
+                        f"matrix[{fmt}@{scale:.1f}x {probe.image_width}x{probe.image_height} "
+                        f"{probe.image_bytes / 1024:.1f}KB]"
+                    )
+                    _print_mode_summary(label, timings)
+            return
+
         # 2. Live model trials in both capture modes (zero AX tree sent to model).
         for mode in ("on_demand", "warm_stream"):
             timings = _run_mode_trials(
@@ -286,6 +328,8 @@ def main() -> None:
                 mode=mode,
                 trials=args.trials,
                 capture_scale=args.capture_scale,
+                image_format=args.image_format,
+                jpeg_quality=args.jpeg_quality,
             )
             _print_mode_summary(mode, timings)
 
