@@ -209,6 +209,8 @@ exclude = [
   "/.ruff_cache",
   "/.mypy_cache",
   "/.import_linter_cache",
+  # Keep the host wheel and sdist independent of the optional Rust build.
+  "/native",
   # Rules files for coding agents, next to the code they cover. Users don't need them.
   "/src/hachi/**/AGENTS.md",
   "/src/hachi/**/CLAUDE.md",

@@ -419,6 +419,162 @@ jobs:
       - name: Build images (backend + frontend)
         run: docker compose build
 
+  host-dist:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Build the web UI
+        run: npm run build --prefix frontend
+
+      - name: Build the host wheel and sdist
+        run: uv build
+
+      - name: Verify the host distributions
+        run: uv run --no-project python scripts/verify_dist.py dist
+
+      - name: Upload the host distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-dist-${{ matrix.os }}
+          path: dist/
+          if-no-files-found: error
+
+  native-wheel:
+    needs: host-dist
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Download the host distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: host-dist-${{ matrix.os }}
+          path: host-dist
+
+      - name: Install supported Python versions with uv
+        run: uv python install 3.11 3.12 3.13 3.14
+
+      - name: Verify host-only installs before Rust is installed
+        shell: bash
+        run: |
+          shopt -s nullglob
+          wheels=( host-dist/*.whl )
+          if [ "${#wheels[@]}" -ne 1 ]; then
+            echo "Expected one host wheel in host-dist, found ${#wheels[@]}."
+            exit 1
+          fi
+          for version in 3.11 3.12 3.13 3.14; do
+            uv run --no-project --python "$version" --with "${wheels[0]}" python scripts/verify_native.py --product
+          done
+
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
+          rustup default 1.98.1
+          rustup component add rustfmt clippy --toolchain 1.98.1
+
+      - name: Check Rust formatting
+        working-directory: native
+        run: cargo fmt --check
+
+      - name: Run Rust tests
+        working-directory: native
+        run: cargo test --locked --workspace
+
+      - name: Lint Rust code
+        working-directory: native
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Build the native wheel
+        working-directory: native
+        run: uvx --from maturin==1.12.6 maturin build --release --locked --compatibility manylinux_2_34 --interpreter python --out ../dist-native
+
+      - name: Check the native wheel tag
+        shell: bash
+        run: |
+          shopt -s nullglob
+          set -- dist-native/*.whl
+          if [ "$#" -ne 1 ]; then
+            echo "Expected one native wheel in dist-native, found $#."
+            exit 1
+          fi
+          wheel="$1"
+          case "${{ matrix.os }}" in
+            ubuntu-latest) pattern="*-cp311-abi3-manylinux_2_34_x86_64.whl" ;;
+            macos-latest) pattern="*-cp311-abi3-macosx_*_arm64.whl" ;;
+            windows-latest) pattern="*-cp311-abi3-win_amd64.whl" ;;
+            *)
+              echo "No native wheel tag pattern is defined for ${{ matrix.os }}."
+              exit 1
+              ;;
+          esac
+          case "$wheel" in
+            $pattern) echo "Native wheel tag matches $pattern: $wheel" ;;
+            *)
+              echo "Native wheel $wheel does not match $pattern."
+              exit 1
+              ;;
+          esac
+
+      - name: Upload the native wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-wheel-${{ matrix.os }}
+          path: dist-native/*.whl
+          if-no-files-found: error
+
+      - name: Verify installed wheel parity
+        shell: bash
+        run: |
+          shopt -s nullglob
+          host_wheels=( host-dist/*.whl )
+          native_wheels=( dist-native/*.whl )
+          if [ "${#host_wheels[@]}" -ne 1 ] || [ "${#native_wheels[@]}" -ne 1 ]; then
+            echo "Expected one host wheel and one native wheel."
+            exit 1
+          fi
+          for version in 3.11 3.12 3.13 3.14; do
+            uv run --no-project --python "$version" --with "${host_wheels[0]}" --with "${native_wheels[0]}" python scripts/verify_native.py --native --product
+          done
+
   quality-gate:
     # Configure this stable aggregate check as the required CI status for main.
     # It stays present even when an upstream job fails or is cancelled, so a skipped
@@ -435,6 +591,8 @@ jobs:
       - eval
       - frontend-contract
       - docker-smoke
+      - host-dist
+      - native-wheel
     runs-on: ubuntu-latest
     steps:
       - name: Require every quality job to pass
@@ -448,7 +606,9 @@ jobs:
             needs.skill-lint.result != 'success' ||
             needs.eval.result != 'success' ||
             needs.frontend-contract.result != 'success' ||
-            needs.docker-smoke.result != 'success'
+            needs.docker-smoke.result != 'success' ||
+            needs.host-dist.result != 'success' ||
+            needs.native-wheel.result != 'success'
           }}
         run: exit 1
 
@@ -463,7 +623,9 @@ jobs:
             needs.skill-lint.result == 'success' &&
             needs.eval.result == 'success' &&
             needs.frontend-contract.result == 'success' &&
-            needs.docker-smoke.result == 'success'
+            needs.docker-smoke.result == 'success' &&
+            needs.host-dist.result == 'success' &&
+            needs.native-wheel.result == 'success'
           }}
         run: echo "All required CI jobs passed."
 

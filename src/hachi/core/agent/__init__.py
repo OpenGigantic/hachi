@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from hachi.core.agent._idempotency import IdempotencyGuard, make_idempotency_key
     from hachi.core.agent._leases import LeaseManager
     from hachi.core.agent._loop import ExecutionLoop, SuspendWorkflow, ToolRegistry
+    from hachi.core.agent._model_response import ModelResponseAction, choose_model_response_action
     from hachi.core.agent._prompt_composer import build_stable_base
     from hachi.core.agent._sub_agent import (
         DEFAULT_SUB_AGENT_MODEL,
@@ -34,6 +35,8 @@ _EXPORTS = {
     "IdempotencyGuard": "_idempotency",
     "make_idempotency_key": "_idempotency",
     "LeaseManager": "_leases",
+    "ModelResponseAction": "_model_response",
+    "choose_model_response_action": "_model_response",
     "ExecutionLoop": "_loop",
     "SuspendWorkflow": "_loop",
     "ToolRegistry": "_loop",
@@ -53,6 +56,7 @@ __all__ = [
     "ExecutionLoop",
     "IdempotencyGuard",
     "LeaseManager",
+    "ModelResponseAction",
     "RoleResolver",
     "SubAgentMemory",
     "SubAgentReport",
@@ -63,6 +67,7 @@ __all__ = [
     "ToolResultBlocks",
     "TurnContext",
     "build_stable_base",
+    "choose_model_response_action",
     "make_idempotency_key",
 ]
 

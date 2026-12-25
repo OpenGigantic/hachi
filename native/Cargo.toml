@@ -1,0 +1,18 @@
+[package]
+name = "hachi-og-native"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+[lib]
+name = "hachi_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+hachi-turn-decision = { path = "core" }
+pyo3 = { version = "=0.28.3", features = ["abi3-py311"] }
+
+[workspace]
+members = ["core"]
+resolver = "2"

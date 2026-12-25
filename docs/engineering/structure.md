@@ -16,6 +16,7 @@ Tool configuration goes in `pyproject.toml` when the tool supports it.
 | `frontend/` | The web UI (React and TypeScript). |
 | `docs/` | Everything people read, except the files GitHub expects at the root. |
 | `scripts/` | Repo tooling: the preflight gate, the prose and docstring checks, and pull request checks. |
+| `native/` | The Rust decision crate and the optional `hachi-og-native` native wheel. |
 | `openapi/` | The generated OpenAPI file, the contract between the gateway and the frontend. |
 | `spec/` | The normative `.og` spec and its conformance fixtures. |
 | `benchmarks/` | The `.og` token benchmark, the memory recall benchmark, and the cost baseline. |
