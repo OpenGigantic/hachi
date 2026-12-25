@@ -124,8 +124,14 @@ DESKTOP_ACT_SCHEMA: dict[str, Any] = {
             "y": {"type": "number", "description": "Picture-pixel Y coordinate."},
             "to_x": {"type": "number", "description": "Drag destination pixel X."},
             "to_y": {"type": "number", "description": "Drag destination pixel Y."},
-            "delta_x": {"type": "integer", "description": "Horizontal scroll pixels."},
-            "delta_y": {"type": "integer", "description": "Vertical scroll pixels."},
+            "delta_x": {
+                "type": "integer",
+                "description": "Horizontal scroll pixels (negative = right, positive = left).",
+            },
+            "delta_y": {
+                "type": "integer",
+                "description": "Vertical scroll pixels (negative = down, positive = up).",
+            },
             "text": {"type": "string", "description": "Text for type_text or paste_text."},
             "combo": {"type": "string", "description": "Hotkey chord such as 'cmd+s' or 'return'."},
             "name": {

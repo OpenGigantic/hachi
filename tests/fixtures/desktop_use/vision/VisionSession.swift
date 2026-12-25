@@ -1199,6 +1199,7 @@ private func resolveApplicationURL(query: String) throws -> URL {
         "/Applications",
         "/System/Applications/Utilities",
         (NSHomeDirectory() as NSString).appendingPathComponent("Applications"),
+        (NSHomeDirectory() as NSString).appendingPathComponent("Downloads"),
     ]
     for root in searchRoots {
         let candidate = URL(fileURLWithPath: root).appendingPathComponent(cleanName)
@@ -1206,12 +1207,21 @@ private func resolveApplicationURL(query: String) throws -> URL {
             return candidate
         }
     }
-    // Case-insensitive scan of standard app roots for friendly names like "chrome" or "calculator".
-    let lower = query.lowercased()
+    // Case-insensitive exact match, then prefix/contains match (e.g. "Spotify" -> "Spotify (old).app").
+    let lower = query.lowercased().replacingOccurrences(of: ".app", with: "")
     for root in searchRoots {
         if let entries = try? FileManager.default.contentsOfDirectory(atPath: root) {
             if let match = entries.first(where: {
                 $0.hasSuffix(".app") && $0.dropLast(4).lowercased() == lower
+            }) {
+                return URL(fileURLWithPath: root).appendingPathComponent(match)
+            }
+        }
+    }
+    for root in searchRoots {
+        if let entries = try? FileManager.default.contentsOfDirectory(atPath: root) {
+            if let match = entries.first(where: {
+                $0.hasSuffix(".app") && $0.dropLast(4).lowercased().hasPrefix(lower)
             }) {
                 return URL(fileURLWithPath: root).appendingPathComponent(match)
             }
