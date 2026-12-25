@@ -16,7 +16,7 @@ from hachi.tools._select_items import read_new_names
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Collection
 
     from hachi.tools._amounts import Value
     from hachi.tools._file_table import Column, Table
@@ -128,9 +128,10 @@ def _see_texts(
     return list(texts)
 
 
-def _advise(name: str, texts: list[str], known: Iterable[str] = ()) -> str:
+def _advise(name: str, texts: list[str], known: Collection[str] = ()) -> str:
     """Return the advice to compare the text for yes, also if these rows only have a no."""
-    yes = next((text for text in (*texts, *known) if text.lower() in _YES), texts[0])
+    others = known if set(texts) <= set(known) else ()
+    yes = next((text for text in (*texts, *others) if text.lower() in _YES), texts[0])
     shown = " and ".join(map(repr, texts[:_MOST_VALUES]))
     return _IS_A_TEXT.format(name=name, texts=shown, yes=repr(yes))
 

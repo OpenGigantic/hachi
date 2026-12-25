@@ -10319,3 +10319,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: That only happens for a pattern with at least three letters in a row, as in `%straße%`.
 - Avoid: A pattern with a single letter asks about that letter, so try each rule about letters with one of them alone.
 - Locked by: `test_a_pattern_finds_sigma_and_sharp_s` in `tests/unit/tools/test_signs_in_texts.py`.
+
+### BB-978: No home team had won, because the winner is written in capitals
+
+- Symptom: `SELECT home, SUM(winner = home) FROM games GROUP BY home` gave 0 for each team, where `home` has `Bern` and `winner` has `BERN`.
+  `WHERE winner = home` and `winner IN (home, away)` also missed these rows without a word.
+- Root cause: The fix of BB-964 gave each column its own spelling, unless the question compares columns.
+  It recognized a join and `= d.home`, but not two names side by side.
+- Fix: A comparison of two columns of texts is recognized from their names.
+  The advice names both columns, because `LOWER` around one of them finds nothing.
+- Avoid: When a check gets an exception to its exception, list the ways to write it, and try the shortest one first.
+- Locked by: `test_two_columns_side_by_side_are_compared` in `tests/unit/tools/test_signs_in_texts.py`.

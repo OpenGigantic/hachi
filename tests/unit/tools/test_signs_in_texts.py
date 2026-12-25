@@ -214,6 +214,32 @@ def test_two_columns_that_are_compared_have_the_same_one(ask: Ask) -> None:
     assert "have the same text in several spellings" in refused
 
 
+_GAMES = "home,away,winner\nBern,Basel,BERN\nBern,Zug,Zug\nZug,Bern,Zug\nBasel,Bern,\n"
+
+
+@pytest.mark.parametrize(
+    ("sql", "rows"),
+    [
+        ("SELECT home, SUM({winner} = {home}) FROM data GROUP BY home", "Basel |  / Bern | 1"),
+        ("SELECT COUNT(*) FROM data WHERE {winner} = {home}", "2"),
+        ("SELECT COUNT(*) FROM data d WHERE {home} <> d.{winner}", "1"),
+        ("SELECT COUNT(*) FROM data WHERE {winner} IN ({home}, {away})", "3"),
+        ("SELECT SUM(CASE WHEN {home} = {winner} THEN 1 END) FROM data", "2"),
+    ],
+)
+def test_two_columns_side_by_side_are_compared(ask: Ask, sql: str, rows: str) -> None:
+    """Bern had won no game at home, because the winner is written BERN."""
+    names = ("home", "away", "winner")
+    exact, small = ({name: form.format(name) for name in names} for form in ("{}", "LOWER({})"))
+
+    refused = ask(_GAMES, sql.format(**exact))
+
+    assert "have the same text in several spellings" in refused
+    assert "Use LOWER(home) and LOWER(winner)" in refused
+    if "d." not in sql:
+        assert ask(_GAMES, sql.format(**small)).startswith(rows)
+
+
 def test_units_with_capital_letters_have_a_way_to_stay_apart(ask: Ask) -> None:
     table = "unit,value\nMW,1\nmW,5\nMW,3\n"
 

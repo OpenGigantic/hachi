@@ -262,3 +262,5 @@ def test_the_advice_asks_for_yes_if_there_are_only_other_texts(ask: Ask) -> None
     only_no = "SELECT SUM(paid) FROM (SELECT paid FROM data WHERE paid = 'No')"
 
     assert "use SUM(paid = 'Yes')" in ask(_PAID_OR_NOT, only_no)
+    new_ones = "SELECT SUM(p) FROM (SELECT IIF(paid = 'Yes', 'paid', 'open') AS p FROM data)"
+    assert "use SUM(p = 'paid')" in ask(_PAID_OR_NOT, new_ones)

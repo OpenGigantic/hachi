@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from hachi.tools._file_table import quote, show_name
 from hachi.tools._second_answer import IS_RANDOM, are_same, copy_table, copy_the_rest
+from hachi.tools._select_items import unquote
 from hachi.tools._text_functions import write_small
 
 if TYPE_CHECKING:
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
 
 _ARE_APART = (
     "{name} the same text in several spellings, such as {one!r} and {other!r}. SQLite takes "
-    "them for different ones, and that changes the answer here. Use LOWER({column}) to take them "
+    "them for different ones, and that changes the answer here. Use {same} to take them "
     "for the same, or {column} COLLATE BINARY to keep them apart, if capital letters have a "
     "meaning, as in mW and MW."
 )
@@ -36,6 +37,11 @@ _PUTS_TOGETHER = re.compile(
 )
 _COMPARES_COLUMNS = re.compile(
     r"\b(?:join|union|intersect|except|in\s*\(\s*select)\b|=\s*\w+\s*\.", re.IGNORECASE
+)
+_NAME = r"""(?:\w+\s*\.\s*)?("(?:[^"]|"")+"|`[^`]+`|\[[^\]]+\]|\w+)"""
+_TWO_NAMES = re.compile(
+    rf"(?={_NAME}\s*(?:==?|<>|!=|\bis\b(?:\s+not)?|(?:\bnot\s+)?\bin\s*\()\s*{_NAME})(?<!\w)",
+    re.IGNORECASE,
 )
 _QUOTED = re.compile(r"'((?:[^']|'')*)'")
 _KEEPS_APART = re.compile(r"\bcollate\s+binary\b", re.IGNORECASE)
@@ -56,9 +62,13 @@ def find_split_spellings(
         sqlite3.Error: If one of the answers takes too long.
     """
     sql = finding.sql
-    if not _PUTS_TOGETHER.search(sql) or _KEEPS_APART.search(sql) or IS_RANDOM.search(sql):
+    if _KEEPS_APART.search(sql) or IS_RANDOM.search(sql):
         return ""
-    spellings = _Spellings(finding.sql)
+    # Yes in one column and yes in another only matter if the question compares the two.
+    is_shared = bool(_COMPARES_COLUMNS.search(sql)) or _compares_two(finding)
+    if not is_shared and not _PUTS_TOGETHER.search(sql):
+        return ""
+    spellings = _Spellings(finding.sql, is_shared=is_shared)
     for table in finding.used_tables:
         for column in filter(spellings.has, table.columns):
             query = f"SELECT DISTINCT {quote(column.name)} FROM {quote(table.name)}"  # noqa: S608 (quoted)
@@ -76,10 +86,28 @@ def find_split_spellings(
     shown = [show_name(name) for name in dict.fromkeys(names)]
     return _ARE_APART.format(
         name=f"{' and '.join(shown)} {'has' if len(shown) == 1 else 'have'}",
+        same=" and ".join(f"LOWER({name})" for name in shown),
         column=shown[-1],
         one=first,
         other=second,
     )
+
+
+def _compares_two(finding: Finding) -> bool:
+    """Return whether a question compares two columns of texts, as in ``winner = home``."""
+    texts = {
+        column.name.lower()
+        for table in finding.used_tables
+        for column in table.columns
+        if _holds_texts(column)
+    }
+    code = _QUOTED.sub(lambda text: "'" * len(text[0]), finding.sql)
+    pairs = (map(unquote, found.groups()) for found in _TWO_NAMES.finditer(code))
+    return any({one.lower(), other.lower()} <= texts for one, other in pairs)
+
+
+def _holds_texts(column: Column) -> bool:
+    return not (column.is_number or column.is_date or column.is_amount or column.is_code)
 
 
 class _Spellings:
@@ -89,17 +117,15 @@ class _Spellings:
         example: The columns with two spellings of a text in the files, and these two, or nothing.
     """
 
-    def __init__(self, sql: str) -> None:
+    def __init__(self, sql: str, *, is_shared: bool) -> None:
         self.example: tuple[tuple[str, str], str, str] | None = None
         self._sql = sql
-        # Yes in one column and yes in another only matter if the question compares the two.
-        self._is_shared = bool(_COMPARES_COLUMNS.search(sql))
+        self._is_shared = is_shared
         self._first: dict[tuple[str, str], tuple[str, str]] = {}  # With the name of its column.
 
     def has(self, column: Column) -> bool:
         """Return whether a question names a column of texts."""
-        is_text = not (column.is_number or column.is_date or column.is_amount or column.is_code)
-        return is_text and column.name.lower() in self._sql.lower()
+        return _holds_texts(column) and column.name.lower() in self._sql.lower()
 
     def _find_key(self, column: str, text: str) -> tuple[str, str]:
         return "" if self._is_shared else column.lower(), write_small(text)
