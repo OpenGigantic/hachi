@@ -10,7 +10,7 @@ import re
 from typing import TYPE_CHECKING
 
 from hachi.tools._file_table import show_name
-from hachi.tools._parts_of_amounts import convert_clock, seems_a_clock
+from hachi.tools._parts_of_amounts import convert_clock, loses_gaps, seems_a_clock
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -150,8 +150,7 @@ def _negates_twice(sql: str, name: str) -> bool:
 
 def _find_empty_text(sql: str, column: Column) -> str | None:
     """Return the text of an empty cell that a question looks for."""
-    has_gaps = column.is_number or column.is_amount
-    gaps = column.gaps if has_gaps else column.gaps & {""}  # In a name, n/a is a text.
+    gaps = column.gaps if loses_gaps(column) else column.gaps & {""}  # In a name, n/a is a text.
     if not gaps or _asks_for_null(sql, column.name):
         return None
     texts = _find_texts_beside(sql, column.name)

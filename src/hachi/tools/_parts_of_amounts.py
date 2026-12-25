@@ -93,6 +93,16 @@ def seems_a_clock(number: str) -> bool:
     return is_minutes and minutes not in _PARTS_OF_AN_HOUR
 
 
+def loses_gaps(column: Column) -> bool:
+    """Return whether a cell such as ``n/a`` is empty in the table.
+
+    It is among numbers and amounts. ``1:30`` beside ``45 min`` is one, too, and only a text
+    because nothing tells whether it begins with hours.
+    """
+    is_unclear = column.has_unlike_amounts and column.writing.has_unclear_times
+    return column.is_number or column.is_amount or is_unclear
+
+
 def describe_clock(name: str, cell: str) -> str:
     """Return how a question gets the numbers of times with a colon.
 

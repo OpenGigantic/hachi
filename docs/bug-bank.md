@@ -10845,3 +10845,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: If this number isn't the time in hours, showing it counts as a difference, too, and the question has to say which one it means.
 - Avoid: A value is harmless in an answer only if it looks as it does in the file.
 - Locked by: `tests/unit/tools/test_shown_times_with_a_point.py`.
+
+
+### BB-1024: A task without an effort had one
+
+- Symptom: In a column with `1:30`, `45 min`, and a dash, `Effort IS NULL` found nothing, and `COUNT(Effort)` counted the dash.
+- Root cause: Such a column became a text, so that a question has to say whether `1:30` begins with hours.
+  With that, its dash and n/a became texts, too, as in a column of names.
+- Fix: If only the hours are unclear, these cells are empty, as among other amounts.
+- Avoid: When a column gets another kind, go through everything that asks for its kind.
+- Locked by: `tests/unit/tools/test_gaps_among_times.py`.

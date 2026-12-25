@@ -28,6 +28,7 @@ from hachi.tools._lines_above import (
     show_lines,
 )
 from hachi.tools._mixed_times import look_at_numbers
+from hachi.tools._parts_of_amounts import loses_gaps
 from hachi.tools._pointed_clocks import (
     PointedClockFinder,
     find_certain_clocks,
@@ -578,7 +579,7 @@ def show_name(name: str) -> str:
 
 def read_cells(table: Table) -> Iterator[list[str | None]]:
     """Yield the cells of each row without spaces around them, and None for a missing value."""
-    have_gaps = [each.is_number or each.is_amount for each in table.columns]
+    have_gaps = [loses_gaps(column) for column in table.columns]
     clocks = [place for place, column in enumerate(table.columns) if column.gets_colons]
     for _, row in table.rows():
         cells = [cell.strip() for cell in row]
