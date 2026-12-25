@@ -5,6 +5,7 @@ New vendor SDK imports MUST live only in the adapter modules under this package
 ``core/devices/_voice.py`` are grandfathered exceptions.
 """
 
+from hachi.core.providers._apple_speech_provider import AppleSpeechProvider
 from hachi.core.providers.base import (
     AIProvider,
     Embedder,
@@ -18,11 +19,12 @@ from hachi.core.providers.registry import ProviderRegistry
 
 __all__ = [
     "AIProvider",
-    "SpeechProvider",
-    "SearchProvider",
-    "StorageProvider",
+    "AppleSpeechProvider",
     "Embedder",
-    "SearchResult",
     "ExtractResult",
     "ProviderRegistry",
+    "SearchProvider",
+    "SearchResult",
+    "SpeechProvider",
+    "StorageProvider",
 ]

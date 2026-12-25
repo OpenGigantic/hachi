@@ -361,6 +361,15 @@ class DesktopVisionTransport(Protocol):
     def symbolic_hotkey(self, *, observation: UUID, name: str) -> DesktopActionResult:
         """Dispatch a semantic macOS navigation shortcut mapped locally."""
 
+    def set_overlay_state(
+        self,
+        *,
+        state: Literal["idle", "heard", "thinking", "acting", "speaking", "stopped"],
+        caption: str | None = None,
+        mic_level: float | None = None,
+    ) -> DesktopActionResult:
+        """Update the optional Aurora orb HUD state without recording a receipt."""
+
     def release(self) -> DesktopActionResult:
         """Release all held mouse buttons and modifier keys."""
 

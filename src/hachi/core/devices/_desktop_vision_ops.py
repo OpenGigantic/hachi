@@ -177,6 +177,17 @@ def wait_for_desktop_settle(
     return session._transport.wait(timeout_ms=timeout_ms)
 
 
+def set_desktop_overlay_state(
+    session: DesktopVisionSession,
+    *,
+    state: Literal["idle", "heard", "thinking", "acting", "speaking", "stopped"],
+    caption: str | None = None,
+    mic_level: float | None = None,
+) -> None:
+    """Update the helper's Aurora orb state without emitting an ADR-0011 receipt."""
+    session._transport.set_overlay_state(state=state, caption=caption, mic_level=mic_level)
+
+
 def run_symbolic_hotkey(
     session: DesktopVisionSession,
     *,

@@ -143,7 +143,15 @@ Goal: `"Open the macOS Calculator app, compute 27 * 14 by clicking its on-screen
 
 Phase 6 cut cold-desktop latency by 6.0x (41.76 s to 6.95 s), turns by 6.5x (26 to 4), and input tokens by 66.8x (220,697 to 3,304) with zero missed clicks.
 
+## Phase 7: on-device speech and menu bar orb
+
+- `VisionSpeech.swift`: ports JARVIS's `swabble-jarvis.patch` `UtteranceController` onto Apple's macOS 26 `Speech.framework` (`AVAudioEngine` -> `SpeechAnalyzer` + `SpeechTranscriber`) with wake-word latching, multi-chunk accumulation, silence endpointing, validity filtering, and in-memory NDJSON echo gating (eliminating stale state-file polling).
+  A single shared `AVAudioEngine` tap feeds both speech recognition and live RMS mic levels.
+- `VisionOverlay.swift`: adds a non-activating draggable Aurora orb panel (`idle | heard | thinking | acting | speaking | stopped`) with live transcript caption pill and native macOS menu bar `NSStatusItem` inside the helper PID so `ScreenCaptureKit` and occlusion checks automatically exclude it without stealing focus.
+  `--native-checks` now verifies 18 deterministic checks.
+- `src/hachi/core/devices/_apple_speech.py` and `src/hachi/core/providers/_apple_speech_provider.py`: expose on-device offline file transcription (`AppleSpeechProvider` implementing `SpeechProvider`) and live wake-word / push-to-talk NDJSON events (`AppleSpeechListener`) strictly decoupled from `DesktopVisionSession`.
+
 ## Next R&D priorities
 
-- Record native Swift helper packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006) and connect Hachi's push-to-talk speech interface (`DU-02`).
+- Record native Swift helper packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006).
 - Evaluate optional `IOHIDPostEvent` relative mouse injection if 3D pointer-locked apps are added to scope.

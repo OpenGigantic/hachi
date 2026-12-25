@@ -278,6 +278,21 @@ class DesktopVisionPipeTransport:
         """Dispatch a semantic macOS navigation shortcut mapped locally."""
         return self._obs_action("symbolic_hotkey", observation, name=name)
 
+    def set_overlay_state(
+        self,
+        *,
+        state: Literal["idle", "heard", "thinking", "acting", "speaking", "stopped"],
+        caption: str | None = None,
+        mic_level: float | None = None,
+    ) -> DesktopActionResult:
+        """Update the optional Aurora orb HUD state over the pipe."""
+        req: dict[str, object] = {"v": 1, "op": "set_overlay_state", "state": state}
+        if caption is not None:
+            req["caption"] = caption
+        if mic_level is not None:
+            req["mic_level"] = mic_level
+        return self._expect_action(req)
+
     def release(self) -> DesktopActionResult:
         """Release all held mouse buttons and modifier keys."""
         return self._expect_action({"v": 1, "op": "release"})

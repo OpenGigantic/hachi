@@ -11,6 +11,15 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from hachi.core.devices._apple_speech import (
+        AppleOrbState,
+        AppleSpeechConfig,
+        AppleSpeechError,
+        AppleSpeechEvent,
+        AppleSpeechListener,
+        AppleSpeechTranscriber,
+        AppleSpeechTranscript,
+    )
     from hachi.core.devices._browser import BrowserController, BrowserUnavailable
     from hachi.core.devices._desktop_receipts import (
         DesktopActionReceipt,
@@ -32,6 +41,7 @@ if TYPE_CHECKING:
         launch_desktop_app,
         run_desktop_action_batch,
         run_symbolic_hotkey,
+        set_desktop_overlay_state,
         wait_for_desktop_settle,
     )
     from hachi.core.devices._desktop_vision_protocol import (
@@ -63,6 +73,13 @@ if TYPE_CHECKING:
     )
 
 _EXPORTS = {
+    "AppleOrbState": "_apple_speech",
+    "AppleSpeechConfig": "_apple_speech",
+    "AppleSpeechError": "_apple_speech",
+    "AppleSpeechEvent": "_apple_speech",
+    "AppleSpeechListener": "_apple_speech",
+    "AppleSpeechTranscriber": "_apple_speech",
+    "AppleSpeechTranscript": "_apple_speech",
     "BrowserController": "_browser",
     "BrowserUnavailable": "_browser",
     "DesktopActionReceipt": "_desktop_receipts",
@@ -99,6 +116,7 @@ _EXPORTS = {
     "picture_pixel_to_desktop_point": "_desktop_vision_protocol",
     "run_desktop_action_batch": "_desktop_vision_ops",
     "run_symbolic_hotkey": "_desktop_vision_ops",
+    "set_desktop_overlay_state": "_desktop_vision_ops",
     "wait_for_desktop_settle": "_desktop_vision_ops",
     "DesktopNotifier": "_notifier",
     "DigestBuffer": "_notifier",
@@ -112,6 +130,13 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "AppleOrbState",
+    "AppleSpeechConfig",
+    "AppleSpeechError",
+    "AppleSpeechEvent",
+    "AppleSpeechListener",
+    "AppleSpeechTranscriber",
+    "AppleSpeechTranscript",
     "AudioPlayer",
     "BrowserController",
     "BrowserUnavailable",
@@ -156,6 +181,7 @@ __all__ = [
     "probe_audio_info",
     "run_desktop_action_batch",
     "run_symbolic_hotkey",
+    "set_desktop_overlay_state",
     "summarize_transcript",
     "wait_for_desktop_settle",
 ]

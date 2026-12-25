@@ -149,6 +149,16 @@ class _ToolFakeTransport:
     def symbolic_hotkey(self, *, observation: UUID, name: str) -> DesktopActionResult:
         return DesktopActionResult(verified=True, dispatch_verify_ms=11.0)
 
+    def set_overlay_state(
+        self,
+        *,
+        state: str,
+        caption: str | None = None,
+        mic_level: float | None = None,
+    ) -> DesktopActionResult:
+        del state, caption, mic_level
+        return DesktopActionResult(verified=True, dispatch_verify_ms=0.5)
+
     def release(self) -> DesktopActionResult:
         return DesktopActionResult(verified=True, dispatch_verify_ms=1.0)
 
