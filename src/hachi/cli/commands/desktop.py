@@ -41,6 +41,7 @@ from hachi.core.devices import (
     PiperSpeechConfig,
     PiperSpeechSynthesizer,
     install_jarvis_bundle,
+    is_natural_narration,
     probe_desktop_environment,
     read_jarvis_bundle_manifest,
     recommend_reasoning_effort,
@@ -73,7 +74,9 @@ _DESKTOP_SYSTEM_PROMPT = (
     "origin (0, 0) at top-left. Scroll delta_y is negative to scroll down and positive to "
     "scroll up. Batch related clicks and keystrokes into a single desktop_act actions array "
     "whenever safe, use desktop_inspect for small text, and adapt immediately whenever a "
-    "live voice guidance message arrives mid-task."
+    "live voice guidance message arrives mid-task. When you set `reason` on desktop_act at a "
+    "major milestone, write one brief natural human phrase under ten words (never action counts, "
+    "tool names, or coordinates)."
 )
 
 
@@ -120,15 +123,11 @@ def _milestone_from_tool_call(tool_input: object) -> tuple[str, bool]:
         return "", False
     action = tool_input.get("action")
     if action == "launch_app":
-        return f"Opening {tool_input.get('app', 'the app')} now.", True
-    if action == "switch_window":
-        return "Switching windows.", False
-    actions = tool_input.get("actions")
-    if isinstance(actions, list) and len(actions) >= 3:
-        return f"Running {len(actions)} steps on screen.", False
+        app_name = str(tool_input.get("app") or "the app").strip()
+        return f"Opening {app_name}.", False
     reason = tool_input.get("reason")
-    if isinstance(reason, str) and reason.strip():
-        return reason.strip()[:120], False
+    if isinstance(reason, str) and is_natural_narration(reason):
+        return " ".join(reason.split()).strip()[:110], False
     return "", False
 
 
@@ -258,7 +257,11 @@ def _execute_desktop_goal(
     )
 
 
-def _run_desktop_session(req: _DesktopRunRequest) -> None:
+def _run_desktop_session(
+    req: _DesktopRunRequest,
+    *,
+    existing_listener: AppleSpeechListener | None = None,
+) -> None:
     store = create_default_secret_store(paths=get_hachi_paths())
     client = create_llm_client(
         req.cfg.provider.model_dump(),
@@ -283,16 +286,62 @@ def _run_desktop_session(req: _DesktopRunRequest) -> None:
             ),
             receipt_sink=sink,
         )
-        synth, coordinator = _build_steering_coordinator(req, session)
+        synth: PiperSpeechSynthesizer | None = None
+        coordinator: JarvisSteeringCoordinator
+        if existing_listener is not None:
+            synth, coordinator = _build_turn_coordinator_with_listener(
+                req, session, existing_listener
+            )
+        else:
+            synth, coordinator = _build_steering_coordinator(req, session)
         try:
             _execute_desktop_goal(req, session, client, coordinator, sink)
         finally:
-            coordinator.close(drain=True)
+            coordinator.close(drain=True, keep_listener=existing_listener is not None)
+            if existing_listener is not None:
+                existing_listener.set_state("idle", caption="")
             if synth is not None:
                 synth.close()
             session.close()
             if hasattr(client, "close"):
                 client.close()
+
+
+def _build_turn_coordinator_with_listener(
+    req: _DesktopRunRequest,
+    session: DesktopVisionSession,
+    listener: AppleSpeechListener,
+) -> tuple[PiperSpeechSynthesizer | None, JarvisSteeringCoordinator]:
+    synth: PiperSpeechSynthesizer | None = None
+    companion: JarvisVoiceCompanion | None = None
+
+    def _overlay(state: AppleOrbState, caption: str) -> None:
+        set_desktop_overlay_state(session, state=state, caption=caption)
+
+    coord_holder: list[JarvisSteeringCoordinator] = []
+
+    def _on_voice_state(state: AppleOrbState, caption: str) -> None:
+        if coord_holder:
+            coord_holder[0].handle_companion_state(state, caption)
+        else:
+            _overlay(state, caption)
+
+    if req.use_jarvis:
+        synth = PiperSpeechSynthesizer(_resolve_piper_config(req.cfg.voice))
+        if synth.is_configured():
+            companion = JarvisVoiceCompanion(
+                synth,
+                on_state_change=_on_voice_state,
+                idle_state="acting",
+            )
+
+    coordinator = JarvisSteeringCoordinator(
+        companion=companion,
+        listener=listener,
+        on_overlay_state=_overlay,
+    )
+    coord_holder.append(coordinator)
+    return synth, coordinator
 
 
 def _validate_desktop_prerequisites(
@@ -453,3 +502,79 @@ def desktop_run(
     except DesktopVisionError as exc:
         console.print(f"[bold red]Desktop error ({exc.code}):[/] {exc.detail}")
         raise typer.Exit(1) from exc
+
+
+@desktop_app.command("listen")
+def desktop_listen(
+    app: list[str] = typer.Option(  # noqa: B008
+        [],
+        "--app",
+        help="Approved macOS app owner name (repeatable; merges with [desktop].approved_owners).",
+    ),
+    full_display: bool | None = typer.Option(
+        None,
+        "--full-display/--window-only",
+        help="Allow full-display capture including Menu Bar and Dock.",
+    ),
+    max_turns: int = typer.Option(24, "--max-turns", min=1, max=40, help="Maximum loop turns."),
+) -> None:
+    """Stand by for Right-Option Push-to-Command dictation with live 'Jarvis' turn steering."""
+    base_req = _validate_desktop_prerequisites(
+        "",
+        app,
+        full_display=full_display,
+        jarvis_mode=(True, True),
+        max_turns=max_turns,
+    )
+    wake = getattr(base_req.cfg.voice, "apple_wake_word", None) or "jarvis"
+    locale = getattr(base_req.cfg.voice, "apple_locale", None) or "en_US"
+    try:
+        listener = AppleSpeechListener(
+            AppleSpeechConfig(
+                helper_path=str(base_req.helper),
+                wake_word=str(wake),
+                wake_enabled=True,
+                steering=True,
+                push_to_command=True,
+                locale=str(locale),
+                show_orb=True,
+            )
+        )
+    except AppleSpeechError as exc:
+        console.print(f"[bold red]Speech error ({exc.code}):[/] {exc.detail}")
+        raise typer.Exit(1) from exc
+
+    standby = JarvisSteeringCoordinator(listener=listener)
+    console.print(
+        Panel(
+            "Hold [bold]Right Option (⌥)[/bold] to summon the Jarvis orb and dictate a goal.\n"
+            "Release Right Option to execute. During a turn, say [bold]Jarvis, ...[/bold] "
+            "to steer live. Press Ctrl+C to exit.",
+            title="Jarvis Push-to-Command Standby",
+        )
+    )
+    try:
+        while True:
+            goal = standby.await_push_to_command_goal(poll_timeout=0.25)
+            if not goal:
+                continue
+            console.print(f"[bold cyan]Dictated goal:[/] {goal}")
+            turn_req = _DesktopRunRequest(
+                goal=goal,
+                helper=base_req.helper,
+                cfg=base_req.cfg,
+                approved_owners=base_req.approved_owners,
+                allow_full_display=base_req.allow_full_display,
+                use_jarvis=True,
+                use_listening=True,
+                max_turns=max_turns,
+            )
+            try:
+                _run_desktop_session(turn_req, existing_listener=listener)
+            except DesktopVisionError as exc:
+                console.print(f"[bold red]Desktop error ({exc.code}):[/] {exc.detail}")
+            listener.set_state("idle", caption="")
+    except KeyboardInterrupt:
+        console.print("\nJarvis Push-to-Command stopped.")
+    finally:
+        listener.close()

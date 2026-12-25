@@ -85,6 +85,7 @@ if TYPE_CHECKING:
     from hachi.core.devices._jarvis_steering import (
         JarvisNarrationPolicy,
         JarvisSteeringCoordinator,
+        is_natural_narration,
     )
     from hachi.core.devices._notifier import DesktopNotifier, DigestBuffer, EmailNotifier
     from hachi.core.devices._piper_speech import (
@@ -169,6 +170,7 @@ _EXPORTS = {
     "uninstall_jarvis_bundle": "_jarvis_bundle",
     "JarvisNarrationPolicy": "_jarvis_steering",
     "JarvisSteeringCoordinator": "_jarvis_steering",
+    "is_natural_narration": "_jarvis_steering",
     "DesktopNotifier": "_notifier",
     "DigestBuffer": "_notifier",
     "EmailNotifier": "_notifier",
@@ -250,6 +252,7 @@ __all__ = [
     "format_steering_directive",
     "inspect_desktop_region",
     "install_jarvis_bundle",
+    "is_natural_narration",
     "is_risky_desktop_action",
     "launch_desktop_app",
     "parse_desktop_step_proposal",

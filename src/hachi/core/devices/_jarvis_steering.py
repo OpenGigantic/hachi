@@ -9,6 +9,7 @@ Keeps voice I/O strictly decoupled from :class:`DesktopVisionSession`.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self
@@ -33,14 +34,39 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_STEERING_ACK = "Right away, sir. Adjusting course."
 
+_MECHANICAL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(?:running|executing|performing|batched|dispatching)\s+\d+\s+"
+        r"(?:action|actions|step|steps|task|tasks|click|clicks|op|ops)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:step|turn)\s+\d+(?:\s+of\s+\d+)?\b", re.IGNORECASE),
+    re.compile(
+        r"^(?:switching windows|dragging into place|waiting for repaint|"
+        r"observing screen|capturing screen|clicking button)\.?$",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:desktop_[a-z_]+|rcpt_[0-9a-f]+|https?://|\w+_\w+)\b", re.IGNORECASE),
+    re.compile(r"(?:\(\s*\d+\s*,\s*\d+\s*\)|\b[xy]\s*=\s*\d+|\{|\}|\[|\])"),
+)
+
+
+def is_natural_narration(text: str) -> bool:
+    """Return True when ``text`` sounds like a calm human milestone rather than tool gibberish."""
+    cleaned = " ".join(text.split()).strip()
+    if len(cleaned) < 4:
+        return False
+    return not any(pattern.search(cleaned) for pattern in _MECHANICAL_PATTERNS)
+
 
 @dataclass(frozen=True, slots=True)
 class JarvisNarrationPolicy:
     """Pacing policy so Jarvis speaks occasionally at meaningful milestones."""
 
-    min_interval_seconds: float = 4.5
-    max_spoken_chars: int = 160
+    min_interval_seconds: float = 8.0
+    max_spoken_chars: int = 140
     acknowledge_steering: bool = True
+    filter_mechanical: bool = True
 
 
 class JarvisSteeringCoordinator:
@@ -68,6 +94,7 @@ class JarvisSteeringCoordinator:
         self._policy = policy or JarvisNarrationPolicy()
         self._clock = clock or time.monotonic
         self._last_narration_ts: float = -1e9
+        self._last_spoken_key: str = ""
         self._steering_count = 0
         self._closed = False
 
@@ -107,14 +134,41 @@ class JarvisSteeringCoordinator:
         cleaned = " ".join(text.split()).strip()
         if not cleaned or self._closed or self._companion is None:
             return False
+        if not priority and self._policy.filter_mechanical and not is_natural_narration(cleaned):
+            return False
+        spoken_key = cleaned.lower()
         now = self._clock()
+        if not priority and spoken_key == self._last_spoken_key:
+            return False
         if not priority and (now - self._last_narration_ts) < self._policy.min_interval_seconds:
             return False
         trimmed = cleaned[: self._policy.max_spoken_chars]
         queued = self._companion.speak_inline(trimmed, caption=(caption or trimmed)[:72])
         if queued:
             self._last_narration_ts = now
+            self._last_spoken_key = spoken_key
         return queued
+
+    def await_push_to_command_goal(self, *, poll_timeout: float = 0.25) -> str | None:
+        """Read standby Push-to-Command events and return a dictated goal once released."""
+        if self._closed or self._listener is None:
+            return None
+        event = self._read_one(poll_timeout)
+        if event is None:
+            return None
+        if event.event == "wake":
+            if self._companion is not None:
+                self._companion.barge_in()
+            self._emit_overlay("heard", (event.text or "Listening...")[:72])
+            return None
+        if event.event == "partial" and event.text:
+            self._emit_overlay("heard", event.text[:72])
+            return None
+        if event.event == "final" and event.text and event.text.strip():
+            goal = event.text.strip()
+            self._emit_overlay("thinking", goal[:72])
+            return goal
+        return None
 
     def poll_steering(self, *, max_events: int = 16, poll_timeout: float = 0.005) -> str:
         """Drain live Swabble events without blocking and return any steering directive."""
@@ -138,12 +192,12 @@ class JarvisSteeringCoordinator:
             )
         return directive
 
-    def close(self, *, drain: bool = False) -> None:
-        """Cleanly shut down the listener and voice companion."""
+    def close(self, *, drain: bool = False, keep_listener: bool = False) -> None:
+        """Cleanly shut down the voice companion and optionally the listener."""
         if self._closed:
             return
         self._closed = True
-        if self._listener is not None:
+        if self._listener is not None and not keep_listener:
             try:
                 self._listener.close()
             except (HachiError, OSError):

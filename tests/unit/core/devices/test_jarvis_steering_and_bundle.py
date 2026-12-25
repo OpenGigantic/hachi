@@ -9,8 +9,10 @@ from typing import TYPE_CHECKING, cast
 import pytest
 from typer.testing import CliRunner
 
+from hachi.cli.commands.desktop import _milestone_from_tool_call
 from hachi.cli.main import app
 from hachi.core.devices import (
+    AppleSpeechConfig,
     AppleSpeechEvent,
     AppleSpeechListener,
     JarvisBundleError,
@@ -22,6 +24,7 @@ from hachi.core.devices import (
     PiperSpeechSynthesizer,
     default_jarvis_voice_path,
     install_jarvis_bundle,
+    is_natural_narration,
     read_jarvis_bundle_manifest,
     uninstall_jarvis_bundle,
 )
@@ -105,6 +108,72 @@ class TestJarvisSteeringCoordinator:
         assert listener.closed is True
         assert any(b"Adjusting course" in item for item in spoken)
 
+    def test_filters_mechanical_gibberish_and_deduplicates_milestones(self) -> None:
+        now = [10.0]
+        spoken: list[bytes] = []
+        synth = PiperSpeechSynthesizer(
+            PiperSpeechConfig(binary_path="/bin/true", model_path="/tmp/fake.onnx"),
+            synthesizer=lambda t: t.encode("utf-8"),
+        )
+        with JarvisVoiceCompanion(synth, player=lambda p: spoken.append(p.read_bytes())) as comp:
+            coord = JarvisSteeringCoordinator(
+                companion=comp,
+                policy=JarvisNarrationPolicy(min_interval_seconds=2.0),
+                clock=lambda: now[0],
+            )
+            assert is_natural_narration("Opening YouTube now.") is True
+            assert is_natural_narration("Executing 4 tasks on screen.") is False
+            assert is_natural_narration("Running 3 actions.") is False
+            assert is_natural_narration("desktop_act click (400, 68)") is False
+            assert is_natural_narration("Switching windows.") is False
+
+            assert coord.narrate_milestone("Executing 4 tasks.") is False
+            assert coord.narrate_milestone("Running 3 actions.") is False
+            assert coord.narrate_milestone("Opening YouTube.") is True
+            now[0] = 20.0
+            assert coord.narrate_milestone("Opening YouTube.") is False
+            assert coord.narrate_milestone("Downloading Blender for Mac.") is True
+            assert comp.wait_until_quiet(timeout=5.0)
+            coord.close(drain=True)
+
+        assert spoken == [b"Opening YouTube.", b"Downloading Blender for Mac."]
+        assert _milestone_from_tool_call({"actions": [{}, {}, {}, {}]}) == ("", False)
+        assert _milestone_from_tool_call({"action": "switch_window"}) == ("", False)
+        assert _milestone_from_tool_call({"action": "launch_app", "app": "Blender"}) == (
+            "Opening Blender.",
+            False,
+        )
+
+    def test_push_to_command_goal_and_keep_listener_across_turns(self) -> None:
+        overlay_events: list[tuple[str, str]] = []
+        listener = _RecordingListener(
+            [
+                AppleSpeechEvent(v=1, event="wake", text=""),
+                AppleSpeechEvent(v=1, event="partial", text="open YouTube"),
+                AppleSpeechEvent(v=1, event="final", text="open YouTube and play music"),
+            ]
+        )
+        cfg = AppleSpeechConfig(
+            helper_path="/tmp/helper",
+            wake_word="jarvis",
+            steering=True,
+            push_to_command=True,
+        )
+        assert cfg.push_to_command is True
+
+        coord = JarvisSteeringCoordinator(
+            listener=cast("AppleSpeechListener", listener),
+            on_overlay_state=lambda st, cap: overlay_events.append((st, cap)),
+        )
+        assert coord.await_push_to_command_goal() is None
+        assert coord.await_push_to_command_goal() is None
+        assert coord.await_push_to_command_goal() == "open YouTube and play music"
+        coord.close(keep_listener=True)
+        assert listener.closed is False
+        assert ("heard", "Listening...") in overlay_events
+        assert ("heard", "open YouTube") in overlay_events
+        assert ("thinking", "open YouTube and play music") in overlay_events
+
 
 class TestJarvisOptionalBundle:
     def test_install_manifest_voice_discovery_and_uninstall(self, tmp_path: Path) -> None:
@@ -170,3 +239,9 @@ class TestJarvisOptionalBundle:
         assert "jarvis_bundle_installed" in payload
         assert "jarvis_bundle_version" in payload
         assert "jarvis_voice_model" in payload
+
+    def test_cli_desktop_listen_help_exposes_right_option_ptt(self) -> None:
+        runner = CliRunner()
+        res = runner.invoke(app, ["desktop", "listen", "--help"])
+        assert res.exit_code == 0
+        assert "Right-Option Push-to-Command" in res.stdout

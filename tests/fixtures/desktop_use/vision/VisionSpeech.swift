@@ -1,5 +1,8 @@
 import AVFoundation
+import Carbon
+import CoreGraphics
 import Foundation
+import os
 import Speech
 
 /// On-device macOS 26 Speech.framework pipeline + Swabble-style UtteranceController.
@@ -37,6 +40,7 @@ struct SpeechWakeConfig: Sendable {
     let silenceMsAfterWakeOnly: UInt64
     let echoTailSeconds: TimeInterval
     let allowSteeringWhileBusy: Bool
+    let pushToCommand: Bool
 
     init(
         enabled: Bool = true,
@@ -45,7 +49,8 @@ struct SpeechWakeConfig: Sendable {
         silenceMsAfterSpeech: UInt64 = 1400,
         silenceMsAfterWakeOnly: UInt64 = 3500,
         echoTailSeconds: TimeInterval = 0.9,
-        allowSteeringWhileBusy: Bool = false
+        allowSteeringWhileBusy: Bool = false,
+        pushToCommand: Bool = false
     ) {
         self.enabled = enabled
         self.word = word
@@ -54,6 +59,115 @@ struct SpeechWakeConfig: Sendable {
         self.silenceMsAfterWakeOnly = silenceMsAfterWakeOnly
         self.echoTailSeconds = echoTailSeconds
         self.allowSteeringWhileBusy = allowSteeringWhileBusy
+        self.pushToCommand = pushToCommand
+    }
+}
+
+/// Global listen-only CGEvent tap monitoring strictly the Right Option key (kVK_RightOption = 61)
+/// for Push-to-Command Jarvis activation without interfering with Left Option typing.
+final class RightOptionHotkeyMonitor: @unchecked Sendable {
+    private struct State {
+        var pressed = false
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private var tapThread: Thread?
+    private var runLoop: CFRunLoop?
+    private var eventTap: CFMachPort?
+    private let onPress: @Sendable () -> Void
+    private let onRelease: @Sendable () -> Void
+
+    init(
+        onPress: @escaping @Sendable () -> Void,
+        onRelease: @escaping @Sendable () -> Void
+    ) {
+        self.onPress = onPress
+        self.onRelease = onRelease
+    }
+
+    func start() -> Bool {
+        guard tapThread == nil else { return true }
+        let mask: CGEventMask = (1 << CGEventType.flagsChanged.rawValue)
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .listenOnly,
+            eventsOfInterest: mask,
+            callback: { _, type, event, refcon in
+                if let refcon, type == .flagsChanged {
+                    let monitor = Unmanaged<RightOptionHotkeyMonitor>.fromOpaque(refcon).takeUnretainedValue()
+                    let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+                    if keyCode == Int64(kVK_RightOption) {
+                        monitor.handleFlagChange(optionDown: event.flags.contains(.maskAlternate))
+                    }
+                }
+                return Unmanaged.passUnretained(event)
+            },
+            userInfo: selfPtr
+        ) else {
+            return false
+        }
+
+        eventTap = tap
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread { [weak self] in
+            guard let self, let tap = self.eventTap else {
+                ready.signal()
+                return
+            }
+            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+            let rl = CFRunLoopGetCurrent()
+            self.runLoop = rl
+            CFRunLoopAddSource(rl, source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+            ready.signal()
+            CFRunLoopRun()
+        }
+        thread.name = "org.opengigantic.hachi.speech.right-option-ptt"
+        tapThread = thread
+        thread.start()
+        _ = ready.wait(timeout: .now() + 0.5)
+        return true
+    }
+
+    func stop() {
+        if let tap = eventTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+        }
+        if let rl = runLoop {
+            CFRunLoopStop(rl)
+            runLoop = nil
+        }
+        eventTap = nil
+        tapThread = nil
+    }
+
+    func simulatePress() {
+        handleFlagChange(optionDown: true)
+    }
+
+    func simulateRelease() {
+        handleFlagChange(optionDown: false)
+    }
+
+    private func handleFlagChange(optionDown: Bool) {
+        let transition: Bool? = state.withLock { s in
+            if optionDown && !s.pressed {
+                s.pressed = true
+                return true
+            }
+            if !optionDown && s.pressed {
+                s.pressed = false
+                return false
+            }
+            return nil
+        }
+        if transition == true {
+            onPress()
+        } else if transition == false {
+            onRelease()
+        }
     }
 }
 
@@ -69,11 +183,15 @@ final class HachiUtteranceController {
 
     private var armed = false
     private var armedAtNs: UInt64 = 0
+    private var pttActive = false
     private var committedChunks: [String] = []
     private var currentVolatile = ""
     private var silenceTask: Task<Void, Never>?
+    private var pttReleaseTask: Task<Void, Never>?
     private var externalState: HachiOrbState = .idle
     private var ignoreUntil = Date.distantPast
+
+    var isPushToCommandActive: Bool { pttActive }
 
     init(
         config: SpeechWakeConfig,
@@ -92,7 +210,7 @@ final class HachiUtteranceController {
     func setExternalState(_ newState: HachiOrbState, caption: String = "") {
         let wasGated = isGatedState(externalState)
         externalState = newState
-        if isGatedState(newState) {
+        if isGatedState(newState) && !pttActive {
             resetAccumulator(notifyIdle: false)
         } else if wasGated && newState == .idle {
             ignoreUntil = Date().addingTimeInterval(config.echoTailSeconds)
@@ -100,8 +218,44 @@ final class HachiUtteranceController {
         onStateChange(newState, caption)
     }
 
+    /// Activates Push-to-Command dictation when the user presses Right Option.
+    func beginPushToCommand() {
+        pttReleaseTask?.cancel()
+        pttReleaseTask = nil
+        silenceTask?.cancel()
+        silenceTask = nil
+        pttActive = true
+        armed = true
+        armedAtNs = DispatchTime.now().uptimeNanoseconds
+        committedChunks.removeAll()
+        currentVolatile = ""
+        ignoreUntil = Date.distantPast
+        onStateChange(.heard, "Listening...")
+        onWake("")
+    }
+
+    /// Ends Push-to-Command dictation when the user releases Right Option.
+    func endPushToCommand(immediate: Bool = false) {
+        guard pttActive else { return }
+        pttActive = false
+        pttReleaseTask?.cancel()
+        if immediate {
+            flushUtterance()
+            return
+        }
+        // Short tail grace lets Apple SpeechAnalyzer deliver the final spoken word.
+        pttReleaseTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(280))
+            } catch {
+                return
+            }
+            self?.flushUtterance()
+        }
+    }
+
     func handle(_ seg: SpeechSegment, now: Date = Date()) {
-        if shouldIgnoreAudio(now: now) {
+        if !pttActive && shouldIgnoreAudio(now: now) {
             if armed {
                 resetAccumulator(notifyIdle: false)
             }
@@ -109,6 +263,11 @@ final class HachiUtteranceController {
         }
         let raw = seg.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
+
+        // In Push-to-Command mode while idle (standby), ignore ambient speech unless Right Option is held.
+        if config.pushToCommand && externalState == .idle && !pttActive && !armed {
+            return
+        }
 
         if !armed {
             if config.enabled {
@@ -130,9 +289,8 @@ final class HachiUtteranceController {
             return
         }
 
-        let piece = (config.enabled && Self.matchesWake(text: raw, config: config))
-            ? Self.extractAfterWake(text: raw, config: config)
-            : raw
+        let stripWake = !pttActive && config.enabled && Self.matchesWake(text: raw, config: config)
+        let piece = stripWake ? Self.extractAfterWake(text: raw, config: config) : raw
         if seg.isFinal {
             appendCommitted(piece)
             currentVolatile = ""
@@ -144,7 +302,9 @@ final class HachiUtteranceController {
             onStateChange(.heard, live)
             onPartial(live)
         }
-        scheduleFlush()
+        if !pttActive {
+            scheduleFlush()
+        }
     }
 
     /// Forces immediate endpointing (used for push-to-talk release and deterministic checks).
@@ -219,6 +379,9 @@ final class HachiUtteranceController {
     private func resetAccumulator(notifyIdle: Bool) {
         silenceTask?.cancel()
         silenceTask = nil
+        pttReleaseTask?.cancel()
+        pttReleaseTask = nil
+        pttActive = false
         armed = false
         armedAtNs = 0
         committedChunks.removeAll()
