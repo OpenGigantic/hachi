@@ -9383,3 +9383,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `to_number` around a cleaned text gets the same look, by the number that it reads.
 - Avoid: If a check covers one way to turn a text into a number, list the others and check them too.
 - Locked by: `test_grams_and_liters_are_not_added_up`, `test_to_number_gets_the_whole_number_of_a_cleaned_amount`, and `test_a_debit_keeps_its_sign_in_to_number`.
+
+### BB-893: A refused loop over files led to a script that lost three photos
+
+- Symptom: Asked to rename photos, a model wrote a shell loop with `mv` in six recorded chats, and Hachi refused it with "Provide a single executable with arguments only".
+  The model went on with a Python script, sometimes after the advice to use `query_file`.
+  In one chat it ran the script twice with different numbers, and the second run moved each photo onto the next one.
+- Root cause: The refusal named no command that changes files, although Hachi's own `mv`, `cp`, and `rm` do, and `mv` never replaces a file.
+- Fix: A refused loop, `xargs`, `find -exec`, or script that renames, copies, or deletes files is answered with "call run_terminal_command once for each file, such as mv a.jpg b.jpg".
+  Where nobody can approve that command either, the answer says so.
+  In 12 live chats, 8 then renamed the files one by one, and 2 of 12 did without the advice.
+- Avoid: A refusal without a way out sends the model to a less safe one.
+- Locked by: `test_a_refused_loop_over_files_names_the_command_for_one`, `test_the_command_for_one_file_can_need_approval_where_nobody_can_be_asked`, and `test_other_refused_commands_keep_their_advice`.
