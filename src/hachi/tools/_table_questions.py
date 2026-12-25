@@ -431,7 +431,9 @@ class _Desk:
         """Return what one of the checks finds, or nothing if it takes too long.
 
         A check can change the question, so SQLite may not run it, although it runs the question.
+        It can also change the cells, so what it can't read there isn't in the file.
         """
+        unread = set(self.amounts.unread), set(self.dates.unread)
         with closing(sqlite3.connect(":memory:", isolation_level=None)) as other:
             desk = _Desk(other, amounts=self.amounts, dates=self.dates)
 
@@ -449,6 +451,7 @@ class _Desk:
                 return ""  # Too much work for a check. The question itself can be a quick one.
             finally:
                 _stop_after(MOST_SECONDS, self.db)
+                self.amounts.unread, self.dates.unread = unread
 
     def describe(self) -> str:
         others = (f"{show_name(name)} (number, text)" for name in self.line_tables)

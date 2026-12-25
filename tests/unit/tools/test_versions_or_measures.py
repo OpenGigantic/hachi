@@ -109,3 +109,13 @@ def test_a_version_under_a_new_name_needs_quotes(ask: Ask, name: str) -> None:
     assert ask(table, sql.format("'3.10'")) == "1"
     inner = f"SELECT id FROM (SELECT id, {name} AS v FROM data) WHERE v IN (3.9, 3.10)"
     assert "Write it as a text" in ask(table, inner)
+
+
+def test_a_note_names_only_what_the_file_has(ask: Ask) -> None:
+    """BB-1012: the check without unknown wrote another text for it, and the note named that."""
+    table = _WORDS.format("version")
+    sql = "SELECT ROW_NUMBER() OVER (ORDER BY to_number(version) DESC) FROM data"
+
+    answer = ask(table, sql)
+
+    assert "to_number found no number in 'unknown', so" in answer

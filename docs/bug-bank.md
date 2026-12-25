@@ -10726,3 +10726,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The advice names each column that the question compares with one of these, also behind `WHEN` and in `IN (home, away)`.
 - Avoid: Follow the advice on a question with three columns, not only with two.
 - Locked by: `test_advice_names_each_compared_column` in `tests/unit/tools/test_advice_for_spellings.py`.
+
+### BB-1012: A note named a text that is not in the file
+
+- Symptom: With the word unknown among versions, `ORDER BY to_number(version)` had the note that no number was found in `'\U0010ffff'`.
+- Root cause: A check runs the question on a copy in which another text stands for the word.
+  The functions note what they can't read, and they are the same ones for the question and for its copies.
+- Fix: What a check adds to these notes is taken out again.
+- Avoid: A check must leave no trace in the answer, so look at the whole answer in its tests, and not only at the rows.
+- Locked by: `test_a_note_names_only_what_the_file_has` in `tests/unit/tools/test_versions_or_measures.py`.
