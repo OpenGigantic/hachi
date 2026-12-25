@@ -163,3 +163,18 @@ def test_a_place_in_a_list_needs_quotes(ask: Ask, sql: str) -> None:
     """For pos IN (1.10), the answer was the row of 1.1."""
     assert "Write it as a text: '1.10'" in ask(_BILL, sql)
     assert ask(_BILL, "SELECT text FROM data WHERE pos IN ('1.10')") == "Stahl"
+
+
+def test_a_dash_among_versions_is_no_lost_order(ask: Ask) -> None:
+    """BB-1049: the advice COLLATE parts put the dash above each version."""
+    table = "team,version\nweb,-\nweb,v1.0.5\nops,v1.1.1\nops,v1.0.0\n"
+    teams = "SELECT team FROM data GROUP BY team HAVING"
+
+    assert ask(table, f"{teams} MAX(version) < 'v1.2.0' ORDER BY team") == "ops / web"
+    assert ask(table, f"{teams} MIN(version) >= 'v1.0.2'") == "web"
+
+
+def test_versions_beside_a_dash_still_lose_their_order(ask: Ask) -> None:
+    table = "team,version\nweb,-\nops,3.10\nops,3.9\n"
+    refused = ask(table, "SELECT team FROM data GROUP BY team HAVING MAX(version) >= '3.9'")
+    assert "MAX(version) COLLATE parts" in refused

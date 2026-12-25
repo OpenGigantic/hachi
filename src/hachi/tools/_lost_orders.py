@@ -121,7 +121,11 @@ class _Look:
             # A date of the file beside one of the question is the matter of another check.
             forms = [form for form in (one[1], other[1]) if form and form.is_out_of_order]
             texts = {first, second} - self.given
-            if one[1] is None or (forms and any(map(forms[0].find_order, texts))):
+            if one[1] is None:  # A dash among versions isn't one, so its place says nothing.
+                is_lost = bool(_NUMBERS.search(first) and _NUMBERS.search(second))
+            else:
+                is_lost = bool(forms) and any(map(forms[0].find_order, texts))
+            if is_lost:
                 pair = (first, second) if by_letters > 0 else (second, first)
                 form = forms[0] if forms else None
                 self.lost[place] = _Lost(higher=pair[0], lower=pair[1], form=form)

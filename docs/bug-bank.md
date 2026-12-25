@@ -10984,3 +10984,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   Without this condition, a wage of 11,50 was read for the time 11:30.
 - Avoid: In a copy with other values, each function has to know which value it gets.
 - Locked by: `test_the_form_of_a_time_can_be_named` and `test_a_wage_with_the_number_of_a_time_is_no_time`.
+
+
+### BB-1049: Advice about versions put a dash above each version
+
+- Symptom: With a dash among the versions, `GROUP BY team HAVING MAX(version) < 'v1.2.0'` was refused, and with the advice `COLLATE parts`, teams with a dash were missing.
+- Root cause: The check counted each pair in another order than that of the letters as a lost order, also a version beside a dash.
+- Fix: Only two texts with numbers can lose their order.
+- Avoid: Follow each piece of advice with cells that have no value.
+- Locked by: `test_a_dash_among_versions_is_no_lost_order` and `test_versions_beside_a_dash_still_lose_their_order`.
