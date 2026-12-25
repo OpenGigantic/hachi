@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from hachi.tools._amount_conditions import write_pattern
 from hachi.tools._file_table import quote, show_name
+from hachi.tools._select_items import read_new_names
 
 if TYPE_CHECKING:
     import sqlite3
@@ -24,6 +25,8 @@ _IS_A_TEXT = (
 )
 _NOT_CODE = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _YES = frozenset({"true", "yes", "y", "t", "x", "ja", "oui", "si", "s\u00ed", "sim", "да", "tak"})
+_CHOOSES = frozenset({"case", "iif"})
+_SELECTS = re.compile(r"\bselect\b", re.IGNORECASE)
 _MOST_VALUES = 3  # Yes, no, and unknown.
 _EQUALS = r"(?:==?|<>|!=|is(?:\s+not)?)"
 _IS_TRUE = rf"{{name}}\s*{_EQUALS}\s*(?:true|false)\b|\b(?:true|false)\s*{_EQUALS}\s*{{name}}"
@@ -38,9 +41,11 @@ _IS_BARE = (
 def find_truth_value(db: sqlite3.Connection, finding: Finding) -> str:
     """Return what to change if a question takes a column of texts for truth values."""
     code = _NOT_CODE.sub("''", finding.sql)
+    calculated = _find_calculated(finding.sql)
     for table in finding.used_tables:
         for column in table.columns:
-            if column.numbers or column.is_date or column.amount:
+            is_other = column.name.lower() in calculated
+            if column.numbers or column.is_date or column.amount or is_other:
                 continue
             name = write_pattern(column.name)
             is_true = _search(_IS_TRUE, name, code)
@@ -52,6 +57,21 @@ def find_truth_value(db: sqlite3.Connection, finding: Finding) -> str:
                 shown = " and ".join(map(repr, texts[:_MOST_VALUES]))
                 return _IS_A_TEXT.format(name=show_name(column.name), texts=shown, yes=repr(yes))
     return ""
+
+
+def _find_calculated(sql: str) -> set[str]:
+    """Return the names, in lower case, that stand for a calculation of an inner ``SELECT``.
+
+    In ``WITH t AS (SELECT paid = 'Yes' AS paid FROM bills) SELECT SUM(paid) FROM t``, it is 0 or 1.
+    """
+    if len(_SELECTS.findall(sql)) < len(("inner", "outer")):
+        return set()
+    names = read_new_names(sql).items()
+    return {
+        name
+        for name, value in names
+        if not value.column and (not value.keeps_values or value.inside & _CHOOSES)
+    }
 
 
 def _search(pattern: str, name: str, code: str) -> bool:

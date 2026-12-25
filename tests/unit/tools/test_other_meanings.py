@@ -206,3 +206,37 @@ def test_a_year_that_is_a_number_on_both_sides_is_answered(ask: Ask, condition: 
 def test_a_month_can_have_a_name(ask: Ask, sql: str, rows: str) -> None:
     """BB-957: a question by month was sent back with the advice to write a day."""
     assert ask(_YEARS, sql) == rows
+
+
+_PAID_OR_NOT = "owner,paid\nAna,Yes\nAna,No\nBen,Yes\n"
+
+
+@pytest.mark.parametrize(
+    ("sql", "rows"),
+    [
+        (
+            "WITH t AS (SELECT owner, CASE WHEN paid = 'Yes' THEN 1 ELSE 0 END AS paid FROM data) "
+            "SELECT owner, SUM(paid) FROM t GROUP BY owner",
+            "Ana | 1 / Ben | 1",
+        ),
+        ("SELECT AVG(paid) FROM (SELECT IIF(paid = 'Yes', 1.0, 0) AS paid FROM data)", "0.666"),
+        ("SELECT COUNT(*) FROM (SELECT paid = 'Yes' AS Paid FROM data) WHERE paid = 1", "2"),
+        ("SELECT SUM(paid) FROM (SELECT COUNT(*) AS paid FROM data GROUP BY owner)", "3"),
+    ],
+)
+def test_a_new_name_can_be_a_truth_value(ask: Ask, sql: str, rows: str) -> None:
+    """BB-967: SUM(paid) was refused, although an inner SELECT had made it 0 or 1."""
+    assert ask(_PAID_OR_NOT, sql).startswith(rows)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT paid = 'Yes' AS paid FROM data WHERE paid",
+        "SELECT SUM(paid) FROM (SELECT paid FROM data)",
+        "SELECT SUM(paid) FROM (SELECT COALESCE(paid, 'No') AS paid FROM data)",
+        "SELECT owner, (SELECT SUM(paid) FROM data) AS total FROM data",
+    ],
+)
+def test_a_text_that_is_passed_on_is_no_truth_value(ask: Ask, sql: str) -> None:
+    assert "SQLite takes no text for true" in ask(_PAID_OR_NOT, sql)

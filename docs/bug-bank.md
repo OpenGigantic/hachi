@@ -10194,3 +10194,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The currency must be named where the factor is chosen: in a `CASE`, an `IIF`, or a join with a table of rates.
 - Avoid: If a check trusts a question because of a word, the word has to stand where it matters.
 - Locked by: `test_a_tax_is_no_exchange_rate` and `test_a_rate_by_currency_is_a_conversion` in `tests/unit/tools/test_units_in_questions.py`.
+
+### BB-967: A count of paid bills was refused
+
+- Symptom: `WITH t AS (SELECT CASE WHEN paid = 'Yes' THEN 1 ELSE 0 END AS paid FROM bills) SELECT SUM(paid) FROM t` was refused, because `paid` has texts.
+- Root cause: The check for texts that are taken for truth values only knew the name of the column, and here the question gives the same name to 0 and 1.
+- Fix: A name that an inner `SELECT` gives to a calculation no longer counts as the column.
+- Avoid: In a question with several `SELECT`, a name can stand for something else in each.
+- Locked by: `test_a_new_name_can_be_a_truth_value` and `test_a_text_that_is_passed_on_is_no_truth_value` in `tests/unit/tools/test_other_meanings.py`.
