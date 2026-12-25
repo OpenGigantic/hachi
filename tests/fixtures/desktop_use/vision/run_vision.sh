@@ -25,6 +25,7 @@ xcrun swiftc -warnings-as-errors -parse-as-library \
     -target arm64-apple-macosx26.0 \
     "$vision_dir/CanvasFixture.swift" \
     "$vision_dir/VisionCapture.swift" \
+    "$vision_dir/VisionInput.swift" \
     "$vision_dir/VisionSession.swift" \
     "$vision_dir/VisionPeer.swift" \
     -o "$app/Contents/MacOS/desktop-use-vision"
@@ -57,8 +58,19 @@ PY
             --scratch-dir "$output_dir" \
             "$@"
         ;;
+    --real-apps)
+        shift
+        if [ -z "${UV_PROJECT_ENVIRONMENT:-}" ] && [ -d "$worktree_root/.venv" ]; then
+            export UV_PROJECT_ENVIRONMENT="$worktree_root/.venv"
+        fi
+        UV_NO_SYNC=1 uv run python \
+            "$vision_dir/real_app_runner.py" \
+            --peer "$app/Contents/MacOS/desktop-use-vision" \
+            --scratch-dir "$output_dir" \
+            "$@"
+        ;;
     *)
-        echo "Use --native-checks, --permission-denied, or --live-trial [runner args]." >&2
+        echo "Use --native-checks, --permission-denied, --live-trial, or --real-apps [args]." >&2
         exit 2
         ;;
 esac

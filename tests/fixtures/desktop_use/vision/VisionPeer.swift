@@ -6,10 +6,20 @@ private struct PipeRequest: Decodable {
     let v: Int
     let op: String
     let mode: String?
+    let imageFormat: String?
+    let jpegQuality: Double?
     let captureScale: Double?
     let observation: String?
     let x: Double?
     let y: Double?
+    let toX: Double?
+    let toY: Double?
+    let button: String?
+    let deltaX: Int32?
+    let deltaY: Int32?
+    let text: String?
+    let combo: String?
+    let verifyVisualChange: Bool?
     let candidates: Int?
     let samples: Int?
     let mutation: String?
@@ -35,9 +45,11 @@ private struct PipeObserveReply: Encodable {
     let observation: String
     let frameGeneration: UInt64
     let mode: String
+    let imageFormat: String
     let imagePath: String
     let imageWidth: Int
     let imageHeight: Int
+    let imageBytes: Int
     let windowFrame: WindowRect
     let backingScale: Double
     let captureScale: Double
@@ -60,6 +72,12 @@ private struct PipeCounterReply: Encodable {
 private struct PipeBenchmarkReply: Encodable {
     let v = 1
     let benchmark: CaptureBenchmarkReport
+}
+
+private struct WindowLookupReply: Encodable {
+    let v = 1
+    let pid: Int32
+    let windowId: UInt32
 }
 
 @main
@@ -89,11 +107,30 @@ struct VisionPeer {
         let scratchPath = argValue("--scratch-dir", in: args) ?? NSTemporaryDirectory()
         let scratchDir = URL(fileURLWithPath: scratchPath, isDirectory: true)
 
+        let targetPID = argValue("--target-pid", in: args).flatMap { pid_t($0) }
+        let targetWindowID = argValue("--target-window-id", in: args).flatMap { UInt32($0) }
+
         do {
             if args.contains("--pipe") {
-                try await servePipe(scratchDir: scratchDir)
+                try await servePipe(
+                    scratchDir: scratchDir,
+                    targetPID: targetPID,
+                    targetWindowID: targetWindowID
+                )
             } else if args.contains("--native-checks") {
                 try await runNativeContractChecks(scratchDir: scratchDir)
+            } else if args.contains("--launch-app") {
+                guard let appPath = argValue("--app-path", in: args) else {
+                    throw VisionRefusal.invalidRequest
+                }
+                let filePath = argValue("--file", in: args)
+                let found = try await launchExternalApp(appPath: appPath, filePath: filePath)
+                writeJSONLine(found)
+            } else if args.contains("--find-window") {
+                let queryPID = argValue("--pid", in: args).flatMap { pid_t($0) }
+                let queryBundle = argValue("--bundle-id", in: args)
+                let found = try await waitForAppWindow(pid: queryPID, bundleID: queryBundle)
+                writeJSONLine(found)
             } else if args.contains("--check-permission") {
                 if !CGPreflightScreenCaptureAccess() {
                     writeJSONLine(PipeErrorReply(error: VisionRefusal.screenRecordingDenied.rawValue))
@@ -115,6 +152,78 @@ struct VisionPeer {
     private static func argValue(_ flag: String, in args: [String]) -> String? {
         guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
         return args[idx + 1]
+    }
+
+    private static func launchExternalApp(
+        appPath: String,
+        filePath: String?
+    ) async throws -> WindowLookupReply {
+        let appURL = URL(fileURLWithPath: appPath)
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.activates = true
+        config.addsToRecentItems = false
+        let running: NSRunningApplication
+        if let filePath {
+            let fileURL = URL(fileURLWithPath: filePath)
+            running = try await NSWorkspace.shared.open(
+                [fileURL],
+                withApplicationAt: appURL,
+                configuration: config
+            )
+        } else {
+            running = try await NSWorkspace.shared.openApplication(
+                at: appURL,
+                configuration: config
+            )
+        }
+        return try await waitForAppWindow(pid: running.processIdentifier, bundleID: nil)
+    }
+
+    private static func waitForAppWindow(
+        pid: pid_t?,
+        bundleID: String?
+    ) async throws -> WindowLookupReply {
+        let deadline = DispatchTime.now().uptimeNanoseconds + 6_000_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline {
+            let resolvedPID: pid_t?
+            if let pid {
+                resolvedPID = pid
+            } else if let bundleID {
+                resolvedPID = NSRunningApplication
+                    .runningApplications(withBundleIdentifier: bundleID)
+                    .last?.processIdentifier
+            } else {
+                resolvedPID = nil
+            }
+            if let targetPID = resolvedPID {
+                if let app = NSRunningApplication(processIdentifier: targetPID) {
+                    app.activate()
+                }
+                if let list = CGWindowListCopyWindowInfo(
+                    [.optionOnScreenOnly, .excludeDesktopElements],
+                    kCGNullWindowID
+                ) as? [[String: Any]] {
+                    for info in list {
+                        guard let ownerPID = info[kCGWindowOwnerPID as String] as? Int32,
+                              ownerPID == targetPID,
+                              let layer = info[kCGWindowLayer as String] as? Int,
+                              layer == 0,
+                              let wid = info[kCGWindowNumber as String] as? UInt32,
+                              let boundsDict = info[kCGWindowBounds as String] as? NSDictionary
+                        else { continue }
+                        var rect = CGRect.zero
+                        if CGRectMakeWithDictionaryRepresentation(boundsDict, &rect),
+                           rect.width >= 120, rect.height >= 120
+                        {
+                            return WindowLookupReply(pid: targetPID, windowId: wid)
+                        }
+                    }
+                }
+            }
+            try await Task.sleep(nanoseconds: 40_000_000)
+        }
+        throw VisionRefusal.wrongWindow
     }
 
     private static func launchFixture(
@@ -343,11 +452,56 @@ struct VisionPeer {
         state = try requireState(stateURL)
         try require(state.armPresses == 0, "Permission-denied check incremented counter.")
 
+        // 10. Verify SecureInputFocus guard refuses keyboard injection.
+        let secureOn = true
+        let secureSession = VisionDesktopSession(
+            pid: pid,
+            windowID: windowID,
+            scratchDir: scratchDir,
+            secureInputActive: { secureOn }
+        )
+        let secObs1 = try await secureSession.observe(mode: .onDemand)
+        try await expectRefusal(.secureInputActive) {
+            _ = try await secureSession.typeText(observationID: secObs1.id, text: "secret")
+        }
+        let secObs2 = try await secureSession.observe(mode: .onDemand)
+        try await expectRefusal(.secureInputActive) {
+            _ = try await secureSession.hotkey(observationID: secObs2.id, combo: "cmd+s")
+        }
+        await secureSession.close()
+
+        // 11. Verify physical-input preemption refuses queued action and releases held state.
+        let preemptMonitor = PhysicalInputMonitor()
+        let preemptSession = VisionDesktopSession(
+            pid: pid,
+            windowID: windowID,
+            scratchDir: scratchDir,
+            physicalMonitor: preemptMonitor
+        )
+        let preemptObs = try await preemptSession.observe(mode: .onDemand)
+        let preemptCenter = armCenterInPicturePixels(state: state, obs: preemptObs)
+        preemptMonitor.simulatePhysicalInput()
+        try await expectRefusal(.userInterrupted) {
+            _ = try await preemptSession.click(
+                observationID: preemptObs.id,
+                pixelX: preemptCenter.x,
+                pixelY: preemptCenter.y
+            )
+        }
+        try require(!preemptSession.executor.hasHeldInput, "Preempted session retained held input.")
+        await preemptSession.close()
+        state = try requireState(stateURL)
+        try require(state.armPresses == 0, "Preempted click incremented counter.")
+
         await session.close()
-        print("Nine native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, and Screen Recording / PostEvent denial & revocation.")
+        print("Eleven native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, and physical-input preemption.")
     }
 
-    private static func servePipe(scratchDir: URL) async throws {
+    private static func servePipe(
+        scratchDir: URL,
+        targetPID: pid_t? = nil,
+        targetWindowID: UInt32? = nil
+    ) async throws {
         if !CGPreflightScreenCaptureAccess() {
             writeJSONLine(PipeErrorReply(error: VisionRefusal.screenRecordingDenied.rawValue))
             return
@@ -356,12 +510,22 @@ struct VisionPeer {
         let stateURL = scratchDir.appendingPathComponent("pipe_state_\(sessionID).json")
         defer { try? FileManager.default.removeItem(at: stateURL) }
 
-        let (child, initialState) = try await launchFixture(stateURL: stateURL, sessionID: sessionID)
-        defer { child.terminate() }
+        var launchedChild: NSRunningApplication?
+        let pid: pid_t
+        let windowID: CGWindowID
+        if let externalPID = targetPID, let externalWinID = targetWindowID {
+            pid = externalPID
+            windowID = CGWindowID(externalWinID)
+        } else {
+            let (child, initialState) = try await launchFixture(stateURL: stateURL, sessionID: sessionID)
+            launchedChild = child
+            pid = child.processIdentifier
+            windowID = CGWindowID(initialState.windowId)
+        }
+        defer { launchedChild?.terminate() }
 
-        let pid = child.processIdentifier
-        let windowID = CGWindowID(initialState.windowId)
         let session = VisionDesktopSession(pid: pid, windowID: windowID, scratchDir: scratchDir)
+        session.startPhysicalMonitor()
 
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -382,7 +546,7 @@ struct VisionPeer {
                         screenRecording: CGPreflightScreenCaptureAccess(),
                         postEvent: CGPreflightPostEventAccess(),
                         accessibility: AXIsProcessTrusted(),
-                        windowId: initialState.windowId,
+                        windowId: UInt32(windowID),
                         backingScale: session.currentBackingScale(),
                         canvasAxActionableCount: countActionableCanvasAXNodes(pid: pid)
                     ))
@@ -395,14 +559,22 @@ struct VisionPeer {
                     writeJSONLine(PipeBenchmarkReply(benchmark: report))
                 case "observe":
                     let mode = CaptureMode(rawValue: req.mode ?? "on_demand") ?? .onDemand
-                    let obs = try await session.observe(mode: mode, captureScale: req.captureScale)
+                    let fmt = ImageFormat(rawValue: req.imageFormat ?? "png") ?? .png
+                    let obs = try await session.observe(
+                        mode: mode,
+                        captureScale: req.captureScale,
+                        imageFormat: fmt,
+                        jpegQuality: req.jpegQuality ?? 0.80
+                    )
                     writeJSONLine(PipeObserveReply(
                         observation: obs.id.uuidString.lowercased(),
                         frameGeneration: obs.frameGeneration,
                         mode: obs.mode.rawValue,
+                        imageFormat: obs.imageFormat.rawValue,
                         imagePath: obs.imagePath,
                         imageWidth: obs.imageWidth,
                         imageHeight: obs.imageHeight,
+                        imageBytes: obs.imageBytes,
                         windowFrame: obs.windowBounds,
                         backingScale: obs.backingScale,
                         captureScale: obs.captureScale,
@@ -417,13 +589,65 @@ struct VisionPeer {
                     else {
                         throw VisionRefusal.invalidRequest
                     }
+                    let btn = MouseButtonKind(rawValue: req.button ?? "left") ?? .left
                     let ms = try await session.click(
                         observationID: obsID,
                         pixelX: x,
                         pixelY: y,
-                        candidateCount: req.candidates ?? 1
+                        button: btn,
+                        candidateCount: req.candidates ?? 1,
+                        verifyVisualChange: req.verifyVisualChange ?? true
                     )
                     writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "drag":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let x = req.x, let y = req.y,
+                          let toX = req.toX, let toY = req.toY
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.drag(
+                        observationID: obsID,
+                        fromX: x, fromY: y,
+                        toX: toX, toY: toY
+                    )
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "scroll":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let x = req.x, let y = req.y
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.scroll(
+                        observationID: obsID,
+                        pixelX: x, pixelY: y,
+                        deltaX: req.deltaX ?? 0,
+                        deltaY: req.deltaY ?? 0
+                    )
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "type_text":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let text = req.text
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.typeText(observationID: obsID, text: text)
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "hotkey":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let combo = req.combo
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.hotkey(observationID: obsID, combo: combo)
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "release":
+                    session.releaseInput()
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: 0))
                 case "read_counter":
                     let state = try requireState(stateURL)
                     writeJSONLine(PipeCounterReply(

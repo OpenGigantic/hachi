@@ -7,6 +7,8 @@ import ScreenCaptureKit
 enum VisionRefusal: String, Error, Equatable {
     case screenRecordingDenied = "screen_recording_denied"
     case postEventDenied = "post_event_denied"
+    case secureInputActive = "secure_input_active"
+    case userInterrupted = "user_interrupted"
     case wrongWindow = "wrong_window"
     case staleObservation = "stale_observation"
     case targetMoved = "target_moved"
@@ -40,9 +42,11 @@ struct VisionObservationRecord {
     let id: UUID
     let frameGeneration: UInt64
     let mode: CaptureMode
+    let imageFormat: ImageFormat
     let image: CGImage
     let imageWidth: Int
     let imageHeight: Int
+    let imageBytes: Int
     let windowBounds: WindowRect
     let backingScale: Double
     let captureScale: Double
@@ -209,7 +213,10 @@ final class VisionDesktopSession {
     private let scratchDir: URL
     private let screenRecordingAllowed: () -> Bool
     private let postEventAllowed: () -> Bool
+    private let secureInputActive: () -> Bool
     private let observationTTLNs: UInt64 = 15_000_000_000
+    let physicalMonitor: PhysicalInputMonitor
+    let executor = StatefulQuartzExecutor()
 
     private var scWindow: SCWindow?
     private var warmStream: WarmWindowStream?
@@ -224,17 +231,27 @@ final class VisionDesktopSession {
         windowID: CGWindowID,
         scratchDir: URL,
         screenRecordingAllowed: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
-        postEventAllowed: @escaping () -> Bool = { CGPreflightPostEventAccess() }
+        postEventAllowed: @escaping () -> Bool = { CGPreflightPostEventAccess() },
+        secureInputActive: @escaping () -> Bool = { systemSecureInputEnabled() },
+        physicalMonitor: PhysicalInputMonitor = PhysicalInputMonitor()
     ) {
         self.pid = pid
         self.windowID = windowID
         self.scratchDir = scratchDir
         self.screenRecordingAllowed = screenRecordingAllowed
         self.postEventAllowed = postEventAllowed
+        self.secureInputActive = secureInputActive
+        self.physicalMonitor = physicalMonitor
+    }
+
+    func startPhysicalMonitor() {
+        physicalMonitor.start()
     }
 
     func close() async {
         activeObservation = nil
+        physicalMonitor.stop()
+        executor.releaseAll()
         if let stream = warmStream {
             await stream.stop()
             warmStream = nil
@@ -371,7 +388,12 @@ final class VisionDesktopSession {
         )
     }
 
-    func observe(mode: CaptureMode, captureScale: Double? = nil) async throws -> VisionObservationRecord {
+    func observe(
+        mode: CaptureMode,
+        captureScale: Double? = nil,
+        imageFormat: ImageFormat = .png,
+        jpegQuality: Double = 0.80
+    ) async throws -> VisionObservationRecord {
         try ensureCapturePermission()
         try ensureFrontmost()
         let bounds = try ensureWindowBounds()
@@ -390,47 +412,40 @@ final class VisionDesktopSession {
         }
 
         let id = UUID()
-        let imageURL = scratchDir.appendingPathComponent("obs_\(id.uuidString).png")
-        let encodeMs = try writePNG(frame.image, to: imageURL)
+        let imageURL = scratchDir.appendingPathComponent("obs_\(id.uuidString).\(imageFormat.fileExtension)")
+        let encoded = try writeImage(frame.image, to: imageURL, format: imageFormat, jpegQuality: jpegQuality)
         frameGeneration &+= 1
+        physicalMonitor.arm()
 
         let record = VisionObservationRecord(
             id: id,
             frameGeneration: frameGeneration,
             mode: mode,
+            imageFormat: imageFormat,
             image: frame.image,
             imageWidth: frame.image.width,
             imageHeight: frame.image.height,
+            imageBytes: encoded.byteCount,
             windowBounds: bounds,
             backingScale: backingScale,
             captureScale: scale,
             observedAtNs: DispatchTime.now().uptimeNanoseconds,
             captureMs: frame.captureDurationMs,
-            encodeMs: encodeMs,
+            encodeMs: encoded.encodeMs,
             imagePath: imageURL.path
         )
         activeObservation = record
         return record
     }
 
-    /// Validates observation freshness, DisplayFrameFence, occlusion, and pre-dispatch target pixels,
-    /// then dispatches a Quartz click and verifies a visual state change.
-    func click(
-        observationID: UUID,
-        pixelX: Double,
-        pixelY: Double,
-        candidateCount: Int = 1,
-        verifyVisualChange: Bool = true
-    ) async throws -> Double {
-        let started = DispatchTime.now().uptimeNanoseconds
+    private func consumeAndValidateObservation(_ observationID: UUID) throws -> VisionObservationRecord {
         try ensureCapturePermission()
         try ensurePostEventPermission()
-
-        guard candidateCount == 1 else {
+        if physicalMonitor.isInterrupted {
             activeObservation = nil
-            throw VisionRefusal.ambiguousTarget
+            executor.releaseAll()
+            throw VisionRefusal.userInterrupted
         }
-
         guard let obs = activeObservation, obs.id == observationID else {
             throw VisionRefusal.staleObservation
         }
@@ -441,7 +456,6 @@ final class VisionDesktopSession {
         if now - obs.observedAtNs > observationTTLNs {
             throw VisionRefusal.staleObservation
         }
-
         try ensureFrontmost()
 
         guard let liveRect = currentCGWindowBounds(windowID: windowID) else {
@@ -452,6 +466,38 @@ final class VisionDesktopSession {
             frameGeneration &+= 1
             throw VisionRefusal.staleObservation
         }
+        return obs
+    }
+
+    private func grabPreDispatchFrame(for obs: VisionObservationRecord) async throws -> (CapturedFrame, WarmWindowStream?) {
+        if obs.mode == .warmStream, let stream = warmStream, abs(warmStreamScale - obs.captureScale) < 0.001 {
+            return (try stream.latestFrame(), stream)
+        }
+        let win = try await resolveSCWindow()
+        let frame = try await captureOnDemand(
+            window: win,
+            captureScale: obs.captureScale,
+            sequence: captureSequence &+ 1
+        )
+        return (frame, nil)
+    }
+
+    /// Validates observation freshness, DisplayFrameFence, occlusion, and pre-dispatch target pixels,
+    /// then dispatches a Quartz click and optionally verifies a visual state change.
+    func click(
+        observationID: UUID,
+        pixelX: Double,
+        pixelY: Double,
+        button: MouseButtonKind = .left,
+        candidateCount: Int = 1,
+        verifyVisualChange: Bool = true
+    ) async throws -> Double {
+        let started = DispatchTime.now().uptimeNanoseconds
+        if candidateCount != 1 {
+            activeObservation = nil
+            throw VisionRefusal.ambiguousTarget
+        }
+        let obs = try consumeAndValidateObservation(observationID)
 
         let desktopPoint = try mapPicturePixelToDesktopPoint(
             pixelX: pixelX,
@@ -460,19 +506,11 @@ final class VisionDesktopSession {
             imageHeight: obs.imageHeight,
             windowBounds: obs.windowBounds
         )
-
         if isPointOccluded(windowID: windowID, desktopPoint: desktopPoint) {
             throw VisionRefusal.targetOccluded
         }
 
-        // Pre-dispatch content verification: capture a fresh frame and verify the patch
-        // around (pixelX, pixelY) still matches the approved observation.
-        let win = try await resolveSCWindow()
-        let preDispatchFrame = try await captureOnDemand(
-            window: win,
-            captureScale: obs.captureScale,
-            sequence: captureSequence &+ 1
-        )
+        let (preDispatchFrame, activeWarmStream) = try await grabPreDispatchFrame(for: obs)
         let cx = Int(pixelX.rounded())
         let cy = Int(pixelY.rounded())
         if let beforePatch = extractPatch(from: obs.image, centerX: cx, centerY: cy, radius: 18),
@@ -484,36 +522,59 @@ final class VisionDesktopSession {
             }
         }
 
-        // Post Quartz mouse events to the verified desktop point.
-        try postQuartzClick(at: desktopPoint)
+        try executor.click(at: desktopPoint, kind: button)
 
         if verifyVisualChange {
             var changed = false
-            // Compare the full window's status badge region (bottom strip) or whole frame for repaint.
             let preBottomPatch = extractPatch(
                 from: preDispatchFrame.image,
                 centerX: obs.imageWidth / 2,
                 centerY: max(0, obs.imageHeight - Int(36.0 * obs.captureScale)),
                 radius: min(24, obs.imageHeight / 8)
             )
-            for _ in 0..<8 {
-                try await Task.sleep(nanoseconds: 20_000_000)
-                let afterFrame = try await captureOnDemand(
-                    window: win,
-                    captureScale: obs.captureScale,
-                    sequence: captureSequence &+ 2
-                )
-                if let before = preBottomPatch,
-                   let after = extractPatch(
-                       from: afterFrame.image,
-                       centerX: obs.imageWidth / 2,
-                       centerY: max(0, obs.imageHeight - Int(36.0 * obs.captureScale)),
-                       radius: min(24, obs.imageHeight / 8)
-                   ),
-                   normalizedMeanAbsDiff(before, after) > 0.005
-                {
-                    changed = true
-                    break
+            if let stream = activeWarmStream {
+                var lastSeq = preDispatchFrame.sequence
+                let deadline = DispatchTime.now().uptimeNanoseconds + 180_000_000
+                while DispatchTime.now().uptimeNanoseconds < deadline {
+                    if let afterFrame = try? await stream.waitForFrame(afterSequence: lastSeq, timeoutMs: 80) {
+                        lastSeq = afterFrame.sequence
+                        if let before = preBottomPatch,
+                           let after = extractPatch(
+                               from: afterFrame.image,
+                               centerX: obs.imageWidth / 2,
+                               centerY: max(0, obs.imageHeight - Int(36.0 * obs.captureScale)),
+                               radius: min(24, obs.imageHeight / 8)
+                           ),
+                           normalizedMeanAbsDiff(before, after) > 0.005
+                        {
+                            changed = true
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                }
+            } else {
+                let win = try await resolveSCWindow()
+                for _ in 0..<8 {
+                    try await Task.sleep(nanoseconds: 20_000_000)
+                    let afterFrame = try await captureOnDemand(
+                        window: win,
+                        captureScale: obs.captureScale,
+                        sequence: captureSequence &+ 2
+                    )
+                    if let before = preBottomPatch,
+                       let after = extractPatch(
+                           from: afterFrame.image,
+                           centerX: obs.imageWidth / 2,
+                           centerY: max(0, obs.imageHeight - Int(36.0 * obs.captureScale)),
+                           radius: min(24, obs.imageHeight / 8)
+                       ),
+                       normalizedMeanAbsDiff(before, after) > 0.005
+                    {
+                        changed = true
+                        break
+                    }
                 }
             }
             if !changed {
@@ -525,33 +586,91 @@ final class VisionDesktopSession {
         return Double(finished - started) / 1_000_000.0
     }
 
-    private func postQuartzClick(at point: CGPoint) throws {
-        guard let move = CGEvent(
-            mouseEventSource: nil,
-            mouseType: .mouseMoved,
-            mouseCursorPosition: point,
-            mouseButton: .left
-        ),
-            let down = CGEvent(
-                mouseEventSource: nil,
-                mouseType: .leftMouseDown,
-                mouseCursorPosition: point,
-                mouseButton: .left
-            ),
-            let up = CGEvent(
-                mouseEventSource: nil,
-                mouseType: .leftMouseUp,
-                mouseCursorPosition: point,
-                mouseButton: .left
-            )
-        else {
-            throw VisionRefusal.nativeError
+    func drag(
+        observationID: UUID,
+        fromX: Double,
+        fromY: Double,
+        toX: Double,
+        toY: Double,
+        steps: Int = 10
+    ) async throws -> Double {
+        let started = DispatchTime.now().uptimeNanoseconds
+        let obs = try consumeAndValidateObservation(observationID)
+        let startPt = try mapPicturePixelToDesktopPoint(
+            pixelX: fromX,
+            pixelY: fromY,
+            imageWidth: obs.imageWidth,
+            imageHeight: obs.imageHeight,
+            windowBounds: obs.windowBounds
+        )
+        let endPt = try mapPicturePixelToDesktopPoint(
+            pixelX: toX,
+            pixelY: toY,
+            imageWidth: obs.imageWidth,
+            imageHeight: obs.imageHeight,
+            windowBounds: obs.windowBounds
+        )
+        if isPointOccluded(windowID: windowID, desktopPoint: startPt) {
+            throw VisionRefusal.targetOccluded
         }
-        move.post(tap: .cghidEventTap)
-        usleep(8_000)
-        down.post(tap: .cghidEventTap)
-        usleep(12_000)
-        up.post(tap: .cghidEventTap)
+        try executor.drag(from: startPt, to: endPt, steps: steps) { [physicalMonitor] in
+            physicalMonitor.isInterrupted
+        }
+        let finished = DispatchTime.now().uptimeNanoseconds
+        return Double(finished - started) / 1_000_000.0
+    }
+
+    func scroll(
+        observationID: UUID,
+        pixelX: Double,
+        pixelY: Double,
+        deltaX: Int32,
+        deltaY: Int32
+    ) async throws -> Double {
+        let started = DispatchTime.now().uptimeNanoseconds
+        let obs = try consumeAndValidateObservation(observationID)
+        let pt = try mapPicturePixelToDesktopPoint(
+            pixelX: pixelX,
+            pixelY: pixelY,
+            imageWidth: obs.imageWidth,
+            imageHeight: obs.imageHeight,
+            windowBounds: obs.windowBounds
+        )
+        if isPointOccluded(windowID: windowID, desktopPoint: pt) {
+            throw VisionRefusal.targetOccluded
+        }
+        try executor.scroll(at: pt, deltaX: deltaX, deltaY: deltaY)
+        let finished = DispatchTime.now().uptimeNanoseconds
+        return Double(finished - started) / 1_000_000.0
+    }
+
+    func typeText(observationID: UUID, text: String) async throws -> Double {
+        let started = DispatchTime.now().uptimeNanoseconds
+        _ = try consumeAndValidateObservation(observationID)
+        try executor.typeText(
+            text,
+            isSecureInput: secureInputActive,
+            isInterrupted: { [physicalMonitor] in physicalMonitor.isInterrupted }
+        )
+        let finished = DispatchTime.now().uptimeNanoseconds
+        return Double(finished - started) / 1_000_000.0
+    }
+
+    func hotkey(observationID: UUID, combo: String) async throws -> Double {
+        let started = DispatchTime.now().uptimeNanoseconds
+        _ = try consumeAndValidateObservation(observationID)
+        try executor.hotkey(
+            combo,
+            isSecureInput: secureInputActive,
+            isInterrupted: { [physicalMonitor] in physicalMonitor.isInterrupted }
+        )
+        let finished = DispatchTime.now().uptimeNanoseconds
+        return Double(finished - started) / 1_000_000.0
+    }
+
+    func releaseInput() {
+        executor.releaseAll()
+        physicalMonitor.clearInterrupt()
     }
 }
 

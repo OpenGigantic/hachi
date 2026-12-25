@@ -19,6 +19,30 @@ enum CaptureMode: String, Codable {
     case warmStream = "warm_stream"
 }
 
+enum ImageFormat: String, Codable {
+    case png
+    case jpeg
+
+    var fileExtension: String {
+        switch self {
+        case .png: return "png"
+        case .jpeg: return "jpg"
+        }
+    }
+
+    var utTypeIdentifier: String {
+        switch self {
+        case .png: return UTType.png.identifier
+        case .jpeg: return UTType.jpeg.identifier
+        }
+    }
+}
+
+struct EncodedImageStats {
+    let encodeMs: Double
+    let byteCount: Int
+}
+
 enum CaptureError: Error, Equatable {
     case windowNotFound
     case streamTimeout
@@ -211,22 +235,40 @@ final class WarmWindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unche
     }
 }
 
-func writePNG(_ image: CGImage, to url: URL) throws -> Double {
+func writeImage(
+    _ image: CGImage,
+    to url: URL,
+    format: ImageFormat = .png,
+    jpegQuality: Double = 0.80
+) throws -> EncodedImageStats {
     let started = DispatchTime.now().uptimeNanoseconds
     guard let destination = CGImageDestinationCreateWithURL(
         url as CFURL,
-        UTType.png.identifier as CFString,
+        format.utTypeIdentifier as CFString,
         1,
         nil
     ) else {
         throw CaptureError.pngEncodeFailed
     }
-    CGImageDestinationAddImage(destination, image, nil)
+    var props: [CFString: Any]?
+    if format == .jpeg {
+        props = [kCGImageDestinationLossyCompressionQuality: max(0.1, min(1.0, jpegQuality))]
+    }
+    CGImageDestinationAddImage(destination, image, props as CFDictionary?)
     guard CGImageDestinationFinalize(destination) else {
         throw CaptureError.pngEncodeFailed
     }
     let finished = DispatchTime.now().uptimeNanoseconds
-    return Double(finished - started) / 1_000_000.0
+    let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+    let bytes = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+    return EncodedImageStats(
+        encodeMs: Double(finished - started) / 1_000_000.0,
+        byteCount: bytes
+    )
+}
+
+func writePNG(_ image: CGImage, to url: URL) throws -> Double {
+    try writeImage(image, to: url, format: .png).encodeMs
 }
 
 /// Extract an RGBA patch centered at (centerX, centerY) in picture pixels.
