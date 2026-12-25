@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from functools import lru_cache
 from typing import TYPE_CHECKING, Literal, NamedTuple
@@ -50,6 +50,7 @@ _SORTED = re.compile(r"[0-9]{4}-[01][0-9]-[0-3][0-9](?:[T ][0-2][0-9]:[0-5][0-9]
 _MOST_CHARS = 45  # Wednesday, September 28, 2026 at 11:30:00 PM
 _FIRST_OF_THE_1900S = 69
 _NOON = 12
+_MOST_WORDS = 20  # Different ones among the dates of a column, such as TBD, open, and n/a.
 _WRONG_FORM = (
     "The second value of to_date says which comes first: 'DMY' for the day, or 'MDY' for the "
     "month. Without it, to_date(date) is mostly enough."
@@ -153,12 +154,15 @@ class DateFinder:
     _month_first: int = 0
     _has_slashes: bool = False
     _versions: int = 0
+    _others: set[str] = field(default_factory=set)
 
     def add(self, cell: str) -> None:
         """Count a cell."""
         reading = read_date(cell)
         if not reading:
             self.other = self.other or cell
+            if len(self._others) <= _MOST_WORDS:
+                self._others.add(cell)
             return
         self._dates += 1
         if reading.day_first != cell and reading.month_first != cell:
@@ -198,7 +202,10 @@ class DateFinder:
         is_mixed = self._day_first and self._month_first
         is_unclear = is_named_version or not self._day_first
         is_version = self._versions == self._dates and is_unclear
-        return 0 < values <= 2 * self._dates and not is_mixed and not is_version
+        # TBD in most cells changes nothing, but as many different texts as dates do.
+        has_few_words = len(self._others) <= min(self._dates - 1, _MOST_WORDS)
+        has_dates = 0 < values <= 2 * self._dates or has_few_words
+        return has_dates and not is_mixed and not is_version
 
     def advise(self, name: str) -> str:
         """Return how a question gets dates that SQLite can compare.

@@ -170,6 +170,16 @@ def test_a_date_beside_to_date_is_checked_if_most_cells_have_none(ask: Ask) -> N
     assert "write '2025-12-13' instead of '13.12.2025'." in answer
 
 
+def test_the_same_word_in_most_cells_is_no_reason_to_compare_letters(ask: Ask) -> None:
+    """Only a column with many different texts is one of texts."""
+    dates = ("28.3.2026", "29.9.2025", "28.10.2025")
+    sql = "SELECT id FROM data WHERE due > '2026-01-05' ORDER BY id"
+    rows = "".join(f"{n},{cell}\n" for n, cell in enumerate(("TBD",) * 7 + dates))
+    assert _LETTERS + "to_date(due)" in ask("id,due\n" + rows, sql)
+    notes = "".join(f"{n},{cell}\n" for n, cell in enumerate(("a", "b", "c", "d", *dates)))
+    assert ask("id,due\n" + notes, sql) == "0 / 1 / 2 / 3 / 4 / 5 / 6"
+
+
 def test_the_texts_without_a_date_come_first_with_a_remark(ask: Ask) -> None:
     """The oldest bill isn't the one whose date is still open."""
     text = "id,due\n1,28.02.2026\n2,TBD\n3,01.02.2026\n"
