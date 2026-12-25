@@ -496,7 +496,9 @@ class _Times:
         name, number = show_name(column.name), f"{hour}.{minute:02}"
         advice = message.format(name=name, cell=cell, hours=f"{hours:.4g}", number=number)
         code = _NOT_NAMES.sub(_leave_out, self.finding.sql)
-        if call := _READS_A_DAY.search(_ONLY_A_NUMBER.sub(r"\1", code)):
+        calls = _READS_A_DAY.finditer(_ONLY_A_NUMBER.sub(r"\1", code))
+        times = {column.name.lower() for column in self.clocks}
+        if call := next((each for each in calls if unquote(each["name"]).lower() in times), None):
             advice += IS_NO_DAY.format(function=call[0].partition("(")[0].strip().lower())
         return advice
 

@@ -11021,3 +11021,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   Beside `45 min`, and if no cell tells, it finds no number again.
 - Avoid: If nothing tells what a cell means, say that instead of choosing.
 - Locked by: `test_decimal_hours_are_no_minutes` and `test_hours_that_can_be_both_are_named` in `tests/unit/tools/test_times_beside_lengths.py`.
+
+### BB-1053: Advice about dates and times led to the next refusal
+
+- Symptom: For `to_number(Break, 'h:mm', 'min') > '0:45'`, there was no advice and no row.
+  A question that grouped by `strftime('%w', Datum)` was told to leave out `strftime`, which had nothing to do with the times.
+  For a day and a time in one text, the advice named the column that was right already.
+- Root cause: The advice looked for the first column of a kind in the question, and not for the one that the check had found.
+  The pattern for the form of a time didn't know its third argument.
+- Fix: The advice names the column that the check found, and mentions a function only if that reads a column of times.
+- Avoid: Follow each piece of advice literally in the test.
+- Locked by: `tests/unit/tools/test_advice_about_times.py`.

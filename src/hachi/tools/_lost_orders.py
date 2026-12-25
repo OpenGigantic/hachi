@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, NamedTuple
 
+from hachi.tools._dates_for_sqlite import find_unread_dates
 from hachi.tools._dotted_numbers import split_code
 from hachi.tools._file_table import quote, show_name
 from hachi.tools._quoted_texts import read_quoted_texts
@@ -230,6 +231,8 @@ def find_lost_orders(
             pass
         if joined and not joined.can_be_meant(look.keys):
             continue
+        if look.unread and not dates and (named := find_unread_dates(db, other, finding, limit)):
+            return named  # It knows the column with the dates.
         # As 03/04/2025 can be two days, a question that puts them together can be wrong in both.
         if not (mistake := _explain(db, finding, look, places)):
             return ""

@@ -747,3 +747,4 @@ tests/unit/tools/test_mixed_units_stay_sizes.py,Files & Workspace
 tests/unit/tools/test_mixed_signs_in_times.py,Files & Workspace
 tests/unit/tools/test_prices_beside_times.py,Files & Workspace
 tests/unit/tools/test_times_beside_lengths.py,Files & Workspace
+tests/unit/tools/test_advice_about_times.py,Files & Workspace
