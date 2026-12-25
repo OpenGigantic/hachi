@@ -43,6 +43,7 @@ _BESIDE_THEM = frozenset(
     "shift schicht work arbeit arbeits kerja train zug actual planned scheduled expected estimated "  # noqa: SIM905
     "ist soll plan geplant tatsächlich rencana jadwal real prevista effettivo prévu réel".split()
 )
+_CAN_BE_A_LENGTH = frozenset(("stop", "stops"))
 _CAN_BE_A_TIME_HERE = (
     "number, or times such as '{example}'; as numbers, they have no zero at the end, and "
     "to_number({name}, 'h:mm') gives the hours"
@@ -169,6 +170,8 @@ class PointedClockFinder:
     def can_be_beside_them(self, name: str) -> bool:
         """Return whether these are times, too, if another column has them for certain."""
         words = set(_WORDS.findall(name.lower()))
+        if words - _BEGINS_OR_ENDS - _CAN_BE_A_TIME - _BESIDE_THEM or words & _CAN_BE_A_LENGTH:
+            return False  # Such as a start price, or a stop of 0.50 hours.
         has_steps = all(minute % _MINUTES_OF_A_PLAN == 0 for minute in self.minutes)
         is_named = words & _BEGINS_OR_ENDS or (words & _CAN_BE_A_TIME and has_steps)
         return bool(self.can_be and self.texts < self.cells and is_named)

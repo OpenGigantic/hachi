@@ -10993,3 +10993,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Only two texts with numbers can lose their order.
 - Avoid: Follow each piece of advice with cells that have no value.
 - Locked by: `test_a_dash_among_versions_is_no_lost_order` and `test_versions_beside_a_dash_still_lose_their_order`.
+
+### BB-1050: A price from 12.50 to 18.20 was read as a time
+
+- Symptom: In a file with `Start time`, `End time`, `Start price`, and `End price`, the end price 18.20 counted as 18.333.
+  `End km`, `Lead time`, `Price from`, and `Stop` changed in the same way.
+- Root cause: BB-1044 took numbers with a point for times if the name of their column has a word such as start, end, or from.
+- Fix: The name must have no other words than those for a time.
+- Avoid: One known word in a name says nothing about the other words.
+- Locked by: `tests/unit/tools/test_prices_beside_times.py`.

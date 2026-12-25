@@ -745,3 +745,4 @@ tests/unit/tools/test_hours_in_date_functions.py,Files & Workspace
 tests/unit/tools/test_inch_signs.py,Files & Workspace
 tests/unit/tools/test_mixed_units_stay_sizes.py,Files & Workspace
 tests/unit/tools/test_mixed_signs_in_times.py,Files & Workspace
+tests/unit/tools/test_prices_beside_times.py,Files & Workspace
