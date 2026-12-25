@@ -10510,3 +10510,22 @@ The agent pays far more attention to a comment beside the function than to a doc
   Each column that has one of the split texts is named.
 - Avoid: Follow each new advice in a test, on a table with an empty cell and with three columns.
 - Locked by: `tests/unit/tools/test_advice_for_spellings.py`.
+
+### BB-993: An exchange rate for crowns or zloty was refused
+
+- Symptom: `SUM(to_number(price) * CASE WHEN price LIKE '%PLN' THEN 0.23 ELSE 1 END)` was refused, because the amounts have two currencies.
+  With `unit_of(price)` in place of `LIKE`, the same question was answered.
+- Root cause: The question was read in small letters.
+  There, `pln` is no currency, and `sek` are seconds.
+- Fix: The texts keep their letters, and one in small letters is also looked up in capitals.
+- Avoid: If letters have a meaning, as in units and codes, don't make them small for the convenience of a pattern.
+- Locked by: `tests/unit/tools/test_exchange_rates.py`.
+
+### BB-994: The 2 below weight couldn't be converted to grams, because a price was 2, too
+
+- Symptom: `SUM(to_number(weight, 'g'))` was refused as soon as a number without a unit was also in another column with units.
+- Root cause: What a plain number means was kept by its text, for all columns of the file together.
+- Fix: Only the columns that the question names count, and among them those with the same kind of unit.
+  If a number is still minutes in one and hours in the other, the question is refused with a reason.
+- Avoid: What a cell means depends on its column, so don't look it up by its text alone.
+- Locked by: `tests/unit/tools/test_plain_numbers_in_two_columns.py`.

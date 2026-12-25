@@ -149,8 +149,12 @@ class _Sum:
     def _is_converted(self, units: Sequence[Unit]) -> bool:
         """Return whether the question gives each unit its own factor, such as 1.1 for ``€``."""
         texts = _QUOTED.findall(self._conversion)
-        names_one = any(find_unit(text.strip("%* ")) in units for text in texts)
-        if not names_one and "unit_of" not in self._conversion:
+        asked = [text.strip("%* ") for text in texts]
+        # In small letters, sek are seconds. LIKE finds Swedish crowns with them, too.
+        names_one = any(
+            find_unit(each) in units or find_unit(each.upper()) in units for each in asked
+        )
+        if not names_one and "unit_of" not in self._conversion.lower():
             return False
         spans = sorted(self._factors.get(unit, (0.0, 0.0)) for unit in units)
         is_constant = all(0 < most <= least * _MOST_ROUNDED for least, most in spans)
@@ -169,11 +173,11 @@ class _Sum:
 
 
 def _read_conditions(sql: str) -> str:
-    """Return the parts of a question that can give each unit its own factor, in small letters.
+    """Return the parts of a question that can give each unit its own factor.
 
     A tax for each country is in a ``CASE``, too, so what is in ``WHERE`` doesn't count.
     """
-    return (sql if _JOINS.search(sql) else " ".join(_CHOOSES.findall(sql))).lower()
+    return sql if _JOINS.search(sql) else " ".join(_CHOOSES.findall(sql))
 
 
 def _read_words(sql: str) -> list[re.Match[str]]:

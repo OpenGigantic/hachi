@@ -716,3 +716,5 @@ tests/unit/tools/test_lengths_of_shifts.py,Files & Workspace
 tests/unit/tools/test_columns_named_after_products.py,Files & Workspace
 tests/unit/tools/test_codes_without_separators.py,Files & Workspace
 tests/unit/tools/test_advice_for_spellings.py,Files & Workspace
+tests/unit/tools/test_exchange_rates.py,Files & Workspace
+tests/unit/tools/test_plain_numbers_in_two_columns.py,Files & Workspace

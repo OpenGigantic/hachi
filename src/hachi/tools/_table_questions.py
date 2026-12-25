@@ -30,7 +30,7 @@ from hachi.tools._file_table import (
 from hachi.tools._line_questions import find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
 from hachi.tools._question_mistakes import ASK_FOR_LESS, LINES, find_mistake
-from hachi.tools._select_items import write_backticks
+from hachi.tools._select_items import asks_for_all_columns, write_backticks
 from hachi.tools._stopped_clock import stop_the_clock
 from hachi.tools._text_functions import add_text_functions
 from hachi.tools._unit_sums import only_adds_up
@@ -270,7 +270,7 @@ def open_question(
         QueryError: If the statement has a mistake, takes too long, or would do more than read.
     """
     with closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
-        desk = _Desk(db)
+        desk = _Desk(db, sql)
         desk.add_first(source, needs_lines=LINES in sql.lower())
         try:
             cursor, sql, used = desk.execute(sql, find_other)
@@ -302,6 +302,7 @@ class _Desk:
     """The database for one question, with the files that it reads."""
 
     db: sqlite3.Connection
+    sql: str = ""
     tables: list[Table] = field(default_factory=list)
     line_tables: list[str] = field(default_factory=list)
     names: set[str] = field(default_factory=set)
@@ -371,7 +372,7 @@ class _Desk:
     def _add_tables(self, text: str, kind: str, name: str) -> list[Table]:
         tables = find_tables(text, kind, name)
         for table in tables:
-            _fill(self.db, table, self.amounts, self.dates)
+            _fill(self.db, table, self.sql, self.amounts, self.dates)
         self.tables += tables
         self.size += len(text)
         self.is_ascii &= text.isascii()
@@ -462,7 +463,9 @@ def _put_in_quotes(sql: str, name: str) -> str:
     return re.sub(pattern, _replace, sql, flags=re.IGNORECASE) if "." in name else sql
 
 
-def _fill(db: sqlite3.Connection, table: Table, amounts: AmountReader, dates: DateReader) -> None:
+def _fill(
+    db: sqlite3.Connection, table: Table, question: str, amounts: AmountReader, dates: DateReader
+) -> None:
     kinds = ", ".join(f"{quote(column.name)} {choose_kind(column)}" for column in table.columns)
     db.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
     for column in table.columns:
@@ -472,19 +475,19 @@ def _fill(db: sqlite3.Connection, table: Table, amounts: AmountReader, dates: Da
         dates.offsets |= column.dates.offsets
     places = ", ".join("?" * len(table.columns))
     sql = f"INSERT INTO {quote(table.name)} VALUES ({places})"  # noqa: S608 (quoted)
-    db.executemany(sql, _note_cells(table, amounts, dates))
+    db.executemany(sql, _note_cells(table, question, amounts, dates))
 
 
 def _note_cells(
-    table: Table, amounts: AmountReader, dates: DateReader
+    table: Table, sql: str, amounts: AmountReader, dates: DateReader
 ) -> Iterator[list[str | None]]:
     """Yield the cells of each row, and tell *amounts* and *dates* how each column writes them."""
     dated = [(n, column) for n, column in enumerate(table.columns) if column.is_date]
     places = [(n, column) for n, column in enumerate(table.columns) if column.amount]
-    timed = {
-        n for n, column in places if column.writing.has_times and not column.has_pointed_clocks
-    }
-    units = {n: column.writing.only_unit for n, column in places if column.writing.has_plain}
+    names = "" if asks_for_all_columns(sql) else sql.lower()
+    asked = [each for each in places if not names or each[1].name.lower() in names]
+    timed = {n for n, column in asked if column.writing.has_times and not column.has_pointed_clocks}
+    units = {n: column.writing.only_unit for n, column in asked if column.writing.has_plain}
     for row in read_cells(table):
         for place, column in places:
             if (cell := row[place]) and place in timed:

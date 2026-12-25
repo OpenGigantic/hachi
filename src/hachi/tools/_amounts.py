@@ -63,6 +63,10 @@ _WRONG_SIGN = (
     "such as 'kg'. For both, write to_number(price, 'kg', '.'). Without them, to_number(price) is "
     "mostly enough."
 )
+_IN_TWO_UNITS = (
+    "{number!r} has no unit, and by the other cells, it has another one in each column of this "
+    "question. Ask about one of them at a time."
+)
 _DIGITS_KEPT = 6  # Behind the point.
 _ALMOST = 1e-9
 _MOST_KEPT = 100_000
@@ -216,7 +220,7 @@ class AmountReader:
         self._undecided: set[str] = set()  # The same, but in columns that don't tell.
         self._unlike: dict[str, UnlikeNumber] = {}  # What to say about 45 and 0:45 in a column.
         self._hours: set[str] = set()  # Numbers beside 7:30, where 7.25 is no time.
-        self._beside: dict[str, Unit | None] = {}  # What 750 is in a column with 500 g.
+        self._beside: dict[str, tuple[Unit | None, ...]] = {}  # What 750 is beside 500 g.
         self._decimals: set[Sign] = set()
         self._places: dict[str, _Place] = {}
 
@@ -262,8 +266,23 @@ class AmountReader:
     def learn_plain(self, cell: str, unit: Unit | None) -> None:
         """Note what a number without a unit is by the others in its column, or None for nothing."""
         if find_unit_of(cell) is None and read_whole(cell) is None:
-            known = self._beside.setdefault(cell, unit)
-            self._beside[cell] = unit if known == unit else None
+            known = self._beside.get(cell, ())
+            self._beside[cell] = known if unit in known else (*known, unit)
+
+    def _find_unit_beside(self, text: str, wanted: Unit) -> Unit | None:
+        """Return the unit of a plain number by its column, or None if nothing tells.
+
+        Args:
+            text: The number.
+            wanted: The unit that a question wants. In a price, 2 isn't what it calls 2 grams.
+        """
+        units = self._beside.get(text, (wanted,))
+        alike = [unit for unit in units if unit is None or are_of_one_kind((unit, wanted))]
+        alike = alike or list(units)
+        if len(alike) == 1:
+            return alike[0]
+        self.mistake = _IN_TWO_UNITS.format(number=text[:_MOST_CHARS_SHOWN])
+        return None
 
     def learn_units(self, name: str, writing: AmountFinder) -> None:
         """Note which units a column has. Files that have a column in common add to it.
@@ -400,7 +419,7 @@ class AmountReader:
             if unit is None and text in self._unlike:
                 self._note_unclear(text, "")
                 return None
-            unit = unit or (wanted if text in self._hours else self._beside.get(text, wanted))
+            unit = unit or (wanted if text in self._hours else self._find_unit_beside(text, wanted))
             is_open = not plain and text not in self._hours
             if is_open and (unit is None or unit == wanted):
                 return convert_clock(text, form) if unit else None
@@ -460,7 +479,9 @@ class AmountReader:
         if unit is None:  # The other amounts say what it is, if they agree.
             if self.find_mix(wanted):
                 return None
-            unit = self._beside.get(text, wanted)
+            unit = self._find_unit_beside(text, wanted)
+            if self.mistake:
+                return None
         if unit is None or not are_of_one_kind((unit, wanted)):
             self.mistake = f"{text[:_MOST_CHARS_SHOWN]!r} can't be converted to {wanted.name}."
             return None
