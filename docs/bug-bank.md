@@ -9148,3 +9148,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The first word counts half.
 - Avoid: Try such advice with several guessed names and the real tools of a session.
 - Locked by: `test_what_a_tool_is_about_counts_more_than_what_it_does`.
+
+### BB-870: A wrong use of split_part was answered with an error of SQLite
+
+- Symptom: In a live chat, `split_part(Preis, ',', '.')` got "user-defined function raised exception", which doesn't say what is wrong.
+- Root cause: SQLite hides the error of a function that Hachi adds.
+- Fix: The answer says what the third value of `split_part` is, and names `REPLACE`.
+- Avoid: Read the refusals of live chats, and not only their last answers.
+- Locked by: `test_a_wrong_use_of_the_own_functions_is_explained`.

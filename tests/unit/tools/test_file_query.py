@@ -521,6 +521,17 @@ def test_amounts_for_people_are_not_added_up_as_they_are(files: _Files, sql: str
     assert _rows(files.ask("bank.csv", content, fixed))[1] == "126036.5"
 
 
+def test_a_wrong_use_of_the_own_functions_is_explained(files: _Files) -> None:
+    """BB-870: the answer was "user-defined function raised exception"."""
+    parts = files.ask("s.csv", _SALES, "SELECT split_part(customer, ',', '.') FROM data")
+    form = files.ask("s.csv", _SALES, "SELECT to_number('1,200', '9,999.99')")
+
+    assert "its third value has to be a whole number" in parts
+    assert "REPLACE" in parts
+    assert "the sign before the decimals, '.' or ','" in form
+    assert "to_number(price) is mostly enough" in form
+
+
 @pytest.mark.parametrize("test", ["= 500", ">= 500", "IN (500, 503)", "BETWEEN 500 AND 599"])
 def test_a_part_of_a_line_is_not_compared_with_a_number(files: _Files, test: str) -> None:
     """BB-829: each part of a line is a text, so ">= 500" was true for every line."""

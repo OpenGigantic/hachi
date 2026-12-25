@@ -526,6 +526,11 @@ def _explain(exc: Exception) -> str:
         return f"The question took longer than {MOST_SECONDS:g} seconds. Ask for less at once."
     if "not authorized" in detail or "prohibited" in detail:
         return "Only a SELECT that reads the tables works here. This tool changes nothing."
+    if "user-defined function" in detail:
+        return (
+            "split_part(text, ',', 2) gives the second part of a text, so its third value has to "
+            "be a whole number. To change signs in a text, use REPLACE."
+        )
     if detail.startswith(_MISSING_TABLE):
         return (
             f"{detail}. The tables are named below. Another text file or table of the same "

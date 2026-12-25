@@ -365,7 +365,9 @@ def test_an_amount_that_can_be_read_in_two_ways_is_not_guessed(ask: Ask) -> None
     assert "Use to_number(..., ',') if '1.200 €' is 1200, or to_number(..., '.') if it" in refused
     assert ask(table, "SELECT SUM(to_number(price, ',')) FROM data") == "2150"
     assert ask(table, "SELECT SUM(to_number(price, '.')) FROM data") == "951.2"
-    assert "is '.' or ','" in ask(table, "SELECT SUM(to_number(price, 'x')) FROM data")
+    assert "before the decimals, '.' or ','" in ask(
+        table, "SELECT SUM(to_number(price, 'x')) FROM data"
+    )
 
 
 def test_the_same_text_can_mean_two_numbers_in_two_files(ask: Ask) -> None:

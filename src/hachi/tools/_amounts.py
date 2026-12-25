@@ -28,6 +28,10 @@ _PARTS = re.compile(r"(?P<before>[^0-9]*)(?P<number>[0-9][0-9.,'\u2019\s]*)(?P<a
 _CODE = re.compile(r"\+?0[0-9]")
 _THREE_DIGITS = re.compile(r"[.,][0-9]{3}(?![0-9])")
 _NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
+_WRONG_SIGN = (
+    "The second value of to_number is the sign before the decimals, '.' or ','. Without it, "
+    "to_number(price) is mostly enough."
+)
 _MOST_KEPT = 100_000
 _MOST_CHARS_SHOWN = 30
 
@@ -237,7 +241,7 @@ class AmountReader:
         elif decimal in (".", ","):
             number = read_amount(text, cast("Sign", decimal))
         else:
-            number, self.mistake = None, "The second value of to_number is '.' or ','."
+            number, self.mistake = None, _WRONG_SIGN
         if number is None and self.mistake:
             raise ValueError(self.mistake)
         if number is None:
