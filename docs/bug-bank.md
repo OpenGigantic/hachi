@@ -10128,3 +10128,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The message names it: `WITH ... AS MATERIALIZED`, which calculates each number once and takes 0.1 seconds here.
 - Avoid: A message about a limit names a way to stay within it, and a test follows that way.
 - Locked by: `test_the_advice_for_a_slow_join_is_fast` in `tests/unit/tools/test_file_query.py`.
+
+### BB-961: A sum counted the total, too
+
+- Symptom: For sales of 100, 250, and 50 with a row `Total,,400` below them, `SUM(sales)` was 800, the largest sale was the total, and there were four rows.
+- Root cause: A row with a total was one like each other.
+- Fix: Hachi looks for rows whose number is the sum or the mean of those above, and which also say so, or have no name at the end of the table.
+  If a question has another answer without them, it is sent back with the condition that leaves them out.
+  A list that shows the row with its name stays.
+- Avoid: Test with files as programs export them, with totals, titles, and notes around the rows.
+- Locked by: `test_a_total_is_not_counted_again`, `test_an_answer_that_shows_the_total_stays`, `test_other_rows_are_no_totals`, and `test_a_label_that_is_also_a_value_needs_the_place` in `tests/unit/tools/test_total_rows.py`.

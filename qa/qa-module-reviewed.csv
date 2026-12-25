@@ -700,3 +700,4 @@ tests/unit/tools/test_units_in_questions.py,Files & Workspace
 tests/unit/tools/test_spellings.py,Files & Workspace
 tests/unit/tools/test_dotted_numbers.py,Files & Workspace
 tests/unit/tools/test_pointed_clocks.py,Files & Workspace
+tests/unit/tools/test_total_rows.py,Files & Workspace

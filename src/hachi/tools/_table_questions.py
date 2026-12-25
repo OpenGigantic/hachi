@@ -39,6 +39,7 @@ from hachi.tools._second_answer import find_lost_values
 from hachi.tools._split_spellings import find_split_spellings
 from hachi.tools._stopped_clock import stop_the_clock
 from hachi.tools._text_functions import add_text_functions
+from hachi.tools._total_rows import find_total_rows
 from hachi.tools._unit_sums import only_adds_up
 from hachi.tools._words_among_dates import find_words_among_dates
 from hachi.tools._words_for_no_value import find_words_for_no_value
@@ -437,6 +438,7 @@ class _Desk:
             find_dropped_rests,
             find_other_spellings,
             find_split_spellings,
+            find_total_rows,
         )
         finding = replace(finding, sql=stop_the_clock(finding.sql, datetime.now(UTC)))
         return next(filter(None, (self._compare(finding, find) for find in checks)), "")
