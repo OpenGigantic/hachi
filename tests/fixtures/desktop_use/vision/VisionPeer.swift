@@ -26,6 +26,7 @@ private struct PipeRequest: Decodable {
     let mutation: String?
     let pid: Int32?
     let windowId: UInt32?
+    let displayId: UInt32?
     let ownerContains: String?
 }
 
@@ -89,6 +90,11 @@ private struct WindowListReply: Encodable {
     let windows: [WindowSummary]
 }
 
+private struct DisplayListReply: Encodable {
+    let v = 1
+    let displays: [DisplaySummary]
+}
+
 @main
 @MainActor
 struct VisionPeer {
@@ -119,6 +125,7 @@ struct VisionPeer {
         let targetPID = argValue("--target-pid", in: args).flatMap { pid_t($0) }
         let targetWindowID = argValue("--target-window-id", in: args).flatMap { UInt32($0) }
         let enableOverlay = args.contains("--overlay")
+        let desktopMode = args.contains("--desktop")
 
         do {
             if args.contains("--pipe") {
@@ -126,7 +133,8 @@ struct VisionPeer {
                     scratchDir: scratchDir,
                     targetPID: targetPID,
                     targetWindowID: targetWindowID,
-                    enableOverlay: enableOverlay
+                    enableOverlay: enableOverlay,
+                    desktopMode: desktopMode
                 )
             } else if args.contains("--list-windows") {
                 let filter = argValue("--owner", in: args)
@@ -534,15 +542,32 @@ struct VisionPeer {
         let restored = pb.string(forType: .string)
         try require(restored == sentinel, "pasteText did not restore NSPasteboard (got \(restored ?? "nil")).")
 
+        // 14. Verify full-display ScreenCaptureKit capture (excluding our own overlay PID).
+        let displays = listActiveDisplays()
+        try require(!displays.isEmpty, "Expected at least one active macOS display.")
+        let dispObs = try await session.observeDisplay(
+            mode: .warmStream,
+            displayID: displays[0].displayId,
+            captureScale: 1.0,
+            imageFormat: .jpeg,
+            maxDimension: 1280
+        )
+        try require(
+            dispObs.imageWidth > 0 && dispObs.imageHeight > 0 && dispObs.imageBytes > 0,
+            "Full-display observation produced an empty frame."
+        )
+        try? FileManager.default.removeItem(atPath: dispObs.imagePath)
+
         await session.close()
-        print("Thirteen native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, and clipboard-preserving pasteText.")
+        print("Fourteen native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, clipboard-preserving pasteText, and full-display capture.")
     }
 
     private static func servePipe(
         scratchDir: URL,
         targetPID: pid_t? = nil,
         targetWindowID: UInt32? = nil,
-        enableOverlay: Bool = false
+        enableOverlay: Bool = false,
+        desktopMode: Bool = false
     ) async throws {
         if !CGPreflightScreenCaptureAccess() {
             writeJSONLine(PipeErrorReply(error: VisionRefusal.screenRecordingDenied.rawValue))
@@ -558,6 +583,9 @@ struct VisionPeer {
         if let externalPID = targetPID, let externalWinID = targetWindowID {
             pid = externalPID
             windowID = CGWindowID(externalWinID)
+        } else if desktopMode {
+            pid = 0
+            windowID = 0
         } else {
             let (child, initialState) = try await launchFixture(stateURL: stateURL, sessionID: sessionID)
             launchedChild = child
@@ -599,6 +627,8 @@ struct VisionPeer {
                     writeJSONLine(WindowListReply(
                         windows: listVisibleAppWindows(ownerContains: req.ownerContains)
                     ))
+                case "list_displays":
+                    writeJSONLine(DisplayListReply(displays: listActiveDisplays()))
                 case "switch_window":
                     guard let newPID = req.pid, let newWID = req.windowId else {
                         throw VisionRefusal.invalidRequest
@@ -621,6 +651,32 @@ struct VisionPeer {
                         imageFormat: fmt,
                         jpegQuality: req.jpegQuality ?? 0.80,
                         maxDimension: req.maxDimension
+                    )
+                    writeJSONLine(PipeObserveReply(
+                        observation: obs.id.uuidString.lowercased(),
+                        frameGeneration: obs.frameGeneration,
+                        mode: obs.mode.rawValue,
+                        imageFormat: obs.imageFormat.rawValue,
+                        imagePath: obs.imagePath,
+                        imageWidth: obs.imageWidth,
+                        imageHeight: obs.imageHeight,
+                        imageBytes: obs.imageBytes,
+                        windowFrame: obs.windowBounds,
+                        backingScale: obs.backingScale,
+                        captureScale: obs.captureScale,
+                        captureMs: obs.captureMs,
+                        encodeMs: obs.encodeMs
+                    ))
+                case "observe_display":
+                    let mode = CaptureMode(rawValue: req.mode ?? "warm_stream") ?? .warmStream
+                    let fmt = ImageFormat(rawValue: req.imageFormat ?? "jpeg") ?? .jpeg
+                    let obs = try await session.observeDisplay(
+                        mode: mode,
+                        displayID: req.displayId,
+                        captureScale: req.captureScale,
+                        imageFormat: fmt,
+                        jpegQuality: req.jpegQuality ?? 0.80,
+                        maxDimension: req.maxDimension ?? 1440
                     )
                     writeJSONLine(PipeObserveReply(
                         observation: obs.id.uuidString.lowercased(),

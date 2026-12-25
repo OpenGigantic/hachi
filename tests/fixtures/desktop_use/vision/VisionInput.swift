@@ -23,6 +23,8 @@ final class PhysicalInputMonitor: @unchecked Sendable {
         var armed = false
         var interrupted = false
         var lastEscNs: UInt64 = 0
+        var lastSyntheticNs: UInt64 = 0
+        var lastSyntheticPoint: CGPoint?
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -59,6 +61,8 @@ final class PhysicalInputMonitor: @unchecked Sendable {
                        event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Escape)
                     {
                         monitor.recordEscapePress()
+                    } else if type == .mouseMoved {
+                        monitor.recordMouseMove(at: event.location)
                     } else {
                         monitor.recordPhysicalEvent()
                     }
@@ -127,6 +131,16 @@ final class PhysicalInputMonitor: @unchecked Sendable {
         }
     }
 
+    func noteSyntheticEvent(at point: CGPoint? = nil) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        state.withLock { s in
+            s.lastSyntheticNs = now
+            if let point {
+                s.lastSyntheticPoint = point
+            }
+        }
+    }
+
     func simulatePhysicalInput() {
         recordPhysicalEvent()
     }
@@ -151,11 +165,33 @@ final class PhysicalInputMonitor: @unchecked Sendable {
         }
     }
 
-    private func recordPhysicalEvent() {
+    private func recordMouseMove(at location: CGPoint) {
+        let now = DispatchTime.now().uptimeNanoseconds
         state.withLock { s in
-            if s.armed {
-                s.interrupted = true
+            guard s.armed else { return }
+            // Ignore macOS-synthesized follow-up mouseMoved events within 180 ms of our own
+            // posted events or sub-12 pt trackpad micro-jitter around our synthetic pointer.
+            if s.lastSyntheticNs > 0 && (now - s.lastSyntheticNs) < 180_000_000 {
+                return
             }
+            if let prev = s.lastSyntheticPoint {
+                let dist = hypot(location.x - prev.x, location.y - prev.y)
+                if dist < 12.0 {
+                    return
+                }
+            }
+            s.interrupted = true
+        }
+    }
+
+    private func recordPhysicalEvent() {
+        let now = DispatchTime.now().uptimeNanoseconds
+        state.withLock { s in
+            guard s.armed else { return }
+            if s.lastSyntheticNs > 0 && (now - s.lastSyntheticNs) < 120_000_000 {
+                return
+            }
+            s.interrupted = true
         }
     }
 }
@@ -167,6 +203,7 @@ final class StatefulQuartzExecutor {
     private var heldButton: CGMouseButton?
     private var heldPosition: CGPoint?
     private var heldModifiers: CGEventFlags = []
+    var onSyntheticEvent: ((CGPoint?) -> Void)?
 
     var hasHeldInput: Bool {
         heldButton != nil || !heldModifiers.isEmpty
@@ -432,12 +469,13 @@ final class StatefulQuartzExecutor {
         ) else {
             return nil
         }
-        stamp(ev)
+        stamp(ev, at: point)
         return ev
     }
 
-    private func stamp(_ event: CGEvent) {
+    private func stamp(_ event: CGEvent, at point: CGPoint? = nil) {
         event.setIntegerValueField(.eventSourceUserData, value: hachiSyntheticEventTag)
+        onSyntheticEvent?(point)
     }
 }
 
