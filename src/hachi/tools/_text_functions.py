@@ -68,8 +68,17 @@ def _is_like(pattern: Value, value: Value, escape: Value = None) -> bool | None:
     """Return whether ``value LIKE pattern``, for which SQLite calls this function."""
     if pattern is None or value is None:
         return None
-    like = _read_pattern(write_small(str(pattern)), str(escape or ""))
-    return bool(like.fullmatch(write_small(str(value))))
+    text = str(value)
+    wanted = write_small(str(pattern))
+    if "\u00df" in wanted and text == text.upper():
+        wanted = wanted.replace("\u00df", "ss")  # In capitals, Straße is STRASSE.
+    like = _read_pattern(_write_one_sigma(wanted), str(escape or ""))
+    return bool(like.fullmatch(_write_one_sigma(write_small(text))))
+
+
+def _write_one_sigma(text: str) -> str:
+    """Return a text with the same small sigma everywhere, as a pattern can end in a word."""
+    return text.replace("\u03c2", "\u03c3")
 
 
 @lru_cache(maxsize=256)

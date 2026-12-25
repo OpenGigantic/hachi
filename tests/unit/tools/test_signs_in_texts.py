@@ -1,4 +1,4 @@
-"""BB-962: texts in which a sign has a meaning."""
+"""BB-962 and BB-963: texts in which a sign has a meaning, and letters with two forms."""
 
 from __future__ import annotations
 
@@ -76,3 +76,25 @@ def test_a_text_that_is_put_together_has_both_sizes(ask: Ask, condition: str, co
     table = _write("name", "open|OPEN|Open|done")
 
     assert ask(table, f"SELECT COUNT(*) FROM data WHERE {condition}") == count
+
+
+@pytest.mark.parametrize(
+    ("condition", "rows"),
+    [
+        ("name LIKE 'ΘΕΣ%'", "1,2"),
+        ("name LIKE '%σσ%'", "1,2"),
+        ("name LIKE '%ΑΣ'", "3"),
+        ("name LIKE '%STRASSE%'", "5"),
+        ("name LIKE '%straße%'", "4,5"),
+        ("UPPER(name) LIKE '%STRASSE%'", "4,5"),
+        ("UPPER(name) LIKE '%STRAßE%'", "4,5"),
+        ("UPPER(name) LIKE '%straße%'", "4,5"),
+        ("name LIKE 'Masse'", ""),
+        ("name LIKE 'Ma_e'", "6"),
+    ],
+)
+def test_a_pattern_finds_sigma_and_sharp_s(ask: Ask, condition: str, rows: str) -> None:
+    """A pattern in capitals ended in the small sigma that only stands at the end of a word."""
+    table = _write("name", "Θεσσαλονίκη|ΘΕΣΣΑΛΟΝΙΚΗ|ΑΘΗΝΑΣ|Hauptstraße 5|WEGSTRASSE 7|Maße")
+
+    assert ask(table, f"SELECT group_concat(id) FROM data WHERE {condition}") == rows

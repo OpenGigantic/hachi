@@ -10154,3 +10154,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Advice that changes what a question asks for must name the way to keep it.
   Try a rule about texts with those in which a single sign makes the difference.
 - Locked by: `test_a_sign_is_not_left_out_of_a_text`, `test_a_text_without_its_hyphen_is_found`, `test_the_advice_for_all_but_one_says_so`, and `test_a_text_that_is_put_together_has_both_sizes` in `tests/unit/tools/test_signs_in_texts.py`.
+
+### BB-963: A pattern in capitals missed words with a sigma
+
+- Symptom: `city LIKE 'ΘΕΣ%'` didn't find `Θεσσαλονίκη`, and `UPPER(street) LIKE '%STRAßE%'` didn't find `Hauptstraße`.
+- Root cause: In small letters, a sigma at the end of a word is another letter, and Python also writes it at the end of a pattern.
+  A `ß` has no capital letter, so `UPPER` gives `SS`, as people write it.
+- Fix: `LIKE` takes both forms of the small sigma for the same, and a `ß` in the pattern for `ss` in a text that is all in capitals.
+- Avoid: Test functions for letters with those that have two small forms, or none for the capital one.
+- Locked by: `test_a_pattern_finds_sigma_and_sharp_s` in `tests/unit/tools/test_signs_in_texts.py`.
