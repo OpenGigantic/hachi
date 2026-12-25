@@ -11,8 +11,6 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from hachi.core.errors import HachiError
-from hachi.tools._amount_conditions import find_misleading_condition, find_number_in_quotes
-from hachi.tools._amount_questions import find_wrong_amounts
 from hachi.tools._amounts import AmountReader
 from hachi.tools._compound_questions import find_compounds
 from hachi.tools._file_table import (
@@ -24,11 +22,11 @@ from hachi.tools._file_table import (
     show_name,
     write_value,
 )
-from hachi.tools._line_questions import find_split_table, find_table_with
+from hachi.tools._line_questions import find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
-from hachi.tools._parts_of_amounts import find_cut_clock
+from hachi.tools._question_mistakes import LINES, find_mistake
 from hachi.tools._second_answer import find_lost_values
-from hachi.tools._unit_sums import find_mixed_sum, only_adds_up
+from hachi.tools._unit_sums import only_adds_up
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
@@ -54,14 +52,6 @@ MIXED_COLUMNS = (
     "them the same names with AS."
 )
 
-_MIXED_KINDS = (
-    "{column} has numbers in one SELECT and texts in another, and 101 is never the same as '101'. "
-    "Use {conversion} for this column in each SELECT."
-)
-_PART_IS_TEXT = (
-    "{function} gives a text, and a text is never the same as a number. Compare "
-    "CAST({function}(...) AS INTEGER) instead, or AS REAL for decimals."
-)
 _IN_QUOTES = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\""
 _SORTS_UP = re.compile(r"\border\s+by\s+to_number\([^()]*\)(?!\s*(?:desc|nulls)\b)", re.IGNORECASE)
 _KEEPS_WORDS = re.compile(
@@ -71,17 +61,6 @@ _QUOTED = re.compile(r"'([^']*)'")
 _NOT_CODE = re.compile(rf"{_IN_QUOTES}|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
 _UNION = re.compile(r"\b(?:union|except|intersect)\b", re.IGNORECASE)
-_NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
-_PART = (
-    r"\b(split_part|substr|substring|strftime|date|time|datetime|l?trim|rtrim|replace|lower|upper)"
-    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*"
-)
-_COMPARES_A_PART = re.compile(
-    rf"(?<![-+*/%])(?<![-+*/%] ){_PART}(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]"
-    rf"|(?<![\w.])[0-9]+(?:\.[0-9]+)?\s*[<>=!]+\s*{_PART}(?![-+*/%])"
-    rf"|\bcase\s+{_PART}when\s*[-+]?[0-9]",
-    re.IGNORECASE,
-)
 _COUNTS = re.compile(r"\bcount\s*\(", re.IGNORECASE)
 _COMPARES = re.compile(r"\b(?:where|having|order\s+by)\b.*", re.IGNORECASE | re.DOTALL)
 _DECIMALS = re.compile(
@@ -93,7 +72,6 @@ _NO_TABLE = (
     "can't be read as a table. It is empty, it has over 500 columns, or a cell is too long, for "
     "example because its quote never ends. SELECT text FROM lines reads the lines of a file."
 )
-_LINES = "lines"
 _ALLOWED_ACTIONS = frozenset({sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_RECURSIVE})
 _MOSTLY = 0.9
 _MOST_TEXTS_SHOWN = 5
@@ -241,34 +219,6 @@ def _show_some(texts: Collection[str]) -> str:
     return f"{', '.join(map(repr, sorted(texts)[:_MOST_TEXTS_SHOWN]))}{others}"
 
 
-def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
-    """Return why the answer would certainly be wrong, or an empty text.
-
-    A note beside a wrong answer isn't enough, because a model goes on with the answer.
-    """
-    columns = [column for table in finding.used_tables for column in table.columns]
-    reads_lines = _LINES in finding.used_line_tables and finding.tables
-    mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
-    mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
-    mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
-    mistake = mistake or find_cut_clock(finding.sql, columns)
-    if mistake := mistake or find_wrong_amounts(db, finding.sql, columns, finding.amounts):
-        return mistake
-    code = _NOT_NAMES.sub("''", finding.sql)
-    if part := _COMPARES_A_PART.search(code):
-        return _PART_IS_TEXT.replace("{function}", part[1] or part[2] or part[3])
-    if mistake := find_number_in_quotes(finding.sql, finding.amounts):
-        return mistake
-    for compound in finding.compounds:
-        if mixed := compound.find_mixed_kinds(db):
-            conversion = "to_number(...)"
-            if not mixed.has_decimals:
-                conversion += " for numbers and amounts, or CAST(... AS TEXT) for codes,"
-            message = _MIXED_KINDS.replace("{conversion}", conversion)
-            return message.replace("{column}", quote(mixed.column))
-    return ""
-
-
 def _is_word_in(word: str, sql: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", sql, re.IGNORECASE))
 
@@ -303,7 +253,7 @@ def open_question(
     """
     with closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
         desk = _Desk(db)
-        desk.add_first(source, needs_lines=_LINES in sql.lower())
+        desk.add_first(source, needs_lines=LINES in sql.lower())
         try:
             cursor, sql, used = desk.execute(sql, find_other)
             described = desk.describe()
@@ -318,7 +268,7 @@ def open_question(
                 compounds,
                 desk.amounts,
             )
-            if mistake := _find_mistake(db, finding) or desk.find_lost_values(finding):
+            if mistake := find_mistake(db, finding) or desk.find_lost_values(finding):
                 raise QueryError(mistake, described)
             yield finding
         # Before Python 3.12, a second statement is a warning.
@@ -349,15 +299,15 @@ class _Desk:
         """Add the file that the question is about, as ``data`` and as ``lines``."""
         text = source.text.removeprefix("\ufeff")
         tables = self._add_tables(text, source.kind, "data")
-        self.db.execute(f"CREATE TABLE {_LINES} (number INTEGER PRIMARY KEY, text TEXT)")
+        self.db.execute(f"CREATE TABLE {LINES} (number INTEGER PRIMARY KEY, text TEXT)")
         if not tables or needs_lines:
-            self._add_lines(_LINES, read_lines(text, tables[0] if tables else None))
-        self.line_tables.append(_LINES)
+            self._add_lines(LINES, read_lines(text, tables[0] if tables else None))
+        self.line_tables.append(LINES)
         names = ("data", *source.names)
         if source.kind and not tables:
             self.unreadable.update(name.lower() for name in names)
         else:
-            self._add_names(tables[0].name if tables else _LINES, names)
+            self._add_names(tables[0].name if tables else LINES, names)
 
     def add_other(self, source: Source) -> None:
         """Add another file as a table with its first name."""
@@ -375,7 +325,7 @@ class _Desk:
     def find_table(self, mistake: Exception, sql: str) -> str:
         """Return which table has the column that a question looks for in the lines."""
         found = _MISSING_COLUMN.match(str(mistake))
-        reads_lines = _is_word_in(_LINES, sql) and not _is_word_in("data", sql)
+        reads_lines = _is_word_in(LINES, sql) and not _is_word_in("data", sql)
         return find_table_with(found[1], self.tables) if found and reads_lines else ""
 
     def find_value(self, mistake: Exception) -> str:
