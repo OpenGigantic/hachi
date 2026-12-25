@@ -12,7 +12,6 @@ question is answered, because a needless refusal leads a model to a worse questi
 from __future__ import annotations
 
 import re
-import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import partial
@@ -26,6 +25,7 @@ from hachi.tools._parts_of_amounts import read_whole
 from hachi.tools._quoted_texts import read_quoted_texts
 
 if TYPE_CHECKING:
+    import sqlite3
     from collections.abc import Callable, Iterable, Iterator, Sequence
 
     from hachi.tools._amounts import AmountReader, Value
