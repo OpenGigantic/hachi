@@ -88,7 +88,7 @@ def test_missing_native_module_raises_unavailable_config_error() -> None:
     """ImportError from hachi_native raises ConfigError with opt-off guidance."""
 
     def missing_import(name: str) -> ModuleType:
-        raise ModuleNotFoundError(f"No module named {name!r}")
+        raise ModuleNotFoundError(f"No module named {name!r}", name=name)
 
     with pytest.raises(ConfigError) as exc_info:
         resolve_turn_decision_runtime("native", import_module=missing_import)
@@ -162,7 +162,7 @@ def test_native_mid_turn_exception_raises_turn_decision_error_without_fallback()
     def flaky_native(*, has_text: bool, has_tool_calls: bool, stop_reason: str | None) -> str:
         nonlocal calls
         calls += 1
-        if calls > 4:
+        if calls > 7:
             raise RuntimeError("native panic")
         return _valid_native_choose(
             has_text=has_text,
@@ -182,7 +182,7 @@ def test_native_mid_turn_exception_raises_turn_decision_error_without_fallback()
     assert err.code == "runtime.turn_decision_failed"
     assert err.http_status == 500
     assert err.context["backend"] == "native"
-    assert calls == 5
+    assert calls == 8
 
 
 def test_native_invalid_return_raises_turn_decision_error() -> None:
@@ -194,7 +194,7 @@ def test_native_invalid_return_raises_turn_decision_error() -> None:
     ) -> object:
         nonlocal calls
         calls += 1
-        if calls > 4:
+        if calls > 7:
             return "unknown_action"
         return _valid_native_choose(
             has_text=has_text,
@@ -237,7 +237,7 @@ def test_describe_turn_decision_backend_reports_all_states() -> None:
     )
 
     def missing_import(name: str) -> ModuleType:
-        raise ModuleNotFoundError(f"No module named {name!r}")
+        raise ModuleNotFoundError(f"No module named {name!r}", name=name)
 
     unavailable = describe_turn_decision_backend(native_settings, import_module=missing_import)
     assert unavailable.startswith("native (unavailable: ")
@@ -249,6 +249,58 @@ def test_describe_turn_decision_backend_reports_all_states() -> None:
     )
     assert incompatible.startswith("native (incompatible: ")
 
-    invalid_settings = RuntimeSettings.model_construct(turn_decision_backend="bogus")  # type: ignore[arg-type]
+    invalid_settings = RuntimeSettings(turn_decision_backend="bogus")
     invalid = describe_turn_decision_backend(invalid_settings, import_module=_forbid_import)
     assert invalid.startswith("bogus (invalid: ")
+
+
+def test_runtime_settings_normalize_backend_case_and_whitespace() -> None:
+    """Normalize case and whitespace for both config files and environment values."""
+    assert RuntimeSettings(turn_decision_backend=" NATIVE ").turn_decision_backend == "native"
+    assert RuntimeSettings(turn_decision_backend=" Python ").turn_decision_backend == "python"
+
+
+@pytest.mark.parametrize(
+    "broken_import",
+    [
+        lambda name: (_ for _ in ()).throw(ImportError(f"cannot load {name}")),
+        lambda name: (_ for _ in ()).throw(OSError("dynamic loader failure")),
+    ],
+)
+def test_broken_extension_load_raises_incompatible_config_error(
+    broken_import: Callable[[str], ModuleType],
+) -> None:
+    """A present but unloadable extension is incompatible, not reported as missing."""
+    with pytest.raises(ConfigError) as exc_info:
+        resolve_turn_decision_runtime("native", import_module=broken_import)
+
+    err = exc_info.value
+    assert err.code == "config.native_backend_incompatible"
+    assert err.http_status == 500
+    assert "HACHI_TURN_DECISION_BACKEND=python" in err.detail
+    native_settings = RuntimeSettings(turn_decision_backend="native")
+    status = describe_turn_decision_backend(native_settings, import_module=broken_import)
+    assert status.startswith("native (incompatible: ")
+
+
+def test_probe_rejects_native_that_ignores_the_length_reason() -> None:
+    """The admission probe covers the length stop reason and branch order."""
+
+    def incomplete_native(
+        *, has_text: bool, has_tool_calls: bool, stop_reason: str | None
+    ) -> str:
+        if has_tool_calls:
+            return "dispatch_tools"
+        if not has_text:
+            return "finish_empty"
+        if stop_reason == "max_tokens":
+            return "finish_truncated"
+        return "finish"
+
+    with pytest.raises(ConfigError) as exc_info:
+        resolve_turn_decision_runtime(
+            "native",
+            import_module=lambda _name: _make_fake_native_module(incomplete_native),
+        )
+
+    assert exc_info.value.code == "config.native_backend_incompatible"

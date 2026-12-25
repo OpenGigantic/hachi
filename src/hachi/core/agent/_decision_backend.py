@@ -27,8 +27,11 @@ _ACTIONS_BY_VALUE: Mapping[str, ModelResponseAction] = MappingProxyType(
 
 _COMPATIBILITY_PROBES: tuple[tuple[bool, bool, str | None, str], ...] = (
     (False, True, None, ModelResponseAction.DISPATCH_TOOLS.value),
+    (True, True, "max_tokens", ModelResponseAction.DISPATCH_TOOLS.value),
     (False, False, None, ModelResponseAction.FINISH_EMPTY.value),
+    (False, False, "max_tokens", ModelResponseAction.FINISH_EMPTY.value),
     (True, False, "max_tokens", ModelResponseAction.FINISH_TRUNCATED.value),
+    (True, False, "length", ModelResponseAction.FINISH_TRUNCATED.value),
     (True, False, "end_turn", ModelResponseAction.FINISH.value),
 )
 
@@ -124,6 +127,38 @@ def _wrap_native_chooser(native_choose: Callable[..., object]) -> ModelResponseC
     return _choose_action
 
 
+def _load_native_module(
+    import_module: Callable[[str], ModuleType],
+) -> ModuleType:
+    """Import hachi_native, separating a missing wheel from a broken extension."""
+    try:
+        return import_module("hachi_native")
+    except ModuleNotFoundError as exc:
+        if exc.name == "hachi_native":
+            raise ConfigError(
+                "Native turn-decision backend requested, but the optional hachi-og-native "
+                f"wheel is not installed ({exc}). {_OPT_OFF_GUIDANCE}",
+                code="config.native_backend_unavailable",
+                http_status=503,
+                context={"backend": "native"},
+            ) from exc
+        raise ConfigError(
+            "Native turn-decision backend failed to load its extension: "
+            f"{type(exc).__name__}: {exc}. {_OPT_OFF_GUIDANCE}",
+            code="config.native_backend_incompatible",
+            http_status=500,
+            context={"backend": "native"},
+        ) from exc
+    except Exception as exc:
+        raise ConfigError(
+            "Native turn-decision backend failed to load its extension: "
+            f"{type(exc).__name__}: {exc}. {_OPT_OFF_GUIDANCE}",
+            code="config.native_backend_incompatible",
+            http_status=500,
+            context={"backend": "native"},
+        ) from exc
+
+
 def resolve_turn_decision_runtime(
     backend: str = "python",
     *,
@@ -155,17 +190,7 @@ def resolve_turn_decision_runtime(
             context={"backend": backend},
         )
 
-    try:
-        native_module = import_module("hachi_native")
-    except ImportError as exc:
-        raise ConfigError(
-            "Native turn-decision backend requested, but the optional hachi-og-native "
-            f"wheel is not installed ({exc}). {_OPT_OFF_GUIDANCE}",
-            code="config.native_backend_unavailable",
-            http_status=503,
-            context={"backend": "native"},
-        ) from exc
-
+    native_module = _load_native_module(import_module)
     native_choose = getattr(native_module, "choose_model_response_action", None)
     if not callable(native_choose):
         raise ConfigError(

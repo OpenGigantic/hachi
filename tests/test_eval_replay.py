@@ -452,7 +452,7 @@ def test_native_mid_turn_failure_records_error_without_replaying_model_or_runnin
     requests = [step for step in trace.steps if isinstance(step, ReplayModelRequest)]
     assert len(requests) == 1
     events = [step for step in trace.steps if isinstance(step, ReplayEvent)]
-    assert all(event.name not in {"tool_call", "tool_result"} for event in events)
+    assert all(event.name not in {"text_chunk", "tool_call", "tool_result"} for event in events)
     assert tool_invoked is False
 
 

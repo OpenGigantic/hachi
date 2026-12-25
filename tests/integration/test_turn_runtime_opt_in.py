@@ -29,7 +29,9 @@ from hachi.gateway.orchestrator import boot_agent
 from hachi.gateway.shared_services import ProcessSharedServices
 
 
-def _configure_isolated_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HachiPaths:
+def _configure_isolated_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, write_settings: bool = True
+) -> HachiPaths:
     """Point Hachi's path helpers at an isolated workspace under *tmp_path*."""
     paths = HachiPaths(
         config_dir=tmp_path / "config",
@@ -48,7 +50,8 @@ def _configure_isolated_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("HACHI_DISABLE_DOTENV_AUTOLOAD", "1")
     ProcessSharedServices.clear()
     paths.config_dir.mkdir(parents=True, exist_ok=True)
-    paths.global_config_toml.write_text('[memory]\nbackend = "fts5_only"\n', encoding="utf-8")
+    if write_settings:
+        paths.global_config_toml.write_text('[memory]\nbackend = "fts5_only"\n', encoding="utf-8")
     return paths
 
 
@@ -155,7 +158,7 @@ def test_boot_agent_rejects_unavailable_native_backend_before_boot_work(
         assert exc_info.value.code == "config.native_backend_unavailable"
         assert "HACHI_TURN_DECISION_BACKEND=python" in message
         assert "turn_decision_backend" in message
-        assert not (paths.data_dir / "sessions.db").exists()
+        assert not paths.sessions_db.exists()
     finally:
         ProcessSharedServices.clear()
 
@@ -272,3 +275,55 @@ def test_boot_agent_accepts_compatible_native_backend(
     finally:
         session.shutdown()
         ProcessSharedServices.clear()
+
+
+def test_boot_agent_rejected_native_does_not_create_fresh_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rejected native selection on a fresh workspace leaves no settings or session file."""
+    paths = _configure_isolated_workspace(tmp_path, monkeypatch, write_settings=False)
+    monkeypatch.setenv("HACHI_TURN_DECISION_BACKEND", "native")
+    monkeypatch.setitem(sys.modules, "hachi_native", None)
+
+    try:
+        with pytest.raises(ConfigError):
+            boot_agent(session_id="sess-native-fresh-missing")
+        assert not paths.global_config_toml.exists()
+        assert not paths.sessions_db.exists()
+    finally:
+        ProcessSharedServices.clear()
+
+
+def test_boot_agent_environment_native_does_not_persist_to_fresh_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A one-off env opt-in selects native for this session without writing it to disk."""
+    paths = _configure_isolated_workspace(tmp_path, monkeypatch, write_settings=False)
+    monkeypatch.setenv("HACHI_TURN_DECISION_BACKEND", "native")
+    fake = ModuleType("hachi_native")
+
+    def native_choose(
+        *, has_text: bool, has_tool_calls: bool, stop_reason: str | None
+    ) -> str:
+        if has_tool_calls:
+            return "dispatch_tools"
+        if not has_text:
+            return "finish_empty"
+        if stop_reason in {"max_tokens", "length"}:
+            return "finish_truncated"
+        return "finish"
+
+    fake.choose_model_response_action = native_choose  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "hachi_native", fake)
+
+    session = boot_agent(session_id="sess-native-env-not-persisted")
+    try:
+        assert session.turn_decision_backend == "native"
+    finally:
+        session.shutdown()
+        ProcessSharedServices.clear()
+
+    assert paths.global_config_toml.exists()
+    settings_text = paths.global_config_toml.read_text(encoding="utf-8")
+    assert "[runtime]" not in settings_text
+    assert "native" not in settings_text

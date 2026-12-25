@@ -1150,6 +1150,12 @@ class ExecutionLoop:
                     self.memory.complete_task(user_input_for_turn, f"Stopped: {turn_budget_reason}")
                     return f"[BUDGET LIMIT REACHED] {turn_budget_reason}"
 
+                action = self._decision_runtime.choose_action(
+                    has_text=bool(response.content),
+                    has_tool_calls=bool(response.tool_calls),
+                    stop_reason=response.stop_reason,
+                )
+
                 # Record the assistant's generation in history
                 assistant_content: list[dict[str, Any]] = []
 
@@ -1167,12 +1173,6 @@ class ExecutionLoop:
 
                 for tc in response.tool_calls:
                     assistant_content.append(tool_use_history_block(tc))
-
-                action = self._decision_runtime.choose_action(
-                    has_text=bool(response.content),
-                    has_tool_calls=bool(response.tool_calls),
-                    stop_reason=response.stop_reason,
-                )
                 if action is ModelResponseAction.FINISH_EMPTY:
                     # Empty response with no tool calls means the LLM stopped
                     # cleanly, even if it reached its output limit before returning text.

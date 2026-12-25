@@ -31,7 +31,7 @@ from hachi.core.agent import (
     build_stable_base,
     resolve_turn_decision_runtime,
 )
-from hachi.core.config import RuntimeSettings, get_hachi_paths, read_env
+from hachi.core.config import get_hachi_paths, load_effective_config, read_env
 from hachi.core.events import (
     BOOT_COMPLETE,
     BOOT_PROGRESS,
@@ -2395,6 +2395,10 @@ def boot_agent(
     Returns:
         An active AgentSession ready to receive user input.
     """
+    _turn_decision_runtime = resolve_turn_decision_runtime(
+        load_effective_config().runtime.turn_decision_backend
+    )
+
     # Enable OpenTelemetry tracing when HACHI_TRACING is set (no-op otherwise).
     configure_from_env()
 
@@ -2458,9 +2462,6 @@ def boot_agent(
 
     # 1. Load Local Configuration and Brain, then reconcile PermissionGate + ActionApprover
     config = load_config()
-    _turn_decision_runtime = resolve_turn_decision_runtime(
-        RuntimeSettings.model_validate(config.get("runtime", {})).turn_decision_backend
-    )
     brain_prompt = load_brain()
 
     _perms_cfg = (

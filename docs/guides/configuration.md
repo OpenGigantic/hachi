@@ -248,6 +248,7 @@ All values default to `null` (no cap).
 `"python"` is the default pure-Python implementation.
 `"native"` requires the optional `hachi-og-native` wheel.
 `HACHI_TURN_DECISION_BACKEND` overrides this value.
+The native backend applies to the main `ExecutionLoop`; sub-agents and `hachi eval run` keep the Python backend.
 
 ### [channels.telegram]
 

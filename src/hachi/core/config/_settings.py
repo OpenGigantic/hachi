@@ -467,7 +467,13 @@ class RuntimeSettings(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    turn_decision_backend: TurnDecisionBackend = "python"
+    turn_decision_backend: str = "python"
+
+    @field_validator("turn_decision_backend", mode="before")
+    @classmethod
+    def _normalize_turn_decision_backend(cls, value: object) -> object:
+        """Normalize case and surrounding whitespace before resolution."""
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 class ResolvedConfig(BaseModel):

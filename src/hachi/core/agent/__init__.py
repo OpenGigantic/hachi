@@ -6,8 +6,9 @@ private: ``_loop`` runs the model and tool loop and holds the tool registry,
 system prompt, ``_tool_results`` shapes tool output for the model, ``_sub_agent``
 runs delegated tasks, ``_leases`` keeps parallel delegations off each
 other's write targets, ``_workflow_composer`` turns a request into a skill and
-schedule for the user to approve, and ``_idempotency`` stops a retried request
-from acting twice.
+schedule for the user to approve, ``_model_response`` chooses the post-model
+action, ``_decision_backend`` resolves the Python or native chooser, and
+``_idempotency`` stops a retried request from acting twice.
 """
 
 from typing import TYPE_CHECKING

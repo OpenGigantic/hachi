@@ -269,3 +269,21 @@ def test_write_global_config_omits_default_runtime_and_clears_existing(
     write_global_config(cfg, paths=paths)
     reset_text = target.read_text(encoding="utf-8")
     assert "[runtime]" not in reset_text
+
+
+def test_runtime_turn_decision_backend_normalizes_values_and_keeps_invalid_for_admission(
+    monkeypatch, tmp_path: Path
+) -> None:
+    paths = _paths(tmp_path)
+    paths.config_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.delenv("HACHI_TURN_DECISION_BACKEND", raising=False)
+
+    (paths.config_dir / "settings.toml").write_text(
+        '[runtime]\nturn_decision_backend = " NATIVE "\n', encoding="utf-8"
+    )
+    assert load_effective_config(paths=paths).runtime.turn_decision_backend == "native"
+
+    (paths.config_dir / "settings.toml").write_text(
+        '[runtime]\nturn_decision_backend = "rust"\n', encoding="utf-8"
+    )
+    assert load_effective_config(paths=paths).runtime.turn_decision_backend == "rust"

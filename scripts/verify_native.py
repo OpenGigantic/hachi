@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from types import ModuleType
 
     from hachi.core.agent import ModelResponseAction, TurnDecisionRuntime
+    from hachi.core.eval import ReplayCase
 
 _NATIVE_MODULE = "hachi_native"
 _NATIVE_DIST = "hachi-og-native"
@@ -100,6 +101,47 @@ def compare_decisions(
     return len(inputs)
 
 
+def parity_replay_cases() -> list[ReplayCase]:
+    """Return the scripted suite plus output-limit traces for backend parity.
+
+    Returns:
+        Replay cases covering the default corpus and every stop-reason branch.
+    """
+    from hachi.core.eval import DEFAULT_REPLAY_SUITE, EvalCase, ReplayCase, ToolSpec
+    from hachi.core.llm import LLMResponse, ToolCall
+
+    def _limit_tool(**_kwargs: object) -> str:
+        return "limit result"
+
+    return [
+        *DEFAULT_REPLAY_SUITE,
+        ReplayCase(
+            case=EvalCase(name="parity_truncated_max_tokens", user_input="Give a long answer."),
+            llm_script=[LLMResponse(content="partial answer", stop_reason="max_tokens")],
+        ),
+        ReplayCase(
+            case=EvalCase(name="parity_truncated_length", user_input="Give a long answer."),
+            llm_script=[LLMResponse(content="partial answer", stop_reason="length")],
+        ),
+        ReplayCase(
+            case=EvalCase(name="parity_empty_at_length", user_input="Return nothing."),
+            llm_script=[LLMResponse(content="", stop_reason="length")],
+        ),
+        ReplayCase(
+            case=EvalCase(name="parity_tool_call_at_max_tokens", user_input="Call the limit tool."),
+            llm_script=[
+                LLMResponse(
+                    content="",
+                    stop_reason="max_tokens",
+                    tool_calls=[ToolCall(id="tc-limit-1", name="limit_tool", input={})],
+                ),
+                LLMResponse(content="finished after tool"),
+            ],
+            tools=[ToolSpec(name="limit_tool", callable=_limit_tool)],
+        ),
+    ]
+
+
 def compare_replay_suite(
     python_runtime: TurnDecisionRuntime, native_runtime: TurnDecisionRuntime
 ) -> int:
@@ -115,9 +157,10 @@ def compare_replay_suite(
     Raises:
         RuntimeError: If any replay case produces a divergent trace.
     """
-    from hachi.core.eval import DEFAULT_REPLAY_SUITE, capture_replay_trace, compare_replay_traces
+    from hachi.core.eval import capture_replay_trace, compare_replay_traces
 
-    for replay in DEFAULT_REPLAY_SUITE:
+    cases = parity_replay_cases()
+    for replay in cases:
         reference = capture_replay_trace(replay, decision_runtime=python_runtime)
         candidate = capture_replay_trace(replay, decision_runtime=native_runtime)
         differences = compare_replay_traces(reference, candidate)
@@ -125,7 +168,7 @@ def compare_replay_suite(
             raise RuntimeError(
                 f"Replay trace mismatch for {replay.case.name}: {', '.join(differences)}."
             )
-    return len(DEFAULT_REPLAY_SUITE)
+    return len(cases)
 
 
 def require_distribution_path(path: Path, root: Path) -> None:
@@ -322,6 +365,33 @@ def _verify_host_only_native_rejection() -> None:
     )
 
 
+def _installed_settings_path(*, cwd: Path, env: dict[str, str]) -> Path:
+    """Return the settings.toml path resolved by the installed Hachi package."""
+    script = (
+        "from hachi.core.config import get_hachi_paths; "
+        "print(get_hachi_paths().global_config_toml)"
+    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_COMMAND_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"Could not resolve the installed settings path: {exc}") from exc
+    if result.returncode != 0:
+        raise RuntimeError(
+            "Could not resolve the installed settings path.\n"
+            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        )
+    return Path(result.stdout.strip())
+
+
 def _verify_product(*, native: bool) -> None:
     executable = str(
         console_script_path(Path(sysconfig.get_path("scripts")), windows=os.name == "nt")
@@ -347,7 +417,9 @@ def _verify_product(*, native: bool) -> None:
         env.pop("HACHI_TURN_DECISION_BACKEND", None)
         env.update({key: str(path) for key, path in directories.items()})
         env["HACHI_DISABLE_DOTENV_AUTOLOAD"] = "1"
+        env["HACHI_SECRET_STORE"] = ""
         env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHON_KEYRING_BACKEND"] = "keyring.backends.fail.Keyring"
         env_native = env | {"HACHI_TURN_DECISION_BACKEND": "native"}
         env_python = env | {"HACHI_TURN_DECISION_BACKEND": "python"}
 
@@ -367,10 +439,20 @@ def _verify_product(*, native: bool) -> None:
                 raise RuntimeError(
                     f"Expected native turn_decision_backend 'native', got {native_backend!r}."
                 )
+            settings_path = _installed_settings_path(cwd=cwd, env=env)
+            settings_path.parent.mkdir(parents=True, exist_ok=True)
+            settings_path.write_text(
+                '[runtime]\nturn_decision_backend = "native"\n', encoding="utf-8"
+            )
+            toml_backend = _doctor_turn_decision_backend(executable, cwd=cwd, env=env)
+            if toml_backend != "native":
+                raise RuntimeError(
+                    f"Expected TOML turn_decision_backend 'native', got {toml_backend!r}."
+                )
             python_backend = _doctor_turn_decision_backend(executable, cwd=cwd, env=env_python)
             if python_backend != "python":
                 raise RuntimeError(
-                    f"Expected explicit turn_decision_backend 'python', got {python_backend!r}."
+                    f"Expected env turn_decision_backend 'python', got {python_backend!r}."
                 )
         else:
             native_backend = _doctor_turn_decision_backend(executable, cwd=cwd, env=env_native)

@@ -21,6 +21,7 @@ from scripts.verify_native import (
     console_script_path,
     missing_license_files,
     parity_inputs,
+    parity_replay_cases,
     require_distribution_path,
     require_recorded_path,
 )
@@ -163,7 +164,15 @@ def test_compare_replay_suite_passes_for_matching_adapter() -> None:
     """Return the replay case count when both runtimes produce matching traces."""
     assert compare_replay_suite(
         default_turn_decision_runtime(), default_turn_decision_runtime()
-    ) == len(DEFAULT_REPLAY_SUITE)
+    ) == len(parity_replay_cases())
+
+
+def test_parity_replay_cases_cover_both_output_limit_reasons() -> None:
+    """Include truncated, empty, and tool-call traces at an output limit."""
+    cases = parity_replay_cases()
+    reasons = {response.stop_reason for case in cases for response in case.llm_script}
+    assert len(cases) == len(DEFAULT_REPLAY_SUITE) + 4
+    assert {"max_tokens", "length"} <= reasons
 
 
 def test_compare_replay_suite_reports_first_divergent_case() -> None:
