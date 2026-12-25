@@ -159,7 +159,12 @@ class RewindError(HachiError):
 class DesktopError(HachiError):
     """Raised when a local desktop helper or desktop policy blocks an action."""
 
-    def __init__(self, detail: str = "", **kwargs: Any) -> None:
-        kwargs.setdefault("code", "desktop.error")
-        kwargs.setdefault("http_status", 409)
-        super().__init__(detail, **kwargs)
+    def __init__(
+        self,
+        detail: str = "",
+        *,
+        code: str = "desktop.error",
+        http_status: int = 409,
+        context: dict[str, object] | None = None,
+    ) -> None:
+        super().__init__(detail, code=code, http_status=http_status, context=context)
