@@ -9743,3 +9743,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   A question that names a word, such as `due = 'TBD'`, or only shows them, is answered.
 - Avoid: That a column can be compared letter by letter holds only for the cells that have its form.
 - Locked by: `tests/unit/tools/test_words_among_dates.py`.
+
+### BB-926: The cheapest product was the one without a price
+
+- Symptom: `SELECT name FROM data ORDER BY price LIMIT 1` gave a product whose price was empty, without a remark.
+  The same happened to the first date, and to `ROW_NUMBER() OVER (ORDER BY price)`.
+- Root cause: SQLite puts rows without a value in front of all others.
+  A remark said so only for texts that `to_number` or `to_date` couldn't read, and a model often passed over it.
+- Fix: If `NULLS LAST` behind a part of the order gives other rows, the question is refused.
+  The refusal names both ways, `NULLS LAST` and `NULLS FIRST`.
+- Avoid: Test "the smallest" and "the first" with an empty cell, too, not only "the largest".
+- Locked by: `tests/unit/tools/test_empty_cells_first.py`.

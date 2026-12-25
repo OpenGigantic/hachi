@@ -17,7 +17,7 @@ from hachi.tools._second_answer import IS_RANDOM, are_same, copy_table, copy_the
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
 
     from hachi.tools._amounts import Value
     from hachi.tools._column_uses import Meanings
@@ -38,7 +38,6 @@ _READS_A_DATE = re.compile(
 )
 _IS_ABOVE_OR_BELOW = re.compile(r"(?:(?<!<)>=?|<=?|\bbetween)\s*$", re.IGNORECASE)
 _TAKES_THE_LAST = re.compile(r"\border\s+by\b.*\bdesc\b.*\blimit\b", re.IGNORECASE | re.DOTALL)
-_LEAVES_OUT = re.compile(r"\bnot\b|<>|!=", re.IGNORECASE)
 _AFTER_ALL = "\U0010ffff"
 
 
@@ -68,15 +67,15 @@ def find_words_among_dates(
     meanings = find_meanings(rest, columns)
     uses = find_uses(rest.sql, meanings)
     texts = list(read_quoted_texts(rest.sql))
-    if any(_is_word(text, meanings) for text in texts) and not _LEAVES_OUT.search(rest.sql):
-        return ""
     compared = uses.compared.union(*(_find_limited(text, rest.sql, meanings) for text in texts))
     names = compared or uses.by_size
     columns = [column for column in columns if column.name.lower() in names]
     if not columns:
         return ""
     instead = None if compared else "" if _TAKES_THE_LAST.search(rest.sql) else _AFTER_ALL
-    copy = _Copy(columns, instead)
+    # A question such as due = 'TBD' OR due > '2026-03-01' sees to this word itself.
+    named = {text.text for text in texts if meanings.get(text.name)}
+    copy = _Copy(columns, instead, named)
     for table in finding.tables:
         copy_table(db, other, table, copy.find_change)
     copy_the_rest(db, other, finding)
@@ -86,16 +85,14 @@ def find_words_among_dates(
         shown = map(copy.show, db.execute(asked)), map(copy.show, other.execute(asked))
         if are_same(*shown, is_ordered=is_ordered):
             return ""
-    name, word = min(copy.words.items())
+    name, words = min(copy.words.items())
+    word = min(words) if instead == _AFTER_ALL else max(words)
     place = "before" if word < "0" else "after"
     return _NO_DATE.format(word=word, name=show_name(name), place=place)
 
 
-def _is_word(text: QuotedText, meanings: Meanings) -> bool:
-    """Return whether a question asks for a word among the dates, as in ``due = 'TBD'``."""
-    return bool(re.search(r"\w", text.text) and meanings.get(text.name)) and not any(
-        map(str.isdigit, text.text)
-    )
+def _is_word(cell: str) -> bool:
+    return bool(cell) and not any(map(str.isdigit, cell))
 
 
 def _find_limited(text: QuotedText, sql: str, meanings: Meanings) -> frozenset[str]:
@@ -108,14 +105,17 @@ class _Copy:
     """Writes the tables without the words in some columns.
 
     Attributes:
-        words: The first word in each of these columns.
+        words: The words in each of these columns.
     """
 
-    def __init__(self, columns: Sequence[Column], instead: str | None) -> None:
-        """Take the columns, and what to write for a word in them."""
-        self.words: dict[str, str] = {}
+    def __init__(
+        self, columns: Sequence[Column], instead: str | None, named: Collection[str]
+    ) -> None:
+        """Take the columns, what to write for a word in them, and the words that stay."""
+        self.words: dict[str, set[str]] = {}
         self._columns = columns
         self._instead = instead
+        self._named = named
         self._missing: set[Value] = {instead}
 
     def find_change(self, column: Column) -> Change | None:
@@ -124,9 +124,9 @@ class _Copy:
             return None
 
         def _write(cell: Value) -> Value:
-            if not isinstance(cell, str) or not cell or any(map(str.isdigit, cell)):
+            if not isinstance(cell, str) or cell in self._named or not _is_word(cell):
                 return cell
-            self.words.setdefault(column.name, cell)
+            self.words.setdefault(column.name, set()).add(cell)
             self._missing.add(cell)
             return self._instead
 

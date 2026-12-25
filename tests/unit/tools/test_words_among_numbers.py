@@ -93,8 +93,7 @@ def test_the_words_themselves_can_be_asked_for(ask: Ask, sql: str, right: str) -
 def test_a_word_is_not_the_lowest_price(ask: Ask) -> None:
     answer = ask(_PLAIN, "SELECT item FROM data ORDER BY to_number(price) LIMIT 1")
 
-    assert answer.startswith("d")
-    assert "NULLS LAST" in answer
+    assert "Write to_number(price) NULLS LAST" in answer
     right = "SELECT item FROM data ORDER BY to_number(price) NULLS LAST LIMIT 1"
     assert ask(_PLAIN, right).startswith("e")
 

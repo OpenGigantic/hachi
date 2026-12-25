@@ -180,11 +180,11 @@ def test_the_same_word_in_most_cells_is_no_reason_to_compare_letters(ask: Ask) -
     assert ask("id,due\n" + notes, sql) == "0 / 1 / 2 / 3 / 4 / 5 / 6"
 
 
-def test_the_texts_without_a_date_come_first_with_a_remark(ask: Ask) -> None:
+def test_the_texts_without_a_date_dont_come_first(ask: Ask) -> None:
     """The oldest bill isn't the one whose date is still open."""
     text = "id,due\n1,28.02.2026\n2,TBD\n3,01.02.2026\n"
     answer = ask(text, "SELECT id FROM data ORDER BY to_date(due) LIMIT 1")
-    assert answer.endswith("ORDER BY puts them first. Write NULLS LAST behind it.")
+    assert "Write to_date(due) NULLS LAST" in answer
     last = ask(text, "SELECT id FROM data ORDER BY to_date(due) NULLS LAST LIMIT 1")
     assert last == "3 / to_date found no date in 'TBD'."
 

@@ -16,6 +16,7 @@ from hachi.tools._amounts import AmountReader
 from hachi.tools._compound_questions import find_compounds
 from hachi.tools._date_questions import find_misread_dates
 from hachi.tools._dates import DateReader
+from hachi.tools._empty_cells_first import find_empty_cells_first
 from hachi.tools._file_table import (
     choose_kind,
     find_tables,
@@ -420,7 +421,12 @@ class _Desk:
 
     def compare_answers(self, finding: Finding) -> str:
         """Return what to change if SQLite compares amounts or dates letter by letter."""
-        checks = (find_lost_values, find_misread_dates, find_words_among_dates)
+        checks = (
+            find_lost_values,
+            find_misread_dates,
+            find_words_among_dates,
+            find_empty_cells_first,
+        )
         finding = replace(finding, sql=stop_the_clock(finding.sql, datetime.now(UTC)))
         return next(filter(None, (self._compare(finding, find) for find in checks)), "")
 
