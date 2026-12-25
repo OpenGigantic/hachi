@@ -202,6 +202,9 @@ class AppleSpeechTranscriber:
 class AppleSpeechListener:
     """Live Swabble-style wake-word / push-to-talk NDJSON listener over subprocess pipes."""
 
+    _process: subprocess.Popen[bytes]
+    _closed: bool
+
     def __init__(self, config: AppleSpeechConfig) -> None:
         if sys.platform != "darwin":
             raise AppleSpeechError(
