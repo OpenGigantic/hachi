@@ -468,6 +468,41 @@ def test_a_fact_in_other_words_can_be_forgotten_too(
     assert "something else" not in answer
 
 
+@pytest.mark.parametrize(
+    ("forgotten", "other"),
+    [
+        ("User flies from Rome to Paris.", "User flies from Paris to Rome."),
+        ("Ann is the boss of Ben.", "Ben is the boss of Ann."),
+        ("Ann owes Ben money.", "Ben owes Ann money."),
+    ],
+)
+def test_the_opposite_in_the_same_words_stays(stores: Stores, forgotten: str, other: str) -> None:
+    """BB-876: it counted as the same fact, and went with the forgotten one."""
+    said = _say(stores, "Rome to Paris, and Paris to Rome. Ann, Ben, and money.")
+    _learn(said, "gone", forgotten)
+    _learn(said, "kept", other)
+
+    gone = forget_fact(stores, "profile:gone")
+
+    assert gone is not None
+    assert gone.copies == ()
+    assert gone.left == {"profile:kept": other}
+
+
+def test_a_message_with_a_longer_word_is_not_taken_back(stores: Stores) -> None:
+    """BB-875: "cat" is in "vacation", so the message about it was forgotten too."""
+    said = _say(stores, "My cat is called Tea.")
+    _learn(said, "cat", "User's cat is called Tea.")
+    _say(stores, "On vacation, someone called the team.")
+    for number in range(8):
+        _say(stores, f"Note number {number} about the garden.")
+
+    gone = forget_fact(stores, "profile:cat")
+
+    assert gone is not None
+    assert gone.repeats == ()
+
+
 def test_the_same_fact_from_another_message_is_named(stores: Stores) -> None:
     """BB-868: it stayed, and nobody was told."""
     first = _say(stores, "My locker code is 7781.")

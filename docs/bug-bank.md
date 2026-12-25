@@ -9188,7 +9188,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   A column with units of one kind sorts by its value, `to_number(weight, 'kg')` converts, and `unit_of` returns the unit.
   A question that would add up different units is refused with the call that works.
 - Avoid: When a rule covers some forms of a value, measure the forms next to it, and keep what isn't in a list as it was.
-- Locked by: `test_amounts_with_one_unit_go_by_their_value`, `test_units_of_the_same_kind_are_converted`, `test_different_units_are_not_added_up`, `test_different_currencies_get_a_total_each`, and `test_texts_with_a_number_stay_texts`.
+- Locked by: `test_amounts_with_one_unit_go_by_their_value`, `test_units_of_the_same_kind_are_converted`, `test_different_units_are_not_added_up`, `test_different_currencies_get_a_total_each`, `test_units_that_a_question_removes_itself_are_not_added_up`, and `test_texts_with_a_number_stay_texts`.
 
 ### BB-874: A comparison of a calculated number with one in quotes found nothing
 
@@ -9197,3 +9197,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Such a question is refused, and the refusal says to leave out the quotes.
 - Avoid: An empty answer is an answer too, so check that it isn't the only one that the question can have.
 - Locked by: `test_a_number_is_not_compared_with_one_in_quotes`.
+
+### BB-875: Forgetting a cat took back messages about a vacation
+
+- Symptom: After "User has a cat." was forgotten, "User is on vacation in May." was listed as similar, and to be deleted.
+  A message that only had "vacation" and "team" in common with a fact about a cat called Tea wasn't used any more.
+- Root cause: `find_words` looked for the first letters of a word anywhere in the text, also in the middle of another word.
+- Fix: A word of up to five letters only counts at the start of a word, and a number or a word of up to three letters only as a whole word or a plural.
+  A longer one still counts inside another word, as in the German "Nussallergie".
+- Avoid: A few letters are in many words that have nothing to do with each other, so don't compare words by a part of the text.
+- Locked by: `test_a_short_word_is_not_found_inside_another_one`, `test_a_word_is_found_in_another_form`, and `test_a_message_with_a_longer_word_is_not_taken_back`.

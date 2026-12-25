@@ -38,6 +38,9 @@ _LETTERS_IN_PIECE = 3
 # A pasted document can hold thousands of words. The first and last ones hold the request.
 _MAX_TERMS = 64
 
+_LEAST_LETTERS = 4  # What is left of a word when its other forms are looked for.
+_LEAST_LETTERS_INSIDE = 6  # Those of a word that is also looked for inside other words.
+
 # Words too common to tell texts apart. A query made only of these finds nothing.
 _STOPWORDS = frozenset(
     {
@@ -167,12 +170,28 @@ def find_words(text: str, words: Iterable[str]) -> list[str]:
         words: Lowercase words, as :func:`read_words` returns them.
     """
     lowered = text.lower()
-    return [word for word in words if _stem(word) in lowered]
+    return [word for word in words if _holds(lowered, word)]
+
+
+def _holds(text: str, word: str) -> bool:
+    """Return whether a lowercase text has a form of *word*.
+
+    A long word also counts inside another one, such as "allergy" in the German "Nussallergie".
+    A short one doesn't, because "cat" is in "vacation" (BB-875).
+    """
+    if _UNSPACED.search(word):
+        return word in text
+    if len(word) >= _LEAST_LETTERS_INSIDE and word[: max(5, len(word) - 3)] in text:
+        return True
+    is_whole = len(word) < _LEAST_LETTERS or word.isdigit()
+    ending = r"(?:e?s)?(?![^\W_])" if is_whole else ""
+    start = re.escape(word if is_whole else _stem(word))
+    return bool(re.search(rf"(?<![^\W_]){start}{ending}", text))
 
 
 def _stem(word: str) -> str:
-    """Shorten a word, which then also finds its other forms, such as "moved" for "moving"."""
-    return word[: max(4, len(word) - 3)]
+    """Shorten a word, which then also finds its other forms, such as "allergic" for "allergy"."""
+    return word[: max(_LEAST_LETTERS, len(word) - 3)]
 
 
 def _split_word(word: str) -> Iterator[str]:
