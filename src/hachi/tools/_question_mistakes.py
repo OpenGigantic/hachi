@@ -10,6 +10,7 @@ from hachi.tools._amount_questions import find_wrong_amounts
 from hachi.tools._file_table import quote
 from hachi.tools._line_questions import find_split_table
 from hachi.tools._parts_of_amounts import find_cut_clock
+from hachi.tools._quoted_texts import read_quoted_texts
 from hachi.tools._unit_sums import find_mixed_sum
 
 if TYPE_CHECKING:
@@ -30,6 +31,11 @@ _NO_TYPE = (
     "SQLite has no type for dates, so CAST(... AS {kind}) gives only the number in front, such as "
     "2026. Use {better} instead."
 )
+_NO_MODIFIER = (
+    "{text!r} isn't a modifier that {function}(...) knows, so it gives no value for any date. "
+    "Leave it out. For another form of the date, use strftime('%d.%m.%Y', ...)."
+)
+_TAKES_MODIFIERS = frozenset({"date", "time", "datetime", "julianday", "unixepoch"})
 _IN_PLACE_OF_A_CAST = {"DATE": "date(to_date(...))", "TIME": "time(to_date(...))"}
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _PART = (
@@ -70,7 +76,8 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
         kind = cast[1].upper()
         better = _IN_PLACE_OF_A_CAST.get(kind, "to_date(...)")
         return _NO_TYPE.replace("{kind}", kind).replace("{better}", better)
-    if mistake := find_number_in_quotes(finding.sql, finding.amounts):
+    mistake = _find_unknown_modifier(db, finding.sql)
+    if mistake := mistake or find_number_in_quotes(finding.sql, finding.amounts):
         return mistake
     for compound in finding.compounds:
         if mixed := compound.find_mixed_kinds(db):
@@ -79,4 +86,16 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
                 conversion += " for numbers and amounts, or CAST(... AS TEXT) for codes,"
             message = _MIXED_KINDS.replace("{conversion}", conversion)
             return message.replace("{column}", quote(mixed.column))
+    return ""
+
+
+def _find_unknown_modifier(db: sqlite3.Connection, sql: str) -> str:
+    """Return why a call such as ``datetime(due, 'yyyy-mm-dd')`` has no value, or nothing."""
+    for each in read_quoted_texts(sql):
+        if each.inside not in _TAKES_MODIFIERS or each.before != ",":
+            continue
+        # Some are only for a number of seconds.
+        ask = f"SELECT COALESCE({each.inside}('2026-01-01', ?1), {each.inside}(1767225600, ?1))"  # noqa: S608 (a known function)
+        if db.execute(ask, (each.text,)).fetchone() == (None,):
+            return _NO_MODIFIER.format(text=each.text, function=each.inside)
     return ""

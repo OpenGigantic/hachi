@@ -9873,3 +9873,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Beside `'%Y-%m'`, a date in the question is compared by its month, so `2026-03` is right and `03/2026` is sent back.
 - Avoid: Follow each advice literally in a test, with the question that a person would ask most often.
 - Locked by: `test_a_month_is_compared_with_a_month` and `test_a_month_in_another_form_is_not_overlooked` in `tests/unit/tools/test_months_in_questions.py`.
+
+### BB-936: The five newest orders were the first five of the file
+
+- Symptom: sarvam-105b saved "the 5 most recent orders" as a file, and they were the first five rows.
+- Root cause: It sorted by `datetime(..., 'yyyy-mm-dd')`.
+  SQLite takes a second value for a modifier such as `'+7 days'`, and gives no value at all for one that it doesn't know.
+  So nothing was sorted, and nothing said so.
+- Fix: `query_file` tries each modifier once, and refuses one that gives no value.
+- Avoid: Where a function answers a mistake with a missing value, look for the mistake before the question runs.
+- Locked by: `test_a_form_is_no_modifier` and `test_modifiers_are_no_mistake` in `tests/unit/tools/test_unknown_modifiers.py`.

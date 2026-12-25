@@ -24,7 +24,7 @@ def _table(cells: tuple[str, ...]) -> str:
 @pytest.mark.parametrize("cells", [_DAY_FIRST, _MONTH_FIRST, _SORTABLE, _MIXED])
 @pytest.mark.parametrize("month", ["= '2026-03'", "IN ('2026-03', '2026-05')", "LIKE '2026-03'"])
 def test_a_month_is_compared_with_a_month(ask: Ask, cells: tuple[str, ...], month: str) -> None:
-    """BB-937: that was refused with the advice to write '2026-03-01', which finds nothing."""
+    """BB-935: that was refused with the advice to write '2026-03-01', which finds nothing."""
     sql = f"SELECT COUNT(*) FROM data WHERE strftime('%Y-%m', to_date(due)) {month}"
 
     assert ask(_table(cells), sql) == "2"
