@@ -44,6 +44,11 @@ _CAN_BE_BOTH = (
     "{name} has times, and {time} can be one of them or a number of hours. Write {better} for the "
     "time, or {other} for {time} hours."
 )
+_IS_A_TIME_OR_HOURS = (
+    "{name} has times, and {time} can be {clock} or a number of hours. Use "
+    "to_number({name}, 'h:mm') there, and compare it with to_number('{clock}', 'h:mm') for the "
+    "time, or with {time} for the hours."
+)
 _HAS_ITS_FORM = (
     "The times in {name} are written like {cell}, and SQLite compares {time} with them in another "
     "way. Write {better} there, and each other time in the same form."
@@ -117,7 +122,7 @@ _MAKES_A_NUMBER = re.compile(  # Of a text such as REPLACE(x, ' Uhr', '').
 _QUOTED_NAME = re.compile(r'"[^"]*"')
 _HAS_A_POINT = re.compile(r"(?<![0-9.])[0-9]{1,2}\.[0-5][0-9](?![0-9.])")
 _ADDS = re.compile(r"[-+]")
-_A_CLOCK = re.compile(r"\s*[0-2]?[0-9]:[0-5][0-9](?::00)?\s*(?:uhr)?\s*", re.IGNORECASE)
+_A_CLOCK = re.compile(r"\s*[0-2]?[0-9][:.][0-5][0-9](?::00)?\s*(?:uhr)?\s*", re.IGNORECASE)
 _READS_A_TIME = (
     r"\b(?:time\s*\(|strftime\s*\(\s*'_*'\s*,)\s*(?:{name})|"
     rf"\bto_number\s*\(\s*(?:{{name}})\s*,\s*'_{{{len(HOURS_FIRST)}}}'"
@@ -151,7 +156,13 @@ class _Mark(NamedTuple):
     @property
     def is_as_written(self) -> bool:
         """Whether half past seven is 7.30 there, and not 7.5."""
-        return self.kind != _HOURS and not (self.column.clocks.has_word or self.column.gets_colons)
+        return self.kind != _HOURS and not (self.column.clocks.has_word or _has_colons(self.column))
+
+
+def _has_colons(column: Column) -> bool:
+    """Return whether all times of a column have a colon in the table."""
+    clocks = column.clocks
+    return column.gets_colons or (column.is_amount and clocks.can_be and clocks.signs == {":"})
 
 
 def find_misread_clocks(
@@ -168,7 +179,7 @@ def find_misread_clocks(
     Raises:
         sqlite3.Error: If one of the answers takes too long.
     """
-    clocks = [each for each in _find_clocks(finding) if not each.gets_colons]
+    clocks = [each for each in _find_clocks(finding) if not _has_colons(each)]
     return _compare(db, other, _Times(clocks, finding), limit)
 
 
@@ -191,7 +202,7 @@ def find_misread_lengths(
     """
     clocks = _find_clocks(finding)
     if not _ADDS.search(_NOT_NAMES.sub("", finding.sql)):
-        clocks = [each for each in clocks if each.gets_colons]
+        clocks = [each for each in clocks if _has_colons(each)]
     return _compare(db, other, _Times(clocks, finding, keeps_lengths=True), limit)
 
 
@@ -204,7 +215,7 @@ def _find_clocks(finding: Finding) -> list[Column]:
         each
         for each in columns
         if each.has_pointed_clocks
-        or (each.gets_colons and has_a_point)
+        or (has_a_point and _has_colons(each))
         or each.name.lower() in asked
     ]
 
@@ -243,7 +254,9 @@ def _find_asked_times(finding: Finding, columns: list[Column]) -> set[str]:
             continue
         names = [name for name, inside in find_meanings(finding, [column]).items() if inside]
         pattern = _READS_A_TIME.replace("{name}", "|".join(map(write_pattern, names)))
-        is_asked = any(each.name in names for each in texts)
+        # Among 7:15 and 8.30, a '9.45' is a time, too. Among 7.15 and 8.30, it can be a number.
+        signs = ":." if ":" in column.clocks.signs else ":"
+        is_asked = any(each.name in names and set(signs) & set(each.text) for each in texts)
         if is_asked or re.search(pattern, code, re.IGNORECASE):
             found.add(column.name.lower())
     return found
@@ -334,14 +347,14 @@ class _Times:
         """Return what ``to_number`` gives for a cell, and note that this is still a time."""
         mark = self._find_mark(value)
         number = self.finding.amounts.to_number(self.find_cell(value), *ways)
-        if mark and (HOURS_FIRST in ways or mark.column.gets_colons):
+        if mark and (HOURS_FIRST in ways or _has_colons(mark.column)):
             self.hours.setdefault(number, mark.column)
             return number
         if not mark or ways or not isinstance(number, (int, float)):
             return number
         kind = _HOURS if mark.column.clocks.has_word else _AS_WRITTEN
         # Behind to_number, 8.1 for 08.10 looks like a number of hours.
-        is_other = round(number * 60) != round(mark.hours * 60)
+        is_other = not math.isclose(number, mark.hours)
         shown = f"@{mark.hours:.6g}" if is_other else f"{number:.12g}"
         return self._mark(_Mark(mark.column, number, shown, mark.hours, kind))
 
@@ -392,9 +405,13 @@ class _Times:
         if len(minutes) != len("30"):
             return number  # 7.5 are hours.
         if mark and mark.is_as_written:
-            if isinstance(mark.cell, str):
+            can_be_hours = mark.kind == _AS_WRITTEN and not seems_a_clock(written)
+            if can_be_hours:
+                shown = written.replace(".", ":")
+                self._note(_IS_A_TIME_OR_HOURS, column, time=written, clock=shown)
+            elif isinstance(mark.cell, str):
                 self._note(_HAS_ITS_FORM, column, time=written, better=like_the_cells)
-            return clock
+            return number if can_be_hours else clock
         if not seems_a_clock(written) and (not mark or clock == number):
             return number
         self._note_other_hours(written, column, like_the_cells if mark else "")

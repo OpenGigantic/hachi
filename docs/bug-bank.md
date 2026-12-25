@@ -10855,3 +10855,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: If only the hours are unclear, these cells are empty, as among other amounts.
 - Avoid: When a column gets another kind, go through everything that asks for its kind.
 - Locked by: `tests/unit/tools/test_gaps_among_times.py`.
+
+
+### BB-1025: A shift that begins at 11:30 wasn't among those until 11.30
+
+- Symptom: `Start <= '11.30'` left out 11:30 without a word, and `to_number(Start) < 8.25` found 8:15 in a column with `08.15`, although 8.25 was the number that the tool itself had named for a quarter past eight.
+- Root cause: The check for a point beside times looked only at columns whose point becomes a colon in the table, and not at those with a colon in the file.
+  A number such as 8.25 beside `08.15` always counted as 25 past eight.
+- Fix: Every column of times with a colon is checked if the question writes a point.
+  In a column with both signs, a text such as `'10.30'` is a time.
+  If 8.25 can be a time or hours, and the answers differ, the question has to say which.
+- Avoid: Put each number that the tool recommends into the question, and look at what it finds.
+- Locked by: `tests/unit/tools/test_a_point_beside_times.py`.
