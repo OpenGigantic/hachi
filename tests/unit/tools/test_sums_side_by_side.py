@@ -46,10 +46,15 @@ _READ = "to_number(Weight)"
             f"(SELECT AVG({_READ}) AS s FROM data WHERE Kind = 'B') y",
             "375 | 3500",
         ),
+        (
+            f"SELECT SUM(CASE WHEN Note = 'x' THEN {_READ} END), "
+            f"SUM(CASE WHEN Note = 'y' THEN {_READ} END) FROM data WHERE Kind = 'B'",
+            "2000 | 5000",
+        ),
     ],
 )
 def test_two_sums_in_their_own_units_are_converted(ask: Ask, sql: str, rows: str) -> None:
-    assert "Use to_number(Weight, 'g'), which converts all of them." in ask(_GOODS, sql)
+    assert "Use to_number(Weight, 'g'), which converts all of them" in ask(_GOODS, sql)
     assert ask(_GOODS, sql.replace(_READ, "to_number(Weight, 'g')")) == rows
 
 
@@ -79,16 +84,6 @@ def test_a_column_that_is_only_passed_on_shows_no_unit(ask: Ask, inner: str) -> 
             "WITH c AS (SELECT Weight AS w, unit_of(Weight) AS u FROM data) "
             "SELECT u, SUM(to_number(w)) FROM c GROUP BY u",
             "g | 750 / kg | 7",
-        ),
-        (
-            f"SELECT SUM(CASE WHEN Kind = 'A' THEN {_READ} / 1000 END) AS a, "
-            f"SUM(CASE WHEN Kind = 'B' THEN {_READ} END) AS b FROM data",
-            "0.75 | 7",
-        ),
-        (
-            f"SELECT SUM(CASE WHEN Note = 'x' THEN {_READ} END), "
-            f"SUM(CASE WHEN Note = 'y' THEN {_READ} END) FROM data WHERE Kind = 'B'",
-            "2 | 5",
         ),
     ],
 )

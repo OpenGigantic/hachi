@@ -234,6 +234,7 @@ class _Copy:
         cells: A cell for each number in the copy. The number for ``2 kg`` is in milligrams there
             if another column has grams.
         other_cells: The other cells for the same number, such as ``2000 g``.
+        sizes: The numbers from columns with several units, where 2 for ``2 kg`` misleads.
         is_unclear: Whether the question asked for the number of a cell that has two.
     """
 
@@ -243,13 +244,15 @@ class _Copy:
     words: set[str] = field(default_factory=set)
     cells: dict[Value, str] = field(default_factory=dict)
     other_cells: dict[Value, set[str]] = field(default_factory=dict)
+    sizes: set[Value] = field(default_factory=set)
     is_unclear: bool = False
 
     def to_number(self, value: Value) -> Value:
         """Return what ``to_number`` gives for the cell that a number in the copy stands for."""
         if not isinstance(value, (int, float)):
             return self.amounts.to_number(value)
-        if value not in self.cells:
+        if value in self.sizes or value not in self.cells:
+            self.is_unclear = self.is_unclear or (value in self.sizes and value in self.cells)
             return value
         cells = {self.cells[value], *self.other_cells.get(value, ())}
         numbers = {self.amounts.find_number(cell) for cell in cells}
@@ -260,14 +263,17 @@ class _Copy:
     def find_change(self, column: Column) -> Change | None:
         """Return what to write for the cells of a column, or None if it stays as it is."""
         is_number = any(column is each for each in self.numbers)
-        return ("REAL", self._read) if is_number else None
+        has_units = is_number and len(column.writing.known_units) > 1
+        return ("REAL", partial(self._read, has_units=has_units)) if is_number else None
 
-    def _read(self, cell: Value) -> Value:
+    def _read(self, cell: Value, *, has_units: bool) -> Value:
         number = _find_number(cell, self.amounts)
         if isinstance(number, str) and not any(map(str.isdigit, number)):
             self.words.add(number)
             return number if self.keeps_words else None
-        if isinstance(cell, str) and self.cells.setdefault(number, cell) != cell:
+        if has_units:
+            self.sizes.add(number)
+        elif isinstance(cell, str) and self.cells.setdefault(number, cell) != cell:
             self.other_cells.setdefault(number, set()).add(cell)
         return number
 

@@ -73,12 +73,15 @@ def test_groups_with_their_own_units_are_converted(
             "END) FROM data GROUP BY item ORDER BY item",
             "Rice | 7000 / Salt | 1000 / Tea | 750",
         ),
-        (
-            "SELECT item, SUM(to_number(weight)) FROM data WHERE item <> 'Tea' GROUP BY item "
-            "ORDER BY item",
-            "Rice | 7 / Salt | 1",
-        ),
     ],
 )
 def test_groups_with_a_unit_that_shows_are_left_alone(ask: Ask, sql: str, rows: str) -> None:
     assert ask(_GOODS, sql) == rows
+
+
+def test_groups_in_one_unit_are_converted_with_the_others(ask: Ask) -> None:
+    """The unit isn't in the answer, so 7 could be grams just as well."""
+    sql = "SELECT item, SUM({}) FROM data WHERE item <> 'Tea' GROUP BY item ORDER BY item"
+
+    assert "Use to_number(weight, 'kg')" in ask(_GOODS, sql.format("to_number(weight)"))
+    assert ask(_GOODS, sql.format("to_number(weight, 'kg')")) == "Rice | 7 / Salt | 1"

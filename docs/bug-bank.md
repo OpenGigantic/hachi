@@ -10929,3 +10929,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The number is only converted if nothing is calculated beside `to_number`.
 - Avoid: The unit of a column says nothing about a number that was calculated from it.
 - Locked by: `tests/unit/tools/test_units_in_quotes.py`.
+
+
+### BB-1043: 7 kg and 500 g were added up as 507
+
+- Symptom: `SELECT Kind, SUM(to_number(Weight)) AS weight FROM data GROUP BY Kind` answered with 1500 for one kind in grams and 7 for another one in kilograms.
+  `SUM(DISTINCT to_number(Weight))` gave 1507.
+- Root cause: BB-1000 made the second answer count `to_number(Weight)` as it is written.
+  That was meant for a column of hours beside another one with minutes, and it also hid several units in one column.
+  The other check for sums reads the question, and doesn't see each way to write one.
+- Fix: For a column with more than one unit, the second answer has the sizes again.
+  A sum over cells that happen to have one unit is then converted, too.
+- Avoid: A change for one kind of column has to leave the other kinds as they were.
+- Locked by: `tests/unit/tools/test_mixed_units_stay_sizes.py`, `tests/unit/tools/test_groups_in_two_units.py`, and `tests/unit/tools/test_sums_side_by_side.py`.
