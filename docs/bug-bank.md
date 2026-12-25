@@ -10549,3 +10549,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The description of such a column names a time as it is in the file, and how to get hours.
 - Avoid: If Hachi can't tell what a value means, say so where the value is described, and not only when a question goes wrong.
 - Locked by: `test_the_description_says_that_these_can_be_times` in `tests/unit/tools/test_lengths_of_shifts.py`.
+
+### BB-997: The advice about spellings named a column that the question only had in quotes
+
+- Symptom: For `CASE WHEN winner = home THEN 'home' ELSE 'away' END`, the advice was to use `LOWER` for `away`, too.
+- Root cause: Whether a question has a column was looked up in its whole text, with the texts in quotes.
+- Fix: The texts in quotes are left out first.
+- Avoid: Look for names in the code of a question, not in its texts.
+- Locked by: `test_a_column_that_is_only_a_text_is_not_named` in `tests/unit/tools/test_advice_for_spellings.py`.

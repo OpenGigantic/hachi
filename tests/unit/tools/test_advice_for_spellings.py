@@ -26,6 +26,12 @@ def test_each_column_of_a_list_is_named(ask: Ask) -> None:
     assert ask(_GAMES, small) == "3"
 
 
+def test_a_column_that_is_only_a_text_is_not_named(ask: Ask) -> None:
+    where = "SELECT SUM(CASE WHEN winner = home THEN 1 WHEN 'away' > '' THEN 0 END) FROM data"
+
+    assert "Use LOWER(home) and LOWER(winner) to take them" in ask(_GAMES, where)
+
+
 def test_a_column_with_other_texts_is_not_named(ask: Ask) -> None:
     table = "id,name,boss,team\n1,Ann,,red\n2,Bo,ANN,blue\n3,Cy,ann,red\n"
     joined = "SELECT b.name, b.team FROM data AS a JOIN data AS b ON b.boss = a.name"

@@ -125,6 +125,7 @@ class _Spellings:
     def __init__(self, sql: str, *, is_shared: bool) -> None:
         self.example: tuple[str, str, str] | None = None
         self._sql = sql
+        self._code = _QUOTED.sub("''", sql).lower()
         self._is_shared = is_shared
         self._first: dict[tuple[str, str], str] = {}
         self._columns: dict[tuple[str, str], dict[str, str]] = {}  # The ones that have a text.
@@ -132,7 +133,7 @@ class _Spellings:
 
     def has(self, column: Column) -> bool:
         """Return whether a question names a column of texts."""
-        return _holds_texts(column) and column.name.lower() in self._sql.lower()
+        return _holds_texts(column) and column.name.lower() in self._code
 
     def _find_key(self, column: str, text: str) -> tuple[str, str]:
         return "" if self._is_shared else column.lower(), write_small(text)
