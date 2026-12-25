@@ -16,9 +16,9 @@ from hachi.tools._line_questions import find_split_table
 from hachi.tools._parts_of_amounts import find_cut_clock
 from hachi.tools._quoted_texts import read_quoted_texts
 from hachi.tools._select_items import WORD
+from hachi.tools._sorted_places import find_sorted_places
 from hachi.tools._truth_values import find_truth_value
 from hachi.tools._unit_sums import find_mixed_sum
-from hachi.tools._written_dates import find_dates_out_of_order, is_put_in_order
 
 if TYPE_CHECKING:
     import sqlite3
@@ -97,8 +97,6 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
     mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
     mistake = mistake or find_cut_clock(finding.sql, columns)
-    names = {column.name.lower() for column in columns}
-    mistake = mistake or find_dates_out_of_order(finding.sql, names)
     if mistake := mistake or find_wrong_amounts(db, finding.sql, columns, finding.amounts):
         return mistake
     code = _NOT_NAMES.sub("''", finding.sql)
@@ -175,9 +173,9 @@ def _find_code_without_quotes(finding: Finding) -> str:
                 rf"{number}\s*[<>=!]+\s*{name}",
             )
             cast = rf"\bcast\s*\(\s*{name}\s+as\s+(?:real|float|double|decimal|numeric)[^()]*\)"
-            for each in re.finditer(cast, code, re.IGNORECASE):
-                if is_put_in_order(code, *each.span()):
-                    return _IS_NO_NUMBER.format(name=show_name(column.name))
+            sorted_ones = {finding.sql[slice(*place)] for place in find_sorted_places(finding.sql)}
+            if any(re.fullmatch(cast, each, re.IGNORECASE) for each in sorted_ones):
+                return _IS_NO_NUMBER.format(name=show_name(column.name))
             searches = (re.search(use, code, re.IGNORECASE | re.DOTALL) for use in uses)
             if found := next(filter(None, searches), None):
                 return _NOT_IN_QUOTES.format(

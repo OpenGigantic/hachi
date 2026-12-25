@@ -10211,7 +10211,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: `strftime` gives texts, and only a form that begins with the year has the order of the days.
   The check for dates in another form took a new name for the written date everywhere, but `WHERE` only knows the column if both have the same name.
 - Fix: A question that sorts, compares, or takes the largest of such texts is sent back with `date(due)` as the way to do it.
-  Whether a name stands for the column or the written date depends on the brackets of its `SELECT`.
+  At first, the words of the question decided whether it does that (see BB-981).
 - Avoid: Check what a question does with the values that it makes itself, and not only with those of the file.
 - Locked by: `test_written_dates_are_not_sorted`, `test_written_dates_are_not_compared`, `test_the_last_written_date_is_not_asked_for`, `test_a_condition_beside_the_new_name_is_about_the_column`, `test_written_dates_can_be_shown_and_found`, and `test_the_advice_is_right_for_dates_that_have_that_form_in_the_file` in `tests/unit/tools/test_written_dates.py`.
 
@@ -10232,8 +10232,9 @@ The agent pays far more attention to a comment beside the function than to a doc
   `pos IN (1.10)` and `CASE pos WHEN 1.10` found the row of 1.1, and `CAST(version AS REAL)` made 3.1 of 3.10.
 - Root cause: The order by parts belongs to the column, and SQLite forgets it behind a function.
   The check for numbers without quotes only knew the signs for comparing.
-- Fix: Hachi runs the question again with `COLLATE parts` behind each result that is sorted or compared.
+- Fix: Hachi runs the question again with the order by parts behind each value that is sorted or compared.
   If the answer is another one, the question is sent back with the place where that is missing.
+  At first, that only covered names and the results of `MAX` and `MIN` (see BB-981).
   Numbers without quotes are also found in `IN` and `CASE`, and `CAST` as a number where the order matters.
 - Avoid: If a column has a rule of its own, try it behind functions, new names, and inner `SELECT`.
   An independent calculation on random questions finds what examples miss.
@@ -10355,3 +10356,20 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't decide from the text of a question whether a doubt matters.
   Answer it in both ways, and ask only if the answers differ.
 - Locked by: `test_each_way_to_calculate_with_times_is_found`, `test_a_time_in_another_form_is_compared`, `test_a_word_in_some_cells_counts_for_all`, `test_a_question_that_is_right_with_a_word_is_answered`, `test_the_letters_of_a_time_are_those_of_the_file`, `test_a_time_is_compared_with_the_planned_one`, `test_a_column_can_be_called_end`, `test_few_cells_can_be_enough`, and `test_prices_of_a_day_stay_prices` in `tests/unit/tools/test_pointed_clocks.py`.
+
+### BB-981: Behind CASE, version 3.9 was above 3.10
+
+- Symptom: `MAX(CASE WHEN team = 'red' THEN version END)`, `MAX(REPLACE(version, 'v', ''))`, and `(SELECT MAX(version) ...) > '3.9'` went by letters, without a word.
+  So did dates that a question puts together, as in `strftime('%d.%m', due) || '.' || strftime('%Y', due)`.
+  For `WITH t AS (SELECT ..., strftime('%d.%m.%Y', due) AS due ...)`, the advice was to sort by `date(due)`, which is empty for such a text, so the order was that of the file.
+  `ORDER BY MAX(version) OVER (PARTITION BY team)` was refused because of a mistake that only the question of the check had.
+  `strftime('%d.%m.%Y', d.due) AS d ... ORDER BY d.due` was refused, although it sorts by the column.
+- Root cause: The checks of BB-968 and BB-970 looked in the text of the question for the ways to lose an order that they knew.
+- Fix: `find_lost_orders` runs the question again with a function of its own at each place where SQLite sorts or compares.
+  The function sees the two texts that arrive there, and knows the order of versions and of written dates.
+  A place counts for versions only if each text there is a version of the file or a part of one, because a room can be 1.10, too.
+  SQLite's functions for dates are watched in the same way, so `date(due)` for a written date is found.
+  In 5,400 random questions with a version or a written date, 1,761 answers were wrong without a word before, and none is now.
+- Avoid: Look at the values where they are used instead of guessing from the text of a question where they come from.
+  Try the advice of a message with the question that caused it.
+- Locked by: `test_each_place_where_the_order_matters_is_found`, `test_other_texts_with_points_are_no_versions`, and `test_the_column_with_the_lost_order_is_named` in `tests/unit/tools/test_order_of_codes.py`, and `test_dates_that_are_put_together_are_not_sorted`, `test_the_advice_for_an_inner_select_is_right`, `test_the_column_itself_can_be_sorted_beside_a_written_date`, and `test_the_days_of_two_columns_can_be_sorted` in `tests/unit/tools/test_written_dates.py`.

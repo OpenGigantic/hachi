@@ -10,28 +10,100 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from hachi.tools._amount_conditions import write_pattern
-from hachi.tools._select_items import find_ordered_items, unquote
+from hachi.tools._select_items import WORD, unquote
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Iterable
 
-_IS_OUT_OF_ORDER = (
-    "strftime({form!r}, ...) gives texts, and SQLite sorts and compares them letter by letter, so "
-    "{earlier!r} comes after {later!r}. Show them, but sort and compare by date({value})."
-)
 _EARLIER, _LATER = datetime(2024, 12, 24, tzinfo=UTC), datetime(2025, 4, 2, tzinfo=UTC)
 _IN_BRACKETS = r"(?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*"
 _CALL = re.compile(
     rf"\bstrftime\s*\(\s*'(?P<form>[^']*)'\s*,\s*(?P<value>{_IN_BRACKETS})\)", re.IGNORECASE
 )
-_NEW_NAME = re.compile(r"\s+as\s+(\w+|\"[^\"]+\"|`[^`]+`|\[[^\]]+\])", re.IGNORECASE)
-_ENDS_WITH_THE_YEAR = re.compile(r"[^%]*%[^Yy].*%[Yy]", re.DOTALL)
-_IS_SORTED = re.compile(
-    r"(?:(?<!<)[<>]=?|\b(?:min|max)\s*\(|\border\s+by\b(?:[^()]*,)?)\s*(?:\w+\.)?$", re.IGNORECASE
-)
-_IS_COMPARED = re.compile(r"\s*(?:<(?!>)|>|(?:not\s+)?between\b)", re.IGNORECASE)
+_NEW_NAME = re.compile(r"\s+(?:as\s+)?(\w+|\"[^\"]+\"|`[^`]+`|\[[^\]]+\])", re.IGNORECASE)
 _TEXTS = re.compile(r"'(?:[^']|'')*'")
+_PARTS = {  # What each letter in a form stands for: its place in the order, and its digits.
+    **dict.fromkeys("YG", (0, r"[0-9]{4}")),
+    **dict.fromkeys("yg", (0, r"[0-9]{2}")),
+    **dict.fromkeys("VWU", (1, r"[0-9]{2}")),
+    "m": (2, r"[0-9]{1,2}"),
+    "j": (2, r"[0-9]{3}"),
+    **dict.fromkeys("de", (3, r"\s?[0-9]{1,2}")),
+    **dict.fromkeys("uw", (3, r"[0-9]")),
+    **dict.fromkeys("pP", (4, r"[AaPp][Mm]")),
+    **dict.fromkeys("HkIl", (5, r"\s?[0-9]{1,2}")),
+    "M": (6, r"[0-9]{2}"),
+    "S": (7, r"[0-9]{2}"),
+    "f": (7, r"[0-9]{2}\.[0-9]{3}"),
+}
+_SHORT_FORMS = {"%F": "%Y-%m-%d", "%T": "%H:%M:%S", "%R": "%H:%M"}
+_NOON = {"I": "12", "l": "12"}  # Twelve is the first hour of each half of a day.
+_MONTHS = 12
+
+
+@dataclass(frozen=True, slots=True)
+class DateForm:
+    """A form of dates, such as ``%d.%m.%Y``.
+
+    Attributes:
+        form: The form.
+        letters: The letters of its parts, or none if one isn't known.
+        pattern: A pattern for a text in this form, also with more behind it.
+        is_guessed: Whether the question puts the dates together. Then any sign can be between the
+            parts.
+    """
+
+    form: str
+    letters: str
+    pattern: re.Pattern[str]
+    is_guessed: bool = False
+
+    @classmethod
+    def read(cls, form: str, *, is_guessed: bool = False) -> DateForm:
+        """Read a form of ``strftime``."""
+        for short, whole in _SHORT_FORMS.items():
+            form = form.replace(short, whole)
+        letters, pattern = "", ""
+        for part in re.findall(r"%.|[^%]+", form, re.DOTALL):
+            if part[0] != "%":
+                pattern += "[-./]" if is_guessed else re.escape(part)
+            elif part[1] in _PARTS:
+                letters += part[1]
+                pattern += f"({_PARTS[part[1]][1]})"
+            else:
+                return cls(form, "", re.compile("(?!)"))
+        return cls(form, letters, re.compile(rf"{pattern}(?![./-]?[0-9])"), is_guessed)
+
+    @property
+    def is_out_of_order(self) -> bool:
+        """Whether the letters of such dates have another order than the days."""
+        places = [_PARTS[letter][0] for letter in self.letters]
+        return places != sorted(places)
+
+    @property
+    def has_a_year(self) -> bool:
+        return any(_PARTS[letter][0] == 0 for letter in self.letters)
+
+    def find_order(self, text: str) -> tuple[tuple[str, ...], str] | None:
+        """Return the parts of a date from the year on, and what is behind it, or None."""
+        found = self.pattern.match(text)
+        if not found:
+            return None
+        parts = {}
+        for letter, part in zip(self.letters, found.groups(), strict=True):
+            digits = part.strip().lower()
+            parts[_PARTS[letter][0]] = ("0" if digits == _NOON.get(letter) else digits).zfill(4)
+        return tuple(parts[place] for place in sorted(parts)), text[found.end() :]
+
+    def can_be_meant(self, texts: Iterable[str]) -> bool:
+        """Return whether none of the texts in this form has a month above 12."""
+        found = (self.pattern.match(text) for text in texts)
+        place = self.letters.index("m") + 1
+        return all(int(each[place]) <= _MONTHS for each in found if each)
+
+    def show_examples(self) -> tuple[str, str]:
+        """Return two days in this form, of which the first is earlier, but has later letters."""
+        return _EARLIER.strftime(self.form), _LATER.strftime(self.form)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,12 +115,14 @@ class WrittenDate:
         value: What is written in it, such as ``to_date(due)``.
         name: The new name in lower case, or empty.
         found: Where it is.
+        order: What the form says about the order of the dates.
     """
 
     form: str
     value: str
     name: str
     found: re.Match[str]
+    order: DateForm
 
     def is_meant_at(self, place: int, columns: Collection[str]) -> bool:
         """Return whether the name stands for the written date at a place in the question.
@@ -72,38 +146,19 @@ def read_written_dates(sql: str) -> list[WrittenDate]:
     for call in _CALL.finditer(sql):
         name = _NEW_NAME.match(sql, call.end())
         new_name = unquote(name[1]).lower() if name else ""
-        dates.append(WrittenDate(call["form"], call["value"].strip(), new_name, call))
+        form, value = call["form"], call["value"].strip()
+        dates.append(WrittenDate(form, value, new_name, call, DateForm.read(form)))
     return dates
 
 
-def find_dates_out_of_order(sql: str, columns: Collection[str]) -> str:
-    """Return what to change if a question sorts dates that it has written as ``20.03.2025``.
-
-    Args:
-        sql: The question.
-        columns: The names of the columns in its tables, in lower case.
-    """
-    starts = {start for start, _ in find_ordered_items(sql).values()}
-    for each in read_written_dates(sql):
-        if not _ENDS_WITH_THE_YEAR.match(each.form):
-            continue
-        is_sorted = each.found.start() in starts or is_put_in_order(sql, *each.found.span())
-        if is_sorted or (each.name and _sorts_by_name(sql, each, columns)):
-            earlier, later = (day.strftime(each.form) for day in (_EARLIER, _LATER))
-            return _IS_OUT_OF_ORDER.format(
-                form=each.form, earlier=earlier, later=later, value=each.value
-            )
-    return ""
-
-
-def _sorts_by_name(sql: str, date: WrittenDate, columns: Collection[str]) -> bool:
-    code = _TEXTS.sub(lambda text: "_" * len(text[0]), sql)
-    return any(
-        is_put_in_order(code, *found.span()) and date.is_meant_at(found.start(), columns)
-        for found in re.finditer(write_pattern(date.name), code, re.IGNORECASE)
-    )
-
-
-def is_put_in_order(sql: str, start: int, end: int) -> bool:
-    """Return whether the order matters for what is at a place in a question."""
-    return bool(_IS_SORTED.search(sql[:start]) or _IS_COMPARED.match(sql, end))
+def find_select(sql: str, place: int) -> int:
+    """Return where the brackets begin around the ``SELECT`` that a place belongs to, or 0."""
+    words = [word for word in WORD.finditer(sql) if word.start() < place]
+    selects = [0]
+    for number, word in enumerate(words):
+        if word[0] == "(":
+            behind = words[number + 1][0].lower() if number + 1 < len(words) else ""
+            selects.append(word.start() if behind in ("select", "with") else selects[-1])
+        elif word[0] == ")" and len(selects) > 1:
+            selects.pop()
+    return selects[-1]

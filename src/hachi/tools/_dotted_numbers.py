@@ -166,12 +166,12 @@ def compare_parts(first: str, second: str) -> int:
     """Compare two codes by their parts, for SQLite. Only the same texts are equal."""
     if first == second:
         return 0
-    one, other = (_split(first), first), (_split(second), second)
+    one, other = (split_code(first), first), (split_code(second), second)
     return (one > other) - (one < other)
 
 
 @lru_cache(maxsize=50_000)
-def _split(code: str) -> tuple[tuple[int, int, str], ...]:
+def split_code(code: str) -> tuple[tuple[int, int, str], ...]:
     """Return the parts of a code. The end of it is above a ``-rc1`` and below another part."""
     parts = re.findall(r"[0-9]+|[^0-9.]+", re.sub(r"^v(?=[0-9])", "", code.lower().strip()))
     found = []

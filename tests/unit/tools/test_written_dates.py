@@ -60,6 +60,67 @@ def test_written_dates_are_not_compared(ask: Ask, condition: str) -> None:
     assert ask(_ORDERS, "SELECT id FROM data WHERE date(due) >= '2025-03-20'") == "2 / 3"
 
 
+_PUT_TOGETHER = [
+    "strftime('%d', due) || '.' || strftime('%m', due) || '.' || strftime('%Y', due)",
+    "strftime('%d.%m', due) || '.' || strftime('%Y', due)",
+    "SUBSTR(due, 9, 2) || '.' || SUBSTR(due, 6, 2) || '.' || SUBSTR(due, 1, 4)",
+    "printf('%s/%s/%s', SUBSTR(due, 6, 2), SUBSTR(due, 9, 2), SUBSTR(due, 1, 4))",
+]
+
+
+@pytest.mark.parametrize("day", _PUT_TOGETHER)
+def test_dates_that_are_put_together_are_not_sorted(ask: Ask, day: str) -> None:
+    refused = ask(_ORDERS, f"SELECT id, {day} AS day FROM data ORDER BY day")
+
+    assert "Show them, but sort and compare by date(due)" in refused
+    sql = f"SELECT id FROM (SELECT id, {day} AS day FROM data ORDER BY date(due))"
+    assert ask(_ORDERS, sql) == _IN_ORDER
+
+
+_INNER = f"WITH t AS (SELECT id, {_DAY} AS due FROM data)"
+
+
+@pytest.mark.parametrize(
+    ("sql", "rows"),
+    [
+        (f"{_INNER} SELECT id FROM t ORDER BY due", _IN_ORDER),
+        (f"{_INNER} SELECT id FROM t ORDER BY date(due)", _IN_ORDER),
+        (f"{_INNER} SELECT id FROM t WHERE date(due) > '2025-03-05'", "2 / 3"),
+        (f"{_INNER} SELECT id FROM t WHERE due > '2025-03-05'", "2 / 3"),
+        (f"WITH t(id, due) AS (SELECT id, {_DAY} FROM data) SELECT id FROM t ORDER BY due", None),
+    ],
+)
+def test_the_advice_for_an_inner_select_is_right(ask: Ask, sql: str, rows: str | None) -> None:
+    """The advice was date(due), which is empty for a text such as 20.03.2025."""
+    refused = ask(_ORDERS, sql)
+
+    assert "sorted_day, after adding date(due) AS sorted_day to the SELECT" in refused
+    if rows:
+        inner = sql.replace("AS due FROM", "AS due, date(due) AS sorted_day FROM")
+        before, _, after = inner.rpartition("date(due)" if "t ORDER BY date" in sql else "due")
+        outer = f"{before}sorted_day{after}".replace("date(sorted_day)", "sorted_day")
+        assert ask(_ORDERS, outer) == rows
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"SELECT d.id, {_DAY.replace('due', 'd.due')} AS d FROM data d ORDER BY d.due",
+        f"WITH t AS (SELECT id, {_DAY} AS due FROM data) "
+        "SELECT d.id, t.due FROM t JOIN data d ON d.id = t.id ORDER BY d.due",
+    ],
+)
+def test_the_column_itself_can_be_sorted_beside_a_written_date(ask: Ask, sql: str) -> None:
+    assert ask(_ORDERS, sql).startswith("4 | 24.12.2024 / 1 | 05.03.2025 / 2 | 20.03.2025")
+
+
+def test_the_days_of_two_columns_can_be_sorted(ask: Ask) -> None:
+    """SQLite only takes a term that is the same as one behind SELECT."""
+    sql = f"SELECT date(due), {_DAY} FROM data UNION SELECT date(due), 'x' FROM data"
+
+    assert ask(_ORDERS, f"{sql} ORDER BY date(due) LIMIT 1") == "2024-12-24 | 24.12.2024"
+
+
 def test_the_last_written_date_is_not_asked_for(ask: Ask) -> None:
     assert "compare by date(due)" in ask(_ORDERS, f"SELECT MAX({_DAY}) FROM data")
 

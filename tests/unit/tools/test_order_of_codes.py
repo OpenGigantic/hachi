@@ -43,10 +43,59 @@ def test_the_order_of_versions_is_kept(ask: Ask, sql: str, advice: str, rows: st
     assert ask(_TOOLS, f"{before}{advice} COLLATE parts{after}") == rows
 
 
+_OF_A_TEAM = "(SELECT MAX(version) FROM data WHERE team = d.team)"
+_BY_TEAM = "MAX(version) OVER (PARTITION BY team)"
+_NOT_OLD = "MAX(version) FILTER (WHERE version <> '3.2')"
+
+
+@pytest.mark.parametrize(
+    ("sql", "advice", "rows"),
+    [
+        (
+            "SELECT MAX(CASE WHEN team < 'C' THEN version END) FROM data",
+            "CASE WHEN team < 'C' THEN version END",
+            "3.10",
+        ),
+        (
+            "SELECT MAX(IIF(team < 'C', version, '0')) FROM data",
+            "IIF(team < 'C', version, '0')",
+            "3.10",
+        ),
+        ("SELECT MAX(REPLACE(version, 'v', '')) FROM data", "REPLACE(version, 'v', '')", "3.10"),
+        ("SELECT MAX('v' || version) FROM data", "'v' || version", "v3.10"),
+        (f"SELECT tool FROM data d WHERE {_OF_A_TEAM} > '3.9'", _OF_A_TEAM, "npm / vim"),
+        (f"SELECT tool FROM data ORDER BY {_BY_TEAM} DESC, tool LIMIT 1", _BY_TEAM, "npm"),
+        (f"SELECT team FROM data GROUP BY team ORDER BY {_NOT_OLD} DESC", _NOT_OLD, "B / A / C"),
+        (
+            "SELECT tool FROM data WHERE '3.9' < CASE WHEN tool > 'a' THEN version END",
+            "CASE WHEN tool > 'a' THEN version END",
+            "npm",
+        ),
+        (f"WITH t(a, b) AS ({_LATEST}) SELECT a FROM t ORDER BY b DESC LIMIT 1", "b", "B"),
+    ],
+)
+def test_each_place_where_the_order_matters_is_found(
+    ask: Ask, sql: str, advice: str, rows: str
+) -> None:
+    """For team B, the highest version was 3.9 or 3.1, or there was a mistake near OVER."""
+    refused = ask(_TOOLS, sql)
+
+    assert f"behind it: {advice} COLLATE parts." in refused
+    before, _, after = sql.rpartition(advice)
+    assert ask(_TOOLS, f"{before}{advice} COLLATE parts{after}") == rows
+
+
 @pytest.mark.parametrize(
     ("sql", "rows"),
     [
         ("SELECT MAX(version), MIN(version) FROM data", "3.10 | 2.0"),
+        ("SELECT tool FROM data WHERE (team, version) > ('B', '3.9') ORDER BY 1", "npm / zsh"),
+        ("SELECT tool, version <> '3.9' AS n FROM data ORDER BY n, tool LIMIT 1", "git | 0"),
+        (
+            "SELECT tool, COUNT(*) OVER (ORDER BY tool ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) "
+            "AS n FROM data ORDER BY n, tool LIMIT 1",
+            "git | 1",
+        ),
         ("SELECT tool FROM data WHERE version = (SELECT MAX(version) FROM data)", "npm"),
         ("SELECT tool FROM data WHERE version >= '3.9' ORDER BY version", "git / npm"),
         ("SELECT tool FROM (SELECT tool, version AS v FROM data) WHERE v > '3.9'", "npm"),
@@ -56,6 +105,35 @@ def test_the_order_of_versions_is_kept(ask: Ask, sql: str, advice: str, rows: st
 )
 def test_other_questions_about_versions_are_answered(ask: Ask, sql: str, rows: str | None) -> None:
     assert ask(_TOOLS, sql) == (rows or "C | 1 / A | 2 / B | 2")
+
+
+@pytest.mark.parametrize(
+    ("rooms", "rows"),
+    [
+        (("1.10", "1.9", "B2", "Hall"), "git / npm / uv / zsh"),
+        (("20.03.2025", "05.04.2024", "open", "24.12.2024"), None),
+        (("9.30", "10.15", "8.45", "12.00"), None),
+    ],
+)
+def test_other_texts_with_points_are_no_versions(
+    ask: Ask, rooms: tuple[str, ...], rows: str | None
+) -> None:
+    """Room 1.10 beside version 3.10 was taken for a version."""
+    tools = zip(("git,3.9", "npm,3.10", "uv,3.2", "zsh,2.0"), rooms, strict=True)
+    table = "tool,version,room\n" + "".join(f"{tool},{room}\n" for tool, room in tools)
+
+    answer = ask(table, "SELECT tool FROM (SELECT tool, room || '' AS r FROM data) ORDER BY r")
+
+    assert "compares version letter by letter" not in answer
+    assert rows is None or answer == rows
+
+
+def test_the_column_with_the_lost_order_is_named(ask: Ask) -> None:
+    table = "tool,version,host\ngit,3.9,10.0.0.9\nnpm,3.10,10.0.0.10\nuv,2.0,10.0.0.2\n"
+
+    refused = ask(table, "SELECT tool FROM data ORDER BY host || ''")
+
+    assert "SQLite compares host letter by letter, so '10.0.0." in refused
 
 
 @pytest.mark.parametrize(

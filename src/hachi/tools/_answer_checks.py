@@ -13,7 +13,7 @@ from hachi.tools._dates_for_sqlite import find_unread_dates
 from hachi.tools._dropped_rests import find_dropped_rests
 from hachi.tools._empty_cells_first import find_empty_cells_first
 from hachi.tools._last_days import find_early_ends
-from hachi.tools._order_of_codes import find_codes_out_of_order
+from hachi.tools._lost_orders import find_lost_orders
 from hachi.tools._other_spellings import find_other_spellings
 from hachi.tools._second_answer import find_lost_values
 from hachi.tools._split_spellings import find_split_spellings
@@ -24,6 +24,7 @@ from hachi.tools._words_for_no_value import find_words_for_no_value
 
 CHECKS = (
     find_misread_clocks,
+    find_lost_orders,
     find_lost_values,
     find_misread_dates,
     find_cut_dates,
@@ -33,7 +34,6 @@ CHECKS = (
     find_words_for_no_value,
     find_early_ends,
     find_dropped_rests,
-    find_codes_out_of_order,
     find_other_spellings,
     find_split_spellings,
     find_total_rows,
