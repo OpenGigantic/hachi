@@ -11387,3 +11387,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   Numbers that are so small that the digits between the sixth and the eighth matter are left alone.
 - Avoid: Compare calculated decimals only after rounding, also in tests.
 - Locked by: `tests/unit/tools/test_tiny_errors.py`.
+
+
+### BB-1034: A tax of 20% on 100 was 2,000
+
+- Symptom: `Net * VAT` and `Net * to_number(VAT)` gave 2,000 for 100 and `20%`, and `1 - to_number(Discount)` was below zero.
+- Root cause: `to_number('20%')` is 20, as the description of the column says, and a question took it for 0.2.
+- Fix: If a percentage is a factor or stands beside a 1, and nothing divides by 100, the question runs again with a hundredth of it.
+  If that changes the answer, the question is refused, and the advice names each factor to divide.
+  A mean with percentages as in `SUM(a * b) / SUM(a)` stays as it is.
+- Avoid: A unit that changes the size of a number is checked in calculations, and not only in comparisons.
+- Locked by: `tests/unit/tools/test_percent_factors.py`.

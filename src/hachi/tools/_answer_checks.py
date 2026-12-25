@@ -17,6 +17,7 @@ from hachi.tools._empty_cells_first import find_empty_cells_first
 from hachi.tools._last_days import find_early_ends
 from hachi.tools._lost_orders import find_lost_orders
 from hachi.tools._other_spellings import find_other_spellings
+from hachi.tools._percent_factors import find_percent_as_a_factor
 from hachi.tools._second_answer import find_lost_values
 from hachi.tools._split_spellings import find_split_spellings
 from hachi.tools._tiny_errors import find_tiny_errors
@@ -44,5 +45,6 @@ CHECKS = (
     find_split_spellings,
     find_total_rows,
     find_hidden_truth_value,
+    find_percent_as_a_factor,
     find_tiny_errors,
 )
