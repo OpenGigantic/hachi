@@ -27,7 +27,7 @@ from hachi.tools._misread_amounts import keeps_units_apart
 from hachi.tools._second_answer import find_lost_values
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
     from collections.abc import Set as AbstractSet
 
     from hachi.tools._compound_questions import Compound
@@ -58,6 +58,7 @@ _PART_IS_TEXT = (
     "CAST({function}(...) AS INTEGER) instead, or AS REAL for decimals."
 )
 _IN_QUOTES = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\""
+_SORTS_UP = re.compile(r"\border\s+by\s+to_number\([^()]*\)(?!\s*(?:desc|nulls)\b)", re.IGNORECASE)
 _QUOTED = re.compile(r"'([^']*)'")
 _NOT_CODE = re.compile(rf"{_IN_QUOTES}|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
@@ -192,10 +193,13 @@ class Finding:
 
         Only after its rows were read, it is known which texts have no number.
         """
-        if unread := sorted(self.amounts.unread):
-            others = " and others" if len(unread) > _MOST_TEXTS_SHOWN else ""
-            shown = ", ".join(map(repr, unread[:_MOST_TEXTS_SHOWN]))
-            return f" to_number found no number in {shown}{others}, so they weren't counted."
+        if self.amounts.unread:
+            is_first = _SORTS_UP.search(self.sql)
+            hint = " ORDER BY puts them first. Write NULLS LAST behind it." if is_first else ""
+            shown = _show_some(self.amounts.unread)
+            return f" to_number found no number in {shown}, so they weren't counted.{hint}"
+        if self.amounts.zeros:
+            return f" {_show_some(self.amounts.zeros)} counted as 0, because it isn't a number."
         code = _NOT_CODE.sub("''", self.sql)
         if "/" in code and not _DECIMALS.search(code):
             return (
@@ -229,6 +233,11 @@ class Finding:
             if _is_word_in(column.name, found[0])
         ]
         return f" Compared letter by letter: {', '.join(texts)}." if texts else ""
+
+
+def _show_some(texts: Collection[str]) -> str:
+    others = " and others" if len(texts) > _MOST_TEXTS_SHOWN else ""
+    return f"{', '.join(map(repr, sorted(texts)[:_MOST_TEXTS_SHOWN]))}{others}"
 
 
 def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:

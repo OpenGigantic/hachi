@@ -63,6 +63,8 @@ class Column:
     writing: AmountFinder = field(default_factory=AmountFinder)
     decimal: Sign | None = None  # The sign before the decimals, if the amounts tell.
     gaps: set[str] = field(default_factory=set)  # The texts in its cells without a value.
+    words: int = 0  # How many cells have no digit, such as TBD.
+    has_mixed_cells: bool = False  # Whether some have digits, but are no amount, such as 12a.
 
     def add(self, cell: str) -> None:
         """Count a cell, which has no spaces around it."""
@@ -76,7 +78,12 @@ class Column:
                 self.points += 1
                 self.groups += THOUSANDS.fullmatch(cell) is not None
                 self.grouped = self.grouped or cell
-        elif self.values <= _CELLS_TO_LOOK_AT:
+            return
+        if not self.has_mixed_cells:
+            is_word = not any(map(str.isdigit, cell))
+            self.words += is_word
+            self.has_mixed_cells = not is_word and not is_amount(cell)
+        if self.values <= _CELLS_TO_LOOK_AT:
             self._look_at(cell)
         else:
             if not self.amount and is_amount(cell):
@@ -111,7 +118,15 @@ class Column:
     def has_mostly_amounts(self) -> bool:
         """Whether it holds amounts for people, and not texts of which some look like one."""
         first = min(self.values, _CELLS_TO_LOOK_AT)
-        return bool(self.amount) and self.amounts + self.numbers >= first * _MOSTLY
+        is_most = bool(self.amount) and self.amounts + self.numbers >= first * _MOSTLY
+        return is_most or self.has_words
+
+    @property
+    def has_words(self) -> bool:
+        """Whether it holds numbers or amounts, and up to as many words, such as TBD."""
+        return (
+            self.seems_a_number and not self.has_mixed_cells and 0 < self.words * 2 <= self.values
+        )
 
     @property
     def signs(self) -> set[Sign]:
@@ -166,6 +181,8 @@ class Column:
         """Return how a question gets the numbers in the amounts of this column."""
         if len(units := self.writing.known_units) > 1:
             return describe_conversion(show_name(self.name), units)
+        if not self.amount:
+            return f"to_number({show_name(self.name)})"
         is_unclear = self.writing.is_unclear and self.decimal is None
         example = self.writing.example if is_unclear else self.writing.below_zero or self.amount
         return describe_reading(show_name(self.name), example, self.decimal, is_unclear=is_unclear)

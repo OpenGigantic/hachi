@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from hachi.client.gateway import GatewayError
@@ -11,6 +10,8 @@ from hachi.tui.cockpit.chat_turn import show_warning
 from hachi.tui.cockpit.transcript import ChatTurn, Transcript, TranscriptMessage
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from hachi.client.sse import RuntimeEvent
     from hachi.tui.cockpit.data import CockpitData
     from hachi.tui.cockpit.views.chat import ChatView

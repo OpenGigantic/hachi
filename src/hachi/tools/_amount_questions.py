@@ -11,34 +11,21 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Literal
 
-from hachi.tools._amounts import describe_mix, find_unit_of, is_amount
-from hachi.tools._misread_amounts import (
-    holds_a_number,
-    is_misread,
-    minds_the_sign,
-    read_like_sqlite,
-    read_shape,
-    tells_units_apart,
-)
+from hachi.tools._amount_looks import NO_TEXT, Look, Place, look_at_values
+from hachi.tools._amounts import is_amount
+from hachi.tools._misread_amounts import read_shape
 from hachi.tools._select_items import WORD, find_ordered_items, read_new_names
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator, Mapping, Sequence
 
-    from hachi.tools._amounts import AmountReader, Value
+    from hachi.tools._amounts import AmountReader
     from hachi.tools._file_table import Column
-    from hachi.tools._units import Unit
 
-_MISREAD = "SQLite doesn't read the amount {amount!r} as a number. Use {advice}."
-_SORTED_WRONG = (
-    "{function} compares the texts here letter by letter, so '950' is above '1 200'. Use {advice}. "
-    "For codes such as phone numbers, use CAST(... AS TEXT) there."
-)
-_NOT_CHECKED = "It isn't certain that SQLite reads the amounts here. Use {advice}."
 _ORDER_BY = "ORDER BY"
 _LIMIT = "The comparison with a number"
 _LITERAL = r"'[^']*'|[-+]?[0-9]+(?:\.[0-9]+)?"
@@ -51,7 +38,6 @@ _EQUALS = re.compile(
     rf"\s*(?:==?|<>|!=|(?:not\s+)?in\s*\()\s*({_LITERAL})(?![\w.])(?!\s*[-+*/%|(])", re.IGNORECASE
 )
 _FORMATS_A_NUMBER = re.compile(r"%[-+ 0-9.,!]*[dfegi]", re.IGNORECASE)
-_NO_TEXT = "number"  # The shape of a limit that SQLite doesn't turn into a text.
 _ADDS = frozenset({"sum", "avg", "total", "abs", "round"})
 _SORTS = frozenset({"min", "max"})
 # What is in the brackets behind these words is used like the brackets.
@@ -67,40 +53,11 @@ _NEXT_SELECT = frozenset({"union", "except", "intersect"})
 _AFTER_THE_ORDER = frozenset({"limit", "offset", "rows", "range", "groups"})
 _COMPARES = frozenset("=<>!") | {"is", "in", "between", "like", "glob", "not"}
 _NUMBER_KINDS = re.compile(r"int|real|num|dec|float|double", re.IGNORECASE)
-_CODE = re.compile(r"\+?0[0-9].*|\+[0-9][0-9\s()]{8,}|[0-9]+(?:\.[0-9]+){3}")
-_AFTER_THE_NUMBER = re.compile(r"[^0-9)]+$")
 _BEFORE_A_COMPARED_VALUE = frozenset("=<>!(") | {"is", "in", "between", "not"}
 _BEFORE_A_COLUMN = frozenset({"select", "distinct"})
 _BEHIND_A_TERM = frozenset({"", ")", ",", ";", "asc", "desc", "nulls"}) | _AFTER_THE_ORDER
 
 Use = Literal["", "number", "sorted", "compared"]
-
-
-@dataclass(frozen=True, slots=True)
-class _Place:
-    """Where a question uses the value of a column.
-
-    Attributes:
-        start: Where the name begins.
-        end: Where it ends.
-        name: The column, in lower case.
-        function: What sorts or compares it, such as ``MAX(...)``, or empty if it calculates.
-        limits: How the numbers are written that it is compared with.
-        is_direct: Whether nothing is done with the value before that.
-        stands_for: Where the thing is that the name stands for, if that isn't the column.
-        is_text: Whether it is a function that gives a text, and not the column.
-        cleaned: The column whose amounts it only writes in another way, or empty.
-    """
-
-    start: int
-    end: int
-    name: str
-    function: str
-    limits: frozenset[str] = frozenset()
-    is_direct: bool = False
-    stands_for: tuple[int, int] | None = None
-    is_text: bool = False
-    cleaned: str = ""
 
 
 @dataclass(slots=True)
@@ -143,7 +100,8 @@ def find_wrong_amounts(
     places = [place for place in _find_places(sql, names) if names.needs_a_look(place)]
     if not places and not reader.has_conflicts and not reader.has_mixes:
         return ""
-    return _look_at_values(db, sql, places, names, reader) or reader.mistake
+    look = Look(places, names.advice, names.has_words, reader, sql)
+    return look_at_values(db, look) or reader.mistake
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +115,8 @@ class _Names:
         calculated: Those that aren't a column of a file.
         numbers: The columns that hold numbers.
         advice: How a question gets the numbers of a column.
+        has_words: Whether a column has words among its numbers, such as TBD.
+        plain: The columns with nothing but plain numbers and words.
     """
 
     wanted: Collection[str]
@@ -165,11 +125,14 @@ class _Names:
     calculated: Collection[str]
     numbers: Collection[str]
     advice: Mapping[str, str]
+    has_words: bool
+    plain: Collection[str]
 
     @classmethod
     def read(cls, sql: str, columns: Sequence[Column]) -> _Names:
         """Return the names in *sql*, for the *columns* of the tables that it reads."""
-        texts = [column for column in columns if column.amount and column.seems_a_number]
+        texts = [column for column in columns if column.amount or column.has_words]
+        texts = [column for column in texts if column.seems_a_number]
         given = {column.name.lower() for column in columns}
         wanted = {column.name.lower() for column in texts}
         amounts = {column.name.lower() for column in texts if column.has_mostly_amounts}
@@ -189,16 +152,18 @@ class _Names:
                 settled -= {name}
         numbers = {column.name.lower() for column in columns if column.is_number}
         advice = {column.name.lower(): column.advise() for column in texts}
-        return cls(wanted, amounts, settled, calculated, numbers, advice)
+        has_words = any(column.has_words for column in texts)
+        plain = {column.name.lower() for column in texts if not column.amount}
+        return cls(wanted, amounts, settled, calculated, numbers, advice, has_words, plain)
 
-    def needs_a_look(self, place: _Place) -> bool:
+    def needs_a_look(self, place: Place) -> bool:
         """Return whether SQLite could misread or missort what is there."""
-        if place.is_text or not place.function or _NO_TEXT in place.limits:
+        if place.is_text or not place.function or NO_TEXT in place.limits:
             return True
         return place.name in self.amounts and not (place.is_direct and place.name in self.settled)
 
 
-def _find_places(sql: str, names: _Names) -> Iterator[_Place]:
+def _find_places(sql: str, names: _Names) -> Iterator[Place]:
     """Yield each place where *sql* calculates with a column, or goes by its order."""
     words = [found for found in WORD.finditer(sql) if not found[0].startswith(("--", "/*"))]
     texts = ["", *(found[0].lower() for found in words), ""]
@@ -220,7 +185,7 @@ def _find_places(sql: str, names: _Names) -> Iterator[_Place]:
                 first -= 2
             name = word.strip('"`[]')
             limits = _read_limits(sql, found.end(), is_text=name not in names.calculated)
-            place = _Place(words[first - 1].start(), found.end(), name, "", limits)
+            place = Place(words[first - 1].start(), found.end(), name, "", limits)
             yield from _find_use(place, texts, (first, number), bracket, names)
         else:
             brackets[-1] = _go_on(word, bracket)
@@ -228,13 +193,13 @@ def _find_places(sql: str, names: _Names) -> Iterator[_Place]:
 
 def _find_ordered(
     sql: str, found: re.Match[str], span: tuple[int, int], names: _Names
-) -> Iterator[_Place]:
+) -> Iterator[Place]:
     """Yield the place of a word in an ``ORDER BY`` that stands for something else."""
     inside = [word.lower().strip('"`[]') for word in WORD.findall(sql[slice(*span)])]
     name = next((word for word in inside if word in names.amounts), "")
     is_column = len(inside) == 1 or (len(inside) == 3 and inside[1] == ".")
     if name or not is_column:
-        yield _Place(
+        yield Place(
             *found.span(),
             name,
             _ORDER_BY,
@@ -246,7 +211,7 @@ def _find_ordered(
 
 def _find_text(
     sql: str, words: Sequence[re.Match[str]], number: int, bracket: _Bracket, names: _Names
-) -> Iterator[_Place]:
+) -> Iterator[Place]:
     """Yield the place of a function that gives a text, if it is used like an amount.
 
     Args:
@@ -269,12 +234,12 @@ def _find_text(
     is_clean = len(columns) == 1 and _CLEANS.issuperset(
         text for text, after in pairwise(inside) if after == "(" and text != "("
     )
-    yield _Place(
+    yield Place(
         words[number - 2].start(),
         words[end - 1].end(),
         columns[0] if columns else "",
         {"sorted": bracket.function, "compared": _LIMIT}.get(use, ""),
-        frozenset({_NO_TEXT}) if use == "compared" else frozenset(),
+        frozenset({NO_TEXT}) if use == "compared" else frozenset(),
         is_text=True,
         cleaned=column if is_clean else "",
     )
@@ -314,7 +279,7 @@ def _read_limits(sql: str, start: int, *, is_text: bool) -> frozenset[str]:
     if not all(is_amount(limit.strip("'")) for limit in limits):
         return frozenset()
     return frozenset(
-        read_shape(limit.strip("'")) if is_text or limit[0] == "'" else _NO_TEXT for limit in limits
+        read_shape(limit.strip("'")) if is_text or limit[0] == "'" else NO_TEXT for limit in limits
     )
 
 
@@ -411,8 +376,8 @@ def _is_beside_a_number(
 
 
 def _find_use(
-    place: _Place, words: Sequence[str], span: tuple[int, int], bracket: _Bracket, names: _Names
-) -> Iterator[_Place]:
+    place: Place, words: Sequence[str], span: tuple[int, int], bracket: _Bracket, names: _Names
+) -> Iterator[Place]:
     """Yield *place* with how the value of the column is used there, if that matters.
 
     Args:
@@ -427,157 +392,17 @@ def _find_use(
     if before in _CALCULATES or after in _CALCULATES:
         yield place
     elif _is_beside_a_number(words, span, names, with_literals=False):
-        yield replace(place, function=_LIMIT, limits=frozenset({_NO_TEXT}))
+        if place.name in names.plain:  # SQLite makes numbers of them there.
+            return
+        yield replace(place, function=_LIMIT, limits=frozenset({NO_TEXT}))
     elif before in _COMPARES or after in _COMPARES:
         if limits:
             yield replace(place, function=_LIMIT, limits=limits, is_direct=True)
     elif bracket.is_condition or not bracket.use:
         return
     elif bracket.use == "compared":
-        yield replace(place, function=_LIMIT, limits=frozenset({_NO_TEXT}))
+        yield replace(place, function=_LIMIT, limits=frozenset({NO_TEXT}))
     else:
         is_direct = bracket.is_direct and after in _BEHIND_A_TERM
         function = bracket.function if bracket.use == "sorted" else ""
         yield replace(place, function=function, is_direct=is_direct)
-
-
-@dataclass(slots=True)
-class _Look:
-    """Looks at the values that get into the calculations of a question.
-
-    Attributes:
-        places: The places in the question.
-        names: What the names there stand for.
-        reader: What reads the amounts.
-        sql: The question.
-        mistake: What to change, or empty.
-        shapes: How the amounts are written that a function sorts, by the number of its place.
-        codes: The places where it sorts codes, such as phone numbers.
-    """
-
-    places: Sequence[_Place]
-    names: _Names
-    reader: AmountReader
-    sql: str
-    mistake: str = ""
-    shapes: dict[int, set[str]] = field(default_factory=dict)
-    codes: set[int] = field(default_factory=set)
-
-    def at_number(self, place: int, value: Value, cell: Value = None) -> Value:
-        """Pass on a value, and end the question if SQLite reads another number in it.
-
-        Args:
-            place: The number of the place.
-            value: The value that SQLite reads.
-            cell: The amount in the file that it was made of, if it should be the same.
-        """
-        if not isinstance(value, str):
-            return value
-        text = value.strip()
-        amount = cell.strip() if isinstance(cell, str) else text
-        number, found = self.reader.find_number(amount), read_like_sqlite(text)
-        is_other = isinstance(cell, str) and number is not None and abs(number) != abs(found)
-        if number is not None and number < 0 < found and not minds_the_sign(self.sql, amount):
-            is_other = True
-        if mix := self._find_mix(text, amount):
-            self.mistake = describe_mix(*mix)
-            raise ValueError
-        if is_misread(text) or is_other:
-            advice = self._advise(self.places[place])
-            if number is not None:  # The first amount of the column can have another sign.
-                call, _, example = advice.partition(", which is ")
-                advice = f"{call}, which is {number:.15g} for {amount!r}"
-                advice += f" and {example}" if example[:1] == "-" and number >= 0 else ""
-            self.mistake = _MISREAD.format(amount=text, advice=advice)
-            raise ValueError  # The rest of the question isn't needed.
-        return value
-
-    def _find_mix(self, text: str, amount: str) -> tuple[str, list[Unit]] | None:
-        """Return the column of an amount if it would be added up with ones in other units.
-
-        Args:
-            text: The value.
-            amount: The amount in the file, from which the question can have removed the unit.
-        """
-        mix = self.reader.find_mix(find_unit_of(amount)) if is_amount(amount) else None
-        has_its_unit = find_unit_of(text) is not None
-        return mix if mix and (has_its_unit or not tells_units_apart(self.sql, mix[1])) else None
-
-    def at_sorted(self, place: int, value: Value) -> Value:
-        """Pass on a value, and note how it is written."""
-        if isinstance(value, str) and holds_a_number(value.strip()):
-            if _CODE.fullmatch(value.strip()):
-                self.codes.add(place)
-            self.shapes.setdefault(place, set()).add(read_shape(value.strip()))
-        return value
-
-    def finish(self) -> str:
-        """Return what to change, after the question has read all values."""
-        for number, shapes in self.shapes.items():
-            place = self.places[number]
-            is_wrong = len(shapes) > 1 and number not in self.codes
-            if place.limits:  # A unit behind the number doesn't change the order.
-                is_wrong = {_AFTER_THE_NUMBER.sub("", shape) for shape in shapes} != place.limits
-            if is_wrong and not self.mistake:
-                advice = self._advise(place)
-                self.mistake = _SORTED_WRONG.format(function=place.function, advice=advice)
-        return self.mistake
-
-    def explain_failure(self, db: sqlite3.Connection, sql: str) -> str:
-        """Return what to change if the look failed and the question itself doesn't."""
-        try:
-            for _row in db.execute(sql):
-                pass
-        except sqlite3.Error:
-            return ""  # The question tells about its own mistake.
-        return _NOT_CHECKED.format(advice=self._advise(self.places[0]))
-
-    def _advise(self, place: _Place) -> str:
-        return self.names.advice.get(place.name, f"to_number({place.name or '...'})")
-
-
-def _look_at_values(
-    db: sqlite3.Connection,
-    sql: str,
-    places: Sequence[_Place],
-    names: _Names,
-    reader: AmountReader,
-) -> str:
-    look = _Look(places, names, reader, sql)
-    db.create_function("look_at_number", 2, look.at_number)
-    db.create_function("look_at_number", 3, look.at_number)
-    db.create_function("look_at_sorted", 2, look.at_sorted)
-    try:
-        for _row in db.execute(_add_looks(sql, places)):
-            pass
-    except sqlite3.Error as exc:
-        # A question that wasn't looked at to the end can be wrong too.
-        if "interrupted" in str(exc) and not look.mistake:
-            raise
-        if not look.mistake and not reader.mistake:
-            return look.explain_failure(db, sql)
-    return look.finish()
-
-
-def _add_looks(sql: str, places: Sequence[_Place], span: tuple[int, int] | None = None) -> str:
-    """Return *sql*, or a *span* of it, with a function around the value at each place."""
-    first, last = span or (0, len(sql))
-    edits: list[tuple[int, int, str]] = []
-    for number, place in enumerate(places):
-        if not first <= place.start < last:
-            continue
-        kind = "sorted" if place.function else "number"
-        cell = f", {place.cleaned}" if place.cleaned and not place.function else ""
-        before, behind = f"look_at_{kind}({number}, ", f"{cell})"
-        if place.limits and _NO_TEXT not in place.limits:
-            before, behind = f"CAST({before}", f"{behind} AS TEXT)"  # So the limit is one too.
-        if place.stands_for:
-            value = _add_looks(sql, places, place.stands_for)
-            edits.append((place.start, place.end, f"{before}{value}{behind}"))
-        else:
-            edits += [(place.start, place.start, before), (place.end, place.end, behind)]
-    parts, done = [], first
-    for start, end, text in sorted(edits):
-        parts += [sql[done:start], text]
-        done = end
-    return "".join([*parts, sql[done:last]])

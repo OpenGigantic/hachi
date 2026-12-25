@@ -9286,3 +9286,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   A share is only compared with a fraction if the file has shares below 1%, and the refusal says "write 10 for 10%".
 - Avoid: A value in quotes comes from the file, and a value without quotes comes from SQL.
 - Locked by: `test_a_limit_in_quotes_is_read_like_the_file` and `test_a_share_is_not_compared_with_a_fraction`.
+
+### BB-884: One "TBD" turned a column of prices into texts
+
+- Symptom: For the prices 950, 1200, 12500, TBD, and 300, `MAX(price)` was "TBD", `MIN(price)` was 1200, `price < 1000` found none, and `AVG(price)` was 2990 instead of 3737.5.
+  The description of the table said "text, because only 4 of 5 are numbers", and the answer came all the same.
+- Root cause: SQLite compares all cells of such a column letter by letter, and counts a word as 0.
+  Hachi only looked at columns in which nine of ten cells were amounts such as `1,200`.
+- Fix: A column in which at most half of the cells are words, and all others numbers or amounts, is looked at like a column of amounts.
+  An order, a comparison, or an average that the words would change is refused with `to_number(price)`, which leaves them out.
+  A sum is answered and says "'TBD' counted as 0".
+  A question that names a word, compares for equality, or counts the cells still sees texts, because M can be a size.
+- Avoid: A note about the kind of a column doesn't stop a model from using a wrong answer.
+- Locked by: `test_a_word_among_the_numbers_does_not_change_the_answer`, `test_a_word_does_not_change_an_answer_in_two_steps`, `test_the_words_themselves_can_be_asked_for`, `test_codes_with_digits_stay_texts`, and `test_a_word_is_not_the_lowest_price`.

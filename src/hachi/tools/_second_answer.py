@@ -12,9 +12,11 @@ import math
 import re
 import sqlite3
 from collections import Counter
+from functools import partial
 from itertools import zip_longest
 from typing import TYPE_CHECKING
 
+from hachi.tools._amount_conditions import asks_for_words, write_pattern
 from hachi.tools._amounts import is_amount
 from hachi.tools._file_table import quote
 from hachi.tools._select_items import WORD, read_new_names
@@ -75,8 +77,11 @@ def find_lost_values(
     columns = _find_number_columns(finding)
     if not columns:
         return ""
+    words: set[str] = set()
     for table in finding.tables:
-        _copy(db, other, table, columns, finding.amounts)
+        words |= _copy(db, other, table, columns, finding.amounts)
+    if len(words) > 1 and _keeps_words_apart(finding.sql, columns):
+        return ""
     for name in finding.line_tables:
         other.execute(f"CREATE TABLE {quote(name)} (number INTEGER PRIMARY KEY, text TEXT)")
     for name in finding.used_line_tables:
@@ -89,7 +94,8 @@ def find_lost_values(
     sql = _write_numbers(finding.sql, _find_meanings(finding.sql, names), finding.amounts)
     rows, others = db.execute(finding.sql), other.execute(sql)
     is_ordered = bool(_IS_ORDERED.search(sql))
-    if _are_same(rows, others, finding.amounts, is_ordered=is_ordered):
+    show = partial(_show_row, amounts=finding.amounts, words=words)
+    if _are_same(map(show, rows), map(show, others), is_ordered=is_ordered):
         return ""
     advice = " and ".join(dict.fromkeys(column.advise() for column in columns))
     return _LOST.format(advice=advice) + (_NO_NAMES if _JOINS_BY_NAME.search(sql) else "")
@@ -99,7 +105,12 @@ def _find_number_columns(finding: Finding) -> list[Column]:
     """Return the columns of amounts that the question may compare, and whose text it ignores."""
     is_open = bool(_COMPARES_ALL.search(finding.sql))
     tables = finding.tables if is_open else finding.used_tables  # NATURAL JOIN isn't noted there.
-    amounts = [column for table in tables for column in table.columns if column.is_amount]
+    amounts = [column for table in tables for column in table.columns]
+    amounts = [
+        column
+        for column in amounts
+        if column.is_amount or (column.has_words and not asks_for_words(finding.sql, column.name))
+    ]
     if _NAMES_A_UNIT.search(finding.sql):
         amounts = [column for column in amounts if not column.writing.known_units]
     amounts = [column for column in amounts if len(column.writing.known_units) < 2]  # noqa: PLR2004
@@ -176,14 +187,34 @@ def _write_numbers(sql: str, meanings: dict[str, frozenset[str]], amounts: Amoun
     return "".join([*parts, sql[done:]])
 
 
+def _keeps_words_apart(sql: str, columns: Sequence[Column]) -> bool:
+    """Return whether a question lists different words, such as TBD and free, one by one."""
+    names = "|".join(write_pattern(column.name) for column in columns if column.has_words)
+    lists = rf"\b(?:group|partition)\s+by\b[^()]*(?:{names})"
+    return bool(names) and bool(_COMPARES_ALL.search(sql) or re.search(lists, sql, re.IGNORECASE))
+
+
 def _copy(
     db: sqlite3.Connection,
     other: sqlite3.Connection,
     table: Table,
     numbers: Sequence[Column],
     amounts: AmountReader,
-) -> None:
-    """Copy a table to the other database, with numbers in some columns."""
+) -> set[str]:
+    """Copy a table to the other database, with numbers in some columns.
+
+    Returns:
+        The words in these columns that are no number. They are missing in the copy.
+    """
+    words: set[str] = set()
+
+    def _read(cell: Value) -> Value:
+        number = _find_number(cell, amounts)
+        if isinstance(number, str) and not any(map(str.isdigit, number)):
+            words.add(number)
+            return None
+        return number
+
     are_numbers = [any(column is number for number in numbers) for column in table.columns]
     kinds = ", ".join(
         f"{quote(column.name)} "
@@ -198,12 +229,13 @@ def _copy(
         f"INSERT INTO {quote(table.name)} VALUES ({places})",  # noqa: S608 (quoted)
         (
             [
-                _find_number(cell, amounts) if is_number else cell
+                _read(cell) if is_number else cell
                 for cell, is_number in zip(row, are_numbers, strict=True)
             ]
             for row in rows
         ),
     )
+    return words
 
 
 def _find_number(cell: Value, amounts: AmountReader) -> Value:
@@ -212,16 +244,11 @@ def _find_number(cell: Value, amounts: AmountReader) -> Value:
 
 
 def _are_same(
-    rows: Iterator[tuple[Value, ...]],
-    others: Iterator[tuple[Value, ...]],
-    amounts: AmountReader,
-    *,
-    is_ordered: bool,
+    rows: Iterator[tuple[str, ...]], others: Iterator[tuple[str, ...]], *, is_ordered: bool
 ) -> bool:
     """Return whether two answers have the same rows, also in the same order if it matters."""
     left: Counter[tuple[str, ...] | None] = Counter()
-    for row, other in zip_longest(rows, others):
-        one, two = _show_row(row, amounts), _show_row(other, amounts)
+    for one, two in zip_longest(rows, others):
         if one != two and is_ordered:
             return False
         if one != two:
@@ -230,11 +257,9 @@ def _are_same(
     return not any(left.values())
 
 
-def _show_row(row: tuple[Value, ...] | None, amounts: AmountReader) -> tuple[str, ...] | None:
+def _show_row(
+    row: tuple[Value, ...], amounts: AmountReader, words: AbstractSet[str]
+) -> tuple[str, ...]:
     """Return a row in which ``1,200.00`` and 1200 are written in the same way."""
-    if row is None:
-        return None
-    numbers = (_find_number(cell, amounts) for cell in row)
-    return tuple(
-        f"{cell:.12g}" if isinstance(cell, (int, float)) else str(cell) for cell in numbers
-    )
+    cells = (None if cell in words else _find_number(cell, amounts) for cell in row)
+    return tuple(f"{cell:.12g}" if isinstance(cell, (int, float)) else str(cell) for cell in cells)

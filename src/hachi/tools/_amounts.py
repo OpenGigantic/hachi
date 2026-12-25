@@ -247,6 +247,7 @@ class AmountReader:
 
     Attributes:
         unread: Texts in which ``to_number`` found no number.
+        zeros: Texts that SQLite counted as 0 in a sum.
         mistake: Why an amount can't be read, and what to change, or empty.
         has_conflicts: Whether two columns write the same text for different numbers.
         keeps_units_apart: Whether the question sees itself to the units.
@@ -255,6 +256,7 @@ class AmountReader:
 
     def __init__(self) -> None:
         self.unread: set[str] = set()
+        self.zeros: set[str] = set()
         self.mistake = ""
         self.has_conflicts = False
         self.keeps_units_apart = False

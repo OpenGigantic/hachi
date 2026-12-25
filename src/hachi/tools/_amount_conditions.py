@@ -69,7 +69,7 @@ def find_misleading_condition(sql: str, columns: Sequence[Column], reader: Amoun
 
 def _negates_twice(sql: str, name: str) -> bool:
     """Return whether a question turns around the sign of the payments, and only of those."""
-    pattern = _write_pattern(name)
+    pattern = write_pattern(name)
     number = re.compile(rf"to_number\s*\(\s*{pattern}", re.IGNORECASE)
     kept = re.compile(rf"(?:\bthen|\belse|,)\s*\(?\s*{number.pattern}", re.IGNORECASE)
     for found in (*_CASE.finditer(sql), *_IIF.finditer(sql)):
@@ -89,27 +89,61 @@ def _negates_twice(sql: str, name: str) -> bool:
 
 def _find_empty_text(sql: str, column: Column) -> str | None:
     """Return the text of an empty cell that a question looks for in a column of numbers."""
-    name = _write_pattern(column.name)
     is_number = column.is_number or column.is_amount
-    if not column.gaps or not is_number or re.search(rf"{name}\s+is\s+null\b", sql, re.IGNORECASE):
+    if not column.gaps or not is_number or _asks_for_null(sql, column.name):
         return None
-    name = rf"(?:\b(?:trim|lower|upper)\s*\(\s*)*{name}[\s)]*"
-    is_one = r"(?:==?|\bis\s+not\b|\bis\b|\blike\b|\bglob\b|(?<!\bnot )\bin\s*\((?:[^()]*,)?)"
-    texts = re.findall(rf"{name}{is_one}\s*'([^']*)'", sql, re.IGNORECASE)
-    texts += re.findall(rf"'([^']*)'\s*==?\s*{name}", sql, re.IGNORECASE)
-    texts += re.findall(rf"\bcase\s+{name}when\s*'([^']*)'", sql, re.IGNORECASE)
+    texts = _find_texts_beside(sql, column.name)
     return next((text for text in texts if text.strip().lower() in column.gaps), None)
+
+
+def _asks_for_null(sql: str, name: str) -> bool:
+    return bool(re.search(rf"{write_pattern(name)}\s+is\s+null\b", sql, re.IGNORECASE))
+
+
+def _find_texts_beside(sql: str, name: str) -> list[str]:
+    """Return the texts of which a question asks whether a column has them."""
+    column = rf"(?:\b(?:trim|lower|upper)\s*\(\s*)*{write_pattern(name)}[\s)]*"
+    is_one = r"(?:==?|\bis\s+not\b|\bis\b|\blike\b|\bglob\b|(?<!\bnot )\bin\s*\((?:[^()]*,)?)"
+    texts = re.findall(rf"{column}{is_one}\s*'([^']*)'", sql, re.IGNORECASE)
+    texts += re.findall(rf"'([^']*)'\s*==?\s*{column}", sql, re.IGNORECASE)
+    return texts + re.findall(rf"\bcase\s+{column}when\s*'([^']*)'", sql, re.IGNORECASE)
+
+
+def asks_for_words(sql: str, name: str) -> bool:
+    """Return whether a question sees to the cells of a column that have a word or nothing.
+
+    Args:
+        sql: The question.
+        name: The column.
+    """
+    texts = _find_texts_beside(sql, name)
+    if any(not any(map(str.isdigit, text)) for text in texts):
+        return True
+    column = write_pattern(name)
+    sees_to_them = (
+        rf"{column}\s+(?:is\s+(?:not\s+)?|not)null\b|\bcount\s*\(\s*(?:distinct\s+)?{column}"
+    )
+    # M is the same size as M, but a missing number is the same as nothing.
+    is_equal = rf"{column}\s*(?:=|<>|!=|(?:not\s+)?in\b)|(?:[^<>\s]\s*=|<>|!=)\s*{column}"
+    is_among = r"\b(?:natural|using|union|except|intersect|distinct)\b"
+    replaces_them = rf"\b(?:coalesce|ifnull)\s*\(\s*{column}\s*,\s*'"
+    ways = rf"{sees_to_them}|{is_equal}|{is_among}|{replaces_them}"
+    return bool(re.search(ways, sql, re.IGNORECASE))
 
 
 def _find_fraction(sql: str, column: Column) -> float:
     """Return the number between 0 and 1 that a question compares a column with, or 0."""
-    name = _write_pattern(column.name)
+    name = write_pattern(column.name)
     behind = rf"{name}\s*\)?\s*{_COMPARES}\s*{_FRACTION.format('behind')}"
     before = rf"(?<![\w.]){_FRACTION.format('before')}\s*{_COMPARES}\s*(?:to_number\s*\(\s*)?{name}"
     found = re.search(rf"{behind}|{before}", sql, re.IGNORECASE)
     return float(found["behind"] or found["before"]) if found else 0
 
 
-def _write_pattern(name: str) -> str:
-    """Return a pattern for a column, also in quotes or behind the name of its table."""
+def write_pattern(name: str) -> str:
+    """Return a pattern for a column, also in quotes or behind the name of its table.
+
+    Args:
+        name: The column.
+    """
     return rf"(?:\w+\s*\.\s*)?(?<![\w$])[\"`\[]?(?i:{re.escape(name)})[\"`\]]?(?![\w$])"
