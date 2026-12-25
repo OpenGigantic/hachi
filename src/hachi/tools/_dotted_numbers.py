@@ -9,8 +9,6 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from hachi.tools._amounts import is_missing
-
 _DOTTED = re.compile(
     r"v?[0-9]+(?:\.[0-9]+)*(?P<letters>[-_. ]?[a-z]+[-_. ]?[0-9]*)?", re.IGNORECASE
 )
@@ -22,12 +20,12 @@ _PLACE = re.compile(
     re.IGNORECASE,
 )
 _VERSION = re.compile(
-    r"(?i:(?<![a-z])(?:versions?|releases?|ver|firmware)(?![a-z]))"
-    r"|(?<=[a-z])(?:Version|Release)(?![a-z])"
+    r"(?i:(?<![a-z])(?:versions?|releases?|ver)(?![a-z]))|(?<=[a-z])(?:Version|Release)(?![a-z])"
 )
 # Such a column can also have the share of a system, or a price in pesos.
 _PRODUCT = re.compile(
-    r"(?<![a-z])(?:kernel|sdk|python|node(?:js)?|php|android|ios|macos)(?![a-z])", re.IGNORECASE
+    r"(?<![a-z])(?:kernel|sdk|python|node(?:js)?|php|android|ios|macos|firmware)(?![a-z])",
+    re.IGNORECASE,
 )
 # The first and the last major version of each, and the highest number behind its point. The other
 # products have one digit there, so their versions have the same order as numbers.
@@ -39,7 +37,7 @@ _VERSIONS = {
     "kernel": (2, 8, 20),
     "macos": (10, 30, 16),
 }
-_PHP, _SDK = "php", "sdk"  # The first one is also a currency.
+_PHP, _SDK, _FIRMWARE = "php", "sdk", "firmware"  # The first one is also a currency.
 _PLACE_IN_GERMAN = re.compile(r"(?<![^\W\d_])OZ(?![^\W\d_])")  # Not oz, as ounces are written.
 # An OZ is a place in a German bill of quantities, or it is ounces.
 _PLACE_OR_MEASURE = re.compile(r"(?<![^\W\d_])(?:oz|step)(?![^\W\d_])", re.IGNORECASE)
@@ -146,7 +144,8 @@ class DottedFinder:
             has_points: Whether some of its cells are numbers with a point.
         """
         if is_version and not _names(_VERSION, name):
-            is_version = self._has_candidates or self._are_versions_of(name)
+            is_like_one = self._has_candidates or self._are_versions_of(name)
+            is_version = is_like_one and not self._has_others
         if self._has_others or not self._cells:
             return is_version and has_points
         if is_version:
@@ -171,6 +170,8 @@ class DottedFinder:
         """Return whether the cells are like the versions of a product, such as 3.9 and 3.10."""
         found = _PRODUCT.search(name)
         product = found[0].lower() if found else ""
+        if product == _FIRMWARE:
+            return True
         if not (self._has_two_digits and self._are_low) or product not in {_SDK, *_VERSIONS}:
             return False
         has_few_first_ones = len(self._second_parts) * 3 <= len(self._texts) * 2
@@ -206,6 +207,11 @@ def names_a_version(name: str) -> bool:
     return _names(_VERSION, name) or _names(_PRODUCT, name)
 
 
+def names_only_a_product(name: str) -> bool:
+    """Return whether nothing but the numbers in a column tells that they are versions."""
+    return _names(_PRODUCT, name) and not _names(_VERSION, name)
+
+
 def _names(kind: re.Pattern[str], name: str) -> bool:
     """Return whether a column has that kind of codes by its name, and not a measure of them."""
     return bool(kind.search(name)) and not _is_a_measure(name)
@@ -237,12 +243,7 @@ def compare_parts(first: str, second: str) -> int:
 
 @lru_cache(maxsize=50_000)
 def split_code(code: str) -> tuple[tuple[int, int, str], ...]:
-    """Return the parts of a code. The end of it is above a ``-rc1`` and below another part.
-
-    A cell such as ``n/a`` is below all codes, as SQLite puts a missing value below all others.
-    """
-    if is_missing(code):
-        return ((-1, 0, code),)
+    """Return the parts of a code. The end of it is above a ``-rc1`` and below another part."""
     parts = re.findall(r"[0-9]+|[^0-9.]+", re.sub(r"^v(?=[0-9])", "", code.lower().strip()))
     found = []
     for place, part in enumerate(parts):

@@ -10623,14 +10623,10 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: In a column `PHP` with 55.12, 55.3, and 55.27, `MAX(PHP)` was 55.27, and `PHP > 55.2` was refused.
   Shares in a column `iOS` and ounces in a column `Oz` were ordered in the same way.
-  Among versions with the word unknown, `MAX(python)` was unknown, and `python >= '3.10'` found the rows without a version.
   Under a new name, `v = 3.10` found nothing, because it is the number 3.1.
 - Root cause: Numbers that are close to each other, with two digits behind the point, counted as versions if the column had the name of a product.
   Rates are just as close to each other.
-  Words are above all versions, because letters are above digits.
 - Fix: Each product has a range of versions that exist, and a list that isn't sorted has to have most of its places.
-  A dash and n/a are gaps among versions, as they are among numbers.
-  A question whose answer changes without the other words is asked about, except for a word such as latest.
   The check for versions without quotes follows new names.
   The check for times no longer reads a function in a name such as `"Lead time (days)"`.
 - Avoid: If a name can stand for two things, try the cells of both, also on short lists.
@@ -10812,18 +10808,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Locked by: `tests/unit/tools/test_differences_in_letters.py`.
 
 
-### BB-1021: Cells with n/a disappeared among versions
+### BB-1021: The oldest version of each group was n/a
 
-- Symptom: In a column of versions, `Version LIKE '%n/a%'` found nothing, `env || Version` was empty for such a row, and `Version <> '3.9'` left it out, all without a word.
-  The highest version of each group, found with `ROW_NUMBER`, was "not installed".
-- Root cause: Since BB-1002, a dash and n/a were empty cells among versions, as they are among numbers, but the text of a version is used in many more ways than a number.
-  The check for words saw only `LIMIT` as a way to take the last one.
-- Fix: These cells keep their text, and the order of versions puts them below all others, as SQLite does with a missing value.
-  A question that counts them or takes one for the lowest version is asked about.
-  The check for words also looks at ranks and `FIRST_VALUE`, and no longer minds a full list.
-- Avoid: Don't make a cell empty if its text can be asked for.
+- Symptom: `ROW_NUMBER() OVER (PARTITION BY env ORDER BY version) AS rn` with `rn <= 1` gave the hosts without a version, and a version `LIKE '%n/a%'` was found or not from one state to the next.
+- Root cause: BB-1002 made n/a an empty cell among versions, and a later change put it below all of them as a text.
+  Checks for the questions that this changes looked at words such as `DESC`, and missed most ways to ask.
+- Fix: Both changes were taken back.
+  In a column named after versions, n/a and unknown are texts above all versions, as before, so the highest one can be such a word.
+  In a column such as `python`, which looks like numbers, n/a is an empty cell, and other words there leave it a column of texts.
+- Avoid: Don't change what a cell is because some questions about it go wrong.
 - Locked by: `tests/unit/tools/test_versions_or_measures.py`.
-
 
 ### BB-1022: One sum was in grams, and the one beside it in kilograms
 

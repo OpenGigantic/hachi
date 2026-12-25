@@ -7,6 +7,7 @@ from functools import lru_cache
 from itertools import pairwise
 from typing import TYPE_CHECKING, NamedTuple
 
+from hachi.tools._dotted_numbers import names_only_a_product
 from hachi.tools._units import find_unit
 
 if TYPE_CHECKING:
@@ -96,11 +97,13 @@ def seems_a_clock(number: str) -> bool:
 def loses_gaps(column: Column) -> bool:
     """Return whether a cell such as ``n/a`` is empty in the table.
 
-    It is among numbers and amounts. ``1:30`` beside ``45 min`` is one, too, and only a text
-    because nothing tells whether it begins with hours.
+    It is among numbers and amounts, and among the versions of a product, which look like numbers.
+    ``1:30`` beside ``45 min`` is an amount, too, and only a text because nothing tells whether it
+    begins with hours.
     """
     is_unclear = column.has_unlike_amounts and column.writing.has_unclear_times
-    return column.is_number or column.is_amount or is_unclear
+    is_product = column.is_code and names_only_a_product(column.name)
+    return column.is_number or column.is_amount or is_unclear or is_product
 
 
 def describe_clock(name: str, cell: str) -> str:
