@@ -8,6 +8,7 @@ empty answer (BB-1354).
 from __future__ import annotations
 
 import json
+import logging
 from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +17,7 @@ import httpx
 
 from hachi.core.errors import HachiError
 from hachi.core.llm._provider_limits import leave_tries_to_caller
+from hachi.core.security import redact_secrets
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
@@ -23,9 +25,13 @@ if TYPE_CHECKING:
     from anthropic import MessageStream
     from anthropic.types import Message
 
+logger = logging.getLogger(__name__)
+
 _CHECK_ADDRESS = "Check provider.base_url and provider.kind in settings.toml"
 # How many lines of an answer in an unknown format to keep, to look for a reason in it.
 _KEPT_LINES = 200
+# How much of what a provider says about an error to keep.
+_KEPT_REASON = 300
 # How the lines of an event stream begin. The last one begins a comment.
 EVENT_FIELDS = ("data:", "event:", "id:", "retry:", ":")
 # The status that Anthropic documents for each type of an error.
@@ -138,12 +144,43 @@ def holds_failure(text: bytes) -> bool:
 def raise_for_status(response: httpx.Response) -> None:
     """Raise if the answer has an error status, with its body read, which holds the reason.
 
+    The log gets the reason, because nobody else sees it when another model answers (BB-1061).
+
     Raises:
         httpx.HTTPStatusError: The answer has an error status.
     """
     if response.is_error:
         response.read()
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        said = read_reason(exc) or (response.text if response.is_error else "a redirect")
+        reason = redact_secrets(said.strip())[0][:_KEPT_REASON]
+        server = server_of(response.request.url)
+        logger.warning("%s answered with status %d: %s", server, response.status_code, reason)
+        raise
+
+
+def read_error(error: Mapping[str, Any]) -> str:
+    """Return the message of an ``error`` object, or "" if it has none.
+
+    A router such as OpenRouter says only that a provider failed. The provider's name and
+    what it said, with secrets removed, are in ``metadata``.
+    """
+    message = str(error.get("message") or "").strip()
+    metadata = error.get("metadata")
+    if not message or not isinstance(metadata, dict):
+        return message
+    if name := str(metadata.get("provider_name") or "").strip():
+        message += f" ({name})"
+    said = metadata.get("raw")
+    if not isinstance(said, str) or not said.strip():
+        return message
+    with suppress(ValueError):
+        body = json.loads(said)
+        inner = body.get("detail") or body.get("message") if isinstance(body, dict) else None
+        said = inner if isinstance(inner, str) else _reported_failure(body) or said
+    return f"{message}: {redact_secrets(said.strip())[0][:_KEPT_REASON]}"
 
 
 def read_filter_reason(response: httpx.Response) -> str:
@@ -313,5 +350,5 @@ def _reported_failure(data: object) -> str | None:
     if not error:
         return None
     if isinstance(error, dict):
-        return str(error.get("message") or error.get("type") or "no reason given")
+        return read_error(error) or str(error.get("type") or "no reason given")
     return str(error)

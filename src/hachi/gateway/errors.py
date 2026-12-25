@@ -19,6 +19,7 @@ from hachi.core.llm import (
     ProviderReplyError,
     advise_on_refusal,
     explain_address_mistake,
+    read_error,
     server_of,
 )
 from hachi.core.security import KeyStoreError, redact_secrets
@@ -192,7 +193,7 @@ def _extract_httpx_error_message(response: httpx.Response) -> str:
     if isinstance(body, dict):
         err = body.get("error")
         if isinstance(err, dict) and isinstance(err.get("message"), str) and err["message"].strip():
-            return str(err["message"]).strip()
+            return read_error(err)
         if isinstance(err, str) and err.strip():
             return err.strip()
         msg = body.get("message") or body.get("detail")

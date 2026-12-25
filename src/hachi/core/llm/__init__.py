@@ -86,6 +86,7 @@ if TYPE_CHECKING:
     from hachi.core.llm._provider_reply import (
         ProviderReplyError,
         explain_address_mistake,
+        read_error,
         server_of,
     )
     from hachi.core.llm._provider_rules import advise_on_refusal
@@ -190,6 +191,7 @@ _EXPORTS = {
     "tool_use_history_block": "_tool_call_metadata",
     "ProviderReplyError": "_provider_reply",
     "explain_address_mistake": "_provider_reply",
+    "read_error": "_provider_reply",
     "server_of": "_provider_reply",
     "advise_on_refusal": "_provider_rules",
     "count_to_last_question": "_claude_prompt",
@@ -281,6 +283,7 @@ __all__ = [
     "pictures_are_required",
     "prompt_tokens",
     "reached_token_limit",
+    "read_error",
     "read_wait",
     "record_background_usage",
     "record_last_spend",

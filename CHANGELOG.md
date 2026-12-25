@@ -67,6 +67,9 @@ Until 1.0, a minor version can include breaking changes.
 - Stopping an answer while a sub-agent waits for its model counts what that call cost.
 - A sub-agent that reached a spending limit before its first tool ran reports an error, also when it had written a sentence before.
 - The history of a chat and `/model` in the web chat name the model that answers, also when a list or a fallback chose it.
+- When a router such as OpenRouter says only "Provider returned error", the chat and the log also name the provider and what it said.
+  The log has the reason of each refused request too when another model answers.
+- When Gemini or another provider calls a tool and then fails, a Claude model can go on with the turn.
 - A long chat with a Claude model costs less, because each turn finds the conversation in the prompt cache instead of paying for all of it again.
 - A list in `[routing.capabilities]` keeps working when one of its models has no key or a broken server address.
   Hachi also starts when such an address is in `[provider]` or belongs to a list for titles or summaries.

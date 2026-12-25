@@ -11280,3 +11280,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: What the agent resumed counts only if it came from another saved conversation, and the rebuild prepares the messages as a resume does.
 - Avoid: When you join two sources of a history, check whether one already contains the other.
 - Locked by: `test_an_edited_message_is_gone_also_after_a_change` in `tests/integration/test_provider_change.py` and `test_an_edited_message_does_not_bring_a_declined_one_back` in `tests/integration/test_declined_answers.py`.
+
+### BB-1061: The reason of a provider behind a router was lost
+
+- Symptom: OpenRouter answered with the status 400, and the chat, `gateway.log`, and `hachi run` said only "Provider returned error".
+  When another model answered instead, the log named no reason at all.
+- Root cause: Hachi read only `error.message`.
+  A router puts the name of the provider and what it said into `error.metadata`.
+  The step to the next model logged only the type of the exception.
+- Fix: `read_error` in `core/llm/_provider_reply.py` adds both to the message, with secrets removed, and each refused request is logged with its status and reason.
+  The fix comes from pull request #820.
+- Avoid: Before you show or log an error of a provider, look at what else its body says, and remove secrets before you cut a text.
+- Locked by: `test_the_chat_and_the_log_name_the_cause_behind_a_router` and `test_the_log_says_why_a_provider_failed_when_another_one_answers` in `tests/integration/test_calls_between_providers.py`.
