@@ -231,3 +231,45 @@ def test_a_month_or_four_weeks_before_a_date_needs_no_other_words(
     answer = _call(scheduler, "create_schedule", **asked, run_at=f"{day}T10:00:00")
 
     assert json.loads(answer)["status"] == "scheduled"
+
+
+def test_a_moved_reminder_does_not_stay_at_its_old_time(scheduler: Scheduler) -> None:
+    """BB-895: "make that two weeks before" left the reminder one week before too."""
+    call_mom = {"name": "Call mom", "task": "Say it.", "kind": "once"}
+    _call(scheduler, "create_schedule", **call_mom, run_at="2099-01-05T08:00:00")
+    [old] = scheduler.list_schedules()
+    moved = {**call_mom, "name": "call mom ", "run_at": "2099-01-04T08:00:00"}
+
+    refused = json.loads(_call(scheduler, "create_schedule", **moved))
+
+    assert refused["status"] == "error"
+    assert (
+        f"'Call mom' for Monday, 2099-01-05 08:00 (UTC+05:30) (ID {old.schedule_id})"
+        in (refused["reason"])
+    )
+    assert "call cancel_schedule with that ID, and then create_schedule again" in refused["reason"]
+    assert [schedule.schedule_id for schedule in scheduler.list_schedules()] == [old.schedule_id]
+
+    _call(scheduler, "cancel_schedule", schedule_id=old.schedule_id)
+    assert json.loads(_call(scheduler, "create_schedule", **moved))["status"] == "scheduled"
+
+
+def test_a_second_reminder_needs_a_name_of_its_own(scheduler: Scheduler) -> None:
+    pill = {"name": "Pill", "task": "Say it.", "kind": "cron"}
+    _call(scheduler, "create_schedule", **pill, cron="0 8 * * *")
+
+    refused = json.loads(_call(scheduler, "create_schedule", **pill, cron="0 20 * * *"))
+    evening = {**pill, "name": "Pill in the evening", "cron": "0 20 * * *"}
+
+    assert "For a second one, give it another name" in refused["reason"]
+    assert json.loads(_call(scheduler, "create_schedule", **evening))["status"] == "scheduled"
+    assert len(scheduler.list_schedules()) == 2
+
+
+def test_the_name_of_a_paused_or_finished_schedule_can_be_used_again(scheduler: Scheduler) -> None:
+    asked = {"name": "stretch", "task": "Say it.", "kind": "interval", "interval_seconds": 60}
+    _call(scheduler, "create_schedule", **asked)
+    [first] = scheduler.list_schedules()
+    scheduler.set_enabled(first.schedule_id, enabled=False)
+
+    assert json.loads(_call(scheduler, "create_schedule", **asked))["status"] == "scheduled"

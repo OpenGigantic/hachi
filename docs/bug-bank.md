@@ -9395,3 +9395,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   In 12 live chats, 8 then renamed the files one by one, and 2 of 12 did without the advice.
 - Avoid: A refusal without a way out sends the model to a less safe one.
 - Locked by: `test_a_refused_loop_over_files_names_the_command_for_one`, `test_the_command_for_one_file_can_need_approval_where_nobody_can_be_asked`, and `test_other_refused_commands_keep_their_advice`.
+
+### BB-895: A reminder that was moved stayed at its old time too
+
+- Symptom: After "make that two weeks before", 7 of about 490 chats with sarvam-105b kept the reminder one week before as well.
+- Root cause: No tool changes a schedule, so the model has to cancel the old one, and nothing told it when it forgot to.
+- Fix: `create_schedule` refuses the name of a schedule that still runs, says when that one runs and its ID, and names both ways out: cancel it first, or give another name.
+  In 12 live chats, 4 got the refusal, and all 12 ended with one reminder.
+- Avoid: When two steps belong together, let the second one check that the first was done.
+- Locked by: `test_a_moved_reminder_does_not_stay_at_its_old_time`, `test_a_second_reminder_needs_a_name_of_its_own`, and `test_the_name_of_a_paused_or_finished_schedule_can_be_used_again`.

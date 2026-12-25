@@ -69,12 +69,33 @@ def _describe_next_run(schedule: Schedule) -> str | None:
     if schedule.next_run is None:
         return None
     here = datetime.fromisoformat(schedule.next_run).astimezone(resolve_tzinfo())
-    described = f"{here:%A, %Y-%m-%d %H:%M} (UTC{here.isoformat()[-6:]})"
     is_single = schedule.kind is ScheduleKind.ONCE
     distances = (
         describe_distances(here.date(), f"{schedule.name}. {schedule.task}") if is_single else ""
     )
+    described = _describe_time(here)
     return f"{described}, {distances}" if distances else described
+
+
+def _describe_time(here: datetime) -> str:
+    return f"{here:%A, %Y-%m-%d %H:%M} (UTC{here.isoformat()[-6:]})"
+
+
+def _refuse_a_double(scheduler: Scheduler, name: str) -> None:
+    """Send a model that moves a reminder to the one that would stay at its old time.
+
+    Raises:
+        ValueError: If a schedule with this name still runs.
+    """
+    for schedule in scheduler.list_schedules():
+        is_same = schedule.name.strip().casefold() == name.strip().casefold()
+        if is_same and schedule.enabled and schedule.next_run is not None:
+            here = datetime.fromisoformat(schedule.next_run).astimezone(resolve_tzinfo())
+            raise ValueError(
+                f"There is already a schedule {schedule.name!r} for {_describe_time(here)} "
+                f"(ID {schedule.schedule_id}). To move or change it, call cancel_schedule with "
+                "that ID, and then create_schedule again. For a second one, give it another name."
+            )
 
 
 def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
@@ -89,6 +110,7 @@ def _make_schedule_task(scheduler: Scheduler) -> Callable[..., str]:
         webhook_url: str | None = None,
     ) -> str:
         try:
+            _refuse_a_double(scheduler, name)
             if kind == ScheduleKind.ONCE and run_at:
                 run_at = _with_offset(run_at, f"{name}. {task}")
             schedule = scheduler.add(
