@@ -10879,3 +10879,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   If a column has both signs, the advice is to compare the hours.
 - Avoid: Take the first advice, put it into the question, and see that it is answered.
 - Locked by: `tests/unit/tools/test_a_point_beside_times.py`.
+
+
+### BB-1027: A wage of 12.50 was half past twelve
+
+- Symptom: `SUM(CASE WHEN Lohn < 12.41 THEN to_number(Ende) - to_number(Beginn) END)` was refused with the advice to write 12:41, in a table where a shift begins at `12.30 Uhr`.
+- Root cause: The check knows the hours that `to_number` gave by their value, and a wage of 12.50 is the same number as these hours.
+- Fix: The comparison also passes the name of the column, and one without times is never taken for one.
+- Avoid: A value doesn't tell where it comes from.
+- Locked by: `tests/unit/tools/test_wages_beside_times.py`.

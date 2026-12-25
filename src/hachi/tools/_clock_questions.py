@@ -21,6 +21,7 @@ from hachi.tools._file_table import show_name
 from hachi.tools._parts_of_amounts import HOURS_FIRST, convert_clock, seems_a_clock
 from hachi.tools._quoted_texts import read_quoted_texts
 from hachi.tools._second_answer import IS_RANDOM, are_same, copy_table, copy_the_rest
+from hachi.tools._select_items import read_new_names, unquote
 
 if TYPE_CHECKING:
     import sqlite3
@@ -75,6 +76,9 @@ _ENDS_A_CASE = re.compile(  # Behind a value, it can't be a column with this nam
 _NAME = (
     rf"(?<![\w.\"`])(?!(?:{'|'.join(_KEYWORDS)})\b)(?:\w+\s*\.\s*)?"
     r"(?:\"[^\"]+\"|`[^`]+`|\[[^\]]+\]|[^\W\d]\w*)(?![\w.]|\s*\()"
+)
+_NAME_INSIDE = re.compile(
+    r"(?:^|[(.])\s*(\"[^\"]+\"|`[^`]+`|\[[^\]]+\]|[^\W\d]\w*)\s*(?=$|[,)]|\sas\s)", re.IGNORECASE
 )
 _WAYS = r"(?:\s*,\s*'_*')*\s*\)"
 _AS_A_NUMBER = r"\s+as\s+(?:real|float|double|numeric|decimal)\s*\)"
@@ -239,7 +243,7 @@ def _compare(
     other.create_function(_TEXT, 1, times.find_cell)
     other.create_function(_TEXT_ONLY, 1, times.find_text)
     other.create_function(_WITH_COLON, 1, times.find_clock)
-    other.create_function(_LIKE, 3, times.read_like)
+    other.create_function(_LIKE, 4, times.read_like)
     limit()
     rows = map(times.show, db.execute(finding.sql))
     others = map(times.show, other.execute(_write_question(finding.sql)))
@@ -286,6 +290,7 @@ class _Times:
         examples: A cell of each column, by its name.
         hours: What ``to_number(..., 'h:mm')`` gives for the times, with their columns.
         mistake: What to change in a time that the question compares with them.
+        others: The columns without times.
     """
 
     clocks: list[Column]
@@ -296,6 +301,14 @@ class _Times:
     examples: dict[str, str | float] = field(default_factory=dict)
     hours: dict[Value, Column] = field(default_factory=dict)
     mistake: str = ""
+    others: set[str] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        """Find the columns without times whose names the question gives to nothing else."""
+        columns = [each for table in self.finding.used_tables for each in table.columns]
+        times = {clock.name.lower() for clock in self.clocks}
+        names = {column.name.lower() for column in columns}
+        self.others = names - times - read_new_names(self.finding.sql).keys()
 
     def find_change(self, column: Column) -> Change | None:
         """Return how to write the cells of a column, or None if it stays as it is."""
@@ -377,16 +390,18 @@ class _Times:
             return f"{cell:.12g}"
         return self.texts.get(cell, cell) if isinstance(cell, str) else str(cell)
 
-    def read_like(self, value: Value, time: Value, written: str) -> Value:
+    def read_like(self, value: Value, time: Value, written: str, name: str) -> Value:
         """Return a time of the question in the way in which the value beside it is written.
 
         Args:
             value: What the question compares it with.
             time: The time.
             written: How the question writes it, or nothing if ``to_number`` has read it.
+            name: The column in the value, or empty. A wage can be 12.5, too.
         """
         mark = self._find_mark(value)
-        column = mark.column if mark else self.hours.get(value)
+        is_other = name.lower() in self.others
+        column = mark.column if mark else None if is_other else self.hours.get(value)
         hours = self._read(time, written, column, mark) if column else None
         if hours is None:
             return time
@@ -507,7 +522,10 @@ def _write_question(sql: str) -> str:
     for value, (start, end) in _find_times(code):
         time = sql[start:end]
         written = "" if time.lower().startswith("to_number") else time.strip("'")
-        changes.setdefault((start, end), f"{_LIKE}({sql[slice(*value)]}, {time}, '{written}')")
+        column = _NAME_INSIDE.search(sql[slice(*value)])
+        name = unquote(column[1]).replace("'", "''") if column else ""
+        change = f"{_LIKE}({sql[slice(*value)]}, {time}, '{written}', '{name}')"
+        changes.setdefault((start, end), change)
     for (start, end), change in sorted(changes.items(), reverse=True):
         sql = f"{sql[:start]}{change}{sql[end:]}"
     return sql
