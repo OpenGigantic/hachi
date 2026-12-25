@@ -10897,3 +10897,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The number is converted to the unit that `to_number` gives, which is the one in the call, or the only one of the column.
 - Avoid: Put the number of an advice into the question, and compare the answer with the right one.
 - Locked by: `tests/unit/tools/test_units_in_quotes.py`.
+
+
+### BB-1029: A train at ten past eight left at 16:00
+
+- Symptom: `strftime('%H', to_number(Departs, 'h:mm')) = '09'` found nothing, and `time(to_number(Departs, 'h:mm'))` gave 16:00:00 for `08.10`.
+  Both follow from the advice to use `to_number` for `strftime('%H', Departs)`.
+- Root cause: To a date function, a number is a day, counted from 4713 before Christ, and 8.17 is one of its first.
+- Fix: If a number between 0 and 48 gets there in a question with `to_number`, the question is refused with the form that SQLite reads, `... * 3600, 'unixepoch'`.
+- Avoid: An advice that names a function has to work where the question has the column.
+- Locked by: `tests/unit/tools/test_hours_in_date_functions.py`.

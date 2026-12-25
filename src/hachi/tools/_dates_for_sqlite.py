@@ -1,7 +1,8 @@
 """Find dates and times that SQLite's own functions can't read, or read in another zone.
 
 They only know ``2026-02-28`` and ``08:15``. For ``8:15`` and ``20260228`` they have no value, so
-such rows would be missing in the answer.
+such rows would be missing in the answer. A number is a day to them, so 8.25 hours are one of the
+year 4713 before Christ.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from hachi.tools._second_answer import IS_RANDOM, are_same, show_rows
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from hachi.tools._amounts import Value
     from hachi.tools._dates import DateReader
     from hachi.tools._file_table import Column, Table
     from hachi.tools._table_questions import Finding
@@ -34,6 +36,12 @@ _IN_UTC = (
     "substr(to_date({name}), 1, 19) in it. For UTC, add '+0 hours', as in "
     "date(to_date({name}), '+0 hours')."
 )
+_ARE_HOURS = (
+    "{function}(...) takes a number for a day, and {number:.6g} is a number of hours here. Write "
+    "{function}({better}), or calculate with the hours alone."
+)
+_READS_THE_NUMBER = re.compile(r"'\s*(?:unixepoch|julianday|auto)\s*'", re.IGNORECASE)
+_MOST_HOURS = 48  # As a day, that is far before every date that SQLite can show.
 _FUNCTION = re.compile(r"\b(strftime|date|time|datetime|julianday|unixepoch)\s*\(", re.IGNORECASE)
 _SHOWS_A_TIME = frozenset({"strftime", "date", "time", "datetime"})
 _IN_QUOTES = re.compile(r"'(?:[^']|'')*'")
@@ -68,6 +76,9 @@ def find_unread_dates(
     if not calls or IS_RANDOM.search(finding.sql):
         return ""
     limit()
+    for number, call in enumerate(calls):
+        if hours := _find_hours(db, finding.sql, call, number):
+            return hours
     for call in calls:
         for table in finding.used_tables:
             columns = [column for column in table.columns if _names(call.inside, column)]
@@ -88,6 +99,50 @@ def _read_calls(sql: str) -> Iterator[_Call]:
         if not _LOOKS_FOR_GAPS.match(code, end):  # date(x) IS NULL finds what is no date.
             inside = sql[found.end() : end - 1]
             yield _Call(found[1].lower(), found.start(), found.end(), end - 1, inside)
+
+
+def _find_hours(db: sqlite3.Connection, sql: str, call: _Call, number: int) -> str:
+    """Return what to change if a date function gets hours, or an empty text."""
+    first, rest = _split_values(call)
+    if "to_number" not in sql.lower() or _READS_THE_NUMBER.search(call.inside[rest:]):
+        return ""
+    seen: list[float] = []
+
+    def _see(value: Value) -> Value:
+        if isinstance(value, (int, float)) and 0 < value < _MOST_HOURS and not seen:
+            seen.append(value)
+        return value
+
+    # Each call gets its own, because SQLite can't replace one while a question is open.
+    function, value = f"_look_at_hours_{number}", call.inside[first:rest]
+    db.create_function(function, 1, _see)
+    begin, end = call.begin + first, call.begin + rest
+    try:
+        for _row in db.execute(f"{sql[:begin]} {function}({value}) {sql[end:]}"):
+            if seen:
+                break
+    except sqlite3.OperationalError as exc:
+        if "interrupted" in str(exc):
+            raise
+        return ""  # Behind a UNION, an ORDER BY has to be the same as what it sorts.
+    if not seen:
+        return ""
+    before, behind = call.inside[:first].strip(), call.inside[rest:]
+    better = f"{before} ({value.strip()}) * 3600, 'unixepoch'{behind}".strip()
+    return _ARE_HOURS.format(function=call.function, number=seen[0], better=better)
+
+
+def _split_values(call: _Call) -> tuple[int, int]:
+    """Return where the value with the date begins and ends in a call."""
+    code = _IN_QUOTES.sub(lambda found: "'" + "_" * (len(found[0]) - 2) + "'", call.inside)
+    depth, commas = 0, []
+    for place, sign in enumerate(code):
+        depth += {"(": 1, ")": -1}.get(sign, 0)
+        if sign == "," and not depth:
+            commas.append(place)
+    skipped = 1 if call.function == "strftime" else 0  # Its first value is the form.
+    ends = [-1, *commas, len(code), len(code)]
+    return min(ends[skipped] + 1, len(code)), ends[skipped + 1]
 
 
 def _names(inside: str, column: Column) -> bool:
