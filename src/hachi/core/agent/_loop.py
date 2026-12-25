@@ -31,7 +31,8 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from hachi.core.agent import _safety_guards, _schema_validation
-from hachi.core.agent._model_response import ModelResponseAction, choose_model_response_action
+from hachi.core.agent._decision_backend import TurnDecisionRuntime, default_turn_decision_runtime
+from hachi.core.agent._model_response import ModelResponseAction
 from hachi.core.agent._tool_results import ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.events import (
@@ -496,10 +497,20 @@ class ExecutionLoop:
         # Per-run wall-clock deadline (monotonic); set at the top of run(), cleared at end.
         self._wall_deadline: float | None = None
         self._ask_before_guard = _safety_guards.AskBeforeGuard(None, None)
+        self._decision_runtime: TurnDecisionRuntime = default_turn_decision_runtime()
 
     def configure_ask_before(self, policy: object, approver: object) -> None:
         """Attach an ``AskBeforePolicy`` and ``ActionApprover`` to this loop."""
         self._ask_before_guard = _safety_guards.AskBeforeGuard(policy, approver)  # type: ignore[arg-type]
+
+    def configure_turn_decision(self, runtime: TurnDecisionRuntime) -> None:
+        """Attach a turn decision runtime to this loop."""
+        self._decision_runtime = runtime
+
+    @property
+    def turn_decision_backend(self) -> str:
+        """Active turn decision backend name."""
+        return self._decision_runtime.backend
 
     def _execute_single_tool(
         self,
@@ -1157,7 +1168,7 @@ class ExecutionLoop:
                 for tc in response.tool_calls:
                     assistant_content.append(tool_use_history_block(tc))
 
-                action = choose_model_response_action(
+                action = self._decision_runtime.choose_action(
                     has_text=bool(response.content),
                     has_tool_calls=bool(response.tool_calls),
                     stop_reason=response.stop_reason,

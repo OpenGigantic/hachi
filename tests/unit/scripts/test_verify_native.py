@@ -8,10 +8,16 @@ from pathlib import Path
 
 import pytest
 
-from hachi.core.agent import choose_model_response_action
+from hachi.core.agent import (
+    ModelResponseAction,
+    TurnDecisionRuntime,
+    choose_model_response_action,
+    default_turn_decision_runtime,
+)
 from hachi.core.eval import DEFAULT_REPLAY_SUITE
 from scripts.verify_native import (
     compare_decisions,
+    compare_replay_suite,
     console_script_path,
     missing_license_files,
     parity_inputs,
@@ -151,3 +157,28 @@ def test_missing_license_files_reports_missing_names() -> None:
     ]
     assert missing_license_files(recorded) == []
     assert missing_license_files(recorded[:-1]) == ["NOTICE"]
+
+
+def test_compare_replay_suite_passes_for_matching_adapter() -> None:
+    """Return the replay case count when both runtimes produce matching traces."""
+    assert compare_replay_suite(
+        default_turn_decision_runtime(), default_turn_decision_runtime()
+    ) == len(DEFAULT_REPLAY_SUITE)
+
+
+def test_compare_replay_suite_reports_first_divergent_case() -> None:
+    """Report the first replay case whose trace diverges under the candidate runtime."""
+
+    def _fail_decision(
+        *, has_text: bool, has_tool_calls: bool, stop_reason: str | None
+    ) -> ModelResponseAction:
+        del has_text, has_tool_calls, stop_reason
+        raise RuntimeError("boom")
+
+    failing_runtime = TurnDecisionRuntime(backend="native", choose_action=_fail_decision)
+    with pytest.raises(RuntimeError) as error:
+        compare_replay_suite(default_turn_decision_runtime(), failing_runtime)
+
+    message = str(error.value)
+    assert "Replay trace mismatch" in message
+    assert DEFAULT_REPLAY_SUITE[0].case.name in message

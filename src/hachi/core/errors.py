@@ -149,3 +149,20 @@ class RewindError(HachiError):
         self, detail: str, *, code: Literal["turn_not_found", "memory_busy", "daily_cap_reached"]
     ) -> None:
         super().__init__(detail, code=code, http_status=409)
+
+
+# ---------------------------------------------------------------------------
+# Runtime errors
+# ---------------------------------------------------------------------------
+
+
+class TurnDecisionError(HachiError):
+    """Raised when the configured turn-decision backend fails during a turn."""
+
+    def __init__(self, detail: str = "", *, context: dict[str, Any] | None = None) -> None:
+        super().__init__(
+            detail,
+            code="runtime.turn_decision_failed",
+            http_status=500,
+            context=context,
+        )

@@ -29,8 +29,9 @@ from hachi.core.agent import (
     ToolRegistry,
     TurnContext,
     build_stable_base,
+    resolve_turn_decision_runtime,
 )
-from hachi.core.config import get_hachi_paths, read_env
+from hachi.core.config import RuntimeSettings, get_hachi_paths, read_env
 from hachi.core.events import (
     BOOT_COMPLETE,
     BOOT_PROGRESS,
@@ -480,6 +481,11 @@ class AgentSession(TurnRewindMixin):
     def resumed_transcript(self) -> list[tuple[str, str]]:
         """User/assistant turns carried over from a resumed session (oldest first)."""
         return list(self._resumed_transcript)
+
+    @property
+    def turn_decision_backend(self) -> str:
+        """Active turn decision backend name for this session."""
+        return self.loop.turn_decision_backend
 
     def _emit_event(self, event_name: str, payload: dict[str, Any] | None = None) -> None:
         self._event_emitter(event_name, payload or {})
@@ -2452,6 +2458,9 @@ def boot_agent(
 
     # 1. Load Local Configuration and Brain, then reconcile PermissionGate + ActionApprover
     config = load_config()
+    _turn_decision_runtime = resolve_turn_decision_runtime(
+        RuntimeSettings.model_validate(config.get("runtime", {})).turn_decision_backend
+    )
     brain_prompt = load_brain()
 
     _perms_cfg = (
@@ -2992,6 +3001,7 @@ def boot_agent(
         routing_store=getattr(_shared, "routing_store", None),
     )
     loop.configure_ask_before(_ask_before_policy, action_approver)
+    loop.configure_turn_decision(_turn_decision_runtime)
 
     # BB-32: if live MCP servers were present at boot, persist "mcp" as an
     # always-on group so MCP tools are visible to the LLM every turn without

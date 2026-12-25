@@ -239,6 +239,16 @@ All values default to `null` (no cap).
 | `metrics_enabled` | bool | `false` | Also initialize the metrics facade |
 | `log_format` | str | `"text"` | Log format: `"text"` (default) \| `"json"` (correlated JSON logs) |
 
+### [runtime]
+
+| Key | Type | Default | Effect |
+|-----|------|---------|--------|
+| `turn_decision_backend` | str | `"python"` | Turn-decision backend: `"python"` (default) or `"native"` |
+
+`"python"` is the default pure-Python implementation.
+`"native"` requires the optional `hachi-og-native` wheel.
+`HACHI_TURN_DECISION_BACKEND` overrides this value.
+
 ### [channels.telegram]
 
 | Key | Type | Default | Effect |

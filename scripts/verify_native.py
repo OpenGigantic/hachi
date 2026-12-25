@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from types import ModuleType
 
-    from hachi.core.agent import ModelResponseAction
+    from hachi.core.agent import ModelResponseAction, TurnDecisionRuntime
 
 _NATIVE_MODULE = "hachi_native"
 _NATIVE_DIST = "hachi-og-native"
@@ -99,6 +100,34 @@ def compare_decisions(
     return len(inputs)
 
 
+def compare_replay_suite(
+    python_runtime: TurnDecisionRuntime, native_runtime: TurnDecisionRuntime
+) -> int:
+    """Compare captured replay traces for the Python and native runtimes.
+
+    Args:
+        python_runtime: Reference turn decision runtime.
+        native_runtime: Candidate turn decision runtime under test.
+
+    Returns:
+        The number of replay cases compared.
+
+    Raises:
+        RuntimeError: If any replay case produces a divergent trace.
+    """
+    from hachi.core.eval import DEFAULT_REPLAY_SUITE, capture_replay_trace, compare_replay_traces
+
+    for replay in DEFAULT_REPLAY_SUITE:
+        reference = capture_replay_trace(replay, decision_runtime=python_runtime)
+        candidate = capture_replay_trace(replay, decision_runtime=native_runtime)
+        differences = compare_replay_traces(reference, candidate)
+        if differences:
+            raise RuntimeError(
+                f"Replay trace mismatch for {replay.case.name}: {', '.join(differences)}."
+            )
+    return len(DEFAULT_REPLAY_SUITE)
+
+
 def require_distribution_path(path: Path, root: Path) -> None:
     """Require a resolved module path to be inside its distribution root.
 
@@ -177,7 +206,7 @@ def _require_native_absent() -> None:
     raise RuntimeError(_HOST_ONLY_ERROR)
 
 
-def _verify_native() -> int:
+def _verify_native() -> tuple[int, int]:
     try:
         native = import_module(_NATIVE_MODULE)
     except ImportError as exc:
@@ -197,14 +226,22 @@ def _verify_native() -> int:
             f"The {_NATIVE_DIST} wheel is missing license files: {', '.join(missing)}."
         )
 
-    from hachi.core.agent import choose_model_response_action
+    from hachi.core.agent import (
+        choose_model_response_action,
+        default_turn_decision_runtime,
+        resolve_turn_decision_runtime,
+    )
 
-    return compare_decisions(choose_model_response_action, choose_native)
+    decision_count = compare_decisions(choose_model_response_action, choose_native)
+    python_runtime = default_turn_decision_runtime()
+    native_runtime = resolve_turn_decision_runtime("native")
+    trace_count = compare_replay_suite(python_runtime, native_runtime)
+    return decision_count, trace_count
 
 
 def _check_command(
     command: list[str], expected: tuple[str, ...], *, cwd: Path, env: dict[str, str]
-) -> None:
+) -> str:
     label = " ".join(["hachi", *command[1:]])
     try:
         result = subprocess.run(
@@ -228,7 +265,7 @@ def _check_command(
     elif missing := [marker for marker in expected if marker not in result.stdout]:
         failure = f"did not print {missing!r}"
     else:
-        return
+        return result.stdout
     raise RuntimeError(f"{label} {failure}.\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
 
 
@@ -251,7 +288,41 @@ def console_script_path(scripts_dir: Path, *, windows: bool) -> Path:
     return candidate.resolve()
 
 
-def _verify_product() -> None:
+def _doctor_turn_decision_backend(executable: str, *, cwd: Path, env: dict[str, str]) -> str:
+    stdout = _check_command([executable, "doctor", "--json"], (), cwd=cwd, env=env)
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"hachi doctor --json returned invalid JSON: {exc}\nstdout:\n{stdout}"
+        ) from exc
+    value = payload.get("turn_decision_backend") if isinstance(payload, dict) else None
+    if not isinstance(value, str):
+        raise RuntimeError(
+            f"hachi doctor --json did not report a string turn_decision_backend: {payload!r}"
+        )
+    return value
+
+
+def _verify_host_only_native_rejection() -> None:
+    from hachi.core.agent import resolve_turn_decision_runtime
+    from hachi.core.errors import ConfigError
+
+    try:
+        resolve_turn_decision_runtime("native")
+    except ConfigError as exc:
+        if "HACHI_TURN_DECISION_BACKEND=python" not in str(exc):
+            raise RuntimeError(
+                "resolve_turn_decision_runtime('native') raised ConfigError without "
+                f"opt-off guidance: {exc}"
+            ) from exc
+        return
+    raise RuntimeError(
+        "resolve_turn_decision_runtime('native') unexpectedly succeeded on a host-only install."
+    )
+
+
+def _verify_product(*, native: bool) -> None:
     executable = str(
         console_script_path(Path(sysconfig.get_path("scripts")), windows=os.name == "nt")
     )
@@ -273,13 +344,44 @@ def _verify_product() -> None:
             directory.mkdir()
         env = os.environ.copy()  # standard: ignore[env] environment for the console script
         env.pop("PYTHONPATH", None)
+        env.pop("HACHI_TURN_DECISION_BACKEND", None)
         env.update({key: str(path) for key, path in directories.items()})
         env["HACHI_DISABLE_DOTENV_AUTOLOAD"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        env_native = env | {"HACHI_TURN_DECISION_BACKEND": "native"}
+        env_python = env | {"HACHI_TURN_DECISION_BACKEND": "python"}
 
         _check_command([executable, "--version"], ("hachi",), cwd=cwd, env=env)
         _check_command([executable, "quickstart", "--help"], ("Usage:",), cwd=cwd, env=env)
         _check_command([executable, "eval", "run"], ("0 failed", "passed"), cwd=cwd, env=env)
+
+        default_backend = _doctor_turn_decision_backend(executable, cwd=cwd, env=env)
+        if default_backend != "python":
+            raise RuntimeError(
+                f"Expected default turn_decision_backend 'python', got {default_backend!r}."
+            )
+
+        if native:
+            native_backend = _doctor_turn_decision_backend(executable, cwd=cwd, env=env_native)
+            if native_backend != "native":
+                raise RuntimeError(
+                    f"Expected native turn_decision_backend 'native', got {native_backend!r}."
+                )
+            python_backend = _doctor_turn_decision_backend(executable, cwd=cwd, env=env_python)
+            if python_backend != "python":
+                raise RuntimeError(
+                    f"Expected explicit turn_decision_backend 'python', got {python_backend!r}."
+                )
+        else:
+            native_backend = _doctor_turn_decision_backend(executable, cwd=cwd, env=env_native)
+            if not native_backend.startswith("native (unavailable") or (
+                "HACHI_TURN_DECISION_BACKEND=python" not in native_backend
+            ):
+                raise RuntimeError(
+                    "Expected unavailable native turn_decision_backend with opt-off guidance, "
+                    f"got {native_backend!r}."
+                )
+            _verify_host_only_native_rejection()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -301,9 +403,12 @@ def main(argv: list[str] | None = None) -> int:
     _verify_host(native=args.native)
     summary = ["host wheel"]
     if args.native:
-        summary.append(f"native wheel ({_verify_native()} parity inputs)")
+        decision_count, trace_count = _verify_native()
+        summary.append(
+            f"native wheel ({decision_count} parity inputs, {trace_count} replay traces)"
+        )
     if args.product:
-        _verify_product()
+        _verify_product(native=args.native)
         summary.append("console script")
     print(f"Verified: {', '.join(summary)}.")
     return 0

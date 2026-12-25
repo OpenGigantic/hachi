@@ -15,6 +15,13 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from hachi.core.agent._decision_backend import (
+        ModelResponseChooser,
+        TurnDecisionRuntime,
+        default_turn_decision_runtime,
+        describe_turn_decision_backend,
+        resolve_turn_decision_runtime,
+    )
     from hachi.core.agent._idempotency import IdempotencyGuard, make_idempotency_key
     from hachi.core.agent._leases import LeaseManager
     from hachi.core.agent._loop import ExecutionLoop, SuspendWorkflow, ToolRegistry
@@ -32,6 +39,11 @@ if TYPE_CHECKING:
     from hachi.core.agent._turn_context import TurnContext
 
 _EXPORTS = {
+    "ModelResponseChooser": "_decision_backend",
+    "TurnDecisionRuntime": "_decision_backend",
+    "default_turn_decision_runtime": "_decision_backend",
+    "describe_turn_decision_backend": "_decision_backend",
+    "resolve_turn_decision_runtime": "_decision_backend",
     "IdempotencyGuard": "_idempotency",
     "make_idempotency_key": "_idempotency",
     "LeaseManager": "_leases",
@@ -57,6 +69,7 @@ __all__ = [
     "IdempotencyGuard",
     "LeaseManager",
     "ModelResponseAction",
+    "ModelResponseChooser",
     "RoleResolver",
     "SubAgentMemory",
     "SubAgentReport",
@@ -66,9 +79,13 @@ __all__ = [
     "ToolRegistry",
     "ToolResultBlocks",
     "TurnContext",
+    "TurnDecisionRuntime",
     "build_stable_base",
     "choose_model_response_action",
+    "default_turn_decision_runtime",
+    "describe_turn_decision_backend",
     "make_idempotency_key",
+    "resolve_turn_decision_runtime",
 ]
 
 if not TYPE_CHECKING:
