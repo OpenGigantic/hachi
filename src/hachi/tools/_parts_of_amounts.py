@@ -19,7 +19,9 @@ _CLOCK = re.compile(
     r"(?P<minus>[-\u2212]?)(?P<whole>[0-9]{1,3}):(?P<minutes>[0-5][0-9])"
     r"(?::(?P<seconds>[0-5][0-9](?:\.[0-9]{1,6})?))?(?:\s?(?P<half>[AaPp])\.?[Mm]\.?)?"
     r"(?:\s?(?:min)?\s?/\s?(?:km|mi|mile))?"  # In a race, that is how fast somebody was.
+    r"(?P<word>\s?(?i:uhr|hrs|hs|h|wib|wita|wit))?"
 )
+_HOURS_WITH_MINUTES = re.compile(r"([-\u2212]?)([0-9]{1,3})\s?[hH]\s?([0-5][0-9])")  # 8h30
 _PART = re.compile(r"([0-9]{1,9}(?:\.[0-9]{1,6})?)\s?([^\W\d_]+)")
 _PARTS = re.compile(rf"(?P<minus>[-\u2212]?)(?P<parts>{_PART.pattern}(?:,?\s?{_PART.pattern})+)")
 _RATIO = re.compile(r"[0-9]+:[0-9]+")
@@ -112,6 +114,9 @@ def read_whole(cell: str) -> Whole | None:
     """
     if ":" in cell:
         return _read_clock(cell)
+    if hours := _HOURS_WITH_MINUTES.fullmatch(cell):
+        number = int(hours[2]) + int(hours[3]) / 60
+        return Whole(-number if hours[1] else number, find_unit("h"))
     found = _PARTS.fullmatch(cell)
     if not found:
         return None
@@ -139,5 +144,5 @@ def _read_clock(cell: str) -> Whole | None:
         whole %= _HOURS_OF_HALF_A_DAY
         whole += _HOURS_OF_HALF_A_DAY if found["half"] in "Pp" else 0
     number = whole + int(found["minutes"]) / 60 + float(found["seconds"] or 0) / 3600
-    is_open = not found["seconds"] and not found["half"]
+    is_open = not (found["seconds"] or found["half"] or found["word"])
     return Whole(-number if found["minus"] else number, is_open=is_open)

@@ -22,6 +22,11 @@ from hachi.tools._amounts import (
 from hachi.tools._dates import DateFinder
 from hachi.tools._dotted_numbers import DottedFinder
 from hachi.tools._parts_of_amounts import describe_clock
+from hachi.tools._pointed_clocks import (
+    PointedClockFinder,
+    find_pointed_clocks,
+    write_with_colon,
+)
 from hachi.tools._units import describe_conversion
 
 if TYPE_CHECKING:
@@ -143,6 +148,8 @@ class Column:
     odd: int = 0  # How many have digits, but are no amount, such as 12a and 180 bol.
     dates: DateFinder = field(default_factory=DateFinder)
     dotted: DottedFinder = field(default_factory=DottedFinder)
+    clocks: PointedClockFinder = field(default_factory=PointedClockFinder)
+    has_pointed_clocks: bool = False  # Whether 7.30 is written as 7:30 in the table.
 
     def add(self, cell: str) -> None:
         """Count a cell, which has no spaces around it."""
@@ -151,6 +158,7 @@ class Column:
             return
         self.values += 1
         self.dotted.add(cell)
+        self.clocks.add(cell)
         if NUMBER.fullmatch(cell):
             self.numbers += 1
             if "." in cell:
@@ -458,6 +466,10 @@ def _measure(table: Table) -> bool:
     else:
         _count_row(table, head)
     names = _name_columns(head if table.heading else [], len(table.columns))
+    for place in find_pointed_clocks(names, [column.clocks for column in table.columns]):
+        column = table.columns[place] = Column("", has_pointed_clocks=True)
+        for _, cells in table.rows():
+            column.add(write_with_colon(cells[place].strip()))
     signs = {sign for column in table.columns for sign in column.signs}
     for column, name in zip(table.columns, names, strict=True):
         column.finish(name, table.separator, signs)
@@ -537,10 +549,14 @@ def show_name(name: str) -> str:
 def read_cells(table: Table) -> Iterator[list[str | None]]:
     """Yield the cells of each row without spaces around them, and None for a missing value."""
     are_numbers = [column.is_number or column.is_amount for column in table.columns]
-    for _, cells in table.rows():
+    clocks = [n for n, column in enumerate(table.columns) if column.has_pointed_clocks]
+    for _, row in table.rows():
+        cells = [cell.strip() for cell in row]
+        for place in clocks:
+            cells[place] = write_with_colon(cells[place])
         yield [
             None if not cell or (is_number and is_missing(cell)) else cell
-            for cell, is_number in zip(map(str.strip, cells), are_numbers, strict=True)
+            for cell, is_number in zip(cells, are_numbers, strict=True)
         ]
 
 

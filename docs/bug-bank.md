@@ -10105,3 +10105,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   This also changed two cases of `test_what_is_no_column_of_other_dates_is_sorted_as_text`, which had versions in the order of their letters: `test_versions_are_not_sorted_as_dates` has them in the right one.
 - Avoid: When a value isn't a number or a date, ask what its order is before it becomes a text.
 - Locked by: `test_the_parts_of_a_code_give_its_order`, `test_a_code_without_quotes_is_no_code`, `test_prices_stay_numbers`, and `test_the_order_of_codes` in `tests/unit/tools/test_dotted_numbers.py`, and `test_versions_are_not_sorted_as_dates` in `tests/unit/tools/test_dates_in_files.py`.
+
+### BB-959: Half past seven was 18 minutes after seven
+
+- Symptom: For a time sheet with `7.30 Uhr` and `15.15 Uhr`, `to_number` gave 7.3, and three days had 24.15 hours instead of 24.25.
+  `replace(beginn, '.', ':')`, which is right, was refused with the advice to use 7.3.
+  `7:30 Uhr` and `7h30` had no number at all.
+- Root cause: A time was only known with a colon, and anything else with a point was a number.
+- Fix: A column whose cells can all be times with a point gets a colon in the table if something shows that they are: a word such as `Uhr` or `am`, a zero in front, or its name and its minutes.
+  `7:30 Uhr` and `7h30` are read, too.
+  A question that looks for the point is sent back.
+- Avoid: Collect how people write a time in each country, as for dates and amounts.
+- Locked by: `test_the_hours_of_a_time_sheet`, `test_a_point_in_the_question_is_corrected`, `test_a_point_that_the_question_replaces_does_no_harm`, and `test_other_numbers_stay_numbers` in `tests/unit/tools/test_pointed_clocks.py`.
