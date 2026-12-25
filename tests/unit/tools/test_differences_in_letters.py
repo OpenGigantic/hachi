@@ -49,3 +49,15 @@ def test_a_case_can_name_the_difference(ask: Ask) -> None:
 )
 def test_other_comparisons_are_still_refused(ask: Ask, question: str) -> None:
     assert "have the same text in several spellings" in ask(_NAMES, question)
+
+
+def test_a_case_with_a_value_still_compares_the_letters(ask: Ask) -> None:
+    """BB-1046: UPPER in the condition switched the check off for ``CASE winner WHEN home``."""
+    games = "home,away,winner\nLions,Bears,LIONS\nHawks,Lions,Hawks\nBears,Hawks,HAWKS\n"
+    sql = (
+        "SELECT CASE {} WHEN {} THEN 'home' ELSE 'away' END FROM data "
+        "WHERE UPPER(winner) = UPPER(home) OR UPPER(winner) = UPPER(away)"
+    )
+
+    assert "have the same text in several spellings" in ask(games, sql.format("winner", "home"))
+    assert ask(games, sql.format("LOWER(winner)", "LOWER(home)")) == "home / home / away"

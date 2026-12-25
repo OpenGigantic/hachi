@@ -127,14 +127,19 @@ def _find_compared(finding: Finding) -> frozenset[str]:
     }
     code = _QUOTED.sub(lambda text: "'" * len(text[0]), finding.sql)
     pairs = [found.groups() for found in _TWO_NAMES.finditer(code)]
+    cases = []  # CASE winner WHEN home compares the letters, also beside UPPER(winner).
     for case in _CASE_OF_A_NAME.finditer(code):
-        pairs += [(case[1], when[1]) for when in _NAME_BEHIND_WHEN.finditer("when" + case[2])]
+        cases += [(case[1], when[1]) for when in _NAME_BEHIND_WHEN.finditer("when" + case[2])]
     for found in _NAME_IN_A_LIST.finditer(code):
         pairs += [(found[1], each.rpartition(".")[2].strip()) for each in found[2].split(",")]
     known = [tuple(filter(None, each.groups())) for each in _WITHOUT_LETTERS.finditer(code)]
     both = {frozenset(unquote(name).lower() for name in pair) for pair in known}
-    read = [frozenset(unquote(name).lower() for name in pair) for pair in pairs]
-    return frozenset().union(*(pair for pair in read if pair <= texts and pair not in both))
+    read, always = (
+        [frozenset(unquote(name).lower() for name in pair) for pair in found]
+        for found in (pairs, cases)
+    )
+    asked = [*always, *(pair for pair in read if pair not in both)]
+    return frozenset().union(*(pair for pair in asked if pair <= texts))
 
 
 def _holds_texts(column: Column) -> bool:

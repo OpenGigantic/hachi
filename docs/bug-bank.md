@@ -10955,3 +10955,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: It also knows the columns whose numbers seem to be times, and names the calculation that gives a day with its time.
 - Avoid: A check that finds something and has no advice for it still has to say what it found.
 - Locked by: `test_a_day_with_a_pointed_time_is_no_silent_gap`.
+
+
+### BB-1046: LIONS wasn't the home team beside an UPPER
+
+- Symptom: `CASE winner WHEN home THEN 'home' ELSE 'away' END` counted LIONS as away, if the question also has `UPPER(winner) = UPPER(home)`.
+- Root cause: BB-1020 took such a comparison for a sign that the question knows about the letters, also in its other parts.
+- Fix: That only holds for other comparisons of the same two columns, such as `winner <> home`, and not for `CASE` with a value.
+- Avoid: What one part of a question says about a column needn't hold for the next one.
+- Locked by: `test_a_case_with_a_value_still_compares_the_letters`.
