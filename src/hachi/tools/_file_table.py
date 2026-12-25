@@ -21,6 +21,7 @@ from hachi.tools._amounts import (
 )
 from hachi.tools._dates import DateFinder
 from hachi.tools._dotted_numbers import DottedFinder, names_a_version
+from hachi.tools._lines_above import ROWS_TO_LOOK_AT, count_lines_above, find_given_separator
 from hachi.tools._parts_of_amounts import describe_clock
 from hachi.tools._pointed_clocks import PointedClockFinder, find_pointed_clocks
 from hachi.tools._units import describe_conversion
@@ -35,6 +36,7 @@ _MOST_COLUMNS = 500
 _MOST_CHARS_SHOWN = 30
 _ROWS_TO_COMPARE = 20
 _CHARS_TO_COMPARE = 65_536
+_LONGEST_LINE = 60
 _CELLS_TO_LOOK_AT = 1_000
 _MOST_WORDS = 20  # Different ones among amounts, such as TBD, free, and on request.
 
@@ -348,6 +350,7 @@ class Table:
     read_rows: Callable[[], Iterator[Row]]
     title: str = ""
     separator: str = ""  # What is between two cells in the file, or empty for a workbook.
+    above: list[str] = field(default_factory=list)  # The lines above the names, such as a title.
     heading: Row | None = None  # The first row, if it holds the names of the columns.
     columns: list[Column] = field(default_factory=list)
     count: int = 0
@@ -361,14 +364,16 @@ class Table:
             yield Row(text, cells + [""] * (len(self.columns) - len(cells)))
 
     def filled_rows(self) -> Iterator[Row]:
-        """Yield the rows that aren't empty."""
-        return (row for row in self.read_rows() if any(cell.strip() for cell in row.cells))
+        """Yield the rows that aren't empty, from the names of the columns on."""
+        filled = (row for row in self.read_rows() if any(cell.strip() for cell in row.cells))
+        return islice(filled, len(self.above), None)
 
     def describe(self) -> str:
         title = f" (sheet {self.title!r})" if self.title else ""
         columns = ", ".join(column.describe() for column in self.columns)
         rows = "row" if self.count == 1 else "rows"
-        return f"{show_name(self.name)}{title} has {self.count} {rows}: {columns}"
+        above = f" below {_show_lines(self.above)}" if self.above else ""
+        return f"{show_name(self.name)}{title} has {self.count} {rows}{above}: {columns}"
 
 
 def find_tables(text: str, kind: str, name: str) -> list[Table]:
@@ -400,18 +405,24 @@ def _find_separator(head: str) -> str:
     """Return the separator that divides the first rows of a text into equally many cells.
 
     If several do so in every row, the first one of ``_SEPARATORS`` is right, because a comma can
-    be in every number. Otherwise, it's the one that fits most rows.
+    be in every number. Otherwise, it's the one that fits most rows. Lines above the names don't
+    count.
     """
-    best, best_fit = ",", (0, 0)
+    if given := find_given_separator(head):
+        return given
+    best, best_fit = ",", (0, False, 0)
     for separator in _SEPARATORS:
-        reader = csv.reader(io.StringIO(head, newline=""), delimiter=separator)
-        widths = []
+        rows: list[list[str]] = []
         with suppress(csv.Error):
-            rows = filter(None, reader)  # Without the empty lines.
-            widths = [len(cells) for cells in islice(rows, _ROWS_TO_COMPARE)]
-        if not widths or widths[0] == 1:
+            reader = csv.reader(io.StringIO(head, newline=""), delimiter=separator)
+            rows = list(islice(reader, _ROWS_TO_COMPARE))
+        filled = [cells for cells in rows if any(map(str.strip, cells))]
+        widths = [len(cells) for cells in rows if cells]
+        above = count_lines_above(rows, _looks_like_a_value)
+        width = len(filled[above]) if filled else 0
+        if width <= 1:
             continue
-        fit = (widths.count(widths[0]), widths[0])
+        fit = (widths.count(width), above > 0, width)
         if fit[0] == len(widths):
             return separator
         if fit > best_fit:
@@ -441,8 +452,9 @@ def read_lines(text: str, table: Table | None) -> Iterator[str]:
 
 def _measure(table: Table) -> bool:
     """Read the names and kinds of the columns, or return False if it isn't a table."""
-    rows = table.filled_rows()
     try:
+        table.above = _find_lines_above(table)
+        rows = table.filled_rows()
         first = next(rows, None)
         if first is None:
             return False
@@ -465,6 +477,21 @@ def _measure(table: Table) -> bool:
     for column, name in zip(table.columns, names, strict=True):
         column.finish(name, table.separator, signs)
     return len(table.columns) <= _MOST_COLUMNS
+
+
+def _find_lines_above(table: Table) -> list[str]:
+    head = list(islice(table.read_rows(), ROWS_TO_LOOK_AT))
+    count = count_lines_above([row.cells for row in head], _looks_like_a_value)
+    filled = (row.text for row in head if any(cell.strip() for cell in row.cells))
+    return list(islice(filled, count))
+
+
+def _show_lines(lines: Sequence[str]) -> str:
+    """Return the first line, and how many more there are."""
+    first = " ".join(lines[0].split())
+    shown = first if len(first) <= _LONGEST_LINE else f"{first[:_LONGEST_LINE]}…"
+    more = f" and {len(lines) - 1} more above the names" if len(lines) > 1 else ""
+    return f"{shown!r}{more}"
 
 
 def _count_row(table: Table, cells: Sequence[str]) -> None:

@@ -10237,3 +10237,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: If a column has a rule of its own, try it behind functions, new names, and inner `SELECT`.
   An independent calculation on random questions finds what examples miss.
 - Locked by: `test_the_order_of_versions_is_kept`, `test_other_questions_about_versions_are_answered`, `test_a_version_is_no_number`, and `test_a_place_in_a_list_needs_quotes` in `tests/unit/tools/test_order_of_codes.py`.
+
+### BB-971: A title above a table was taken for the names of the columns
+
+- Symptom: In a bank statement whose first lines name the account and the period, Hachi said that there is no column `Betrag`.
+  Below a title, or below `sep=;`, the line with the names counted as a row, and its numbers were texts.
+- Root cause: The first line that isn't empty always gave the names and the number of columns.
+  The separator was chosen by the width of that line, too, so a title without one made the whole file a single column.
+- Fix: `count_lines_above` in `_lines_above.py` looks for the first row that is wider than all rows above it, holds only names, and has values below it.
+  What is above it must be titles, comments, or labels with their values, or end with an empty line.
+  The answer shows the first of these lines, and all of them stay in the table `lines`.
+- Avoid: Don't take the first line of a file for its names without a look at the rows below.
+  Names that are narrower than their rows, and a heading over several columns, stay as they were.
+- Locked by: `tests/unit/tools/test_lines_above_the_names.py`.
