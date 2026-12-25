@@ -160,7 +160,7 @@ class ProviderRegistry:
             }
         )
 
-        def _register_provider_config(pcfg: Any) -> None:
+        def _register_provider_config(pcfg: Any, *, registry_name: str | None = None) -> None:
             """Register one ProviderSettings (or dict-like) entry."""
             if isinstance(pcfg, dict):
                 kind = str(pcfg.get("kind", "anthropic")).lower()
@@ -178,11 +178,20 @@ class ProviderRegistry:
                             cfg_dict[attr] = val
 
             if kind == "anthropic":
-                reg.register(AnthropicProvider(provider_config=cfg_dict, secret_store=secret_store))
+                reg.register(
+                    AnthropicProvider(
+                        provider_config=cfg_dict,
+                        secret_store=secret_store,
+                        registry_name=registry_name,
+                    )
+                )
             elif kind in _OPENAI_COMPAT_KINDS:
                 reg.register(
                     OpenAICompatProvider(
-                        kind=kind, provider_config=cfg_dict, secret_store=secret_store
+                        kind=kind,
+                        provider_config=cfg_dict,
+                        secret_store=secret_store,
+                        registry_name=registry_name,
                     )
                 )
             else:
@@ -197,20 +206,20 @@ class ProviderRegistry:
         elif isinstance(config, dict):
             _register_provider_config(config.get("provider", {"kind": "anthropic"}))
 
-        # Named additional providers.
+        # Named additional providers (keyed by config name so same-kind entries coexist, BB-375).
         additional: dict[str, Any] = {}
         if hasattr(config, "providers"):
             additional = getattr(config, "providers", {}) or {}
         elif isinstance(config, dict):
             additional = config.get("providers", {}) or {}
 
-        for _name, pcfg in additional.items():
+        for provider_name, pcfg in additional.items():
             try:
-                _register_provider_config(pcfg)
+                _register_provider_config(pcfg, registry_name=str(provider_name))
             except Exception:
                 logger.warning(
                     "ProviderRegistry.from_config: failed to register provider %r",
-                    _name,
+                    provider_name,
                     exc_info=True,
                 )
 

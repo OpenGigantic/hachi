@@ -51,16 +51,22 @@ class AnthropicProvider:
             credential resolution.
     """
 
-    name = "anthropic"
-
     def __init__(
         self,
         provider_config: dict[str, Any] | None = None,
         secret_store: Any = None,
+        *,
+        registry_name: str | None = None,
     ) -> None:
+        self._registry_name = registry_name.strip() if isinstance(registry_name, str) else ""
         self._provider_config: dict[str, Any] = provider_config or {"kind": "anthropic"}
         self._secret_store = secret_store
         self._health = ProviderHealth(provider=self.name)
+
+    @property
+    def name(self) -> str:
+        """Provider registry key (configured provider name, or ``"anthropic"`` by default)."""
+        return self._registry_name or "anthropic"
 
     # ------------------------------------------------------------------
     # AIProvider protocol
@@ -71,12 +77,10 @@ class AnthropicProvider:
         return _ANTHROPIC_CAPABILITIES
 
     def models(self) -> list[ModelDescriptor]:
-        """Return the bundled Anthropic model descriptors.
-
-        A live ``list_models()`` call is NOT made here; that's the registry
-        build step's job via provider-advertised discovery.
-        """
-        return _ANTHROPIC_DEFAULTS
+        """Return the bundled Anthropic model descriptors re-homed to this provider's name."""
+        if self.name == "anthropic":
+            return _ANTHROPIC_DEFAULTS
+        return [d.model_copy(update={"provider": self.name}) for d in _ANTHROPIC_DEFAULTS]
 
     def build_llm_client(self, model_id: str, **opts: Any) -> BaseLLMClient:
         """Build an :class:`~hachi.core.llm.AnthropicClient` for *model_id*.

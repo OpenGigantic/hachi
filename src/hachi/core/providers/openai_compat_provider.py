@@ -50,16 +50,19 @@ class OpenAICompatProvider:
         kind: str = "openai",
         provider_config: dict[str, Any] | None = None,
         secret_store: Any = None,
+        *,
+        registry_name: str | None = None,
     ) -> None:
         self._kind = kind
+        self._registry_name = registry_name.strip() if isinstance(registry_name, str) else ""
         self._provider_config: dict[str, Any] = provider_config or {"kind": kind}
         self._secret_store = secret_store
         self._health = ProviderHealth(provider=self.name)
 
     @property
     def name(self) -> str:
-        """Provider registry key (matches the ``kind`` string)."""
-        return self._kind
+        """Provider registry key (configured provider name, or ``kind`` by default)."""
+        return self._registry_name or self._kind
 
     def capabilities(self) -> set[Capability]:
         """Return capabilities for this provider kind."""

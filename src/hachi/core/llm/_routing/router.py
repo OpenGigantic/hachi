@@ -120,6 +120,8 @@ class ModelRouter:
         self._max_tokens = max_tokens
         # Per-turn sticky cache: (Capability, constraints_key) → ResolvedModel
         self._sticky: dict[tuple[Capability, str], ResolvedModel] = {}
+        # Persistent client pool across turns so HTTP/TLS keep-alive sockets are reused (BB-375).
+        self._client_pool: dict[tuple[str, str, int | None, float | None], BaseLLMClient] = {}
         # Health recorders keyed by provider name.
         self._recorders: dict[str, HealthRecorder] = {}
 
@@ -146,6 +148,7 @@ class ModelRouter:
         self._policy = snap.policy
         self._resilience = snap.resilience
         self._sticky.clear()
+        self._client_pool.clear()
         logger.debug(
             "ModelRouter.apply_snapshot: v%d (source=%s default=%s)",
             snap.version,
@@ -284,21 +287,32 @@ class ModelRouter:
         return ResolvedModel(client=resilient, descriptor=primary_desc)
 
     def _build_client(self, desc: ModelDescriptor) -> BaseLLMClient:
-        """Build a raw (non-resilient) client for *desc* via its provider adapter."""
+        """Build or reuse a pooled raw client for *desc* via its provider adapter."""
         # BB-117: providers default max_tokens to 4096 when no option is passed, so
         # forward the configured cap (clamped to the model's own output limit).
         opts: dict[str, Any] = {}
+        timeout_opt: float | None = None
         if self._resilience.timeout_s != RetryPolicy().timeout_s:
-            opts["timeout"] = self._resilience.timeout_s
+            timeout_opt = self._resilience.timeout_s
+            opts["timeout"] = timeout_opt
+        max_tokens_opt: int | None = None
         if self._max_tokens is not None:
-            opts["max_tokens"] = (
+            max_tokens_opt = (
                 min(self._max_tokens, desc.max_output) if desc.max_output else self._max_tokens
             )
+            opts["max_tokens"] = max_tokens_opt
+
+        pool_key = (desc.provider, desc.id, max_tokens_opt, timeout_opt)
+        cached = self._client_pool.get(pool_key)
+        if cached is not None:
+            return cached
+
         if self._providers is not None:
             provider = self._providers.get_by_name(desc.provider)
             if provider is not None:
                 try:
                     client: BaseLLMClient = provider.build_llm_client(desc.id, **opts)
+                    self._client_pool[pool_key] = client
                     return client
                 except Exception:
                     logger.debug(
@@ -313,11 +327,13 @@ class ModelRouter:
         from hachi.core.llm._client import create_llm_client
 
         fallback_opts = dict(opts)
-        timeout_opt = fallback_opts.pop("timeout", None)
+        fallback_timeout = fallback_opts.pop("timeout", None)
         provider_cfg: dict[str, Any] = {"kind": desc.provider, "model": desc.id}
-        if timeout_opt is not None:
-            provider_cfg["timeout"] = timeout_opt
-        return create_llm_client(provider_cfg, **fallback_opts)
+        if fallback_timeout is not None:
+            provider_cfg["timeout"] = fallback_timeout
+        built = create_llm_client(provider_cfg, **fallback_opts)
+        self._client_pool[pool_key] = built
+        return built
 
     def _primary_provider_name(self) -> str | None:
         """Return the first configured LLM provider's registry name, if any."""
