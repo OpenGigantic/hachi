@@ -331,6 +331,9 @@ final class VisionDesktopSession {
         self.postEventAllowed = postEventAllowed
         self.secureInputActive = secureInputActive
         self.physicalMonitor = physicalMonitor
+        self.executor.onSyntheticEvent = { [weak physicalMonitor] pt in
+            physicalMonitor?.noteSyntheticEvent(at: pt)
+        }
     }
 
     func startPhysicalMonitor() {
@@ -810,21 +813,40 @@ final class VisionDesktopSession {
                 centerY: max(0, obs.imageHeight - Int(36.0 * obs.captureScale)),
                 radius: min(24, obs.imageHeight / 8)
             )
+            let preLocalPatch = extractPatch(
+                from: preDispatchFrame.image,
+                centerX: cx,
+                centerY: cy,
+                radius: 28
+            )
+            func didRepaint(_ afterImg: CGImage) -> Bool {
+                if let before = preBottomPatch,
+                   let after = extractPatch(
+                       from: afterImg,
+                       centerX: obs.imageWidth / 2,
+                       centerY: max(0, obs.imageHeight - Int(36.0 * obs.captureScale)),
+                       radius: min(24, obs.imageHeight / 8)
+                   ),
+                   normalizedMeanAbsDiff(before, after) > 0.005
+                {
+                    return true
+                }
+                if let before = preLocalPatch,
+                   let after = extractPatch(from: afterImg, centerX: cx, centerY: cy, radius: 28),
+                   normalizedMeanAbsDiff(before, after) > 0.005
+                {
+                    return true
+                }
+                return false
+            }
+
             if let stream = activeWarmStream {
                 var lastSeq = preDispatchFrame.sequence
-                let deadline = DispatchTime.now().uptimeNanoseconds + 180_000_000
+                let deadline = DispatchTime.now().uptimeNanoseconds + 200_000_000
                 while DispatchTime.now().uptimeNanoseconds < deadline {
                     if let afterFrame = try? await stream.waitForFrame(afterSequence: lastSeq, timeoutMs: 80) {
                         lastSeq = afterFrame.sequence
-                        if let before = preBottomPatch,
-                           let after = extractPatch(
-                               from: afterFrame.image,
-                               centerX: obs.imageWidth / 2,
-                               centerY: max(0, obs.imageHeight - Int(36.0 * obs.captureScale)),
-                               radius: min(24, obs.imageHeight / 8)
-                           ),
-                           normalizedMeanAbsDiff(before, after) > 0.005
-                        {
+                        if didRepaint(afterFrame.image) {
                             changed = true
                             break
                         }
@@ -839,17 +861,10 @@ final class VisionDesktopSession {
                     let afterFrame = try await captureOnDemand(
                         window: win,
                         captureScale: obs.captureScale,
-                        sequence: captureSequence &+ 2
+                        sequence: captureSequence &+ 2,
+                        maxDimension: obs.maxDimension
                     )
-                    if let before = preBottomPatch,
-                       let after = extractPatch(
-                           from: afterFrame.image,
-                           centerX: obs.imageWidth / 2,
-                           centerY: max(0, obs.imageHeight - Int(36.0 * obs.captureScale)),
-                           radius: min(24, obs.imageHeight / 8)
-                       ),
-                       normalizedMeanAbsDiff(before, after) > 0.005
-                    {
+                    if didRepaint(afterFrame.image) {
                         changed = true
                         break
                     }
