@@ -12,7 +12,7 @@ from collections import Counter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Collection, Iterable, Iterator
 
 # Words in any script, with English word endings removed. The `unicode61` default leaves
 # out combining marks, which breaks a word at each vowel sign in Hindi, Tamil, and others.
@@ -40,6 +40,8 @@ _MAX_TERMS = 64
 
 _LEAST_LETTERS = 4  # What is left of a word when its other forms are looked for.
 _LEAST_LETTERS_INSIDE = 6  # Those of a word that is also looked for inside other words.
+
+_LEAST_SHARE = 0.6  # Of the words of a query, for a text that is about the same.
 
 # Words too common to tell texts apart. A query made only of these finds nothing.
 _STOPWORDS = frozenset(
@@ -171,6 +173,11 @@ def find_words(text: str, words: Iterable[str]) -> list[str]:
     """
     lowered = text.lower()
     return [word for word in words if _holds(lowered, word)]
+
+
+def holds_most(text: str, words: Collection[str]) -> bool:
+    """Return whether *text* has at least three of five of *words*, also in another form."""
+    return bool(words) and len(find_words(text, words)) >= _LEAST_SHARE * len(words)
 
 
 def _holds(text: str, word: str) -> bool:

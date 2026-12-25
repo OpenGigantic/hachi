@@ -147,6 +147,11 @@ _BY_ID = f"""
 FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
 WHERE o.session_id = ? AND o.message_id = ?
 """  # noqa: S608 (constants of this program)
+_USERS_BY_ID = f"""
+{_TURN}
+FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
+WHERE o.message_id = ? AND m.role = 'user'
+"""  # noqa: S608 (constants of this program)
 _NEWEST_OF_SESSION = f"""
 {_TURN}
 FROM turn_origin AS o JOIN messages AS m ON m.id = o.message_id
@@ -345,6 +350,25 @@ class TurnStore:
             repeats = _repeats.find_repeats(self._conn, fact)
         found = (self.find(session_id, message_id) for session_id, message_id in sorted(repeats))
         return [turn for turn in found if turn is not None and not turn.is_forgotten]
+
+    def find_mentions(self, words: Sequence[str]) -> list[Turn]:
+        """Find the user's messages that have most of some words, or whose answers do.
+
+        Args:
+            words: Lowercase words, as :func:`~hachi.core.storage.read_words` returns them.
+
+        Returns:
+            The messages, newest first.
+        """
+        with self._lock:
+            mentions = _repeats.find_mentions(self._conn, words)
+        found = (self.find_message(message_id) for message_id in sorted(mentions, reverse=True))
+        return [turn for turn in found if turn is not None and not turn.is_forgotten]
+
+    def find_message(self, message_id: int) -> Turn | None:
+        """Return a message of the user by its id alone, or None if there is none."""
+        found = self._read(_USERS_BY_ID, (message_id,))
+        return found[0] if found else None
 
     def read_forgotten(self) -> list[Turn]:
         """Return the messages the user took back that still have their text, oldest first."""

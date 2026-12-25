@@ -23,7 +23,7 @@ from hachi.core.memory import (
     save_session_episode,
 )
 from hachi.core.runtime.store import RunStateStore
-from hachi.core.storage import find_words, read_words
+from hachi.core.storage import find_words, holds_most, read_words
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
@@ -160,39 +160,40 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
     )
 
 
+def is_about(text: str, words: str) -> bool:
+    """Return whether a text has most of the words that somebody looks for."""
+    return holds_most(text, _read_content(words))
+
+
 def find_messages_about(stores: Stores, words: str) -> list[Turn]:
-    """Return the past messages that say what some words say, or whose answers do.
-
-    One word alone finds none, because messages about something else have it too.
-    """
-    says_enough = len(set(read_words(words)) - _SAY_NOTHING) > 1
-    return stores.sessions.turns.find_repeats(words) if says_enough else []
+    """Return the past messages that have most of some words, or whose answers do, newest first."""
+    return stores.sessions.turns.find_mentions(_read_content(words))
 
 
-def forget_messages(stores: Stores, words: str) -> Forgotten | None:
-    """Stop using the messages that say something that no saved fact says.
+def forget_message(stores: Stores, message_id: int) -> Forgotten | None:
+    """Stop using a message of the user and the answer to it.
 
     Args:
         stores: Where to look.
-        words: What to forget, such as "locker code".
+        message_id: The message's id in the session store.
 
     Returns:
-        What changed, or None if no message says it.
+        What changed, or None if no message that is still used has this id.
     """
-    messages = find_messages_about(stores, words)
-    if not messages:
+    message = stores.sessions.turns.find_message(message_id)
+    if message is None or message.is_forgotten:
         return None
-    _take_back(stores, messages)
-    stores.sessions.turns.drop_recalled(_with_digests(stores, messages))
+    _take_back(stores, [message])
+    stores.sessions.turns.drop_recalled(_with_digests(stores, [message]))
     stores.sessions.turns.overwrite_deleted()
-    others = _find_others(stores, "", messages)
+    others = _find_others(stores, "", [message])
     left = {name: other.texts[0] for name, other in others.items()}
-    wanted = FactHistory(texts=(words,), sources=())
+    wanted = FactHistory(texts=(message.text,), sources=())
     return Forgotten(
-        text=words,
-        messages=_as_sources(messages),
+        text=message.text,
+        messages=_as_sources([message]),
         repeats=(),
-        kept=len(messages),
+        kept=1,
         copies=(),
         left=left,
         similar=frozenset(name for name, text in left.items() if _shares_a_word(text, wanted)),
@@ -234,12 +235,12 @@ def _find_same(stores: Stores, fact: FactHistory) -> dict[str, str]:
 
 def _shares_a_word(text: str, fact: FactHistory) -> bool:
     """Return whether two facts have a word in common, such as "allergic" and "allergy"."""
-    words = frozenset(read_words(text)) - _SAY_NOTHING
-    return bool(find_words(fact.texts[0], words) or find_words(text, _read_content(fact)))
+    said = fact.texts[0]
+    return bool(find_words(said, _read_content(text)) or find_words(text, _read_content(said)))
 
 
-def _read_content(fact: FactHistory) -> frozenset[str]:
-    return frozenset(read_words(fact.texts[0])) - _SAY_NOTHING
+def _read_content(text: str) -> list[str]:
+    return [word for word in read_words(text) if word not in _SAY_NOTHING]
 
 
 def _is_copy(other: FactHistory, fact: FactHistory) -> bool:
@@ -256,7 +257,7 @@ def _is_copy(other: FactHistory, fact: FactHistory) -> bool:
 def _read_sides(text: str) -> tuple[list[str], ...]:
     """Return the words before the first "is" of a fact, and those behind it."""
     sides = _IS.split(text, maxsplit=1)
-    return tuple([word for word in read_words(side) if word not in _SAY_NOTHING] for side in sides)
+    return tuple(_read_content(side) for side in sides)
 
 
 def read_forgotten(stores: Stores) -> list[SourceMessage]:

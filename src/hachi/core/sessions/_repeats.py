@@ -10,10 +10,17 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-from hachi.core.storage import find_excerpt, find_words, match_any_word, read_words
+from hachi.core.storage import (
+    find_excerpt,
+    find_words,
+    holds_most,
+    match_any_word,
+    read_words,
+)
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Iterator, Sequence
 
 # On 56 people's memories from a public benchmark, 16 of the 18 messages that this finds in
 # other conversations say the same as the fact.
@@ -57,17 +64,41 @@ def find_repeats(conn: sqlite3.Connection, fact: str) -> set[tuple[str, int]]:
     total = sum(weights.values())
     if not total:
         return set()
-    found = set()
+    return {
+        (session_id, asked)
+        for session_id, asked, passage in _read_passages(conn, fact)
+        if sum(weights[word] for word in find_words(passage, weights)) >= _LEAST_SHARE * total
+    }
+
+
+def find_mentions(conn: sqlite3.Connection, words: Sequence[str]) -> set[int]:
+    """Find the turns that have most of the words that somebody looks for.
+
+    Args:
+        conn: The connection to ``sessions.db``.
+        words: Lowercase words, as :func:`~hachi.core.storage.read_words` returns them.
+
+    Returns:
+        The user's message of each turn, whether the message or the answer to it has them.
+    """
+    return {
+        asked
+        for _, asked, passage in _read_passages(conn, " ".join(words))
+        if holds_most(passage, words)
+    }
+
+
+def _read_passages(conn: sqlite3.Connection, query: str) -> Iterator[tuple[str, int, str]]:
+    """Yield the best matches: the session, the user's message, and the passage that fits."""
+    expression = match_any_word(query)
+    if not expression:
+        return
     for message_id, session_id, text in conn.execute(
-        _BEST_MATCHES, (match_any_word(fact), _MOST_READ)
+        _BEST_MATCHES, (expression, _MOST_READ)
     ).fetchall():
-        passage = find_excerpt(text, fact, _PASSAGE)
-        shared = sum(weights[word] for word in find_words(passage, weights))
-        if shared >= _LEAST_SHARE * total:
-            asked = conn.execute(_ASKED_BY, (session_id, message_id)).fetchone()[0]
-            if asked is not None:
-                found.add((session_id, asked))
-    return found
+        asked = conn.execute(_ASKED_BY, (session_id, message_id)).fetchone()[0]
+        if asked is not None:
+            yield session_id, asked, find_excerpt(text, query, _PASSAGE)
 
 
 def _weigh_words(conn: sqlite3.Connection, fact: str) -> dict[str, float]:

@@ -9173,11 +9173,10 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: Hachi promised to forget a code, and named it in the next chat.
 - Root cause: The model had saved no fact about it, and it can only delete facts by their ids.
   The messages that said the code were still recalled.
-- Fix: If no fact has the ID, `core_delete_memory` takes it for words, and stops using up to ten messages that say them.
-  A search that finds no fact names this way if there are such messages.
-  The answer lists them, because one can also say something that the user wants kept.
+- Fix: If no fact says what a search looks for, the search also lists the past messages with the words, each with an ID.
+  `core_delete_memory` takes such an ID, and says what the message said, because it can also say something that the user wants kept.
 - Avoid: Whatever recall can bring back needs a way to be forgotten.
-- Locked by: `test_what_only_messages_say_can_be_forgotten_too` and `test_messages_are_not_forgotten_for_a_vague_reason`.
+- Locked by: `test_what_only_messages_say_can_be_forgotten_too`, `test_a_message_is_forgotten_by_its_id`, and `test_messages_are_not_forgotten_for_a_vague_reason`.
 
 ### BB-873: Amounts with a unit were added up and sorted wrongly
 
@@ -9414,3 +9413,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   A wish such as "always set a reminder for meetings" is still a fact.
 - Avoid: Collect the wordings from recorded chats, and test the ones that must pass beside them.
 - Locked by: `test_a_reminder_is_not_saved_as_a_fact` and `test_a_wish_about_reminders_is_a_fact`.
+
+### BB-897: Deleting a fact twice took back messages about something else
+
+- Symptom: After "profile:dentist" was deleted twice, a message about the son's dentist wasn't used any more.
+  In a live chat, "drop the one for the plants" took back three messages, and the reminder still came.
+- Root cause: `core_delete_memory` took an ID that no fact has for words, and stopped using each message that has them, before anybody had seen those messages.
+  It also said that no fact says it, without a look at the facts.
+- Fix: Only the ID of a fact or a message deletes something.
+  An ID that is gone or mistyped changes nothing, and words get a list of the facts and messages that have them.
+- Avoid: Find loosely and delete strictly: what a rule finds has to be shown before it goes.
+- Locked by: `test_a_fact_that_is_gone_already_takes_no_other_message_with_it`, `test_a_fact_under_a_wrong_file_is_named`, `test_words_change_nothing_and_list_what_they_could_mean`, `test_a_reminder_is_not_looked_for_in_the_messages_about_it`, `test_the_text_of_other_people_is_marked`, and `test_words_find_the_messages_that_have_most_of_them`.

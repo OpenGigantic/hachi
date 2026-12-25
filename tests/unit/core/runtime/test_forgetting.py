@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -552,19 +553,19 @@ def test_what_only_messages_say_can_be_forgotten_too(stores: Stores) -> None:
     _say(stores, "The code review is on Monday.")
     searched = search_facts(stores.memory, "locker code")
 
+    ids = re.findall(r"\(ID: (message:\d+)\)", searched)
     with watch_memory() as changes:
-        answer = delete_fact(stores.memory, "locker code")
+        answers = "\n".join(delete_fact(stores.memory, message_id) for message_id in ids)
 
-    assert "2 past message(s) say it" in searched
-    assert "core_delete_memory with the fact_id 'locker code'" in searched
-    assert "No saved fact says 'locker code', but 2 message(s) did" in answer
-    assert "My locker code is 7781." in answer
-    assert "If one of them also says something else, save that again" in answer
-    assert "hachi memory erase-forgotten" in answer
+    assert len(ids) == 2
+    assert "core_delete_memory can make Hachi forget these by their IDs" in searched
+    assert "It said: My locker code is 7781." in answers
+    assert "If it also says something that the user wants kept, save that" in answers
+    assert "hachi memory erase-forgotten" in answers
     assert changes.has_forgotten
     left = stores.sessions.turns.search("locker code 7781", limit=9)
     assert [turn.text for turn in left] == ["The code review is on Monday."]
-    assert "past message" not in search_facts(stores.memory, "locker code")
+    assert "message:" not in search_facts(stores.memory, "locker code")
 
 
 def test_messages_are_not_forgotten_for_a_vague_reason(stores: Stores) -> None:
@@ -574,9 +575,9 @@ def test_messages_are_not_forgotten_for_a_vague_reason(stores: Stores) -> None:
     one_word = delete_fact(stores.memory, "code")
     too_many = delete_fact(stores.memory, "code review")
 
-    assert "No memory fact has the ID code" in one_word
-    assert "11 messages say 'code review'" in too_many
+    assert "Nothing was changed" in one_word
     assert "Nothing was changed" in too_many
+    assert "The newest 10 of 11 past messages" in too_many
     assert len(stores.sessions.turns.search("code review", limit=20)) == 11
 
 

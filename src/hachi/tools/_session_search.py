@@ -5,10 +5,8 @@ from __future__ import annotations
 import datetime
 from typing import TYPE_CHECKING
 
-from hachi.core.memory import is_own_text
-from hachi.core.security import guard_untrusted
-from hachi.core.sessions import ATTACHED_FILE, Period
-from hachi.core.storage import find_excerpt
+from hachi.core.sessions import Period
+from hachi.tools._past_messages import write_messages
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -88,26 +86,12 @@ def _midnight(day: datetime.date) -> datetime.datetime:
     return datetime.datetime.combine(day, datetime.time.min).astimezone()
 
 
-def _speaker(turn: Turn) -> str:
+def _introduce(turn: Turn) -> str:
+    speaker = "User" if turn.from_user else "Not typed by the user"
     if turn.role == "assistant":
-        return "You answered"
-    return "User" if turn.from_user else "Not typed by the user"
+        speaker = "You answered"
+    return f"{turn.said_at.astimezone():%Y-%m-%d} {speaker} (session {turn.session_id})"
 
 
 def _write(heading: str, turns: Iterable[Turn], query: str, size: int) -> str:
-    own: list[str] = []
-    outside: list[str] = []
-    for turn in turns:
-        is_own = is_own_text(turn) and ATTACHED_FILE not in turn.text
-        day = f"{turn.said_at.astimezone():%Y-%m-%d}"
-        text = " ".join(find_excerpt(turn.text, query, size).split())
-        lines = own if is_own else outside
-        lines.append(f"- {day} {_speaker(turn)} (session {turn.session_id}): {text}")
-    parts = [heading, *own]
-    if outside:
-        labeled, _ = guard_untrusted(
-            "\n".join(outside),
-            "past messages that can repeat a file, a web page, or another person",
-        )
-        parts.append(labeled)
-    return "\n".join(parts)
+    return f"{heading}\n{write_messages(turns, query, size, _introduce)}"
