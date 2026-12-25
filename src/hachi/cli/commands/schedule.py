@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import typer
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
 
-from hachi.core.config import get_hachi_paths
+from hachi.core.config import get_hachi_paths, resolve_tzinfo
 from hachi.gateway.orchestrator import boot_agent
 from hachi.jobs import Schedule
-from hachi.jobs.scheduler import Scheduler, ScheduleStore
+from hachi.jobs.scheduler import Scheduler, ScheduleStore, parse_schedule_time
 
 console = Console()
 
@@ -42,6 +43,18 @@ def schedule_add(
     kind = selected[0][0]
     scheduler = _get_scheduler()
     try:
+        if at is not None:
+            run_at = parse_schedule_time(at)
+            now = datetime.now(UTC)
+            if run_at <= now:
+                local = now.astimezone(resolve_tzinfo())
+                console.print(
+                    "[red]The time you gave for --at has already passed.[/red] "
+                    f"It is now {now:%Y-%m-%d %H:%M:%S} UTC "
+                    f"({local:%Y-%m-%d %H:%M:%S} local time). "
+                    "Choose a future time."
+                )
+                raise typer.Exit(2)
         schedule = scheduler.add(
             name=name,
             task=task,
@@ -196,8 +209,6 @@ def schedule_run_now(
     The schedule's ``last_run`` and ``run_count`` are updated normally; cron and
     interval schedules stay enabled and advance to their next fire time.
     """
-    import datetime
-
     scheduler = _get_scheduler()
     schedule = scheduler.get(schedule_id)
     if schedule is None:
@@ -209,7 +220,7 @@ def schedule_run_now(
     try:
         reply = agent.chat(schedule.task)
         _deliver_schedule_result(schedule, reply)
-        scheduler.mark_fired(schedule, datetime.datetime.now(datetime.UTC))
+        scheduler.mark_fired(schedule, datetime.now(UTC))
         console.print(f"[green]Done.[/green] '{schedule.name}' completed successfully.")
         if reply:
             console.print(f"[dim]Result:[/dim] {reply[:200]}{'…' if len(reply) > 200 else ''}")

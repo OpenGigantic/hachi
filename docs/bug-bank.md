@@ -3815,6 +3815,14 @@ for (const logo of logos) {
 - Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
 - Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
+### BB-369: The CLI saved one-shot schedules that were already due
+
+- Symptom: `hachi schedule add --at` accepted a past time and the next scheduler tick ran the task.
+- Root cause: the CLI passed the time to the scheduler, which checked the format but allowed tasks that were already due.
+- Fix: compare the parsed time with the current time before adding the schedule and show the current UTC and local times on rejection.
+- Avoid: check that a one-shot time is in the future at the CLI boundary before saving it.
+- Locked by: `tests/test_cli_schedule.py` (`test_add_rejects_past_time_without_saving`).
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
