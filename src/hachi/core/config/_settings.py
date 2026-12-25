@@ -483,7 +483,7 @@ class DesktopSettings(BaseModel):
     require_confirm_for_risky: bool = True
     show_overlay: bool = True
     show_orb: bool = True
-    max_actions: int = 40
+    max_actions: int = 0
     inline_images: bool = True
 
 

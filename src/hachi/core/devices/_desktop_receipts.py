@@ -47,7 +47,7 @@ class DesktopApprovalScope:
     allow_keyboard: bool = True
     allow_paste: bool = True
     require_confirm_for_risky: bool = False
-    max_actions: int = 50
+    max_actions: int = 0
 
     def is_window_approved(self, *, owner: str, window_id: int) -> bool:
         """Return whether the given application window falls inside this scope."""
