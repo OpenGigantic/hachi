@@ -10311,3 +10311,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: What a name stands for in a question with several parts is for SQLite to say.
   Look at the values in the place in question instead of reading the wording.
 - Locked by: `test_a_text_that_is_passed_on_is_no_truth_value`, `test_a_new_name_can_be_a_truth_value`, `test_the_advice_names_the_texts_that_are_there`, and `test_the_advice_asks_for_yes_if_there_are_only_other_texts` in `tests/unit/tools/test_other_meanings.py`.
+
+### BB-977: A search for ß found every SS
+
+- Symptom: `street LIKE '%ß%'` also found `MESSEL` and `KASSEL`, and `NOT LIKE '%ß%'` left them out.
+- Root cause: The fix of BB-963 takes a `ß` in a pattern for `ss` in a text that is all in capitals, also if the pattern has nothing else.
+- Fix: That only happens for a pattern with at least three letters in a row, as in `%straße%`.
+- Avoid: A pattern with a single letter asks about that letter, so try each rule about letters with one of them alone.
+- Locked by: `test_a_pattern_finds_sigma_and_sharp_s` in `tests/unit/tools/test_signs_in_texts.py`.

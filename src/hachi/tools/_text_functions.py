@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
     Value = str | bytes | int | float | None
 
+_A_WORD = 3  # Letters.
 _DOTTED_I = "i\u0307"  # What Python makes of the capital in İzmir. People write izmir.
 
 
@@ -70,10 +71,15 @@ def _is_like(pattern: Value, value: Value, escape: Value = None) -> bool | None:
         return None
     text = str(value)
     wanted = write_small(str(pattern))
-    if "\u00df" in wanted and text == text.upper():
+    if "\u00df" in wanted and text == text.upper() and _has_a_word(wanted):
         wanted = wanted.replace("\u00df", "ss")  # In capitals, Straße is STRASSE.
     like = _read_pattern(_write_one_sigma(wanted), str(escape or ""))
     return bool(like.fullmatch(_write_one_sigma(write_small(text))))
+
+
+def _has_a_word(pattern: str) -> bool:
+    """Return whether a pattern has more than a letter or two, as ``%ß%`` is about that letter."""
+    return any(sum(map(str.isalpha, part)) >= _A_WORD for part in pattern.split("%"))
 
 
 def _write_one_sigma(text: str) -> str:

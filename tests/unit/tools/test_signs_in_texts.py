@@ -158,6 +158,9 @@ def test_lower_alone_never_gives_a_capital_letter(ask: Ask, shown: str) -> None:
         ("UPPER(name) LIKE '%straße%'", "4,5"),
         ("name LIKE 'Masse'", ""),
         ("name LIKE 'Ma_e'", "6"),
+        ("name LIKE '%ß%'", "4,6"),
+        ("name NOT LIKE '%ß%'", "1,2,3,5"),
+        ("UPPER(name) LIKE '%ß%'", ""),
     ],
 )
 def test_a_pattern_finds_sigma_and_sharp_s(ask: Ask, condition: str, rows: str) -> None:
