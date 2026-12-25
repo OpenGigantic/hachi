@@ -412,6 +412,7 @@ def _find_separator(head: str) -> str:
         return given
     best, best_fit = ",", (0, False, 0)
     for separator in _SEPARATORS:
+        before = set(_SEPARATORS[: _SEPARATORS.index(separator)])
         rows: list[list[str]] = []
         with suppress(csv.Error):
             reader = csv.reader(io.StringIO(head, newline=""), delimiter=separator)
@@ -419,6 +420,8 @@ def _find_separator(head: str) -> str:
         filled = [cells for cells in rows if any(map(str.strip, cells))]
         widths = [len(cells) for cells in rows if cells]
         above = count_lines_above(rows, _looks_like_a_value)
+        if above and any(map(before.intersection, filled[above])):
+            above = 0  # The comma of 4,50 divides Coffee;4 from 50;organic.
         width = len(filled[above]) if filled else 0
         if width <= 1:
             continue

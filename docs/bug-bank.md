@@ -10432,3 +10432,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A question that has run is never at fault for what a check makes of it.
   Try a new check on many questions that are right, on files without any mistake.
 - Locked by: `tests/unit/tools/test_answers_despite_checks.py`.
+
+### BB-987: A shopping list lost its first rows, and 4,50 was split into two cells
+
+- Symptom: In a list without names, `flour,some,organic` below `milk,2` and `eggs,12` gave the names of the columns, and the rows above it didn't count.
+  A file with semicolons and prices such as `4,50` was divided at the commas, as soon as one or two rows were short.
+- Root cause: The fix of BB-971 took any row that is wider than all rows above it for the names, if numbers are below it.
+  It never looked whether the rows below are as wide, and one odd row is enough to pass.
+  With that, the comma also had a row of names, `Kaffee;4` and `50;bio`, and it fitted more rows than the semicolon.
+- Fix: `count_lines_above` asks that most rows below are wider than all rows above.
+  In `_find_separator`, a name that holds an earlier separator doesn't count.
+- Avoid: Before you leave out rows of a file, look for a sign in both parts, the one that goes and the one that stays.
+- Locked by: `test_one_wide_row_gives_no_names` and `test_an_empty_last_cell_counts_below_the_names` in `tests/unit/tools/test_lines_above_the_names.py`.

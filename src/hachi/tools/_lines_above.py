@@ -14,6 +14,8 @@ from hachi.tools._amounts import is_missing
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    _Row = tuple[int, list[str]]  # With its place in the file.
+
 _SEPARATOR_LINE = re.compile(r"\ufeff?sep=(.?)\s*", re.IGNORECASE)  # For Excel.
 _YEAR = re.compile(r"(?:19|20)[0-9]{2}")
 ROWS_TO_LOOK_AT = 60
@@ -33,8 +35,9 @@ def count_lines_above(
     """Return how many of the rows that aren't empty are above the names of the columns.
 
     That is 0 unless the names are clear: the first row with more cells than each one above it,
-    without a value in it, and with values below it. A heading over several columns, and names for
-    only some of them, stay as they are.
+    without a value in it, and with values below it. Most of the rows below are wider than those
+    above, too. Otherwise, it's one odd row in a table without names. A heading over several
+    columns, and names for only some of them, stay as they are.
 
     Args:
         rows: The first rows of a table. The empty ones tell where a new part begins.
@@ -48,9 +51,11 @@ def count_lines_above(
     least = int(bool(filled) and _SEPARATOR_LINE.fullmatch(filled[0][1][0]) is not None)
     widths = [_count_cells(cells) for _, cells in filled]
     for number, (place, cells) in enumerate(filled[: _MOST_LINES_ABOVE + 1]):
-        is_wider = widths[number] > max(widths[:number], default=1)
-        if not is_wider or widths[number] < max(widths[number + 1 :], default=0):
+        most_above = max(widths[:number], default=1)
+        if widths[number] <= most_above or widths[number] < max(widths[number + 1 :], default=0):
             continue
+        if number and not _are_wider(filled[number + 1 :], filled[:number]):
+            return least
         below = [row for _, row in filled[number + 1 :]]
         is_heading = _are_names(cells, looks_like_a_value) and _has_values_below(
             cells, below, looks_like_a_value
@@ -60,6 +65,17 @@ def count_lines_above(
         are_above = has_a_gap or all(_is_a_note(row, looks_like_a_value) for _, row in above)
         return number if is_heading and are_above else least
     return least
+
+
+def _are_wider(rows: Sequence[_Row], others: Sequence[_Row]) -> bool:
+    """Return whether most rows have more cells than each of the others.
+
+    An empty cell at the end of ``Coffee,4.50,`` counts if the others don't have as many of them.
+    """
+    most = max(_count_cells(cells) for _, cells in others)
+    most_with_empty = max(len(cells) for _, cells in others)
+    wider = [_count_cells(cells) > most or len(cells) > most_with_empty for _, cells in rows]
+    return sum(wider) * 2 > len(wider)
 
 
 def _count_cells(cells: Sequence[str]) -> int:

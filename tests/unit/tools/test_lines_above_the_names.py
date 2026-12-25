@@ -131,3 +131,47 @@ def test_names_that_are_narrower_than_the_rows_stay(
     found = query("data.csv", "SELECT * FROM data")
 
     assert re.search(rf"\ndata has \d rows: {re.escape(names)}[,\n]", found)
+
+
+@pytest.mark.parametrize(
+    ("text", "answer"),
+    [
+        pytest.param(
+            "milk,2\neggs,12\nflour,some,organic\nbread,1\nbutter,3\ncheese,2\n",
+            "6 | 20",
+            id="list",
+        ),
+        pytest.param(
+            "Name,Betrag\nAnn,12\nBob,15\n\nCarl,offen,ruft an\nDan,17\nEve,18\nFay,20\n",
+            "6 | 82",
+            id="remark below an empty line",
+        ),
+        pytest.param(
+            "id;Name;Preis;Notiz\n1;Kaffee;4,50;bio\n2;Tee;3,20\n3;Milch;1,10;frisch\n4;Brot;2,90\n",
+            "4 | 11.7",
+            id="decimal commas",
+        ),
+        pytest.param(
+            "Name|Pay\nAnn|$1,200|bonus\nBob|$1,300\nCid|$1,250\nDan|$2,100\n",
+            "4 | 5850",
+            id="commas between thousands",
+        ),
+    ],
+)
+def test_one_wide_row_gives_no_names(query: Query, tmp_path: Path, text: str, answer: str) -> None:
+    """BB-987: the rows above it were left out, and a comma in a price divided the columns."""
+    (tmp_path / "data.csv").write_text(text, encoding="utf-8")
+    amounts = next((name for name in ("Betrag", "Preis", "Pay") if name in text), "column_2")
+
+    found = query("data.csv", f"SELECT COUNT(*), SUM(to_number({amounts})) FROM data")
+
+    assert f"\n{answer}\n" in found
+
+
+def test_an_empty_last_cell_counts_below_the_names(query: Query, tmp_path: Path) -> None:
+    (tmp_path / "data.csv").write_text(
+        "Owner:|Ann Lee\n\nItem|Amount|Points\n"
+        "Bolt|724.49|\nNut|158.30|216\nPin|501.39|294\nCap|352.01|\n"
+    )
+
+    assert "data has 4 rows below 'Owner:|Ann Lee'" in query("data.csv", "SELECT * FROM data")
