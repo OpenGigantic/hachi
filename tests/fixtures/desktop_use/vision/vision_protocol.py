@@ -135,6 +135,23 @@ class CanvasFixtureState(BaseModel):
     decoy_rect: CanvasRect
 
 
+class WindowSummary(BaseModel):
+    """Visible macOS layer-0 application window discovered by the native peer."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    pid: int
+    window_id: int
+    owner: str
+    title: str
+    bounds: WindowFrame
+
+
+class WindowListReply(_Frame):
+    """List of visible macOS windows returned by list_windows."""
+
+    windows: tuple[WindowSummary, ...]
+
+
 class FixtureReadback(_Frame):
     """Independent press counter and AX node count readback from the peer."""
 
@@ -182,6 +199,7 @@ class VisionStepProposal(BaseModel):
         "drag",
         "scroll",
         "type_text",
+        "paste_text",
         "hotkey",
         "done",
         "refuse",
@@ -204,6 +222,7 @@ _REPLY_ADAPTER: TypeAdapter[
     | VisionObservation
     | VisionClickResult
     | _BenchmarkReply
+    | WindowListReply
     | FixtureReadback
     | _RefusedReply
 ] = TypeAdapter(
@@ -211,6 +230,7 @@ _REPLY_ADAPTER: TypeAdapter[
     | VisionObservation
     | VisionClickResult
     | _BenchmarkReply
+    | WindowListReply
     | FixtureReadback
     | _RefusedReply
 )
@@ -366,9 +386,12 @@ def parse_step_proposal(
             image_height=image_height,
         )
         return proposal
-    if proposal.action == "type_text":
+    if proposal.action in {"type_text", "paste_text"}:
         if not proposal.text:
-            raise VisionProtocolError("type_text omitted text.", code="vision.invalid_proposal")
+            raise VisionProtocolError(
+                f"{proposal.action} omitted text.",
+                code="vision.invalid_proposal",
+            )
         return proposal
     if proposal.action == "hotkey":
         if not proposal.combo:
@@ -468,6 +491,23 @@ class VisionPipeClient:
             raise VisionProtocolError("Unexpected reply to benchmark_capture.")
         return reply.benchmark
 
+    def list_windows(self, *, owner_contains: str | None = None) -> tuple[WindowSummary, ...]:
+        """Return visible layer-0 application windows, optionally filtered by owner name."""
+        req: dict[str, object] = {"v": 1, "op": "list_windows"}
+        if owner_contains:
+            req["owner_contains"] = owner_contains
+        reply = self._exchange(req)
+        if not isinstance(reply, WindowListReply):
+            raise VisionProtocolError("Unexpected reply to list_windows.")
+        return reply.windows
+
+    def switch_window(self, *, pid: int, window_id: int) -> VisionClickResult:
+        """Activate and bind the session to a different approved window."""
+        reply = self._exchange({"v": 1, "op": "switch_window", "pid": pid, "window_id": window_id})
+        if not isinstance(reply, VisionClickResult) or not reply.verified:
+            raise VisionProtocolError("Unexpected reply to switch_window.")
+        return reply
+
     def observe(
         self,
         *,
@@ -475,6 +515,7 @@ class VisionPipeClient:
         capture_scale: float | None = None,
         image_format: Literal["png", "jpeg"] = "png",
         jpeg_quality: float = 0.80,
+        max_dimension: int | None = None,
     ) -> VisionObservation:
         """Capture one frame and return its one-use observation token and transform."""
         req: dict[str, object] = {
@@ -486,6 +527,8 @@ class VisionPipeClient:
         }
         if capture_scale is not None:
             req["capture_scale"] = capture_scale
+        if max_dimension is not None:
+            req["max_dimension"] = max_dimension
         reply = self._exchange(req)
         if not isinstance(reply, VisionObservation):
             raise VisionProtocolError("Unexpected reply to observe.")
@@ -582,6 +625,20 @@ class VisionPipeClient:
             raise VisionProtocolError("Unexpected reply to type_text.")
         return reply
 
+    def paste_text(self, *, observation: UUID, text: str) -> VisionClickResult:
+        """Paste exact text via Cmd+V while preserving the user's NSPasteboard."""
+        reply = self._exchange(
+            {
+                "v": 1,
+                "op": "paste_text",
+                "observation": str(observation),
+                "text": text,
+            }
+        )
+        if not isinstance(reply, VisionClickResult) or not reply.verified:
+            raise VisionProtocolError("Unexpected reply to paste_text.")
+        return reply
+
     def hotkey(self, *, observation: UUID, combo: str) -> VisionClickResult:
         """Send a macOS hotkey chord to the verified frontmost window."""
         reply = self._exchange(
@@ -629,7 +686,14 @@ class VisionPipeClient:
     def _exchange(
         self,
         request: dict[str, object],
-    ) -> VisionStatus | VisionObservation | VisionClickResult | _BenchmarkReply | FixtureReadback:
+    ) -> (
+        VisionStatus
+        | VisionObservation
+        | VisionClickResult
+        | _BenchmarkReply
+        | WindowListReply
+        | FixtureReadback
+    ):
         if self._closed:
             raise VisionProtocolError("Vision session is closed.")
         payload = json.dumps(request, separators=(",", ":")).encode("utf-8") + b"\n"

@@ -175,10 +175,23 @@ class TestParseStepProposal:
         assert done.action == "done"
         assert done.answer == "378"
 
+    def test_parses_paste_text(self) -> None:
+        pasted = parse_step_proposal(
+            '{"action":"paste_text","text":"Hachi vision handoff 2026","reason":"Exact paste"}',
+            image_width=480,
+            image_height=352,
+        )
+        assert pasted.action == "paste_text"
+        assert pasted.text == "Hachi vision handoff 2026"
+
     def test_rejects_empty_text_or_hotkey(self) -> None:
         with pytest.raises(VisionProtocolError):
             parse_step_proposal(
                 '{"action":"type_text","text":""}', image_width=480, image_height=352
+            )
+        with pytest.raises(VisionProtocolError):
+            parse_step_proposal(
+                '{"action":"paste_text","text":""}', image_width=480, image_height=352
             )
         with pytest.raises(VisionProtocolError):
             parse_step_proposal('{"action":"hotkey","combo":""}', image_width=480, image_height=352)
