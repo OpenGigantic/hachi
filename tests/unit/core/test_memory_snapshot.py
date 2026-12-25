@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hachi.core.memory import MemoryIndex, file_snapshot
+import pytest
+
+from hachi.core.memory import MemoryIndex, continue_snapshot, file_snapshot
 
 
 def _node(name: str, role: str, text: str, updated: str) -> str:
@@ -70,3 +72,51 @@ def test_profile_facts_the_memory_guard_flags_stay_out(tmp_path: Path) -> None:
 
 def test_empty_memory_gives_no_block(tmp_path: Path) -> None:
     assert file_snapshot(_index(tmp_path, {})) == ""
+
+
+def _facts(*texts: str) -> str:
+    return "".join(
+        _node(f"fact-{n}", "fact", text, f"2026-12-01T10:{n:02d}:00Z")
+        for n, text in enumerate(texts)
+    )
+
+
+def _continue(tmp_path: Path, before: str, after: str) -> tuple[str, tuple[str, str]]:
+    """Return the block for one set of facts, and what a chat shows of the next one."""
+    kept = file_snapshot(_index(tmp_path / "before", {"core_memory.og": before}))
+    index = _index(tmp_path / "after", {"core_memory.og": after})
+    return kept, continue_snapshot(index, kept)
+
+
+def test_a_new_fact_leaves_the_block_of_a_chat_as_it_was(tmp_path: Path) -> None:
+    """BB-914: a changed block made Claude read the whole conversation again."""
+    kept, (block, added) = _continue(
+        tmp_path, _facts("Fact one.", "Fact two."), _facts("Fact one.", "Fact two.", "Fact three.")
+    )
+    assert block == kept
+    assert added == "- Fact three. (2026-12-01)"
+
+
+def test_a_fact_that_newer_ones_push_out_still_counts_as_saved(tmp_path: Path) -> None:
+    """The block shows the eight newest facts, so each new one replaces an old one."""
+    texts = [f"Fact number {n}." for n in range(9)]
+    kept, (block, added) = _continue(tmp_path, _facts(*texts[:8]), _facts(*texts))
+    assert "Fact number 0." in kept
+    assert block == kept
+    assert added == "- Fact number 8. (2026-12-01)"
+
+
+@pytest.mark.parametrize("after", ["Fact two.", "Fact 1.", ""])
+def test_a_fact_that_is_forgotten_or_changed_leaves_the_block(tmp_path: Path, after: str) -> None:
+    """What isn't saved any more must not stay in a chat that goes on."""
+    kept, (block, added) = _continue(tmp_path, _facts("Fact one."), _facts(after) if after else "")
+    assert "Fact one." in kept
+    assert "Fact one." not in block
+    assert not added
+    assert (after in block) is True
+
+
+def test_a_new_chat_starts_with_all_facts_in_the_block(tmp_path: Path) -> None:
+    """Without a block to keep, nothing is new."""
+    index = _index(tmp_path, {"core_memory.og": _facts("Fact one.")})
+    assert continue_snapshot(index, "") == (file_snapshot(index), "")

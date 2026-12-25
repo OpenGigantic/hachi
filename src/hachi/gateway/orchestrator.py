@@ -492,6 +492,7 @@ class AgentSession:
 
         # Session snapshot (rebuilt each turn to keep profile updates visible)
         self._memory_snapshot: str | None = None
+        self._memory_block = ""  # What the snapshot says, without its heading.
 
         # Queue-backed prefetch pipeline, keyed by turn_id to avoid cross-turn
         # races where a stale prefetch from turn N is consumed by turn N+1.
@@ -1055,24 +1056,22 @@ class AgentSession:
     # Session Memory Snapshot
     # ==========================================
 
-    def _build_frozen_snapshot(self) -> str:
-        """Build the memory snapshot used for the current chat turn.
+    def _refresh_memory_block(self) -> str:
+        """Update the memory block for the current chat turn, and return the facts that are new.
 
-        Called at the start of each chat() call. The session's memory provider builds
-        the user profile, the agent's directives, and the newest facts, from the memory
-        files, so explicit memory saves show on the very next turn.
-
-        Returns:
-            A formatted string block, or an empty string when memory holds none of them.
+        Called at the start of each chat() call. The block has the user profile, the agent's
+        directives, and the newest facts. It stays the same during a chat, unless one of them
+        is forgotten or changed, so that the model's provider can read the chat from its cache.
         """
         if self._memory_provider is None:
             return ""
-        body = self._memory_provider.read_memory_snapshot()
-        if not body:
-            return ""
-
+        kept = self._memory_block if self.memory.history else ""
+        self._memory_block, added = self._memory_provider.continue_memory_snapshot(kept)
+        body = self._memory_block
         # prose: off
-        return "\n\n--- LONG-TERM MEMORY (frozen at session start) ---\n" + body + "\n"
+        heading = "\n\n--- LONG-TERM MEMORY (frozen at session start) ---\n"
+        self._memory_snapshot = f"{heading}{body}\n" if body else ""
+        return f"\n\n--- LONG-TERM MEMORY (saved since) ---\n{added}" if added else ""
         # prose: on
 
     # ==========================================
@@ -1481,7 +1480,7 @@ class AgentSession:
             self._emit_event(BUDGET_EXCEEDED, {"reason": daily_cap_reason})
             return self._complete_turn(turn_id, f"[BUDGET LIMIT REACHED] {daily_cap_reason}")
 
-        self._memory_snapshot = self._build_frozen_snapshot()
+        new_facts = self._refresh_memory_block()
 
         # 2. Recall for this message. The previous turn's prefetch embeds new facts ahead of
         #    time, and its result stands in when the search for this message fails.
@@ -1519,6 +1518,8 @@ class AgentSession:
                     turn_id,
                     exc_info=True,
                 )
+
+        recall_block += new_facts
 
         # 4. Create immutable TurnContext
         # The turn's prompt lives here; loop.base_system_prompt is never mutated

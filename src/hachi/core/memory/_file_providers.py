@@ -28,7 +28,7 @@ from hachi.core.memory._provider import (
     MemoryUnavailableError,
 )
 from hachi.core.memory._redaction import redact_results, redact_text
-from hachi.core.memory._snapshot import file_snapshot
+from hachi.core.memory._snapshot import continue_snapshot, file_snapshot
 from hachi.core.memory._turn_changes import note_saved_fact
 from hachi.core.memory._vectors import VectorStore, drop_vectors
 from hachi.core.memory._writer import fact_name
@@ -318,6 +318,12 @@ class FTS5MemoryProvider(MemoryProvider):
         if self._graph_index is None:
             return ""
         return file_snapshot(self._graph_index)
+
+    def continue_memory_snapshot(self, kept: str) -> tuple[str, str]:
+        """Return *kept* and the new facts, or a new block if a fact of it is gone."""
+        if self._graph_index is None:
+            return "", ""
+        return continue_snapshot(self._graph_index, kept)
 
     def shutdown(self) -> None:
         """No resources to release."""

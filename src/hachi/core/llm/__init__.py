@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.llm._broken_reply import keep_what_arrived
     from hachi.core.llm._chat_model import chat_model, set_chat_model
+    from hachi.core.llm._claude_prompt import count_to_last_question
     from hachi.core.llm._client import (
         _OPENAI_COMPAT_PRESETS,
         AnthropicClient,
@@ -191,6 +192,7 @@ _EXPORTS = {
     "explain_address_mistake": "_provider_reply",
     "server_of": "_provider_reply",
     "advise_on_refusal": "_provider_rules",
+    "count_to_last_question": "_claude_prompt",
     "LoggedRequest": "_request_log",
     "has_logged_requests": "_request_log",
     "log_requests": "_request_log",
@@ -253,6 +255,7 @@ __all__ = [
     "chat_model",
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
+    "count_to_last_question",
     "create_llm_client",
     "current_stops",
     "explain_address_mistake",

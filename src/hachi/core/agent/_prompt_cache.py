@@ -13,7 +13,7 @@ from itertools import takewhile
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent._spend_guard import estimate_input_tokens
-from hachi.core.llm import TokenUsage, prompt_tokens
+from hachi.core.llm import TokenUsage, count_to_last_question, prompt_tokens
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -33,12 +33,17 @@ class _Part:
 
 @dataclass(frozen=True, slots=True)
 class _Prompt:
-    """The parts of a prompt. ``turn`` is the text that changes with each turn."""
+    """The parts of a prompt.
+
+    ``turn`` is the text that changes with each turn, and ``asked`` counts the messages up to
+    the last question.
+    """
 
     tools: _Part
     system: _Part
     turn: _Part
     messages: tuple[_Part, ...]
+    asked: int
 
     @property
     def tokens(self) -> int:
@@ -100,8 +105,9 @@ class KnownCall:
         stable = now.tools.tokens + now.system.tokens
         if not self.reports_writes:
             return stable + sum(same)  # The text of the turn follows the messages.
-        # On Claude, the text of the turn stands before the messages.
-        return stable + (now.turn.tokens + sum(same) if last.turn == now.turn else 0)
+        if last.turn != now.turn:  # On Claude, that text follows the last question.
+            return stable + sum(same[: last.asked])
+        return stable + now.turn.tokens + sum(same)
 
 
 def remember_call(
@@ -142,4 +148,5 @@ def _read_prompt(request: Mapping[str, Any]) -> _Prompt:
             )
             for message in request["messages"]
         ),
+        asked=count_to_last_question(request["messages"]),
     )

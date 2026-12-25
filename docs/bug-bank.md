@@ -333,7 +333,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: `OpenAICompatibleClient._build_request` appended the volatile dynamic block (time header / recall) to the end of the system message, so the cached prefix changed every turn.
   Prompt caching is a prefix match: a one-byte change invalidates it.
 - Avoid: keep the system message byte-stable across turns; place the dynamic block as its own trailing message after the conversation so the stable system+tools prefix stays cacheable.
-  (Mirrors the Anthropic split, where the dynamic tail sits after the cache breakpoint.)
+  Claude's requests got the same order later (BB-567).
 - Locked by: `tests/test_streaming.py::test_openai_request_keeps_time_header_out_of_system_message`.
 
 ### BB-30: Every chat turn silently routed to the priciest model
@@ -6125,6 +6125,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When a list exists so that one entry can stand in for another, handle the failure of each entry on its own.
 - Locked by: `test_a_list_works_without_the_model_that_has_no_key`, `TestModelsWithoutAClient` in `tests/test_routing_router.py`.
 
+### BB-567: Each new turn with Claude paid for the whole conversation again
+
+- Symptom: In a long chat with a Claude model, the first call of each turn wrote the whole conversation to the prompt cache again, at 1.25 times the input price.
+  A chat of 5 turns about a text of 40,000 tokens cost $1.22 with Opus 5.6 in a simulation of the cache, instead of $0.44.
+- Root cause: The time and the recalled memory change with each turn, and they stood at the end of the system prompt, in front of all messages.
+  The breakpoint before them kept only the tools and the system prompt in the cache.
+- Fix: `claude_prompt` puts them after the turn's question, in the same message, and they aren't kept in the history.
+  A breakpoint stays at the last question, because Claude looks only 20 blocks back and a turn can have more steps.
+- Avoid: A cache breakpoint protects what stands before it, and nothing after a part that changes.
+  Look at the cache reads of the second turn, not only of the second call.
+- Locked by: `tests/unit/core/llm/test_claude_prompt_cache.py`, `test_on_claude_a_new_turn_finds_the_prompt_up_to_the_last_question`.
+
 ### BB-568: The history named a model that hadn't answered
 
 - Symptom: With a list in `[routing.capabilities]`, the saved messages, the record of each turn, and the `/model` command of the web chat named the default model, although another one had answered.
@@ -9754,3 +9766,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   The refusal names both ways, `NULLS LAST` and `NULLS FIRST`.
 - Avoid: Test "the smallest" and "the first" with an empty cell, too, not only "the largest".
 - Locked by: `tests/unit/tools/test_empty_cells_first.py`.
+### BB-914: Each fact that Hachi learned made Claude read the whole chat again
+
+- Symptom: In a live chat with Haiku 5.5, 97% of the second question came from the prompt cache, and 13% of the third one.
+  A fact from the chat before had been saved in the meantime.
+- Root cause: The memory block in the system prompt was built again at each turn, although its heading says "frozen at session start".
+  The cache of a provider ends at the first change, and the whole chat follows the system prompt.
+- Fix: The block of a chat stays as it is while facts are only added, and the new ones stand beside the question.
+  If a fact of the block is forgotten or changed, the block is built again at once.
+  In the same live chat, all later questions now have 96% or more from the cache, and the chat costs $0.0073 instead of $0.0105.
+- Avoid: Whatever stands before the conversation must not change during it.
+  Measure the share from the cache with real answers, turn by turn, because a simulation only knows the changes that you thought of.
+- Locked by: `test_a_fact_that_is_saved_during_a_chat_leaves_the_cached_prompt_alone` in `tests/test_memory_tools_queue.py`, and `test_a_new_fact_leaves_the_block_of_a_chat_as_it_was`, `test_a_fact_that_newer_ones_push_out_still_counts_as_saved`, and `test_a_fact_that_is_forgotten_or_changed_leaves_the_block` in `tests/unit/core/test_memory_snapshot.py`.

@@ -87,15 +87,41 @@ def test_what_a_server_adds_to_each_prompt_is_not_multiplied() -> None:
     assert used == TokenUsage(input_tokens=10_000, output_tokens=100)
 
 
-def test_on_claude_a_new_turn_writes_the_messages_to_the_cache_again() -> None:
-    """The time of the turn stands before them, so only the system prompt is still there."""
-    usage = TokenUsage(input_tokens=10, cache_read_tokens=4_990, cache_creation_tokens=1_000)
+def _claude_request(roles: str, time: str) -> dict[str, Any]:
+    """A request of 1,000 tokens for each letter of *roles* and for the text of the turn.
 
-    same_turn = best_estimate(CUT, _request(11_000), _last(usage), asked_at=1.0)
-    new_turn = best_estimate(CUT, _request(11_000, "It's 1 pm."), _last(usage), asked_at=1.0)
+    The letters stand for a question, an answer, a tool call, and its result.
+    """
+    text = "m" * 2_500
+    blocks = {
+        "c": [{"type": "tool_use", "id": "t1", "name": "look", "input": {"at": text}}],
+        "r": [{"type": "tool_result", "tool_use_id": "t1", "content": text}],
+    }
+    messages = [
+        Message(role="user" if role in "qr" else "assistant", content=blocks.get(role, text))
+        for role in roles
+    ]
+    turn = time * (2_500 // len(time))
+    return {"messages": messages, "system_prompt": SYSTEM, "tools": [], "dynamic_system": turn}
 
-    assert (same_turn.cache_read_tokens, same_turn.cache_creation_tokens) == (6_000, 600)
-    assert (new_turn.cache_read_tokens, new_turn.cache_creation_tokens) == (1_200, 5_400)
+
+@pytest.mark.parametrize(
+    ("last", "cached"), [("qaqaqaq", 9_000), ("qaqcrcr", 5_000)], ids=["chat", "after tools"]
+)
+def test_on_claude_a_new_turn_finds_the_prompt_up_to_the_last_question(
+    last: str, cached: int
+) -> None:
+    """The text of a turn follows its question, and the next turn has another one (BB-567)."""
+    usage = TokenUsage(input_tokens=10, cache_read_tokens=4_990, cache_creation_tokens=5_000)
+    known = remember_call(_claude_request(last, "It's noon. "), usage, asked_at=0.0)
+
+    same_turn = best_estimate(CUT, _claude_request(last, "It's noon. "), known, asked_at=1.0)
+    request = _claude_request(f"{last}aq", "It's 1 pm. ")
+    next_turn = best_estimate(CUT, request, known, asked_at=1.0)
+
+    assert same_turn.cache_read_tokens == 10_000
+    assert next_turn.cache_read_tokens == pytest.approx(cached, rel=0.05)
+    assert next_turn.cache_creation_tokens == pytest.approx(12_000 - cached, rel=0.05)
 
 
 def test_what_the_server_had_reported_counts_first() -> None:

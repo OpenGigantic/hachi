@@ -295,3 +295,15 @@ class MemoryProvider(ABC):
             The block, or an empty string for a backend without profiles.
         """
         return ""
+
+    def continue_memory_snapshot(self, kept: str) -> tuple[str, str]:  # noqa: ARG002 (a default; a backend with profiles overrides it)
+        """Return the memory block for a chat that goes on, and the facts that are new since.
+
+        Args:
+            kept: The block of the previous turn, or an empty text in a new chat.
+
+        Returns:
+            The block and the new facts. A backend that can't tell what is new builds the
+            block again.
+        """
+        return self.read_memory_snapshot(), ""
