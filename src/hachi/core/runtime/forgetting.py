@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from hachi.core.memory import FactSource, build_episode_summary, save_session_episode
 from hachi.core.runtime.store import RunStateStore
-from hachi.core.storage import read_words
+from hachi.core.storage import find_words, read_words
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 # In a fact, which is about the user now. The "s" is that of "user's".
 _SAY_NOTHING = frozenset({"user", "s", "now", "currently"})
+_MOST_SAME = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +95,9 @@ class Forgotten:
             user can read them in their conversations.
         copies: Other facts from these messages that said the same, which are gone too.
         left: The other facts that only these messages taught, by their ids.
-        similar: The ids of those that have a word of the forgotten one.
+        similar: The ids of those that have a word of the forgotten one, also in another form.
+        same: Facts that say the same but come from other messages, by their ids. They stay,
+            because only the user knows whether they mean the same.
     """
 
     text: str
@@ -104,6 +107,7 @@ class Forgotten:
     copies: tuple[str, ...]
     left: Mapping[str, str]
     similar: frozenset[str]
+    same: Mapping[str, str]
 
 
 def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgotten | None:
@@ -141,16 +145,16 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
             return None
     turns.drop_recalled([*fact.texts, *copied, *learned, *_with_digests(stores, messages)])
     turns.overwrite_deleted()
+    left = {name: other.texts[0] for name, other in others.items() if name not in copies}
     return Forgotten(
         text=fact.texts[0],
         messages=_as_sources(messages),
         repeats=_as_sources(repeats),
         kept=len(repeats) + (0 if erase else len(messages)),
         copies=tuple(others[other_id].texts[0] for other_id in copies),
-        left={name: other.texts[0] for name, other in others.items() if name not in copies},
-        similar=frozenset(
-            name for name, other in others.items() if _read_content(fact) & _read_content(other)
-        ),
+        left=left,
+        similar=frozenset(name for name, text in left.items() if _shares_a_word(text, fact)),
+        same=_find_same(stores, fact),
     )
 
 
@@ -165,6 +169,22 @@ def _find_others(stores: Stores, fact_id: str, said: Collection[Turn]) -> dict[s
         if other.sources and sources.issuperset(other.sources):
             others[other_id] = other
     return others
+
+
+def _find_same(stores: Stores, fact: FactHistory) -> dict[str, str]:
+    """Return the facts in the memory files that say the same as one that is gone."""
+    found = {}
+    for result in stores.memory.search(fact.texts[0], top_k=_MOST_SAME):
+        other = stores.memory.read_fact(result["id"])
+        if other is not None and _is_copy(other, fact):
+            found[result["id"]] = other.texts[0]
+    return found
+
+
+def _shares_a_word(text: str, fact: FactHistory) -> bool:
+    """Return whether two facts have a word in common, such as "allergic" and "allergy"."""
+    words = frozenset(read_words(text)) - _SAY_NOTHING
+    return bool(find_words(fact.texts[0], words) or find_words(text, _read_content(fact)))
 
 
 def _read_content(fact: FactHistory) -> frozenset[str]:

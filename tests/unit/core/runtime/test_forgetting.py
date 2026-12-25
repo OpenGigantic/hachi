@@ -445,6 +445,45 @@ def test_a_fact_about_something_else_is_not_offered_for_deletion(stores: Stores)
     assert "profile:nuts" not in others
 
 
+@pytest.mark.parametrize(
+    ("forgotten", "other"),
+    [
+        ("User is allergic to nuts.", "User has a nut allergy."),
+        ("User has a nut allergy.", "User is allergic to nuts."),
+        ("User works as a teacher.", "User teaches chemistry."),
+    ],
+)
+def test_a_fact_in_other_words_can_be_forgotten_too(
+    stores: Stores, forgotten: str, other: str
+) -> None:
+    """BB-868: the answer called it something else and didn't give its id."""
+    said = _say(stores, "I'm allergic to nuts, and I teach chemistry.")
+    _learn(said, "gone", forgotten)
+    _learn(said, "kept", other)
+
+    answer = delete_fact(stores.memory, "gone")
+
+    assert f"- (ID: profile:kept) {other}" in answer
+    assert "something else" not in answer
+
+
+def test_the_same_fact_from_another_message_is_named(stores: Stores) -> None:
+    """BB-868: it stayed, and nobody was told."""
+    first = _say(stores, "My locker code is 7781.")
+    second = _say(stores, "I opened it again, thanks.")
+    _learn(first, "locker", "User's locker code is 7781.")
+    _learn(second, "code", "The user's locker code is 7781.")
+
+    forgotten = forget_fact(stores, "profile:locker")
+
+    assert forgotten is not None
+    assert forgotten.same == {"profile:code": "The user's locker code is 7781."}
+    assert forgotten.left == {}
+    _learn(first, "locker", "User's locker code is 7781.")
+    answer = delete_fact(stores.memory, "locker")
+    assert "another message: - (ID: profile:code)" in answer.replace("\n", " ")
+
+
 def test_a_fact_is_found_by_its_name_alone(stores: Stores) -> None:
     """BB-836: the recalled facts name it without its file, so the model does too."""
     said = _say(stores, "I like tea.")

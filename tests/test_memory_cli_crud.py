@@ -13,7 +13,16 @@ import pytest
 from typer.testing import CliRunner
 
 from hachi.cli.main import app
-from hachi.core.memory import PROFILE_LIMIT, FTS5MemoryProvider, MemoryIndex, MemoryWriter
+from hachi.core.config import get_hachi_paths
+from hachi.core.memory import (
+    PROFILE_LIMIT,
+    FactSource,
+    FTS5MemoryProvider,
+    MemoryIndex,
+    MemoryNode,
+    MemoryWriter,
+)
+from hachi.core.runtime.forgetting import open_stores
 
 runner = CliRunner()
 
@@ -121,6 +130,33 @@ def test_memory_forget_json(memory: FTS5MemoryProvider) -> None:
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)
     assert data == {"deleted": True, "id": fact_id, "collection": "core"}
+
+
+def test_forgetting_names_the_facts_that_are_still_saved(isolated_hachi_home: Path) -> None:
+    """BB-868: only the model learned about them."""
+    memory_dir = get_hachi_paths().memory_dir
+    with open_stores() as stores:
+        session_id = stores.sessions.start_session(model="m")
+        stores.sessions.log_message(session_id, "user", "I'm allergic to nuts and live in Pune.")
+        message_id = stores.sessions.turns.record_origin(session_id, surface="web", tools=[])
+    assert message_id is not None
+    source = FactSource(session_id, message_id)
+    texts = {"nuts": "User is allergic to nuts.", "nut": "User has a nut allergy."}
+    texts |= {"home": "User lives in Pune."}
+    MemoryWriter(memory_dir).write_nodes(
+        [
+            MemoryNode(name=name, role="preference", dense=text, source=source)
+            for name, text in texts.items()
+        ],
+        session_id,
+    )
+
+    shown = runner.invoke(app, ["memory", "forget", "profile:nuts"])
+    result = runner.invoke(app, ["memory", "forget", "profile:nut", "--json"])
+
+    assert "profile:nut: User has a nut allergy." in shown.output
+    assert "profile:home: User lives in Pune." in shown.output
+    assert json.loads(result.output)["still_saved"] == {"profile:home": "User lives in Pune."}
 
 
 def test_memory_forget_not_found_exits(memory: FTS5MemoryProvider) -> None:

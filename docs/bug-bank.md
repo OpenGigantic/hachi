@@ -9131,3 +9131,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Both are refused, and the refusal names `to_number`.
 - Avoid: An answer without rows is an answer too, so check what can't match.
 - Locked by: `test_numbers_of_one_file_are_not_compared_with_amounts_of_another` and `test_a_part_of_a_text_is_no_number_under_another_name`.
+
+### BB-868: After a fact was forgotten, the rest of it stayed without a word
+
+- Symptom: After "Forget my nut allergy", the fact "has a nut allergy" stayed beside the deleted "is allergic to nuts", and the answer of the tool called it something else.
+  The same sentence from another message stayed without being named, and `hachi memory forget` said nothing about either.
+- Root cause: BB-854 compared whole words, so "allergic" and "allergy" had nothing in common, and it only looked at facts from the same message.
+- Fix: Words are compared by how they begin, a fact from another message that says the same is named with its id, and `hachi memory forget` lists what is still saved.
+- Avoid: If something is left after a deletion, name it, and don't claim more about it than was checked.
+- Locked by: `test_a_fact_in_other_words_can_be_forgotten_too`, `test_the_same_fact_from_another_message_is_named`, and `test_forgetting_names_the_facts_that_are_still_saved`.

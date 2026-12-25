@@ -252,8 +252,12 @@ def _list_what_is_left(forgotten: Forgotten) -> str:
         listed += "\nSimilar facts from the same message are still saved:\n" + "\n".join(similar)
         listed += "\nDelete each one that also says what the user wants forgotten."
     if others:
-        listed += "\nThese are about something else. Keep them unless the user wants them forgotten"
-        listed += " too:\n" + "\n".join(others)
+        listed += "\nThese seem to be about something else. Keep them unless the user wants them"
+        listed += " forgotten too:\n" + "\n".join(others)
+    if forgotten.same:
+        same = [f"- (ID: {name}) {redact_text(text)}" for name, text in forgotten.same.items()]
+        listed += "\nThe same is still saved from another message:\n" + "\n".join(same)
+        listed += "\nDelete that one too."
     return listed
 
 
