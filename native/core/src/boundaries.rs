@@ -12,6 +12,14 @@ pub enum IterationAction {
     StopIterationLimit,
 }
 
+/// Cooperative cancellation and wall-clock deadline decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InterruptAction {
+    Continue,
+    StopCancelled,
+    StopTimeLimit,
+}
+
 /// Pre-model budget decision taken before generating the next model response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreModelBudgetAction {
@@ -40,6 +48,7 @@ pub struct TurnBoundaryConfig {
     pub max_cost_per_turn: f64,
     pub turn_tokens_start: i64,
     pub turn_cost_start: f64,
+    pub wall_deadline: Option<f64>,
 }
 
 /// Owned per-turn boundary state tracking iteration progress and budget limits.
@@ -71,6 +80,23 @@ impl TurnBoundaryState {
         } else {
             IterationAction::StopIterationLimit
         }
+    }
+
+    /// Evaluate cooperative cancellation and the turn's wall-clock deadline.
+    ///
+    /// Cancellation takes precedence over the wall-clock deadline, matching
+    /// `ExecutionLoop.run` and `ExecutionLoop._stream_generate`. The Python host
+    /// supplies monotonic clock readings so Rust never reads an OS clock directly.
+    pub fn check_interrupt(&self, cancelled: bool, now_monotonic: f64) -> InterruptAction {
+        if cancelled {
+            return InterruptAction::StopCancelled;
+        }
+        if let Some(deadline) = self.config.wall_deadline {
+            if now_monotonic >= deadline {
+                return InterruptAction::StopTimeLimit;
+            }
+        }
+        InterruptAction::Continue
     }
 
     /// Evaluate session budgets and the pre-flight token safety ceiling (BB-116).
@@ -145,6 +171,7 @@ mod tests {
             max_cost_per_turn: 0.25,
             turn_tokens_start: 100,
             turn_cost_start: 0.125,
+            wall_deadline: Some(100.0),
         }
     }
 
@@ -223,6 +250,52 @@ mod tests {
         assert_eq!(
             state.check_post_model_budget(true, 599, 0.375),
             PostModelBudgetAction::ConfirmTurnCost
+        );
+    }
+
+    #[test]
+    fn interrupt_checks_cancellation_before_wall_deadline() {
+        let state = TurnBoundaryState::new(base_config());
+        // Before deadline and not cancelled -> continue.
+        assert_eq!(state.check_interrupt(false, 99.9), InterruptAction::Continue);
+        // Exact deadline match stops with time limit.
+        assert_eq!(
+            state.check_interrupt(false, 100.0),
+            InterruptAction::StopTimeLimit
+        );
+        // Past deadline stops with time limit.
+        assert_eq!(
+            state.check_interrupt(false, 125.0),
+            InterruptAction::StopTimeLimit
+        );
+        // Cancellation takes precedence even when also past the deadline or NaN.
+        assert_eq!(
+            state.check_interrupt(true, 125.0),
+            InterruptAction::StopCancelled
+        );
+        assert_eq!(
+            state.check_interrupt(true, f64::NAN),
+            InterruptAction::StopCancelled
+        );
+        // NaN timestamp does not falsely fire the deadline (matches Python IEEE-754 >=).
+        assert_eq!(
+            state.check_interrupt(false, f64::NAN),
+            InterruptAction::Continue
+        );
+    }
+
+    #[test]
+    fn interrupt_with_no_wall_deadline_only_honors_cancellation() {
+        let mut cfg = base_config();
+        cfg.wall_deadline = None;
+        let state = TurnBoundaryState::new(cfg);
+        assert_eq!(
+            state.check_interrupt(false, 1_000_000.0),
+            InterruptAction::Continue
+        );
+        assert_eq!(
+            state.check_interrupt(true, 0.0),
+            InterruptAction::StopCancelled
         );
     }
 }

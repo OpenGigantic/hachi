@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.agent._tool_results import ToolResultBlocks
     from hachi.core.agent._turn_boundaries import (
+        InterruptAction,
         IterationAction,
         PostModelBudgetAction,
         PreModelBudgetAction,
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
     from hachi.core.agent._turn_context import TurnContext
 
 _EXPORTS = {
+    "InterruptAction": "_turn_boundaries",
     "IterationAction": "_turn_boundaries",
     "PostModelBudgetAction": "_turn_boundaries",
     "PreModelBudgetAction": "_turn_boundaries",
@@ -86,6 +88,7 @@ __all__ = [
     "DEFAULT_SUB_AGENT_MODEL",
     "ExecutionLoop",
     "IdempotencyGuard",
+    "InterruptAction",
     "IterationAction",
     "LeaseManager",
     "ModelResponseAction",

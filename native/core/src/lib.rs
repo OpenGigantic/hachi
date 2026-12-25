@@ -4,8 +4,8 @@
 mod boundaries;
 
 pub use boundaries::{
-    IterationAction, PostModelBudgetAction, PreModelBudgetAction, TurnBoundaryConfig,
-    TurnBoundaryState,
+    InterruptAction, IterationAction, PostModelBudgetAction, PreModelBudgetAction,
+    TurnBoundaryConfig, TurnBoundaryState,
 };
 
 /// A decision for the host, not permission to execute a tool.

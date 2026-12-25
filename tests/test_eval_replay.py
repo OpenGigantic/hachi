@@ -408,6 +408,9 @@ def test_default_replay_suite_traces_match_between_python_and_native_adapter() -
         def begin_iteration(self) -> str:
             return self._inner.begin_iteration().value
 
+        def check_interrupt(self, **kwargs: Any) -> str:
+            return self._inner.check_interrupt(**kwargs).value
+
         def check_pre_model_budget(self, **kwargs: Any) -> str:
             return self._inner.check_pre_model_budget(**kwargs).value
 

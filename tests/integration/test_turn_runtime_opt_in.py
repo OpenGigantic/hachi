@@ -276,6 +276,9 @@ def test_boot_agent_accepts_compatible_native_backend(
         def begin_iteration(self) -> str:
             return self._inner.begin_iteration().value
 
+        def check_interrupt(self, **kwargs: object) -> str:
+            return self._inner.check_interrupt(**kwargs).value  # type: ignore[arg-type]
+
         def check_pre_model_budget(self, **kwargs: object) -> str:
             return self._inner.check_pre_model_budget(**kwargs).value  # type: ignore[arg-type]
 
@@ -339,6 +342,9 @@ def test_boot_agent_environment_native_does_not_persist_to_fresh_settings(
 
         def begin_iteration(self) -> str:
             return self._inner.begin_iteration().value
+
+        def check_interrupt(self, **kwargs: object) -> str:
+            return self._inner.check_interrupt(**kwargs).value  # type: ignore[arg-type]
 
         def check_pre_model_budget(self, **kwargs: object) -> str:
             return self._inner.check_pre_model_budget(**kwargs).value  # type: ignore[arg-type]

@@ -255,6 +255,30 @@ def compare_turn_boundaries(
             )
         checks += 1
 
+    for wall_deadline in (None, 100.0):
+        int_limits = TurnBoundaryLimits(max_iterations=3, wall_deadline=wall_deadline)
+        py_int = python_runtime.create_turn_boundaries(int_limits)
+        na_int = native_runtime.create_turn_boundaries(int_limits)
+        for cancelled, now in (
+            (False, 0.0),
+            (False, 99.999),
+            (False, 100.0),
+            (False, 150.0),
+            (False, float("nan")),
+            (True, 0.0),
+            (True, 100.0),
+            (True, 150.0),
+            (True, float("nan")),
+        ):
+            py_act = py_int.check_interrupt(cancelled=cancelled, now_monotonic=now)
+            na_act = na_int.check_interrupt(cancelled=cancelled, now_monotonic=now)
+            if py_act is not na_act:
+                case = (wall_deadline, cancelled, now)
+                raise RuntimeError(
+                    f"Interrupt mismatch for {case!r}: Python={py_act}, native={na_act}."
+                )
+            checks += 1
+
     return checks
 
 

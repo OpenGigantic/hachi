@@ -7,8 +7,8 @@ mod hachi_native {
         parse_og_str as parse_og_core, OGChangelogEntry, OGFile, OGFileMeta, OGIndexEntry, OGNode,
     };
     use hachi_turn_decision::{
-        choose_model_response_action as choose, IterationAction, ModelResponseAction,
-        PostModelBudgetAction, PreModelBudgetAction, TurnBoundaryConfig,
+        choose_model_response_action as choose, InterruptAction, IterationAction,
+        ModelResponseAction, PostModelBudgetAction, PreModelBudgetAction, TurnBoundaryConfig,
         TurnBoundaryState as CoreTurnBoundaryState,
     };
     use pyo3::exceptions::PyValueError;
@@ -52,6 +52,7 @@ mod hachi_native {
             max_cost_per_turn = 0.0,
             turn_tokens_start = 0,
             turn_cost_start = 0.0,
+            wall_deadline = None,
         ))]
         #[allow(clippy::too_many_arguments)]
         fn new(
@@ -63,6 +64,7 @@ mod hachi_native {
             max_cost_per_turn: f64,
             turn_tokens_start: i64,
             turn_cost_start: f64,
+            wall_deadline: Option<f64>,
         ) -> Self {
             Self {
                 inner: CoreTurnBoundaryState::new(TurnBoundaryConfig {
@@ -74,6 +76,7 @@ mod hachi_native {
                     max_cost_per_turn,
                     turn_tokens_start,
                     turn_cost_start,
+                    wall_deadline,
                 }),
             }
         }
@@ -87,6 +90,15 @@ mod hachi_native {
             match self.inner.begin_iteration() {
                 IterationAction::Continue => "continue",
                 IterationAction::StopIterationLimit => "stop_iteration_limit",
+            }
+        }
+
+        #[pyo3(signature = (*, cancelled, now_monotonic))]
+        fn check_interrupt(&self, cancelled: bool, now_monotonic: f64) -> &'static str {
+            match self.inner.check_interrupt(cancelled, now_monotonic) {
+                InterruptAction::Continue => "continue",
+                InterruptAction::StopCancelled => "stop_cancelled",
+                InterruptAction::StopTimeLimit => "stop_time_limit",
             }
         }
 

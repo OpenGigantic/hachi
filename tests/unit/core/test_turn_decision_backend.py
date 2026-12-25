@@ -8,6 +8,7 @@ from types import ModuleType
 import pytest
 
 from hachi.core.agent import (
+    InterruptAction,
     IterationAction,
     ModelResponseAction,
     PostModelBudgetAction,
@@ -36,6 +37,7 @@ class _ValidNativeBoundaryState:
         max_cost_per_turn: float = 0.0,
         turn_tokens_start: int = 0,
         turn_cost_start: float = 0.0,
+        wall_deadline: float | None = None,
     ) -> None:
         self._inner = PythonTurnBoundaries(
             TurnBoundaryLimits(
@@ -47,6 +49,7 @@ class _ValidNativeBoundaryState:
                 max_cost_per_turn=max_cost_per_turn,
                 turn_tokens_start=turn_tokens_start,
                 turn_cost_start=turn_cost_start,
+                wall_deadline=wall_deadline,
             )
         )
 
@@ -56,6 +59,9 @@ class _ValidNativeBoundaryState:
 
     def begin_iteration(self) -> str:
         return self._inner.begin_iteration().value
+
+    def check_interrupt(self, *, cancelled: bool, now_monotonic: float) -> str:
+        return self._inner.check_interrupt(cancelled=cancelled, now_monotonic=now_monotonic).value
 
     def check_pre_model_budget(
         self,
@@ -411,6 +417,22 @@ def test_probe_rejects_missing_or_broken_turn_boundary_state() -> None:
         resolve_turn_decision_runtime("native", import_module=lambda _name: broken)
     assert exc_broken.value.code == "config.native_backend_incompatible"
 
+    class _BadInterruptPrecedence(_ValidNativeBoundaryState):
+        def check_interrupt(self, *, cancelled: bool, now_monotonic: float) -> str:
+            # Regression: checks deadline before cancellation.
+            if self._inner._limits.wall_deadline is not None and (
+                now_monotonic >= self._inner._limits.wall_deadline
+            ):
+                return InterruptAction.STOP_TIME_LIMIT.value
+            return super().check_interrupt(cancelled=cancelled, now_monotonic=now_monotonic)
+
+    bad_interrupt = _make_fake_native_module(
+        _valid_native_choose, boundaries=_BadInterruptPrecedence
+    )
+    with pytest.raises(ConfigError) as exc_interrupt:
+        resolve_turn_decision_runtime("native", import_module=lambda _name: bad_interrupt)
+    assert exc_interrupt.value.code == "config.native_backend_incompatible"
+
 
 def test_native_turn_boundaries_return_exact_enum_singletons_and_wrap_mid_turn_errors() -> None:
     """Validated native TurnBoundaryState maps actions and raises TurnDecisionError on faults."""
@@ -422,11 +444,20 @@ def test_native_turn_boundaries_return_exact_enum_singletons_and_wrap_mid_turn_e
         max_iterations=1,
         max_tokens=100,
         max_tokens_per_turn=50,
+        wall_deadline=50.0,
     )
     state = runtime.create_turn_boundaries(limits)
     assert state.begin_iteration() is IterationAction.CONTINUE
     assert state.iterations == 1
     assert state.begin_iteration() is IterationAction.STOP_ITERATION_LIMIT
+    assert state.check_interrupt(cancelled=False, now_monotonic=49.0) is InterruptAction.CONTINUE
+    assert (
+        state.check_interrupt(cancelled=False, now_monotonic=50.0)
+        is InterruptAction.STOP_TIME_LIMIT
+    )
+    assert (
+        state.check_interrupt(cancelled=True, now_monotonic=99.0) is InterruptAction.STOP_CANCELLED
+    )
     assert (
         state.check_pre_model_budget(
             has_cost_tracker=True,
@@ -446,19 +477,18 @@ def test_native_turn_boundaries_return_exact_enum_singletons_and_wrap_mid_turn_e
         is PostModelBudgetAction.STOP_TURN_TOKENS
     )
 
-    instances = 0
+    fail_runtime = False
 
     class _FlakyBoundary(_ValidNativeBoundaryState):
-        def __init__(self, **kwargs: object) -> None:
-            nonlocal instances
-            instances += 1
-            self._instance_no = instances
-            super().__init__(**kwargs)  # type: ignore[arg-type]
-
         def begin_iteration(self) -> str:
-            if self._instance_no > 1:
+            if fail_runtime:
                 raise RuntimeError("boundary panic")
             return super().begin_iteration()
+
+        def check_interrupt(self, *, cancelled: bool, now_monotonic: float) -> str:
+            if fail_runtime:
+                return "bogus_interrupt_action"
+            return super().check_interrupt(cancelled=cancelled, now_monotonic=now_monotonic)
 
     flaky_rt = resolve_turn_decision_runtime(
         "native",
@@ -466,7 +496,11 @@ def test_native_turn_boundaries_return_exact_enum_singletons_and_wrap_mid_turn_e
             _valid_native_choose, boundaries=_FlakyBoundary
         ),
     )
+    fail_runtime = True
     flaky_state = flaky_rt.create_turn_boundaries(TurnBoundaryLimits(max_iterations=2))
     with pytest.raises(TurnDecisionError) as exc_info:
         flaky_state.begin_iteration()
     assert exc_info.value.code == "runtime.turn_decision_failed"
+    with pytest.raises(TurnDecisionError) as exc_interrupt:
+        flaky_state.check_interrupt(cancelled=False, now_monotonic=0.0)
+    assert exc_interrupt.value.code == "runtime.turn_decision_failed"
