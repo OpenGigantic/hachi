@@ -22,6 +22,7 @@ from hachi.tools._file_table import (
     show_name,
     write_value,
 )
+from hachi.tools._misread_amounts import keeps_units_apart
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -64,6 +65,16 @@ _COMPARES_A_PART = re.compile(
     r"(split_part|substr|substring|strftime|date|time|datetime|l?trim|rtrim|replace|lower|upper)"
     r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
     r"\s*(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]",
+    re.IGNORECASE,
+)
+_NUMBER_IN_QUOTES = (
+    "{function} gives a number, and SQLite puts every number below every text. Write the number "
+    "without quotes."
+)
+_COMPARES_WITH_QUOTES = re.compile(
+    r"\b(to_number|sum|avg|total|count|abs|round|length)"
+    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+    r"\s*(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*'[-+]?[0-9][0-9.,]*'",
     re.IGNORECASE,
 )
 _COUNTS = re.compile(r"\bcount\s*\(", re.IGNORECASE)
@@ -183,9 +194,6 @@ class Finding:
             shown = ", ".join(map(repr, unread[:_MOST_TEXTS_SHOWN]))
             return f" to_number found no number in {shown}{others}, so they weren't counted."
         code = _NOT_CODE.sub("''", self.sql)
-        if "to_number" in code.lower() and (mixed := self._find_mixed_units()):
-            units = " and ".join(sorted(mixed.writing.units)[:_MOST_TEXTS_SHOWN])
-            return f" to_number reads only the numbers of {mixed.name}, which has both {units}."
         if "/" in code and not _DECIMALS.search(code):
             return (
                 " A division of two whole numbers drops the rest, so 1 / 2 is 0. "
@@ -206,11 +214,6 @@ class Finding:
                     "split_part(text, ' ', 3)."
                 )
         return ""
-
-    def _find_mixed_units(self) -> Column | None:
-        columns = (column for table in self.used_tables for column in table.columns)
-        named = (column for column in columns if _is_word_in(column.name, self.sql))
-        return next((column for column in named if len(column.writing.units) > 1), None)
 
     def describe_texts(self) -> str:
         """Return a sentence about each text that a question compares or sorts like numbers."""
@@ -236,6 +239,8 @@ def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     code = _NOT_NAMES.sub("''", finding.sql)
     if part := _COMPARES_A_PART.search(code):
         return _PART_IS_TEXT.replace("{function}", part[1])
+    if number := _COMPARES_WITH_QUOTES.search(finding.sql):
+        return _NUMBER_IN_QUOTES.format(function=number[1])
     for compound in finding.compounds:
         if mixed := compound.find_mixed_kinds(db):
             conversion = "to_number(...)"
@@ -320,6 +325,7 @@ class _Desk:
         self.db.create_collation("amount", self.amounts.compare)
         self.db.create_function("to_number", 1, self.amounts.to_number)
         self.db.create_function("to_number", 2, self.amounts.to_number)
+        self.db.create_function("unit_of", 1, self.amounts.unit_of)
 
     def add_first(self, source: Source, *, needs_lines: bool) -> None:
         """Add the file that the question is about, as ``data`` and as ``lines``."""
@@ -390,6 +396,7 @@ class _Desk:
         Returns:
             The rows, the question with the names of files in quotes, and the tables that it reads.
         """
+        self.amounts.keeps_units_apart = keeps_units_apart(sql)
         tried: set[str] = set()
         while True:
             used = _limit(self.db, self.size)
@@ -428,6 +435,8 @@ def _put_in_quotes(sql: str, name: str) -> str:
 def _fill(db: sqlite3.Connection, table: Table, amounts: AmountReader) -> None:
     kinds = ", ".join(f"{quote(column.name)} {_choose_kind(column)}" for column in table.columns)
     db.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
+    for column in table.columns:
+        amounts.learn_units(show_name(column.name), column.writing.known_units)
     places = ", ".join("?" * len(table.columns))
     sql = f"INSERT INTO {quote(table.name)} VALUES ({places})"  # noqa: S608 (quoted)
     db.executemany(sql, _note_amounts(table, amounts))

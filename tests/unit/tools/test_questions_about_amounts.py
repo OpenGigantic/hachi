@@ -5,22 +5,13 @@ SQLite takes 1,200.50 for 1 and says nothing about it, so a wrong answer looks l
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
-from pathlib import Path
 
 import pytest
 
-from hachi.core.agent import ToolRegistry
-from hachi.core.llm import ToolCall
-from hachi.core.security import PermissionGate, generate_permissions_og
-from hachi.core.storage import CheckpointManager
 from hachi.tools import _table_questions
-from hachi.tools.file_query import register_file_query
 
 Ask = Callable[..., str]
-
-_COUNT = re.compile(r"\([0-9]+ rows?\) ?")
 
 _BANK = (
     "day,type,amount,fee\n"
@@ -36,38 +27,17 @@ _PHONES = 'phone,price\n0170 1234567,950\n0151 7654321,"1,200"\n'
 _NORTH = 'item,region,price\na,N,900\nb,N,1000\nc,S,"1,200"\nd,S,"3,500"\n'
 
 
-@pytest.fixture
-def ask(tmp_path: Path) -> Ask:
-    """Ask the tool about a table, and return what is below the names of its columns."""
-    rules = tmp_path / "permissions.og"
-    rules.write_text(generate_permissions_og("guided", custom_paths=[str(tmp_path)]), "utf-8")
-    registry = ToolRegistry()
-    register_file_query(registry, PermissionGate(rules), CheckpointManager(tmp_path / "undo"))
-
-    def _ask(table: str, sql: str, **others: str) -> str:
-        for name, text in {"data": table, **others}.items():
-            (tmp_path / f"{name}.csv").write_text(text, "utf-8")
-        arguments = {"path": str(tmp_path / "data.csv"), "sql": sql}
-        answer = str(registry.execute(ToolCall(id="1", name="query_file", input=arguments)))
-        if answer.startswith("Error"):
-            return answer
-        rows = answer.split("\n\n", 1)[1].splitlines()[1:]
-        end, count = next((n, row) for n, row in enumerate(rows) if _COUNT.match(row))
-        remark = _COUNT.sub("", count)
-        return " / ".join([*rows[:end], *([remark] if "to_number" in remark else [])])
-
-    return _ask
-
-
 def _count_right(ask: Ask, amounts: dict[str, float], decimal: str = "") -> None:
     """Check what ``to_number`` reads in each of the *amounts*, one for each line of a file."""
     table = "a\tb\n" + "".join(f"{amount}\tx\n" for amount in amounts)
     sign = f", '{decimal}'" if decimal else ""
     call = f"to_number(split_part(text, '\t', 1){sign})"
 
-    answer = ask(table, f"SELECT '=' || {call} FROM lines WHERE number > 1")
+    unit = "unit_of(split_part(text, '\t', 1))"
+    answer = ask(table, f"SELECT '=' || {call}, {unit} AS unit FROM lines WHERE number > 1")
 
-    assert answer == " / ".join(f"={float(number)}" for number in amounts.values())
+    read = [row.partition(" |")[0] for row in answer.split(" / ")]
+    assert read == [f"={float(number)}" for number in amounts.values()]
 
 
 def test_an_amount_is_read_as_it_is_written(ask: Ask) -> None:
@@ -525,16 +495,6 @@ def test_a_number_can_begin_with_its_point(ask: Ask) -> None:
 def test_an_empty_text_is_below_each_amount(ask: Ask) -> None:
     assert ask(_BANK, "SELECT COUNT(*) FROM data WHERE amount > ''") == "4"
     assert ask(_BANK, "SELECT COUNT(*) FROM data WHERE amount <> ''") == "4"
-
-
-def test_a_sum_of_different_currencies_is_mentioned(ask: Ask) -> None:
-    table = 'n,price\na,"1,200 €"\nb,$950\nc,3\n'
-
-    answer = ask(table, "SELECT SUM(to_number(price)) FROM data")
-
-    assert answer.startswith("2153 / ")
-    assert "to_number reads only the numbers of price, which has both $ and €" in answer
-    assert ask(table, "SELECT to_number('5')") == "5"
 
 
 def test_a_column_of_the_same_name_in_another_file_hides_nothing(ask: Ask) -> None:

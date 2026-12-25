@@ -16,6 +16,17 @@ _DECIMALS = re.compile(r"[.,](?![0-9]{3}(?![0-9]))[0-9]+(?=[^0-9]*$)")
 _TELLS_APART = re.compile(
     r"\b(?:case|iif|like|glob|instr|substr|substring)\b|-\s*\(?(?:cast|replace)\b", re.IGNORECASE
 )
+_UNIT_IN_A_CONDITION = re.compile(
+    r"(?:\b(?:where|and|or|on|when|case|having)|\biif\s*\()\s*\(?\s*unit_of\s*\(", re.IGNORECASE
+)
+_NEW_NAME_OF_A_UNIT = re.compile(
+    r"\bunit_of\s*\([^()]*\)\s*(?:as\s+)?(?!from\b)(\w+)", re.IGNORECASE
+)
+_GROUPS_OR_SORTS = re.compile(
+    r"\b(?:group|order|partition)\s+by\b(.*?)(?=\b(?:having|order|limit|union|select)\b|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_SUMS_UP = re.compile(r"\b(?:sum|avg|total|min|max)\s*\(|\border\s+by\b", re.IGNORECASE)
 
 
 def is_misread(cell: str) -> bool:
@@ -54,3 +65,17 @@ def minds_the_sign(sql: str, amount: str) -> bool:
     mark = "dr" if read_unit(amount).upper() == "DR" else amount[0]
     is_named = any(mark in text.lower() for text in re.findall("'[^']*'", sql))
     return "abs(" in sql.lower() or (is_named and bool(_TELLS_APART.search(sql)))
+
+
+def keeps_units_apart(sql: str) -> bool:
+    """Return whether a question sees itself to the units of the amounts, with ``unit_of``.
+
+    It names the unit in a condition, groups or sorts by it, or only shows it in each row.
+    """
+    if "unit_of" not in sql.lower():
+        return False
+    names = ["unit_of", *_NEW_NAME_OF_A_UNIT.findall(sql)]
+    is_named = re.compile(rf"\b(?:{'|'.join(names)})\b", re.IGNORECASE)
+    if _UNIT_IN_A_CONDITION.search(sql) or not _SUMS_UP.search(sql):
+        return True
+    return any(is_named.search(part) for part in _GROUPS_OR_SORTS.findall(sql))

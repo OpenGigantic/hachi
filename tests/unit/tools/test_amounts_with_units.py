@@ -1,0 +1,144 @@
+"""What query_file makes of amounts with a unit, such as 2.5 kg and 90 min (BB-873).
+
+SQLite takes "1,200 km" for 1 and sorts "9 kg" above "10 kg", and says nothing about it.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+
+import pytest
+
+Ask = Callable[..., str]
+
+_LOADS = "item,weight\na,9 kg\nb,10 kg\nc,2.5 kg\n"
+_MIXED = "item,weight\na,2 kg\nb,500 g\nc,1.5 kg\n"
+_TIGHT = "item,weight\na,2kg\nb,500g\nc,1.5kg\n"
+_MONEY = 'n,price\na,"1,200 €"\nb,$950\nc,800 €\n'
+
+
+@pytest.mark.parametrize(
+    ("table", "sql", "answer"),
+    [
+        (_LOADS, "SELECT item, weight FROM data ORDER BY weight DESC LIMIT 1", "b | 10 kg"),
+        (_LOADS, "SELECT MAX(weight), MIN(weight) FROM data", "10 kg | 2.5 kg"),
+        (_LOADS, "SELECT COUNT(*) FROM data WHERE weight >= 9", "2"),
+        (_LOADS, "SELECT COUNT(*) FROM data WHERE weight >= '9 kg'", "2"),
+        (_LOADS, "SELECT SUM(to_number(weight)) FROM data", "21.5"),
+        ('t,d\na,"1,200 km"\nb,950 km\n', "SELECT SUM(to_number(d)) FROM data", "2150"),
+        ("t;d\na;1.200,5 m²\nb;85,0 m²\n", "SELECT SUM(to_number(d)) FROM data", "1285.5"),
+        ("t,d\na,-3 °C\nb,12 °C\nc,9 °C\n", "SELECT t FROM data ORDER BY d", "a / c / b"),
+        ("t,d\na,1 hr\nb,12 hrs\nc,9 hours\n", "SELECT t FROM data ORDER BY d", "a / c / b"),
+        ("t,d\na,5 km/h\nb,12 km/h\n", "SELECT MAX(d) FROM data", "12 km/h"),
+        ("t,d\na,$12\nb,9 USD\n", "SELECT SUM(to_number(d)) FROM data", "21"),
+    ],
+)
+def test_amounts_with_one_unit_go_by_their_value(
+    ask: Ask, table: str, sql: str, answer: str
+) -> None:
+    assert ask(table, sql) == answer
+
+
+@pytest.mark.parametrize("table", [_MIXED, _TIGHT])
+def test_units_of_the_same_kind_are_converted(ask: Ask, table: str) -> None:
+    """2 kg and 500 g were 502, and 500 g was the heaviest item."""
+    assert ask(table, "SELECT item FROM data ORDER BY weight DESC") == "a / c / b"
+    assert ask(table, "SELECT SUM(to_number(weight, 'kg')) FROM data") == "4"
+    assert ask(table, "SELECT SUM(to_number(weight, 'g')) FROM data") == "4000"
+    assert ask(table, "SELECT COUNT(*) FROM data WHERE weight > '1 kg'") == "2"
+    by_unit = "SELECT unit_of(weight) AS u, SUM(to_number(weight)) FROM data GROUP BY u ORDER BY u"
+    assert ask(table, by_unit) == "g | 500 / kg | 3.5"
+
+
+@pytest.mark.parametrize("table", [_MIXED, _TIGHT])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(weight) FROM data",
+        "SELECT SUM(to_number(weight)) FROM data",
+        "SELECT item FROM data ORDER BY to_number(weight) DESC LIMIT 1",
+        "SELECT SUM(to_number(weight)) FROM data WHERE weight LIKE '%g'",
+        "SELECT split_part(weight, ' ', 2) AS u, SUM(to_number(weight)) FROM data GROUP BY u",
+        "SELECT COUNT(*) FROM data WHERE weight > 100",
+    ],
+)
+def test_different_units_are_not_added_up(ask: Ask, table: str, sql: str) -> None:
+    refused = ask(table, sql)
+
+    assert refused.startswith("Error")
+    assert "Use to_number(weight, 'kg'), which converts all of them" in refused
+
+
+def test_the_advice_can_be_followed(ask: Ask) -> None:
+    table = "item,Net weight\na,2 kg\nb,500 g\n"
+    refused = ask(table, 'SELECT SUM(to_number("Net weight")) FROM data')
+    advised = re.search(r"Use (to_number\(.*?\)),", refused)
+
+    assert advised is not None
+    assert ask(table, f"SELECT SUM({advised[1]}) FROM data") == "2.5"
+
+
+def test_amounts_of_two_files_in_two_currencies_are_not_sorted(ask: Ask) -> None:
+    both = 'SELECT price FROM data UNION ALL SELECT price FROM "us.csv" ORDER BY price'
+    refused = ask("n,price\na,1200 €\nb,950 €\n", both, us="n,price\nc,$80\nd,$70\n")
+
+    assert refused.startswith("Error: price has amounts in $ and €")
+
+
+def test_a_question_for_one_unit_needs_no_conversion(ask: Ask) -> None:
+    kilos = "SELECT SUM(to_number(weight)) FROM data WHERE weight LIKE '%kg'"
+
+    assert ask(_MIXED, kilos) == "3.5"
+    assert ask(_MONEY, "SELECT SUM(to_number(price)) FROM data WHERE price LIKE '%€%'") == "2000"
+    assert ask(_MONEY, "SELECT to_number('5')") == "5"
+
+
+def test_different_currencies_get_a_total_each(ask: Ask) -> None:
+    """Nobody but the user knows an exchange rate, so the advice names no factor."""
+    refused = ask(_MONEY, "SELECT SUM(to_number(price)) FROM data")
+    each = "SELECT unit_of(price) AS u, SUM(to_number(price)) FROM data GROUP BY u ORDER BY u"
+
+    assert refused.startswith("Error: price has amounts in $ and €")
+    assert "GROUP BY unit_of(price)" in refused
+    assert "factor" not in refused
+    assert ask(_MONEY, each) == "$ | 950 / € | 2000"
+
+
+def test_two_columns_can_have_a_unit_each(ask: Ask) -> None:
+    table = "here,there\n5 €,$7\n10 €,$9\n"
+
+    assert ask(table, "SELECT SUM(to_number(here)), SUM(to_number(there)) FROM data") == "15 | 16"
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        ("iPhone 15", "Pixel 9", "iPhone 8"),
+        ("7 Oak Ave", "12 Main St", "5 Elm Rd"),
+        ("2nd", "1st", "10th"),
+        ("7 G", "12 H", "3 G"),
+        ("3C", "12A", "12H"),
+        ("Room 9", "Room 12", "Room 3"),
+        ("7 Samurai", "12 Monkeys", "9 Songs"),
+        ("3 m", "20 ms", "4 m"),
+        ("5 mg", "2 Mg", "7 mg"),
+        ("9 am", "10 am", "5 pm"),
+        ("1.10b", "1.1b", "1.9b"),
+    ],
+)
+def test_texts_with_a_number_stay_texts(ask: Ask, cells: tuple[str, ...]) -> None:
+    """They keep the order of texts, none is lost, and no question about them is refused."""
+    table = "\n".join(["name", *cells, cells[0].upper()]) + "\n"
+
+    in_order = ask(table, "SELECT name FROM data ORDER BY name")
+    assert in_order == " / ".join(sorted([*cells, cells[0].upper()]))
+    assert ask(table, "SELECT COUNT(DISTINCT name) FROM data") == str(
+        len({*cells, cells[0].upper()})
+    )
+
+
+def test_an_address_has_no_number(ask: Ask) -> None:
+    answer = ask("place\n12 Main St\n7 Oak Ave\n", "SELECT SUM(to_number(place)) FROM data")
+
+    assert "to_number found no number in '12 Main St', '7 Oak Ave'" in answer

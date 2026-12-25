@@ -14,6 +14,7 @@ from hachi.tools._amounts import (
     DATE,
     NUMBER,
     AmountFinder,
+    describe_conversion,
     describe_reading,
     is_amount,
     is_missing,
@@ -122,6 +123,10 @@ class Column:
         self.writing.with_point += self.groups
         self.writing.example = self.writing.example or self.grouped
         self.decimal = self.writing.find_decimal(separator)
+        if self.numbers:
+            self.writing.units[None] += self.numbers
+        if self.writing.mixes_measures:
+            self.amount, self.amounts = "", 0
 
     def describe(self) -> str:
         name = show_name(self.name)
@@ -138,6 +143,8 @@ class Column:
 
     def advise(self) -> str:
         """Return how a question gets the numbers in the amounts of this column."""
+        if len(units := self.writing.known_units) > 1:
+            return describe_conversion(show_name(self.name), units)
         is_unclear = self.writing.is_unclear and self.decimal is None
         example = self.writing.example if is_unclear else self.amount
         return describe_reading(show_name(self.name), example, self.decimal, is_unclear=is_unclear)

@@ -9178,3 +9178,22 @@ The agent pays far more attention to a comment beside the function than to a doc
   The answer lists them, because one can also say something that the user wants kept.
 - Avoid: Whatever recall can bring back needs a way to be forgotten.
 - Locked by: `test_what_only_messages_say_can_be_forgotten_too` and `test_messages_are_not_forgotten_for_a_vague_reason`.
+
+### BB-873: Amounts with a unit were added up and sorted wrongly
+
+- Symptom: The sum of `1,200 km` and `950 km` was 951, `9 kg` was heavier than `10 kg`, and `2 kg` and `500 g` were 502 together, all without a word.
+  Three of four generated questions about such columns got a wrong answer.
+- Root cause: Only currencies and percent signs counted as amounts, so SQLite sorted the rest letter by letter and read it up to its first comma.
+- Fix: `_units.py` lists the common units with their sizes.
+  A column with units of one kind sorts by its value, `to_number(weight, 'kg')` converts, and `unit_of` returns the unit.
+  A question that would add up different units is refused with the call that works.
+- Avoid: When a rule covers some forms of a value, measure the forms next to it, and keep what isn't in a list as it was.
+- Locked by: `test_amounts_with_one_unit_go_by_their_value`, `test_units_of_the_same_kind_are_converted`, `test_different_units_are_not_added_up`, `test_different_currencies_get_a_total_each`, and `test_texts_with_a_number_stay_texts`.
+
+### BB-874: A comparison of a calculated number with one in quotes found nothing
+
+- Symptom: `WHERE to_number(price) > '1000'` and `HAVING SUM(price) > '100'` answered "No rows".
+- Root cause: SQLite puts every number below every text, and only a column makes the quoted number a number.
+- Fix: Such a question is refused, and the refusal says to leave out the quotes.
+- Avoid: An empty answer is an answer too, so check that it isn't the only one that the question can have.
+- Locked by: `test_a_number_is_not_compared_with_one_in_quotes`.

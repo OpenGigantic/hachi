@@ -7,11 +7,15 @@ tell which one it is. Where they don't, nothing here guesses.
 from __future__ import annotations
 
 import re
-import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, cast
+
+from hachi.tools._units import Unit, find_currency, find_unit
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Sequence
+
     Value = str | bytes | int | float | None
 
 Sign = Literal[".", ","]
@@ -23,15 +27,18 @@ NUMBER = re.compile(
 _SIDES = frozenset({"CR", "DR"})  # They say whether the amount was received or paid.
 # People also write the apostrophe of 1'200 as U+2019, and a minus as U+2212.
 _AMOUNT_SIGNS = re.compile(r"[0-9.,'\u2019%+()\-\u2212\s]")
-_CURRENCIES = frozenset({"EUR", "USD", "INR", "GBP", "RS", "CHF", "JPY", "CNY", "KR"}) | _SIDES
+_MEASURED = re.compile(
+    r"[-+\u2212]?\s?[0-9][0-9.,'\u2019\s]*(?P<unit>[^0-9\s.,()'\u2019+-][^0-9\s()]*)"
+)
 _PARTS = re.compile(r"(?P<before>[^0-9]*)(?P<number>[0-9][0-9.,'\u2019\s]*)(?P<after>[^0-9]*)")
 _CODE = re.compile(r"\+?0[0-9]")
 _THREE_DIGITS = re.compile(r"[.,][0-9]{3}(?![0-9])")
 _NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
 _WRONG_SIGN = (
-    "The second value of to_number is the sign before the decimals, '.' or ','. Without it, "
-    "to_number(price) is mostly enough."
+    "The second value of to_number is the sign before the decimals, '.' or ',', or a unit "
+    "such as 'kg'. Without it, to_number(price) is mostly enough."
 )
+_DIGITS_KEPT = 6  # Behind the point. 1.1 * 1000 is 1100.0000000000002.
 _MOST_KEPT = 100_000
 _MOST_CHARS_SHOWN = 30
 
@@ -46,7 +53,15 @@ def is_amount(cell: str) -> bool:
     if not any(sign.isdigit() for sign in cell) or DATE.search(cell):
         return False
     rest = _AMOUNT_SIGNS.sub("", cell)
-    return all(unicodedata.category(sign) == "Sc" for sign in rest) or rest.upper() in _CURRENCIES
+    if not rest or rest.upper() in _SIDES or find_currency(rest):
+        return True
+    measured = _MEASURED.fullmatch(cell.strip())  # Of the others, none is before the number.
+    return bool(measured and find_unit(measured["unit"]))
+
+
+def find_unit_of(amount: str) -> Unit | None:
+    """Return the unit of an amount, or None if it has none that is known."""
+    return find_unit(read_unit(amount).strip("-+\u2212"))
 
 
 def read_unit(amount: str) -> str:
@@ -113,7 +128,7 @@ class AmountFinder:
         only_comma: How many can only be read with a comma there.
         with_comma: How many are like ``1,200``, which could be 1200 or 1.2.
         with_point: How many are like ``1.200``.
-        units: What is beside the numbers, such as ``€``.
+        units: What is beside the numbers, such as ``€``, and how often.
         has_codes: Whether some digits are a name, such as ``0170 12345``.
         example: The first one that can be read in two ways.
     """
@@ -123,7 +138,7 @@ class AmountFinder:
     only_comma: int = 0
     with_comma: int = 0
     with_point: int = 0
-    units: set[str] = field(default_factory=set)
+    units: Counter[Unit | None] = field(default_factory=Counter)
     has_codes: bool = False
     example: str = ""
 
@@ -134,7 +149,7 @@ class AmountFinder:
             self.others += 1
             return
         self.has_codes = self.has_codes or bool(_CODE.match(cell))
-        self.units.update({read_unit(cell).upper().strip("-+\u2212")} - _SIDES - {""})
+        self.units[find_unit_of(cell)] += 1
         if as_comma is None:
             self.only_point += 1
         elif as_point is None:
@@ -145,9 +160,23 @@ class AmountFinder:
             self.with_point += not _has_comma(as_point, as_comma)
 
     def is_readable(self) -> bool:
-        """Return whether all texts are amounts of the same kind."""
+        """Return whether all texts are amounts that can be compared with each other."""
         is_clear = not (self.only_point and self.only_comma)
-        return not self.others and not self.has_codes and len(self.units) < 2 and is_clear
+        # Beside 2 kg and 500 g, nobody knows what 3 is.
+        is_known = len(self.known_units) < 2 or not self.units[None]
+        can_compare = len({unit.kind for unit in self.known_units}) < 2 and is_known
+        return not self.others and not self.has_codes and can_compare and is_clear
+
+    @property
+    def known_units(self) -> list[Unit]:
+        """The units, those first that most amounts have."""
+        return [unit for unit, _ in self.units.most_common() if unit]
+
+    @property
+    def mixes_measures(self) -> bool:
+        """Whether its units have nothing to do with each other, such as those of 3 m and 20 ms."""
+        kinds = {unit.kind for unit in self.known_units}
+        return len(kinds) > 1 and not all(unit.is_money for unit in self.known_units)
 
     def find_decimal(self, separator: str) -> Sign | None:
         """Return the sign before the decimals, or None if the amounts don't tell.
@@ -169,6 +198,14 @@ class AmountFinder:
         return bool(self.with_comma or self.with_point) and not (self.only_point or self.only_comma)
 
 
+class _Place(NamedTuple):
+    """Where a text comes in the order of a column."""
+
+    rank: int
+    key: float | str
+    unit: Unit | None = None
+
+
 class AmountReader:
     """Reads the amounts in the files of one question, for its calculations and its order.
 
@@ -176,15 +213,19 @@ class AmountReader:
         unread: Texts in which ``to_number`` found no number.
         mistake: Why an amount can't be read, and what to change, or empty.
         has_conflicts: Whether two columns write the same text for different numbers.
+        keeps_units_apart: Whether the question sees itself to the units.
     """
 
     def __init__(self) -> None:
         self.unread: set[str] = set()
         self.mistake = ""
         self.has_conflicts = False
+        self.keeps_units_apart = False
+        self._units: dict[str, tuple[str, list[Unit]]] = {}  # Each column and its units.
+        self._seen: set[Unit] = set()  # Those of the amounts that became numbers.
         self._known: dict[str, float | None] = {}  # What can be read in two ways, by its column.
         self._decimals: set[Sign] = set()
-        self._places: dict[str, tuple[int, float | str]] = {}
+        self._places: dict[str, _Place] = {}
 
     def learn(self, cell: str, decimal: Sign) -> None:
         """Note what a cell means, by the sign that its column has before the decimals."""
@@ -199,18 +240,55 @@ class AmountReader:
             self._known[cell] = None
             self.has_conflicts = True
 
+    def learn_units(self, name: str, units: Collection[Unit]) -> None:
+        """Note which units a column has. Files that have a column in common add to it.
+
+        Args:
+            name: The column, as a question has to write it.
+            units: Its units, the most frequent one first.
+        """
+        known = self._units.setdefault(name.lower(), (name, []))[1]
+        known += [unit for unit in units if unit not in known]
+
+    @property
+    def has_mixes(self) -> bool:
+        """Whether a column has amounts with different units."""
+        return any(len(units) > 1 for _, units in self._units.values())
+
+    def find_mix(self, unit: Unit | None) -> tuple[str, list[Unit]] | None:
+        """Return the column that has a unit beside others, with all its units."""
+        mixes = (mix for mix in self._units.values() if len(mix[1]) > 1)
+        return next((mix for mix in mixes if unit in mix[1]), None)
+
     def compare(self, first: str, second: str) -> int:
         """Return the order of two cells for SQLite: by their numbers, and then other texts."""
         one, other = self._find_place(first), self._find_place(second)
-        return (one > other) - (one < other)
+        if one.unit is not other.unit and one.unit != other.unit and one.rank == other.rank == 0:
+            one, other = self._convert(one, other)
+        return (one[:2] > other[:2]) - (one[:2] < other[:2])
 
-    def _find_place(self, text: str) -> tuple[int, float | str]:
+    def _convert(self, one: _Place, other: _Place) -> tuple[_Place, _Place]:
+        """Give two amounts the same unit. A number without one has that of the other."""
+        if one.unit is None or other.unit is None:
+            mix = self.find_mix(one.unit or other.unit)
+        elif one.unit.kind == other.unit.kind:
+            return tuple(place._replace(key=_measure(place)) for place in (one, other))  # type: ignore[return-value]
+        else:
+            mix = self.find_mix(one.unit) or ("...", [one.unit, other.unit])
+        if mix:
+            self.mistake = describe_mix(*mix)
+        return one, other
+
+    def _find_place(self, text: str) -> _Place:
         place = self._places.get(text)
         if place is None:
             if len(self._places) >= _MOST_KEPT:
                 self._places.clear()
             number = self._read(text, is_from_question=True)
-            place = (0, number) if number is not None else (1 if text else -1, text)
+            if number is not None:
+                place = _Place(0, number, find_unit_of(text))
+            else:
+                place = _Place(1 if text else -1, text)
             self._places[text] = place
         return place
 
@@ -226,10 +304,11 @@ class AmountReader:
 
         Args:
             value: The amount.
-            decimal: The sign before the decimals, if the question names it.
+            decimal: The sign before the decimals, or the unit that the number should have.
 
         Raises:
-            ValueError: If it can be read in two ways, or *decimal* is no such sign.
+            ValueError: If it can be read in two ways, if amounts with different units would
+                count as equal, or if *decimal* is neither.
         """
         if not isinstance(value, str):
             return None if isinstance(value, bytes) else value
@@ -238,8 +317,12 @@ class AmountReader:
             return None
         if decimal is None:
             number = self._read(text, is_from_question=False)
+            self._note_unit(text)
         elif decimal in (".", ","):
             number = read_amount(text, cast("Sign", decimal))
+            self._note_unit(text)
+        elif wanted := find_unit(str(decimal)):
+            number = self._read_as(text, wanted)
         else:
             number, self.mistake = None, _WRONG_SIGN
         if number is None and self.mistake:
@@ -247,6 +330,35 @@ class AmountReader:
         if number is None:
             self.unread.add(text[:_MOST_CHARS_SHOWN])
         return number
+
+    def unit_of(self, value: Value) -> Value:
+        """Return the unit of an amount, or None if it has none."""
+        text = value.strip() if isinstance(value, str) else ""
+        unit = find_unit_of(text) if is_amount(text) else None
+        return unit.name if unit else None
+
+    def _note_unit(self, text: str) -> None:
+        """Note the unit of an amount that becomes a number, and whether another one did before."""
+        unit = find_unit_of(text)
+        if self.keeps_units_apart or unit is None or unit in self._seen or not is_amount(text):
+            return
+        self._seen.add(unit)
+        for name, units in self._units.values():
+            if len(self._seen.intersection(units)) > 1:
+                self.mistake = describe_mix(name, units)
+                raise ValueError(self.mistake)
+
+    def _read_as(self, text: str, wanted: Unit) -> float | None:
+        """Return the number that an amount has in another unit."""
+        number, unit = self._read(text, is_from_question=False), find_unit_of(text)
+        if number is None or unit == wanted:
+            return number
+        if unit is None:  # The other amounts say what it is, if they agree.
+            return None if self.find_mix(wanted) else number
+        if unit.kind != wanted.kind:
+            self.mistake = f"{text[:_MOST_CHARS_SHOWN]!r} can't be converted to {wanted.name}."
+            return None
+        return round(number * unit.size / wanted.size, _DIGITS_KEPT)
 
     def _read(self, text: str, *, is_from_question: bool) -> float | None:
         """Return the number in *text*, and note it as unclear if there could be two.
@@ -277,6 +389,33 @@ class AmountReader:
         self.mistake = (
             f"The files don't tell how to read {text[:_MOST_CHARS_SHOWN]!r}. Use {advice}."
         )
+
+
+def _measure(place: _Place) -> float:
+    """Return an amount in the smallest unit of its kind."""
+    size = place.unit.size if place.unit else 1
+    return round(float(place.key) * size, _DIGITS_KEPT)
+
+
+def describe_mix(name: str, units: Collection[Unit]) -> str:
+    """Return why the amounts of a column can't be used as numbers, and what to change."""
+    names = " and ".join(sorted(unit.name for unit in units))
+    return f"{name} has amounts in {names}. Use {describe_conversion(name, list(units))}."
+
+
+def describe_conversion(name: str, units: Sequence[Unit]) -> str:
+    """Return how a question gets numbers from amounts with different units.
+
+    Args:
+        name: The column, as a question has to write it.
+        units: Its units, the most frequent one first.
+    """
+    if len({unit.kind for unit in units}) == 1:
+        return f"to_number({name}, {units[0].name!r}), which converts all of them"
+    return (
+        f"to_number({name}) with unit_of({name}) beside it, and GROUP BY unit_of({name}) for one "
+        "total for each unit"
+    )
 
 
 def describe_reading(name: str, amount: str, decimal: Sign | None, *, is_unclear: bool) -> str:

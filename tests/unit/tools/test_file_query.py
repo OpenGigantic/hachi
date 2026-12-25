@@ -521,6 +521,33 @@ def test_amounts_for_people_are_not_added_up_as_they_are(files: _Files, sql: str
     assert _rows(files.ask("bank.csv", content, fixed))[1] == "126036.5"
 
 
+@pytest.mark.parametrize(
+    "test",
+    [
+        "to_number(amount) > '100'",
+        "to_number(amount, '.') = '120'",
+        "ROUND(ABS(amount), 1) IN ('120', '30')",
+        "LENGTH(customer) BETWEEN '1' AND '9'",
+    ],
+)
+def test_a_number_is_not_compared_with_one_in_quotes(files: _Files, test: str) -> None:
+    """BB-874: it found nothing, because every number is below every text."""
+    refused = files.ask("s.csv", _SALES, f"SELECT customer FROM data WHERE {test}")
+    totals = "SELECT customer FROM data GROUP BY customer HAVING SUM(amount) > '100'"
+
+    assert refused.startswith("Error")
+    assert "Write the number without quotes" in refused
+    assert "SUM gives a number" in files.ask("s.csv", _SALES, totals)
+
+
+def test_a_number_can_be_compared_with_an_empty_text(files: _Files) -> None:
+    kept = files.ask("s.csv", _SALES, "SELECT customer FROM data WHERE to_number(amount) <> ''")
+    column = files.ask("s.csv", _SALES, "SELECT customer FROM data WHERE amount > '100'")
+
+    assert "(3 rows)" in kept
+    assert "(1 row)" in column
+
+
 def test_a_wrong_use_of_the_own_functions_is_explained(files: _Files) -> None:
     """BB-870: the answer was "user-defined function raised exception"."""
     parts = files.ask("s.csv", _SALES, "SELECT split_part(customer, ',', '.') FROM data")
