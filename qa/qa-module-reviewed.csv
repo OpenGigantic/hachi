@@ -715,3 +715,4 @@ tests/unit/tools/test_advice_for_written_dates.py,Files & Workspace
 tests/unit/tools/test_lengths_of_shifts.py,Files & Workspace
 tests/unit/tools/test_columns_named_after_products.py,Files & Workspace
 tests/unit/tools/test_codes_without_separators.py,Files & Workspace
+tests/unit/tools/test_advice_for_spellings.py,Files & Workspace

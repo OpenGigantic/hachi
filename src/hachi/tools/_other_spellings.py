@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from functools import cached_property
+from functools import cached_property, partial
 from typing import TYPE_CHECKING
 
 from hachi.tools._file_table import quote, show_name
@@ -176,19 +176,35 @@ def _find_others(db: sqlite3.Connection, sql: str, each: QuotedText, cells: _Cel
         return ""
     name, text = cells.name, _write(each.text)
     shown = ", ".join(map(_write, others[:_MOST_SHOWN]))
-    sign = _IS_EQUAL.search(sql[: each.found.start()])
-    is_not = bool(sign and sign["is_not"]) or each.after == "!"
-    one, several = ("<>", "NOT IN") if is_not else ("=", "IN")
+    write = partial(_write_condition, name, _read_sign(sql, each))
     if is_there:
-        advice, only = f"use {name} {several} ({text}, {shown})", f"use {name} {one} {text}"
+        advice, only = f"use {write([each.text, *others])}", f"use {write([each.text])}"
         if each.inside == "in":
             advice, only = f"add {shown} to the list", "write it there as " + text
         only += " COLLATE BINARY"
         return _ARE_MORE.format(name=name, text=text, others=shown, advice=advice, only=only)
-    advice = f"Use {name} {one} {shown}" if len(others) == 1 else f"Use {name} {several} ({shown})"
+    advice = f"Use {write(others)}"
     if each.inside == "in":
         advice = f"Write {shown} in the list in place of it"
     return _IS_ANOTHER.format(name=name, text=text, others=shown, advice=advice)
+
+
+def _read_sign(sql: str, each: QuotedText) -> str:
+    """Return how a question compares a text: with ``=``, ``<>``, or ``IS NOT``."""
+    sign = _IS_EQUAL.search(sql[: each.found.start()])
+    if sign and sign["is_not"]:
+        return "IS NOT" if sign["is_not"][0] in "iI" else "<>"
+    return "<>" if each.after == "!" else "="
+
+
+def _write_condition(name: str, sign: str, texts: list[str]) -> str:
+    """Return a condition for several texts that treats empty cells as the question does."""
+    shown = [_write(text) for text in texts[:_MOST_SHOWN]]
+    if len(shown) == 1:
+        return f"{name} {sign} {shown[0]}"
+    if sign == "IS NOT":
+        return f"({' AND '.join(f'{name} IS NOT {text}' for text in shown)})"
+    return f"{name} {'IN' if sign == '=' else 'NOT IN'} ({', '.join(shown)})"
 
 
 def _changes_the_answer(
@@ -201,7 +217,8 @@ def _changes_the_answer(
         whole = sql[:start] + listed + sql[end:]
     elif sign := _IS_EQUAL.search(sql[:start]):
         word = "NOT IN" if sign["is_not"] else "IN"
-        whole = f"{sql[: sign.start()]} {word} ({listed}){sql[end:]}"
+        kept = " IS NOT 0" if _read_sign(sql, each) == "IS NOT" else ""  # The empty cells.
+        whole = f"{sql[: sign.start()]} {word} ({listed}){kept}{sql[end:]}"
     elif is_there or len(others) > 1:
         return True
     else:

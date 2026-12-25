@@ -235,7 +235,9 @@ def test_two_columns_side_by_side_are_compared(ask: Ask, sql: str, rows: str) ->
     refused = ask(_GAMES, sql.format(**exact))
 
     assert "have the same text in several spellings" in refused
-    assert "Use LOWER(home) and LOWER(winner)" in refused
+    is_a_list = "{away}" in sql
+    asked = "LOWER(home), LOWER(away), and LOWER(winner)" if is_a_list else ""
+    assert f"Use {asked or 'LOWER(home) and LOWER(winner)'} to take" in refused
     if "d." not in sql:
         assert ask(_GAMES, sql.format(**small)).startswith(rows)
 

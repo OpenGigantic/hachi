@@ -82,15 +82,20 @@ def find_split_spellings(
     rows, others = _show(db.execute(sql)), _show(other.execute(spellings.write_question()))
     if are_same(rows, others, is_ordered=False):
         return ""
-    names, first, second = spellings.example
-    shown = [show_name(name) for name in dict.fromkeys(names)]
+    _, first, second = spellings.example
+    shown = [show_name(name) for name in spellings.find_columns()]
     return _ARE_APART.format(
-        name=f"{' and '.join(shown)} {'has' if len(shown) == 1 else 'have'}",
-        same=" and ".join(f"LOWER({name})" for name in shown),
+        name=f"{_write_list(shown)} {'has' if len(shown) == 1 else 'have'}",
+        same=_write_list([f"LOWER({name})" for name in shown]),
         column=shown[-1],
         one=first,
         other=second,
     )
+
+
+def _write_list(names: list[str]) -> str:
+    *others, last = names
+    return f"{', '.join(others)}, and {last}" if len(names) > 2 else " and ".join(names)  # noqa: PLR2004
 
 
 def _compares_two(finding: Finding) -> bool:
@@ -114,14 +119,16 @@ class _Spellings:
     """The texts in the columns of a question, each with the spelling that comes first.
 
     Attributes:
-        example: The columns with two spellings of a text in the files, and these two, or nothing.
+        example: The column with a second spelling of a text, and both spellings, or nothing.
     """
 
     def __init__(self, sql: str, *, is_shared: bool) -> None:
-        self.example: tuple[tuple[str, str], str, str] | None = None
+        self.example: tuple[str, str, str] | None = None
         self._sql = sql
         self._is_shared = is_shared
-        self._first: dict[tuple[str, str], tuple[str, str]] = {}  # With the name of its column.
+        self._first: dict[tuple[str, str], str] = {}
+        self._columns: dict[tuple[str, str], dict[str, str]] = {}  # The ones that have a text.
+        self._split_ones: set[tuple[str, str]] = set()  # Texts with several spellings.
 
     def has(self, column: Column) -> bool:
         """Return whether a question names a column of texts."""
@@ -136,9 +143,18 @@ class _Spellings:
             if not isinstance(cell, str):
                 continue
             key = self._find_key(column.name, cell)
-            name, first = self._first.setdefault(key, (column.name, cell))
-            if first != cell and not self.example:
-                self.example = (name, column.name), first, cell
+            first = self._first.setdefault(key, cell)
+            self._columns.setdefault(key, {}).setdefault(column.name.lower(), column.name)
+            if first != cell:
+                self._split_ones.add(key)
+                self.example = self.example or (column.name, first, cell)
+
+    def find_columns(self) -> list[str]:
+        """Return the names of the columns with a text that has several spellings."""
+        if not self._is_shared and self.example:
+            return [self.example[0]]
+        found = [self._columns[key] for key in self._columns if key in self._split_ones]
+        return list({small: name for names in found for small, name in names.items()}.values())
 
     def find_change(self, column: Column) -> Change | None:
         """Return what to write for the cells of a column, or None if it stays as it is."""
@@ -147,7 +163,7 @@ class _Spellings:
     def _write(self, column: str, cell: Value) -> Value:
         if not isinstance(cell, str):
             return cell
-        return self._first.get(self._find_key(column, cell), ("", cell))[1]
+        return self._first.get(self._find_key(column, cell), cell)
 
     def write_question(self) -> str:
         """Return the question, in which a text has the same spelling as in the copy."""

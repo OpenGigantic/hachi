@@ -10499,3 +10499,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   A text beside several `LOWER(...)` has to be in small letters, unless a part of it can have capital ones.
 - Avoid: If you make a comparison stricter, count what it doesn't find anymore, and not only what it no longer mixes up.
 - Locked by: `tests/unit/tools/test_codes_without_separators.py`.
+
+### BB-992: The advice for IS NOT left out the rows without a city
+
+- Symptom: For `city IS NOT 'Paris'`, the advice was `city NOT IN ('Paris', 'paris')`, which drops each row without a city.
+  For `winner IN (home, away)`, it named `LOWER` for two of the three columns, and following it counted two games instead of three.
+- Root cause: `IS NOT` was treated like `<>`, although only one of them is true for an empty cell.
+  The advice took the first column with a second spelling, and the one before it.
+- Fix: The advice for `IS NOT` is `(city IS NOT 'Paris' AND city IS NOT 'paris')`.
+  Each column that has one of the split texts is named.
+- Avoid: Follow each new advice in a test, on a table with an empty cell and with three columns.
+- Locked by: `tests/unit/tools/test_advice_for_spellings.py`.
