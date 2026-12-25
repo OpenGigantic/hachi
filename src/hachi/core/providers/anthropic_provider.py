@@ -96,7 +96,9 @@ class AnthropicProvider:
 
         Args:
             model_id: The Anthropic model identifier.
-            **opts: Forwarded to ``create_llm_client`` (e.g. ``max_tokens``).
+            **opts: ``max_tokens`` is forwarded to ``create_llm_client``. A ``timeout`` isn't,
+                because it would cut off a long answer that is already paid for.
+                ``ResilientClient`` limits how long the server may take to open one.
         """
         config = dict(self._provider_config)
         config["model"] = model_id

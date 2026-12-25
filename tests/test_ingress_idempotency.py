@@ -74,7 +74,7 @@ class _CountingChat:
     def __init__(self) -> None:
         self.calls = 0
 
-    def __call__(self, _session_id: str, _prompt: str) -> str:
+    def __call__(self, _session_id: str, _prompt: str, *, turn: object = None) -> str:
         self.calls += 1
         return f"reply-{self.calls}"
 

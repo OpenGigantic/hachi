@@ -23,7 +23,7 @@ def _app_with_spy() -> tuple[TestClient, list[str]]:
     """Build a gateway app whose on_chat records every prompt it receives."""
     received: list[str] = []
 
-    def _chat(_sid: str, prompt: str) -> str:
+    def _chat(_sid: str, prompt: str, *, turn: object = None) -> str:
         received.append(prompt)
         return "ok"
 

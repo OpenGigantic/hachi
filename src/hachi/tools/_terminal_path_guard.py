@@ -7,6 +7,7 @@ import re
 from pathlib import Path, PurePath
 from typing import Protocol
 
+from hachi.core.config import read_env
 from hachi.core.security import command_words, path_candidates
 from hachi.tools._copy_or_move import plan_transfers
 from hachi.tools._native_commands import (
@@ -34,7 +35,22 @@ _FS_CWD_STEMS: frozenset[str] = (
     | _REMOVE_STEMS
     | _COPY_STEMS
     | _MOVE_STEMS
-    | frozenset({"git", "code", "open", "xdg-open", "explorer", "start", "notepad"})
+    | frozenset(
+        {
+            "git",
+            "code",
+            "open",
+            "xdg-open",
+            "explorer",
+            "start",
+            "notepad",
+            "bash",
+            "sh",
+            "zsh",
+            "powershell",
+            "pwsh",
+        }
+    )
 )
 
 _GIT_READ_SUBCOMMANDS: frozenset[str] = frozenset(
@@ -379,6 +395,108 @@ def names_another_repository(command: str) -> bool:
     if not words or PurePath(program_name(words[0])).stem != "git":
         return False
     return bool(_parse_git_invocation(words[1:], Path())[1])
+
+
+_TERMINAL_ENV_ALLOWLIST: tuple[str, ...] = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TERM",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "XDG_RUNTIME_DIR",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PATHEXT",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "VIRTUAL_ENV",
+    "CONDA_PREFIX",
+    "UV_CACHE_DIR",
+    "EDITOR",
+    "VISUAL",
+    "PAGER",
+    "NO_COLOR",
+    "FORCE_COLOR",
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+)
+_SCRIPT_SEGMENT_RE = re.compile(r"(?:&&|\|\||[;|])")
+
+
+def build_terminal_env() -> dict[str, str]:
+    """Return an allowlisted subprocess environment free of host secrets (BB-356)."""
+    env: dict[str, str] = {}
+    for key in _TERMINAL_ENV_ALLOWLIST:
+        value = read_env(key)
+        if value:
+            env[key] = value
+    return env
+
+
+def _match_blocked_pattern(script: str, blocked_commands: tuple[str, ...]) -> str | None:
+    """Return the first blocked command pattern matched in *script*, or ``None``."""
+    if not blocked_commands:
+        return None
+    joined = (
+        script.replace("\\\r\n", " ").replace("\\\n", " ").replace("`\r\n", " ").replace("`\n", " ")
+    )
+    for raw_line in joined.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        for segment in _SCRIPT_SEGMENT_RE.split(stripped):
+            tokens = [tok.strip("\"'") for tok in segment.lower().split() if tok.strip("\"'")]
+            if not tokens:
+                continue
+            for pattern in blocked_commands:
+                pat_tokens = pattern.lower().split()
+                if not pat_tokens:
+                    continue
+                if len(pat_tokens) > 1 and all(t in tokens for t in pat_tokens):
+                    return pattern
+                if len(pat_tokens) == 1 and pat_tokens[0] in tokens:
+                    return pattern
+    return None
+
+
+def check_shell_script(gate: PathGate, script: str, cwd: str) -> str | None:
+    """Validate ``cwd`` and ``blocked_commands`` for ``run_shell_script`` (BB-356)."""
+    shell = "powershell" if os.name == "nt" else "bash"
+    _, cwd_err = _check_cwd(gate, shell, cwd.strip())
+    if cwd_err is not None:
+        return cwd_err
+
+    blocked: tuple[str, ...] = getattr(gate, "blocked_commands", ())
+    matched = _match_blocked_pattern(script, blocked)
+    if matched is not None:
+        return (
+            f"Permission Denied: '{matched}' is a blocked command pattern. "
+            "This restriction is in place for your safety."
+        )
+    return None
 
 
 def check_terminal_paths(gate: PathGate, command: str, cwd: str) -> str | None:

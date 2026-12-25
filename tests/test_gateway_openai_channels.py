@@ -9,7 +9,7 @@ from hachi.gateway.fastapi_app import create_gateway_app
 
 
 def _control_plane() -> GatewayControlPlane:
-    return GatewayControlPlane(on_chat=lambda _sid, prompt: f"echo:{prompt}")
+    return GatewayControlPlane(on_chat=lambda _sid, prompt, *, turn=None: f"echo:{prompt}")
 
 
 def test_openai_chat_completions_returns_openai_shape() -> None:
@@ -62,7 +62,7 @@ def test_openai_chat_is_rate_limited(monkeypatch) -> None:
 def _control_plane_with_models(models: dict[str, list[str]]) -> GatewayControlPlane:
     """A control plane wired with a fixed list_all_models() allowlist."""
     return GatewayControlPlane(
-        on_chat=lambda _sid, prompt: f"echo:{prompt}",
+        on_chat=lambda _sid, prompt, *, turn=None: f"echo:{prompt}",
         list_all_models=lambda: models,
     )
 
@@ -238,7 +238,7 @@ def _streaming_control_plane() -> GatewayControlPlane:
 
     store: list[GatewayEvent] = []
 
-    def on_chat(session_id: str, prompt: str) -> str:
+    def on_chat(session_id: str, prompt: str, *, turn: object = None) -> str:
         # Simulate text_delta events being emitted by the loop
         store.append(
             GatewayEvent(

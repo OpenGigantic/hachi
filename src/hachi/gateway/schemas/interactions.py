@@ -28,6 +28,8 @@ class InteractionRecord(BaseModel):
     tokens: int | None = None
     rating: str | None = None
     notes: str | None = None
+    # When a rewind removed this turn from the conversation; null for turns that stand.
+    rewound_at: str | None = None
 
 
 class InteractionListResponse(BaseModel):

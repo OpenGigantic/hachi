@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type SSEHandlers, streamSSE } from '../sse';
 import { ConversationStream } from './chatStream';
-import type { TurnEvent } from './chatTurns';
+import type { TurnEvent } from './chatTranscript';
 
 vi.mock('../sse', () => ({ streamSSE: vi.fn() }));
 

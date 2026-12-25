@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/data/client';
 import { newSessionLive } from '../../lib/data/domains/chat';
 import { useStore } from '../../lib/store/store';
-import { useSignIn } from '../sign-in/store';
 import { routeTree } from '../../routeTree.gen';
 
 const get = vi.hoisted(() => vi.fn());
@@ -15,6 +14,7 @@ const send = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/data/client', async (original) => ({
   ...(await original<typeof import('../../lib/data/client')>()),
   USE_MOCKS: false,
+  getGatewayAccess: () => 'open',
   apiGet: get,
   apiSend: send,
 }));
@@ -67,7 +67,6 @@ beforeEach(() => {
   saved = [DOG];
   nextGatewayId = 'gateway-pune';
   taught = async () => ({ items: [] });
-  useSignIn.setState({ status: 'open' }); // The fake gateway has accepted the page.
   vi.stubGlobal('scrollTo', vi.fn());
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -100,7 +99,7 @@ async function visit(url: string) {
 }
 
 /** Start the conversation about Pune in this tab, and open the list of conversations. */
-async function startConversation(url = '/conversation') {
+async function startConversation(url = '/') {
   const trigger = await visit(url);
   sendMessage(SAID['saved-pune']);
   await waitFor(() => expect(useStore.getState().sessions).toHaveLength(2));
@@ -175,7 +174,7 @@ describe('the conversation on screen', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
     await screen.findByText('Conversation deleted');
     expect(log().queryAllByText(SAID['saved-pune'])).toEqual([]);
-    expect(screen.getByTitle(/switch conversation/)).toHaveTextContent('New conversation');
+    expect(screen.getByTitle(/switch conversation/)).toHaveTextContent('New chat');
     sendMessage('Where do I live?');
     await waitFor(() =>
       expect(send.mock.lastCall?.[2]).toMatchObject({ prompt: 'Where do I live?' }),
@@ -190,7 +189,7 @@ describe('the conversation on screen', () => {
 
   it('goes away with its id when it was picked from the list, under its saved id', async () => {
     saved = [PUNE, DOG];
-    fireEvent.click(await visit('/conversation'));
+    fireEvent.click(await visit('/'));
     const list = within(screen.getByRole('group', { name: 'Recent sessions' }));
     fireEvent.click(list.getByRole('button', { name: /^Moving to Pune/ }));
     fireEvent.click(screen.getByTitle(/switch conversation/));
@@ -208,7 +207,7 @@ describe('the conversation on screen', () => {
   });
 
   it('goes away when it is a past one that is open for reading', async () => {
-    await startConversation('/conversation?session=saved-dog');
+    await startConversation('/?session=saved-dog');
     expect(await screen.findByText(/Viewing a past conversation/)).toBeVisible();
     const dialog = await askToDelete(DOG.title);
     fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));

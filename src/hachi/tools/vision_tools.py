@@ -45,7 +45,7 @@ from hachi.core.llm import (
     RouteConstraints,
     require_pictures,
 )
-from hachi.core.security import validate_outbound_url
+from hachi.core.security import ValidationResult, pin_url_candidates, validate_outbound_url
 from hachi.tools._file_labels import label_file_text
 from hachi.tools.os_tools import UnusableNameError, _normalize_user_path
 
@@ -222,7 +222,7 @@ def _read_local_image(path: str, gate: Any | None) -> tuple[bytes, str, str] | s
     return _check_image(raw, target, gate)
 
 
-def _check_image(raw: bytes, target: Path, gate: Any | None) -> tuple[bytes, str, str] | str:
+def _check_image(raw: bytes, target: Path, gate: object) -> tuple[bytes, str, str] | str:
     """Return an image with its type and its path, or why the model can't look at it."""
     # Prefer the file extension; fall back to magic-byte sniffing for
     # extension-less files (e.g. content-addressed attachment blobs).
@@ -239,19 +239,33 @@ def _check_image(raw: bytes, target: Path, gate: Any | None) -> tuple[bytes, str
     return raw, media_type, str(target)
 
 
+def _get_pinned_image_response(url: str, net_result: ValidationResult) -> httpx.Response:
+    """Fetch *url* across validated IP candidates with redirects disabled (BB-367)."""
+    candidates = pin_url_candidates(url, net_result)
+    last_exc: httpx.ConnectError | httpx.ConnectTimeout | None = None
+    with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+        for connect_url, headers, extensions in candidates:
+            try:
+                if headers or extensions:
+                    return client.get(connect_url, headers=headers, extensions=extensions)
+                return client.get(connect_url)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                last_exc = exc
+    if last_exc is not None:
+        raise last_exc
+    raise httpx.ConnectError(f"no validated IP candidates for {url}")
+
+
 def _fetch_url_image(url: str) -> tuple[bytes, str, str] | str:
     """Download an image from an http(s) URL. Returns ``(raw, media_type, label)`` or an error."""
-    ok, reason = validate_outbound_url(url, allow_private=_allow_private())
-    if not ok:
-        return f"Blocked URL: {reason}"
+    net_result = validate_outbound_url(url, allow_private=_allow_private())
+    if not net_result.ok:
+        return f"Blocked URL: {net_result.reason}"
     try:
-        # follow_redirects=False: a redirect to an internal host would bypass the
-        # SSRF check above (consistent with the REST adapter / browser policy).
-        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
-            resp = client.get(url)
-            resp.raise_for_status()
-            raw = resp.content
-            ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+        resp = _get_pinned_image_response(url, net_result)
+        resp.raise_for_status()
+        raw = resp.content
+        ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
     except httpx.HTTPStatusError as exc:
         return f"Error fetching image: HTTP {exc.response.status_code}"
     except Exception as exc:

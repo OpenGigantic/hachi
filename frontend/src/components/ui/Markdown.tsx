@@ -12,6 +12,7 @@
 
 import { memo, useMemo, useState, useRef, useCallback } from 'react';
 import type { ReactNode, CSSProperties } from 'react';
+import { copyText } from '../../lib/ui/clipboard';
 import { isInsideWord } from './emphasis';
 
 // ---- URL sanitizer --------------------------------------------------
@@ -808,22 +809,7 @@ const CodeBlock = memo(function CodeBlock({
 
   const handleCopy = useCallback(() => {
     const write = async () => {
-      try {
-        await navigator.clipboard.writeText(code);
-      } catch {
-        // Fallback for iframes / non-HTTPS contexts where clipboard API is blocked
-        const el = document.createElement('textarea');
-        el.value = code;
-        el.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
-        document.body.appendChild(el);
-        el.select();
-        try {
-          document.execCommand('copy');
-        } catch {
-          /* ignore */
-        }
-        document.body.removeChild(el);
-      }
+      await copyText(code);
       setCopied(true);
       copyBtnRef.current?.animate(
         [{ transform: 'scale(1)' }, { transform: 'scale(1.3)' }, { transform: 'scale(1)' }],

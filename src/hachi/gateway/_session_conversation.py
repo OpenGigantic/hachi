@@ -40,7 +40,8 @@ def open_conversation(
         run = 0 if gateway_id is None else store.links.link(session._session_id, gateway_id)
     if run:
         session._read_models.start_run(run)
-    store.links.hold(session._session_id, run)
+    session._run = run
+    session._release_conversation = store.links.hold(session._session_id, run)
 
 
 def _carry_on(session: AgentSession, reopened: ReopenedSession) -> None:

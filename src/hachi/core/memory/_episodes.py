@@ -43,8 +43,11 @@ def save_session_episode(provider: MemoryProvider, store: SessionStore, session_
         empty string when the session had no turns or the backend keeps no episodes.
     """
     newest_first = store.get_interactions(session_id=session_id, limit=_TURNS_DIGESTED)
+    # A rewound turn stays in the log for the audit trail, but it isn't part of what the
+    # session did, so the episode leaves it out.
+    kept = [row for row in newest_first if not row.get("rewound_at")]
     turns = store.turns.read_newest(session_id, 2 * _TURNS_DIGESTED)
-    summary = build_episode_summary(_keep_own_text(list(reversed(newest_first)), turns))
+    summary = build_episode_summary(_keep_own_text(list(reversed(kept)), turns))
     if not summary:
         return ""
     episode_id = provider.save_episode(session_id, summary)

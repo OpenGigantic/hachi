@@ -421,7 +421,8 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   `/approvals`' `ApprovalCard` never had this bug because its actions already live in a separate full-width row below the header (`.hachi-approval-actions`, with a `flex-wrap`/`min-height:44px` mobile rule in `responsive.css`).
 - Avoid: any card with fixed-size trailing controls (buttons, badges) next to a variable-width title must not put those controls in the same flex row as a `flex:1; minWidth:0` title column.
   Give the controls their own full-width row instead, regardless of how much width looks available at desktop breakpoints.
-- Locked by: `frontend/src/features/home/components/ApprovalCard.test.tsx` (asserts the actions block is a DOM sibling of the header row, not nested inside it).
+- Locked by: `frontend/tests/layout-rules.test.ts` (the activity panel's approval stacks its request over its decisions, and keeps the request on one line).
+  The Today card where this was found has been removed.
 
 ### BB-38: `KennelConsent` rules-of-hooks violation: the browse↔consent transition could crash the overlay tree
 
@@ -679,6 +680,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   Before advertising a slash command anywhere (README, help text, frontend composer list), check `handle_slash_command` in `src/hachi/gateway/slash_commands.py` for a branch that matches the word.
   Three independent vocabularies (README, `_SLASH_HELP_TEXT`, frontend `SLASH_ITEMS`) drifting out of sync with the real implementation and with each other is how this shipped unnoticed for 11 of 13 commands.
 - Locked by: `tests/test_gateway_new_endpoints.py` (`test_slash_memory_returns_recall_results`, `test_slash_memory_without_query_returns_usage_hint`, `test_slash_remember_adds_a_fact`, `test_slash_remember_without_fact_returns_usage_hint`).
+  The web composer offers `/sessions` only where it opens the conversation picker: `ConversationComposer.test.tsx` in `frontend/src/features/conversation/components/composer` (`leaves /sessions out where there is no picker to open`) and `frontend/tests/home-activity.test.tsx` (`leaves /sessions out of the message bar`), for a phone.
   Each was confirmed to fail against the pre-fix code (returned `"Unknown command"` instead of calling `memory_recall`/`add_memory_fact`).
   The README/composer deletions are docs/UI-copy corrections with no dedicated regression test (nothing to regress once the fake references are removed); the frontend's existing 119-test vitest suite + `tsc --noEmit` confirm no other code depended on the removed `SLASH_ITEMS` entries.
 
@@ -1188,8 +1190,8 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   Deleted `fmtCountdown` from `LeashPrompt` (uses `useCountdown().label` from caller).
   Both `ApprovalCard` functions replaced with `<LeashPrompt />` composition.
   `hachi-leash-decline-high-btn` class added to `interactive.css` (resting background in class per BB-76).
-- Avoid: never duplicate approval-card markup; the design contract for equal-weight decisions lives once, in `LeashPrompt`.
-- Locked by: `frontend/src/components/brand/LeashPrompt.test.tsx` (the `LeashPrompt` button-weighting tests, BB-85); `frontend/src/features/home/components/ApprovalCard.test.tsx` (the Home `ApprovalCard` action-row layout tests; the structural invariant still holds via `LeashPrompt`'s layout).
+- Avoid: never duplicate approval-card markup; the design contract for equal-weight decisions lives once, in `LeashDecisions`, which `LeashPrompt` and the activity panel both render.
+- Locked by: `frontend/src/components/brand/LeashPrompt.test.tsx` (the button-weighting tests) and `frontend/src/features/activity/ActivityPanel.test.tsx` (`weights the decisions as the leash card does`).
 
 ### BB-86: Overflow approval count was non-interactive text with wrong terminology
 
@@ -1201,8 +1203,8 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   Label updated to `+ N more waiting on the leash →`.
   Resting `background: transparent` placed in the CSS class (not inline) per BB-76 so `:hover { text-decoration: underline }` can override it.
 - Avoid: never render navigation-intent content as a `<div>` with `cursor: default`; never reference navigation locations by informal names.
-- Locked by: `frontend/tests/interactive-css.test.ts`.
-  The "overflow link hover treatment (BB-86)" test verifies the `:hover` underline rule exists in `interactive.css`.
+- Locked by: `frontend/src/features/activity/ActivityPanel.test.tsx` (the panel's See all is a link to The leash) and `frontend/tests/activity-hover.test.tsx` (its hover underline).
+  The Today overflow button was removed with Today.
 
 ### BB-87: Audit timestamps fabricated at fetch time; history "when" frozen as "just now"
 
@@ -2367,7 +2369,8 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   "Connect integrations" had used `.hachi-ghost-icon-btn-bg`, whose transparent base would have changed its resting look, so it got its own `.hachi-first-run-setup-btn` with the same canvas background and cream hover.
   Resting screenshots are unchanged.
 - Avoid: never set inline a property that a `:hover`, `:focus`, or `:active` rule of the element's class changes; give the class the resting value instead.
-- Locked by: `frontend/tests/home-hover.test.tsx`, which renders Home with data and in its first-run state and fails on any element whose inline style shadows one of its classes' state rules (with a negative control and an anti-vacuity count).
+- Locked by: `frontend/tests/activity-hover.test.tsx`, which renders Home's activity panel with data and fails on any element whose inline style shadows one of its classes' state rules, with a negative control for the shared check.
+  The Today screen where this was found has been removed.
   The Work screen's run list uses `.hachi-runcard-home` with the same inline border, so its hover is still dead until that screen moves to CSS Modules.
 
 ### BB-202: Authoring showed answers for the target you had just left
@@ -2420,7 +2423,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   The selected row's tint moved from the inline style to a `.hachi-auth-target-row[aria-current="true"]` rule after the `:hover` rule, so it still wins there and nothing shadows the hover rule.
   Resting screenshots are unchanged.
 - Avoid: never set inline a property that a `:hover`, `:focus`, or `:active` rule of the element's class changes; give the class the resting value instead.
-- Locked by: `frontend/tests/authoring-hover.test.tsx`, which renders each state of the screen and runs the BB-201 check from `frontend/tests/state-rules.ts`, now shared with `frontend/tests/home-hover.test.tsx`.
+- Locked by: `frontend/tests/authoring-hover.test.tsx`, which renders each state of the screen and runs the BB-201 check from `frontend/tests/state-rules.ts`, now shared with `frontend/tests/activity-hover.test.tsx`.
 
 ### BB-206: The authoring error banners' dismiss buttons had no name
 
@@ -2885,7 +2888,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
   The card now shows the command, the touched paths, and the countdown bar.
 - Avoid: Resolve an approval only through the approvals data functions, which update the store and post to the gateway.
   Never wire a decision button to a store action or an empty function.
-- Locked by: `frontend/tests/home-route.test.tsx`, `frontend/src/features/home/Home.test.tsx` (`allows and declines the card you act on`, `always allows the card you arm and confirm`), and `frontend/src/features/home/components/ApprovalCard.test.tsx` (`shows the exact command and the paths it touches`).
+- Locked by: `frontend/tests/home-activity.test.tsx` and `frontend/src/features/activity/ActivityPanel.test.tsx` (`allows and declines the approval you act on`, `always allows only after you confirm`, and the test that shows the action and the paths it touches).
 
 ### BB-260: The home screen ask input collapsed to a sliver on a phone
 
@@ -2893,7 +2896,8 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: The phone rule stacks the ask form into a column, where the input's `flex: 1` applies to the vertical axis with a zero basis and overrides its height.
 - Fix: The phone block in `StartCard.module.css` sets `flex: none` on the input.
 - Avoid: When a media query turns a flex row into a column, reset `flex` on the children that had a fixed height.
-- Locked by: `frontend/tests/layout-rules.test.ts`.
+- Locked by: nothing now.
+  The Today ask card was removed; Home's message bar replaced it.
 
 ### BB-261: Integration account cards were crushed on wide screens
 
@@ -2975,6 +2979,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: The link list was the only flexible row between fixed rows that used most of the height, and the drawer started at the top of the screen with the list still scrolling inside it.
 - Fix: The links are compact on desktop and the budget widget is shorter, so the list fits an 800px-tall window.
   The drawer starts under the top bar, scrolls as one piece, closes when focus leaves it, and returns focus to the menu button on Escape.
+  BB-360 later moved the drawer over the top bar, with its own close button in its header.
   The sidebar's right edge uses the `--border` hairline like the other shell edges.
 - Avoid: Don't put a scroller inside a scroller.
   Check a fixed sidebar at 800px tall before adding a row to it.
@@ -2996,7 +3001,8 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Fix: The input keeps the global focus outline, and the tint shadow is gone.
 - Avoid: A replacement focus indicator needs 3:1 against what is around it.
   Prefer the global outline.
-- Locked by: `frontend/tests/layout-rules.test.ts`.
+- Locked by: nothing now.
+  The Today ask input was removed.
 
 ### BB-272: Today said "Hachi is working" while approvals were waiting
 
@@ -3004,7 +3010,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: `Home` derived its status line from runs and streaming only.
 - Fix: A waiting approval or a blocked run now gives "Hachi is blocked and needs you", ahead of working.
 - Avoid: Derive every status readout from the same conditions, with the one that needs the user first.
-- Locked by: `frontend/src/features/home/Home.test.tsx`.
+- Locked by: `frontend/src/features/activity/ActivityPanel.test.tsx` (the panel's status, read from the same `useHachiStatus` as the sidebar).
 
 ### BB-273: The posture label in the footer was too faint in guarded and open
 
@@ -3045,7 +3051,8 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: The input in `StartCard` had a placeholder and no label.
 - Fix: The input has an `aria-label`.
 - Avoid: Give every input a label or an `aria-label`, because a placeholder is not a name.
-- Locked by: `frontend/src/features/home/components/StartCard.test.tsx`.
+- Locked by: nothing now.
+  The Today ask input was removed; Home's message bar names its input with `aria-label`, and `ConversationComposer.test.tsx` finds it by that name.
 
 ### BB-278: A backdrop click discarded a half-filled MCP server form
 
@@ -3158,7 +3165,8 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: The sidebar ignored streaming, and Today positioned the message outside the header layout.
 - Fix: Both read `useHachiStatus`, and the header gives the status its own space beside the title.
 - Avoid: Derive status once and check the longest message at phone width.
-- Locked by: `frontend/tests/sidebar.test.tsx`, `frontend/src/features/home/Home.test.tsx`, and `frontend/tests/layout-rules.test.ts`.
+- Locked by: `frontend/tests/sidebar.test.tsx`.
+  The Today header it also covered was removed.
 
 ### BB-292: Starting a task could send another draft's files
 
@@ -3166,7 +3174,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: Today and the routine command called `startTask` without checking the conversation draft or whether Hachi was already replying.
 - Fix: The form, starters, tour, and routine command check `useTaskStarter` and offer a way back to Conversation.
 - Avoid: Check for unsent text and files before starting a task outside the composer.
-- Locked by: `frontend/src/features/home/Home.test.tsx` and `CommandPalette.interaction.test.tsx` in `frontend/src/components/overlays`.
+- Locked by: `CommandPalette.interaction.test.tsx` in `frontend/src/components/overlays`, and the Home tests in `frontend/tests/navigation.test.tsx` that keep the empty chat's task starters back while Hachi replies or a draft waits.
 
 ### BB-293: Manage routines opened the previous tab
 
@@ -3174,7 +3182,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: The button opened Work without selecting Routines.
 - Fix: Set the Work filter before navigating.
 - Avoid: Select the destination tab explicitly when linking to a section of Work.
-- Locked by: `frontend/src/features/home/Home.test.tsx`.
+- Locked by: `frontend/src/features/activity/ActivityPanel.test.tsx` (`opens Work to manage routines`).
 
 ### BB-294: Closing command search lost the visible focus target
 
@@ -3566,14 +3574,6 @@ for (const logo of logos) {
 - Fix: `EmbeddingModelNotDownloadedError` is caught separately and logs one concise warning with the opt-in command, without a traceback, then uses keyword search for the provider's lifetime.
 - Avoid: Do not log a traceback for an expected state the user can resolve.
 - Locked by: `tests/unit/core/test_memory_provider.py::test_a_missing_model_warns_once_without_a_traceback`.
-
-### BB-336: Approval endpoints lacked per-session ownership enforcement
-
-- Symptom: `GET /approvals` returned every pending request and `POST /approvals/{request_id}` resolved any pending request regardless of which session created it.
-- Root cause: `PermissionRequest` and `RegistryApprover` did not carry the originating `session_id`, and `build_approvals_router` did not receive `_require_auth` or `_check_session_ownership`.
-- Fix: Added optional `session_id` on `PermissionRequest`, `RegistryApprover`, `PendingApprovalRegistry`, and `boot_agent`, forwarded `session_id` directly from `_RuntimeBase._boot_session_agent`, and enforced offloaded C1 ownership checks (with hydrated cache refresh) in `src/hachi/gateway/routes/approvals.py`.
-- Avoid: Pass `control_plane`, `_require_auth`, and `_check_session_ownership` to every router that exposes session-scoped state or actions, and offload owner lookups to a worker thread.
-- Locked by: `tests/test_approval_session_ownership.py`.
 
 ### BB-1346: A guided session refused instead of asking for approval
 
@@ -4144,14 +4144,208 @@ for (const logo of logos) {
 - Symptom: "Before sending anything outside your machine" and "Before deleting files" were on in the settings, and Hachi sent and deleted without asking.
   In the unrestricted tier it never asked, and in the guided tier most integrations that send didn't ask.
 - Root cause: `PUT /config/permissions` stored `permissions.ask_before`, and the permission gate, the approvers, and the tool registry decided by the tier alone.
-- Fix: `AskBefore` in `src/hachi/core/security/_ask_before.py` holds the switches, and the permission gate carries them.
+- Fix: `AskBeforePolicy` in `src/hachi/core/security/_ask_before.py` holds the switches, and the permission gate carries them.
   The terminal tools, `ToolAccess`, and the session's approver ask it in every tier, and refuse when nobody can answer.
   A tool that isn't on a list of local tools counts as sending.
   `SwitchGate` leaves everything that no switch covers to the rules of the unrestricted tier.
   Changing a switch reloads open sessions, and the texts in the UIs and the guides say what a switch covers and that turning one off doesn't loosen the tier.
-  `spend_over_threshold` still does nothing, because a task always stops at its cost cap.
+  `spend_over_threshold` asks before a turn goes over its own cost cap, as BB-357 describes.
 - Avoid: Before you add a switch, write the test that turns it on and sees the action stop.
 - Locked by: `tests/integration/test_ask_before_switches.py` and `tests/unit/core/security/test_ask_before.py`.
+### BB-345: Approval endpoints lacked per-session ownership enforcement
+
+- Symptom: `GET /approvals` returned every pending request and `POST /approvals/{request_id}` resolved any pending request regardless of which session created it.
+- Root cause: `PermissionRequest` and `RegistryApprover` did not carry the originating `session_id`, and `build_approvals_router` did not receive `_require_auth` or `_check_session_ownership`.
+- Fix: Added optional `session_id` on `PermissionRequest`, `RegistryApprover`, `PendingApprovalRegistry`, and `boot_agent`, forwarded `session_id` directly from `_RuntimeBase._boot_session_agent`, and enforced offloaded C1 ownership checks (with hydrated cache refresh) in `src/hachi/gateway/routes/approvals.py`.
+- Avoid: Pass `control_plane`, `_require_auth`, and `_check_session_ownership` to every router that exposes session-scoped state or actions, and offload owner lookups to a worker thread.
+- Locked by: `tests/test_approval_session_ownership.py`.
+
+### BB-346: File uploads ignored files.scan_hook and omitted explicit unscanned status
+
+- Symptom: `_get_file_pipeline` in `src/hachi/gateway/routes/files.py` always constructed `NoOpScanner()` regardless of `FileSettings.scan_hook`, and `FileMeta` did not distinguish verified clean scans from unscanned `NoOpScanner` uploads.
+- Root cause: `FileSettings.scan_hook` had no runtime resolver and `FileMeta` lacked a persisted `scan_status` field.
+- Fix: Added `src/hachi/core/storage/_file_scanner.py` (`resolve_scanner`, streaming `ClamAVCommandScanner`, `RejectAllScanner`, `ScannerConfigurationError`, `ScannerExecutionError`, `derive_scan_status`), persisted `scan_status` (`unscanned`, `clean`, `quarantined`) via additive SQLite migration on `FileMeta`/`FileMetaStore`, wired `_files_scan_hook()` into `_get_file_pipeline`, skipped inline extraction and blocked content serving for quarantined files, and returned HTTP 503 on misconfigured or failing scanners.
+- Avoid: Resolve `FileSettings.scan_hook` fail-closed with `HachiError` subclasses, stream scan input in bounded chunks, skip post-upload extraction for quarantined files, and record explicit `scan_status` on every ingested `FileMeta`.
+- Locked by: `tests/test_file_scanner_config_status.py`.
+
+### BB-347: Uploaded files lacked per-caller ownership isolation
+
+- Symptom: Any authenticated caller could list, inspect, download, or attach files uploaded by another caller through `/files` or `POST /sessions/{id}/messages`.
+- Root cause: `FileMetaStore` did not record caller ownership and `build_files_router` did not receive `_require_auth` or filter by caller hash.
+- Fix: Added a `file_owners` ownership table in `src/hachi/core/storage/_file_ownership.py`, wired atomic single-query ownership recording and filtering through `FileMetaStore`, `FilePipeline`, and `commit_ingested_file`, enforced caller checks and worker-thread offloading on `/files` routes, and batched `attachment_ids` lookup in `_build_augmented_prompt`.
+- Avoid: Every attachment storage and retrieval path must enforce C1 caller ownership in a single SQLite query while preserving multi-uploader access for content-addressed SHA-256 duplicates.
+- Locked by: `tests/test_file_ownership_isolation.py`.
+
+### BB-348: ToolRegistry executed tool calls without validating arguments against input_schema
+
+- Symptom: missing required arguments, wrong primitive types (including `bool` passed for `integer`), or out-of-range numbers reached tool handlers and failed with raw `TypeError` or silent misbehavior.
+- Root cause: `ToolRegistry.execute` in `src/hachi/core/agent/_loop.py` checked only `tool_call.parse_error` and never validated `tool_call.input` against the registered JSON Schema.
+- Fix: added `validate_tool_input` in `src/hachi/core/agent/_schema_validation.py` and invoked it from `ToolRegistry.execute`.
+- Avoid: never dispatch LLM tool arguments without checking required keys, primitive types, and numeric bounds declared in `input_schema`.
+- Locked by: `tests/test_dx_crossplatform_validation.py::TestToolInputSchemaValidation`.
+
+### BB-349: Keyless custom endpoints were blocked after quickstart and raw-mode failures bypassed menu fallback
+
+- Symptom: configuring a keyless local OpenAI-compatible server via `hachi quickstart --provider custom --base-url ...` passed setup but failed startup in `_pre_flight_check`, `_gateway_readiness_probe`, and `hachi doctor`; `_arrow_select` also entered ANSI redraw loops when `_menu_mode` yielded `False`.
+- Root cause: `OnboardingService.validate_provider`, `_pre_flight_check`, `_gateway_readiness_probe`, and `doctor` did not pass `base_url` to `provider_requires_api_key`, and `_arrow_select` in `src/hachi/cli/wizard/_menu.py` ignored the boolean yielded by `_menu_mode`.
+- Fix: added `base_url` support to `OnboardingService.validate_provider`, wired `provider_requires_api_key` across `first_run.py`, `gateway_server.py`, and `diagnostics.py`, and raised in `_arrow_select` when `_menu_mode` yields `False` so `select_option` falls back to numbered prompts.
+- Avoid: always check `provider_requires_api_key(kind, base_url=..., api_key_env=...)` instead of hardcoding `{"ollama"}`, and check the result of `_menu_mode` before emitting raw ANSI control sequences.
+- Locked by: `tests/test_dx_crossplatform_validation.py::TestKeylessCustomEndpointOnboarding`.
+
+### BB-350: Daemon installers produced broken Windows task scheduler XML and unescaped plist/systemd units
+
+- Symptom: Windows Task Scheduler installation failed because `_build_windows_task_xml` declared `UTF-16` while `_install_windows` wrote `UTF-8`, emitted `<RestartOnFailure><Interval>PT30S</Interval>` (rejected by `schtasks /create` because the Task Scheduler minimum is `PT1M`), and passed `>> ... 2>&1` directly as program arguments instead of wrapping `cmd.exe /s /c "..."`; macOS plists did not escape XML characters and Linux systemd units did not quote paths with spaces.
+- Root cause: `src/hachi/daemon.py` mismatched XML encoding, used an out-of-range `PT30S` restart interval, omitted `cmd.exe /s /c` outer-quote wrapping, interpolated raw paths into launchd XML, and joined systemd `ExecStart` with spaces.
+- Fix: wrapped Windows Task Scheduler commands with `cmd.exe /s /c "..."`, set `<RestartOnFailure><Interval>` to `PT1M`, wrote temporary XML with `encoding="utf-16"`, escaped launchd plist values with `xml.sax.saxutils.escape`, and quoted systemd `ExecStart` with `shlex.join`.
+- Avoid: match declared XML encodings to file write encodings, keep Task Scheduler `<RestartOnFailure><Interval>` at `PT1M` or higher, escape all XML strings, wrap multi-quoted `cmd.exe` commands with `/s /c "..."`, and quote shell/systemd command vectors safely.
+- Locked by: `tests/test_dx_crossplatform_validation.py::TestCrossPlatformDaemonGeneration`.
+
+### BB-351: Gateway status hardcoded version 1.0.0 and JSON logging skipped existing root handlers
+
+- Symptom: `GET /status` always reported `"version": "1.0.0"` instead of the installed package version, and `setup_logging(log_format="json")` left plain-text formatters on existing handlers attached before boot (such as Cockpit/daemon rotating log handlers).
+- Root cause: `_service_descriptor` in `src/hachi/gateway/routes/system.py` hardcoded `"1.0.0"`, and `setup_logging` in `src/hachi/core/obs/logging_setup.py` skipped formatter updates when `root.handlers` was non-empty.
+- Fix: resolved package version via `importlib.metadata.version("hachi-og")` in `_service_descriptor` and applied `HachiJsonFormatter` to existing root handlers when `log_format == "json"`.
+- Avoid: derive reported versions from package metadata and apply explicit formatter overrides to already-attached root handlers.
+- Locked by: `tests/test_dx_crossplatform_validation.py::TestDiagnosticsAndLogging`.
+
+### BB-352: The chat copy button threw when the browser had no clipboard API
+
+- Symptom: on a page that isn't a secure context, such as the web UI served over plain http on a LAN address, clicking Copy under a Hachi reply did nothing and logged `TypeError: Cannot read properties of undefined (reading 'writeText')`.
+- Root cause: `CopyButton` in `frontend/src/features/conversation/components/MessageItem.tsx` called `navigator.clipboard.writeText` directly, and `navigator.clipboard` is undefined outside a secure context, so the call threw before its `.catch` could run.
+- Fix: `copyText` in `frontend/src/lib/ui/clipboard.ts` awaits the Clipboard API inside a `try` and falls back to copying from a hidden text area, and both the message `CopyButton` and the code block copy in `Markdown.tsx` call it.
+- Avoid: copy text only through `copyText` from `frontend/src/lib/ui/clipboard.ts`, never through `navigator.clipboard` directly.
+- Locked by: `frontend/src/lib/ui/clipboard.test.ts` and `frontend/src/features/conversation/components/MessageItem.test.tsx`.
+
+### BB-353: A request validator that raised ValueError returned a 500 instead of a 422
+
+- Symptom: a request body that failed a model validator raising `ValueError`, such as a slash command sent with `rewind_to_turn_id`, got a 500 response, and the log showed `PydanticSerializationError: Unable to serialize unknown type: <class 'ValueError'>`.
+- Root cause: the `RequestValidationError` handler in `create_gateway_app` put `exc.errors()` straight into the `ErrorResponse` details, and pydantic keeps the raised exception object in each error's `ctx`, which JSON can't hold.
+- Fix: the handler passes the errors through `jsonable_encoder`, as FastAPI's own handler does.
+- Avoid: encode validation errors with `jsonable_encoder` before putting them in a response.
+- Locked by: `tests/integration/test_session_turn_ids.py::test_a_slash_command_cannot_rewind`.
+
+### BB-354: Closing the first session permanently stopped scheduled tasks
+
+- Symptom: after the first gateway session shut down (or sessions were replaced after a provider change), scheduled tasks stopped firing until the gateway process restarted.
+- Root cause: `boot_agent` set `ProcessSharedServices.scheduler_runner_started = True` when starting the first session's `ScheduleRunner`, and `AgentSession.shutdown()` stopped that runner without clearing the flag or promoting another live session's waiting runner.
+- Fix: added `ProcessSharedServices.register_schedule_runner()` and `release_schedule_runner()` (guarded by `_schedule_runner_lock`) to track waiting runners, hand off execution to the next unstopped sibling on shutdown after stopping the departing runner outside the lock, reset `scheduler_runner_started` when none remain, and stop any active runner in `_shutdown_shared_queues()`.
+- Avoid: always pair process-wide runner start flags with a shutdown release/handoff path, stopping the departing thread before acquiring the handoff lock.
+- Locked by: `tests/test_agent_session_shutdown.py::TestScheduleRunnerHandoff`.
+
+### BB-355: Reopening a chat put file contents in the message bubble
+
+- Symptom: after a reload, your message showed text from the attached file and lost its attachment chip.
+- Root cause: the history reader expected every attachment to include a tool path.
+  The gateway appends extracted text or an extraction status for files.
+- Fix: read file headers at the gateway's paragraph boundary and keep the filenames in upload order.
+- Avoid: test replay with the file and image formats that the gateway writes.
+- Locked by: `frontend/src/lib/data/domains/chat.test.ts`.
+
+### BB-356: Terminal and shell tools leaked host secrets, bypassed script guards, and allowlisted npm/npx in guided tier
+
+- Symptom: `run_terminal_command` and `run_shell_script` inherited the full parent `os.environ` (exposing API keys, `HACHI_GATEWAY_TOKEN`, and `HACHI_SECRET_PASSPHRASE` to any executed command), `run_shell_script` skipped `cwd` path checks and `TerminalRules.blocked_commands`, and `_SAFE_COMMANDS` allowlisted `npm` and `npx` in `guided` tier so `npx -y` or `npm run` could execute arbitrary code without approval.
+- Root cause: `src/hachi/tools/os_tools.py` called `run_contained` with `env=None`, `_make_guarded_run_shell_script` checked only the shell executable name, and `src/hachi/core/security/_permissions.py` included `npm` and `npx` in `_SAFE_COMMANDS`.
+- Fix: Added `build_terminal_env` (allowlist via `read_env`) and `check_shell_script` (`cwd` + multi-line/continuation `blocked_commands` validation) in `src/hachi/tools/_terminal_path_guard.py`, wired both into `src/hachi/tools/os_tools.py`, exposed `blocked_commands` on `PermissionGate` and `InteractivePermissionGate`, and removed `npm` and `npx` from `_SAFE_COMMANDS`.
+- Avoid: Always pass an allowlisted `env` to `run_contained`, validate both `cwd` and script body against `blocked_commands` before running shell scripts, and keep package-runner executables (`npm`, `npx`) out of default `guided`-tier allowlists.
+- Locked by: `tests/test_terminal_env_and_shell_guard.py`.
+
+### BB-357: Gateway RegistryApprover was unreachable, AskBeforeSettings had no runtime checks, and boot tier reconciliation was a no-op
+
+- Symptom: gateway sessions booted with `PolicyApprover` instead of `RegistryApprover` so destructive tool calls never reached `/approvals`, toggling `permissions.ask_before` rules (`delete_files`, `network_egress`, `spend_over_threshold`) did nothing at runtime, and `boot_agent` reloaded an unchanged `device-permissions.og` when `settings.toml` `permissions.tier` drifted (while `hachi config-set permissions.tier` never synced `device-permissions.og`).
+- Root cause: `src/hachi/gateway/orchestrator.py` gated `RegistryApprover` on `isinstance(runtime_gate, InteractivePermissionGate)` after checking `on_permission_request is not None`, making the branch unreachable; `AskBeforeSettings` was persisted without being passed into `ExecutionLoop`; and boot reconciliation called `PermissionGate(permissions_file)` without rewriting `device-permissions.og`.
+- Fix: added `build_action_approver`, `sync_permissions_og_tier`, `read_explicit_settings_tier`, `reconcile_permissions_gate` (`build_session_permissions`, `save_permission_tier`, and `permissions_in_force` do their work since the merge with BB-369, and the stricter tier counts), `AskBeforePolicy`, `check_tool_ask_before`, and `confirm_spend_over_threshold` in `src/hachi/core/security/_policy_wiring.py`, wired `AskBeforeGuard` into `src/hachi/core/agent/_safety_guards.py` and `src/hachi/core/agent/_loop.py`, updated `boot_agent` in `src/hachi/gateway/orchestrator.py`, and called `sync_permissions_og_tier` from both `src/hachi/cli/gateway_runtime/_config.py` and `src/hachi/cli/commands/config.py`.
+- Avoid: select `RegistryApprover` whenever `session_id` is present without an in-process handler, enforce persisted permission toggles in the execution loop, and rewrite `device-permissions.og` atomically whenever an explicit `settings.toml` tier changes or drifts.
+- Locked by: `tests/test_permission_approver_and_tier_sync.py`.
+### BB-358: Returning users were welcomed as new while their conversations loaded
+
+- Symptom: with the gateway, the first-run welcome and its setup prompt showed to someone who already had conversations, for as long as the list took to load, and for the whole visit when the gateway was unreachable.
+- Root cause: the welcome checked for an empty list of conversations, and the store starts with an empty list before the first load, which also keeps it empty when that load fails.
+- Fix: the store's `loaded.sessions` flag turns true only when the list loads, and the welcome waits for it.
+- Avoid: don't read an empty list as "nothing yet" until a load has succeeded.
+- Locked by: `frontend/tests/navigation.test.tsx` (`does not welcome you as new before your conversations have loaded`).
+
+### BB-359: The message bar showed a sideways scrollbar on a phone
+
+- Symptom: on a narrow screen, a horizontal scrollbar sat under the placeholder in the empty message bar, and a long draft showed a vertical one inside the bar.
+- Root cause: the placeholder is held to one line, which is wider than a phone's bar, and the text box scrolled down (`overflow-y: auto`), which makes a box scroll sideways too.
+- Fix: the text box hides sideways overflow and its scrollbar, the placeholder ends in an ellipsis, and a phone shows the short placeholder "Message Hachi".
+- Avoid: when one axis of a box scrolls, set the other axis's overflow too, or content held to one line scrolls it.
+- Locked by: `frontend/tests/layout-rules.test.ts` (`never shows a scrollbar inside the message bar`) and `frontend/tests/home-activity.test.tsx` (`keeps the message bar placeholder short enough for a phone`).
+
+### BB-360: The phone menu sat under the top bar, which cut into it
+
+- Symptom: with the menu open on a phone, the top bar sat over the menu's top edge, and a strip of the chat showed between them.
+- Root cause: the bar sits in the page's flow, while the menu and its dimming layer were pinned to the screen 56px down, so the two lined up only while nothing shifted the page.
+  The approved mockup had the menu cover the bar, with its own header.
+- Fix: the menu and its dimming layer cover the screen from the top, and the menu has a header as tall as the bar, with the Hachi mark, the wordmark, and a close button that gives focus back to the menu button.
+- Avoid: don't line up an element in the page's flow with one pinned to the screen at a fixed offset; pin both, or neither.
+- Locked by: `frontend/tests/sidebar.test.tsx` (`covers the screen from the top, so the top bar never cuts into it` and `has its own close button, which gives focus back to the menu button`).
+
+### BB-361: A web UI tab without the gateway token had no way to sign in
+
+- Symptom: opening the plain `hachi serve` URL showed "Missing or invalid bearer token" and an "Authentication failed" message that pointed at the gateway token file, with no field to paste the token.
+  `hachi serve --open` could also fail to sign in an already-open tab because the `#token=` fragment arrives as a same-document hash change.
+- Root cause: the web UI read the token fragment only once at startup and had no sign-in screen for a 401 `unauthorized` response.
+- Fix: `frontend/src/lib/data/client.ts` records a gateway 401 `unauthorized` as a sign-in requirement, `watchTokenFromUrlHash()` also captures the token on `hashchange`, `GatewayAuthGate` asks for the token and stores it in `sessionStorage` before reloading, and `frontend/src/routes/__root.tsx` renders the gate instead of the app.
+- Avoid: keep the token hand-off working for a fresh load and a same-document hash change, and give the user a way to paste the token when the tab has none.
+- Locked by: `frontend/src/lib/data/client.test.ts` and `frontend/src/components/overlays/GatewayAuthGate.test.tsx`.
+
+### BB-362: A provider 401 was shown as a gateway sign-in failure
+
+- Symptom: a provider that rejected its API key with HTTP 401 showed the gateway sign-in message instead of the provider's message.
+- Root cause: `promptFailureMessage` in `frontend/src/lib/data/domains/chat_recovery.ts` treated every 401 as a gateway auth failure, while `src/hachi/gateway/errors.py` forwards a provider 401 with `code: "provider_error"`.
+- Fix: the gateway sign-in message now applies only to `code === "unauthorized"`; provider errors fall through to the gateway's message.
+- Avoid: distinguish the gateway's own `unauthorized` code from a forwarded provider 401 before showing the sign-in guidance.
+- Locked by: `frontend/src/lib/data/domains/chat.test.ts`.
+
+### BB-363: Sessions spawned duplicate MCP pools and leaked SessionStore, JobQueue, and RunStateStore SQLite connections
+
+- Symptom: `boot_agent` ignored `ProcessSharedServices.mcp_manager` and created fresh `MCPManager`, `SessionStore`, and `SQLiteJobQueue` instances per session; `resolve_session_store` looked up a nonexistent `session_store` attribute and opened an unclosed `SessionStore()` on every request; `AgentSession.shutdown` never closed owned `self._job_queue`; and `resume_run`, `_persist_suspended_run_if_any`, `_boot_recover_runs`, and `_sweep_once` opened `RunStateStore()` without closing it.
+- Root cause: `ProcessSharedServices` lacked `ensure_mcp_configured`, `ensure_session_store`, and shared-ownership flags for `AgentSession`, while `RunStateStore` callers constructed stores outside `contextlib.closing`.
+- Fix: added `ensure_mcp_configured`, `ensure_session_store`, `attach_session`, and full shared teardown in `src/hachi/gateway/shared_services.py`, wired `boot_agent` and `AgentSession.shutdown` in `src/hachi/gateway/orchestrator.py` to reuse shared singletons (closing owned resources on standalone shutdown), and wrapped every `RunStateStore()` call in `contextlib.closing` across `src/hachi/core/runtime/resume.py` and `src/hachi/gateway/orchestrator.py`.
+- Avoid: reuse process-shared `MCPManager`, `SessionStore`, and `JobQueue` singletons across sessions, gate per-session teardown on ownership flags so closing one session never kills another, and wrap transient SQLite stores in `contextlib.closing`.
+- Locked by: `tests/test_shared_services_and_fd_leaks.py`.
+
+### BB-364: OpenAI streaming leaked sessions to the 100-session cap, concurrent idempotent POSTs double-ran turns, and async routes blocked the event loop
+
+- Symptom: streaming `POST /v1/chat/completions` minted an ephemeral `openai-<chat_id>` session that was never closed, locking the gateway at `max_active_sessions`; idle sessions never expired; concurrent `get_or_create_session` calls raced to boot duplicate sessions; `send_message` held `_connections_lock` across SQLite lookups; concurrent retries carrying the same `Idempotency-Key` ran duplicate LLM turns; and `async def` routes in `memory.py`, `spend.py`, `system.py`, and `openai.py` invoked synchronous control-plane handlers on the event loop.
+- Root cause: `stream_chat_turn` omitted `close_session` in `finally`, `GatewayControlPlane` lacked idle TTL eviction and per-key creation locking, `post_message` checked durable idempotency without an in-flight reservation gate, and four gateway routers lacked `anyio.to_thread.run_sync`.
+- Fix: added `SessionLifecycleState` and `InFlightIdempotencyGate` in `src/hachi/gateway/_session_lifecycle.py`, wired them into `src/hachi/gateway/control_plane.py` (releasing `_connections_lock` before `_is_session_in_store`) and `src/hachi/gateway/routes/sessions.py`, closed ephemeral sessions and offloaded event reads in `src/hachi/gateway/openai_chat.py`, and offloaded sync control-plane calls in `src/hachi/gateway/routes/memory.py`, `spend.py`, `system.py`, and `openai.py`.
+- Avoid: always close ephemeral facade sessions in `finally`, coalesce concurrent in-flight idempotent requests, never hold `_connections_lock` across SQLite I/O, and offload every synchronous control-plane call from `async def` routes via `anyio.to_thread.run_sync`.
+- Locked by: `tests/test_gateway_session_lifecycle_and_offload.py`.
+
+### BB-365: LLM streaming bypassed the circuit breaker, image blocks dropped, and skill reloads collided
+
+- Symptom: `ResilientClient.generate_stream` called an open-breaker primary without failing over, `ResilientClient.model` kept billing the primary model after failover, Anthropic `529` overloaded errors and `RetryPolicy.timeout_s` were ignored, `OpenAICompatibleClient._adapt_messages` dropped image blocks, `extract_facts` skipped non-Anthropic clients when `ANTHROPIC_API_KEY` was unset, `upsert_skill` and `import_skill_md` hit self-collision errors on hot-reload, and `_GraphMixin` leaked restricted skill metadata across agent roles.
+- Root cause: streaming skipped `is_usable()`, retry delays lacked jitter and status `529`, `timeout_s` stopped at `RetryPolicy`, vision and image-block helpers were not wired into the concrete clients, `extract_facts` checked `ANTHROPIC_API_KEY` instead of client readiness, `load_file` rejected re-indexing the same file path, and `_GraphMixin` omitted `_is_visible` checks.
+- Fix: checked the breaker and updated `self.model` across `ResilientClient`, added `529` and jitter in `resilient_call`, propagated `timeout_s` to `AnthropicClient` and `OpenAICompatibleClient`, added `src/hachi/core/llm/_message_adapt.py` for vision support and OpenAI image blocks, gated `extract_facts` on a configured client, added `replace_existing=True` hot-reload unloading in `_EngineBase.load_file`, and enforced `_is_visible` across `_GraphMixin`.
+- Avoid: enforce circuit breakers, timeout policies, configured-client checks, and `_is_visible` consistently across every streaming, fallback, provider, and graph-query path.
+- Locked by: `tests/test_llm_stream_resilience_and_core_bugs.py`.
+
+### BB-366: MCP SSE endpoint discovery was unreachable, ToolRegistry allowed built-in tool hijacking, and MCP metadata/destructive calls were unguarded
+
+- Symptom: `SseTransport._start_inner` ignored every `event: endpoint` SSE message and stalled for 5 s before falling back to `{base_url}/message`; a second `ToolRegistry.register` call (such as an MCP server named `read` exposing tool `file`) silently overwrote the built-in `read_file` handler behind the built-in schema and could delete it on unregister; untrusted MCP tool `description` and `inputSchema` strings entered the prompt unescaped and uncapped; and destructive MCP tools bypassed `ActionApprover`.
+- Root cause: `SseTransport._start_inner` had an unreachable `elif line.startswith("data:")` after an earlier `if line.startswith("data:")`, `ToolRegistry.register` unconditionally overwrote `self._tools[tool_name]` while `get_schemas` kept the first schema, and `MCPManager._register_server_tools` passed raw metadata directly into `registry.register` without an approver.
+- Fix: added `SseLineParser`, `sanitize_mcp_schema`, `is_destructive_mcp_tool`, `build_mcp_tool_handler`, and `register_mcp_server_tools` in `src/hachi/core/mcp/_tool_guard.py`, made `ToolRegistry.register` refuse duplicate overwrites (returning `False`) in `src/hachi/core/agent/_loop.py`, wired `_tool_guard` and per-server registered-name tracking in `src/hachi/core/mcp/_client.py`, and passed `approver=d.action_approver` from `src/hachi/tools/catalog.py`.
+- Avoid: parse SSE `event:` and `data:` lines through a stateful parser, never overwrite existing tool handlers in `ToolRegistry.register` (use `update_handler` or `unregister` explicitly), track actually registered MCP names per server so unregister never removes built-ins, sanitize untrusted MCP schemas, and gate destructive MCP calls on `ActionApprover`.
+- Locked by: `tests/test_mcp_sse_and_tool_hijack_guard.py`.
+
+### BB-367: Transcripts and JSON logs stored raw secrets, and vision, pack, and remote MCP fetches skipped IP pinning or SSRF checks
+
+- Symptom: secrets pasted in chat or emitted in exceptions landed verbatim in `sessions.db` (`messages`, `interaction_log`) and `HachiJsonFormatter` JSON logs, `vision_tools._fetch_url_image` and community pack downloads discarded `ValidationResult.resolved_ips` (leaving a DNS-rebinding window), and remote MCP `sse`/`http` registration and transports accepted cloud-metadata or RFC 1918 addresses without SSRF validation, IP pinning, or redirect blocking.
+- Root cause: `SessionStore.log_message`, `SessionStore.log_interaction`, and `HachiJsonFormatter.format` wrote raw text without `redact_secrets`, `vision_tools` and `_community_packs` unpacked only `(ok, reason)` from `validate_outbound_url`, and `mcp_registration.remote_url_error`, `SseTransport`, and `HttpTransport` skipped outbound URL validation and IP pinning.
+- Fix: added `redact_secrets` calls in `src/hachi/core/sessions/_store.py` and `src/hachi/core/obs/logging_setup.py`, added `allow_loopback` and `fetch_pinned_bytes` in `src/hachi/core/security/_net_guard.py`, wired `pin_url_candidates` into `src/hachi/tools/vision_tools.py` and `src/hachi/core/skills/_community_packs.py`, added `src/hachi/core/mcp/_remote_guard.py` wired into `SseTransport` and `HttpTransport` with `follow_redirects=False`, and added `validate_gateway_outbound_url(..., allow_loopback=True)` in `src/hachi/gateway/mcp_registration.py`.
+- Avoid: redact secrets before writing transcripts or structured logs, keep and pin `ValidationResult.resolved_ips` via `pin_url_candidates` with `follow_redirects=False` on every outbound fetch, and validate both remote MCP base URLs and SSE message endpoints against SSRF rules.
+- Locked by: `tests/test_secret_redaction_and_ssrf_pinning.py`.
+
+### BB-368: Linux `ru_maxrss` broke parallel pytest runs and unbounded workers starved subprocess tests
+
+- Symptom: `tests/integration/test_command_containment.py::test_runaway_output_does_not_exhaust_parent_memory` failed under `pytest-xdist` (`-n 2`, `-n 4`, `-n 6`) reporting over 300 MB peak memory, and running 8 or more parallel workers with `--cov` on a 4-physical-core / 8-thread host starved subprocess tests and more than doubled wall time.
+- Root cause: on Linux, `fork()` followed by `execve()` copies the parent pytest worker's pre-fork `ru_maxrss` (over 360 MB once heavy modules load earlier in the worker) into the child's `RUSAGE_SELF.ru_maxrss`.
+  Separately, oversubscribing physical cores with unbounded `-n auto` starves child Python processes under coverage tracing.
+- Fix: read the child's post-`execve` `VmHWM` from `/proc/self/status` in `test_runaway_output_does_not_exhaust_parent_memory`, and run full-suite pytest in `.github/workflows/ci.yml` and `scripts/preflight.py` with `-n auto --maxprocesses=6`.
+- Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
+- Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
@@ -4844,10 +5038,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: The address that `hachi serve` prints opened a page that looked signed in, while the gateway refused every request with 401.
   A second tab next to a signed-in one did the same.
 - Root cause: The page treated "no error yet" and "not allowed" like "all is well", and nothing looked at the 401.
-- Fix: `SignInGate` in `frontend/src/features/sign-in` shows the app only after the gateway has answered.
-  A 401 with the code `unauthorized` shows a form that says where the token is, and keeps an accepted token for the tab as before.
+- Fix: `SignInGate` in `frontend/src/features/sign-in` shows the app only after the gateway has answered a request that needs the token.
+  `PUBLIC_PATHS` in `frontend/src/lib/data/client.ts` names the requests that need none, because their answers say nothing about the token.
+  A 401 with the code `unauthorized` shows the form of `GatewayAuthGate`, which says where the token is, and keeps an accepted token for the tab as before.
   A second tab still asks for the token, because whether tabs may share it is an open security decision.
 - Avoid: Show a good state only after something confirmed it.
+  Add a new route that needs no token to `PUBLIC_PATHS` if the web UI calls it.
 - Locked by: `frontend/src/features/sign-in/SignInGate.test.tsx`.
 
 ### BB-450: The reports about sessions covered only the oldest one
@@ -4920,10 +5116,10 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: After a turn or a reload, your message in the web UI held the whole text of the attached file, with the warning for the model that surrounds it.
 - Root cause: The web UI only recognized the block of a picture.
-- Fix: `frontend/src/lib/data/domains/messageAttachments.ts` reads every block that the gateway writes, and the message shows your words and the names of the files.
+- Fix: `frontend/src/lib/data/domains/injectedAttachments.ts` reads every block that the gateway writes, and the message shows your words and the names of the files.
   It takes blocks only off the end of a message, so your own words stay even if they look like one.
-- Avoid: When the gateway changes what it adds to a message, change `splitSentMessage` with it.
-- Locked by: `messageAttachments.test.ts`.
+- Avoid: When the gateway changes what it adds to a message, change `extractInjectedAttachments` with it.
+- Locked by: `injectedAttachments.test.ts`.
 
 ### BB-456: The agent couldn't read past the start of a file, or read a PDF
 
@@ -4957,12 +5153,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   A tool card stayed at "working" after the answer was there, in 5 of 9 tries.
 - Root cause: `chat.ts` opened a stream for each message and gave each event to the last reply.
   When the answer to the request arrived first, the stream was closed or already belonged to the next message.
-- Fix: `chatTurns.ts` gives each event to the reply of its `turn_id`, and finds that reply by the message's key or by the answer to the request.
+- Fix: `chatTranscript.ts` gives each event to the reply of its `turn_id`, and finds that reply by the message's key or by the answer to the request.
   One stream per open conversation (`chatStream.ts`) stays open between messages, so late events still settle the tool cards.
   The answer to the request is the final text.
 - Avoid: Never apply an event to "the current message".
   Look up the message that the event names.
-- Locked by: `frontend/src/lib/data/domains/chatTurns.test.ts`, `frontend/src/lib/data/domains/chatStream.test.ts`, and `frontend/tests/chat-turns-on-page.test.tsx`.
+- Locked by: `frontend/src/lib/data/domains/chatTranscript.test.ts`, `frontend/src/lib/data/domains/chatStream.test.ts`, and `frontend/tests/chat-turns-on-page.test.tsx`.
 
 ### BB-460: A reload during an answer hid the question and the rest of the answer
 
@@ -4983,7 +5179,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A turn whose key this tab doesn't know gets its own question and answer, in the order in which the turns ran.
 - Avoid: A conversation can have several writers.
   Show what the gateway says happened, not only what this client did.
-- Locked by: `frontend/src/lib/data/domains/chatTurns.test.ts` and `frontend/tests/chat-turns-on-page.test.tsx`.
+- Locked by: `frontend/src/lib/data/domains/chatTranscript.test.ts` and `frontend/tests/chat-turns-on-page.test.tsx`.
 
 ### BB-462: Leaving a conversation during an answer lost the answer
 
@@ -6761,7 +6957,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `SessionStore.get_session_messages` names the tools of each answer, and `build_saved_events` makes a `tool.call.completed` event for each.
   The results of the tools aren't saved, so these cards have no details, and in the web chat a card that is already there keeps its own.
 - Avoid: When a live event shows something new, check that the saved conversation shows it too.
-- Locked by: `test_a_saved_conversation_shows_the_tools_of_each_answer`, `chatTurns.test.ts` (shows the tools of an answer).
+- Locked by: `test_a_saved_conversation_shows_the_tools_of_each_answer`, `chatTranscript.test.ts` (shows the tools of an answer).
 
 ### BB-643: Advice that doesn't help in a chat app
 
@@ -8090,7 +8286,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: `OpenAICompatibleClient._adapt_messages` kept only the text of a message and of a tool result.
   The tests of `view_image` checked what the tool returns, and not what the provider gets.
   A chat that began with another provider and went on with Claude sent it a picture in a format that it refuses.
-- Fix: `to_openai_messages` in `core/llm/_pictures.py` puts the pictures in a user message after the tool results, because a tool message can hold only text there.
+- Fix: `adapt_user_blocks` in `core/llm/_message_adapt.py` puts the pictures in a user message after the tool results, because a tool message can hold only text there.
   `to_claude_content` converts the other way.
   When a provider refuses a request with a new picture, the client asks again without it, and the model reads that it can't see the picture.
 - Avoid: When a client leaves out something that it can't send, tell the model.

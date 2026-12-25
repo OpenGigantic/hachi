@@ -23,7 +23,7 @@ from hachi.core.security import ip_is_public
 from hachi.core.sessions import RESUMED_TASK
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from hachi.core.agent._turn_context import TurnContext
     from hachi.core.llm import (
@@ -72,6 +72,11 @@ class Cap:
         """The setting that changes this cap."""
         return f"limits.max_{self.period}_{'cost_usd' if self.unit == 'cost' else 'tokens'}"
 
+    @property
+    def can_be_passed(self) -> bool:
+        """Whether a person can let the running turn go on over this cap."""
+        return self.period == "turn" and self.unit == "cost"
+
 
 @dataclass(frozen=True, slots=True)
 class CallEstimate:
@@ -95,10 +100,17 @@ class CallEstimate:
 
 @dataclass(frozen=True, slots=True)
 class Refusal:
-    """Why the loop doesn't send a call. ``status`` tells the caps from the safety ceiling."""
+    """Why the loop doesn't send a call.
+
+    Attributes:
+        reason: The reason, for the user.
+        status: Tells the caps from the safety ceiling.
+        can_be_passed: Whether a person can let the turn go on in spite of it.
+    """
 
     reason: str
     status: Literal["cap", "safety_ceiling"] = "cap"
+    can_be_passed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,7 +225,9 @@ def review_call(
     # An unconfigured client sends nothing; let it explain how to set up a provider.
     if not any(cap.limit > 0 for cap in caps) or isinstance(client, UnconfiguredLLMClient):
         return CallReview()
-    model, address = str(getattr(client, "model", "unknown")), str(getattr(client, "base_url", ""))
+    # After a failover, ``model`` names the fallback, and the next call asks the first one again.
+    model = str(getattr(client, "first_model", None) or getattr(client, "model", "unknown"))
+    address = str(getattr(client, "base_url", ""))
     if asked is not None and asked.model:
         model, address = asked.model, asked.address
     input_tokens = estimate_input_tokens(**request)
@@ -222,9 +236,8 @@ def review_call(
         int(getattr(client, "max_tokens", 0) or 0),
         known_pricing(model, scope.registry, input_tokens),
     )
-    reason = crossed_cap_reason(caps, estimate)
     return CallReview(
-        refusal=Refusal(reason) if reason else None,
+        refusal=judge_caps(caps, lambda chosen: crossed_cap_reason(chosen, estimate)),
         warning=unenforced_cap_warning(caps, estimate, model, address),
     )
 
@@ -312,6 +325,23 @@ def estimate_call(
         input_cost = input_tokens * input_price * max(1.0, cache_write)
         cost_usd = (input_cost + output_tokens * output_price) / 1_000_000
     return CallEstimate(input_tokens, output_tokens, cost_usd)
+
+
+def judge_caps(
+    caps: Sequence[Cap], find_reason: Callable[[Sequence[Cap]], str | None]
+) -> Refusal | None:
+    """Return why *caps* refuse to go on, or None.
+
+    The caps that nobody can pass come first, so a person is never asked in vain.
+
+    Args:
+        caps: The session, turn, and daily caps.
+        find_reason: Returns why some caps refuse, or None.
+    """
+    if reason := find_reason([cap for cap in caps if not cap.can_be_passed]):
+        return Refusal(reason)
+    reason = find_reason(caps)
+    return Refusal(reason, can_be_passed=True) if reason else None
 
 
 def reached_cap_reason(caps: Iterable[Cap]) -> str | None:

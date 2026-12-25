@@ -3,24 +3,34 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import functools
 import json
 import time
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent._spend_guard import Refusal, judge_caps, reached_cap_reason
+from hachi.core.agent._tool_results import TOOL_THREAD_PREFIX
 from hachi.core.agent._tool_time import ToolTime, tool_time
 from hachi.core.llm import current_stops, record_late_spend, stop_requested, stoppable_by
-from hachi.core.security import commands_end_when, tool_approvals
+from hachi.core.security import (
+    AskBeforePolicy,
+    check_tool_ask_before,
+    commands_end_when,
+    confirm_spend_over_threshold,
+    tool_approvals,
+)
 
 if TYPE_CHECKING:
     import threading
     from collections.abc import Callable, Sequence
     from typing import Protocol
 
+    from hachi.core.agent._spend_guard import Cap
     from hachi.core.agent._turn_context import TurnContext
     from hachi.core.llm import CostTracker, ToolCall
     from hachi.core.memory import MemoryChanges
-    from hachi.core.security import TurnApprovals
+    from hachi.core.security import ActionApprover, TurnApprovals
 
     class _LoopGuardConfig(Protocol):
         max_tool_calls_per_turn: int
@@ -29,6 +39,8 @@ if TYPE_CHECKING:
         _wall_deadline: float | None
         _current_turn_context: TurnContext | None
         cost_tracker: CostTracker | None
+
+        def _all_caps(self) -> tuple[Cap, ...]: ...
 
 
 DEFAULT_MAX_TOOL_CALLS_PER_TURN = 100
@@ -53,6 +65,90 @@ _USE_THE_FILES = frozenset(
 )
 
 ToolOutcome = tuple[Any, bool, Any]
+
+
+class AskBeforeGuard:
+    """Enforce ``[permissions.ask_before]`` confirmations for tools and per-turn spend."""
+
+    def __init__(
+        self,
+        policy: AskBeforePolicy | None,
+        approver: ActionApprover | None,
+    ) -> None:
+        self._policy = policy
+        self._approver = approver
+        self._turn_spend_approved: bool = False
+
+    def reset_turn(self) -> None:
+        """Reset per-turn confirmation state at the start of each ``run()``."""
+        if self._policy is not None:
+            self._turn_spend_approved = False
+
+    def check_tool(self, tool_call: ToolCall) -> str | None:
+        """Return a denial message if *tool_call* is blocked by ``ask_before``, else ``None``."""
+        return check_tool_ask_before(self._policy, self._approver, tool_call.name, tool_call.input)
+
+    def cost_cap(self, limit: float) -> float:
+        """Return the turn's cost cap, or 0 for none once the turn may go on over it."""
+        is_off = self._policy is not None and not self._policy.spend_over_threshold
+        return 0.0 if is_off or self._turn_spend_approved else limit
+
+    def ask_to_go_on(self, loop: _LoopGuardConfig, refusal: Refusal | None) -> Refusal | None:
+        """Return why the turn must stop, or None if a person lets it go on over its cost cap.
+
+        Nobody is asked while a cap of the session or of the day stops the turn in any case.
+        The wait for the answer doesn't count toward the turn's time.
+        """
+        if refusal is None or not refusal.can_be_passed or self._policy is None:
+            return refusal
+        reached = judge_caps(loop._all_caps(), reached_cap_reason)
+        if reached and not reached.can_be_passed:
+            return reached
+        asked_at = time.monotonic()
+        turn = loop._current_turn_context
+        reason = self.confirm_turn_budget(
+            refusal.reason, turn.approvals if turn else None, loop._cancel_event
+        )
+        if loop._wall_deadline is not None:
+            loop._wall_deadline += time.monotonic() - asked_at
+        return Refusal(reason) if reason else None
+
+    def confirm_turn_budget(
+        self,
+        turn_budget_reason: str,
+        approvals: TurnApprovals | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> str | None:
+        """Ask whether the turn may go on over its cost cap.
+
+        The question runs on a thread of its own, so that a Stop ends the wait for an answer.
+
+        Args:
+            turn_budget_reason: Why the cap stops the turn.
+            approvals: Asks the person behind the turn, if there is one.
+            cancel_event: Is set when a person stops the turn.
+
+        Returns:
+            Why the turn must stop, or None if it may go on.
+        """
+        if self._turn_spend_approved:
+            return None
+        pool = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix=TOOL_THREAD_PREFIX)
+        with tool_approvals(approvals):
+            answer = pool.submit(
+                contextvars.copy_context().run,
+                confirm_spend_over_threshold,
+                self._policy,
+                self._approver,
+                turn_budget_reason=turn_budget_reason,
+                is_cost_limit=True,
+            )
+        pool.shutdown(wait=False)
+        while not concurrent.futures.wait([answer], timeout=_WAIT_SLICE_SECONDS).done:
+            if _is_stopped(cancel_event):
+                return turn_budget_reason
+        self._turn_spend_approved, reason = answer.result()
+        return None if self._turn_spend_approved else reason
 
 
 def _resolved_error_future(message: str) -> concurrent.futures.Future[ToolOutcome]:
@@ -106,7 +202,7 @@ class TurnToolGuard:
         self._max_tool_calls = max_tool_calls
         self._max_identical_repeats = max_identical_repeats
         self._cancel_event = cancel_event
-        self._wall_deadline = wall_deadline
+        self.wall_deadline = wall_deadline
         self._per_tool_timeout = per_tool_timeout
         self._calls_in_turn = 0
         self._last_signature: tuple[str, str] | None = None
@@ -141,7 +237,7 @@ class TurnToolGuard:
         limit = self._limits.get(future) or self._new_limit()
         start = self._waiting.pop(future, None)
         is_over = _is_stopped(self._cancel_event) or (
-            self._wall_deadline is not None and time.monotonic() >= self._wall_deadline
+            self.wall_deadline is not None and time.monotonic() >= self.wall_deadline
         )
         if start is not None and not is_over:
             future = start()
@@ -164,7 +260,7 @@ class TurnToolGuard:
             record_late_spend(tracker)
 
     def _new_limit(self) -> ToolTime:
-        return ToolTime(self._per_tool_timeout, self._wall_deadline)
+        return ToolTime(self._per_tool_timeout, self.wall_deadline)
 
     def _rejection_reason(self, tool_call: ToolCall) -> str | None:
         if self._max_tool_calls > 0 and self._calls_in_turn >= self._max_tool_calls:

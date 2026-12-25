@@ -13,7 +13,7 @@ if TYPE_CHECKING:
         get_approval_registry,
     )
     from hachi.core.security._archive_safety import ArchiveSecurityError, safe_extract
-    from hachi.core.security._ask_before import AskBefore
+    from hachi.core.security._ask_before import AskBeforePolicy
     from hachi.core.security._bounded_store import (
         SECRET_STORE_TIMEOUT_S,
         SecretStoreTimeoutError,
@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from hachi.core.security._memory_guard import scan
     from hachi.core.security._net_guard import (
         ValidationResult,
+        fetch_pinned_bytes,
         ip_is_public,
         pin_url_candidates,
         pin_url_to_resolved_ip,
@@ -69,6 +70,10 @@ if TYPE_CHECKING:
         require_one_item,
         set_permissions_tier,
         write_permissions,
+    )
+    from hachi.core.security._policy_wiring import (
+        check_tool_ask_before,
+        confirm_spend_over_threshold,
     )
     from hachi.core.security._process_containment import commands_end_when, run_contained
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
@@ -123,7 +128,7 @@ _EXPORTS = {
     "RegistryApprover": "_approvals",
     "get_approval_registry": "_approvals",
     "ArchiveSecurityError": "_archive_safety",
-    "AskBefore": "_ask_before",
+    "AskBeforePolicy": "_ask_before",
     "safe_extract": "_archive_safety",
     "SECRET_STORE_TIMEOUT_S": "_bounded_store",
     "SecretStoreTimeoutError": "_bounded_store",
@@ -138,6 +143,7 @@ _EXPORTS = {
     "write_dotenv_value": "_dotenv_store",
     "scan": "_memory_guard",
     "ValidationResult": "_net_guard",
+    "fetch_pinned_bytes": "_net_guard",
     "ip_is_public": "_net_guard",
     "pin_url_candidates": "_net_guard",
     "pin_url_to_resolved_ip": "_net_guard",
@@ -167,6 +173,8 @@ _EXPORTS = {
     "set_permissions_tier": "_permissions_file",
     "write_permissions": "_permissions_file",
     "commands_end_when": "_process_containment",
+    "check_tool_ask_before": "_policy_wiring",
+    "confirm_spend_over_threshold": "_policy_wiring",
     "run_contained": "_process_containment",
     "OutboundRateLimiter": "_rate_limit",
     "RateLimiter": "_rate_limit",
@@ -216,7 +224,7 @@ __all__ = [
     "UNTRUSTED_MARK",
     "ActionApprover",
     "ArchiveSecurityError",
-    "AskBefore",
+    "AskBeforePolicy",
     "CredentialVault",
     "GrantError",
     "GrantKind",
@@ -247,13 +255,16 @@ __all__ = [
     "blocked_folder_in",
     "build_session_permissions",
     "check_secret_readable",
+    "check_tool_ask_before",
     "command_words",
     "commands_end_when",
+    "confirm_spend_over_threshold",
     "container_backend_available",
     "create_default_secret_store",
     "create_sandbox_backend",
     "delete_each",
     "describe_access",
+    "fetch_pinned_bytes",
     "find_closed_stores",
     "generate_permissions_og",
     "get_approval_registry",

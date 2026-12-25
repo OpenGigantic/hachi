@@ -1,4 +1,6 @@
 .root {
+  /* The floating card's width; the conversation makes room for it on wide screens. */
+  --aside-width: 20rem;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -7,10 +9,11 @@
 .header {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-2);
   border-bottom: 0.5px solid var(--hachi-line);
   position: relative;
-  padding: 0 32px;
+  /* 16px on the right lines the header's last control up with the floating card. */
+  padding: 0 var(--space-4) 0 var(--space-6);
   height: 68px;
   flex-shrink: 0;
 }
@@ -26,8 +29,10 @@
   align-items: center;
   gap: 5px;
   max-width: min(20rem, 100%);
-  min-height: calc(var(--space-7) - var(--space-1));
-  padding: 4px 8px;
+  /* One 36px height for every control in the header, so they line up. */
+  min-height: calc(var(--space-6) + var(--space-1));
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
   cursor: pointer;
   font: inherit;
   font-size: 16px;
@@ -56,11 +61,33 @@
   transform: none;
 }
 
-.statusText {
+.newChat {
   margin-left: auto;
   flex-shrink: 0;
-  font: var(--text-small);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: calc(var(--space-6) + var(--space-1));
+  padding: 0 var(--space-4) 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--hachi-surface);
   color: var(--hachi-muted);
+  font: var(--weight-medium) var(--type-small-size) / var(--type-small-lh) var(--font-body);
+  cursor: pointer;
+  transition:
+    background var(--transition),
+    color var(--transition);
+}
+
+.newChat:hover {
+  background: var(--hachi-cream);
+  color: var(--hachi-ink);
+}
+
+.headerActions {
+  display: flex;
+  flex-shrink: 0;
 }
 
 .pastBanner {
@@ -89,12 +116,61 @@
   flex: 1;
   min-height: 0;
   position: relative;
+  /* The card slides past the right edge; clipped here, it never widens the page. */
+  overflow-x: clip;
+}
+
+/* Floats over the transcript's right side, below the header and above the message bar.
+   Only the card takes clicks, so the transcript stays usable beside and below it. */
+.aside {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-4);
+  bottom: var(--space-3);
+  z-index: 2;
+  width: var(--aside-width);
+  max-width: calc(100% - 2 * var(--space-4));
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  /* Slides in from the right edge like a drawer, as the conversation makes room. */
+  transition:
+    transform var(--dur-slow) var(--ease),
+    opacity var(--dur-slow) var(--ease);
+}
+
+.aside > * {
+  pointer-events: auto;
+}
+
+.aside[data-shown="false"] {
+  transform: translateX(calc(100% + var(--space-4)));
+  opacity: 0;
+}
+
+.aside[data-shown="false"] > * {
+  pointer-events: none;
 }
 
 .scrollArea {
   height: 100%;
   overflow: auto;
   padding: 28px 0;
+  transition: margin-right var(--dur-slow) var(--ease);
+}
+
+.composerSlot {
+  flex-shrink: 0;
+  transition: margin-right var(--dur-slow) var(--ease);
+}
+
+/* With the card open on a wide screen, the transcript and the message bar end a gap
+   before it and center in what's left. Narrower, there's no room, and it floats over. */
+@media (min-width: 1200px) {
+  .withAside .scrollArea,
+  .withAside .composerSlot {
+    margin-right: calc(var(--aside-width) + 2 * var(--space-4));
+  }
 }
 
 .transcriptColumn {
@@ -158,21 +234,11 @@
 }
 
 @media (max-width: 767px) {
-  .header {
-    padding: 0 16px;
-    height: auto;
-    min-height: 56px;
-    flex-wrap: wrap;
-    padding-top: 10px;
-    padding-bottom: 10px;
-    gap: 8px;
-  }
-
   .transcriptColumn {
     padding: 0 16px;
   }
 
-  /* Leave space for the session title and status at the top of a short phone. */
+  /* Keeps the welcome and its starters on a short phone's screen. */
   .welcome {
     padding-block: var(--space-3);
   }

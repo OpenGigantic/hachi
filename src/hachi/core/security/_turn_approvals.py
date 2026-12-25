@@ -3,7 +3,8 @@
 A gateway session can run turns that nobody watches: a schedule, a resumed run, or an API
 client without an approval screen. So a turn has nobody to ask unless whoever starts it
 says otherwise with :func:`person_attached`. Sub-agents run their own loop without the
-turn's approvals, so they are refused at once as well.
+turn's approvals, so they are refused at once as well. A request from outside of a turn
+waits for an answer in the approval registry.
 """
 
 from __future__ import annotations
@@ -33,14 +34,16 @@ from hachi.core.security._permissions import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
-    from hachi.core.security._ask_before import AskBefore
     from hachi.core.security._permissions import PermissionGate
 
 APPROVAL_TIMEOUT_SECONDS = 180.0
 _TURN_ENDED = "the turn ended before anyone approved"
 
 _person_attached: ContextVar[bool] = ContextVar("hachi.person_attached", default=False)
-_active: ContextVar[TurnApprovals | None] = ContextVar("hachi.turn_approvals", default=None)
+_OUTSIDE_A_TURN = "outside of a turn"
+_active: ContextVar[TurnApprovals | str | None] = ContextVar(
+    "hachi.turn_approvals", default=_OUTSIDE_A_TURN
+)
 
 
 @contextlib.contextmanager
@@ -118,37 +121,44 @@ def tool_approvals(approvals: TurnApprovals | None) -> Iterator[None]:
         _active.reset(token)
 
 
-class SessionApprover:
+class SessionApprover(RegistryApprover):
     """Ask through the turn that is running, and refuse when it has nobody to ask."""
 
     def __init__(
-        self, approver: RegistryApprover, tier: str, ask_before: AskBefore | None = None
+        self,
+        emit: Callable[[str, dict[str, Any]], None],
+        timeout: float,
+        session_id: str,
+        policy: PolicyApprover,
     ) -> None:
         """Create the approver of a gateway session.
 
         Args:
-            approver: Parks the session's requests in the approval registry.
-            tier: The permission tier, which decides when there is nobody to ask.
-            ask_before: The user's switches for what needs approval in every tier.
+            emit: Receives the ``permission.requested`` and ``permission.decided`` events.
+            timeout: Seconds a request waits in the registry before it counts as denied.
+            session_id: The gateway session that the requests belong to.
+            policy: Decides what needs no approval, and when there is nobody to ask.
         """
-        self._approver = approver
-        self._policy = PolicyApprover(tier, ask_before)
+        super().__init__(get_approval_registry(), emit, timeout, session_id)
+        self._policy = policy
 
     def can_ask(self) -> bool:
         """Return whether the tool on this thread belongs to a turn with a person."""
-        return _active.get() is not None
+        return isinstance(_active.get(), TurnApprovals)
 
     def decide(self, request: PermissionRequest) -> PermissionDecision:
         """Ask the person behind the running turn to decide *request*."""
         turn = _active.get()
-        if turn is None:
+        if not isinstance(turn, TurnApprovals):
             return PermissionDecision(action="deny", rationale="nobody can approve this turn")
         return turn.ask(request)
 
     def require(self, action: str, summary: str, detail: str = "") -> tuple[bool, str]:
         """Ask for a destructive action, as :class:`ActionApprover` describes."""
-        if self._policy.allows(action) or not self.can_ask():
+        if self._policy.is_final(action) or _active.get() is None:
             return self._policy.require(action, summary, detail)
+        if not self.can_ask():
+            return super().require(action, summary, detail)
         decision = self.decide(action_request(action, summary, detail))
         approved = decision.action != "deny"
         return approved, decision.rationale or ("approved" if approved else "denied")
@@ -159,7 +169,7 @@ class SessionApprover:
         if not _person_attached.get():
             yield None
             return
-        approvals = TurnApprovals(self._approver)
+        approvals = TurnApprovals(self)
         try:
             yield approvals
         finally:
@@ -214,11 +224,15 @@ def build_session_permissions(
     if handler is not None:
         return InteractivePermissionGate(gate, handler, emit), HandlerApprover(handler, emit)
     switches = gate.ask_before
-    asks = gate.tier == "guided" or (gate.tier == "unrestricted" and switches.is_on)
-    if session_id is None or not asks:
-        return gate, PolicyApprover(gate.tier, switches)
-    registry_approver = RegistryApprover(get_approval_registry(), emit, timeout, session_id)
-    approver = SessionApprover(registry_approver, gate.tier, switches)
-    asking_gate = InteractivePermissionGate if gate.tier == "guided" else SwitchGate
+    policy = PolicyApprover(gate.tier, switches)
+    if session_id is None:
+        return gate, policy
+    approver = SessionApprover(emit, timeout, session_id, policy)
+    if gate.tier == "guided":
+        asking_gate = InteractivePermissionGate
+    elif gate.tier == "unrestricted" and switches.covers_actions:
+        asking_gate = SwitchGate
+    else:
+        return gate, approver
     # The registry approver announces each request, so the gate gets no emitter of its own.
     return asking_gate(gate, approver.decide, attended=approver.can_ask), approver

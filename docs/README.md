@@ -18,6 +18,7 @@ Start with the [README](../README.md) for what Hachi is and how to install it.
 - [Benchmark](reference/benchmark.md): how the `.og` token-savings number is measured.
 - [Memory recall benchmark](reference/memory-benchmark.md): how well each memory backend finds what Hachi stored, with the current results.
 - [Long-term memory benchmark](reference/long-term-memory-benchmark.md): whether Hachi remembers what people said in earlier sessions, compared with simpler memories.
+- [Product baseline](reference/product-baseline.md): measured 0.4.0 setup, eval, skill, memory, gate, and test baselines.
 - [`.og` security](reference/og-security.md): the trust tiers for skill files.
 - [Normative spec](../spec/og-spec-v1.0.md) and its [conformance fixtures](../spec/conformance/README.md): the machine-checked definition of the format.
 

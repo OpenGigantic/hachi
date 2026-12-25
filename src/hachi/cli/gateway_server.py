@@ -86,13 +86,15 @@ def _gateway_readiness_probe() -> tuple[bool, list[str], dict[str, str]]:
 
     # --- 3. Provider API key resolvable (no live API call) ---
     try:
+        from hachi.core.config import provider_requires_api_key
+
         cfg = load_usable_config()
         kind = (getattr(cfg.provider, "kind", None) or "anthropic").strip().lower()
-        _keyless = {"ollama"}
-        if kind in _keyless:
+        api_key_env = getattr(cfg.provider, "api_key_env", None)
+        base_url = getattr(cfg.provider, "base_url", None)
+        if not provider_requires_api_key(kind, base_url=base_url, api_key_env=api_key_env):
             checks["provider_configured"] = f"ok (keyless: {kind})"
         else:
-            api_key_env = getattr(cfg.provider, "api_key_env", None)
             env_name = api_key_env or default_api_key_env_for(kind) or ""
             resolved = read_env(env_name) if env_name else None
             if not resolved and env_name:

@@ -14,9 +14,11 @@ from hachi.core.agent import read_ending
 from hachi.core.config import DEFAULT_MODEL, edit_settings_document
 from hachi.gateway._running_turns import RunningTurns
 from hachi.gateway._saved_events import build_saved_events
+from hachi.gateway._session_lifecycle import SessionLifecycleState
 from hachi.gateway._session_ownership import OwnerAccess
 from hachi.gateway._startup import GatewayStartup, startup_timeout_seconds
 from hachi.gateway.turn_endings import ending_fields
+from hachi.gateway.turns import ChatHandler, TurnRequest
 
 if TYPE_CHECKING:
     from hachi.core.llm import Message
@@ -143,7 +145,7 @@ class GatewayControlPlane:
         ) = None,
         on_connect: Callable[[str, ConnectRequest], None] | None = None,
         on_disconnect: Callable[[str], None] | None = None,
-        on_chat: Callable[[str, str], str] | None = None,
+        on_chat: ChatHandler | None = None,
         read_events: Callable[[str, int, int], list[GatewayEvent]] | None = None,
         get_session_state: Callable[[str], dict[str, Any]] | None = None,
         get_recent_sessions: Callable[[int], list[dict[str, Any]]] | None = None,
@@ -298,11 +300,16 @@ class GatewayControlPlane:
         self._connections: dict[str, dict[str, Any]] = {}
         self._api_sessions: dict[str, str] = {}  # session_key -> session_id (facade sessions)
         self._connections_lock = threading.Lock()
+        self._lifecycle = SessionLifecycleState()
         self._max_active_sessions = max(1, max_active_sessions)
         self.max_prompt_chars = max(1, max_prompt_chars)
         self.job_queue: JobQueue | None = None
         self._wake_queue_provider: Callable[[], JobQueue | None] | None = None
         self._wake_cleanup: Callable[[], None] | None = None
+
+    def set_idle_session_ttl(self, seconds: float) -> None:
+        """Configure idle session eviction TTL in seconds (0 disables TTL eviction)."""
+        self._lifecycle.idle_ttl_seconds = max(0.0, float(seconds))
 
     def set_wake_queue_provider(
         self, provider: Callable[[], JobQueue | None], cleanup: Callable[[], None]
@@ -403,6 +410,8 @@ class GatewayControlPlane:
 
         session_id = str(uuid.uuid4())
         sessions = self.saved_sessions
+        if sessions is None:
+            self._evict_idle_sessions()
         with sessions.place(session_id) if sessions else nullcontext(), self._connections_lock:
             if len(self._connections) >= self._max_active_sessions:
                 raise GatewayProtocolError(
@@ -416,6 +425,7 @@ class GatewayControlPlane:
                 # Store owner hash at creation time; None means no-auth / legacy.
                 "owner_token_hash": None,
             }
+            self._lifecycle.touch(session_id)
 
         if self._on_connect is not None:
             try:
@@ -425,6 +435,7 @@ class GatewayControlPlane:
                 # slot so repeated failed connects don't exhaust max_active_sessions.
                 with self._connections_lock:
                     self._connections.pop(session_id, None)
+                self._lifecycle.forget(session_id)
                 raise
 
         response = ConnectResponse(
@@ -457,6 +468,14 @@ class GatewayControlPlane:
             "protocol_version": response.protocol_version,
             "server_capabilities": list(response.server_capabilities),
         }
+
+    def _evict_idle_sessions(self) -> None:
+        """Close the sessions that were idle for too long. Saved chats rest instead."""
+        with self._connections_lock:
+            evicted = self._lifecycle.pop_expired_idle_sessions(
+                self._connections, self._api_sessions
+            )
+        self._lifecycle.finish_eviction(evicted, self._on_disconnect, self._owners.evict)
 
     def set_owner_access(self, access: OwnerAccess) -> None:
         """Attach durable session ownership callbacks for persistence across restarts."""
@@ -500,7 +519,9 @@ class GatewayControlPlane:
             record = self._connections.get(session_id)
         return self._owners.read(session_id, record)
 
-    def send_message(self, *, session_id: str, prompt: str) -> dict[str, Any]:
+    def send_message(
+        self, *, session_id: str, prompt: str, turn: TurnRequest | None = None
+    ) -> dict[str, Any]:
         if self._on_chat is None:
             raise GatewayUnavailableError("chat runtime is not attached")
 
@@ -509,25 +530,21 @@ class GatewayControlPlane:
         if not normalized_session_id:
             raise GatewayProtocolError("session_id is required")
         with self._connections_lock:
-            if normalized_session_id in self._connections:  # The one used last comes last.
+            known_live = normalized_session_id in self._connections
+            if known_live:  # The one used last comes last.
                 used = self._connections.pop(normalized_session_id)
                 self._connections[normalized_session_id] = used
-            else:
-                # Distinguish a known-but-expired session (has history in SQLite)
-                # from a garbage id so the frontend can recover gracefully.
-                # The messages route resumes a session that can carry on before it gets
-                # here, so this one can't: the caller has to create a new session.
-                _known_in_db = self._is_session_in_store(normalized_session_id)
-                raise (
-                    SessionExpiredError(normalized_session_id)
-                    if _known_in_db
-                    else (
-                        GatewayProtocolError(
-                            f"Unknown session_id '{normalized_session_id}'",
-                            code="unknown_session",
-                        )
-                    )
+        if not known_live:
+            # The messages route resumes a session that can carry on before it gets here,
+            # so a known one can't: the caller has to create a new session.
+            _known_in_db = self._is_session_in_store(normalized_session_id)
+            raise (
+                SessionExpiredError(normalized_session_id)
+                if _known_in_db
+                else GatewayProtocolError(
+                    f"Unknown session_id '{normalized_session_id}'", code="unknown_session"
                 )
+            )
         if not normalized_prompt:
             raise GatewayProtocolError("prompt is required")
         if len(prompt) > self.max_prompt_chars:
@@ -536,7 +553,8 @@ class GatewayControlPlane:
             )
 
         req = ChatRequest(session_id=normalized_session_id, prompt=normalized_prompt)
-        result = self._on_chat(req.session_id, req.prompt)
+        with self._lifecycle.track_turn(normalized_session_id):
+            result = self._on_chat(req.session_id, req.prompt, turn=turn)
         response = ChatResponse(
             session_id=req.session_id,
             response=result,
@@ -562,21 +580,22 @@ class GatewayControlPlane:
                 caller context) leaves the session ownerless, matching legacy
                 behavior.
         """
-        with self._connections_lock:
-            session_id = self._api_sessions.get(session_key)
-            known = bool(session_id and session_id in self._connections)
-        if session_id and not known and self.saved_sessions is not None:  # It can rest (BB-702).
-            self.saved_sessions.resume(session_id, owner_token_hash)
-            known = self.saved_sessions.is_live(session_id)
-        if not known:
-            created = self.create_session(client_id=f"api:{session_key}", surface="api")
-            session_id = created["session_id"]
+        with self._lifecycle.key_lock(session_key):
             with self._connections_lock:
-                self._api_sessions[session_key] = session_id
-            # Stamp ownership immediately, mirroring the /sessions create route;
-            # the sessions of channel senders must not be ownerless.
-            if owner_token_hash is not None:
-                self.set_session_owner(session_id, owner_token_hash)
+                session_id = self._api_sessions.get(session_key)
+                known = bool(session_id and session_id in self._connections)
+            if session_id and not known and self.saved_sessions is not None:
+                self.saved_sessions.resume(session_id, owner_token_hash)  # It can rest (BB-702).
+                known = self.saved_sessions.is_live(session_id)
+            if not known:
+                created = self.create_session(client_id=f"api:{session_key}", surface="api")
+                session_id = created["session_id"]
+                with self._connections_lock:
+                    self._api_sessions[session_key] = session_id
+                # Stamp ownership immediately, mirroring the /sessions create route;
+                # the sessions of channel senders must not be ownerless.
+                if owner_token_hash is not None:
+                    self.set_session_owner(session_id, owner_token_hash)
         assert session_id is not None, "session_id must be set after get_or_create_session"
         return session_id
 
@@ -601,7 +620,7 @@ class GatewayControlPlane:
                 identity instead of staying ownerless.
         """
         session_id = self.get_or_create_session(session_key, owner_token_hash=owner_token_hash)
-        with self.running_turns.answer({session_id}, None):  # A chat that answers doesn't rest.
+        with self.running_turns.answer({session_id}):  # A chat that answers doesn't rest.
             if self.saved_sessions is not None:
                 self.saved_sessions.resume(session_id, owner_token_hash)
             return self.send_message(session_id=session_id, prompt=prompt)
@@ -623,6 +642,7 @@ class GatewayControlPlane:
                     del self._api_sessions[k]
         if was_live and self._on_disconnect is not None:
             self._on_disconnect(normalized_session_id)
+        self._lifecycle.forget(normalized_session_id)
         self._owners.evict(normalized_session_id)
 
         # Also remove the persisted record so the conversation disappears from the

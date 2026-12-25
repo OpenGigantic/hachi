@@ -3,13 +3,14 @@
 The tier is in the permissions file, next to the rules it governs, and in settings.toml,
 where people look for a setting. Hachi writes both. When a hand edit makes them disagree,
 nobody can tell which one the user meant, so the strictest applies and Hachi says so
-(BB-369).
+(BB-369). A missing permissions file names no tier, so settings.toml decides alone, and the
+next session writes the file again.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
 
 from pydantic import ValidationError
 
@@ -17,15 +18,17 @@ from hachi.core.config._first_start import _read_table
 from hachi.core.config._loader import read_env
 from hachi.core.config._paths import get_hachi_paths
 from hachi.core.config._saved_settings import write_tier_setting
-from hachi.core.config._settings import PermissionsSettings
+from hachi.core.config._settings import PermissionsSettings, PermissionTier
 from hachi.core.config._settings_problems import SettingsFileError
 from hachi.core.security import (
-    AskBefore,
+    AskBeforePolicy,
     PermissionGate,
+    generate_permissions_og,
     lock_permissions,
     read_permissions_tier,
     require_one_item,
     set_permissions_tier,
+    write_permissions,
 )
 
 if TYPE_CHECKING:
@@ -48,10 +51,12 @@ class PermissionsInForce:
     Attributes:
         gate: The gate that enforces them.
         notice: What to tell the user when the places that name a tier disagree, or None.
+        is_unset: Whether there is no permissions file, and the settings name no tier either.
     """
 
     gate: PermissionGate
     notice: str | None = None
+    is_unset: bool = False
 
     @property
     def tier(self) -> str:
@@ -91,14 +96,41 @@ def permissions_in_force(
     file = _read_file_source(path)
 
     limits = [source.tier for source in (settings, environment) if source.speaks]
+    is_missing = file.problem == _MISSING
+    if file.problem and not (is_missing and settings.tier):
+        limits.append("")  # An unreadable file, or no file and no setting, means sandbox.
     gate = PermissionGate(path, at_most=limits, asks=_read_switches(paths))
     sources = [source for source in (settings, environment, file) if source.speaks]
     if all(source.tier == gate.tier for source in sources if source.problem != _MISSING):
-        # A missing file is the sandbox tier too, so it disagrees only with a looser setting.
-        return PermissionsInForce(gate)
-    return PermissionsInForce(
-        gate, f"{_describe(sources, gate.tier)} {_advise(sources, gate.tier)}"
-    )
+        return PermissionsInForce(gate, is_unset=is_missing and not settings.speaks)
+    notice = f"{_describe(sources, gate.tier)} {_advise(sources, gate.tier)}"
+    return PermissionsInForce(gate, notice, is_missing and not settings.speaks)
+
+
+def write_missing_permissions(
+    permissions_file: Path | None = None, paths: HachiPaths | None = None
+) -> None:
+    """Write the permissions file if there is none, for the tier that settings.toml names.
+
+    On a home where setup never ran and the settings name no tier, that is the default tier.
+    Call this before anything else writes settings.toml.
+
+    Args:
+        permissions_file: The permissions file, if it isn't the one in *paths*.
+        paths: The Hachi folders to use. Defaults to the platform folders.
+    """
+    paths = paths or get_hachi_paths()
+    path = permissions_file or paths.permissions_file
+    if path.exists():
+        return
+    settings = _read_settings_source(paths)
+    is_new_home = not settings.speaks and not paths.onboarding_state_file.exists()
+    tier = PermissionsSettings().tier if is_new_home else settings.tier
+    if tier not in get_args(PermissionTier):
+        return
+    with lock_permissions(path):
+        if not path.exists():  # Another program may have been first.
+            write_permissions(path, generate_permissions_og(tier))
 
 
 def read_folder_answer(answer: object) -> list[str] | None:
@@ -149,14 +181,14 @@ def save_permission_tier(
     return change
 
 
-def _read_switches(paths: HachiPaths) -> AskBefore:
+def _read_switches(paths: HachiPaths) -> AskBeforePolicy:
     """Return the saved switches, which are on unless the settings clearly turn them off."""
     try:
         permissions = _read_table(paths.global_config_toml).get("permissions", {})
         saved = PermissionsSettings.model_validate(permissions).ask_before
     except (SettingsFileError, ValidationError):
-        return AskBefore(sending=True, deleting=True)
-    return AskBefore(sending=saved.network_egress, deleting=saved.delete_files)
+        return AskBeforePolicy()
+    return AskBeforePolicy(saved.spend_over_threshold, saved.network_egress, saved.delete_files)
 
 
 def _read_settings_source(paths: HachiPaths) -> _Source:

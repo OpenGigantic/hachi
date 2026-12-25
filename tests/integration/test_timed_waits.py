@@ -208,7 +208,6 @@ def test_a_task_without_a_wake_says_when_it_goes_on(gateway: Gateway) -> None:
 @pytest.mark.parametrize(
     ("wait", "saved_as"),
     [
-        ({"wait_kind": "user", "wait_key": 42}, ("user", "42")),
         ({"wait_kind": "event", "wait_key": {"id": 1}}, ("event", '{"id": 1}')),
         ({"wait_kind": ["user"], "wait_key": "order"}, ("user", "order")),
     ],
@@ -227,6 +226,22 @@ def test_a_wait_with_an_odd_value_does_not_lose_the_turn(
     assert (run["wait_kind"], run["wait_key"]) == saved_as
     texts = sql("SELECT content FROM messages ORDER BY id")
     assert texts == [(prompt,), ("[WORKFLOW SUSPENDED] Approve order 42",)]
+
+
+def test_a_wait_with_a_number_for_a_text_is_refused_and_does_not_lose_the_turn(
+    gateway: Gateway,
+) -> None:
+    """BB-769, BB-348: the model gets the refusal, and can send the call again."""
+    wait = {"reason": "Approve order 42", "wait_kind": "user", "wait_key": 42}
+    prompt = f"CALL {json.dumps({'name': 'core_suspend_workflow', 'input': wait})}"
+    session = gateway.open_session()
+
+    gateway.post(session, prompt).raise_for_status()
+
+    assert gateway.http.get("/runs").json()["runs"] == []
+    [question, answer] = sql("SELECT content FROM messages ORDER BY id")
+    assert question == (prompt,)
+    assert "'wait_key' must be string" in answer[0]
 
 
 @pytest.mark.parametrize(

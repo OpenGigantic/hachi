@@ -2,7 +2,7 @@
 
 import { isNetworkError } from '../client';
 import { type SSEMessage, streamSSE } from '../sse';
-import type { TurnEvent } from './chatTurns';
+import type { TurnEvent } from './chatTranscript';
 
 const TEXT = 'text.stream.delta';
 const REOPEN_DELAY_MS = 1000;

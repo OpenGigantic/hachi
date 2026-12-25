@@ -27,12 +27,13 @@ import * as budgetNotice from './budget_notice';
 import { Conversation } from './chatConversation';
 import type { History } from './chatHistory';
 import * as recovery from './chat_recovery';
-import * as turns from './chatTurns';
-import { splitSentMessage } from './messageAttachments';
+import * as transcript from './chatTranscript';
+import { bindTurn, keepTurns, type TurnSend } from './chatTurns';
+import { extractInjectedAttachments } from './injectedAttachments';
 import { loadDailySpend } from './spend';
 
 export { reconstructMessagesFromEvents } from './chatHistory';
-export { splitSentMessage as extractInjectedAttachments };
+export { extractInjectedAttachments };
 
 // ============================================================
 // 1. Module-level session id, persisted to sessionStorage
@@ -195,9 +196,9 @@ function openConversation(id: string | null): Conversation {
     onLost: () => {
       const store = useStore.getState();
       store.setReconnecting(true);
-      showMessages(turns.loseTurns(store.messages, recovery.GATEWAY_UNREACHABLE, _requests));
+      showMessages(transcript.loseTurns(store.messages, recovery.GATEWAY_UNREACHABLE, _requests));
     },
-    isWaiting: () => useStore.getState().messages.some(turns.isUnfinished),
+    isWaiting: () => useStore.getState().messages.some(transcript.isUnfinished),
   });
 }
 
@@ -227,7 +228,7 @@ function showMessages(messages: ChatMessage[]): void {
   const isSame =
     messages.length === store.messages.length && messages.every((m, i) => m === store.messages[i]);
   store.hydrate({
-    streaming: messages.some(turns.isWorking),
+    streaming: messages.some(transcript.isWorking),
     ...(isSame ? {} : { messages }),
   });
 }
@@ -250,11 +251,11 @@ function showRequests(requests: InContextLeash[]): void {
 }
 
 /** Return the requests that wait after an event, which can bring, answer, or end them. */
-function requestsAfter(requests: InContextLeash[], event: turns.TurnEvent): InContextLeash[] {
+function requestsAfter(requests: InContextLeash[], event: transcript.TurnEvent): InContextLeash[] {
   switch (event.event_type) {
     case 'permission.requested': {
       const { messages } = useStore.getState();
-      const reply = messages.find((m) => m.turn?.id === event.turn_id) ?? messages.at(-1);
+      const reply = messages.find((m) => m.replyTurn?.id === event.turn_id) ?? messages.at(-1);
       const leash = leashFromEvent(event.payload ?? {}, reply?.id ?? 0);
       const isNew = leash && !requests.some((r) => r.approvalId === leash.approvalId);
       return isNew ? [...requests, leash] : requests;
@@ -371,7 +372,7 @@ function driveRunSlice(eventType: string, payload: Record<string, unknown>): voi
     case 'session.chat.completed': {
       if (store.runDone) break; // The answer to the request said it, or the person stopped it.
       _textLineActive = false;
-      const ending = turns.withNotice('', payload.notice);
+      const ending = transcript.withNotice('', payload.notice);
       const doneLines = [
         ...store.runLines,
         ending ? { text: ending, tone: 'danger' } : { text: '✓ done', tone: 'success' },
@@ -398,13 +399,13 @@ function driveRunSlice(eventType: string, payload: Record<string, unknown>): voi
 
 /** Show what was said before, and the request that a running turn waits with. */
 function handleHistory({ events }: History): void {
-  showMessages(turns.replayHistory(useStore.getState().messages, events));
+  showMessages(keepTurns(transcript.replayHistory(useStore.getState().messages, events)));
   const requests = events.reduce(requestsAfter, _conversation.requests);
   if (requests !== _conversation.requests) showRequests(requests);
 }
 
-function handleEvents(events: turns.TurnEvent[]): void {
-  showMessages(turns.applyTurnEvents(useStore.getState().messages, events));
+function handleEvents(events: transcript.TurnEvent[]): void {
+  showMessages(transcript.applyTurnEvents(useStore.getState().messages, events));
   for (const event of events) {
     budgetNotice.rememberBudgetNotice(event);
     handleEvent(event);
@@ -413,7 +414,7 @@ function handleEvents(events: turns.TurnEvent[]): void {
 }
 
 /** Do what an event means for the rest of the app. Its message is up to date already. */
-function handleEvent(event: turns.TurnEvent): void {
+function handleEvent(event: transcript.TurnEvent): void {
   const payload = event.payload ?? {};
   rememberSavedId(payload.session_id);
   const requests = requestsAfter(_conversation.requests, event);
@@ -499,10 +500,12 @@ function refreshAfterTurn(turnId: string | null): void {
 /** The key of the message whose run the run screen shows. */
 let _runKey: string | null = null;
 
-function isOfRun({ turn_id: turnId }: turns.TurnEvent): boolean {
+function isOfRun({ turn_id: turnId }: transcript.TurnEvent): boolean {
   const { dataMode, messages } = useStore.getState();
   if (dataMode !== 'live') return false;
-  return !turnId || messages.some((m) => m.turn?.id === turnId && m.turn.requestId === _runKey);
+  return (
+    !turnId || messages.some((m) => m.replyTurn?.id === turnId && m.replyTurn.requestId === _runKey)
+  );
 }
 
 function beginRun(text: string, requestId: string): void {
@@ -549,8 +552,11 @@ function endRun(requestId: string, notice?: string | null): void {
 
 interface Outgoing {
   text: string;
+  /** The reply that shows the answer. */
+  replyId: number;
   requestId: string;
   attachmentIds: string[];
+  turn: TurnSend;
 }
 
 /**
@@ -563,6 +569,7 @@ export async function startTaskLive(
   text: string,
   hachiMsgId: number,
   attachmentIds: string[] = [],
+  turn: TurnSend = {},
 ): Promise<void> {
   // M10: lazily request notification permission on first task (fire-and-forget)
   void ensureNotificationPermission();
@@ -570,13 +577,13 @@ export async function startTaskLive(
   const { messages, spent } = useStore.getState();
   // A message that is sent again keeps its key, so the gateway doesn't run the turn twice.
   const requestId =
-    messages.find((m) => m.id === hachiMsgId)?.turn?.requestId ??
+    messages.find((m) => m.id === hachiMsgId)?.replyTurn?.requestId ??
     buildTurnKey(_PAGE_NONCE, hachiMsgId);
-  showMessages(turns.awaitTurn(messages, hachiMsgId, requestId, attachmentIds));
+  showMessages(transcript.awaitTurn(messages, hachiMsgId, requestId, attachmentIds));
   beginRun(text, requestId);
   _costCumAtTurnStart = _lastKnownCumCost;
   _spentAtTurnStart = spent;
-  await deliver({ text, requestId, attachmentIds }, true);
+  await deliver({ text, replyId: hachiMsgId, requestId, attachmentIds, turn }, true);
 }
 
 /** Send a message in the open conversation, and show the answer in its reply. */
@@ -587,12 +594,22 @@ async function deliver(message: Outgoing, mayResend: boolean): Promise<void> {
   try {
     const answer = await post(from, message);
     if (!answer) return;
-    showMessages(turns.answerTurn(useStore.getState().messages, requestId, answer));
+    showMessages(transcript.answerTurn(useStore.getState().messages, requestId, answer));
+    if (from === _conversation && from.id) {
+      bindTurn(message.replyId, message.text, from.id, answer.turn_id);
+    }
     endRun(requestId, answer.notice);
     finishRequest(from, answer.turn_id ?? null);
   } catch (err: unknown) {
-    if (isSessionGone(err)) {
-      await leaveGoneSession(from, message, mayResend && isSessionExpired(err));
+    const isGone = isSessionGone(err);
+    const isOpen = from === _conversation;
+    if (isGone && isOpen) dropSession(from);
+    if (message.turn.onFailure?.(err, isGone)) {
+      endRun(requestId, recovery.promptFailureMessage(err));
+      return;
+    }
+    if (isGone) {
+      await replaceSession(message, isOpen, mayResend && isSessionExpired(err));
       return;
     }
     failRequest(requestId, err);
@@ -603,12 +620,12 @@ async function deliver(message: Outgoing, mayResend: boolean): Promise<void> {
 }
 
 /** Return the gateway's answer, or null if the person stopped the task before it was sent. */
-async function post(from: Conversation, message: Outgoing): Promise<turns.TurnAnswer | null> {
+async function post(from: Conversation, message: Outgoing): Promise<transcript.TurnAnswer | null> {
   const sessionId = await from.start();
   if (from === _conversation) persistSessionId(from.savedId ?? sessionId);
   const { messages } = useStore.getState();
-  const reply = messages.find((m) => m.turn?.requestId === message.requestId);
-  if (reply?.turn?.state === 'stopping') {
+  const reply = messages.find((m) => m.replyTurn?.requestId === message.requestId);
+  if (reply?.replyTurn?.state === 'stopping') {
     return { notice: 'The task was stopped before it started.' };
   }
   const answer = apiSend<components['schemas']['SessionMessageResponse']>(
@@ -618,6 +635,7 @@ async function post(from: Conversation, message: Outgoing): Promise<turns.TurnAn
       prompt: message.text,
       attachment_ids: message.attachmentIds,
       idempotency_key: message.requestId,
+      rewind_to_turn_id: message.turn.rewindTo,
     },
   );
   from.follow();
@@ -641,7 +659,7 @@ function failRequest(requestId: string, err: unknown): void {
   const isLost = isNetworkError(err);
   const store = useStore.getState();
   store.setReconnecting(isLost);
-  showMessages(turns.failTurn(store.messages, requestId, reason, isLost));
+  showMessages(transcript.failTurn(store.messages, requestId, reason, isLost));
   if (!isWatched()) store.showToast(reason, 'blocked'); // The reply can't be seen.
   endRun(requestId, reason);
 }
@@ -661,24 +679,28 @@ function isSessionGone(err: unknown): boolean {
   );
 }
 
+/** Let go of the open session, which the gateway doesn't have anymore, and of its turns. */
+function dropSession(gone: Conversation): void {
+  gone.id = null;
+  changeConversation(null);
+  const { messages, sessions, hydrate } = useStore.getState();
+  hydrate({
+    messages: messages.map((m) => (m.rewindTo ? { ...m, rewindTo: undefined } : m)),
+    sessions: sessions.map((s) => ({ ...s, active: false })),
+  });
+}
+
 /**
- * Go on in a new session, because the gateway doesn't have the old one anymore.
+ * Go on in a new session, in place of one that the gateway doesn't have anymore.
  *
  * With *resends*, the message is sent there too, so the person doesn't have to. It gets
  * another key, because the old one belongs to the old session.
  */
-async function leaveGoneSession(from: Conversation, message: Outgoing, resends: boolean) {
-  const isOpen = from === _conversation;
+async function replaceSession(message: Outgoing, isOpen: boolean, resends: boolean): Promise<void> {
   const reason = recovery.resetSessionText(resends);
-  const { sessions, showToast, hydrate } = useStore.getState();
-  if (isOpen) {
-    from.id = null;
-    changeConversation(null);
-    hydrate({ sessions: sessions.map((s) => ({ ...s, active: false })) });
-  }
+  const { messages, showToast } = useStore.getState();
   if (!isOpen || !resends) {
-    const { messages } = useStore.getState();
-    showMessages(turns.failTurn(messages, message.requestId, reason, false));
+    showMessages(transcript.failTurn(messages, message.requestId, reason, false));
     if (isOpen) showToast(reason, 'info');
     endRun(message.requestId, reason);
     return;
@@ -686,9 +708,8 @@ async function leaveGoneSession(from: Conversation, message: Outgoing, resends: 
   showToast('Session refreshed. Resending your message…', 'info');
   const requestId = `${message.requestId}-r`;
   if (_runKey === message.requestId) _runKey = requestId;
-  const { messages } = useStore.getState();
-  showMessages(turns.resendTurn(messages, message.requestId, requestId, reason));
-  await deliver({ ...message, requestId }, false);
+  showMessages(transcript.resendTurn(messages, message.requestId, requestId, reason));
+  await deliver({ ...message, requestId, turn: {} }, false);
 }
 
 // ============================================================
@@ -697,7 +718,7 @@ async function leaveGoneSession(from: Conversation, message: Outgoing, resends: 
 
 /** Live-mode implementation of stopStreaming. The events still say how the turn ended. */
 export function stopStreamingLive(): void {
-  showMessages(turns.stopTurns(useStore.getState().messages));
+  showMessages(transcript.stopTurns(useStore.getState().messages));
   showRequests([]);
   if (_conversation.id) void requestStop(_conversation.id);
 }
@@ -714,7 +735,7 @@ async function requestStop(sessionId: string): Promise<void> {
     if (!interrupted) fail("The gateway doesn't run this conversation anymore.");
   } catch (err: unknown) {
     fail(recovery.promptFailureMessage(err));
-    showMessages(turns.continueTurns(useStore.getState().messages));
+    showMessages(transcript.continueTurns(useStore.getState().messages));
   }
 }
 
@@ -800,10 +821,8 @@ export async function switchSessionLive(sessionId: string): Promise<void> {
   await _conversation.readHistory();
 }
 
-/** Return the id that messages go to, a gateway id or a saved one, or null before the first. */
-export function readLiveSessionId(): string | null {
-  return _conversation.id;
-}
+/** The session this tab sends to, by its gateway id or its saved one, or null before its first send. */
+export const getLiveSessionId = (): string | null => _conversation.id;
 
 /** Start a new conversation. The gateway hears of it with the first message. */
 export function newSessionLive(): void {
@@ -847,7 +866,7 @@ function keepListed(): void {
   const { messages, sessions, hydrate } = useStore.getState();
   const { id, savedId } = _conversation;
   const isListed = sessions.some((s) => _conversation.isKnownAs(s.id));
-  if (!id || isListed || !messages.some(turns.isUnfinished)) return;
+  if (!id || isListed || !messages.some(transcript.isUnfinished)) return;
   const question = messages.find((m) => m.role === 'you')?.text ?? '';
   const entry: Session = {
     id: savedId ?? id,
@@ -876,6 +895,7 @@ export async function loadSessions(): Promise<void> {
     // We deliberately do NOT also sum session costs here; that produced a
     // second, diverging value for the same number (the inconsistency users saw).
     useStore.getState().hydrate({ sessions: all.map((s) => ({ ...s, active: s === open })) });
+    useStore.getState().setLoaded('sessions');
     useStore.getState().setReconnecting(false);
   } catch {
     // Do NOT wipe the list on a transient error: a stale list beats an empty
@@ -933,7 +953,7 @@ export async function loadSessionMessages(
     const role = m.role === 'user' ? ('you' as const) : ('hachi' as const);
     const rawText = typeof m.content === 'string' ? m.content : '';
     if (role === 'you') {
-      const { text, attachments: injected } = splitSentMessage(rawText);
+      const { text, attachments: injected } = extractInjectedAttachments(rawText);
       result.push({
         id: baseId++,
         role,

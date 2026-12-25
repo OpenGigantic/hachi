@@ -43,6 +43,7 @@ from hachi.core.memory._open_questions import (
     place_checkpoint,
     take_open_question,
 )
+from hachi.core.memory._rewind import HistoryRewindMixin
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -209,6 +210,17 @@ def _call_tool(
     return next((c for c in response.tool_calls or [] if c.name == tool["name"]), None)
 
 
+def _reason_to_skip(text: str, llm_client: object, memory_writer: object) -> str | None:
+    """Return why no facts can come from *text*, as a job output, or None."""
+    from hachi.core.llm import UnconfiguredLLMClient
+
+    if llm_client is None or isinstance(llm_client, UnconfiguredLLMClient):
+        return "skipped:no_api_key"
+    if not text or len(text.strip().encode()) < 10:
+        return "skipped:too_short"
+    return "skipped:no_writer" if memory_writer is None else None
+
+
 def extract_facts(
     text: str,
     *,
@@ -235,13 +247,9 @@ def extract_facts(
         A short status string suitable for use as a job output, e.g.
         ``"extracted_typed:2"`` or ``"skipped:no_writer"``.
     """
-    if not text or len(text.strip().encode()) < 10:
-        return "skipped:too_short"
-
+    if skipped := _reason_to_skip(text, llm_client, memory_writer):
+        return skipped
     snippet = text[:3000]
-
-    if memory_writer is None:
-        return "skipped:no_writer"
 
     # ---- M1 typed path ----
     from hachi.core.memory._fact_prompt import (
@@ -339,7 +347,7 @@ class TaskRecord:
         return f"[{self.skill_name}] {self.user_query} → {self.summary}"
 
 
-class MemoryManager:
+class MemoryManager(HistoryRewindMixin):
     """Production-grade session memory for the Hachi agent.
 
     Responsibilities:
@@ -407,6 +415,9 @@ class MemoryManager:
         # What a client's conversation ends with and nobody answered.
         self._open_question = ""
         self._request: Message | None = None  # What the user asked for in the running turn.
+        # Requests that stay below a checkpoint with steps of their own turn. A rewind to one
+        # of them can't cut there.
+        self._summed_up_ahead: list[Message] = []
         # The history and the number of finished tasks before that request.
         self._before_turn: tuple[list[Message], int] = ([], 0)
         self._notes_asked = False  # Whether the model was asked to note what it needs.
@@ -816,6 +827,7 @@ class MemoryManager:
         self._skill_start_index = 0
         self._last_user_query = self._open_question = ""
         self._request = None
+        self._summed_up_ahead = []
         self._before_turn = ([], 0)
         self._notes_asked = self._is_restored = False
         self._compaction_in_flight = False
@@ -1018,9 +1030,10 @@ class MemoryManager:
         The checkpoint lists the dropped steps at once. With a job queue, a background job
         then adds a summary that the model writes. Without one, the summary is written here.
         """
-        over_count = len(self._history) > self._max_active_messages
-        if not over_count and not self._is_over_token_budget():
-            return
+        if not self._is_over_token_budget() and (
+            len(self._history) <= self._max_active_messages or self._compaction_in_flight
+        ):
+            return  # The number of messages can wait until the last summary is written.
         history = self._history
         start = _history_window.count_opening(history, self._max_active_tokens)
         recent = _history_window.count_recent(
@@ -1031,6 +1044,8 @@ class MemoryManager:
         dropped = [message for message in history[start:cut] if message is not self._request]
         if not dropped:
             return
+        if request and history[cut - 1] is not request[0]:
+            self._summed_up_ahead += request
 
         if self.job_queue:
             self._queue_summary(dropped)

@@ -30,7 +30,7 @@ from hachi.core.security import (
     split_command,
 )
 from hachi.tools._npm_project_check import places_npm_reads
-from hachi.tools._terminal_path_guard import PathGate
+from hachi.tools._terminal_path_guard import PathGate, build_terminal_env
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -154,13 +154,11 @@ class _Repository:
 
 
 def _git_environment() -> dict[str, str]:
-    environment = dict(os.environ)  # standard: ignore[env] Git inherits the environment
-    count = environment.get("GIT_CONFIG_COUNT", "")
-    first = int(count) if count.isdigit() else 0
-    for index, (key, value) in enumerate(_GIT_SETTINGS, start=first):
+    environment = build_terminal_env()
+    for index, (key, value) in enumerate(_GIT_SETTINGS):
         environment[f"GIT_CONFIG_KEY_{index}"] = key
         environment[f"GIT_CONFIG_VALUE_{index}"] = value
-    environment["GIT_CONFIG_COUNT"] = str(first + len(_GIT_SETTINGS))
+    environment["GIT_CONFIG_COUNT"] = str(len(_GIT_SETTINGS))
     return environment | _GIT_VARIABLES
 
 
@@ -170,7 +168,7 @@ def _git(folder: Path, environment: Mapping[str, str] | None, *args: str) -> str
         ["git", *args],
         cwd=folder,
         timeout=_GIT_TIMEOUT_SEC,
-        env=environment,
+        env=environment or build_terminal_env(),
         max_output=_MAX_GIT_OUTPUT_BYTES,
     )
     if result.timed_out or _TRUNCATED.search(result.stdout):
@@ -523,7 +521,7 @@ def check_workspace(
 
 
 def command_environment(gate: WorkspaceGate, command: str) -> dict[str, str] | None:
-    """Return the environment the command must run with, or None to inherit Hachi's.
+    """Return the environment the command must run with, or None for the one every command gets.
 
     Args:
         gate: The permission gate of the session.

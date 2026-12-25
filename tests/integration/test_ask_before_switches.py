@@ -73,8 +73,15 @@ DELETIONS: dict[str, tuple[str, dict[str, Any]]] = {
 
 SENDING: dict[str, tuple[str, dict[str, Any]]] = {
     "a message": ("send_slack_message", {"channel": "#all", "text": "the plan"}),
-    "Slack": ("slack_send_message", {"channel": "#all", "text": "the plan"}),
-    "the calendar": ("google_create_event", {"summary": "the plan"}),
+    "Slack": ("slack_send_message", {"channel_id": "#all", "text": "the plan"}),
+    "the calendar": (
+        "google_create_event",
+        {
+            "title": "the plan",
+            "start_time_iso": "2026-01-05T10:00:00Z",
+            "end_time_iso": "2026-01-05T11:00:00Z",
+        },
+    ),
     "Notion": ("notion_append_to_page", {"page_id": "p", "content": "the plan"}),
     "an email": (
         "google_send_email",
@@ -381,7 +388,7 @@ def test_a_sub_agent_cannot_do_what_needs_a_person(open_chat: OpenChat) -> None:
     sub_agent = _build_scoped_registry(chat.registry, chat.session.permission_gate)
 
     for tool, tool_input in (DELETIONS["rm"], SENDING["a message"], SENDING["git push"]):
-        with person_attached():
+        with person_attached(), tool_approvals(None):  # As the sub-agent's own loop does.
             assert _REFUSED in _execute(sub_agent, tool, chat._filled(tool, tool_input))
     assert chat.victim.exists()
 
@@ -410,7 +417,7 @@ def test_settings_that_cannot_be_read_leave_the_switches_on(
 
     switches = permissions_in_force().gate.ask_before
 
-    assert (switches.sending, switches.deleting) == (True, True)
+    assert (switches.network_egress, switches.delete_files) == (True, True)
 
 
 def test_the_terminal_ui_is_asked_too(tmp_path: Path) -> None:
@@ -471,21 +478,35 @@ def test_a_blocked_folder_stays_closed_without_a_question(
 def test_a_switch_changes_nothing_about_what_it_does_not_cover(
     open_chat: OpenChat, on: bool, answer: str | None
 ) -> None:
-    """The unrestricted tier refuses "format" as a command, and not as a word in a script."""
+    """The unrestricted tier refuses the blocked word "format" in a command and in a script."""
     chat = open_chat("unrestricted", delete_files=on, network_egress=on)
 
+    plain = chat.call("run_shell_script", {"script": "echo done"}, answer=answer)
     in_script = chat.call("run_shell_script", {"script": "echo format"}, answer=answer)
     as_command = chat.call("run_terminal_command", {"command": "format x"}, answer=answer)
 
-    assert "Exit Code: 0" in in_script
+    assert "Exit Code: 0" in plain
+    assert _REFUSED in in_script
     assert _REFUSED in as_command
     assert chat.asked == []
 
 
-def test_a_script_that_deletes_asks_even_if_it_has_a_blocked_word(open_chat: OpenChat) -> None:
+def test_a_script_with_a_blocked_word_is_refused_without_a_question(open_chat: OpenChat) -> None:
+    """No approval can lift a blocked word, so nobody is asked about the file it deletes."""
     chat = open_chat("unrestricted", delete_files=True)
+    script = "echo format\nrm victim.txt"
 
-    chat.call("run_shell_script", {"script": "echo format\nrm victim.txt"}, answer="allow_once")
+    assert _REFUSED in chat.call("run_shell_script", {"script": script}, answer="allow_once")
+
+    assert chat.victim.exists()
+    assert chat.asked == []
+
+
+def test_a_script_that_deletes_asks(open_chat: OpenChat) -> None:
+    chat = open_chat("unrestricted", delete_files=True)
+    script = "echo done\nrm victim.txt"
+
+    chat.call("run_shell_script", {"script": script}, answer="allow_once")
 
     assert not chat.victim.exists()
     [request] = chat.asked
@@ -590,7 +611,8 @@ def _silent_tools(chat: _Chat) -> set[str]:
     """Return the tools that a session starts without asking or refusing."""
     names = {schema["name"] for schema in chat.registry.get_schemas()}
     access, tools = chat.registry.access, chat.registry._tools
-    return {name for name in names if access.refusal(name, tools[name]) is None}
+    with tool_approvals(None):
+        return {name for name in names if access.refusal(name, tools[name]) is None}
 
 
 def _any_input(registry: ToolRegistry, tool: str) -> dict[str, Any]:

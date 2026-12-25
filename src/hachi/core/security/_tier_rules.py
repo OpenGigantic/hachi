@@ -59,6 +59,19 @@ def parse_rules(text: str) -> Rules:
     return {node.name: PermissionNode(node.config) for node in parse_og_text(text, "").nodes}
 
 
+def parse_csv(raw: str) -> tuple[str, ...]:
+    """Parse a comma-separated string into a tuple of stripped values."""
+    if not raw or not raw.strip():
+        return ()
+    return tuple(item.strip() for item in raw.split(",") if item.strip())
+
+
+def is_unc(raw: str) -> bool:
+    r"""Return True if *raw* is a Windows UNC path (``\\server\share`` or ``//server/share``)."""
+    stripped = raw.strip()
+    return stripped.startswith("\\\\") or stripped.startswith("//")
+
+
 def tier_of(rules: Rules, defaults: Defaults) -> str:
     """Return the tier that *rules* name, or the strictest one if they name none."""
     tier = rules.get(TIER_SECTION, PermissionNode()).config.get("tier", _FALLBACK_TIER)
@@ -68,6 +81,8 @@ def tier_of(rules: Rules, defaults: Defaults) -> str:
 def limit_rules(rules: Rules, at_most: Iterable[str], defaults: Defaults) -> Rules:
     """Return *rules* as they apply in the strictest of their own tier and *at_most*.
 
+    Without any rules, as from a missing file, only *at_most* counts, if it names a tier.
+
     Args:
         rules: The rules in the file.
         at_most: Tiers that the result may not be looser than. An unknown one is the strictest.
@@ -75,7 +90,8 @@ def limit_rules(rules: Rules, at_most: Iterable[str], defaults: Defaults) -> Rul
     """
     order = list(defaults)
     known = [tier if tier in defaults else _FALLBACK_TIER for tier in at_most]
-    strictest = min([tier_of(rules, defaults), *known], key=order.index)
+    own = [tier_of(rules, defaults)] if rules or not known else []
+    strictest = min([*own, *known], key=order.index)
     return rules_for_tier(rules, strictest, defaults)
 
 

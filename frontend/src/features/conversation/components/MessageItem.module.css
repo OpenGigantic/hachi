@@ -1,14 +1,3 @@
-.copyButton {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 8px;
-  border: 0.5px solid var(--hachi-line);
-  font: 500 12px var(--font-body);
-  cursor: pointer;
-}
-
 .copyButtonCopied {
   color: var(--hachi-success-fg);
 }
@@ -17,11 +6,48 @@
   color: var(--hachi-muted);
 }
 
+/* Message buttons show only an icon, with a name for screen readers. */
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-1);
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.editButton {
+  composes: iconButton copyButtonIdle;
+}
+
 .userMessage {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
+}
+
+/* The row tucks up to the bubble and reaches into the gap below it, so the hidden
+   icons push Hachi's reply down only a little. The right margin lines the last icon
+   up with the bubble's edge. */
+.userActions {
+  display: flex;
+  gap: var(--space-1);
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) 0;
+  opacity: 0;
+  transition: opacity var(--transition);
+}
+
+.userMessage:hover .userActions,
+.userMessage:focus-within .userActions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .userActions {
+    opacity: 1;
+  }
 }
 
 .attachments {
@@ -129,15 +155,10 @@
 .actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-1);
   flex-wrap: wrap;
-}
-
-.modelLabel {
-  font-size: 11px;
-  color: var(--hachi-muted);
-  font-family: var(--font-mono, monospace);
-  opacity: 0.7;
+  /* Line the first icon up with the reply's text instead of its button's padding. */
+  margin-left: calc(-1 * var(--space-1));
 }
 
 .timestamp {

@@ -309,8 +309,9 @@ export default function PermissionsSection() {
           At the Standard and Open levels, Hachi asks before it sends or deletes, and refuses when
           nobody can answer, such as in a schedule. Turning a rule off allows nothing that the level
           itself asks about. Hachi recognizes common commands and scripts, but it can't tell what
-          another program does once it runs. Opening a web page doesn't count as sending. A task
-          always stops at its spending cap, whether that rule is on or off.
+          another program does once it runs. Opening a web page doesn't count as sending. If the
+          spending rule is off, a task goes on over its own cap without asking. The caps for a
+          conversation and for a day always end a task.
         </p>
         {askRules.length === 0 ? (
           <div className={styles.askEmpty}>No rules loaded.</div>

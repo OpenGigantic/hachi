@@ -26,7 +26,7 @@ class InMemoryConversationMemory:
         """Currently active skill name."""
         return self._active_skill
 
-    def add_message(self, message: Message, *, may_shorten: bool = True) -> None:
+    def add_message(self, message: Message, *, may_shorten: bool = True) -> None:  # noqa: ARG002
         """Append a message to the history, which is never shortened."""
         self._history.append(message)
 

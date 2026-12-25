@@ -3,7 +3,7 @@
 // Wrapped in React.memo so that updating the last streaming message text does
 // NOT re-render every prior (stable) message in the list.
 
-import { memo, useState, useCallback } from 'react';
+import { memo, useState, useCallback, useEffect, useRef } from 'react';
 import { Icon } from '../../../components/icons/Icon';
 import { HachiMark } from '../../../components/brand/HachiMark';
 import { Markdown } from '../../../components/ui/Markdown';
@@ -13,7 +13,9 @@ import { TtsButton } from './TtsButton';
 import { StreamingCursor } from './StreamingText';
 import { ActionCardRow } from './ActionCardRow';
 import { RoutineCard } from './RoutineCard';
+import { MessageEditor } from './MessageEditor';
 import { fmtRelative } from '../../../lib/ui/format';
+import { copyText } from '../../../lib/ui/clipboard';
 import styles from './MessageItem.module.css';
 
 interface MessageItemProps {
@@ -22,22 +24,19 @@ interface MessageItemProps {
   isStreaming: boolean;
   operator: boolean;
   onRetry?: (messageId: number) => void;
-  lastUsedModel?: string | null;
+  /** Set when you can edit this message; called with the edited text. */
+  onEdit?: (messageId: number, text: string) => void;
 }
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = useCallback(() => {
-    navigator.clipboard
-      .writeText(text)
-      .then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      })
-      .catch(() => {
-        /* clipboard unavailable */
-      });
+    void copyText(text).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
   }, [text]);
 
   return (
@@ -45,7 +44,7 @@ function CopyButton({ text }: { text: string }) {
       type="button"
       className={[
         'hachi-ghost-icon-btn-bg',
-        styles.copyButton,
+        styles.iconButton,
         copied ? styles.copyButtonCopied : styles.copyButtonIdle,
       ]
         .filter(Boolean)
@@ -54,8 +53,7 @@ function CopyButton({ text }: { text: string }) {
       title={copied ? 'Copied!' : 'Copy message'}
       aria-label={copied ? 'Copied!' : 'Copy message'}
     >
-      <Icon name={copied ? 'check' : 'copy'} size={13} />
-      {copied ? 'Copied' : 'Copy'}
+      <Icon name={copied ? 'check' : 'copy'} size={16} />
     </button>
   );
 }
@@ -67,12 +65,22 @@ const ERROR_TEXTS = new Set([
 
 export const MessageItem = memo(function MessageItem({
   msg,
-  isLast,
   isStreaming,
   operator,
   onRetry,
-  lastUsedModel,
+  onEdit,
 }: MessageItemProps) {
+  const [editing, setEditing] = useState(false);
+  // When Edit stops being offered (Hachi starts replying), the open editor closes for good.
+  if (editing && !onEdit) setEditing(false);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const returnFocusRef = useRef(false);
+  // After a cancel, keyboard focus goes back to the Edit button that opened the editor.
+  useEffect(() => {
+    if (editing || !returnFocusRef.current) return;
+    returnFocusRef.current = false;
+    editButtonRef.current?.focus();
+  }, [editing]);
   const isYou = msg.role === 'you';
   const isHachi = msg.role === 'hachi';
   const showCursor = isStreaming && isHachi;
@@ -102,12 +110,43 @@ export const MessageItem = memo(function MessageItem({
             })}
           </div>
         )}
-        {/* text bubble */}
-        {msg.text && (
-          <div className={styles.userBubble}>
-            <Markdown text={msg.text} />
-          </div>
-        )}
+        {/* text bubble, then its action row: shown on hover or keyboard focus,
+            and always on touch screens. Edit swaps both for an inline editor. */}
+        {msg.text &&
+          (editing && onEdit ? (
+            <MessageEditor
+              initialText={msg.text}
+              onCancel={() => {
+                returnFocusRef.current = true;
+                setEditing(false);
+              }}
+              onSend={(text) => {
+                setEditing(false);
+                onEdit(msg.id, text);
+              }}
+            />
+          ) : (
+            <>
+              <div className={styles.userBubble}>
+                <Markdown text={msg.text} />
+              </div>
+              <div className={styles.userActions}>
+                <CopyButton text={msg.text} />
+                {onEdit && (
+                  <button
+                    ref={editButtonRef}
+                    type="button"
+                    className={['hachi-ghost-icon-btn-bg', styles.editButton].join(' ')}
+                    onClick={() => setEditing(true)}
+                    title="Edit message"
+                    aria-label="Edit message"
+                  >
+                    <Icon name="pencil" size={16} />
+                  </button>
+                )}
+              </div>
+            </>
+          ))}
       </div>
     );
   }
@@ -115,7 +154,7 @@ export const MessageItem = memo(function MessageItem({
   if (isHachi) {
     const hasRoutine = !!msg.routine?.title;
     // A turn can fail after Hachi has written something, which is still an answer.
-    const reason = isError ? (msg.turn?.notice ?? '') : '';
+    const reason = isError ? (msg.replyTurn?.notice ?? '') : '';
     const answer = reason ? msg.text.slice(0, -reason.length).trimEnd() : msg.text;
 
     return (
@@ -138,14 +177,11 @@ export const MessageItem = memo(function MessageItem({
             {showCursor && <StreamingCursor />}
           </div>
 
-          {/* action row: [Copy] [Listen] [via model] · timestamp */}
+          {/* action row: [Copy] [Listen] · timestamp */}
           {!showCursor && msg.text && !isError && (
             <div className={styles.actions}>
               <CopyButton text={msg.text} />
-              <TtsButton text={msg.text} />
-              {isLast && lastUsedModel && (
-                <span className={styles.modelLabel}>via {lastUsedModel}</span>
-              )}
+              <TtsButton text={msg.text} className={styles.iconButton} />
               {msg.ts && (
                 <time
                   dateTime={new Date(msg.ts).toISOString()}

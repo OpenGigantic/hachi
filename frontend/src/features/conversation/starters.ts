@@ -8,6 +8,12 @@ export interface ChatStarter {
   requiresIntegration?: string; // integration name that must be "connected"
 }
 
+const ROUTINE_STARTER: ChatStarter = {
+  label: 'Create a routine',
+  icon: 'repeat',
+  text: 'Every weekday at 8, summarize my inbox and message me the urgent ones',
+};
+
 export const CHAT_STARTERS: ChatStarter[] = [
   {
     label: 'Summarize my inbox',
@@ -21,9 +27,14 @@ export const CHAT_STARTERS: ChatStarter[] = [
     text: 'Draft a reply to Priya about the Q3 deck',
     requiresIntegration: 'Google',
   },
-  {
-    label: 'Create a routine',
-    icon: 'repeat',
-    text: 'Every weekday at 8, summarize my inbox and message me the urgent ones',
-  },
+  ROUTINE_STARTER,
+];
+
+/**
+ * The welcome's task starters before your first conversation. Connecting your apps
+ * sits beside them, and opens setup instead of starting a task.
+ */
+export const FIRST_VISIT_STARTERS: ChatStarter[] = [
+  { label: 'Take a quick tour', icon: 'sparkles', text: 'Give me a quick tour of what you can do' },
+  ROUTINE_STARTER,
 ];

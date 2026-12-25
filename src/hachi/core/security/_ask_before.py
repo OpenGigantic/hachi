@@ -65,21 +65,27 @@ _DELETES_NO_FILE = _words(
 
 
 @dataclass(frozen=True, slots=True)
-class AskBefore:
-    """The switches that are on.
+class AskBeforePolicy:
+    """The ``[permissions.ask_before]`` switches of a session.
 
     Attributes:
-        sending: Ask before something leaves this machine.
-        deleting: Ask before a file is deleted.
+        spend_over_threshold: Ask before a turn goes on over its cost cap.
+        network_egress: Ask before something leaves this machine.
+        delete_files: Ask before a file is deleted.
     """
 
-    sending: bool = False
-    deleting: bool = False
+    spend_over_threshold: bool = True
+    network_egress: bool = True
+    delete_files: bool = True
 
     @property
-    def is_on(self) -> bool:
-        """Whether any switch is on."""
-        return self.sending or self.deleting
+    def covers_actions(self) -> bool:
+        """Whether a switch asks about what tools do."""
+        return self.network_egress or self.delete_files
+
+    def only_spending(self) -> AskBeforePolicy:
+        """Return these switches without the two that ask about what tools do."""
+        return AskBeforePolicy(self.spend_over_threshold, network_egress=False, delete_files=False)
 
     def command_concern(self, command: str, cwd: Path, *, is_shell: bool = True) -> str | None:
         """Return why *command* needs approval, or None if no switch covers it.
@@ -90,17 +96,20 @@ class AskBefore:
             is_shell: Whether a shell reads *command*, or it is a program in another language.
         """
         concerns = []
-        if self.deleting and (sign := deletion_in(command, cwd, is_shell=is_shell)) is not None:
+        if self.delete_files and (sign := deletion_in(command, cwd, is_shell=is_shell)) is not None:
             concerns.append(f"It deletes files (`{sign}`), {_because(_DELETING)}.")
-        if self.sending and (sign := sending_in(command, cwd, is_shell=is_shell)) is not None:
+        if (
+            self.network_egress
+            and (sign := sending_in(command, cwd, is_shell=is_shell)) is not None
+        ):
             concerns.append(f"It sends data out (`{sign}`), {_because(_SENDING)}.")
         return " ".join(concerns) or None
 
     def action_concern(self, action: str) -> str | None:
         """Return why *action*, which a tool asks for, needs approval in every tier, or None."""
-        if self.deleting and _deletes_files(action):
+        if self.delete_files and _deletes_files(action):
             return f"It deletes files, {_because(_DELETING)}."
-        return f"It sends data out, {_because(_SENDING)}." if self.sending else None
+        return f"It sends data out, {_because(_SENDING)}." if self.network_egress else None
 
     def tool_concern(self, tool: str, tool_input: Mapping[str, object]) -> str | None:
         """Return why a call to *tool* needs approval, or None if it doesn't or asks itself."""
@@ -110,13 +119,16 @@ class AskBefore:
             code = str(tool_input.get("script_content", ""))
             return self.command_concern(code, Path(), is_shell=False)
         if tool == "rollback_changes":
-            return self.action_concern(tool) if self.deleting else None
+            return self.action_concern(tool) if self.delete_files else None
         is_local = tool in _LOCAL_TOOLS or (
             tool == "create_schedule"
             and tool_input.get("deliver_to") != "webhook"
             and not tool_input.get("webhook_url")
         )
         return None if is_local else self.action_concern(tool)
+
+
+NO_SWITCHES = AskBeforePolicy(spend_over_threshold=False, network_egress=False, delete_files=False)
 
 
 def _because(switch: tuple[str, str]) -> str:

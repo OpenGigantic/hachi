@@ -3,7 +3,7 @@
 import type { ChatMessage } from '../types';
 import { apiGet } from '../client';
 import { withBudgetNotices } from './budget_notice';
-import { applyTurnEvents, type TurnEvent } from './chatTurns';
+import { applyTurnEvents, type TurnEvent } from './chatTranscript';
 
 const PAGE_SIZE = 500;
 const PAGES_MAX = 40;

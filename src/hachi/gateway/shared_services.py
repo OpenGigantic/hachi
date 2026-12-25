@@ -32,26 +32,65 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import sqlite3
 import threading
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
 
+from hachi.gateway.mcp_boot import ServerPool
 from hachi.gateway.routing_store import RoutingConfigStore
+from hachi.gateway.session_resources import close_optional
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Collection
+
     from hachi.core.config import MemorySettings
+    from hachi.core.mcp import MCPManager
     from hachi.core.memory import MemoryIndex, MemoryProvider, MemoryWriter
+    from hachi.core.sessions import SessionStore
     from hachi.gateway.control_plane import GatewayControlPlane
     from hachi.jobs.queue import JobQueue
+
+
+class _ScheduleRunnerLike(Protocol):
+    """Minimal contract for a process-shared ScheduleRunner."""
+
+    def start(self) -> None: ...
+    def stop(self) -> None: ...
+
 
 logger = logging.getLogger(__name__)
 
 _LOCK = threading.Lock()
 # Keyed by config fingerprint so distinct configs get distinct instances.
 _INSTANCES: dict[str, ProcessSharedServices] = {}
+_ONE_PER_PROCESS = (
+    "mcp_manager",
+    "mcp_pool",
+    "session_store",
+    "_store_file",
+    "_replaced_stores",
+    "job_queue",
+    "scheduler",
+    "scheduler_runner_started",
+    "_schedule_runner_lock",
+    "_schedule_runners",
+    "_active_schedule_runner",
+    "wait_registry",
+    "_background_tasks",
+    "_background_lock",
+)
+
+
+def identify_file(path: Path) -> tuple[int, int] | None:
+    """Return what tells a file from another one with the same path, or None if there is none."""
+    try:
+        found = path.stat()
+    except FileNotFoundError:
+        return None
+    return found.st_dev, found.st_ino
 
 
 def _config_fingerprint(config: dict[str, Any], brain_dir: str) -> str:
@@ -142,8 +181,97 @@ class ProcessSharedServices:
     # The sessions' tools share one Scheduler. ScheduleService has its own over the same
     # file, and is the only one that runs what is due.
     scheduler: Any = field(default=None)  # Scheduler | None
+    scheduler_runner_started: bool = field(default=False)
+    _schedule_runner_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _schedule_runners: list[_ScheduleRunnerLike] = field(default_factory=list, repr=False)
+    _active_schedule_runner: _ScheduleRunnerLike | None = field(default=None, repr=False)
+
+    def register_schedule_runner(self, runner: _ScheduleRunnerLike) -> bool:
+        """Register *runner* and start it immediately if no active runner exists."""
+        with self._schedule_runner_lock:
+            if runner not in self._schedule_runners:
+                self._schedule_runners.append(runner)
+            if self._active_schedule_runner is None and not self.scheduler_runner_started:
+                runner.start()
+                self._active_schedule_runner = runner
+                self.scheduler_runner_started = True
+                return True
+            return False
+
+    def release_schedule_runner(self, runner: _ScheduleRunnerLike) -> _ScheduleRunnerLike | None:
+        """Unregister a stopped *runner* and promote a live waiting sibling if one exists."""
+        with self._schedule_runner_lock:
+            if runner in self._schedule_runners:
+                self._schedule_runners.remove(runner)
+            if self._active_schedule_runner is not runner:
+                return self._active_schedule_runner
+            self._active_schedule_runner = None
+            self.scheduler_runner_started = False
+            while self._schedule_runners:
+                candidate = self._schedule_runners[0]
+                stop_event = getattr(candidate, "_stop", None)
+                if stop_event is not None and stop_event.is_set():
+                    self._schedule_runners.pop(0)
+                    continue
+                candidate.start()
+                self._active_schedule_runner = candidate
+                self.scheduler_runner_started = True
+                return candidate
+            return None
+
     # Process-level durable JobQueue shared with GatewayControlPlane for /runs/{id}/wake (ADR-0004).
     job_queue: JobQueue | None = field(default=None)
+    # Process-level SessionStore shared across sessions and gateway routes (BB-363).
+    session_store: SessionStore | None = field(default=None)
+    _store_file: tuple[int, int] | None = field(default=None, repr=False)
+    _replaced_stores: list[SessionStore] = field(default_factory=list, repr=False)
+    _store_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _queue_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def __post_init__(self) -> None:
+        """Watch over the servers of the shared ``MCPManager``."""
+        self.mcp_pool = ServerPool(self.mcp_manager)
+
+    def ensure_mcp_configured(
+        self, configure_fn: Callable[[MCPManager], None], disabled: Collection[str] = ()
+    ) -> MCPManager:
+        """Let *configure_fn* bring the shared ``MCPManager`` up to date, and return it (BB-363).
+
+        Args:
+            configure_fn: Calls ``mcp_pool.bring_up``, which leaves servers alone that didn't
+                change since the last chat started.
+            disabled: The servers that a person turned off.
+        """
+        return self.mcp_pool.configure(configure_fn, disabled)
+
+    def ensure_session_store(self) -> SessionStore:
+        """Return the process-wide ``SessionStore``, creating it lazily once (BB-363).
+
+        A database that `hachi restore` puts in place of the former one gets a new store. The
+        chats that write to the former one keep theirs (BB-733).
+        """
+        from hachi.core.config import get_hachi_paths
+
+        with self._store_lock:
+            path = get_hachi_paths().sessions_db
+            if self.session_store is not None and self._store_file not in (
+                None,
+                identify_file(path),
+            ):
+                self._replaced_stores.append(self.session_store)
+                self.session_store = None
+            if self.session_store is None:
+                from hachi.core.sessions import SessionStore
+
+                self.session_store = SessionStore()
+                self._store_file = identify_file(path)
+            return self.session_store
+
+    def attach_session(self, session: object) -> None:
+        """Mark *session* as borrowing process-shared MCP, SessionStore, and JobQueue."""
+        session._owns_mcp_manager = False  # type: ignore[attr-defined]
+        session._owns_session_store = False  # type: ignore[attr-defined]
+        session._owns_job_queue = False  # type: ignore[attr-defined]
 
     # ------------------------------------------------------------------
     # Public API
@@ -189,8 +317,9 @@ class ProcessSharedServices:
 
         MCP health check:
           Before returning a cached instance the MCP manager is health-checked.
-          If any server in the pool is dead the entire instance is torn down and
-          re-initialized so sessions never inherit a broken pool.
+          If any server in the pool is dead the instance is re-initialized. The new one
+          keeps the database, the queue, and the pool, which the open chats use, and the
+          chat that boots restarts the dead server.
 
         Args:
             config:       Full agent config dict (used for memory-backend selection).
@@ -201,6 +330,8 @@ class ProcessSharedServices:
         """
         global _INSTANCES
         fp = _config_fingerprint(config, brain_dir)
+
+        takes_over = not force_reinit
 
         # Fast-path: check without the lock first (double-checked locking).
         if not force_reinit:
@@ -233,9 +364,16 @@ class ProcessSharedServices:
             new_instance = cls._init(config, brain_dir, fingerprint=fp)
             former = next(reversed(_INSTANCES.values()), None)
             new_instance.routing_store = former.routing_store if former else RoutingConfigStore()
+            if former and takes_over and getattr(former, "brain_dir", None) == brain_dir:
+                new_instance._take_over(former)
             _INSTANCES[fp] = new_instance
 
         return new_instance
+
+    def _take_over(self, former: ProcessSharedServices) -> None:
+        """Keep what the process has only one of, because the open chats use it."""
+        for name in _ONE_PER_PROCESS:
+            setattr(self, name, getattr(former, name))
 
     @classmethod
     def _mcp_pool_healthy(cls, mcp_manager: Any) -> bool:
@@ -243,7 +381,8 @@ class ProcessSharedServices:
 
         A dead pool is detected when at least one previously-started server is
         no longer alive.  An empty pool (no servers configured) is considered
-        healthy because there is nothing to revive.
+        healthy because there is nothing to revive. Neither a server that is starting nor
+        one that never started, and so has no tools, counts as dead.
         """
         try:
             servers: dict[str, Any] = mcp_manager._servers
@@ -252,7 +391,8 @@ class ProcessSharedServices:
 
         for server in servers.values():
             try:
-                if not server.is_alive:
+                never_started = server._loading is True or server.tools == []
+                if not (never_started or server.is_alive):
                     return False
             except Exception:
                 return False  # unexpected error → treat as dead
@@ -278,7 +418,7 @@ class ProcessSharedServices:
 
     @classmethod
     def shutdown_all(cls) -> None:
-        """Clear every cached singleton, as the test suite does when it ends."""
+        """Close what the agents of this process share. A process calls this when it ends."""
         global _INSTANCES
         with _LOCK:
             _shutdown_shared_queues(_INSTANCES.values())
@@ -286,11 +426,12 @@ class ProcessSharedServices:
 
     def ensure_job_queue(self) -> JobQueue:
         """Return the process-level durable JobQueue, creating it lazily once."""
-        if self.job_queue is None:
-            from hachi.jobs.queue import SQLiteJobQueue
+        with self._queue_lock:
+            if self.job_queue is None:
+                from hachi.jobs.queue import SQLiteJobQueue
 
-            self.job_queue = SQLiteJobQueue()
-        return self.job_queue
+                self.job_queue = SQLiteJobQueue()
+            return self.job_queue
 
     def bind_job_queue(self, queue: JobQueue) -> None:
         """Register *queue* as the shared queue if none is bound yet."""
@@ -402,9 +543,8 @@ def resolve_session_store() -> Any:
     """
     try:
         shared = ProcessSharedServices.instance()
-        store = getattr(shared, "session_store", None) if shared is not None else None
-        if store is not None:
-            return store
+        if shared is not None:
+            return shared.ensure_session_store()
         from hachi.core.sessions import SessionStore
 
         return SessionStore()
@@ -413,23 +553,21 @@ def resolve_session_store() -> Any:
 
 
 def _shutdown_shared_queues(instances: Iterable[ProcessSharedServices]) -> None:
-    """Close any durable job queues held by *instances* (best-effort)."""
+    """Close shared job queues, session stores, MCP pools, and schedule runners."""
     for inst in instances:
-        queue = getattr(inst, "job_queue", None)
-        shutdown = getattr(queue, "shutdown", None)
-        if callable(shutdown):
-            try:
-                shutdown()
-            except (sqlite3.Error, OSError, RuntimeError):
-                logger.debug("ProcessSharedServices: job_queue shutdown failed", exc_info=True)
-
-
-def close_own_queue(queue: JobQueue) -> None:
-    """Close the job queue of an agent that has ended, unless the whole process uses it."""
-    with _LOCK:
-        is_shared = any(shared.job_queue is queue for shared in _INSTANCES.values())
-    if not is_shared:
-        queue.shutdown()
+        close_optional(getattr(inst, "_active_schedule_runner", None), "stop", "schedule runner")
+        if hasattr(inst, "_active_schedule_runner"):
+            inst._active_schedule_runner = None
+        runners = getattr(inst, "_schedule_runners", None)
+        if isinstance(runners, list):
+            runners.clear()
+        if hasattr(inst, "scheduler_runner_started"):
+            inst.scheduler_runner_started = False
+        close_optional(getattr(inst, "job_queue", None), "shutdown", "job_queue")
+        close_optional(getattr(inst, "session_store", None), "shutdown", "session_store")
+        for store in getattr(inst, "_replaced_stores", ()):
+            close_optional(store, "shutdown", "replaced session_store")
+        close_optional(getattr(inst, "mcp_manager", None), "shutdown", "mcp_manager")
 
 
 def resolve_wake_job_queue(control_plane: GatewayControlPlane | None = None) -> JobQueue | None:

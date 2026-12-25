@@ -44,7 +44,7 @@ describe('PermissionsSection: Ask before…', () => {
 
     expect(screen.getByText(/refuses when nobody can answer/)).toBeTruthy();
     expect(screen.getByText(/can't tell what another program does/)).toBeTruthy();
-    expect(screen.getByText(/always stops at its spending cap/)).toBeTruthy();
+    expect(screen.getByText(/goes on over its own cap without asking/)).toBeTruthy();
   });
 });
 

@@ -235,5 +235,5 @@ No current screen uses this endpoint.
 GET /sessions/{session_id}/messages   → [ { "role": "user"|"assistant",
                                             "text": "...", "ts": "..." } ]
 ```
-It would let the web Conversation screen reopen a past session with its transcript instead of starting fresh.
+It would let the web conversation on Home reopen a past session with its transcript instead of starting fresh.
 It is backed by `SessionStore`.

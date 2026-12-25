@@ -159,7 +159,7 @@ async def run_turn(
     try:
         while not is_over:
             is_over = work.done()
-            pieces = events.read_text()
+            pieces = await anyio.to_thread.run_sync(events.read_text)
             for piece in pieces or [""]:
                 yield piece
             await asyncio.wait({work}, timeout=_POLL_SECONDS)
@@ -231,7 +231,7 @@ async def _stop(
     The agent forgets a stop that arrives before its turn begins, so this repeats it.
     """
     while True:
-        plane.interrupt(session_id)
+        await anyio.to_thread.run_sync(plane.interrupt, session_id)
         done, _ = await asyncio.wait({work}, timeout=_STOP_AGAIN_SECONDS)
         if done:
             break

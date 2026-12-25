@@ -48,12 +48,15 @@ from typing import Any, Protocol, runtime_checkable
 
 import anyio
 
-from hachi.core.security._ask_before import NEEDS_A_PERSON, AskBefore
+from hachi.core.security._ask_before import NEEDS_A_PERSON, NO_SWITCHES, AskBeforePolicy
 from hachi.core.security._permissions import (
     PermissionDecision,
     PermissionRequest,
     permissions_hint,
 )
+
+# The action of a request to go on after a turn reached its cost cap.
+SPEND_ACTION = "spend_over_threshold"
 
 # ==========================================
 # Protocol
@@ -316,7 +319,7 @@ class PolicyApprover:
     - ``guided`` / ``sandbox`` → deny with an actionable message.
     """
 
-    def __init__(self, tier: str, ask_before: AskBefore | None = None) -> None:
+    def __init__(self, tier: str, ask_before: AskBeforePolicy | None = None) -> None:
         """Create an approver that decides without a person.
 
         Args:
@@ -325,11 +328,17 @@ class PolicyApprover:
             ask_before: The user's switches for what needs approval in every tier.
         """
         self._tier = tier
-        self._ask_before = ask_before or AskBefore()
+        self._ask_before = ask_before or NO_SWITCHES
 
     def allows(self, action: str) -> bool:
         """Return whether *action* needs no approval."""
+        if action == SPEND_ACTION:  # No tier covers the cost cap that the user set.
+            return False
         return self._tier == "unrestricted" and self._ask_before.action_concern(action) is None
+
+    def is_final(self, action: str) -> bool:
+        """Return whether no person can change the verdict on *action*."""
+        return self.allows(action) or (self._tier == "sandbox" and action != SPEND_ACTION)
 
     def require(self, action: str, summary: str, detail: str = "") -> tuple[bool, str]:
         """Return ``(True, ...)`` only for an action that needs no approval.
@@ -341,6 +350,8 @@ class PolicyApprover:
         """
         if self.allows(action):
             return (True, "auto-approved (unrestricted tier)")
+        if action == SPEND_ACTION:
+            return (False, "nobody can be asked here to go on")
         concern = self._ask_before.action_concern(action)
         if concern is not None:
             return (False, f"{concern} Nobody could be asked.")

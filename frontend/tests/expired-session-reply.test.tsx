@@ -42,6 +42,11 @@ vi.mock('@tanstack/react-router', async (original) => ({
 }));
 
 it('shows the reply that arrives after an expired session is replaced', async () => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   useStore.setState({
     dataMode: 'live',
     inContext: null,

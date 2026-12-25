@@ -21,7 +21,6 @@ import styles from './CommandPalette.module.css';
 // ---- nav route map ----
 const navRoutes: Record<string, string> = {
   home: '/',
-  chat: '/conversation',
   work: '/work',
   approvals: '/approvals',
   memory: '/memory',
@@ -42,8 +41,7 @@ function safeRoute(key: string): string {
 }
 
 const navMeta = [
-  { key: 'home', label: 'Today', icon: 'home' },
-  { key: 'chat', label: 'Conversation', icon: 'chat' },
+  { key: 'home', label: 'Home', icon: 'home' },
   { key: 'work', label: 'Work', icon: 'work' },
   { key: 'approvals', label: 'The leash', icon: 'leash' },
   { key: 'memory', label: 'Memory', icon: 'memory' },
@@ -169,7 +167,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
   }));
 
   const actionsAll: PaletteItemData[] = [
-    { label: 'Start a new task', icon: 'plus', shortcut: 'N', go: () => go('/conversation') },
+    { label: 'Start a new task', icon: 'plus', shortcut: 'N', go: () => go('/') },
     {
       label: 'Watch a live run',
       icon: 'eye',
@@ -186,7 +184,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
       go: () => {
         if (reason) {
           showToast(reason, 'blocked');
-          go('/conversation');
+          go('/');
           return;
         }
         closePalette();
@@ -227,7 +225,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
     go: () => {
       switchSession(sess.id);
       closePalette();
-      navigate({ to: '/conversation' });
+      navigate({ to: '/' });
     },
   }));
 
@@ -239,7 +237,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
     shortcut: null,
     go: () => {
       closePalette();
-      navigate({ to: '/conversation', search: { session: match.session_id } });
+      navigate({ to: '/', search: { session: match.session_id } });
     },
   }));
 

@@ -124,6 +124,11 @@ async function findReply(text: string): Promise<HTMLElement> {
 
 beforeEach(() => {
   sessionStorage.clear();
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   Object.assign(gateway, { live: [], historyReads: [], clock: Date.UTC(2026, 11, 23) });
   gateway.saved.clear();
   HTMLElement.prototype.scrollIntoView = vi.fn();

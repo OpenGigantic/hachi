@@ -4,7 +4,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { apiGet, authHeaders, captureTokenFromUrlHash, registerReconnectCallback } from './client';
+import {
+  apiGet,
+  authHeaders,
+  captureTokenFromUrlHash,
+  registerReconnectCallback,
+  watchTokenFromUrlHash,
+} from './client';
 
 const TOKEN_FRAGMENT = '#token=tab-token';
 
@@ -70,6 +76,18 @@ describe('captureTokenFromUrlHash', () => {
       Authorization: 'Bearer other',
     });
   });
+
+  it('captures a token that arrives after startup', () => {
+    const stop = watchTokenFromUrlHash();
+    try {
+      window.history.replaceState(null, '', '/#token=late-token');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+
+      expect(authHeaders()).toEqual({ Authorization: 'Bearer late-token' });
+    } finally {
+      stop();
+    }
+  });
 });
 
 describe('API requests', () => {
@@ -130,5 +148,54 @@ describe('connection state', () => {
 
   it('reports the gateway as reachable on success', async () => {
     expect(await reconnectingAfter(new Response('{"ok":true}', { status: 200 }))).toBe(false);
+  });
+});
+
+describe('gateway sign-in state', () => {
+  it('flags a gateway 401 and notifies subscribers', async () => {
+    vi.resetModules();
+    const client = await import('./client');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ code: 'unauthorized', message: 'Missing or invalid bearer token' }),
+            { status: 401 },
+          ),
+      ),
+    );
+    const seen: boolean[] = [];
+    const stop = client.subscribeAuthRequired(() => seen.push(client.isAuthRequired()));
+
+    await expect(client.apiGet('/config')).rejects.toMatchObject({
+      status: 401,
+      code: 'unauthorized',
+    });
+
+    expect(client.isAuthRequired()).toBe(true);
+    expect(seen).toEqual([true]);
+    stop();
+  });
+
+  it('does not flag a provider 401 as a gateway sign-in', async () => {
+    vi.resetModules();
+    const client = await import('./client');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ code: 'provider_error', message: 'Invalid API key' }), {
+            status: 401,
+          }),
+      ),
+    );
+
+    await expect(client.apiGet('/config')).rejects.toMatchObject({
+      status: 401,
+      code: 'provider_error',
+    });
+
+    expect(client.isAuthRequired()).toBe(false);
   });
 });

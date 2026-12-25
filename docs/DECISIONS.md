@@ -2683,11 +2683,30 @@ A user who chose `sandbox` kept the looser tier, and `hachi doctor` and both UIs
 Decided.
 `save_permission_tier` (`src/hachi/core/config/_permission_tier.py`) writes a chosen tier to both files.
 `permissions_in_force` in the same module uses the strictest tier that `settings.toml`, `HACHI_PERMISSION_TIER`, and the permissions file name, and returns a notice when they disagree.
-A `settings.toml` without a tier has no say, and a missing or unreadable source counts as `sandbox`.
+A `settings.toml` without a tier has no say, and an unreadable source counts as `sandbox`.
 
 Why.
 Both files are meant to be edited by hand, and nothing records which edit came last, so Hachi can't know which tier the user meant.
 The stricter one can cost the user a refused action and a notice, and the looser one can cost them files.
+
+Confirmed on 2026-12-26, after 0.4.1.
+Version 0.4.1 rewrote `device-permissions.og` for the tier in `settings.toml` at each start (BB-357), also when that tier was looser.
+Version 0.4.0 wrote `guided` into `settings.toml` when somebody saved any setting, so a user who had chosen `sandbox` with `hachi permissions` could lose it that way.
+The maintainer chose the strictest tier.
+A missing permissions file names no tier, so `settings.toml` decides then, as in 0.4.1.
+
+## Ask before a turn goes over its own cost cap (2026-12-26)
+
+Found.
+Our loop always stopped at `limits.max_turn_cost_usd`, and version 0.4.1 asks first while `spend_over_threshold` is on, and goes on without a question while it is off (BB-357).
+
+Decided.
+The behavior of 0.4.1 stays, in every permission tier.
+A turn that nobody watches, such as a schedule or a sub-agent, stops at the cap while the switch is on.
+The caps for a conversation and for a day always end a turn, and no approval lifts them.
+
+Why.
+The maintainer chose it: the person at the screen can judge best whether a task is worth more, and the two other caps still limit the damage.
 
 ## Enforce the ask-before switches in every tier, and let unknown tools count as sending (2026-12-23)
 
@@ -2943,3 +2962,96 @@ What a person starts in a schedule's conversation belongs to their chat, and goe
 Why.
 A conversation for each run would also keep the runs apart.
 But the runs of a schedule are read together, and one that runs every five minutes would fill the list of conversations.
+## Let a send rewind the conversation to just before an earlier turn (2026-12-23)
+
+Found.
+To edit a sent message the way other chat apps do (#842), the model, the transcript, and the UI must all forget the edited turn and everything after it.
+The gateway named no turn across its API, and nothing removed history: the UI's message ids are its own, and the in-memory history is compacted, so a position in the UI doesn't match a position in memory.
+A first design that named the turn by its position from the end plus its text could delete the wrong turns for good, because slash commands and failed sends leave no transcript rows and repeated prompts such as "yes" match each other.
+
+Decided.
+`POST /sessions/{session_id}/messages` returns the `turn_id` it ran under and takes an optional `rewind_to_turn_id` (#845).
+`AgentSession.chat` rewinds and then runs the new turn under one hold of its chat lock, so a scheduled turn can't run in between and an edit sent after Stop waits for the cancelled turn.
+`TurnLog` in `src/hachi/gateway/turn_rewind.py` remembers, for each completed turn, its user message object in memory, its first transcript row, and memory's state when it started.
+The rewind checks first and changes nothing when it refuses: an unknown turn, a compaction summary in progress that covers removed turns, or a daily spending cap that would block the new turn each return a 409.
+Then it deletes the transcript rows, cuts memory's history at that message by identity (or rebuilds it from the transcript when compaction already removed the message), restores the skill and task ledger, clears the memory prefetch, cancels the runs the removed turns left waiting, and titles the conversation again when its first turn goes.
+`interaction_log` rows of removed turns get `rewound_at` and stay as the audit trail; episodes leave them out.
+These stay as they are: facts already saved to long-term memory, spend, and what tools already did.
+A retried send whose rewind already happened runs without rewinding again.
+The maintainer chose a real rewind over sending the edited text as a new message, and marking audit rows over deleting them.
+
+Why.
+An edit only means something if the model no longer sees what was edited away, and a server-issued turn id is the one reference that can't point at the wrong turn.
+Doing the rewind inside the send keeps it atomic with the turn that replaces it.
+
+## Show no model name under replies (2026-12-24)
+
+Found.
+Issue 11 added a "last used model" badge under the latest reply, so you could confirm which model answered.
+When the conversation screen moved to icon-only message buttons, the badge's model id was the only text left under a reply.
+
+Decided.
+The conversation screen shows no model name; the maintainer asked for it to go.
+The chat loader still records `lastUsedModel` in the store, but nothing reads it now.
+This reverses only the badge in Issue 11; hiding the routing slots that have no router stands.
+
+Why.
+The maintainer judged the badge's text under every reply to cost more than the confirmation it gave.
+
+## Adopt action receipts, verification, undo tokens, and worker pack v2 (2026-12-24) (ADR)
+
+Found.
+Audit state stops at the turn: `SessionStore.log_interaction` stores one row per completed turn, and `TOOL_CALL_COMPLETED` carries only a redacted result preview.
+Approvals live in memory through `PendingApprovalRegistry`, file snapshots in `CheckpointManager` are reachable only through `rollback_changes`, and nothing records before and after values, outside verification, or a single-use undo.
+`pack.toml` declares scopes, paths, schedule limits, and checksums, but not job inputs, outputs, verification checks, offline tests, or provenance.
+
+Decided.
+[ADR-0011](architecture/adr/0011-action-receipts-verification-undo-worker-pack-v2.md) accepts the schema v1 for durable action receipts, verification checks, undo tokens, and worker pack manifest v2.
+Receipts live in `sessions.db` beside sessions, reserve a pending row before a side-effecting call, and cover effect, verification, and undo states, privacy, evidence, and failure handling.
+The new taxonomy constants `RECEIPT_RECORDED`, `VERIFICATION_COMPLETED`, and `UNDO_COMPLETED` are exported from `hachi.core.events`.
+The [test plan](architecture/receipts-test-plan.md) and [migration plan](architecture/receipts-migration-plan.md) are linked from the ADR and set the order for WP-10, WP-20, and WP-21.
+
+Why.
+Every side-effecting action needs a durable record of what changed and why before later phases can claim verified outcomes, safe retry, or undo.
+Keeping receipts in `sessions.db` reuses backups and transactions, while read-only pack verification and an additive manifest version keep skills as data and avoid breaking existing installs.
+## Home: the conversation, with Hachi's activity beside it (2026-12-25)
+
+Found.
+The web UI had two starting points: Today, a dashboard of what Hachi was doing with an ask box, and Conversation, the chat.
+Hachi isn't only a chat app, so Today's activity matters, but splitting it from the chat meant switching pages to start work and to watch it.
+
+Decided.
+One page, Home, at `/`, replaces both in the sidebar.
+It is the conversation, with an activity panel that floats beside it as a flat card: Needs you, Doing now, On watch and Finished recently, each a plain heading over one list, and a section with nothing in it doesn't show.
+Approvals show one line with Decline and Allow once, weighted as the leash card weights them (BB-85); the details and Always allow open from the line.
+The panel's toggle sits in the conversation header after New chat and shows the live counts while the panel is closed.
+It remembers whether you left it open, and starts open unless you have no conversations yet.
+On screens 1200px and wider the conversation slides over to make room for the open card; narrower, the card floats over it.
+A phone has no room for the card or the chat header.
+There New chat and Activity sit in the top bar, Activity opens the panel as a sheet over the whole screen, and the menu covers the screen with its own header and close button and lists recent conversations above the pages.
+The phone's top bar takes the page's color with the wordmark centered, and shows its edge only once the page scrolls under it, like a native phone app.
+A first visit opens an empty chat with Today's welcome and starters; after that, Home opens your last chat.
+`/conversation` redirects to Home and keeps `?session=`, so old links still open past conversations.
+Today's ask box and its starter chips went: the message bar starts tasks, and the empty chat has starters.
+The maintainer chose this layout from mockups, along with the panel's minimal sections and the first-visit behavior.
+
+Why.
+Starting work and watching it happen belong on one screen.
+A card that floats and folds away keeps the chat clean, and the panel's sections share one shape, so a new kind of activity is one more section, not another page.
+
+## Run the full pytest suite with bounded xdist workers (2026-12-25)
+
+Found.
+The 2026-06-27 decision ran pytest one test at a time because parallel workers starved wall-clock timing tests, so the full suite took about 4 minutes locally and 4m29s to 6m09s in CI even though `pytest-xdist` was installed and `--dist=loadfile` was configured.
+Sequential runs also hid a Linux test bug: `test_runaway_output_does_not_exhaust_parent_memory` read `RUSAGE_SELF.ru_maxrss` in a forked child, which inherits the worker's pre-fork peak (BB-368).
+
+Decided.
+This reverses the 2026-06-27 sequential-pytest decision for full-suite runs.
+The `test` job in `.github/workflows/ci.yml` and the full-suite step in `scripts/preflight.py` pass `-n auto --maxprocesses=6` alongside `--dist=loadfile`.
+The cap keeps a hyperthreaded or many-core host from starving subprocess and timing tests, and leaves 4-vCPU CI runners at one worker per vCPU.
+Plain `uv run pytest -q` and single-file runs stay sequential because the flags live on those commands, not in `addopts`.
+The Linux memory test reads `/proc/self/status` `VmHWM` instead of `ru_maxrss` (BB-368).
+
+Why.
+Bounded parallelism cuts the local full suite from about 4 minutes to 53s-65s and CI from about 4m29s-6m09s to 2m04s-3m02s, with coverage unchanged at 83.1%.
+Keeping the cap at 6 preserves headroom for the timing tests while making the gate fast enough to run on every change.

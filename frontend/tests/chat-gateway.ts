@@ -64,8 +64,8 @@ export class ChatGateway {
     add('session.chat.completed', {});
   }
 
-  /** Report something about a turn. */
-  emit(sessionId: string, turnId: string, type: string, payload: Payload = {}): void {
+  /** Report something about a turn, or about the conversation if *turnId* is null. */
+  emit(sessionId: string, turnId: string | null, type: string, payload: Payload = {}): void {
     const last = this.log(sessionId).at(-1)?.sequence ?? 0;
     this.add(sessionId, Math.max(last, LIVE) + 1, type, payload, turnId);
   }
@@ -98,7 +98,7 @@ export class ChatGateway {
     return log;
   }
 
-  private add(id: string, sequence: number, type: string, payload: Payload, turn: string) {
+  private add(id: string, sequence: number, type: string, payload: Payload, turn: string | null) {
     const time = new Date().toISOString();
     this.log(id).push({ sequence, event_type: type, payload, time, turn_id: turn });
     for (const reader of this.readers) if (reader.sessionId === id) this.catchUp(reader);

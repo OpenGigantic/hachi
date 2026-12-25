@@ -18,6 +18,7 @@ from hachi.cli.stop_signals import PendingStop, finish_first, stop_as_with_ctrl_
 from hachi.core.config import get_hachi_paths
 from hachi.gateway.orchestrator import boot_agent
 from hachi.gateway.schedule_runs import boot_for_run, conversation_of, read_result
+from hachi.gateway.shared_services import ProcessSharedServices
 from hachi.jobs import Schedule
 from hachi.jobs.scheduler import (
     RunNotStartedError,
@@ -309,6 +310,7 @@ def _run(schedule: Schedule, stop: PendingStop) -> _FinishedRun:
                 agent.shutdown()
             except Exception:
                 pass
+            ProcessSharedServices.shutdown_all()
             forget_late_writes([(agent, conversation_of(schedule.schedule_id))])
     return _FinishedRun(result, reply)
 

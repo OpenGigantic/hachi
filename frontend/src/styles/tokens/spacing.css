@@ -17,7 +17,7 @@
   --radius-pill: 999px; /* status pills, avatars */
 
   /* shell: the phone top bar, which the drawer and the notices sit below */
-  --shell-topbar-height: 52px;
+  --shell-topbar-height: 56px;
 
   /* borders: 0.5px hairlines in Line color */
   --border-width: 0.5px;

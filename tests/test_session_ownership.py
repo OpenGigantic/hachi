@@ -81,7 +81,7 @@ class TestControlPlaneOwnership:
 def _session_stamped_with_b() -> tuple[TestClient, str]:
     """Return (client, sid) where the session is owned by HASH_B but the client uses TOKEN_A."""
     cp = GatewayControlPlane(
-        on_chat=lambda _sid, p: f"echo:{p}",
+        on_chat=lambda _sid, p, *, turn=None: f"echo:{p}",
         read_events=lambda _sid, _after, _limit: [],
         get_session_state=lambda sid: {"session_id": sid},
     )
@@ -148,7 +148,7 @@ class TestOwnerAllowed:
         assert r.status_code == 200
 
     def test_owner_can_post_message(self) -> None:
-        cp = GatewayControlPlane(on_chat=lambda _sid, p: f"echo:{p}")
+        cp = GatewayControlPlane(on_chat=lambda _sid, p, *, turn=None: f"echo:{p}")
         app = create_gateway_app(cp, auth_token=_TOKEN_A)
         client = TestClient(app)
         resp = client.post("/sessions", json=_CONNECT, headers=_auth(_TOKEN_A))
@@ -228,7 +228,7 @@ class TestSingleTokenDeployment:
 
     def test_same_token_can_access_own_session(self) -> None:
         _TOKEN = "shared-single-token"
-        cp = GatewayControlPlane(on_chat=lambda _sid, p: f"pong:{p}")
+        cp = GatewayControlPlane(on_chat=lambda _sid, p, *, turn=None: f"pong:{p}")
         app = create_gateway_app(cp, auth_token=_TOKEN)
         client = TestClient(app)
 

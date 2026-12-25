@@ -13,6 +13,8 @@ import logging
 from dataclasses import dataclass
 from typing import IO, TYPE_CHECKING
 
+from hachi.core.storage._file_scanner import derive_scan_status
+
 if TYPE_CHECKING:
     from hachi.core.storage._files import (
         FileMeta,
@@ -35,6 +37,7 @@ class IngestCandidate:
     base_type: str
     size: int
     stream: IO[bytes]
+    owner_token_hash: str | None = None
 
 
 def _record_failure(
@@ -56,7 +59,8 @@ def _record_failure(
                 media_type=candidate.base_type,
                 size=candidate.size,
                 status="failed",
-            )
+            ),
+            owner_token_hash=candidate.owner_token_hash,
         )
 
 
@@ -80,6 +84,7 @@ def commit_ingested_file(
         _record_failure(meta_store, candidate, had_committed_blob=had_committed_blob)
         raise
 
+    scan_status = derive_scan_status(result)
     if not result.safe:
         quarantined = FileMeta(
             file_id=candidate.file_id,
@@ -87,8 +92,9 @@ def commit_ingested_file(
             media_type=candidate.base_type,
             size=candidate.size,
             status="quarantined",
+            scan_status="quarantined",
         )
-        meta_store.save(quarantined)
+        meta_store.save(quarantined, owner_token_hash=candidate.owner_token_hash)
         _logger.warning(
             "FilePipeline: quarantined %r: threat=%r scanner=%r",
             candidate.file_id,
@@ -112,12 +118,13 @@ def commit_ingested_file(
         media_type=candidate.base_type,
         size=candidate.size,
         status="stored",
+        scan_status=scan_status,
         extracted_text_ref=(
             prior.extracted_text_ref if had_committed_blob and prior is not None else None
         ),
     )
     try:
-        meta_store.save(stored)
+        meta_store.save(stored, owner_token_hash=candidate.owner_token_hash)
     except Exception:
         if not had_committed_blob:
             with contextlib.suppress(Exception):

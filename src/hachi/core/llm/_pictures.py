@@ -58,7 +58,6 @@ _ONE_AT_A_TIME = (
     "Call view_image to look at it again.]"
 )
 _SHOWN_BELOW = "[This picture is shown again further below.]"
-_SHOWN = "The picture from the tool result above:"
 # prose: on
 
 _required: ContextVar[bool] = ContextVar("hachi.pictures_required", default=False)
@@ -372,33 +371,6 @@ def _quote(reason: str) -> str:
     return f" The reason: {cut.rstrip('.')}." if words else ""
 
 
-def to_openai_messages(blocks: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return what a user message holds as OpenAI messages, the tool results first.
-
-    A tool message can hold only text there, so the pictures of tools follow in a user
-    message, after the results of all calls of the step.
-
-    Args:
-        blocks: The message in Hachi's own format, which is Anthropic's.
-    """
-    results: list[dict[str, Any]] = []
-    texts: list[str] = []
-    shown: list[str] = []
-    for block in blocks:
-        if block.get("type") == "tool_result":
-            text, urls = _split(block.get("content", ""))
-            results.append({"role": "tool", "tool_call_id": block["tool_use_id"], "content": text})
-        else:
-            text, urls = _split([block])
-            texts += [text] if text else []
-        shown += urls
-    if not shown:
-        return results + ([{"role": "user", "content": " ".join(texts)}] if texts else [])
-    parts: list[dict[str, Any]] = [{"type": "text", "text": " ".join(texts) or _SHOWN}]
-    parts += [{"type": "image_url", "image_url": {"url": url}} for url in shown]
-    return [*results, {"role": "user", "content": parts}]
-
-
 def to_claude_content(content: str | list[dict[str, Any]]) -> str | list[dict[str, Any]]:
     """Return the content of a message with each picture in Anthropic's format."""
     if not isinstance(content, list):
@@ -406,21 +378,7 @@ def to_claude_content(content: str | list[dict[str, Any]]) -> str | list[dict[st
     return [_to_claude_block(block) for block in content]
 
 
-def _split(content: str | list[dict[str, Any]]) -> tuple[str, list[str]]:
-    """Return the text of a tool result or a message, and the addresses of its pictures."""
-    if not isinstance(content, list):
-        return str(content), []
-    texts: list[str] = []
-    urls: list[str] = []
-    for block in content:
-        if url := _url_of(block):
-            urls.append(url)
-        elif block.get("type") == "text":
-            texts.append(block.get("text", ""))
-    return "\n".join(texts), urls
-
-
-def _url_of(block: dict[str, Any]) -> str | None:
+def find_url(block: dict[str, Any]) -> str | None:
     """Return the address of a picture in either format, which can hold the picture itself."""
     if block.get("type") == "image_url":
         return str(block["image_url"]["url"])
@@ -471,7 +429,7 @@ def _put_notes(
         return content
     changed: deque[dict[str, Any]] = deque()
     for block in reversed(content):
-        url = _url_of(block)
+        url = find_url(block)
         note = find_note(url) if url else None
         if note:
             changed.appendleft({"type": "text", "text": note})

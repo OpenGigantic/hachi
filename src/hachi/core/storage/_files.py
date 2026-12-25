@@ -27,10 +27,11 @@ from typing import IO, Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from hachi.core.events import FILE_UPLOADED, RuntimeEvent, now_iso
+from hachi.core.storage import _file_ownership
 from hachi.core.storage._file_lifecycle import IngestCandidate, commit_ingested_file
 from hachi.core.storage._file_lock import file_lock
+from hachi.core.storage._file_scanner import ScanStatus
 from hachi.core.storage._file_spool import spool_and_hash
-from hachi.core.storage._migrations import apply_migrations
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,7 @@ class FileMeta(BaseModel):
     media_type: str = Field(description="MIME type (e.g. 'text/plain', 'application/pdf').")
     size: int = Field(description="File size in bytes.")
     status: FileStatus = Field(default="received")
+    scan_status: ScanStatus = Field(default="unscanned")
     created_at: str = Field(default_factory=now_iso)
     extracted_text_ref: str | None = Field(
         default=None,
@@ -330,8 +332,7 @@ def _build_extractor_chain() -> list[ContentExtractor]:
                 }
 
             def extract(self, data: IO[bytes], media_type: str) -> str:
-                doc = docx.Document(data)
-                return read_word_text(doc)
+                return read_word_text(docx.Document(data))
 
         chain.append(_DocxExtractor())
         logger.debug("FilePlatform: python-docx extractor registered")
@@ -342,7 +343,7 @@ def _build_extractor_chain() -> list[ContentExtractor]:
     try:
         import openpyxl  # noqa: PLC0415
 
-        from hachi.core.storage._file_text import write_cell
+        from hachi.core.storage._file_text import read_workbook_text
 
         class _XlsxExtractor:
             def supports(self, media_type: str) -> bool:
@@ -354,12 +355,7 @@ def _build_extractor_chain() -> list[ContentExtractor]:
 
             def extract(self, data: IO[bytes], media_type: str) -> str:
                 wb = openpyxl.load_workbook(data, read_only=True, data_only=True)
-                lines = []
-                for ws in wb.worksheets:
-                    lines.append(f"# Sheet: {ws.title}")
-                    for row in ws.iter_rows(values_only=True):
-                        lines.append("\t".join(write_cell(value) for value in row))
-                return "\n".join(lines)
+                return read_workbook_text(wb)
 
         chain.append(_XlsxExtractor())
         logger.debug("FilePlatform: openpyxl extractor registered")
@@ -389,12 +385,14 @@ CREATE TABLE IF NOT EXISTS files (
     media_type         TEXT NOT NULL,
     size               INTEGER NOT NULL,
     status             TEXT NOT NULL DEFAULT 'received',
+    scan_status        TEXT NOT NULL DEFAULT 'unscanned',
     created_at         TEXT NOT NULL,
     extracted_text_ref TEXT
 )
 """
 
 _FILES_MIGRATIONS: list[tuple[str, str]] = [
+    ("scan_status", "TEXT NOT NULL DEFAULT 'unscanned'"),
     ("problem", "TEXT"),
 ]
 
@@ -407,64 +405,57 @@ class FileMetaStore:
     explicit migration version counter.
     """
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, *, defer_init: bool = False) -> None:
         """Open the store, creating the database and its table if needed.
 
         Args:
-            db_path: Path to the SQLite database file.  Created if absent.
+            db_path: Path to the SQLite database file. Created if absent.
+            defer_init: When ``True``, initialize the schema on the first query
+                connection so one-shot lookups open only one SQLite connection.
         """
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._db_path = db_path
-        # Another process may be creating the database now (BB-394).
-        with file_lock(db_path), contextlib.closing(self._connect()) as conn:
-            conn.execute(_FILES_SCHEMA)
-            conn.commit()
-            # Run additive migrations (idempotent at every boot).
-            apply_migrations(conn, "files", _FILES_MIGRATIONS)
+        self._schema_ready = False
+        if not defer_init:
+            with contextlib.closing(self._connect()):
+                pass
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._db_path), timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=5000")
+        if self._schema_ready:
+            return _file_ownership.open_files_database(self._db_path)
+        with file_lock(self._db_path):  # Another process may be creating it now (BB-394).
+            conn = _file_ownership.open_files_database(self._db_path)
+            _file_ownership.ensure_files_schema(conn, _FILES_SCHEMA, _FILES_MIGRATIONS)
+        self._schema_ready = True
         return conn
 
-    def save(self, meta: FileMeta) -> None:
-        """Insert or replace *meta* in the ``files`` table."""
-        with contextlib.closing(self._connect()) as conn, conn:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO files
-                    (file_id, name, media_type, size, status, created_at,
-                     extracted_text_ref, problem)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    meta.file_id,
-                    meta.name,
-                    meta.media_type,
-                    meta.size,
-                    meta.status,
-                    meta.created_at,
-                    meta.extracted_text_ref,
-                    meta.problem,
-                ),
-            )
+    def save(self, meta: FileMeta, *, owner_token_hash: str | None = None) -> None:
+        """Insert or replace *meta* in the ``files`` table and optionally record its owner."""
+        _file_ownership.save_meta_and_owner(self._connect(), meta, owner_token_hash)
+
+    def is_accessible(self, file_id: str, caller_hash: str | None) -> bool:
+        """Return True when *caller_hash* may access *file_id*."""
+        return _file_ownership.is_file_accessible(self._connect(), file_id, caller_hash)
+
+    def get_with_access(
+        self, file_id: str, caller_hash: str | None
+    ) -> tuple[FileMeta | None, bool]:
+        """Fetch *file_id* metadata and caller accessibility in one SQLite query."""
+        return _file_ownership.get_meta_with_access(self._connect(), file_id, caller_hash)
+
+    def get_accessible_many(
+        self, file_ids: list[str], caller_hash: str | None
+    ) -> dict[str, FileMeta]:
+        """Batch-fetch accessible metadata for *file_ids* in one query."""
+        return _file_ownership.get_accessible_metas(self._connect, file_ids, caller_hash)
 
     def get(self, file_id: str) -> FileMeta | None:
         """Return the :class:`FileMeta` for *file_id*, or ``None``."""
-        with contextlib.closing(self._connect()) as conn, conn:
-            row = conn.execute("SELECT * FROM files WHERE file_id = ?", (file_id,)).fetchone()
-        if row is None:
-            return None
-        return FileMeta(**dict(row))
+        return self.get_with_access(file_id, None)[0]
 
-    def list_all(self) -> list[FileMeta]:
-        """Return all file records, newest first."""
-        with contextlib.closing(self._connect()) as conn, conn:
-            rows = conn.execute("SELECT * FROM files ORDER BY created_at DESC").fetchall()
-        return [FileMeta(**dict(r)) for r in rows]
+    def list_all(self, *, owner_token_hash: str | None = None) -> list[FileMeta]:
+        """Return stored file records visible to *owner_token_hash*, newest first."""
+        return _file_ownership.list_accessible_metas(self._connect(), owner_token_hash)
 
     def update_status(
         self,
@@ -531,7 +522,14 @@ class FilePipeline:
     # Public
     # ------------------------------------------------------------------
 
-    def ingest(self, name: str, media_type: str, data: IO[bytes]) -> FileMeta:
+    def ingest(
+        self,
+        name: str,
+        media_type: str,
+        data: IO[bytes],
+        *,
+        owner_token_hash: str | None = None,
+    ) -> FileMeta:
         """Ingest a file through the pipeline and return its :class:`FileMeta`.
 
         Status transitions: received → validated → stored (inline).
@@ -542,6 +540,8 @@ class FilePipeline:
             name:       Original filename.
             media_type: MIME type string (e.g. ``'text/plain'``).
             data:       Binary stream.  Need not be seekable; consumed once.
+            owner_token_hash: Optional sha256 digest of the uploading caller's
+                        bearer token for per-caller access isolation (BB-347).
 
         Returns:
             The persisted :class:`FileMeta` at ``stored`` status.
@@ -567,6 +567,7 @@ class FilePipeline:
                 base_type=base_type,
                 size=size,
                 stream=stream,
+                owner_token_hash=owner_token_hash,
             )
             meta = commit_ingested_file(self._meta, self._storage, self._scanner, candidate)
             if meta.status == "quarantined":

@@ -53,8 +53,8 @@ function transcript(): string[] {
 }
 
 const reads = (...lines: string[]) => waitFor(() => expect(transcript()).toEqual(lines));
-const isWorking = () => waitFor(() => expect(screen.getByText('Hachi is working')).toBeVisible());
-const isResting = () => waitFor(() => expect(screen.getByText('Hachi is on watch')).toBeVisible());
+const isWorking = () => screen.findByRole('button', { name: 'Stop generating' });
+const isResting = () => screen.findByRole('button', { name: 'Send message' });
 
 const ask = (id: string, target: string) => ({
   request_id: id,
@@ -66,6 +66,11 @@ const ask = (id: string, target: string) => ({
 
 beforeEach(() => {
   sessionStorage.clear();
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   gateway = new ChatGateway();
 });
 afterEach(() => {
@@ -200,6 +205,21 @@ describe('a turn from another tab (BB-461)', () => {
     gateway.say('live-1', 't1', 'Hello');
     await isWorking();
     await reads('Q: before', 'A: Saved.', 'Q: from a phone', 'A: Hello');
+  });
+
+  it('takes the place of the message that was edited there, and of what followed', async () => {
+    gateway.save('live-1', 't0', 'before', 'Saved.');
+    gateway.save('live-1', 't1', 'a typo', 'What?');
+    gateway.listed = [{ id: 'live-1', title: 'Chat' }];
+    await openPage();
+    await reads('Q: before', 'A: Saved.', 'Q: a typo', 'A: What?');
+
+    await waitFor(() => expect(gateway.streams('live-1')).toBe(1));
+    gateway.emit('live-1', null, 'session.rewound', { turn_id: 't1' });
+    gateway.start('live-1', 't2', 'no typo');
+    gateway.say('live-1', 't2', 'Yes.');
+
+    await reads('Q: before', 'A: Saved.', 'Q: no typo', 'A: Yes.');
   });
 });
 

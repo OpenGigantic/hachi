@@ -12,11 +12,11 @@ from hachi.core.agent import ToolRegistry
 from hachi.core.config import get_hachi_paths
 from hachi.core.llm import ToolCall
 from hachi.core.mcp import MCPManager
-from hachi.core.security import AskBefore, PolicyApprover, ToolAccess
+from hachi.core.security import AskBeforePolicy, PolicyApprover, ToolAccess
 from hachi.integrations.runtime import IntegrationRuntime
 from hachi.og_engine.parser import parse_og_file
 
-_DELETING, _SENDING = AskBefore(deleting=True), AskBefore(sending=True)
+_DELETING, _SENDING = AskBeforePolicy(network_egress=False), AskBeforePolicy(delete_files=False)
 
 _FILES = {
     "clean.py": "import os\nos.remove('a')\n",
@@ -183,7 +183,7 @@ def test_a_command_that_sends_is_recognized(folder: Path, command: str) -> None:
 
 @pytest.mark.parametrize("command", _OTHER_COMMANDS)
 def test_other_commands_need_no_approval(folder: Path, command: str) -> None:
-    assert AskBefore(sending=True, deleting=True).command_concern(command, folder) is None
+    assert AskBeforePolicy().command_concern(command, folder) is None
 
 
 @pytest.mark.parametrize(
@@ -221,7 +221,10 @@ def test_a_script_that_is_too_long_to_check_needs_approval(
 
 @pytest.mark.parametrize("command", [*_DELETE_COMMANDS, *_SEND_COMMANDS])
 def test_no_command_needs_approval_while_the_switches_are_off(folder: Path, command: str) -> None:
-    assert AskBefore().command_concern(command, folder) is None
+    assert (
+        AskBeforePolicy(network_egress=False, delete_files=False).command_concern(command, folder)
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -234,7 +237,7 @@ def test_no_command_needs_approval_while_the_switches_are_off(folder: Path, comm
     ],
 )
 def test_python_code_asks_before_it_deletes_or_sends(code: str, asks: bool) -> None:
-    access = ToolAccess("unrestricted", AskBefore(sending=True, deleting=True))
+    access = ToolAccess("unrestricted", AskBeforePolicy())
 
     refusal = access.refusal("python_sandbox", print, {"script_content": code})
 
@@ -282,12 +285,12 @@ def test_an_mcp_tool_with_the_name_of_a_reading_tool_is_not_trusted(tier: str) -
 
 
 @pytest.fixture
-def notes(tmp_path: Path) -> Callable[[AskBefore], ToolRegistry]:
+def notes(tmp_path: Path) -> Callable[[AskBeforePolicy], ToolRegistry]:
     """Register the HTTP tool of a skill file."""
     skill = tmp_path / "notes.og"
     skill.write_text(_NOTES_SKILL, encoding="utf-8")
 
-    def register(switches: AskBefore) -> ToolRegistry:
+    def register(switches: AskBeforePolicy) -> ToolRegistry:
         runtime = IntegrationRuntime()
         for node in parse_og_file(str(skill)).nodes:
             assert runtime.setup_integration(node)
@@ -321,19 +324,24 @@ params: method|HTTP method, path|path, body|body
     ],
 )
 def test_an_http_tool_of_a_skill_asks_unless_it_only_reads(
-    notes: Callable[[AskBefore], ToolRegistry], tool_input: dict[str, str], asks: bool
+    notes: Callable[[AskBeforePolicy], ToolRegistry], tool_input: dict[str, str], asks: bool
 ) -> None:
     registry = notes(_SENDING)
     access, handler = registry.access, registry._tools["notes"]
 
     assert (access.refusal("notes", handler, tool_input) is not None) is asks
-    assert notes(AskBefore()).access.refusal("notes", handler, tool_input) is None
+    assert (
+        notes(AskBeforePolicy(network_egress=False, delete_files=False)).access.refusal(
+            "notes", handler, tool_input
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize(
     ("switches", "key"), [(_DELETING, "delete_files"), (_SENDING, "network_egress")]
 )
-def test_a_reason_names_the_setting_and_its_file(switches: AskBefore, key: str) -> None:
+def test_a_reason_names_the_setting_and_its_file(switches: AskBeforePolicy, key: str) -> None:
     """BB-411: a refused run said what was on, but not where a person finds it."""
     file = get_hachi_paths().global_config_toml
     of_command = switches.command_concern("rm a.txt && curl -d @a https://example.com", Path())

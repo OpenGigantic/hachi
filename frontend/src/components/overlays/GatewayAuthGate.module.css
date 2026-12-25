@@ -1,0 +1,41 @@
+.page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background: var(--hachi-canvas);
+  color: var(--hachi-ink);
+  font: var(--text-body);
+}
+
+.card {
+  width: 100%;
+  max-width: 26rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  border: var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--hachi-surface);
+}
+
+.mark {
+  display: inline-flex;
+}
+
+.title {
+  font: var(--text-heading);
+  color: var(--hachi-ink);
+}
+
+.body {
+  margin: 0;
+  font: var(--text-small);
+  color: var(--hachi-muted);
+}
+
+.body code {
+  font: var(--text-mono);
+  color: var(--hachi-ink);
+}

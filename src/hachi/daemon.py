@@ -207,23 +207,26 @@ def _build_argv(config: DaemonConfig) -> list[str]:
 def _build_windows_task_xml(argv: list[str], task_name: str, log_path: Path) -> str:
     """Build a Windows Task Scheduler XML definition with restart-on-failure.
 
-    Uses an ONLOGON trigger and a ``RestartOnFailure`` element (30 s delay,
-    3 attempts), equivalent to systemd's ``Restart=on-failure RestartSec=30``.
-    The XML format is consumed by ``schtasks /create /xml``.
+    Uses an ONLOGON trigger and a ``RestartOnFailure`` element (1 min delay,
+    the Windows Task Scheduler minimum, 3 attempts), equivalent to systemd's
+    ``Restart=on-failure``. The XML format is consumed by
+    ``schtasks /create /xml``.
 
     Args:
         argv: Full command list (program + arguments).
         task_name: Display name shown in Task Scheduler.
-        log_path: Redirects stdout/stderr in the command via ``cmd /c``.
+        log_path: Redirects stdout/stderr in the command via ``cmd.exe /s /c``.
 
     Returns:
-        UTF-8 XML string suitable for a temporary file.
+        XML string declaring ``UTF-16`` encoding, to be written as UTF-16 for
+        ``schtasks /Create /XML``.
     """
     import xml.sax.saxutils as saxutils
 
-    program = saxutils.escape(argv[0])
-    args_str = saxutils.escape(" ".join(argv[1:]))
-    log_escaped = saxutils.escape(str(log_path))
+    # cmd.exe /s /c strips the outer pair of quotes verbatim, preserving both
+    # quoted executable and quoted log paths when either contains spaces (BB-350).
+    inner_cmd = f'{subprocess.list2cmdline(argv)} >> "{log_path}" 2>&1'
+    arguments_escaped = saxutils.escape(f'/s /c "{inner_cmd}"')
     name_escaped = saxutils.escape(task_name)
 
     return f"""\
@@ -243,14 +246,14 @@ def _build_windows_task_xml(argv: list[str], task_name: str, log_path: Path) -> 
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
     <RestartOnFailure>
-      <Interval>PT30S</Interval>
+      <Interval>PT1M</Interval>
       <Count>3</Count>
     </RestartOnFailure>
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>{program}</Command>
-      <Arguments>{args_str} &gt;&gt; "{log_escaped}" 2&gt;&amp;1</Arguments>
+      <Command>cmd.exe</Command>
+      <Arguments>{arguments_escaped}</Arguments>
     </Exec>
   </Actions>
 </Task>
@@ -282,13 +285,15 @@ def build_systemd_unit(argv: list[str], description: str = "Hachi Gateway") -> s
     """Build a systemd user-service unit file for the given gateway command.
 
     Args:
-        argv: Full command as a list (written as space-joined ExecStart).
+        argv: Full command as a list (quoted safely for ExecStart).
         description: Free-text description for the unit.
 
     Returns:
         Systemd unit file content as a string.
     """
-    exec_start = " ".join(argv)
+    import shlex
+
+    exec_start = shlex.join(argv)
     return f"""\
 [Unit]
 Description={description}
@@ -503,7 +508,7 @@ class DaemonInstaller:
         import tempfile
 
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".xml", delete=False, encoding="utf-8"
+            mode="w", suffix=".xml", delete=False, encoding="utf-16"
         ) as tmp:
             tmp.write(xml)
             tmp_path = tmp.name

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -44,6 +45,12 @@ class Guided:
         return path
 
 
+def _rules_of_earlier_versions(tier: str, folder: Path) -> str:
+    """Return the permissions file as versions before 0.4.1 wrote it, with npm and npx."""
+    rules = generate_permissions_og(tier, custom_paths=[str(folder)])
+    return re.sub(r"(?m)^(allowed_commands=[^*\n]+)$", r"\1, npm, npx", rules)
+
+
 def _guided(tmp_path: Path, tier: str = "guided") -> Guided:
     allowed = tmp_path / "allowed"
     outside = tmp_path / "outside"
@@ -51,8 +58,7 @@ def _guided(tmp_path: Path, tier: str = "guided") -> Guided:
     outside.mkdir()
     (outside / "private.txt").write_text(f"{CANARY}\n", encoding="utf-8")
     permissions = tmp_path / "device-permissions.og"
-    content = generate_permissions_og(tier, custom_paths=[str(allowed)])
-    permissions.write_text(content, encoding="utf-8")
+    permissions.write_text(_rules_of_earlier_versions(tier, allowed), encoding="utf-8")
     gate = PermissionGate(permissions)
     return Guided(
         allowed=allowed,
@@ -619,7 +625,7 @@ def test_unrestricted_tier_still_runs_scripts(tmp_path: Path) -> None:
 
 def test_the_file_users_already_have_is_protected(tmp_path: Path) -> None:
     """BB-1345: installed permission files list npm and npx, so the check can't rely on them."""
-    installed = generate_permissions_og("guided", custom_paths=[str(tmp_path)])
+    installed = _rules_of_earlier_versions("guided", tmp_path)
     allowlist = next(line for line in installed.splitlines() if line.startswith("allowed_commands"))
     assert {"npm", "npx", "find", "git"} <= {name.strip() for name in allowlist.split(",")}
     permissions = tmp_path / "device-permissions.og"

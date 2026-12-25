@@ -1,13 +1,15 @@
+/* Only the bar, with no divider or hint around it. Sized and padded like the
+   transcript's column, so the bar lines up with the messages. */
 .composerWrap {
   flex-shrink: 0;
-  border-top: 0.5px solid var(--hachi-line);
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
   background: var(--hachi-canvas);
-  padding: 16px 32px 22px;
+  padding: var(--space-2) var(--space-6) var(--space-4);
 }
 
 .composerInner {
-  max-width: 760px;
-  margin: 0 auto;
   position: relative;
 }
 
@@ -24,24 +26,25 @@
 
 .inputRow {
   display: flex;
-  gap: 6px;
+  gap: var(--space-1);
   align-items: flex-end;
   background: var(--hachi-surface);
-  border: 0.5px solid var(--hachi-line);
-  border-radius: 14px;
-  padding: 7px 8px;
+  border: var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2);
 }
 
+/* A quiet focus cue: the bar's hairline brightens instead of a ring around it. */
 .inputRow:focus-within {
-  outline: 2px solid var(--hachi-brand);
-  outline-offset: 2px;
+  border-color: var(--hachi-muted);
 }
 
+/* The bar's buttons are 32px circles, one text line tall. */
 .attachButton {
   flex-shrink: 0;
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-pill);
   border: none;
   display: grid;
   place-items: center;
@@ -78,9 +81,23 @@
   line-height: 24px;
   color: var(--hachi-ink);
   outline: none;
-  padding: 9px 4px;
+  padding: var(--space-1);
   max-height: 140px;
+  /* A long draft scrolls down, never sideways, and shows no scrollbar inside the bar (BB-359). */
+  overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.textarea::-webkit-scrollbar {
+  display: none;
+}
+
+/* One line, cut short on a narrow phone, so the empty bar doesn't grow to fit the placeholder. */
+.textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dictateStatus {
@@ -99,9 +116,9 @@
 
 .dictateStopButton {
   flex-shrink: 0;
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-pill);
   border: none;
   background: var(--hachi-brand);
   color: var(--hachi-canvas);
@@ -112,22 +129,10 @@
 
 .voiceButton {
   flex-shrink: 0;
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-pill);
   border: none;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-
-.stopButton {
-  flex-shrink: 0;
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
-  border: 1px solid var(--hachi-trust);
-  color: var(--hachi-trust);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -135,29 +140,25 @@
 
 .submitButton {
   flex-shrink: 0;
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-pill);
   border: 0.5px solid transparent;
   display: grid;
   place-items: center;
 }
 
-.hint {
+.uploadError {
   font: var(--text-small);
   text-wrap: balance;
-  color: var(--hachi-muted);
-  margin-top: 8px;
-  text-align: center;
-}
-
-.uploadError {
   color: var(--hachi-danger);
+  margin-top: var(--space-2);
+  text-align: center;
 }
 
 @media (max-width: 767px) {
   .composerWrap {
-    padding: 12px 16px 18px;
+    padding: var(--space-2) var(--space-4) var(--space-3);
   }
 
   .inputRow {

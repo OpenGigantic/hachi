@@ -23,10 +23,10 @@ def test_a_switch_can_be_turned_off_and_on() -> None:
     assert off.exit_code == 0, off.output
     assert json.loads(runner.invoke(app, ["config-get", KEY, "--json"]).output) == {KEY: False}
     asks = permissions_in_force().gate.ask_before
-    assert (asks.deleting, asks.sending) == (False, True)
+    assert (asks.delete_files, asks.network_egress) == (False, True)
 
     runner.invoke(app, ["config-set", KEY, "true"])
-    assert permissions_in_force().gate.ask_before.deleting
+    assert permissions_in_force().gate.ask_before.delete_files
 
 
 @pytest.mark.parametrize("value", ["", "no", "falze", "2"])

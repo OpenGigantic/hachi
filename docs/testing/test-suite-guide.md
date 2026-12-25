@@ -52,18 +52,19 @@ uv run pytest -q tests/integration
 
 Replace the example path with the test module for your change.
 Pytest uses `--dist=loadfile` and `--import-mode=importlib` from `pyproject.toml`.
-When you opt into parallel execution, tests from one file stay on the same worker.
+CI and `scripts/preflight.py` run the full suite with `-n auto --maxprocesses=6`, so tests from one file stay on the same worker.
+Plain `uv run pytest -q` stays sequential and skips the xdist startup cost for single-file runs; pass the same flags when you want parallel workers.
 
 ## 4. Run the full Python suite with coverage
 
 Run every Python test and enforce the configured coverage floor:
 
 ```bash
-uv run pytest -q --cov --cov-report=term:skip-covered
+uv run pytest -q -n auto --maxprocesses=6 --cov --cov-report=term:skip-covered
 ```
 
 The coverage floor is set in `pyproject.toml`.
-CI runs this command in the `test` job.
+CI runs this command in the `test` job, and `scripts/preflight.py` runs the same flags without the report option.
 The suite can take several minutes, so let it finish and record the actual pass, fail, skip, and coverage counts.
 
 ## 5. Run frontend checks
@@ -103,7 +104,7 @@ It does not replace the full gate before merge.
 
 ## 7. Read the CI results
 
-On pull requests, CI runs the full Python suite, the tests that need an optional extra, SQLite backend tests on Ubuntu and Windows, lint and architecture checks, security checks, skill lint, evaluation cases, and frontend contract checks.
+On pull requests, CI runs the full Python suite, the tests that need an optional extra, SQLite backend tests on Ubuntu and Windows, clean-home first-run checks on Ubuntu, macOS, and Windows, lint and architecture checks, security checks, skill lint, evaluation cases, and frontend contract checks.
 The macOS workflow runs the SQLite backend tests on macOS, and shows the warning "Not tested on macOS" when GitHub had no machine for them.
 The pull request workflow separately checks the title, description, issue link, and commit messages.
 

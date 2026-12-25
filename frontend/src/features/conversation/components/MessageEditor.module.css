@@ -1,0 +1,37 @@
+/* Your message, opened for editing: the bubble's own look, with a quiet focus cue. */
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 80%;
+  padding: var(--space-3) var(--space-4);
+  background: var(--hachi-cream);
+  border: var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.editor:focus-within {
+  border-color: var(--hachi-muted);
+}
+
+/* Grows with its text; past the height cap it scrolls. */
+.input {
+  width: 100%;
+  max-height: 40vh;
+  overflow-y: auto;
+  resize: none;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--hachi-ink);
+  font: inherit;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}

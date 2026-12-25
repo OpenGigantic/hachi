@@ -37,7 +37,7 @@ from hachi.gateway.fastapi_app import create_gateway_app
 def _client_with_error(exc_factory: Any) -> tuple[TestClient, str]:
     """Build a gateway TestClient whose chat handler raises *exc_factory()*."""
 
-    def _on_chat(_sid: str, _prompt: str) -> str:
+    def _on_chat(_sid: str, _prompt: str, *, turn: object = None) -> str:
         raise exc_factory()
 
     cp = GatewayControlPlane(on_chat=_on_chat)

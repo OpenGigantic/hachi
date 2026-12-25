@@ -71,8 +71,8 @@ class AskBeforeSettings(BaseModel):
 
     A flag that is on makes Hachi ask before a class of action in every permission tier, and
     refuse the action when nobody can answer. A flag that is off adds nothing: what the tier
-    asks about or refuses stays that way. ``AskBefore`` in ``hachi.core.security`` enforces
-    ``network_egress`` and ``delete_files``. The web UI shows the flags in Settings →
+    asks about or refuses stays that way. ``AskBeforePolicy`` in ``hachi.core.security``
+    enforces the flags. The web UI shows the flags in Settings →
     Permissions & safety.
 
     The keys mirror the toggle ids the frontend sends, so a single
@@ -81,7 +81,7 @@ class AskBeforeSettings(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    # Nothing reads this one. A task always stops at its cost cap.
+    # Ask before a turn goes on over its own cost cap. If this is off, it goes on.
     spend_over_threshold: bool = True
     # Ask before a tool or a command sends data off this machine. Opening a page doesn't count.
     network_egress: bool = True
@@ -384,8 +384,10 @@ class FileSettings(BaseModel):
         storage_backend: ``"local"`` (default).  ``"s3"`` / ``"gcs"`` are seams for
                          future :class:`~hachi.core.storage.StorageProvider`
                          implementations.
-        scan_hook:       ``"noop"`` (default).  ``"clamav"`` / ``"cloudmersive"`` are
-                         future :class:`~hachi.core.storage.VirusScanHook` impls.
+        scan_hook:       ``"noop"`` (default; marks uploads ``scan_status="unscanned"``),
+                         ``"clamav"`` (scans via local ``clamscan`` and fails closed with
+                         HTTP 503 if unavailable or failing), or ``"reject"`` (quarantines
+                         all uploads by policy). Unknown values fail closed with HTTP 503.
     """
 
     model_config = ConfigDict(extra="ignore")

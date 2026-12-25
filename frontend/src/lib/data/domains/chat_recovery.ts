@@ -5,16 +5,16 @@
 
 import { ApiError, isNetworkError } from '../client';
 import type { ChatMessage, Session } from '../types';
-import { withNotice } from './chatTurns';
+import { withNotice } from './chatTranscript';
 
 export const GATEWAY_UNREACHABLE = 'Cannot reach the gateway. Check that hachi serve is running.';
 
 /** Return a user-facing message for a failed prompt submission. */
 export function promptFailureMessage(err: unknown): string {
-  if (err instanceof ApiError && err.status === 401) {
+  if (err instanceof ApiError && err.status === 401 && err.code === 'unauthorized') {
     return (
-      'Authentication failed. Open the URL that hachi serve --open printed, ' +
-      'or copy the token from the gateway token file.'
+      'Authentication failed. Sign in with the token from the gateway token file, ' +
+      'or run hachi serve --open.'
     );
   }
   if (err instanceof ApiError && err.code === 'provider_unavailable' && err.message) {
@@ -22,6 +22,9 @@ export function promptFailureMessage(err: unknown): string {
   }
   if (isNetworkError(err)) {
     return GATEWAY_UNREACHABLE;
+  }
+  if (err instanceof ApiError && err.status >= 500 && !err.code) {
+    return 'Something went wrong. Please try again.'; // The gateway names each failure it knows.
   }
   if (err instanceof ApiError && err.message) {
     return err.message;

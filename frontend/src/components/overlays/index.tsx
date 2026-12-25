@@ -5,17 +5,17 @@
 // Consumed by routes/__root.tsx.
 // ============================================================
 
-import React from 'react';
 import { CommandPalette } from './CommandPalette';
-import { SetupWizard } from './SetupWizard';
 import { KennelConsent } from './KennelConsent';
+import { SetupWizard } from './SetupWizard';
 import { ToastHost } from './ToastHost';
 
 // Re-export individual overlays for consumers who import them directly.
 export { CommandPalette } from './CommandPalette';
-export { SetupWizard } from './SetupWizard';
+export { GatewayAuthGate } from './GatewayAuthGate';
 export { KennelConsent } from './KennelConsent';
 export { ReconnectingBanner } from './ReconnectingBanner';
+export { SetupWizard } from './SetupWizard';
 export { ToastHost } from './ToastHost';
 
 /**

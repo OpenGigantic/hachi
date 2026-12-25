@@ -1,11 +1,11 @@
-// TtsButton: "Listen" / "Stop" read-aloud control under a completed
-// Hachi message, backed by the browser's SpeechSynthesis API.
+// TtsButton: the read-aloud control under a completed Hachi message, backed
+// by the browser's SpeechSynthesis API. It shows only an icon.
 
 import { useState } from 'react';
 import { Icon } from '../../../components/icons/Icon';
 import styles from './TtsButton.module.css';
 
-export function TtsButton({ text }: { text: string }) {
+export function TtsButton({ text, className }: { text: string; className: string }) {
   const [speaking, setSpeaking] = useState(false);
 
   function handleSpeak() {
@@ -36,16 +36,16 @@ export function TtsButton({ text }: { text: string }) {
       type="button"
       className={[
         'hachi-ghost-icon-btn-bg',
-        styles.button,
+        className,
         speaking ? styles.buttonSpeaking : styles.buttonIdle,
       ]
         .filter(Boolean)
         .join(' ')}
       onClick={handleSpeak}
       title={speaking ? 'Stop speaking' : 'Read aloud'}
+      aria-label={speaking ? 'Stop speaking' : 'Read aloud'}
     >
-      <Icon name="volume-2" size={13} />
-      {speaking ? 'Stop' : 'Listen'}
+      <Icon name={speaking ? 'stop' : 'volume-2'} size={16} />
     </button>
   );
 }

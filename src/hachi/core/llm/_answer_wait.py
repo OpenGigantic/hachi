@@ -162,6 +162,8 @@ class ModelHttpClient(httpx.Client):
                 address.
         """
         limits = request.extensions.get("timeout", {})
+        # The Anthropic SDK uses one number for every limit.
+        limits["connect"] = min(limits.get("connect") or CONNECT_SECONDS, CONNECT_SECONDS)
         wait = limits.get("read")
         if stream:
             limits["read"] = wait = self.first_answer_seconds

@@ -88,14 +88,16 @@ def test_turn_queued_during_reload_runs_on_new_agent_after_old_turn() -> None:
     results: dict[str, str] = {}
     errors: list[BaseException] = []
 
-    def _old_chat(_prompt: str) -> str:
+    def _old_chat(_prompt: str, *, turn: object = None) -> str:
         old_chat_started.set()
         assert release_old_chat.wait(timeout=5), "test did not release old chat"
         return "old-response"
 
     old_agent.chat.side_effect = _old_chat
     old_agent.shutdown.side_effect = old_shutdown.set
-    new_agent.chat.side_effect = lambda _prompt: fresh_chat_started.set() or "new-response"
+    new_agent.chat.side_effect = lambda _prompt, *, turn=None: (
+        fresh_chat_started.set() or "new-response"
+    )
     _register(runtime, "reload-queued-race", old_agent)
     session_lock = _ObservedLock("reload-queued-chat")
     runtime._chat_locks["reload-queued-race"] = session_lock
@@ -141,8 +143,8 @@ def test_turn_queued_during_reload_runs_on_new_agent_after_old_turn() -> None:
     assert not errors, f"unexpected chat errors: {errors!r}"
     assert results == {"active": "old-response", "queued": "new-response"}
     assert old_shutdown.wait(timeout=5), "old agent was not retired after both turns"
-    old_agent.chat.assert_called_once_with("active-turn")
-    new_agent.chat.assert_called_once_with("queued-turn")
+    old_agent.chat.assert_called_once_with("active-turn", turn=None)
+    new_agent.chat.assert_called_once_with("queued-turn", turn=None)
 
 
 def test_multiple_reloads_retire_every_old_agent_after_active_turn() -> None:
@@ -157,7 +159,7 @@ def test_multiple_reloads_retire_every_old_agent_after_active_turn() -> None:
     second_shutdown = threading.Event()
     errors: list[BaseException] = []
 
-    def _active_chat(_prompt: str) -> str:
+    def _active_chat(_prompt: str, *, turn: object = None) -> str:
         active_chat_started.set()
         assert release_active_chat.wait(timeout=5), "test did not release active chat"
         return "active-response"

@@ -24,6 +24,7 @@ from hachi.cli.gateway_runtime._resume import _ResumeMixin
 from hachi.gateway._turn_log import REQUEST_SURFACE
 from hachi.gateway.control_plane import GatewayProtocolError
 from hachi.gateway.orchestrator import LAST_TURN_SECONDS, boot_agent
+from hachi.gateway.turns import TurnRequest
 
 if TYPE_CHECKING:
     from hachi.gateway.control_plane import ConnectRequest
@@ -79,8 +80,10 @@ class _RequestsMixin(_OwnershipMixin, _ResumeMixin):
         request.agent.set_session_owner(owner_token_hash)
         return None  # Nobody learns the saved id, so the owner cache doesn't need it.
 
-    def chat(self, session_id: str, prompt: str) -> str:
+    def chat(self, session_id: str, prompt: str, *, turn: TurnRequest | None = None) -> str:
         """Send *prompt* to the session's agent and return the reply.
+
+        *turn* passes through to the agent.
 
         Raises:
             GatewayUnavailableError: If Hachi is stopping. Nothing was started or saved.
@@ -88,11 +91,11 @@ class _RequestsMixin(_OwnershipMixin, _ResumeMixin):
         with self.gate.message():
             request = self._find_request(session_id)
             if request is None:
-                return super().chat(session_id, prompt)
+                return super().chat(session_id, prompt, turn=turn)
             with request.turn:
                 if self._find_request(session_id) is None:
                     raise GatewayProtocolError("Unknown session_id")
-                return request.agent.chat(prompt)
+                return request.agent.chat(prompt, turn=turn)
 
     def interrupt_session(self, session_id: str) -> dict[str, Any]:
         """Stop the session's turn within about a second."""

@@ -4,9 +4,10 @@
 // (useSlashMenu, useComposerVoice, useAttachmentUpload).
 
 import type React from 'react';
-import { memo, useEffect, useRef } from 'react';
+import { memo, useRef } from 'react';
 import { useStore } from '../../../../lib/store/store';
 import { Icon } from '../../../../components/icons/Icon';
+import { useAutoGrow } from '../../useAutoGrow';
 import { AttachmentChip } from './AttachmentChip';
 import { AttachmentProblems } from './AttachmentProblems';
 import { PushToTalkRow } from './PushToTalkRow';
@@ -19,15 +20,19 @@ import { VoiceWave } from './VoiceWave';
 import styles from './ConversationComposer.module.css';
 
 interface ConversationComposerProps {
-  onOpenSessionsPicker: () => void;
+  /** Opens the conversation picker for /sessions; without it, /sessions isn't offered. */
+  onOpenSessionsPicker?: () => void;
   onStartContinuous: () => void;
   gatewayReady: boolean;
+  /** On a phone: the placeholder leaves out the / hint, which is for a keyboard. */
+  isCompact?: boolean;
 }
 
 export const ConversationComposer = memo(function ConversationComposer({
   onOpenSessionsPicker,
   onStartContinuous,
   gatewayReady,
+  isCompact,
 }: ConversationComposerProps) {
   const composer = useStore((s) => s.composer);
   const slashOpen = useStore((s) => s.slashOpen);
@@ -54,13 +59,7 @@ export const ConversationComposer = memo(function ConversationComposer({
   const uploading = pendingAttachments.some((attachment) => attachment.uploading);
   const hasUploadError = pendingAttachments.some((attachment) => attachment.error);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the draft text triggers the resize; the effect measures the textarea, not the text
-  useEffect(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.style.height = 'auto';
-    ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`;
-  }, [composer]);
+  useAutoGrow(textareaRef, composer, 140);
 
   const canSend =
     (composer.trim().length > 0 || pendingAttachments.length > 0) &&
@@ -160,7 +159,7 @@ export const ConversationComposer = memo(function ConversationComposer({
               onChange={handleInput}
               onKeyDown={handleKeyDown}
               rows={1}
-              placeholder="Message Hachi"
+              placeholder={isCompact ? 'Message Hachi' : 'Message Hachi, or type / for commands'}
               aria-label="Message Hachi"
               aria-autocomplete="list"
               aria-controls={slash.menuVisible ? 'hachi-slash-listbox' : undefined}
@@ -201,36 +200,33 @@ export const ConversationComposer = memo(function ConversationComposer({
                 aria-expanded={voice.voiceMenuOpen}
                 title="Talk to Hachi"
                 aria-label="Talk to Hachi"
-                style={{
-                  background: voice.voiceMenuOpen ? 'var(--hachi-cream)' : undefined,
-                  color: voice.voiceMenuOpen ? 'var(--hachi-ink)' : undefined,
-                }}
               >
                 <Icon name="mic" size={18} />
               </button>
             )}
 
-            {streaming && (
+            {/* One button: Send, or Stop while Hachi replies. Both are the same element, so
+                focus stays on it when it switches. */}
+            {streaming ? (
               <button
                 type="button"
-                className={['hachi-cancel-btn', styles.stopButton].filter(Boolean).join(' ')}
+                className={['hachi-mcp-submit-btn', styles.submitButton].filter(Boolean).join(' ')}
                 aria-label="Stop generating"
                 onClick={stopStreaming}
-                style={{ background: 'transparent' }}
               >
-                <Icon name="stop" size={16} />
+                <Icon name="stop" size={14} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={['hachi-mcp-submit-btn', styles.submitButton].filter(Boolean).join(' ')}
+                aria-label="Send message"
+                onClick={handleSend}
+                disabled={!canSend}
+              >
+                <Icon name="send" size={16} />
               </button>
             )}
-
-            <button
-              type="button"
-              className={['hachi-mcp-submit-btn', styles.submitButton].filter(Boolean).join(' ')}
-              aria-label="Send message"
-              onClick={handleSend}
-              disabled={!canSend}
-            >
-              <Icon name="send" size={16} />
-            </button>
           </div>
         )}
 
@@ -244,15 +240,9 @@ export const ConversationComposer = memo(function ConversationComposer({
           />
         )}
 
-        {hasUploadError ? (
-          <div role="alert" className={`${styles.hint} ${styles.uploadError}`}>
+        {hasUploadError && (
+          <div role="alert" className={styles.uploadError}>
             Remove failed attachments before sending. You can attach them again to retry.
-          </div>
-        ) : (
-          <div className={styles.hint}>
-            {canSend && !voice.isPush && !slash.menuVisible
-              ? 'Enter to send · Shift+Enter for a new line'
-              : 'Type / for commands · You can stop Hachi anytime'}
           </div>
         )}
       </div>

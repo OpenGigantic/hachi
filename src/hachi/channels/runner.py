@@ -13,6 +13,7 @@ import threading
 from typing import TYPE_CHECKING
 
 from hachi.gateway.orchestrator import AgentSession, boot_agent
+from hachi.gateway.shared_services import ProcessSharedServices
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -63,7 +64,7 @@ class GatewaySessionRunner:
             agent.end_turns()
 
     def shutdown(self) -> None:
-        """Save and close every session. Call :meth:`interrupt` first."""
+        """Save and close every session and what they share. Call :meth:`interrupt` first."""
         with self._lock:
             agents = list(self._agents.values())
             self._agents.clear()
@@ -73,3 +74,4 @@ class GatewaySessionRunner:
             except Exception:
                 # One agent failing to shut down must not stop the others.
                 logger.exception("A channel agent session failed to shut down")
+        ProcessSharedServices.shutdown_all()

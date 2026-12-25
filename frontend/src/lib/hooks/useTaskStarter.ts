@@ -21,7 +21,7 @@ export function useTaskStarter() {
   function start(prompt: string) {
     if (reason || !prompt.trim()) return;
     startTask(prompt);
-    navigate({ to: '/conversation' });
+    navigate({ to: '/' });
   }
 
   return { start, reason };

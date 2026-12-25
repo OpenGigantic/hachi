@@ -193,7 +193,7 @@ class SavedSessions:
         """
         saved = self._runtime.find_saved_session(session_id)
         gateway_id = saved.gateway_id if saved else session_id
-        with self._plane.running_turns.answer({session_id, gateway_id}, None):
+        with self._plane.running_turns.answer({session_id, gateway_id}):
             try:
                 self.resume(gateway_id, None)
             except NoPlaceError:
@@ -207,13 +207,18 @@ class SavedSessions:
     def _take_place(self, gateway_id: str) -> None:
         """Take a place for a session, and let the chats that were quiet the longest rest for it.
 
-        A chat stays awake while it answers a message. So does the session of an API request,
-        because nothing of it is saved that could be carried on.
+        Those that were idle for longer than the gateway's idle time rest in any case. A chat
+        stays awake while it answers a message. So does the session of an API request, because
+        nothing of it is saved that could be carried on.
         """
         plane = self._plane
         most_awake = min(_CHATS_AWAKE, plane._max_active_sessions)
         with plane._connections_lock:
             chats = list(plane._connections)  # The one that was used last comes last.
+        idle = plane._lifecycle.find_idle(chats)
+        for chat in idle:
+            if chat != gateway_id:
+                self._rest(chat, gateway_id)
         for chat in chats:
             if self._take_free_place(gateway_id, most_awake):
                 return
@@ -244,6 +249,7 @@ class SavedSessions:
             if end_agent is None:
                 return
             plane._connections.pop(gateway_id, None)
+            plane._lifecycle.forget(gateway_id)
             self._opening.add(newcomer)  # Ending the agent takes long enough to lose it.
         end_agent()
 
@@ -305,6 +311,7 @@ class SavedSessions:
             self._plane._connections.setdefault(
                 saved.gateway_id, {"owner_token_hash": saved.owner_token_hash}
             )
+            self._plane._lifecycle.touch(saved.gateway_id)
 
     def _discard(self, gateway_id: str, current: SavedSession | None) -> None:
         """Stop an agent whose session was closed or deleted while it started."""

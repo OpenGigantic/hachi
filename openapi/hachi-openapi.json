@@ -404,7 +404,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Get Status Status Get"
+                  "$ref": "#/components/schemas/StatusResponse"
                 }
               }
             }
@@ -4637,7 +4637,7 @@
           "files"
         ],
         "summary": "List all file attachments",
-        "description": "Return all stored file metadata records, newest first.",
+        "description": "Return stored file metadata records accessible to the caller, newest first.",
         "operationId": "list_files_files_get",
         "responses": {
           "200": {
@@ -5556,6 +5556,16 @@
             "title": "Status",
             "default": "received"
           },
+          "scan_status": {
+            "type": "string",
+            "enum": [
+              "unscanned",
+              "clean",
+              "quarantined"
+            ],
+            "title": "Scan Status",
+            "default": "unscanned"
+          },
           "created_at": {
             "type": "string",
             "title": "Created At"
@@ -5850,6 +5860,17 @@
               }
             ],
             "title": "Notes"
+          },
+          "rewound_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewound At"
           }
         },
         "type": "object",
@@ -6553,6 +6574,18 @@
               }
             ],
             "title": "Idempotency Key"
+          },
+          "rewind_to_turn_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewind To Turn Id"
           }
         },
         "type": "object",
@@ -6696,6 +6729,40 @@
         ],
         "title": "SourceMessageList",
         "description": "Body of GET /memory/facts/{fact_id}/sources and of GET /memory/forgotten."
+      },
+      "StatusResponse": {
+        "properties": {
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "health": {
+            "type": "string",
+            "title": "Health"
+          },
+          "readiness": {
+            "type": "string",
+            "title": "Readiness"
+          },
+          "docs": {
+            "type": "string",
+            "title": "Docs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "service",
+          "version",
+          "health",
+          "readiness",
+          "docs"
+        ],
+        "title": "StatusResponse",
+        "description": "Service descriptor returned by ``GET /status``."
       },
       "TaughtFactItem": {
         "properties": {

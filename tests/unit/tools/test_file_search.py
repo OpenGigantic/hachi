@@ -14,7 +14,7 @@ import pytest
 from hachi.core.agent import ToolRegistry
 from hachi.core.llm import ToolCall
 from hachi.core.security import (
-    AskBefore,
+    AskBeforePolicy,
     InteractivePermissionGate,
     PermissionDecision,
     PermissionGate,
@@ -173,7 +173,8 @@ def test_the_switches_of_the_unrestricted_tier_do_not_hide_files(home: Path, fol
     """With "ask before sending" on, every search answered that there are no files."""
     base = _gate(home, "unrestricted")
     gate = SwitchGate(
-        PermissionGate(home / "device-permissions.og", asks=AskBefore(sending=True)), pytest.fail
+        PermissionGate(home / "device-permissions.og", asks=AskBeforePolicy(delete_files=False)),
+        pytest.fail,
     )
     where = str(home / (folder or "Notes"))
 

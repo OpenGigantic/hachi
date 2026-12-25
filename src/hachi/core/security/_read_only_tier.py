@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from hachi.core.security._ask_before import AskBefore, describe_call
+from hachi.core.security._ask_before import NO_SWITCHES, AskBeforePolicy, describe_call
 from hachi.core.security._command_policy import refuse_command, split_command
 
 if TYPE_CHECKING:
@@ -103,7 +103,7 @@ class ToolAccess:
     def __init__(
         self,
         tier: str,
-        ask_before: AskBefore | None = None,
+        ask_before: AskBeforePolicy | None = None,
         approver: ActionApprover | None = None,
     ) -> None:
         """Create the access rules for a session.
@@ -114,7 +114,7 @@ class ToolAccess:
             approver: Asks the user. Without one, a call that needs approval is refused.
         """
         self._read_only = is_read_only(tier)
-        self._ask_before = ask_before or AskBefore()
+        self._ask_before = ask_before or NO_SWITCHES
         self._approver = approver
         self._declared: dict[Callable[..., object], bool] = {}
         self._sends: dict[Callable[..., object], Callable[[Mapping[str, object]], bool]] = {}
@@ -137,6 +137,21 @@ class ToolAccess:
         self._declared[handler] = reads_only
         self._sends[handler] = sends or (lambda _input: not reads_only)
 
+    def asks_before(
+        self, tool_name: str, handler: Callable[..., object], tool_input: Mapping[str, object]
+    ) -> bool:
+        """Return whether :meth:`refusal` asks the user about this call of a tool."""
+        return (
+            not self._read_only and self._open_concern(tool_name, handler, tool_input) is not None
+        )
+
+    def tier_refusal(self, tool_name: str, handler: Callable[..., object]) -> str | None:
+        """Return why the tier refuses every call of the tool, or None. This asks nobody."""
+        if not self._read_only or self._only_reads(tool_name, handler):
+            return None
+        blocked = _refusal(f"'{tool_name}' is blocked")
+        return f"Permission Denied: {blocked}"
+
     def refusal(
         self,
         tool_name: str,
@@ -147,11 +162,9 @@ class ToolAccess:
 
         This asks the user, and waits for the answer, if one of the switches covers the call.
         """
-        reads_only = self._declared.get(handler, tool_name in _READING_TOOLS)
         if self._read_only:
-            blocked = _refusal(f"'{tool_name}' is blocked")
-            return None if reads_only else f"Permission Denied: {blocked}"
-        concern = None if reads_only else self._concern(tool_name, handler, tool_input or {})
+            return self.tier_refusal(tool_name, handler)
+        concern = self._open_concern(tool_name, handler, tool_input or {})
         if concern is None:
             return None
         if self._approver is None:
@@ -160,9 +173,14 @@ class ToolAccess:
         approved, reason = self._approver.require(tool_name, call, concern)
         return None if approved else f"Permission Denied: {reason}"
 
-    def _concern(
+    def _only_reads(self, tool: str, handler: Callable[..., object]) -> bool:
+        return self._declared.get(handler, tool in _READING_TOOLS)
+
+    def _open_concern(
         self, tool: str, handler: Callable[..., object], tool_input: Mapping[str, object]
     ) -> str | None:
+        if self._only_reads(tool, handler):
+            return None
         sends = self._sends.get(handler)
         if sends is None:
             return self._ask_before.tool_concern(tool, tool_input)

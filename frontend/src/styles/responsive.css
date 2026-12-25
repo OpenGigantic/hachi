@@ -10,8 +10,9 @@
      (visibility keeps it out of the tab order). Open: on-screen. */
   .hachi-sidebar-drawer {
     position: fixed;
-    /* Starts under the top bar, so the menu button stays in reach to close it (BB-269). */
-    top: var(--shell-topbar-height);
+    /* Covers the screen from the top, top bar included, with its own close button in its
+       header (BB-269, BB-360). */
+    top: 0;
     left: 0;
     bottom: 0;
     width: 280px;
@@ -23,15 +24,16 @@
     box-shadow: 4px 0 24px rgba(0, 0, 0, 0.15);
     transform: translateX(-100%);
     visibility: hidden;
+    /* Slides like the activity panel: the same time and ease on every screen. */
     transition:
-      transform 0.22s var(--ease, cubic-bezier(0.4, 0, 0.2, 1)),
-      visibility 0s linear 0.22s;
+      transform var(--dur-slow) var(--ease),
+      visibility 0s linear var(--dur-slow);
   }
   .hachi-sidebar-drawer[data-open="true"] {
     transform: translateX(0);
     visibility: visible;
     transition:
-      transform 0.22s var(--ease, cubic-bezier(0.4, 0, 0.2, 1)),
+      transform var(--dur-slow) var(--ease),
       visibility 0s linear 0s;
   }
 
@@ -44,30 +46,36 @@
   .hachi-drawer-backdrop {
     position: fixed;
     inset: 0;
-    top: var(--shell-topbar-height);
     background: rgba(0, 0, 0, 0.35);
     z-index: 199;
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.22s var(--ease, cubic-bezier(0.4, 0, 0.2, 1));
+    transition: opacity var(--dur-slow) var(--ease);
   }
   .hachi-drawer-backdrop[data-open="true"] {
     opacity: 1;
     pointer-events: auto;
   }
 
-  /* Mobile top-bar: always visible, holds hamburger + brand title */
+  /* The phone top bar: the menu button, the title centered, and the page's own buttons,
+     their 32px circles 16px from each edge. It takes the page's color, and its edge
+     shows only once the page scrolls under it. */
   .hachi-topbar {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
     height: var(--shell-topbar-height);
-    padding: 0 16px;
-    background: var(--hachi-surface);
-    border-bottom: 0.5px solid var(--hachi-line);
+    padding: 0 calc(var(--space-4) - var(--space-1) * 1.5);
+    background: var(--hachi-canvas);
+    border-bottom: var(--border-width) solid transparent;
+    transition: border-color var(--transition);
     flex-shrink: 0;
-    gap: 12px;
     position: relative;
     z-index: 10;
+  }
+
+  .hachi-topbar[data-scrolled="true"] {
+    border-bottom-color: var(--hachi-line);
   }
 
   .hachi-topbar-title {
@@ -75,32 +83,11 @@
     font-size: 16px;
     font-weight: 500;
     color: var(--hachi-ink);
-    flex: 1;
   }
 
   /* Drawer links: touch-sized rows */
   .hachi-nav-item {
     min-height: calc(var(--space-7) - var(--space-1));
-  }
-
-  /* Hamburger button */
-  .hachi-hamburger {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 10px;
-    border: none;
-    background: transparent;
-    color: var(--hachi-ink);
-    cursor: pointer;
-    flex-shrink: 0;
-    padding: 0;
-  }
-
-  .hachi-hamburger:hover {
-    background: var(--hachi-cream);
   }
 
   /* GovernanceBar: wrap items on narrow widths */

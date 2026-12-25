@@ -56,7 +56,7 @@ def log_turn(
     session_id: str,
     memory: MemoryManager,
     provider: MemoryProvider | None,
-) -> None:
+) -> int | None:
     """Save a turn's messages, and let the memory learn from what the user typed.
 
     A turn in which the user made Hachi forget something isn't learned from, because its
@@ -69,10 +69,13 @@ def log_turn(
         session_id: The conversation.
         memory: The conversation's memory, which queues the search for facts.
         provider: The memory backend, if there is one.
+
+    Returns:
+        The row of the turn's message, or None if it isn't kept.
     """
     if not is_kept(turn.surface):
-        return
-    store.log_message(session_id, "user", turn.message)
+        return None
+    message_id = store.log_message(session_id, "user", turn.message)
     store.log_message(session_id, "assistant", turn.answer, model=turn.model or None)
     store.turns.names.name_newest(session_id, turn.turn_id)
     typed_id = store.turns.record_origin(session_id, surface=turn.surface, tools=turn.tools)
@@ -82,9 +85,9 @@ def log_turn(
         _forget_added(turn, provider)
     if typed_id is not None and turn.changes.has_forgotten:
         store.turns.forget(session_id, typed_id)
-        return
+        return message_id
     if typed_id is None or is_declined:
-        return
+        return message_id
     if provider is not None:
         for fact_id in turn.changes.saved:
             provider.add_fact_source(fact_id, FactSource(session_id, typed_id))
@@ -94,6 +97,7 @@ def log_turn(
         message_id=typed_id,
         has_reminder=turn.changes.has_reminder,
     )
+    return message_id
 
 
 def note_unsaved(turn_surface: str, answer: str, error: Exception) -> str:

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, CSSProperties } from 'react';
 import { HachiMark } from './HachiMark';
+import { LEASH_ACTION_SIZE, LeashDecisions } from './LeashDecisions';
 import { ConfirmButton } from '../ui/ConfirmButton';
 
 /** localStorage key that suppresses the leash explanation after the first interaction. */
@@ -9,7 +10,6 @@ const LEASH_EXPLAIN_KEY = 'hachi.leash-explain-dismissed';
  * Each decision takes an equal share of the row but never less than its label,
  * so on a narrow card the row wraps instead of clipping a button (BB-267).
  */
-const ACTION_SIZE: CSSProperties = { flex: '1 1 30%', minWidth: 'max-content' };
 
 export interface LeashPromptProps {
   /** Plain-language request headline, e.g. "Hachi wants to run a command". */
@@ -354,50 +354,11 @@ export function LeashPrompt({
           Always allow is always the quiet ghost option (arm-then-confirm via ConfirmButton).
           Resting backgrounds live in interactive.css classes (BB-76). */}
       <div data-testid={actionsTestId} style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        <button
-          type="button"
-          className={isHighRisk ? 'hachi-leash-decline-high-btn' : 'hachi-leash-decline-btn'}
-          onClick={handleDecline}
-          style={{
-            ...ACTION_SIZE,
-            height: 44,
-            padding: '0 14px',
-            borderRadius: 'var(--radius-md, 10px)',
-            border: isHighRisk
-              ? '0.5px solid transparent'
-              : '1.5px solid var(--hachi-trust, #2F4B7C)',
-            color: isHighRisk ? undefined : 'var(--hachi-trust, #2F4B7C)',
-            fontFamily: 'var(--font-body, Inter, system-ui, sans-serif)',
-            fontSize: 14,
-            fontWeight: 500,
-            cursor: 'pointer',
-            transition: isHighRisk
-              ? 'opacity var(--dur-fast, 120ms) var(--ease, cubic-bezier(.2,.7,.3,1))'
-              : 'background var(--dur-fast, 120ms) var(--ease, cubic-bezier(.2,.7,.3,1))',
-          }}
-        >
-          Decline
-        </button>
-        <button
-          type="button"
-          className="hachi-leash-allow-once-btn"
-          onClick={handleAllowOnce}
-          style={{
-            ...ACTION_SIZE,
-            height: 44,
-            padding: '0 14px',
-            borderRadius: 'var(--radius-md, 10px)',
-            border: '1.5px solid var(--hachi-brand, #C94230)',
-            color: 'var(--hachi-brand, #C94230)',
-            fontFamily: 'var(--font-body, Inter, system-ui, sans-serif)',
-            fontSize: 14,
-            fontWeight: 500,
-            cursor: 'pointer',
-            transition: 'background var(--dur-fast, 120ms) var(--ease, cubic-bezier(.2,.7,.3,1))',
-          }}
-        >
-          Allow once
-        </button>
+        <LeashDecisions
+          highRisk={isHighRisk}
+          onDecline={handleDecline}
+          onAllowOnce={handleAllowOnce}
+        />
         <ConfirmButton
           label="Always allow"
           confirmLabel="Confirm"
@@ -408,7 +369,7 @@ export function LeashPrompt({
           tone="neutral"
           ariaLabel="Always allow (grants a standing permission)"
           style={{
-            ...ACTION_SIZE,
+            ...LEASH_ACTION_SIZE,
             height: 44,
             borderRadius: 'var(--radius-md, 10px)',
             fontFamily: 'var(--font-body, Inter, system-ui, sans-serif)',

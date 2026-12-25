@@ -722,7 +722,7 @@ class SubAgentRuntime:
         if isinstance(session_client, AnthropicClient):
             session_key = getattr(session_client, "api_key", None)
             address = getattr(session_client, "base_url", None)
-        return AnthropicClient(session_key, model, max_tokens=4096, base_url=address)
+        return AnthropicClient(session_key, model, max_tokens=4096, timeout=None, base_url=address)
 
     def run(self) -> SubAgentReport:
         """Execute the sub-agent and return a structured report.

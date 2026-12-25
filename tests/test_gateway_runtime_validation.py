@@ -65,7 +65,7 @@ class _StoreBackedAgent:
             RuntimeEvent(name=name, payload=payload, timestamp="2026-06-06T10:00:00")
         )
 
-    def chat(self, prompt: str) -> str:
+    def chat(self, prompt: str, *, turn: object = None) -> str:
         self.emit("text.stream.delta", {"text": prompt})
         return f"echo:{prompt}"
 

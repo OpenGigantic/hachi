@@ -257,7 +257,7 @@ def permissions(
         return
 
     # No flags: Show current permissions
-    if not permissions_file.exists():
+    if permissions_in_force(permissions_file).is_unset:
         console.print(
             "[yellow]No permissions configured yet, so Hachi uses the sandbox tier.[/yellow]"
         )

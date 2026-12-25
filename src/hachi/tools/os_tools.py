@@ -51,6 +51,7 @@ from hachi.tools._native_commands import (
     program_name,
     resolve_operand,
 )
+from hachi.tools._terminal_path_guard import build_terminal_env
 from hachi.tools._text_formats import find_format_problem
 
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
@@ -190,7 +191,9 @@ def _raw_run_terminal_command(
             is_there = all(shutil.which(name) for name in argv[1:])
             return f"--- STDOUT ---\n{chr(10).join(found)}\n\nExit Code: {0 if is_there else 1}"
 
-        result = run_contained(argv, cwd=target_cwd, timeout=timeout, env=env)
+        result = run_contained(
+            argv, cwd=target_cwd, timeout=timeout, env=env or build_terminal_env()
+        )
         if result.timed_out:
             return f"Error: Command timed out after {timeout:.0f} seconds."
 
@@ -244,7 +247,7 @@ def _raw_run_shell_script(script: str, cwd: str = ".", timeout: float = 120) -> 
             else:
                 argv = ["bash", str(script_path)]
 
-            result = run_contained(argv, cwd=target_cwd, timeout=timeout)
+            result = run_contained(argv, cwd=target_cwd, timeout=timeout, env=build_terminal_env())
             if result.timed_out:
                 return f"Error: Script timed out after {timeout:.0f} seconds."
 
@@ -417,7 +420,7 @@ ROLLBACK_CHANGES_SCHEMA = {
 }
 
 
-def _command_folder(gate: Any, cwd: str) -> str:
+def _command_folder(gate: PermissionGate | InteractivePermissionGate, cwd: str) -> str:
     """Return the folder that a call names, or the gate's folder for commands if it names none.
 
     The result has no links and no ``..`` in it. So the checks, the request for approval, and

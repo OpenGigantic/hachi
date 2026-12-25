@@ -1,265 +1,98 @@
-import { describe, expect, it } from 'vitest';
-
+import { beforeEach, describe, expect, it } from 'vitest';
+import { useStore } from '../../store/store';
 import type { ChatMessage } from '../types';
-import {
-  answerTurn,
-  applyTurnEvents,
-  awaitTurn,
-  failTurn,
-  isWorking,
-  loseTurns,
-  replayHistory,
-  resendTurn,
-  stopTurns,
-  type TurnEvent,
-} from './chatTurns';
+import { bindTurn, keepTurns } from './chatTurns';
 
-/** Send a message from this tab under the key "key-<id>", where the id is that of the reply. */
-function sendMessage(messages: ChatMessage[], id: number, text: string): ChatMessage[] {
-  const pair: ChatMessage[] = [
-    { id: id - 1, role: 'you', text, cards: [] },
-    { id, role: 'hachi', text: '', cards: [] },
-  ];
-  return awaitTurn([...messages, ...pair], id, `key-${id}`, []);
+function you(id: number, text: string, extra: Partial<ChatMessage> = {}): ChatMessage {
+  return { id, role: 'you', text, cards: [], ...extra };
 }
 
-const event = (turn: string | null, type: string, payload: object = {}): TurnEvent => ({
-  event_type: type,
-  payload: { ...payload },
-  turn_id: turn,
+function hachi(id: number, text = ''): ChatMessage {
+  return { id, role: 'hachi', text, cards: [] };
+}
+
+beforeEach(() => {
+  useStore.setState({ messages: [] });
 });
-const start = (turn: string, requestId: string | null, input = 'from elsewhere') =>
-  event(turn, 'session.chat.started', { request_id: requestId, user_input: input });
-const say = (turn: string | null, text: string) => event(turn, 'text.stream.delta', { text });
-const tool = (turn: string, step: 'started' | 'completed', name = 'search') =>
-  event(turn, `tool.call.${step}`, { name, result_preview: step === 'completed' ? 'found' : '' });
-const end = (turn: string | null, notice?: string) =>
-  event(turn, 'session.chat.completed', { notice });
-const fail = (turn: string, error: string) => event(turn, 'session.chat.failed', { error });
-const save = (turn: string | null, question: string, answer: string) => [
-  event(turn, 'session.turn.started', { user_text: question }),
-  say(turn, answer),
-  end(turn),
-];
 
-const read = (messages: ChatMessage[]) =>
-  messages.map(({ role, text }) => `${role === 'you' ? 'Q' : 'A'}: ${text}`);
+describe('bindTurn', () => {
+  it('records the turn on the message that started it', () => {
+    useStore.setState({ messages: [you(1, 'q1'), hachi(2, 'a1'), you(3, 'q2'), hachi(4)] });
 
-describe('the message that an event belongs to', () => {
-  it('is the one sent with the key that its turn started with', () => {
-    let messages = sendMessage([], 2, 'one');
-    messages = sendMessage(messages, 4, 'two');
-    messages = applyTurnEvents(messages, [
-      start('t2', 'key-4'),
-      start('t1', 'key-2'),
-      say('t1', 'First.'),
-      say('t2', 'Second.'),
-      end('t1'),
-    ]);
+    bindTurn(4, 'q2', 'gw-1', '0123abcd');
 
-    expect(messages.find((m) => m.id === 2)?.text).toBe('First.');
-    expect(messages.find((m) => m.id === 4)?.text).toBe('Second.');
-    expect(messages.filter(isWorking).map((m) => m.id)).toEqual([4]);
+    const [q1, , q2] = useStore.getState().messages;
+    expect(q2.turn).toEqual({ sessionId: 'gw-1', turnId: '0123abcd' });
+    expect(q1.turn).toBeUndefined();
   });
 
-  it('is a new one, with its question, for a turn from elsewhere', () => {
-    const question = 'look\n\n[Attached image: a.png]\n(Use the view_image tool with path: /a)';
-    const mine = sendMessage([], 2, 'mine');
-    const messages = applyTurnEvents(mine, [
-      start('t1', 'key-of-another-tab', question),
-      say('t1', 'Theirs.'),
-      end('t1'),
-      start('t2', 'key-2'),
-      say('t2', 'Mine.'),
-    ]);
+  it('forgets the turn an edit replaced once the edit has its own turn', () => {
+    useStore.setState({ messages: [you(3, 'q2 edited', { rewindTo: 'aaaa0002' }), hachi(4)] });
 
-    expect(read(messages)).toEqual(['Q: look', 'A: Theirs.', 'Q: mine', 'A: Mine.']);
-    expect(messages[0]?.attachments?.map((file) => file.name)).toEqual(['a.png']);
+    bindTurn(4, 'q2 edited', 'gw-1', '0123abcd');
+
+    expect(useStore.getState().messages[0].rewindTo).toBeUndefined();
   });
 
-  it('is the oldest unfinished one when the event names no turn', () => {
-    let messages = stopTurns(sendMessage([], 2, 'one'));
-    messages = sendMessage(messages, 4, 'two');
-    messages = applyTurnEvents(messages, [say(null, 'late'), end(null, 'Stopped.')]);
-    messages = applyTurnEvents(messages, [say(null, 'Done.'), end(null)]);
+  it('finds the message by its text when a history reload replaced the reply', () => {
+    useStore.setState({ messages: [you(31, 'q1'), hachi(32, 'a1')] });
 
-    expect(read(messages)).toEqual(['Q: one', 'A: late\n\nStopped.', 'Q: two', 'A: Done.']);
+    bindTurn(2, 'q1', 'gw-1', '0123abcd');
+
+    expect(useStore.getState().messages[0].turn).toEqual({ sessionId: 'gw-1', turnId: '0123abcd' });
   });
 
-  it('shows an answer without its question when the log has lost the start', () => {
-    expect(read(applyTurnEvents([], [say('t1', 'rest')]))).toEqual(['A: rest']);
-  });
+  it.each([
+    ['without a turn id', [you(1, 'q1'), hachi(2)], 2, 'q1', undefined],
+    [
+      'when the reply is gone and you sent something else since',
+      [you(5, 'q2'), hachi(6)],
+      2,
+      'q1',
+      '0123abcd',
+    ],
+    [
+      'when the last message you sent already has a turn',
+      [you(5, 'q1', { turn: { sessionId: 'gw-1', turnId: 'ffff0000' } }), hachi(6)],
+      2,
+      'q1',
+      '0123abcd',
+    ],
+  ])('changes nothing %s', (_label, messages, hachiId, sent, turnId) => {
+    useStore.setState({ messages });
 
-  it('leaves the other messages the same objects', () => {
-    const before = applyTurnEvents(sendMessage([], 2, 'one'), [...save('t0', 'q', 'a')]);
-    const after = applyTurnEvents(before, [start('t1', 'key-2'), say('t1', 'x')]);
+    bindTurn(hachiId, sent, 'gw-1', turnId);
 
-    expect(after.slice(0, 3)).toEqual(before.slice(0, 3));
-    expect(after.slice(0, 3).every((message, index) => message === before[index])).toBe(true);
-    expect(after[3]).not.toBe(before[3]);
-    expect(before[3]?.text).toBe('');
+    expect(useStore.getState().messages).toBe(messages);
   });
 });
 
-describe('the answer to the request', () => {
-  const running = applyTurnEvents(sendMessage([], 2, 'one'), [
-    start('t1', 'key-2'),
-    say('t1', 'Let me look.'),
-    tool('t1', 'started'),
-    say('t1', 'It'),
-  ]);
+describe('keepTurns', () => {
+  const turn1 = { sessionId: 'gw-1', turnId: 'aaaa0001' };
+  const turn2 = { sessionId: 'gw-1', turnId: 'aaaa0002' };
 
-  it('is the final text after what Hachi said before its last tool call', () => {
-    let messages = answerTurn(running, 'key-2', { turn_id: 't1', response: 'It is here.' });
-    expect(messages[1]?.text).toBe('Let me look.\n\nIt is here.');
-    expect(messages[1]?.cards[0]?.status).toBe('done');
-
-    messages = applyTurnEvents(messages, [say('t1', ' is here.'), end('t1')]);
-    expect(messages[1]?.text).toBe('Let me look.\n\nIt is here.');
-  });
-
-  it('still lets late events bring a tool call with the text before it', () => {
-    let messages = answerTurn(sendMessage([], 2, 'one'), 'key-2', {
-      turn_id: 't1',
-      response: 'Done.',
+  it('carries turns onto a reloaded copy of the same conversation', () => {
+    useStore.setState({
+      messages: [
+        you(1, 'q1', { turn: turn1 }),
+        hachi(2, 'a1'),
+        you(3, 'q2', { turn: turn2 }),
+        hachi(4, 'a2'),
+      ],
     });
-    messages = applyTurnEvents(messages, [
-      start('t1', 'key-2'),
-      say('t1', 'Let me look.'),
-      tool('t1', 'started'),
-      tool('t1', 'completed'),
-      say('t1', 'Done.'),
-      end('t1'),
-    ]);
 
-    expect(messages[1]?.text).toBe('Let me look.\n\nDone.');
-    expect(messages[1]?.cards).toMatchObject([{ status: 'done', detail: 'found' }]);
+    const kept = keepTurns([you(91, 'q1'), hachi(92, 'a1'), you(93, 'q2'), hachi(94, 'a2')]);
+
+    expect(kept.map((m) => m.turn)).toEqual([turn1, undefined, turn2, undefined]);
   });
 
-  it('keeps the streamed text when it says why the turn stopped early', () => {
-    const messages = answerTurn(running, 'key-2', { response: '[MARKER]', notice: 'Too long.' });
+  it('carries nothing when the reloaded conversation differs from the one on screen', () => {
+    useStore.setState({
+      // "q1" failed to send, so the transcript never got it.
+      messages: [you(1, 'q1'), hachi(2, 'failed'), you(3, 'yes', { turn: turn1 }), hachi(4, 'a')],
+    });
+    const reloaded = [you(91, 'yes'), hachi(92, 'a')];
 
-    expect(messages[1]?.text).toBe('Let me look.\n\nIt\n\nToo long.');
-    expect(messages[1]?.cards[0]?.status).toBe('stopped');
-  });
-
-  it('takes the place of the same turn from the history, which names no key', () => {
-    let messages = sendMessage([], 2, 'one');
-    messages = applyTurnEvents(messages, save('t1', 'one', 'First.'));
-    expect(messages).toHaveLength(4);
-    messages = answerTurn(messages, 'key-2', { turn_id: 't1', response: 'First.' });
-
-    expect(read(messages)).toEqual(['Q: one', 'A: First.']);
-    expect(messages[1]?.id).toBe(2);
-  });
-
-  it('changes nothing in another conversation', () => {
-    const other = applyTurnEvents([], save('t1', 'other', 'Other.'));
-
-    expect(answerTurn(other, 'key-2', { turn_id: 't1', response: 'First.' })).toBe(other);
-  });
-});
-
-describe('a turn that fails', () => {
-  const running = applyTurnEvents(sendMessage([], 2, 'one'), [
-    start('t1', 'key-2'),
-    say('t1', 'Half'),
-    tool('t1', 'started'),
-  ]);
-
-  it('says once why, in the words of the answer to the request', () => {
-    const byEvent = applyTurnEvents(running, [fail('t1', 'HTTPStatusError')]);
-    const messages = failTurn(byEvent, 'key-2', 'The server is busy.', false);
-
-    expect(messages[1]).toMatchObject({ text: 'Half\n\nThe server is busy.', error: true });
-    expect(messages[1]?.cards[0]?.status).toBe('stopped');
-  });
-
-  it('keeps those words when its events come later', () => {
-    let messages = failTurn(sendMessage([], 2, 'one'), 'key-2', 'The server is busy.', false);
-    messages = applyTurnEvents(messages, [start('t1', 'key-2'), fail('t1', 'HTTPStatusError')]);
-
-    expect(messages[1]).toMatchObject({ text: 'The server is busy.', error: true });
-  });
-
-  it('starts again under the same question when it is sent again', () => {
-    let messages = failTurn(running, 'key-2', 'The server is busy.', false);
-    messages = applyTurnEvents(messages, save('t2', 'later', 'Later.'));
-    messages = awaitTurn(messages, 2, 'key-2', []);
-    expect(read(messages)).toEqual(['Q: later', 'A: Later.', 'Q: one', 'A: ']);
-
-    messages = applyTurnEvents(messages, [start('t3', 'key-2'), say('t3', 'Whole.'), end('t3')]);
-    expect(read(messages).slice(2)).toEqual(['Q: one', 'A: Whole.']);
-    expect(messages[3]).toMatchObject({ error: false, cards: [] });
-  });
-
-  it('goes on where it was when only the connection broke', () => {
-    let messages = loseTurns(running, 'No connection.', new Set());
-    expect(messages[1]).toMatchObject({ text: 'Half\n\nNo connection.', error: true });
-    expect(loseTurns(running, 'No connection.', new Set(['key-2']))).toEqual(running);
-
-    messages = applyTurnEvents(messages, [say('t1', 'Rest'), end('t1')]);
-    expect(messages[1]).toMatchObject({ text: 'Half\n\nRest', error: false });
-  });
-
-  it('says why its message is sent again under another key', () => {
-    let messages = resendTurn(running, 'key-2', 'key-2-r', 'The session is new.');
-    expect(messages[1]?.text).toBe('The session is new.');
-    messages = answerTurn(messages, 'key-2-r', { turn_id: 't2', response: 'Whole.' });
-
-    expect(read(messages)).toEqual(['Q: one', 'A: Whole.']);
-  });
-});
-
-describe('the history of a conversation', () => {
-  it('goes before a message that was sent while it loaded, and starts its turn', () => {
-    const messages = replayHistory(sendMessage([], 2, 'new'), [
-      ...save('t1', 'old', 'Old.'),
-      start('t2', 'key-2'),
-      say('t2', 'Ne'),
-    ]);
-
-    expect(read(messages)).toEqual(['Q: old', 'A: Old.', 'Q: new', 'A: Ne']);
-    expect(messages.filter(isWorking)).toHaveLength(1);
-  });
-
-  it('gives no saved text to a waiting message when it names no turns', () => {
-    const messages = replayHistory(sendMessage([], 2, 'new'), save(null, 'old', 'Old.'));
-
-    expect(read(messages)).toEqual(['Q: old', 'A: Old.', 'Q: new', 'A: ']);
-  });
-
-  it('replaces finished messages that nothing can match when it names no turns', () => {
-    const finished = applyTurnEvents(sendMessage([], 2, 'one'), [say(null, 'First.'), end(null)]);
-
-    expect(read(replayHistory(finished, save(null, 'one', 'First.')))).toEqual([
-      'Q: one',
-      'A: First.',
-    ]);
-  });
-
-  it('does not repeat the text of a turn that is here already', () => {
-    const live = applyTurnEvents([], [start('t1', null, 'one'), say('t1', 'First.'), end('t1')]);
-
-    expect(read(applyTurnEvents(live, save('t1', 'one', 'First.')))).toEqual([
-      'Q: one',
-      'A: First.',
-    ]);
-  });
-
-  it('shows the tools of an answer, and keeps the details of cards that are here already', () => {
-    const [question, ...answer] = save('t1', 'one', 'First.');
-    const used = event('t1', 'tool.call.completed', { name: 'search', result_preview: '' });
-    const saved = [question, used, ...answer];
-    const live = applyTurnEvents(
-      [],
-      [start('t1', null, 'one'), tool('t1', 'completed'), say('t1', 'First.'), end('t1')],
-    );
-
-    const shown = [replayHistory([], saved), applyTurnEvents(live, saved)].map((messages) =>
-      messages.flatMap(({ cards }) => cards.map((card) => [card.title, card.status, card.detail])),
-    );
-
-    expect(shown).toEqual([[['search', 'done', '']], [['search', 'done', 'found']]]);
+    expect(keepTurns(reloaded)).toBe(reloaded);
   });
 });

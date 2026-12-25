@@ -24,6 +24,9 @@ class _FakeServer:
     def call_tool(self, _name: str, _args: dict) -> str:
         return self._result
 
+    def reload_tools(self) -> None:
+        """Keep the tools, which never change."""
+
 
 def _registry_with(result: str) -> ToolRegistry:
     mgr = MCPManager()

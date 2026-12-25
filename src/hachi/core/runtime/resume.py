@@ -14,6 +14,7 @@ resume_run raises HonestResumeError so callers get a clear, explicit failure.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -75,11 +76,20 @@ def resume_run(run_id: str, result: dict[str, Any], retry_of: str = "") -> str:
     """
     from hachi.core.runtime.store import RunStateStore
 
-    store = RunStateStore()
+    store_cm = (
+        contextlib.closing(RunStateStore())
+        if isinstance(RunStateStore, type)
+        else contextlib.nullcontext(RunStateStore())
+    )
+    with store_cm as store:
+        return _carry_on(store, run_id, result, retry_of)
+
+
+def _carry_on(store: RunStateStore, run_id: str, result: dict[str, Any], retry_of: str) -> str:
+    """Do what ``resume_run`` describes, with an open *store*."""
     run = store.get(run_id)
     if run is None:
         raise KeyError(f"No RunState found for run_id={run_id!r}")
-
     no_op = f"no-op: status is {run.status.value}"
     if cancel_in_closed_chat(store, run):
         return "no-op: its chat was closed"

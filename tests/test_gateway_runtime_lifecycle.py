@@ -58,7 +58,7 @@ def test_close_connection_returns_promptly_and_defers_shutdown_until_active_chat
 
     agent = MagicMock()
 
-    def _chat(_prompt: str) -> str:
+    def _chat(_prompt: str, *, turn: object = None) -> str:
         chat_entered.set()
         assert release_chat.wait(timeout=5), "test did not release active chat"
         return "active-response"
@@ -109,7 +109,7 @@ def test_queued_chat_does_not_run_after_connection_close() -> None:
 
     agent = MagicMock()
 
-    def _chat(prompt: str) -> str:
+    def _chat(prompt: str, *, turn: object = None) -> str:
         if prompt == "first":
             chat_entered.set()
             assert release_first_chat.wait(timeout=5), "test did not release first chat"
@@ -203,7 +203,7 @@ def test_reload_agents_returns_promptly_and_defers_old_agent_shutdown() -> None:
     old_agent = MagicMock()
     fresh_agent = MagicMock()
 
-    def _chat(_prompt: str) -> str:
+    def _chat(_prompt: str, *, turn: object = None) -> str:
         chat_entered.set()
         assert release_chat.wait(timeout=5), "test did not release active chat"
         return "old-agent-response"
@@ -268,7 +268,7 @@ def test_register_connection_publishes_replacement_without_waiting_for_active_ch
     fresh_agent = MagicMock()
     old_agent.shutdown.side_effect = old_shutdown.set
 
-    def _chat(_prompt: str) -> str:
+    def _chat(_prompt: str, *, turn: object = None) -> str:
         chat_entered.set()
         assert release_chat.wait(timeout=5)
         return "old-response"
@@ -331,7 +331,7 @@ def test_rehydrate_session_publishes_replacement_without_waiting_for_active_chat
     fresh_agent = MagicMock()
     old_agent.shutdown.side_effect = old_shutdown.set
 
-    def _chat(_prompt: str) -> str:
+    def _chat(_prompt: str, *, turn: object = None) -> str:
         chat_entered.set()
         assert release_chat.wait(timeout=5)
         return "old-response"

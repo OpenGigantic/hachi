@@ -13,14 +13,13 @@ from hachi.core.config._loader import _deep_merge, load_effective_config
 from hachi.core.config._paths import get_hachi_paths
 from hachi.core.config._settings import ProviderSettings, default_config
 from hachi.core.config._settings_problems import SettingsFileError, load_settings
-from hachi.core.security import generate_permissions_og, lock_permissions, write_permissions
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
     from pathlib import Path
 
     from hachi.core.config._paths import HachiPaths
-    from hachi.core.config._settings import PermissionTier, ResolvedConfig
+    from hachi.core.config._settings import ResolvedConfig
 
 # A start records "lightning" when it sets Hachi up by itself. The guided setup records
 # another tier, so the same provider table is a choice when it comes from there. Its steps
@@ -130,18 +129,6 @@ def has_chosen_provider(
     if saved and was_automatic and _is_written_by_default(saved):
         return bool(local)
     return bool(saved or local)
-
-
-def write_first_permissions(paths: HachiPaths, tier: PermissionTier) -> None:
-    """Write the device permissions for *tier* on a home where setup never ran.
-
-    Without that file the agent runs in the sandbox tier, whatever the settings say.
-    """
-    if paths.permissions_file.exists() or paths.onboarding_state_file.exists():
-        return
-    with lock_permissions(paths.permissions_file):
-        if not paths.permissions_file.exists():  # Another program may have been first.
-            write_permissions(paths.permissions_file, generate_permissions_og(tier))
 
 
 def _is_written_by_default(provider: object) -> bool:

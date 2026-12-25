@@ -355,3 +355,33 @@ class TestRatingValidation:
 
         assert resp.status_code == 200
         assert resp.json()["ok"] is True
+
+
+# ---------------------------------------------------------------------------
+# Rewound turns stay in the audit trail, marked
+# ---------------------------------------------------------------------------
+
+
+def test_get_interactions_shows_which_turns_a_rewind_removed(tmp_path: Path) -> None:
+    store = _make_store(tmp_path)
+    session_id = store.start_session(model="claude-haiku-4-5")
+    for turn_id, text in [("aaaa0001", "kept question"), ("aaaa0002", "edited question")]:
+        store.log_interaction(
+            session_id=session_id, turn_id=turn_id, user_input=text, agent_output="answer"
+        )
+    first_row = store.log_message(session_id, "user", "edited question")
+    store.rewind_transcript(
+        session_id,
+        first_message_id=first_row,
+        turn_ids=["aaaa0002"],
+        rewound_at="2026-12-23T12:00:00+00:00",
+    )
+
+    cp = GatewayControlPlane()
+    with patch("hachi.gateway.routes.interactions.resolve_session_store", return_value=store):
+        with _make_client(cp) as client:
+            resp = client.get("/interactions", params={"session_id": session_id})
+
+    rows = {row["turn_id"]: row for row in resp.json()["interactions"]}
+    assert rows["aaaa0001"]["rewound_at"] is None
+    assert rows["aaaa0002"]["rewound_at"] == "2026-12-23T12:00:00+00:00"

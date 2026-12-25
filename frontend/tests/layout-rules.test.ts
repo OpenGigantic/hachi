@@ -1,14 +1,154 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { phoneBlock, ruleBody, selectorBody, stylesheet } from './module-css';
+import { mediaBlock, phoneBlock, ruleBody, selectorBody, stylesheet } from './module-css';
 
 // Layout guards that jsdom can't measure, read from the stylesheets (see module-css.ts).
 
-it('keeps the conversation status in the layout beside long session titles', () => {
+it('keeps New chat in the layout beside long session titles', () => {
   const css = stylesheet('../src/features/conversation/Conversation.module.css');
-  expect(ruleBody(css, 'statusText')).not.toMatch(/position\s*:\s*absolute/);
+  expect(ruleBody(css, 'newChat')).toMatch(/flex-shrink\s*:\s*0/);
+  expect(ruleBody(css, 'newChat')).not.toMatch(/position\s*:\s*absolute/);
   expect(ruleBody(css, 'titleWrap')).toMatch(/min-width\s*:\s*0/);
+});
+
+describe('Conversation: the activity card lines up with the header', () => {
+  const css = stylesheet('../src/features/conversation/Conversation.module.css');
+
+  it('insets the card from the right exactly as far as the header pads its last control', () => {
+    const headerPadding = ruleBody(css, 'header')
+      ?.match(/padding\s*:\s*([^;]+);/)?.[1]
+      .trim();
+    const cardRight = ruleBody(css, 'aside')
+      ?.match(/right\s*:\s*([^;]+);/)?.[1]
+      .trim();
+    expect(headerPadding?.split(/\s+/)[1]).toBe(cardRight);
+  });
+
+  it('makes room beside the open card on a wide screen: its width plus a gap each side', () => {
+    expect(ruleBody(css, 'aside')).toMatch(/width\s*:\s*var\(--aside-width\)/);
+    const wide = mediaBlock(css, '(min-width: 1200px)');
+    expect(selectorBody(wide, '.withAside .scrollArea, .withAside .composerSlot')).toMatch(
+      /margin-right\s*:\s*calc\(var\(--aside-width\) \+ 2 \* var\(--space-4\)\)/,
+    );
+  });
+});
+
+describe('Phone: the top bar and the activity sheet line up', () => {
+  const bar = selectorBody(phoneBlock(stylesheet('../src/styles/responsive.css')), '.hachi-topbar');
+  const button = ruleBody(stylesheet('../src/components/ui/RoundIconButton.module.css'), 'button');
+  const panel = stylesheet('../src/features/activity/ActivityPanel.module.css');
+  const padding = (body: string | null) => body?.match(/padding\s*:\s*([^;]+);/)?.[1].trim();
+
+  it("puts each round button's circle 16px from the edge of the screen", () => {
+    // The bar pads 16px less the button's own padding, which keeps its fill off the edge.
+    expect(padding(button)).toBe('calc(var(--space-1) * 1.5)');
+    expect(padding(bar)).toBe('0 calc(var(--space-4) - var(--space-1) * 1.5)');
+    expect(button).toMatch(/background-clip\s*:\s*content-box/);
+  });
+
+  it('centers the wordmark between the buttons on either side', () => {
+    // Equal side columns keep the title centered on the screen, whatever each side holds.
+    expect(bar).toMatch(/grid-template-columns\s*:\s*1fr auto 1fr/);
+    expect(ruleBody(stylesheet('../src/components/shell/TopBarSlot.module.css'), 'slot')).toMatch(
+      /justify-self\s*:\s*end/,
+    );
+  });
+
+  it("takes the page's color and shows its edge only once the page scrolls under it", () => {
+    const phone = phoneBlock(stylesheet('../src/styles/responsive.css'));
+    expect(bar).toMatch(/background\s*:\s*var\(--hachi-canvas\)/);
+    expect(bar).toMatch(/border-bottom\s*:\s*var\(--border-width\) solid transparent/);
+    expect(selectorBody(phone, '.hachi-topbar[data-scrolled="true"]')).toMatch(
+      /border-bottom-color\s*:\s*var\(--hachi-line\)/,
+    );
+    // The sheet that covers the bar does the same.
+    expect(ruleBody(panel, 'sheet')).toMatch(/background\s*:\s*var\(--hachi-canvas\)/);
+    expect(selectorBody(panel, '.sheet .head')).toMatch(/border-bottom-color\s*:\s*transparent/);
+    expect(selectorBody(panel, '.sheet .head[data-scrolled="true"]')).toMatch(
+      /border-bottom-color\s*:\s*var\(--hachi-line\)/,
+    );
+  });
+
+  it('gives the sheet a head the height of the top bar, its close button where Activity was', () => {
+    const head = selectorBody(panel, '.sheet .head');
+    expect(bar).toMatch(/height\s*:\s*var\(--shell-topbar-height\)/);
+    expect(head).toMatch(/min-height\s*:\s*var\(--shell-topbar-height\)/);
+    // Top and right as the bar pads them; the title keeps the panel's left edge.
+    expect(padding(head)).toBe(`${padding(bar)} 0 var(--space-4)`);
+  });
+});
+
+describe('Panels slide like drawers, all at one pace', () => {
+  const pace = /transform var\(--dur-slow\) var\(--ease\)/;
+
+  it('slides the activity card in from the right as the conversation makes room', () => {
+    const css = stylesheet('../src/features/conversation/Conversation.module.css');
+    expect(ruleBody(css, 'aside')).toMatch(pace);
+    expect(selectorBody(css, '.aside[data-shown="false"]')).toMatch(
+      /transform\s*:\s*translateX\(calc\(100% \+ var\(--space-4\)\)\)/,
+    );
+    expect(ruleBody(css, 'scrollArea')).toMatch(/margin-right var\(--dur-slow\) var\(--ease\)/);
+    expect(ruleBody(css, 'composerSlot')).toMatch(/margin-right var\(--dur-slow\) var\(--ease\)/);
+  });
+
+  it('clips the card while it is off-screen, so the page never scrolls sideways', () => {
+    // Off-screen to the right still counts as page width, which drew a scrollbar mid-slide.
+    const css = stylesheet('../src/features/conversation/Conversation.module.css');
+    expect(ruleBody(css, 'transcript')).toMatch(/overflow-x\s*:\s*clip/);
+  });
+
+  it('slides the phone sheet in from the right and the menu in from the left', () => {
+    const sheet = stylesheet('../src/features/activity/ActivitySheet.module.css');
+    expect(ruleBody(sheet, 'sheet')).toMatch(pace);
+    expect(selectorBody(sheet, '.sheet[data-shown="false"]')).toMatch(
+      /transform\s*:\s*translateX\(100%\)/,
+    );
+    const phone = phoneBlock(stylesheet('../src/styles/responsive.css'));
+    expect(ruleBody(phone, 'hachi-sidebar-drawer')).toMatch(pace);
+    expect(ruleBody(phone, 'hachi-drawer-backdrop')).toMatch(
+      /opacity var\(--dur-slow\) var\(--ease\)/,
+    );
+  });
+});
+
+describe('Activity panel: an approval keeps its title on one line (BB-39)', () => {
+  // A long request wrapped one word per line when its buttons shared its row.
+  it('cuts the request short and gives the decisions their own row', () => {
+    const css = stylesheet('../src/features/activity/components/ApprovalItem.module.css');
+    expect(ruleBody(css, 'approval')).toMatch(/flex-direction\s*:\s*column/);
+    expect(ruleBody(css, 'request')).toMatch(/white-space\s*:\s*nowrap/);
+    expect(ruleBody(css, 'request')).toMatch(/text-overflow\s*:\s*ellipsis/);
+    expect(ruleBody(css, 'decide')).toMatch(/display\s*:\s*grid/);
+  });
+});
+
+it("keeps New chat on the top bar's one row on a phone", () => {
+  // A phone shows the chat's New chat in the top bar instead of the chat header.
+  const bar = selectorBody(phoneBlock(stylesheet('../src/styles/responsive.css')), '.hachi-topbar');
+  expect(bar).toMatch(/display\s*:\s*grid/);
+  expect(bar).toMatch(/grid-template-columns\s*:\s*1fr auto 1fr/);
+  expect(ruleBody(stylesheet('../src/components/ui/RoundIconButton.module.css'), 'button')).toMatch(
+    /flex-shrink\s*:\s*0/,
+  );
+});
+
+it('keeps the empty message bar one line tall on a phone', () => {
+  const composer = stylesheet(
+    '../src/features/conversation/components/composer/ConversationComposer.module.css',
+  );
+  expect(selectorBody(composer, '.textarea::placeholder')).toMatch(/white-space\s*:\s*nowrap/);
+});
+
+it('never shows a scrollbar inside the message bar (BB-359)', () => {
+  // The one-line placeholder is wider than a phone's bar, and a box that scrolls one
+  // way scrolls the other too, so a sideways scrollbar showed under it.
+  const textarea = ruleBody(
+    stylesheet('../src/features/conversation/components/composer/ConversationComposer.module.css'),
+    'textarea',
+  );
+  expect(textarea).toMatch(/overflow-x\s*:\s*hidden/);
+  expect(textarea).toMatch(/scrollbar-width\s*:\s*none/);
 });
 
 it('keeps the Review count together and lets the subtitle wrap on phones', () => {
@@ -25,25 +165,6 @@ it('keeps server switches available even when the MCP table is narrow', () => {
   const css = stylesheet('../src/features/integrations/Integrations.module.css');
   expect(ruleBody(css, 'servers')).toMatch(/container-type\s*:\s*inline-size/);
   expect(ruleBody(css, 'serverName')).toMatch(/overflow-wrap\s*:\s*anywhere/);
-});
-
-describe('Today: the header reserves room for the status', () => {
-  it('allows the status to wrap next to or below the title on a phone', () => {
-    const css = stylesheet('../src/features/home/Home.module.css');
-    expect(ruleBody(css, 'statusText')).not.toMatch(/position\s*:\s*absolute/);
-    expect(ruleBody(css, 'header')).toMatch(/flex-wrap\s*:\s*wrap/);
-  });
-});
-
-describe('Home: the ask input keeps its height on a phone (BB-260)', () => {
-  // On a phone the ask form stacks into a column. The input's `flex: 1` then applies
-  // to the vertical axis with a zero basis, and the input shrinks to its text height.
-  it('drops the row flex rule inside the phone block', () => {
-    const css = stylesheet('../src/features/home/components/StartCard.module.css');
-    expect(ruleBody(css, 'askInput')).toMatch(/flex\s*:\s*1\s*;/);
-    expect(ruleBody(phoneBlock(css), 'askForm')).toMatch(/flex-direction\s*:\s*column/);
-    expect(ruleBody(phoneBlock(css), 'askInput')).toMatch(/flex\s*:\s*none\s*;/);
-  });
 });
 
 describe('Integrations: account cards keep two columns on wide screens (BB-261)', () => {
@@ -95,17 +216,6 @@ describe('Reconnecting notice: clear of the phone top bar (BB-270)', () => {
     expect(shell).toMatch(/<Sidebar \/>[\s\S]*<main\b[^>]*>\s*<ReconnectingBanner \/>/);
     expect(ruleBody(phone, 'pill')).toMatch(/max-width\s*:\s*calc\(100% - 2 \* var\(--space-4\)/);
     expect(ruleBody(phone, 'pill')).toMatch(/white-space\s*:\s*normal/);
-  });
-});
-
-describe('Today: the ask input shows the standard focus ring (BB-271)', () => {
-  // Its own ring was a 2px tint, 1.12:1 against the canvas, in place of the outline
-  // every other control gets.
-  it('keeps the global outline and adds no tint-only ring', () => {
-    const module = stylesheet('../src/features/home/components/StartCard.module.css');
-    const global = stylesheet('../src/styles/interactive.css');
-    expect(ruleBody(module, 'askInput')).not.toMatch(/outline\s*:/);
-    expect(selectorBody(global, '.hachi-home-ask-input:focus')).not.toMatch(/box-shadow/);
   });
 });
 

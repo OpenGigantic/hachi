@@ -34,7 +34,7 @@ from typing import Any
 from hachi.core.agent import _safety_guards, _spend_guard, _turn_outcome
 from hachi.core.agent._answer_room import AnswerRoom
 from hachi.core.agent._retry_wait import describe_retry, plan_retry
-from hachi.core.agent._tool_arguments import check_arguments, without_nulls
+from hachi.core.agent._tool_arguments import prepare_arguments
 from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, TOOL_THREAD_PREFIX, ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, unfinished_note
@@ -158,24 +158,42 @@ class ToolRegistry:
         # sent unless the orchestrator explicitly reclassifies it, so a forgotten
         # tool fails safe (visible/callable) rather than silently hidden.
         self._groups: dict[str, str] = {}
+        self._replaceable: dict[str, bool] = {}
+        self.server_tools: object = None  # What ``hachi.core.mcp`` registered here.
 
-    def register(self, schema: dict[str, Any], func: Callable[..., Any], group: str = "core"):
-        """Register a new tool.
+    def register(
+        self,
+        schema: dict[str, Any],
+        func: Callable[..., Any],
+        group: str = "core",
+        *,
+        is_replaceable: bool = False,
+    ) -> bool:
+        """Register a new tool; refuses to overwrite an existing tool name (BB-366).
 
         Args:
             schema: The JSON Schema definition of the tool (Anthropic/OpenAI format).
             func: The actual Python callable that executes the tool.
             group: Lazy-loading group; "core" tools are always sent to the model,
                    others are sent only when their group is active for the turn.
+            is_replaceable: Whether a tool of Hachi that comes later gets the name (BB-534).
+
+        Returns:
+            ``True`` if the tool was registered, ``False`` if *tool_name* already exists.
         """
         tool_name = schema.get("name")
         if not tool_name:
             raise ValueError("Tool schema must contain a 'name' field.")
+        if tool_name in self._tools and (is_replaceable or not self._replaceable[tool_name]):
+            logger.warning("ToolRegistry: refusing to overwrite existing tool %r", tool_name)
+            return False
 
         self.unregister([tool_name])  # The model must not see the description of another tool.
+        self._replaceable[tool_name] = is_replaceable
         self._tools[tool_name] = func
         self._schemas.append(schema)
         self._groups[tool_name] = group
+        return True
 
     def update_handler(self, tool_name: str, func: Callable[..., Any]) -> bool:
         """Replace the callable for an already-registered tool without touching its schema.
@@ -221,6 +239,7 @@ class ToolRegistry:
             if self._tools.pop(name, None) is not None:
                 removed += 1
             self._groups.pop(name, None)
+            self._replaceable.pop(name, None)
         if removed:
             self._schemas = [s for s in self._schemas if s.get("name") not in targets]
         return removed
@@ -346,16 +365,16 @@ class ToolRegistry:
             raise ValueError(f"Tool call '{tool_call.name}' rejected: {tool_call.parse_error}")
 
         if tool_call.name not in self._tools:
-            groups = {name: self._groups.get(name, "core") for name in self._tools}
             texts = {item["name"]: str(item.get("description", "")) for item in self._schemas}
-            return answer_unknown_tool(tool_call.name, groups, texts)
+            return answer_unknown_tool(tool_call.name, self._groups, texts)
 
         func = self._tools[tool_call.name]
+        if (refusal := self.access.tier_refusal(tool_call.name, func)) is not None:
+            return refusal
         schema = next((item for item in self._schemas if item["name"] == tool_call.name), {})
-        arguments = without_nulls(tool_call.input, schema)
+        arguments = prepare_arguments(func, tool_call.input, schema)
         if (refusal := self.access.refusal(tool_call.name, func, arguments)) is not None:
             return refusal
-        check_arguments(func, arguments, schema)
         return func(**arguments)  # The loop handles a suspension, and tells the model of an error.
 
 
@@ -370,6 +389,7 @@ class ExecutionLoop:
     # Prevents true runaway generation; intentionally large, so it only caps an undetected
     # infinite tool-loop. It counts from the last message of a person (BB-706).
     _TOKEN_SAFETY_CEILING: int = 2_000_000
+    _ask_before_guard: _safety_guards.AskBeforeGuard = _safety_guards.AskBeforeGuard(None, None)
 
     def __init__(
         self,
@@ -476,6 +496,11 @@ class ExecutionLoop:
         self._nudge_emitted: bool = False
         # Per-run wall-clock deadline (monotonic); set at the top of run(), cleared at end.
         self._wall_deadline: float | None = None
+        self._ask_before_guard = _safety_guards.AskBeforeGuard(None, None)
+
+    def configure_ask_before(self, policy: object, approver: object) -> None:
+        """Attach an ``AskBeforePolicy`` and ``ActionApprover`` to this loop."""
+        self._ask_before_guard = _safety_guards.AskBeforeGuard(policy, approver)  # type: ignore[arg-type]
 
     def _execute_single_tool(
         self,
@@ -508,6 +533,9 @@ class ExecutionLoop:
         try:
             with _bind_trace(_trace_ctx) if _trace_ctx is not None else contextlib.nullcontext():
                 try:
+                    denied = self._ask_before_guard.check_tool(tool_call)
+                    if denied is not None:
+                        return (denied, True, None)
                     with span("tool.call", tool=tool_call.name):
                         result = self.registry.execute(tool_call)
                     return (result, False, None)
@@ -528,9 +556,11 @@ class ExecutionLoop:
         finally:
             detach_otel_context(otel_token)
 
-    def add_user_message(self, text: str):
-        """Add a user query to the active session history via the MemoryManager."""
-        self.memory.add_message(Message(role="user", content=text))
+    def add_user_message(self, text: str) -> Message:
+        """Add a user query to the active session history, and return the message added."""
+        message = Message(role="user", content=text)
+        self.memory.add_message(message)
+        return message
 
     def _build_system_prompt(self) -> str:
         """Construct the full system prompt from the base prompt and the task ledger header.
@@ -711,8 +741,7 @@ class ExecutionLoop:
         used is estimated from the request that was *sent*, if any.
         """
         is_stopped = self._cancel_event.is_set() or stop_requested()
-        is_cut = is_stopped or self._time_is_up() or isinstance(cause, ModelCallStoppedError)
-        if not is_cut:
+        if not (is_stopped or self._time_is_up() or isinstance(cause, ModelCallStoppedError)):
             return
         text = "".join(arrived)
         _spend_guard.record_cut_call(self.cost_tracker, self._turn_client, sent, text)
@@ -740,26 +769,29 @@ class ExecutionLoop:
         return f"[CANCELLED] {partial}" if partial else "[CANCELLED]"
 
     def _stop_at_time_limit(self, task: str, unfinished: str = "") -> str:
-        """End the turn, and return what it has, with the text of an *unfinished* step.
-
-        A cap without room for another try cuts a call short in the same way (BB-676).
-        """
-        if refusal := self._calls.take_refusal():
-            return self._stop_at_cap(refusal, task, unfinished)
+        """End the turn, and return what it has, with the text of an *unfinished* step."""
         partial = self._keep_unfinished(unfinished, _turn_outcome.OUT_OF_TIME_HERE)
-        self.on_event(
-            SESSION_TIME_LIMIT,
-            {
-                "elapsed_s": self.max_wall_seconds,
-                "partial_text": partial,
-                "status": "time_limit",
-            },
-        )
+        ending = {"elapsed_s": self.max_wall_seconds, "partial_text": partial}
+        self.on_event(SESSION_TIME_LIMIT, {**ending, "status": "time_limit"})
         self.memory.complete_task(task, f"Partial (time limit): {partial[:80]}")
         return (
             f"[TIME LIMIT REACHED] Turn exceeded {self.max_wall_seconds:.0f}s "
             f"wall-clock limit.{' Partial: ' + partial if partial else ''}"
         )
+
+    def _end_cut_call(self, cut: _StreamCancelled | _StreamTimedOut, task: str) -> str | None:
+        """End the turn whose call was *cut* short, or return None if the step can be repeated.
+
+        A cap without room for another try cuts a call short too (BB-676). If nothing has arrived
+        by then, a person can let the turn go on.
+        """
+        if isinstance(cut, _StreamCancelled):
+            return self._stop_at_cancel(task, cut.partial_text)
+        if (refusal := self._calls.take_refusal()) is None:
+            return self._stop_at_time_limit(task, cut.partial_text)
+        if not cut.partial_text:
+            refusal = self._ask_before_guard.ask_to_go_on(self, refusal)
+        return self._stop_at_cap(refusal, task, cut.partial_text) if refusal else None
 
     def _stop_before_tools(self, response: LLMResponse, task: str) -> str | None:
         """End the turn if its budget or its time doesn't allow the tools that *response* asks for.
@@ -799,9 +831,14 @@ class ExecutionLoop:
     def _turn_caps(self) -> tuple[_spend_guard.Cap, ...]:
         return _spend_guard.turn_caps(
             self.cost_tracker,
-            (self.max_tokens_per_turn, self.max_cost_per_turn),
+            (self.max_tokens_per_turn, self._ask_before_guard.cost_cap(self.max_cost_per_turn)),
             (self._turn_tokens_start, self._turn_cost_start),
         )
+
+    def _all_caps(self) -> tuple[_spend_guard.Cap, ...]:
+        tracker, budget = self.cost_tracker, _spend_guard.scope_of(self.cost_tracker).daily_budget
+        daily_caps = _spend_guard.daily_caps(tracker, budget)
+        return (*self._session_caps(), *self._turn_caps(), *daily_caps)
 
     def _refuse_every_call(self) -> _spend_guard.Refusal | None:
         """Return why no call may run at all, or None while the session has room for one."""
@@ -820,8 +857,7 @@ class ExecutionLoop:
             asked: The request that is about to go out for it, if there is one already.
         """
         scope = _spend_guard.scope_of(self.cost_tracker)
-        daily_caps = _spend_guard.daily_caps(self.cost_tracker, scope.daily_budget)
-        caps = (*self._session_caps(), *self._turn_caps(), *daily_caps)
+        caps = self._all_caps()
         review = _spend_guard.review_call(self._turn_client, request, caps, scope, asked)
         if review.warning and scope.claim_warning(review.warning):
             logger.warning(review.warning)
@@ -831,7 +867,12 @@ class ExecutionLoop:
     def _stop_at_cap(
         self, refusal: _spend_guard.Refusal, user_input: str, unfinished: str = ""
     ) -> str:
-        """End the turn at a spending limit, and return what it has, with an *unfinished* step."""
+        """End the turn at a spending limit, and return what it has, with an *unfinished* step.
+
+        A Stop while a person is asked to go on ends it as any other Stop does.
+        """
+        if self._cancel_event.is_set() or stop_requested():
+            return self._stop_at_cancel(user_input, unfinished)
         partial = self._keep_unfinished(unfinished, _turn_outcome.SPENDING_LIMIT_HERE)
         self.on_event(BUDGET_EXCEEDED, {"reason": refusal.reason, "status": refusal.status})
         self.memory.complete_task(user_input, f"Stopped: {refusal.reason}")
@@ -876,13 +917,15 @@ class ExecutionLoop:
         )
 
     def _turn_budget_exceeded(self) -> str | None:
-        """Return a reason string if a per-turn budget cap is hit, else None.
+        """Return a reason string if a per-turn budget cap stops the turn, else None.
 
         Compares the current cumulative snapshot against the baseline recorded at
         the start of this ``run()`` call, so only the spend incurred by the current
         user message is counted, not earlier turns in the same session.
         """
-        return _spend_guard.reached_cap_reason(self._turn_caps())
+        refusal = _spend_guard.judge_caps(self._turn_caps(), _spend_guard.reached_cap_reason)
+        refusal = self._ask_before_guard.ask_to_go_on(self, refusal)
+        return refusal.reason if refusal else None
 
     @property
     def last_tool_calls(self) -> list[str]:
@@ -948,6 +991,7 @@ class ExecutionLoop:
         # Set when this run() ends by suspension, so the caller (AgentSession) can persist
         # a durable WAITING run + arm the wait registry. None on a normal turn.
         self._last_suspend: SuspendWorkflow | None = None
+        self._ask_before_guard.reset_turn()
 
         # Wall-clock deadline for this run() call (None when disabled).
         # Set before anything else so the streaming helper can read it.
@@ -1058,7 +1102,9 @@ class ExecutionLoop:
                 room.add_note(gen_kwargs)
 
                 # BB-1348: refuse a call that could cross a cap while it is still free.
-                refusal = self._refuse_next_call(gen_kwargs)
+                refusal = self._ask_before_guard.ask_to_go_on(
+                    self, self._refuse_next_call(gen_kwargs)
+                )
                 if refusal:
                     return self._stop_at_cap(refusal, user_input_for_turn)
 
@@ -1105,10 +1151,10 @@ class ExecutionLoop:
                                 llm_cache_creation_tokens=response.usage.cache_creation_tokens,
                                 llm_model=_llm_model,
                             )
-                except _StreamCancelled as exc:
-                    return self._stop_at_cancel(user_input_for_turn, exc.partial_text)
-                except _StreamTimedOut as exc:
-                    return self._stop_at_time_limit(user_input_for_turn, exc.partial_text)
+                except (_StreamCancelled, _StreamTimedOut) as cut:
+                    if (ended := self._end_cut_call(cut, user_input_for_turn)) is not None:
+                        return ended
+                    continue
 
                 # Account for token usage / estimated cost and surface it live.
                 if self.cost_tracker is not None:
@@ -1214,6 +1260,7 @@ class ExecutionLoop:
 
                 _otel_ctx = copy_otel_context()
                 _trace_ctx = _current_trace_ctx()
+                _tool_guard.wall_deadline = self._wall_deadline
                 _futures = _tool_guard.submit_batch(
                     self._tool_pool,
                     self._execute_single_tool,

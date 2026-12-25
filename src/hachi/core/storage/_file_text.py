@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from typing import IO
 
     from docx.document import Document
+    from openpyxl import Workbook
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +227,16 @@ def write_cell(value: object) -> str:
     if isinstance(value, datetime) and value.time() == time.min:
         return value.date().isoformat()
     return " ".join(str(value).split())
+
+
+def read_workbook_text(workbook: Workbook) -> str:
+    """Return the text of a workbook, with each row on its own line and tabs between cells."""
+    lines = []
+    for sheet in workbook.worksheets:
+        lines.append(f"# Sheet: {sheet.title}")
+        for row in sheet.iter_rows(values_only=True):
+            lines.append("\t".join(write_cell(value) for value in row))
+    return "\n".join(lines)
 
 
 def read_word_text(document: Document) -> str:

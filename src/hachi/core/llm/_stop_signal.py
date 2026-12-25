@@ -81,9 +81,11 @@ def pause(seconds: float) -> None:
     Raises:
         ModelCallStoppedError: A Stop came first.
     """
+    can_end = bool(_stops.get()) or _ends_at.get() < math.inf
+    step = _STEP_SECONDS if can_end else seconds
     while seconds > 0:
-        time.sleep(min(seconds, _STEP_SECONDS))
-        seconds -= _STEP_SECONDS
+        time.sleep(min(seconds, step))
+        seconds -= step
         _raise_if_stopped()
 
 

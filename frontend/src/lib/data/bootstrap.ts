@@ -1,8 +1,8 @@
 // ============================================================
 // Hachi web app: live-data bootstrap entry
 //
-// Only the three domains that feed always-visible sidebar elements
-// (budget/spend, session list, provider/leash) are loaded eagerly at
+// Only the four domains that feed always-visible sidebar elements
+// (budget/spend, session list, provider/leash, gateway version) are loaded eagerly at
 // boot. All other domains are loaded lazily when their route is first
 // visited; each route calls its own `load<Domain>()` on mount
 // (see lib/data/README.md, "The loader pattern").
@@ -19,13 +19,15 @@
 import { bootstrapLiveData, registeredLoaderNames } from './live';
 
 // ---- Eager domains (sidebar feeds only) ----
-// These three run concurrently on every app mount:
+// These four run concurrently on every app mount:
 //   - config.loadConfig   → provider + safety level (leash bar, settings)
 //   - chat.loadSessions   → session list (sidebar)
 //   - spend.loadSpend     → budget / spent (governance bar)
+//   - status.loadStatus   → gateway version (sidebar)
 import './domains/config';
 import './domains/chat';
 import './domains/spend';
+import './domains/status';
 
 // ---- Non-critical domains (lazy, per-route) ----
 // These domain modules are NOT imported here and are NOT added to the

@@ -5,10 +5,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from hachi.core.agent import TurnOutcome
 from hachi.gateway.control_plane import PROTOCOL_VERSION
+from hachi.gateway.turns import TURN_ID_PATTERN
 
 
 class SessionCreateRequest(BaseModel):
@@ -39,6 +40,16 @@ class SessionMessageRequest(BaseModel):
     # POST with the same key replays the prior turn's response instead of re-running the
     # turn (no double spend / duplicate side effects). The header takes precedence.
     idempotency_key: str | None = None
+    # The turn_id of an earlier reply's turn. The conversation is first rewound to just
+    # before that turn, so this message replaces it and everything after it.
+    rewind_to_turn_id: str | None = Field(default=None, pattern=TURN_ID_PATTERN)
+
+    @model_validator(mode="after")
+    def reject_rewind_with_slash_command(self) -> SessionMessageRequest:
+        """Refuse a rewind on a slash command, which runs no turn to replace one with."""
+        if self.rewind_to_turn_id is not None and self.prompt.strip().startswith("/"):
+            raise ValueError("A slash command can't rewind the conversation.")
+        return self
 
 
 class SessionMessageResponse(BaseModel):
@@ -55,7 +66,8 @@ class SessionMessageResponse(BaseModel):
     # why there is none, and what to do next. A slash command has neither.
     outcome: TurnOutcome | None = None
     notice: str | None = None
-    # The turn that answered, as its events name it. A slash command has none.
+    # The id of the turn that produced the reply, as its events name it. Slash-command
+    # replies run no turn and omit it.
     turn_id: str | None = None
 
 

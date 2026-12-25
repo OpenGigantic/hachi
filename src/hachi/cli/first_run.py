@@ -27,7 +27,7 @@ from hachi.core.config import (
     load_saved_settings,
     persist_provider_api_key_with_fallback,
     resolve_enforced_caps,
-    write_first_permissions,
+    write_missing_permissions,
 )
 
 console = Console()
@@ -112,7 +112,7 @@ def _apply_quick_setup_if_needed() -> None:
     permission_tier = _load_usable_settings().permissions.tier
     service = OnboardingService()
     if not service.needs_setup():
-        write_first_permissions(get_hachi_paths(), permission_tier)
+        write_missing_permissions()
         return
 
     provider = find_ready_provider(service) or {
@@ -275,9 +275,14 @@ def _pre_flight_check() -> bool:
     When stdin is a TTY, offers an interactive recovery path so first-time
     users can paste their key without dropping to a shell.
     """
+    from hachi.core.config import provider_requires_api_key
+
     cfg = load_effective_config()
     service = OnboardingService()
     api_key_env = getattr(cfg.provider, "api_key_env", None)
+    base_url = getattr(cfg.provider, "base_url", None)
+    if not provider_requires_api_key(cfg.provider.kind, base_url=base_url, api_key_env=api_key_env):
+        return True
     ok, msg = service.validate_provider(kind=cfg.provider.kind, api_key_env=api_key_env)
     # validate_provider doesn't know a keyless endpoint or a key named by api_key_ref.
     if ok or not service.needs_provider_key():

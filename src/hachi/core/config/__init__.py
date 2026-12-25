@@ -26,7 +26,6 @@ if TYPE_CHECKING:
         check_settings_text,
         load_saved_settings,
         load_usable_config,
-        write_first_permissions,
     )
     from hachi.core.config._installation import ONLY_THE_USER_INSTALLS, install_command
     from hachi.core.config._loader import (
@@ -60,6 +59,7 @@ if TYPE_CHECKING:
         PermissionsInForce,
         permissions_in_force,
         save_permission_tier,
+        write_missing_permissions,
     )
     from hachi.core.config._provider_answers import (
         HIDDEN_VALUE,
@@ -122,7 +122,6 @@ _EXPORTS = {
     "check_settings_text": "_first_start",
     "load_saved_settings": "_first_start",
     "load_usable_config": "_first_start",
-    "write_first_permissions": "_first_start",
     "ONLY_THE_USER_INSTALLS": "_installation",
     "install_command": "_installation",
     "load_effective_config": "_loader",
@@ -134,6 +133,7 @@ _EXPORTS = {
     "PermissionsInForce": "_permission_tier",
     "permissions_in_force": "_permission_tier",
     "save_permission_tier": "_permission_tier",
+    "write_missing_permissions": "_permission_tier",
     "HIDDEN_VALUE": "_provider_answers",
     "apply_connection_answers": "_provider_answers",
     "fill_hidden_headers": "_provider_answers",
@@ -269,8 +269,8 @@ __all__ = [
     "unset_env",
     "use_provider_in_force",
     "validate_config",
-    "write_first_permissions",
     "write_global_config",
+    "write_missing_permissions",
 ]
 
 if not TYPE_CHECKING:

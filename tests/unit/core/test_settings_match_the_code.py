@@ -21,11 +21,9 @@ _SOURCE = _MODELS.parents[2]
 # a setting that does nothing misleads the person who sets it.
 _READ_BY_NOTHING = {
     "agent.temperature",
-    "files.scan_hook",
     "files.storage_backend",
     "jobs.worker_count",
     "meta.imported_from_legacy",
-    "permissions.ask_before.spend_over_threshold",
 }
 
 

@@ -5,6 +5,16 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 
+class StatusResponse(BaseModel):
+    """Service descriptor returned by ``GET /status``."""
+
+    service: str
+    version: str
+    health: str
+    readiness: str
+    docs: str
+
+
 class HealthResponse(BaseModel):
     """Liveness: the service is up, with its protocol version and the server time."""
 

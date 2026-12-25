@@ -18,7 +18,7 @@ from hachi.core.config import (
     get_hachi_paths,
     permissions_in_force,
     save_permission_tier,
-    write_first_permissions,
+    write_missing_permissions,
 )
 from hachi.core.storage import file_lock
 from tests.integration.gateway_restarts import Gateway, run_gateway
@@ -267,7 +267,7 @@ def test_a_change_keeps_the_mode_of_the_file(
     "create",
     [
         lambda: save_permission_tier("guided"),
-        lambda: write_first_permissions(get_hachi_paths(), "guided"),
+        write_missing_permissions,
     ],
     ids=["tier", "first start"],
 )

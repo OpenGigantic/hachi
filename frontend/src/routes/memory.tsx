@@ -389,17 +389,17 @@ function Memory() {
     turnsLabel: `${s.turns} ${s.turns === 1 ? 'turn' : 'turns'}`,
     label: s.active ? 'Current' : 'View',
     icon: s.active ? 'eye' : 'chat',
-    // Navigate to /conversation. The gateway has no dedicated resume
+    // Navigate to Home. The gateway has no dedicated resume
     // endpoint: session history is display-only; the chat module's ensureSession()
     // creates a fresh session when the user sends their first message. For the
     // active session navigate immediately; for past sessions pass the session id
     // as a search param so the conversation screen loads that session's transcript.
     resume: () => {
       if (s.active) {
-        void navigate({ to: '/conversation' });
+        void navigate({ to: '/' });
         return;
       }
-      void navigate({ to: '/conversation', search: { session: s.id } });
+      void navigate({ to: '/', search: { session: s.id } });
     },
   }));
 

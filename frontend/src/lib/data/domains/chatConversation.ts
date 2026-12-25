@@ -4,7 +4,7 @@ import { apiSend } from '../client';
 import type { InContextLeash } from '../types';
 import { type History, loadHistory } from './chatHistory';
 import { ConversationStream, type StreamReader } from './chatStream';
-import { namesTurns } from './chatTurns';
+import { namesTurns } from './chatTranscript';
 
 /** What the chat does with the news of its conversation. */
 export interface ConversationReader extends StreamReader {

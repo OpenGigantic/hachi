@@ -49,7 +49,7 @@ frontend/
       global.css      # keyframes + .hachi-scroll + resets from the prototype <style> (lines 14–29)
     routes/
       __root.tsx      # app shell: <Sidebar/> + <Outlet/> + <GlobalOverlays/>
-      index.tsx       # Home ("Today")            path "/"
+      index.tsx       # Home (the conversation)   path "/"
       conversation.tsx  work.tsx  approvals.tsx  memory.tsx  skills.tsx
       og.tsx  authoring.tsx  integrations.tsx  settings.tsx  run.tsx
     components/
@@ -64,7 +64,7 @@ frontend/
       hooks/useCountdown.ts
 ```
 
-Routes map: `/`→Home, `/conversation`, `/work`, `/approvals`, `/memory`, `/skills`, `/og`, `/authoring`, `/integrations`, `/settings`, `/run`.
+Routes map: `/`→Home (the conversation; `/conversation` redirects there), `/work`, `/approvals`, `/memory`, `/skills`, `/og`, `/authoring`, `/integrations`, `/settings`, `/run`.
 
 ## Visual rules (from the design-system guide; non-negotiable)
 
@@ -163,7 +163,7 @@ Seed all domain arrays from fixtures.
 
 State (mirror the prototype state, names verbatim where listed): `operator, theme, spent, budget, taskSpent, approvals, history, runs, routines, finished, failed, memGroups, blocked, proposed, skills, kennel, integrations, mcpServers, mcpTools, ogNodes, authTargets, authSource, authSel, authMode, authApplied, ogSel, ogView, spendTurns, spendTidies, spendModels, packRoster, events, toolCalls, auditLog, recall, sessions, skillUsage, safety, askRules, allowedFolders, allowedCommands, opTools, provider({name,model,key}), reconnecting`.
 
-Plus ephemeral UI state used across screens and overlays: `toast, palette{open,query}, setup{open,step,key,safety,routine,google,channel}, kennelConsent, slashOpen, streaming, inContext, messages, composer, homeInput, selectedWork, runView, runLines, runStreaming, runDone, runLeash, runSpent, runPack, runSteps, editingFactId, editingText`.
+Plus ephemeral UI state used across screens and overlays: `toast, palette{open,query}, setup{open,step,key,safety,routine,google,channel}, kennelConsent, slashOpen, streaming, inContext, messages, composer, selectedWork, runView, runLines, runStreaming, runDone, runLeash, runSpent, runPack, runSteps, editingFactId, editingText`.
 
 Actions (implement faithfully from the logic methods; read them in the .dc.html logic section):
 
@@ -197,8 +197,7 @@ A single `setInterval` in the store or this hook drives the "auto-declines in �
 - `Sidebar` (port lines 34–81): a centered `<HachiMascot state=… scale=3/>` at the top, the ⌘K search button (opens the palette), the nav list (the 10 nav items below, with the correct active highlight from the current route), the "operator view" `<Switch/>`, and the clickable "today's budget" widget (→ navigates to `/work` Spend, or `/work`).
   Active nav item: brand-tinted bg + medium weight.
 - Nav (key→route→label→icon):
-  - home `/` "Today" home
-  - chat `/conversation` "Conversation" chat
+  - home `/` "Home" home
   - work `/work` "Work" work
   - approvals `/approvals` "The leash" leash
   - memory `/memory` "Memory" memory

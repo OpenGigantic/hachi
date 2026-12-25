@@ -299,7 +299,9 @@ allowed_types = []
 storage_backend = "local"
 
 # type: str, default: "noop"
-# effect: virus-scan hook. "clamav" / "cloudmersive" are future seams.
+# effect: malware scan policy. "noop" marks uploads unscanned, "clamav" scans
+# via local clamscan, and "reject" quarantines all uploads. Unknown or
+# unavailable hooks fail closed with HTTP 503.
 scan_hook = "noop"
 
 # ---------------------------------------------------------------------------

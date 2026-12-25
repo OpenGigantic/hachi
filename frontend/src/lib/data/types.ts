@@ -353,12 +353,16 @@ export interface ChatMessage {
   ts?: number;
   /** Structural error flag: true when the hachi bubble represents a failed turn. */
   error?: boolean;
+  /** The gateway turn your message started, which an edit rewinds to. */
+  turn?: { sessionId: string; turnId: string };
+  /** The turn an edit replaces, kept until the edit has its own turn so Retry rewinds too. */
+  rewindTo?: string;
   /** The turn that fills this reply. Mock data and past transcripts have none. */
-  turn?: MessageTurn;
+  replyTurn?: ReplyTurn;
 }
 
 /** Which turn of the gateway a reply belongs to, and how far it is. */
-export interface MessageTurn {
+export interface ReplyTurn {
   /** The gateway's id, or null before the turn starts and in history that names no turns. */
   id: string | null;
   /** The `Idempotency-Key` that the message was sent with, or null if this tab doesn't know it. */

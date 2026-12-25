@@ -355,7 +355,7 @@ def voice_config() -> dict[str, Any]:
     }
 
 
-def _find_server(direction: Literal["stt", "tts"], voice_cfg: Any | None) -> str | None:
+def _find_server(direction: Literal["stt", "tts"], voice_cfg: object) -> str | None:
     """Return the address that the direction of speech uses, or None when it has none."""
     build = build_stt_provider if direction == "stt" else build_tts_provider
     provider = build(voice_cfg)

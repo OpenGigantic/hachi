@@ -98,7 +98,7 @@ def test_windows_task_xml_has_restart_on_failure(tmp_path: Path) -> None:
     xml = _build_windows_task_xml(argv, "Hachi Gateway", tmp_path / "gateway.log")
 
     assert "RestartOnFailure" in xml
-    assert "PT30S" in xml  # 30-second restart interval
+    assert "PT1M" in xml  # Windows Task Scheduler minimum restart interval (1 minute)
     assert "LogonTrigger" in xml
     assert "hachi" in xml.lower()
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -10,8 +11,10 @@ from hachi.core.security import PermissionGate, generate_permissions_og
 
 
 def _gate(tmp_path: Path, tier: str = "guided") -> PermissionGate:
+    """Return a gate that lists npm and npx too, as the files from before 0.4.1 do."""
     permissions = tmp_path / "device-permissions.og"
     content = generate_permissions_og(tier, custom_paths=[str(tmp_path)])
+    content = re.sub(r"(?m)^(allowed_commands=[^*\n]+)$", r"\1, npm, npx", content)
     permissions.write_text(content, encoding="utf-8")
     return PermissionGate(permissions)
 

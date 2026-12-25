@@ -143,7 +143,7 @@ describe('Command palette', () => {
     fireEvent.click(clear);
     expect(search).toHaveValue('');
     expect(search).toHaveFocus();
-    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Go to Today');
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Go to Home');
   });
 
   it('offers a clicked command first when the palette reopens', () => {
@@ -203,7 +203,7 @@ describe('Command palette', () => {
       fireEvent.keyDown(search, { key: 'Enter' });
 
       expect(navigated).toHaveBeenCalledWith({
-        to: '/conversation',
+        to: '/',
         search: { session: 'saved-7' },
       });
       expect(localStorage.getItem('hachi.palette.recents')).toBeNull();

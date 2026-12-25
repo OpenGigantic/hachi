@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-
+import { ApiError } from '../client';
+import type { ChatMessage } from '../types';
 import { buildTurnKey, extractInjectedAttachments, reconstructMessagesFromEvents } from './chat';
 import {
   promptFailureMessage,
@@ -7,8 +8,6 @@ import {
   retriedPromptMessages,
   sessionResetState,
 } from './chat_recovery';
-import { ApiError } from '../client';
-import type { ChatMessage } from '../types';
 
 describe('reconstructMessagesFromEvents', () => {
   it('reconstructs text and tool state in event order', () => {
@@ -101,6 +100,14 @@ describe('promptFailureMessage', () => {
     expect(message).toContain('Authentication failed');
   });
 
+  it('keeps the provider message when the provider rejects the key', () => {
+    const message = promptFailureMessage(
+      new ApiError('Invalid API key for this endpoint', 401, 'provider_error'),
+    );
+    expect(message).toBe('Invalid API key for this endpoint');
+    expect(message).not.toContain('hachi serve --open');
+  });
+
   it('names the gateway when the connection is down', () => {
     const message = promptFailureMessage(new ApiError('network_error', 0, 'network_error'));
     expect(message).toContain('Cannot reach the gateway');
@@ -167,5 +174,50 @@ describe('buildTurnKey', () => {
 
   it('produces the same key for the same nonce and id (retry behavior preserved)', () => {
     expect(buildTurnKey('aaaa', 102)).toBe(buildTurnKey('aaaa', 102));
+  });
+});
+
+describe('file attachments in chat history', () => {
+  it('replays the prompt and chips in upload order, leaving the answer alone', () => {
+    const prompt = 'Summarize this.\n\nKeep it short.';
+    const body = '[Attached file: report [2].pdf]\nFirst page\n\nSecond page';
+    const image = '[Attached image: a.png]\n(Use the view_image tool with path: /tmp/a)';
+    const { messages } = reconstructMessagesFromEvents([
+      {
+        event_type: 'session.turn.started',
+        sequence: 1,
+        payload: { user_text: [prompt, body, image, '[Attached file: b.txt]\nNotes'].join('\n\n') },
+      },
+      { event_type: 'text.stream.delta', sequence: 2, payload: { text: body } },
+    ]);
+
+    expect(messages[0]).toMatchObject({
+      text: prompt,
+      attachments: [{ name: 'report [2].pdf' }, { name: 'a.png' }, { name: 'b.txt' }],
+    });
+    expect(messages[1].text).toBe(body);
+  });
+
+  it('handles a file whose extracted text starts with a blank line', () => {
+    const result = extractInjectedAttachments('Read this.\n\n[Attached file: a.txt]\n\nFirst line');
+    expect(result).toEqual({ text: 'Read this.', attachments: [{ name: 'a.txt' }] });
+  });
+
+  it('keeps filenames when the text is pending or unavailable', () => {
+    // prose: off (gateway status fixtures)
+    const result = extractInjectedAttachments(
+      'Read both.\n\n[Attached file: first.pdf \u2014 extraction pending]' +
+        '\n\n[Attached file: my (draft).txt (text/plain)] \u2014 no extracted text yet',
+    );
+    // prose: on
+    expect(result).toEqual({
+      text: 'Read both.',
+      attachments: [{ name: 'first.pdf' }, { name: 'my (draft).txt' }],
+    });
+  });
+
+  it('keeps inline examples and incomplete file headers in the prompt', () => {
+    const prompt = 'I see [Attached file: a.txt]\nthen text.\n\n[Attached file: b.txt]';
+    expect(extractInjectedAttachments(prompt)).toEqual({ text: prompt, attachments: [] });
   });
 });

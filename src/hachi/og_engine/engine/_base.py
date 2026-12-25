@@ -165,7 +165,13 @@ class _EngineBase:
         for og_file in defaults_dir.glob("**/*.og"):
             self.load_file(og_file, user_copy=overrides_dir / og_file.relative_to(defaults_dir))
 
-    def load_file(self, filepath: Path, *, user_copy: Path | None = None) -> None:
+    def load_file(
+        self,
+        filepath: Path,
+        *,
+        user_copy: Path | None = None,
+        replace_existing: bool = False,
+    ) -> None:
         """Parse a single .og file and add its nodes and file-level metadata to the index.
 
         Stores the full OGFile object (with ::meta, ::index, ::schema, ::changelog)
@@ -184,10 +190,15 @@ class _EngineBase:
             filepath: Absolute path to the .og file.
             user_copy: Where the user's own copy of a bundled file would be. Nodes
                 already loaded from there are kept without reporting a collision.
+            replace_existing: When True, remove nodes previously loaded from the
+                same filepath before re-indexing so hot-reloads take effect (BB-365).
         """
         og_file = self._parse_for_load(filepath)
         if og_file is None:
             return
+
+        if replace_existing:
+            self._unload_file(filepath)
 
         self._files[str(filepath)] = og_file
         file_stem = filepath.stem
@@ -201,6 +212,44 @@ class _EngineBase:
         self._index_entry_keywords(og_file, file_stem)
 
         # Mark the sorted-token cache as stale so the next search() rebuilds it.
+        self._sorted_tokens_dirty = True
+
+    def _unload_file(self, filepath: Path) -> None:
+        """Remove all indexed nodes previously loaded from *filepath* before hot-reload."""
+        key = str(filepath)
+        self._files.pop(key, None)
+        removed_qids = [qid for qid, existing in self._nodes.items() if existing.source_file == key]
+        if not removed_qids:
+            return
+        removed_set = set(removed_qids)
+        for qid in removed_qids:
+            node = self._nodes.pop(qid)
+            bare_list = self._bare_name_index.get(node.name)
+            if bare_list is not None:
+                remaining = [item for item in bare_list if item != qid]
+                if remaining:
+                    self._bare_name_index[node.name] = remaining
+                else:
+                    del self._bare_name_index[node.name]
+            self._doc_len.pop(qid, None)
+        for kw in list(self._keyword_index):
+            kept = [qid for qid in self._keyword_index[kw] if qid not in removed_set]
+            if kept:
+                self._keyword_index[kw] = kept
+            else:
+                del self._keyword_index[kw]
+        for tok in list(self._token_index):
+            before = self._token_index[tok]
+            removed_docs = {qid for qid in before if qid in removed_set}
+            if not removed_docs:
+                continue
+            kept = [qid for qid in before if qid not in removed_set]
+            if kept:
+                self._token_index[tok] = kept
+                self._df[tok] = max(0, self._df.get(tok, 0) - len(removed_docs))
+            else:
+                del self._token_index[tok]
+                self._df.pop(tok, None)
         self._sorted_tokens_dirty = True
 
     def _record_failure(self, path: Path, reason: str) -> None:

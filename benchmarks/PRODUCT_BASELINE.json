@@ -1,0 +1,174 @@
+{
+  "schema_version": 1,
+  "captured_at": "2026-12-23T19:20:17Z",
+  "hachi_version": "0.4.0",
+  "git_commit": "f124e04b6837be99f88c717f341565854156e601",
+  "environment": {
+    "os": "macOS 27.3",
+    "arch": "arm64",
+    "python": "3.12.14",
+    "uv": "0.12.13"
+  },
+  "reproduce": {
+    "clean_home_smoke": "uv run pytest -q tests/e2e/test_first_run.py",
+    "eval": "uv run hachi eval run",
+    "skill_benchmark": "uv run hachi skill benchmark --suite fast --dir src/hachi/default_skills --json",
+    "memory_benchmark": "uv run python -m benchmarks.memory_bench --output benchmarks/memory_bench/results.json",
+    "turn_cost_offline": "uv run python scripts/measure_turn.py",
+    "tests": "uv run pytest -q",
+    "gate": "uv run python scripts/preflight.py"
+  },
+  "setup_time": {
+    "method": "Three cold trials per command in a fresh temporary home with no provider keys",
+    "commands_seconds": {
+      "--version": {
+        "runs": [0.522, 0.358, 0.352],
+        "median": 0.358,
+        "max": 0.522
+      },
+      "config": {
+        "runs": [0.35, 0.347, 0.353],
+        "median": 0.35,
+        "max": 0.353
+      },
+      "models": {
+        "runs": [0.354, 0.351, 0.351],
+        "median": 0.351,
+        "max": 0.354
+      },
+      "doctor --json": {
+        "runs": [0.348, 0.349, 0.348],
+        "median": 0.348,
+        "max": 0.349
+      },
+      "memory search test --json": {
+        "runs": [0.428, 0.387, 0.384],
+        "median": 0.387,
+        "max": 0.428
+      }
+    },
+    "local_stub_first_task": {
+      "method": "hachi run --once \"Say hello\" against a local OpenAI-compatible stub",
+      "runs": [0.432, 0.418, 0.419, 0.419, 0.411],
+      "median": 0.419,
+      "max": 0.432
+    },
+    "live_provider_first_task_seconds": null
+  },
+  "first_token_latency": {
+    "status": "not_measured",
+    "live_p95_seconds": null,
+    "note": "Requires a live provider key and a warm session; the local stub full-turn median is 0.419s and excludes provider network latency"
+  },
+  "turn_cost": {
+    "status": "partial",
+    "method": "Offline prompt assembly with scripts.measure_turn.count_prompt_tokens",
+    "system_tokens": 3146,
+    "tool_tokens": 2519,
+    "user_tokens": 8,
+    "total_tokens": 5673,
+    "core_tool_count": 18,
+    "live_cost_usd": null
+  },
+  "eval": {
+    "total": 14,
+    "passed": 14,
+    "failed": 0,
+    "seconds": 0.39
+  },
+  "skill_benchmark": {
+    "suite": "fast",
+    "nodes": 75,
+    "baseline_tokens": 16979,
+    "three_pass_tokens": 247,
+    "savings_pct": 98.5453,
+    "p_at_1": 0.871,
+    "p_at_5": 1.0,
+    "mrr": 0.9355,
+    "fpr_negative": 0.2,
+    "negative_false_positives": 1,
+    "passed": true
+  },
+  "memory_benchmark": {
+    "facts": 60,
+    "queries": 45,
+    "first_run_seconds_including_model_download": 21.43,
+    "fts5_only": {
+      "overall": {
+        "recall_at_1": 0.711,
+        "recall_at_5": 0.778,
+        "recall_at_10": 0.822,
+        "mrr": 0.742
+      },
+      "paraphrase_recall_at_1": 0.133
+    },
+    "sqlite": {
+      "overall": {
+        "recall_at_1": 0.911,
+        "recall_at_5": 0.933,
+        "recall_at_10": 1.0,
+        "mrr": 0.932
+      },
+      "paraphrase_recall_at_1": 0.733
+    }
+  },
+  "gate": {
+    "full_preflight": {
+      "passed": 17,
+      "failed": 0,
+      "skipped": 0,
+      "advisory_failed": 3,
+      "seconds": 186.37,
+      "note": "Local run ignored a pre-existing untracked test file that is not part of this commit"
+    }
+  },
+  "tests": {
+    "passed": 5547,
+    "failed": 0,
+    "skipped": 35,
+    "seconds": 119.03,
+    "note": "Local run ignored a pre-existing untracked test file that is not part of this commit"
+  },
+  "target_review": {
+    "time_to_first_useful_task": {
+      "target": "under 5 minutes",
+      "baseline": "0.419s local stub first task; live provider flow not measured",
+      "decision": "keep target and measure the live flow on three operating systems in Phase 1"
+    },
+    "first_token_latency": {
+      "target": "p95 under 2 seconds on warm live sessions",
+      "baseline": "not measured live; local stub full-turn median is 0.419s",
+      "decision": "keep target and calibrate with a live provider"
+    },
+    "deterministic_evals": {
+      "target": "at least 30 cases in Phase 1",
+      "baseline": 14,
+      "decision": "keep target"
+    },
+    "memory_recall_at_1": {
+      "target": "no regression from 0.91 on sqlite",
+      "baseline": 0.911,
+      "decision": "keep target"
+    },
+    "memory_paraphrase_recall_at_1": {
+      "target": "at least 0.80 by Phase 3",
+      "baseline": 0.733,
+      "decision": "keep target"
+    },
+    "skill_token_savings": {
+      "target": "maintain the 80% savings gate",
+      "baseline": "98.545% savings on 75 nodes; negative probe FPR is 0.200",
+      "decision": "keep gate and investigate the negative-probe false positive"
+    },
+    "gate_duration": {
+      "target": "keep pull request feedback fast enough for every change",
+      "baseline": "186.37s for the local full preflight",
+      "decision": "track local and CI durations per release"
+    },
+    "tests": {
+      "target": "no regression from the recorded baseline",
+      "baseline": "5547 passed and 35 skipped",
+      "decision": "use as the regression reference for Phase 1"
+    }
+  }
+}

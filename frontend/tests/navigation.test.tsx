@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSessionMessages } from '../src/lib/data/domains/chat';
 import { useStore } from '../src/lib/store/store';
@@ -48,6 +48,10 @@ function visit(path: string) {
   render(<RouterProvider router={router} />);
 }
 
+// Home's component loads as its own chunk; under a full parallel test run that alone
+// can pass Testing Library's default one-second wait.
+const HOME_LOADED = { timeout: 5000 };
+
 function runCommand(name: string) {
   fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
   fireEvent.click(screen.getByRole('option', { name }));
@@ -56,7 +60,7 @@ function runCommand(name: string) {
 describe('Command destinations', () => {
   it('does not open search behind the setup dialog', async () => {
     visit('/');
-    await screen.findByRole('heading', { name: 'Today' });
+    await screen.findByRole('textbox', { name: 'Message Hachi' }, HOME_LOADED);
     runCommand('Re-run setup');
     const close = screen.getByRole('button', { name: 'Close setup wizard' });
     fireEvent.keyDown(close, { key: 'k', ctrlKey: true });
@@ -66,7 +70,7 @@ describe('Command destinations', () => {
 
   it('opens the run screen instead of starting a hidden watch', async () => {
     visit('/');
-    await screen.findByRole('heading', { name: 'Today' });
+    await screen.findByRole('textbox', { name: 'Message Hachi' }, HOME_LOADED);
     runCommand('Watch a live run');
     expect(await screen.findByRole('button', { name: 'Stop' })).toBeEnabled();
   });
@@ -82,7 +86,7 @@ describe('Command destinations', () => {
 
   it('opens the active Work tab in view when following the sidebar budget', async () => {
     visit('/');
-    await screen.findByRole('heading', { name: 'Today' });
+    await screen.findByRole('textbox', { name: 'Message Hachi' }, HOME_LOADED);
     fireEvent.click(screen.getByRole('button', { name: /Today's budget/ }));
     const tab = await screen.findByRole('tab', { name: 'Spend', selected: true });
     expect(vi.mocked(HTMLElement.prototype.scrollIntoView).mock.contexts).toContain(tab);
@@ -125,7 +129,9 @@ describe('Memory', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Audit and history' }));
     fireEvent.click(screen.getByRole('button', { name: 'View Reply to Priya about Q3' }));
     expect(await screen.findByText(/Viewing a past conversation/)).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Reply to Priya about Q3' })).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Reply to Priya about Q3: switch conversation' }),
+    ).toBeVisible();
   });
 });
 
@@ -133,14 +139,14 @@ describe('Conversation', () => {
   it('shows the welcome message from the top on a short screen', async () => {
     vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(640);
     const scrollTop = vi.spyOn(Element.prototype, 'scrollTop', 'set');
-    visit('/conversation');
+    visit('/');
     await screen.findByRole('heading', { name: 'What would you like to do?' });
     await new Promise(requestAnimationFrame);
     expect(scrollTop).not.toHaveBeenCalledWith(640);
   });
 
   it('keeps starter tasks separate from an unsent draft', async () => {
-    visit('/conversation');
+    visit('/');
     const box = await screen.findByRole('textbox', { name: 'Message Hachi' });
     const starter = { name: 'Create a routine' };
     expect(screen.getByRole('button', starter)).toBeVisible();
@@ -151,7 +157,7 @@ describe('Conversation', () => {
   });
 
   it('does not offer starter tasks when viewing a read-only conversation', async () => {
-    visit('/conversation?session=s2');
+    visit('/?session=s2');
     await screen.findByText(/Viewing a past conversation/);
     expect(screen.queryByRole('button', { name: 'Create a routine' })).toBeNull();
   });
@@ -164,11 +170,13 @@ describe('Conversation', () => {
     vi.mocked(loadSessionMessages).mockResolvedValueOnce([
       { id: 2, role: 'hachi', text: 'Archived reply', cards: [] },
     ]);
-    visit('/conversation?session=s2');
+    visit('/?session=s2');
     await screen.findByText('Archived reply');
     expect(screen.queryByText(/active-model/)).toBeNull();
     expect(screen.queryByText('Current message')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Reply to Priya about Q3' })).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Reply to Priya about Q3: switch conversation' }),
+    ).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Back to current conversation' }));
     await screen.findByRole('textbox', { name: 'Message Hachi' });
     expect(screen.getByText('Current message')).toBeVisible();
@@ -177,41 +185,53 @@ describe('Conversation', () => {
 
   it('returns to the composer when the requested conversation is missing', async () => {
     vi.mocked(loadSessionMessages).mockResolvedValueOnce(null);
-    visit('/conversation?session=missing');
+    visit('/?session=missing');
     await screen.findByText(/Session not found/);
     expect(await screen.findByRole('textbox', { name: 'Message Hachi' })).toBeVisible();
     expect(screen.queryByText(/Viewing a past conversation/)).toBeNull();
   });
 
-  it('opens an editable conversation from the picker while reading history', async () => {
-    visit('/conversation?session=s2');
+  it('starts an editable conversation with New chat while reading history', async () => {
+    visit('/?session=s2');
     await screen.findByText(/Viewing a past conversation/);
-    fireEvent.click(screen.getByTitle(/switch conversation/));
-    fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
     expect(await screen.findByRole('textbox', { name: 'Message Hachi' })).toBeVisible();
     expect(screen.queryByText(/Viewing a past conversation/)).toBeNull();
+  });
+
+  it('opens another conversation from the picker while reading history', async () => {
+    visit('/?session=s2');
+    await screen.findByText(/Viewing a past conversation/);
+    fireEvent.click(screen.getByTitle(/switch conversation/));
+    const recent = screen.getByRole('group', { name: 'Recent sessions' });
+    fireEvent.click(within(recent).getByRole('button', { name: /^Tidy up the Downloads folder/ }));
+    expect(await screen.findByRole('textbox', { name: 'Message Hachi' })).toBeVisible();
+    expect(screen.queryByText(/Viewing a past conversation/)).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Tidy up the Downloads folder: switch conversation' }),
+    ).toBeVisible();
   });
 
   it('does not offer to send a file with an unrelated starter', async () => {
     useStore.setState({
       pendingAttachments: [{ fileId: 'a1', name: 'a.txt', mediaType: 'text/plain', size: 1 }],
     });
-    visit('/conversation');
-    await screen.findByRole('textbox', { name: 'Message Hachi' });
+    visit('/');
+    await screen.findByRole('textbox', { name: 'Message Hachi' }, HOME_LOADED);
     expect(screen.queryByRole('button', { name: 'Create a routine' })).toBeNull();
   });
 
-  it('keeps the header and dog in agreement when a decision is pending', async () => {
-    visit('/conversation');
-    await screen.findByRole('textbox', { name: 'Message Hachi' });
+  it('shows a pending decision on the dog, with no status line in the header', async () => {
+    visit('/');
+    await screen.findByRole('textbox', { name: 'Message Hachi' }, HOME_LOADED);
     const label = 'Hachi is blocked and needs you';
     expect(screen.getByRole('img', { name: label })).toBeVisible();
-    expect(within(screen.getByRole('main')).getByText(label)).toBeVisible();
+    expect(within(screen.getByRole('main')).queryByText(label)).toBeNull();
     expect(screen.queryByText('Hachi is on watch')).toBeNull();
   });
 
   it('closes recent sessions on a second press and restores focus on Escape', async () => {
-    visit('/conversation');
+    visit('/');
     const trigger = await screen.findByTitle(/switch conversation/);
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
@@ -219,16 +239,133 @@ describe('Conversation', () => {
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(trigger);
-    const create = screen.getByRole('button', { name: 'New conversation' });
-    create.focus();
-    fireEvent.keyDown(create, { key: 'Escape' });
+    const cleanUp = screen.getByRole('button', { name: 'Clean up empty sessions' });
+    cleanUp.focus();
+    fireEvent.keyDown(cleanUp, { key: 'Escape' });
     expect(trigger).toHaveFocus();
+  });
+
+  it('offers New chat in the header and opens recent sessions on the first one', async () => {
+    visit('/');
+    const trigger = await screen.findByTitle(/switch conversation/);
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeVisible();
+
+    fireEvent.click(trigger);
+    const recent = screen.getByRole('group', { name: 'Recent sessions' });
+
+    expect(within(recent).queryByRole('button', { name: /^New (chat|conversation)$/ })).toBeNull();
+    expect(within(recent).getAllByRole('button')[0]).toHaveFocus();
+  });
+
+  it('titles a new chat New chat without repeating the button name', async () => {
+    visit('/');
+    await screen.findByTitle(/switch conversation/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+
+    const trigger = await screen.findByRole('button', { name: 'New chat: switch conversation' });
+    expect(trigger).toHaveTextContent('New chat');
+    expect(screen.getAllByRole('button', { name: 'New chat' })).toHaveLength(1);
   });
 });
 
-it('lets you open Conversation directly from an empty Review', async () => {
+it('lets you open Home directly from an empty Review', async () => {
   visit('/review');
   const main = within(await screen.findByRole('main'));
   const link = await main.findByRole('link', { name: 'Start a conversation' });
-  expect(link).toHaveAttribute('href', '/conversation');
+  expect(link).toHaveAttribute('href', '/');
+});
+
+describe('Home', () => {
+  const TOUR = 'Give me a quick tour of what you can do';
+
+  it('lists Home as the current page in the sidebar', async () => {
+    visit('/');
+    await screen.findByRole('textbox', { name: 'Message Hachi' }, HOME_LOADED);
+    const nav = within(screen.getByRole('navigation', { name: 'Main' }));
+
+    expect(nav.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+    expect(nav.queryByRole('link', { name: 'Today' })).toBeNull();
+    expect(nav.queryByRole('link', { name: 'Conversation' })).toBeNull();
+  });
+
+  it('welcomes you on a first visit and starts the tour', async () => {
+    const startTask = vi.fn();
+    useStore.setState({ sessions: [], startTask });
+    visit('/');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome. Hachi is ready' }, HOME_LOADED),
+    ).toBeVisible();
+    expect(screen.getByText(/^Ask for anything below\./)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Take a quick tour' }));
+
+    expect(startTask).toHaveBeenCalledWith(TOUR);
+  });
+
+  it('opens setup from the first-visit welcome', async () => {
+    useStore.setState({ sessions: [] });
+    visit('/');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect your apps' }, HOME_LOADED));
+
+    expect(screen.getByRole('button', { name: 'Close setup wizard' })).toBeVisible();
+  });
+
+  it.each([
+    ['Hachi replies', { streaming: true }],
+    ['a draft waits', { composer: 'half a thought' }],
+  ])('holds the first-visit task starters back while %s (BB-292)', async (_, state) => {
+    useStore.setState({ sessions: [], ...state });
+    visit('/');
+
+    expect(
+      await screen.findByRole('button', { name: 'Connect your apps' }, HOME_LOADED),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Take a quick tour' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create a routine' })).toBeNull();
+  });
+
+  it('asks what to do on a later empty chat, and holds its starters back while Hachi replies (BB-292)', async () => {
+    visit('/');
+    expect(
+      await screen.findByRole('heading', { name: 'What would you like to do?' }, HOME_LOADED),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Create a routine' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Connect your apps' })).toBeNull();
+
+    act(() => useStore.setState({ streaming: true }));
+
+    expect(screen.queryByRole('button', { name: 'Create a routine' })).toBeNull();
+  });
+
+  it('does not welcome you as new before your conversations have loaded', async () => {
+    useStore.setState({ sessions: [], loaded: { ...useStore.getState().loaded, sessions: false } });
+    visit('/');
+
+    expect(
+      await screen.findByRole('heading', { name: 'What would you like to do?' }, HOME_LOADED),
+    ).toBeVisible();
+  });
+
+  it('opens a /conversation link to a past session on Home', async () => {
+    vi.mocked(loadSessionMessages).mockResolvedValueOnce([
+      { id: 2, role: 'hachi', text: 'Archived reply', cards: [] },
+    ]);
+    visit('/conversation?session=s2');
+
+    expect(await screen.findByText('Archived reply', {}, HOME_LOADED)).toBeVisible();
+    expect(screen.getByText(/Viewing a past conversation/)).toBeVisible();
+  });
+
+  it('offers Home in the command palette', async () => {
+    visit('/');
+    await screen.findByRole('textbox', { name: 'Message Hachi' }, HOME_LOADED);
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+
+    expect(screen.getByRole('option', { name: 'Go to Home' })).toBeVisible();
+    expect(screen.queryByRole('option', { name: 'Go to Today' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Go to Conversation' })).toBeNull();
+  });
 });

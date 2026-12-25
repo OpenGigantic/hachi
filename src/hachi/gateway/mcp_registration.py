@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from hachi.gateway._net_guard import validate_gateway_outbound_url
+
 _ALLOWED_COMMANDS = frozenset({"npx", "uvx", "python", "python3", "node", "uv"})
 _ALLOWED_TRANSPORTS = frozenset({"stdio", "sse", "http"})
 _SECRET_PATTERNS = frozenset(
@@ -49,9 +51,12 @@ def stdio_error(command: str, args: str) -> str | None:
 
 
 def remote_url_error(url: str, transport: str) -> str | None:
-    """Check that an sse or http server has an http or https URL."""
+    """Check that an sse or http server has a safe http/https URL (loopback allowed)."""
     if not url or not re.match(r"^https?://", url):
         return f"url is required and must be an http/https URL for {transport} transport"
+    result = validate_gateway_outbound_url(url, allow_loopback=True)
+    if not result.ok and "DNS resolution failed:" not in result.reason:
+        return f"url for {transport} transport is blocked: {result.reason}"
     return None
 
 

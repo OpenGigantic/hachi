@@ -53,7 +53,7 @@ class _Gateway:
 def gateway(isolated_hachi_home: Path) -> Iterator[_Gateway]:
     sent: list[str] = []
 
-    def answer(_session_id: str, prompt: str) -> str:
+    def answer(_session_id: str, prompt: str, **_turn: object) -> str:
         sent.append(prompt)
         return "ok"
 

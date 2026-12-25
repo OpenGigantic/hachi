@@ -16,9 +16,3 @@ html:has([data-chat]) .host {
   bottom: auto;
   flex-direction: column;
 }
-
-@media (max-width: 767px) {
-  html:has([data-chat]) .host {
-    top: calc(var(--space-8) * 2);
-  }
-}

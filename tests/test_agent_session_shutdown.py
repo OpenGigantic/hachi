@@ -91,3 +91,115 @@ class TestUnstartedScheduleRunner:
         agent.shutdown()
 
         agent.loop.shutdown.assert_called_once()
+
+
+class _FakeRunner:
+    """Deterministic ScheduleRunner double recording start/stop lifecycle calls."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self._stop = threading.Event()
+        self.start_calls = 0
+        self.stop_calls = 0
+        self.running = False
+        self.events: list[str] = []
+
+    def start(self) -> None:
+        self.start_calls += 1
+        self.running = True
+        self.events.append("start")
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self.stop_calls += 1
+        self.running = False
+        self._stop.set()
+        self.events.append("stop")
+
+
+class TestScheduleRunnerHandoff:
+    """Schedule runner lifecycle handoff across session shutdowns."""
+
+    def _shared(self):
+        from hachi.gateway.shared_services import ProcessSharedServices
+
+        return ProcessSharedServices(
+            skill_engine=None,
+            mcp_manager=None,
+            graph_index=None,
+            memory_writer=None,
+            brain_dir="test-brain",
+        )
+
+    def test_closing_only_session_allows_next_session_to_start_runner(self) -> None:
+        shared = self._shared()
+        r1 = _FakeRunner()
+        assert shared.register_schedule_runner(r1) is True
+        assert shared.scheduler_runner_started is True
+        assert r1.running is True
+
+        agent1 = _minimal_agent_session()
+        agent1._shared_services = shared
+        agent1._schedule_runner = r1
+        agent1.shutdown()
+
+        assert r1.stop_calls == 1
+        assert shared.scheduler_runner_started is False
+
+        r2 = _FakeRunner()
+        assert shared.register_schedule_runner(r2) is True
+        assert shared.scheduler_runner_started is True
+        assert r2.running is True
+
+    def test_closing_active_session_promotes_waiting_sibling_without_overlap(self) -> None:
+        shared = self._shared()
+        r1 = _FakeRunner()
+        r2 = _FakeRunner()
+        assert shared.register_schedule_runner(r1) is True
+        assert shared.register_schedule_runner(r2) is False
+        assert r1.running is True
+        assert r2.running is False
+
+        agent1 = _minimal_agent_session()
+        agent1._shared_services = shared
+        agent1._schedule_runner = r1
+        agent1.shutdown()
+
+        assert r1.stop_calls == 1
+        assert r1.running is False
+        assert r2.start_calls == 1
+        assert r2.running is True
+        assert shared.scheduler_runner_started is True
+
+    def test_closing_standby_session_leaves_active_runner_running(self) -> None:
+        shared = self._shared()
+        r1 = _FakeRunner()
+        r2 = _FakeRunner()
+        assert shared.register_schedule_runner(r1) is True
+        assert shared.register_schedule_runner(r2) is False
+
+        agent2 = _minimal_agent_session()
+        agent2._shared_services = shared
+        agent2._schedule_runner = r2
+        agent2.shutdown()
+
+        assert r2.stop_calls == 1
+        assert r1.stop_calls == 0
+        assert r1.running is True
+        assert shared.scheduler_runner_started is True
+
+    def test_shutdown_shared_queues_stops_active_runner_and_resets_state(self) -> None:
+        from hachi.gateway.shared_services import _shutdown_shared_queues
+
+        shared = self._shared()
+        r1 = _FakeRunner()
+        assert shared.register_schedule_runner(r1) is True
+
+        _shutdown_shared_queues([shared])
+
+        assert r1.stop_calls == 1
+        assert r1.running is False
+        assert shared.scheduler_runner_started is False
+        assert shared._active_schedule_runner is None
+        assert shared._schedule_runners == []
+

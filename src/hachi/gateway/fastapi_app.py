@@ -17,6 +17,7 @@ from fastapi import (
     Request,
     status,
 )
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -41,6 +42,7 @@ from hachi.gateway.control_plane import (
 from hachi.gateway.errors import (
     error_response,
     http_exception_handler,
+    register_conversation_error_handlers,
     register_local_error_handlers,
     register_provider_error_handlers,
 )
@@ -364,6 +366,7 @@ def create_gateway_app(
         return error_response(status_code=503, code="service_unavailable", message=str(exc))
 
     register_provider_error_handlers(app)
+    register_conversation_error_handlers(app)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error_handler(
@@ -373,7 +376,9 @@ def create_gateway_app(
             status_code=422,
             code="validation_error",
             message="Request validation failed",
-            details={"errors": exc.errors()},
+            # A validator that raises ValueError leaves the exception in each error's
+            # ctx; encode it the way FastAPI's own handler does (BB-353).
+            details={"errors": jsonable_encoder(exc.errors())},
         )
 
     @app.exception_handler(Exception)
@@ -494,7 +499,7 @@ def create_gateway_app(
         control_plane, _require_auth, protected_dependencies, _check_session_ownership
     )
 
-    files_router = build_files_router(protected_dependencies)
+    files_router = build_files_router(_require_auth, protected_dependencies)
 
     def _get_file_storage() -> Any:
         from hachi.core.config import get_hachi_paths

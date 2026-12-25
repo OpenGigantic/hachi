@@ -32,18 +32,21 @@ class _Attached:
         return " ".join(self.meta.name.split())
 
 
-def add_attached_files(prompt: str, file_ids: Sequence[str], max_chars: int) -> str:
+def add_attached_files(
+    prompt: str, file_ids: Sequence[str], max_chars: int, caller_hash: str | None = None
+) -> str:
     """Return a message with its attached files below what the person wrote.
 
     A file whose text can't be read is named with the reason. Ids of files that no longer
-    exist are left out.
+    exist, or that belong to another caller, are left out.
 
     Args:
         prompt: What the person wrote.
         file_ids: The attached files, in the order in which they were attached.
         max_chars: The most characters the whole message may have.
+        caller_hash: The digest of the caller's token, or None without authentication.
     """
-    attached = _find_files(file_ids)
+    attached = _find_files(file_ids, caller_hash)
     if not attached:
         return prompt
     written = prompt.rstrip()
@@ -56,13 +59,14 @@ def add_attached_files(prompt: str, file_ids: Sequence[str], max_chars: int) -> 
     return "\n\n".join([written, *blocks])
 
 
-def _find_files(file_ids: Sequence[str]) -> list[_Attached]:
+def _find_files(file_ids: Sequence[str], caller_hash: str | None) -> list[_Attached]:
     from hachi.core.config import get_hachi_paths
 
     paths = get_hachi_paths()
-    store = FileMetaStore(paths.files_db)
+    store = FileMetaStore(paths.files_db, defer_init=True)
     storage = LocalStorageProvider(paths.blobs_dir)
-    found = [meta for file_id in file_ids if (meta := store.get(file_id)) is not None]
+    accessible = store.get_accessible_many(list(file_ids), caller_hash)
+    found = [accessible[file_id] for file_id in file_ids if file_id in accessible]
     return [
         _Attached(meta, paths.blobs_dir / meta.file_id, _read_saved_text(storage, meta))
         for meta in found

@@ -75,7 +75,7 @@ def test_an_agent_that_ends_during_a_woken_task_ends_completely(
     session = gateway.open_session()
     release = hold_the_model(world, gateway, suspend(gateway, session))
     last_step = threading.Event()
-    monkeypatch.setattr(gateway.runtime._agents[session].mcp_manager, "shutdown", last_step.set)
+    monkeypatch.setattr(gateway.runtime._agents[session].integrations, "shutdown", last_step.set)
 
     end(gateway, session)
     release.set()

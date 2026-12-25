@@ -47,7 +47,7 @@ export function Review() {
               </div>
               <h2 className={styles.emptyTitle}>Nothing to review yet</h2>
               <p>After Hachi replies, you can rate the answer and leave a note here.</p>
-              <Link to="/conversation" className={styles.start}>
+              <Link to="/" className={styles.start}>
                 Start a conversation
                 <Icon name="arrow-right" size={16} />
               </Link>

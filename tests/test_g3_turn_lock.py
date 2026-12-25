@@ -47,7 +47,7 @@ class _CallRecord:
 def _make_fake_agent(recorder: _CallRecord, session_id: str) -> MagicMock:
     """Return a mock AgentSession whose .chat() records entry/exit timing."""
     agent = MagicMock()
-    agent.chat.side_effect = lambda _prompt: recorder.record(session_id) or "ok"
+    agent.chat.side_effect = lambda _prompt, *, turn=None: recorder.record(session_id) or "ok"
     agent.shutdown.return_value = None
     return agent
 
@@ -117,7 +117,7 @@ class TestDifferentSessionsConcurrent:
         runtime = _InProcessGatewayRuntime()
         start_together = threading.Barrier(session_count, timeout=5)
 
-        def _chat(_prompt: str) -> str:
+        def _chat(_prompt: str, *, turn: object = None) -> str:
             start_together.wait()
             return "ok"
 
@@ -145,7 +145,7 @@ class TestDifferentSessionsConcurrent:
         def _make_agent() -> MagicMock:
             agent = MagicMock()
 
-            def _chat(_prompt: str) -> str:
+            def _chat(_prompt: str, *, turn: object = None) -> str:
                 both_entered.wait()
                 return "ok"
 
@@ -174,7 +174,7 @@ class TestDifferentSessionsConcurrent:
         def _make_agent(sid: str) -> MagicMock:
             agent = MagicMock()
 
-            def _side(prompt: str) -> str:  # noqa: ARG001
+            def _side(prompt: str, *, turn: object = None) -> str:  # noqa: ARG001
                 t_in = time.monotonic()
                 time.sleep(SLEEP)
                 t_out = time.monotonic()

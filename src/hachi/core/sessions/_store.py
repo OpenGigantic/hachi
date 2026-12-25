@@ -23,15 +23,18 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.config import get_hachi_paths
+from hachi.core.security import redact_secrets
 from hachi.core.sessions import _modality_spend, _open, _saved_costs, _session_links, _turn_search
 from hachi.core.sessions._forgotten import MAX_MESSAGE_CHARS
+from hachi.core.sessions._rewind import TranscriptRewindMixin
+from hachi.core.storage import apply_migrations
 
 logger = logging.getLogger(__name__)
 
 _BEFORE_CUTOFF = "FROM sessions WHERE started_at < ?"
 
 
-class SessionStore:
+class SessionStore(TranscriptRewindMixin):
     """SQLite-backed session persistence for cross-session search and analytics.
 
     Designed for append-heavy workloads with minimal read contention.
@@ -208,6 +211,8 @@ class SessionStore:
         if "idx_msg_session_id" not in indexes:
             self._conn.execute("CREATE INDEX idx_msg_session_id ON messages(session_id, id)")
             self._conn.commit()
+        # When a rewind removed the turn; NULL for turns that stand.
+        apply_migrations(self._conn, "interaction_log", [("rewound_at", "TEXT")])
         # NOTE(issue12): no automatic ghost-cleanup runs here. Silently deleting
         # message-less session rows on every DB open is dangerous (it would also
         # remove legacy rows a caller still expects). Cleanup is explicit instead,
@@ -297,7 +302,7 @@ class SessionStore:
             ).fetchall()
         return {str(row["id"]): str(row["owner_token_hash"]) for row in rows}
 
-    def end_session(self, session_id: str) -> bool:
+    def end_session(self, session_id: str, run: int | None = None) -> bool:
         """Mark a session as ended and record the final turn count.
 
         Flushes any pending message writes first so the turn count is accurate.
@@ -305,12 +310,13 @@ class SessionStore:
 
         Args:
             session_id: The session to close.
+            run: The run of the agent that ends it, as for ``SessionLinks.is_carried_on``.
 
         Returns:
             Whether the session has ended.
         """
         self.flush_sync()
-        if self.links.is_carried_on(session_id):
+        if self.links.is_carried_on(session_id, run):
             return False
         now = datetime.datetime.now(datetime.UTC).isoformat()
 
@@ -514,6 +520,9 @@ class SessionStore:
         """
         row_id = str(uuid.uuid4())
         ts = datetime.datetime.now(datetime.UTC).isoformat()
+        safe_user = redact_secrets(user_input)[0][:MAX_MESSAGE_CHARS] if user_input else ""
+        safe_agent = redact_secrets(agent_output)[0][:MAX_MESSAGE_CHARS] if agent_output else ""
+        safe_notes = redact_secrets(notes)[0] if notes is not None else None
         with self._lock:
             self._conn.execute(
                 "INSERT INTO interaction_log (id, session_id, turn_id, ts, user_input, "
@@ -524,15 +533,15 @@ class SessionStore:
                     session_id,
                     turn_id,
                     ts,
-                    user_input[:MAX_MESSAGE_CHARS],
-                    agent_output[:MAX_MESSAGE_CHARS],
+                    safe_user,
+                    safe_agent,
                     json.dumps(tool_calls or []),
                     json.dumps(memory_hits or []),
                     model_used,
                     token_cost,
                     tokens,
                     rating,
-                    notes,
+                    safe_notes,
                 ),
             )
             self._conn.commit()
@@ -676,7 +685,7 @@ class SessionStore:
         content: str,
         tool_name: str | None = None,
         model: str | None = None,
-    ) -> None:
+    ) -> int | None:
         """Insert a message row synchronously; batch only the COMMIT.
 
         Called after every user input and assistant response.  The INSERT runs
@@ -691,25 +700,30 @@ class SessionStore:
             content: The message text. Truncated to 50K chars to bound DB growth.
             tool_name: Optional tool name if this is a tool call/result.
             model: LLM model id used to generate this message (assistant rows only).
+
+        Returns:
+            The new row's id, which a conversation rewind cuts from, or None if SQLite
+            reports none.
         """
         now = datetime.datetime.now(datetime.UTC).isoformat()
-        # Truncate very large tool outputs to prevent DB bloat.
-        content = content[:MAX_MESSAGE_CHARS] if content else ""
+        # Redact secrets before truncating so a secret cannot cross the 50K boundary (BB-367).
+        content = redact_secrets(content)[0][:MAX_MESSAGE_CHARS] if content else ""
 
         with self._lock:
             # Synchronous INSERT: an unknown session_id raises immediately (foreign-key
             # enforcement: start_session must have created the row) and same-connection
             # reads see the row without a flush.
-            inserted = self._conn.execute(
+            cursor = self._conn.execute(
                 "INSERT INTO messages (session_id, role, content, tool_name, timestamp, model) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (session_id, role, content, tool_name, now, model),
             )
-            self.turns.add_message(inserted.lastrowid, role, content)
+            self.turns.add_message(cursor.lastrowid, role, content)
             self._uncommitted += 1
             self._schedule_flush()
             if self._uncommitted >= self._BATCH_SIZE:
                 self._flush_locked()
+        return cursor.lastrowid
 
     def _schedule_flush(self) -> None:
         """Arm the interval flush timer if it isn't already running (lock must be held)."""

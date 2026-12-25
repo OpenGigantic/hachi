@@ -16,7 +16,7 @@ import pytest
 from hachi.core.agent import ToolRegistry
 from hachi.core.llm import ToolCall
 from hachi.core.security import (
-    AskBefore,
+    AskBeforePolicy,
     InteractivePermissionGate,
     PermissionDecision,
     PermissionGate,
@@ -69,6 +69,7 @@ class _Computer:
         text = generate_permissions_og(self.tier, custom_paths=[str(self.desk)])
         blocked = ", ".join(map(str, self.blocked))
         text = re.sub(r"(?m)^blocked_paths=.*$", f"blocked_paths={blocked}", text)
+        text = re.sub(r"(?m)^(allowed_commands=[^*\n]+)$", r"\1, npm, npx", text)
         if self.may_delete:
             text = text.replace("allow_delete=false", "allow_delete=true")
         rules = self.home / "device-permissions.og"
@@ -81,7 +82,10 @@ class _Computer:
             return PermissionDecision(action=self.decision)
 
         # In the unrestricted tier, a switch asks before a file is deleted.
-        gate = PermissionGate(rules, asks=AskBefore(deleting=self.tier == "unrestricted"))
+        gate = PermissionGate(
+            rules,
+            asks=AskBeforePolicy(network_egress=False, delete_files=self.tier == "unrestricted"),
+        )
         kind = SwitchGate if self.tier == "unrestricted" else InteractivePermissionGate
         asking = kind(gate, approval_handler=_approve) if asks else gate
         registry = ToolRegistry()

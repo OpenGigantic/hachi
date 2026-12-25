@@ -59,7 +59,7 @@ function SourceMessage({ source }: { source: FactSource }) {
       <blockquote className={styles.message}>
         {extractInjectedAttachments(source.text).text}
       </blockquote>
-      <Link to="/conversation" search={{ session: source.session_id }} className={styles.link}>
+      <Link to="/" search={{ session: source.session_id }} className={styles.link}>
         Open the conversation
       </Link>
     </>

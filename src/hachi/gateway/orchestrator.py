@@ -13,17 +13,16 @@ Runtime correctness:
     - Durable job queue for background work (replaces daemon threads)
 """
 
+import contextlib
 import importlib.util
 import logging
 import os
 import threading
 import time
-import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from hachi.core.agent import (
@@ -45,6 +44,7 @@ from hachi.core.config import (
     get_hachi_paths,
     permissions_in_force,
     resolve_enforced_caps,
+    write_missing_permissions,
 )
 from hachi.core.events import (
     BOOT_COMPLETE,
@@ -134,18 +134,28 @@ from hachi.core.security import (
 )
 from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
-from hachi.gateway._running_turns import report_failure, start_turn
+from hachi.gateway._running_turns import report_failure
 from hachi.gateway._session_conversation import open_conversation
 from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn, note_unsaved
 from hachi.gateway._turn_totals import read_totals
 from hachi.gateway._waiting_runs import note_turn
 from hachi.gateway.job_registry import build_job_registry
-from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
+from hachi.gateway.mcp_boot import (
+    ServerPool,
+    ServerStart,
+    config_start,
+    find_disabled,
+    node_start,
+    start_side_by_side,
+)
 from hachi.gateway.run_wakes import save_wait
 from hachi.gateway.schedule_runs import run_in_chat
-from hachi.gateway.shared_services import ProcessSharedServices, close_own_queue
+from hachi.gateway.session_resources import open_run_state_store, shutdown_session_resources
+from hachi.gateway.shared_services import ProcessSharedServices, resolve_session_store
 from hachi.gateway.skill_library import list_skills, reload_tool_servers
 from hachi.gateway.turn_endings import ending_fields
+from hachi.gateway.turn_rewind import TurnLog, TurnRewindMixin
+from hachi.gateway.turns import TurnRequest, new_turn_id
 from hachi.gateway.workspace import (
     get_skills_dir,
     get_workspace_dir,
@@ -165,7 +175,6 @@ from hachi.jobs import (
     JobStatus,
     JobWorker,
     ResidentWorkerThread,
-    SQLiteJobQueue,
 )
 from hachi.jobs.scheduler import Scheduler, ScheduleRunner, ScheduleStore
 from hachi.og_engine.engine import SkillEngine
@@ -434,7 +443,7 @@ def _register_capability_setup_stub(
     tool_registry.register(schema, _handler)
 
 
-class AgentSession:
+class AgentSession(TurnRewindMixin):
     """A persistent session wrapping the execution loop.
 
     Memory architecture:
@@ -452,6 +461,9 @@ class AgentSession:
     surface: str = "cli"  # Where the session's messages are typed.
     _ending_since: float | None = None  # When the session was first told to end.
     scheduled_run: ScheduledRun | None = None  # The run of a schedule that it does.
+    _shared_services: ProcessSharedServices | None = None
+    _run: int | None = None  # How many agents have run its conversation, including this one.
+    _release_conversation: Callable[[], None] | None = None  # Tells others that it is free.
 
     def __init__(
         self,
@@ -489,6 +501,7 @@ class AgentSession:
         # corrupting interleaved user/assistant/tool-pair message history.
         self._chat_lock = threading.Lock()
         self._is_ending = threading.Event()
+        self._turn_log = TurnLog()
 
         # Session snapshot (rebuilt each turn to keep profile updates visible)
         self._memory_snapshot: str | None = None
@@ -908,9 +921,11 @@ class AgentSession:
         _emit = emit or (lambda *_: None)
         _emit(MCP_SERVER_STARTING, {"server": cfg.name})
         # A server that is added again gets a new connection, so the old one ends.
-        self.mcp_manager.remove_server(cfg.name, registry)
+        self.mcp_manager.unregister_server_tools(cfg.name, registry)
+        shared = self._shared_services
+        pool = shared.mcp_pool if shared is not None else ServerPool(self.mcp_manager)
         try:
-            started = self.mcp_manager.setup_from_config(cfg)
+            started = pool.start(cfg)
         except Exception as exc:
             logger.warning("[mcp] hot-reload of '%s' failed: %s", cfg.name, exc)
             _emit(MCP_SERVER_FAILED, {"server": cfg.name, "reason": str(exc)})
@@ -924,7 +939,12 @@ class AgentSession:
         # Register the new server's tools into the live tool registry
         server = self.mcp_manager._servers.get(cfg.name)
         if server is not None:
-            self.mcp_manager._register_server_tools(cfg.name, server, registry)
+            self.mcp_manager._register_server_tools(
+                cfg.name,
+                server,
+                registry,
+                approver=getattr(self, "action_approver", None),
+            )
         # BB-32: reclassify the new server's tools into "mcp" group and ensure
         # the group is always-on for the running loop so the LLM sees them
         # immediately without requiring a use_tools call.
@@ -946,6 +966,7 @@ class AgentSession:
         Returns:
             Dict with ``ok`` and ``removed_live`` (whether a live server existed).
         """
+        self.mcp_manager.unregister_server_tools(name, self.loop.registry)
         removed = self.mcp_manager.remove_server(name, self.loop.registry)
         return {"ok": True, "name": name, "removed_live": removed}
 
@@ -967,7 +988,11 @@ class AgentSession:
             server was present and the change was applied in-session).
         """
         if active:
-            live = self.mcp_manager.register_server_tools(name, self.loop.registry)
+            live = self.mcp_manager.register_server_tools(
+                name,
+                self.loop.registry,
+                approver=getattr(self, "action_approver", None),
+            )
         else:
             live = name in self.mcp_manager._servers
             self.mcp_manager.unregister_server_tools(name, self.loop.registry)
@@ -1271,7 +1296,7 @@ class AgentSession:
     # Chat Entry Point
     # ==========================================
 
-    def chat(self, user_input: str, *, surface: str = "") -> str:  # always returns str
+    def chat(self, user_input: str, *, surface: str = "", turn: TurnRequest | None = None) -> str:
         """Send a message to the agent and trigger the autonomous loop.
 
         Architecture:
@@ -1292,6 +1317,11 @@ class AgentSession:
             surface: The originating surface for this request, e.g. "cli", "tui",
                      "web", "webhook", or "schedule". Defaults to the session's own.
                      It is recorded on the TurnContext and with the message.
+            turn: The id to run the turn under, when the caller names it. Without
+                  one, the turn gets a new id.
+
+        Returns:
+            The reply, always a string.
         """
         user_input = repair_text(user_input)
         # Emit session.busy when another turn is already running so UIs can show
@@ -1303,8 +1333,9 @@ class AgentSession:
         try:
             if self.before_first_turn is not None:
                 self.before_first_turn()
+            self._rewind_for(turn)
             with stoppable_by(self._is_ending):
-                return self._chat_impl(user_input, surface=surface or self.surface)
+                return self._chat_impl(user_input, surface=surface or self.surface, turn=turn)
         finally:
             self._chat_lock.release()
 
@@ -1338,10 +1369,10 @@ class AgentSession:
         else:
             logger.warning("shutdown: the last turn didn't end in time, so it isn't saved")
 
-    def _chat_impl(self, user_input: str, *, surface: str = "cli") -> str:
+    def _chat_impl(self, user_input: str, *, surface: str, turn: TurnRequest | None) -> str:
         """Internal single-turn implementation; must only be called while _chat_lock is held."""
         # 1. Refresh memory snapshot at turn start
-        turn_id = str(uuid.uuid4())[:8]
+        turn_id = turn.turn_id if turn is not None else new_turn_id()
 
         # Build the TraceContext and open the agent.turn ROOT span.  All child spans
         # (llm.generate, tool.call) will nest under this root via OTel context
@@ -1370,7 +1401,12 @@ class AgentSession:
             report_failure(self._emit_event, turn_id, lambda: read_totals(self.loop)),
         ):
             try:
-                return self._chat_impl_inner(user_input, turn_id=turn_id, surface=surface)
+                return self._chat_impl_inner(
+                    user_input,
+                    turn_id=turn_id,
+                    surface=surface,
+                    request_id=turn.request_id if turn is not None else None,
+                )
             except BaseException:
                 # The model calls before the error cost money too (BB-600).
                 self._record_last_spend()
@@ -1457,14 +1493,16 @@ class AgentSession:
             )
         return None
 
-    def _chat_impl_inner(self, user_input: str, *, turn_id: str, surface: str) -> str:
+    def _chat_impl_inner(
+        self, user_input: str, *, turn_id: str, surface: str, request_id: str | None = None
+    ) -> str:
         """Inner implementation body (runs inside the agent.turn root span)."""
         self._emit_event(
             SESSION_CHAT_STARTED,
             {
                 "turn_id": turn_id,
                 "session_id": self._session_id,
-                "request_id": start_turn(turn_id),
+                "request_id": request_id,
                 "user_input": user_input,
                 "prompt_preview": user_input[:140],
                 **read_totals(self.loop),
@@ -1538,7 +1576,8 @@ class AgentSession:
             self.mcp_manager.follow_tool_changes(self.loop.registry)
 
         # 5. Add user message and run with TurnContext (no mutation)
-        self.loop.add_user_message(user_input)
+        checkpoint = self.memory.capture_turn_checkpoint()
+        user_message = self.loop.add_user_message(user_input)
         # loop.run() may return None (e.g. empty content path); normalize to str
         with turn_approvals(self.action_approver) as approvals, watch_memory() as changes:
             turn_context = replace(turn_context, approvals=approvals)
@@ -1562,9 +1601,10 @@ class AgentSession:
                 turn = FinishedTurn(
                     turn_id, user_input, response or "", surface, self._answered_by, used, changes
                 )
-                log_turn(
+                user_row_id = log_turn(
                     turn, self._session_store, self._session_id, self.memory, self._memory_provider
                 )
+                self._record_turn(turn_id, user_message, user_row_id, checkpoint)
                 self._emit_event(
                     SESSION_PERSISTED,
                     {
@@ -1663,14 +1703,20 @@ class AgentSession:
         tracker = getattr(self.loop, "cost_tracker", None)
         record_last_spend(tracker, self._session_store, self._session_id)
 
+    def _stop_schedule_runner(self) -> None:
+        runner = getattr(self, "_schedule_runner", None)
+        if runner is None:
+            return
+        runner.stop()
+        shared = getattr(self, "_shared_services", None)
+        if shared is not None:
+            shared.release_schedule_runner(runner)
+
     def shutdown(self) -> None:
-        """Stop the running turn, save the session, and close everything that it holds."""
+        """Stop the running turn, save the session, and close everything that it owns."""
         self.end_turns()
         self._wait_for_last_turn()
-
-        runner = getattr(self, "_schedule_runner", None)
-        if runner is not None:
-            runner.stop()
+        self._stop_schedule_runner()
 
         if self._resident_worker:
             self._resident_worker.stop()
@@ -1685,19 +1731,11 @@ class AgentSession:
                 logger.warning("shutdown: failed to capture episodic summary", exc_info=True)
 
         self._record_last_spend()
-        # End the persistent session
-        has_ended = True
-        if self._session_store and self._session_id:
-            try:
-                has_ended = self._session_store.end_session(self._session_id)
-                self._session_store.shutdown()
-            except Exception:
-                # Log session store shutdown errors instead of swallowing them.
-                logger.warning(
-                    "shutdown: failed to end/shutdown session store for %s",
-                    self._session_id,
-                    exc_info=True,
-                )
+        # End persistent session, owned job queue, and owned MCP pool (skipping shared singletons).
+        has_ended = shutdown_session_resources(
+            self,
+            emit_mcp_shutdown=lambda count: self._emit_event(MCP_SHUTDOWN, {"server_count": count}),
+        )
 
         # Shut down the per-session tool-execution thread pool (ExecutionLoop
         # creates its own ThreadPoolExecutor per session; leaving it running
@@ -1738,25 +1776,7 @@ class AgentSession:
                 logger.warning("shutdown: failed to close browser controller", exc_info=True)
 
         self.integrations.shutdown()
-        server_count = self.mcp_manager.server_count
-        self.mcp_manager.shutdown()
-        self._report_shutdown(server_count, has_ended=has_ended)
-        self._close_job_queue()
-
-    def _close_job_queue(self) -> None:
-        """Close the files of the agent's job queue (BB-704), unless a job still runs."""
-        queue = getattr(self, "_job_queue", None)
-        is_busy = self._resident_worker is not None and self._resident_worker.is_running
-        if queue is not None and not is_busy:
-            close_own_queue(queue)
-
-    def _report_shutdown(self, server_count: int, *, has_ended: bool) -> None:
-        """Emit the last events of the session, unless another agent carries it on.
-
-        That agent writes to the same event log (BB-580).
-        """
-        if has_ended:
-            self._emit_event(MCP_SHUTDOWN, {"server_count": server_count})
+        if has_ended:  # Another agent that carries it on writes to the same event log (BB-580).
             self._emit_event(
                 SESSION_SHUTDOWN, {"session_id": self._session_id, "timestamp": now_iso()}
             )
@@ -1790,18 +1810,40 @@ def _configure_mcp_servers(
     gate: PermissionGate,
     emit: Callable[[str, dict[str, Any]], None],
     config: dict[str, Any] | None = None,
-):
-    """Start MCP servers with permissions-aware configuration.
+) -> None:
+    """Start the MCP servers that :func:`_find_mcp_servers` returns for the same arguments."""
+    starts = _find_mcp_servers(skill_engine, mcp_manager, gate, emit, config)
+    _report_mcp_servers(mcp_manager, emit, start_side_by_side(starts))
 
-    In addition to ``.og`` nodes with ``role=mcp``, also boots servers
+
+def _report_mcp_servers(
+    mcp_manager: MCPManager,
+    emit: Callable[[str, dict[str, Any]], None],
+    results: Iterable[tuple[str, bool]],
+) -> None:
+    """Emit an event for each server that starts, or doesn't, as soon as *results* says so."""
+    for name, started in results:
+        if started:
+            tool_count = mcp_manager.get_server_tool_count(name)
+            emit(MCP_SERVER_READY, {"server": name, "tool_count": tool_count})
+        else:
+            emit(MCP_SERVER_FAILED, {"server": name, "reason": "startup failed"})
+
+
+def _find_mcp_servers(
+    skill_engine: SkillEngine,
+    mcp_manager: MCPManager,
+    gate: PermissionGate,
+    emit: Callable[[str, dict[str, Any]], None],
+    config: dict[str, Any] | None = None,
+) -> list[ServerStart]:
+    """Return the MCP servers to start, with permissions-aware configuration.
+
+    In addition to ``.og`` nodes with ``role=mcp``, also returns servers
     declared under ``[mcp_servers]`` in ``settings.toml`` so API-registered
     servers (written by ``POST /runtime/mcp/register``) survive a gateway restart.
     Duplicate names (declared in both sources) are de-duped: the ``.og`` definition
     takes precedence and the TOML entry is skipped.
-
-    The filesystem MCP server's allowed directories are pulled dynamically from
-    the PermissionGate instead of being hardcoded in mcp-services.og.
-    Non-filesystem MCP servers (Gmail, Calendar, etc.) are started as-is.
 
     Args:
         skill_engine: The loaded skill engine containing MCP node definitions.
@@ -1810,83 +1852,36 @@ def _configure_mcp_servers(
         emit: Event emitter callback for boot-progress events.
         config: Optional raw config dict (the same dict returned by
             :func:`~hachi.gateway.workspace.load_config`).  When provided,
-            ``config.get("mcp_servers", {})`` entries are parsed and started
+            ``config.get("mcp_servers", {})`` entries are parsed and returned
             after the ``.og`` pass, subject to the same permission gate.
     """
-    packs_root = str(get_hachi_paths().skills_dir / "packs")
-
     # An ``enabled = false`` flag under ``[mcp_servers.NAME]`` in settings.toml acts
     # as a per-server kill switch / deletion tombstone (written by the disable and
     # delete control-plane paths). It is honored for BOTH .og-declared servers and
     # API-registered TOML servers so a disabled/deleted server does not silently come
     # back on the next gateway boot.
-    _mcp_enabled_map: dict[str, bool] = {}
-    if config is not None:
-        _raw_for_enabled = config.get("mcp_servers")
-        if isinstance(_raw_for_enabled, dict):
-            for _sname, _sentry in _raw_for_enabled.items():
-                if isinstance(_sentry, dict):
-                    _mcp_enabled_map[str(_sname)] = bool(_sentry.get("enabled", True))
-
-    # Track which server names were launched from .og nodes so TOML entries for
-    # the same name are skipped (de-dup: .og wins).
-    og_server_names: set[str] = set()
+    disabled = find_disabled(config or {})
     starts: list[ServerStart] = []
     for node in skill_engine.get_nodes_by_role("mcp"):
-        if not _mcp_enabled_map.get(node.name, True):
+        if node.name in disabled:
             logger.info("_configure_mcp_servers: skipping disabled MCP server %r", node.name)
             emit(MCP_SERVER_FAILED, {"server": node.name, "reason": "disabled by operator"})
             continue
         emit(MCP_SERVER_STARTING, {"server": node.name})
-        if node.name == "filesystem_mcp":
-            # Skip entirely if user disabled MCP filesystem
-            if not gate.is_mcp_filesystem_enabled():
-                emit(
-                    MCP_SERVER_FAILED,
-                    {
-                        "server": node.name,
-                        "reason": "filesystem MCP disabled by permissions",
-                    },
-                )
-                continue
-
-            # Override the hardcoded args with resolved paths from device-permissions.og
-            allowed = gate.get_allowed_paths()
-            if allowed:
-                server = ("-y", "@modelcontextprotocol/server-filesystem")
-                node.config["args"] = [*server, *(str(p) for p in allowed)]
-        else:
-            # A non-filesystem MCP server runs an arbitrary command at boot.
-            # Community-pack-sourced and agent-authored servers must be tier-gated /
-            # explicitly approved so unapproved code cannot execute on next launch.
-            agent_authored = (node.config or {}).get("authored_by") == "agent"
-            trusted = (
-                not _node_is_community_pack(node.source_file, packs_root) and not agent_authored
-            )
-            decision = gate.is_mcp_server_allowed(node.name, trusted=trusted)
-            if not decision.allowed:
-                emit(
-                    MCP_SERVER_FAILED,
-                    {"server": node.name, "reason": decision.reason},
-                )
-                continue
-
-        # Start the server (filesystem with dynamic paths, or other MCP servers unchanged)
-        starts.append(ServerStart(node.name, partial(mcp_manager.setup_from_node, node)))
-        og_server_names.add(node.name)
+        refusal = _prepare_mcp_node(node, gate)
+        if refusal is not None:
+            emit(MCP_SERVER_FAILED, {"server": node.name, "reason": refusal})
+            continue
+        starts.append(node_start(mcp_manager, node))
 
     # Load TOML [mcp_servers] entries so servers registered via the API
     # (written to settings.toml by POST /runtime/mcp/register) survive a restart.
-    toml_mcp_entries: dict[str, Any] = {}
-    if config is not None:
-        _raw = config.get("mcp_servers")
-        if isinstance(_raw, dict):
-            toml_mcp_entries = _raw
-
-    for server_name, entry in toml_mcp_entries.items():
+    entries = (config or {}).get("mcp_servers")
+    og_server_names = {start.name for start in starts}
+    for server_name, entry in entries.items() if isinstance(entries, dict) else ():
         if not isinstance(entry, dict):
             continue
-        if not entry.get("enabled", True):
+        if server_name in disabled:
             # Disabled / deleted (tombstone): do not boot it.
             logger.info("_configure_mcp_servers: skipping disabled MCP server %r", server_name)
             continue
@@ -1898,38 +1893,63 @@ def _configure_mcp_servers(
             )
             continue
         emit(MCP_SERVER_STARTING, {"server": server_name})
-        try:
-            cfg = MCPServerConfig.from_toml_entry(server_name, entry)
-        except Exception:
-            _reason = "invalid TOML config"
-            emit(MCP_SERVER_FAILED, {"server": server_name, "reason": _reason})
-            mcp_manager.register_boot_failure(server_name, _reason)
-            logger.warning(
-                "_configure_mcp_servers: failed to parse TOML entry for %r",
-                server_name,
-                exc_info=True,
-            )
+        found = _read_mcp_entry(server_name, entry, gate)
+        if not isinstance(found, MCPServerConfig):
+            emit(MCP_SERVER_FAILED, {"server": server_name, "reason": found})
+            mcp_manager.register_boot_failure(server_name, found)
             continue
+        starts.append(config_start(mcp_manager, found))
+    return starts
 
-        # TOML [mcp_servers] entries are USER-authored config (added by the user via the
-        # UI/CLI or by editing settings.toml directly), so they are trusted by definition,
-        # unlike community-pack .og servers (which are web-installed code and must be
-        # tier-gated). Without trusted=True, a UI-registered server is silently DENIED under
-        # the default "guided" tier and never appears in the conversation.
-        decision = gate.is_mcp_server_allowed(server_name, trusted=True)
-        if not decision.allowed:
-            emit(MCP_SERVER_FAILED, {"server": server_name, "reason": decision.reason})
-            mcp_manager.register_boot_failure(server_name, decision.reason)
-            continue
 
-        starts.append(ServerStart(server_name, partial(mcp_manager.setup_from_config, cfg)))
+def _prepare_mcp_node(node: Any, gate: PermissionGate) -> str | None:
+    """Give the filesystem server its folders, and return why a server may not start, if so.
 
-    for name, started in start_side_by_side(starts):
-        if started:
-            tool_count = mcp_manager.get_server_tool_count(name)
-            emit(MCP_SERVER_READY, {"server": name, "tool_count": tool_count})
-        else:
-            emit(MCP_SERVER_FAILED, {"server": name, "reason": "startup failed"})
+    The filesystem MCP server's allowed directories are pulled dynamically from
+    the PermissionGate instead of being hardcoded in mcp-services.og.
+    Non-filesystem MCP servers (Gmail, Calendar, etc.) are started as-is.
+    """
+    if node.name == "filesystem_mcp":
+        # Skip entirely if user disabled MCP filesystem
+        if not gate.is_mcp_filesystem_enabled():
+            return "filesystem MCP disabled by permissions"
+        # Override the hardcoded args with resolved paths from device-permissions.og
+        allowed = gate.get_allowed_paths()
+        if allowed:
+            server = ("-y", "@modelcontextprotocol/server-filesystem")
+            node.config["args"] = [*server, *(str(p) for p in allowed)]
+        return None
+    # A non-filesystem MCP server runs an arbitrary command at boot.
+    # Community-pack-sourced and agent-authored servers must be tier-gated /
+    # explicitly approved so unapproved code cannot execute on next launch.
+    packs_root = str(get_hachi_paths().skills_dir / "packs")
+    agent_authored = (node.config or {}).get("authored_by") == "agent"
+    trusted = not _node_is_community_pack(node.source_file, packs_root) and not agent_authored
+    decision = gate.is_mcp_server_allowed(node.name, trusted=trusted)
+    return None if decision.allowed else decision.reason
+
+
+def _read_mcp_entry(
+    server_name: str, entry: dict[str, Any], gate: PermissionGate
+) -> MCPServerConfig | str:
+    """Return the server that a TOML entry declares, or why it can't start."""
+    try:
+        cfg = MCPServerConfig.from_toml_entry(server_name, entry)
+    except Exception:
+        logger.warning(
+            "_configure_mcp_servers: failed to parse TOML entry for %r",
+            server_name,
+            exc_info=True,
+        )
+        return "invalid TOML config"
+
+    # TOML [mcp_servers] entries are USER-authored config (added by the user via the
+    # UI/CLI or by editing settings.toml directly), so they are trusted by definition,
+    # unlike community-pack .og servers (which are web-installed code and must be
+    # tier-gated). Without trusted=True, a UI-registered server is silently DENIED under
+    # the default "guided" tier and never appears in the conversation.
+    decision = gate.is_mcp_server_allowed(server_name, trusted=True)
+    return cfg if decision.allowed else decision.reason
 
 
 # ==========================================
@@ -1939,7 +1959,12 @@ def _configure_mcp_servers(
 _SWEEP_INTERVAL_SECONDS = 30  # how often to check for timed-out WAITING runs
 
 
-def _boot_recover_runs(sessions: SessionStore, wait_registry: Any) -> None:
+def _boot_recover_runs(
+    job_queue: "JobQueue",
+    registry: "JobRegistry | None",
+    wait_registry: Any,
+    emit: Any,
+) -> None:
     """Restart-recovery pass for durable runs.
 
     Scans the RunStateStore on boot and:
@@ -1953,15 +1978,15 @@ def _boot_recover_runs(sessions: SessionStore, wait_registry: Any) -> None:
     """
     try:
         from hachi.core.runtime.state import RunStatus
-        from hachi.core.runtime.store import RunStateStore
 
-        store = RunStateStore()
-        for run in store.put_back_lost_runs():
-            if sessions.links.find(run.session_id) is None:
-                gone = "Hachi stopped or crashed during the task, and its conversation is gone."
-                store.replace(run, run.moved_to(RunStatus.FAILED, gone))
-                logger.info("_boot_recover_runs: marked crashed run %r as FAILED", run.run_id)
-        waiting_runs = store.waiting()
+        with open_run_state_store() as store:
+            for run in store.put_back_lost_runs():
+                sessions = resolve_session_store()
+                if sessions is not None and sessions.links.find(run.session_id) is None:
+                    gone = "Hachi stopped or crashed during the task, and its conversation is gone."
+                    store.replace(run, run.moved_to(RunStatus.FAILED, gone))
+                    logger.info("_boot_recover_runs: marked crashed run %r as FAILED", run.run_id)
+            waiting_runs = store.waiting()
         for run in waiting_runs:
             try:
                 if run.wait is not None:
@@ -2016,15 +2041,6 @@ def _start_timeout_sweep(
 # ==========================================
 # Weekly failure-report scheduler
 # ==========================================
-
-
-def _read_interactions(*, limit: int) -> list[dict[str, Any]]:
-    """Return the newest rows of the interaction log, from a store opened for this call."""
-    store = SessionStore()
-    try:
-        return store.get_interactions(limit=limit)
-    finally:
-        store.shutdown()
 
 
 def _start_eval_report_scheduler(
@@ -2106,15 +2122,15 @@ def _sweep_once(
     """
     import datetime
 
-    from hachi.core.runtime.store import RunStateStore
     from hachi.jobs import Job, JobStatus
 
     _now = now or datetime.datetime.now(datetime.UTC)
     swept: list[str] = []
 
     try:
-        store = store or RunStateStore()
-        waiting = store.waiting()
+        with contextlib.ExitStack() as _stack:
+            active_store = store or _stack.enter_context(open_run_state_store())
+            waiting = active_store.waiting()
         for run in waiting:
             if run.wait is None or run.wait.timeout_at is None:
                 continue
@@ -2409,7 +2425,6 @@ def boot_agent(
     configure_from_env()
 
     read_models = RuntimeReadModelStore()
-    job_queue: JobQueue = SQLiteJobQueue()
 
     # ------------------------------------------------------------------
     # EventBus funnel (gated behind [events] bus_funnel=true)
@@ -2450,8 +2465,10 @@ def boot_agent(
         },
     )
 
-    # 0. Load Device Permissions (BEFORE anything else)
+    # 0. Inspect pre-boot settings.toml / device-permissions.og before ensure_workspace()
+    # writes default settings.toml so an existing .og file is never silently escalated.
     permissions_file = get_workspace_dir() / "device-permissions.og"
+    write_missing_permissions(permissions_file)
     permissions = permissions_in_force(permissions_file)
     gate = permissions.gate
     if permissions.notice:
@@ -2502,6 +2519,9 @@ def boot_agent(
 
     _obs_cfg = _ObsSettings.model_validate(config.get("observability", {}))
     _apply_observability_settings(_obs_cfg, _events_cfg)
+
+    _shared = ProcessSharedServices.get_or_create(config, str(get_hachi_paths().data_dir))
+    job_queue: JobQueue = _shared.ensure_job_queue()
 
     if _events_cfg.bus_funnel:
         from hachi.core.events import EventBus
@@ -2563,11 +2583,6 @@ def boot_agent(
         },
     )
 
-    # 2. Initialize the Skill Engine (the .og brain).
-    # Reuse the process-level singleton (shared across sessions) if available,
-    # to avoid re-indexing all .og files on every session boot.
-    _shared = ProcessSharedServices.get_or_create(config, str(get_hachi_paths().data_dir))
-    _shared.bind_job_queue(job_queue)
     # Publish the EventBus on the shared singleton so resume.py and the
     # observability sink can find it via ProcessSharedServices.instance().
     if _event_bus is not None:
@@ -2614,11 +2629,16 @@ def boot_agent(
         },
     )
 
-    # 4. Initialize MCP Manager (dynamically configured from permissions)
+    # 4. Bring the process-shared MCP Manager up to date with the settings (BB-363).
     # Pass the raw config dict so TOML [mcp_servers] entries are also started.
-    mcp_manager = MCPManager()
     tool_servers = reload_tool_servers(skill_engine)
-    _configure_mcp_servers(tool_servers, mcp_manager, gate, emit_runtime_event, config=config)
+    disabled_servers = find_disabled(config)
+
+    def _bring_up_servers(manager: MCPManager) -> None:
+        starts = _find_mcp_servers(tool_servers, manager, gate, emit_runtime_event, config)
+        _report_mcp_servers(manager, emit_runtime_event, _shared.mcp_pool.bring_up(starts))
+
+    mcp_manager = _shared.ensure_mcp_configured(_bring_up_servers, disabled_servers)
     mcp_tool_count = mcp_manager.total_tool_count
 
     emit_runtime_event(
@@ -2782,8 +2802,8 @@ def boot_agent(
     # Proactive scheduling (cron/interval/once), persisted across restarts.
     # Shared across sessions in this process (see _get_or_create_shared_scheduler).
     scheduler = _get_or_create_shared_scheduler(_shared, get_hachi_paths().schedules_file)
-    # Initialize Session Store (cross-session persistence)
-    session_store = SessionStore()
+    # Reuse process-shared Session Store (BB-363).
+    session_store = _shared.ensure_session_store()
 
     # Long-term memory (backend-selectable): backend="sqlite" (default) or "fts5_only"
     # keep it in the .og memory files; backend="in_memory" keeps it in the process.
@@ -2858,6 +2878,8 @@ def boot_agent(
     deps = _make_deps()
     registrar = ToolRegistrar()
     registration_results = registrar.install(TOOL_SPECS, deps)
+    for name in disabled_servers:  # One can still run for the chats that had it before.
+        mcp_manager.unregister_server_tools(name, tool_registry)
     browser_controller = registration_results.get("browser")
 
     # Register native capability tools lazily, with setup stubs for incomplete states.
@@ -2975,6 +2997,8 @@ def boot_agent(
         router=_model_router,
         routing_store=getattr(_shared, "routing_store", None),
     )
+    # The other switches ask through ``tool_registry.access``.
+    loop.configure_ask_before(gate.ask_before.only_spending(), action_approver)
 
     loop._applied_routing_version = routing_version
 
@@ -2997,6 +3021,8 @@ def boot_agent(
         read_models=read_models,
         job_queue=job_queue,
     )
+    _shared.attach_session(session)
+    session._shared_services = _shared
     session.action_approver = action_approver
     open_conversation(session, session_store, gateway_id=session_id, saved_id=resume_session_id)
     if session._session_id is not None:
@@ -3076,7 +3102,7 @@ def boot_agent(
         # Restart recovery: re-arm WAITING runs; transition crash-RUNNING runs. Only the
         # first agent does it, because later ones would take a run in progress for a crash.
         if _shared.claim_background_task("boot_recover_runs"):
-            _boot_recover_runs(session_store, _wait_registry)
+            _boot_recover_runs(job_queue, _job_registry, _wait_registry, emit_runtime_event)
 
         logger.info("boot_agent: durable-run machinery active (durable_handlers=true)")
     else:
@@ -3177,10 +3203,8 @@ def boot_agent(
     # ------------------------------------------------------------------
     _eval_cfg = EvalReportSettings.model_validate(config.get("eval_reports", {}))
     if _eval_cfg.enabled:
-        # The thread outlives this session, whose store closes with it.
-        _interactions = SimpleNamespace(get_interactions=_read_interactions)
         _start_eval_report_scheduler(
-            _interactions, get_hachi_paths(), _eval_cfg, emit_runtime_event, shared=_shared
+            session_store, get_hachi_paths(), _eval_cfg, emit_runtime_event, shared=_shared
         )
 
     emit_runtime_event(

@@ -74,8 +74,8 @@ function findModuleViolations(
 
     if (hasFocusWithin) continue;
 
-    // If the TSX uses this module class alongside a global class with a focus rule
-    // (e.g. StartCard `.askInput` + `.hachi-home-ask-input:focus`), allow it.
+    // If the TSX uses this module class alongside a global class with a focus rule,
+    // allow it.
     const hasGlobalFallback =
       cls !== undefined &&
       pairedTsx !== null &&

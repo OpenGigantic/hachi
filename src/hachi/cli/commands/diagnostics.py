@@ -17,17 +17,23 @@ from hachi.cli.damaged_databases import HachiDatabase, describe, find_damaged, s
 from hachi.cli.first_run import _load_usable_settings
 from hachi.core.config import (
     OnboardingService,
+    ProviderProbeResult,
+    ProviderSettings,
     ResolvedConfig,
+    default_api_key_env_for,
     get_hachi_paths,
     load_effective_config,
     permissions_in_force,
+    probe_provider_connection,
+    provider_requires_api_key,
     read_env,
     resolve_enforced_caps,
+    sendable_key_variable,
 )
 from hachi.core.llm import find_model_mistakes
 from hachi.core.mcp import configured_servers
 from hachi.core.memory import describe_backend
-from hachi.core.security import PermissionGate, create_default_secret_store
+from hachi.core.security import PermissionGate, SecretStore, create_default_secret_store
 from hachi.core.storage import describe_readable_files
 from hachi.gateway.workspace import get_permissions_file
 
@@ -44,6 +50,37 @@ def _describe_caps(settings: ResolvedConfig) -> dict[str, float | str]:
         "turn_token_cap": caps.max_turn_tokens or "unset",
         "daily_cost_cap_usd": caps.max_daily_cost_usd or "unset",
     }
+
+
+def _check_provider(
+    service: OnboardingService, provider: ProviderSettings, *, needs_setup: bool
+) -> tuple[bool, str]:
+    """Return whether Hachi has what it needs to call the provider, and what is missing."""
+    # The most common "why isn't it working" cause: the configured provider's API
+    # key isn't actually resolvable. Surface it explicitly.
+    api_key_env = getattr(provider, "api_key_env", None)
+    base_url = getattr(provider, "base_url", None)
+    if not provider_requires_api_key(provider.kind, base_url=base_url, api_key_env=api_key_env):
+        return True, "Local or keyless endpoint. No API key required."
+    is_ok, message = service.validate_provider(kind=provider.kind, api_key_env=api_key_env)
+    # validate_provider doesn't know a keyless endpoint or a key named by api_key_ref.
+    return is_ok or not (needs_setup or service.needs_provider_key()), message
+
+
+def _probe_provider(provider: ProviderSettings, store: SecretStore) -> ProviderProbeResult:
+    """Call the provider with the key that a chat would use."""
+    return probe_provider_connection(
+        kind=provider.kind,
+        api_key=store.get(provider.api_key_ref) if provider.api_key_ref else None,
+        # The check adds the vendor's own variable when it calls the vendor's address.
+        api_key_env=sendable_key_variable(
+            default_api_key_env_for(provider.kind),
+            provider.api_key_env,
+            provider.api_key_ref,
+            is_own_address=False,
+        ),
+        base_url=provider.base_url,
+    )
 
 
 def doctor(
@@ -69,17 +106,8 @@ def doctor(
     service = OnboardingService(paths=paths)
     store = create_default_secret_store(paths=paths)
 
-    # The most common "why isn't it working" cause: the configured provider's API
-    # key isn't actually resolvable. Surface it explicitly.
-    provider_ok, provider_msg = service.validate_provider(
-        kind=cfg.provider.kind,
-        api_key_env=getattr(cfg.provider, "api_key_env", None),
-    )
-
     needs_setup = service.needs_setup()
-    # validate_provider doesn't know a keyless endpoint or a key named by api_key_ref.
-    if not (provider_ok or needs_setup or service.needs_provider_key()):
-        provider_ok = True
+    provider_ok, provider_msg = _check_provider(service, cfg.provider, needs_setup=needs_setup)
 
     skill_count = 0
     skills_health = "unknown"
@@ -163,25 +191,7 @@ def doctor(
     live_probe_msg: str | None = None
     live_probe_ok: bool | None = None
     if live:
-        from hachi.core.config import (
-            default_api_key_env_for,
-            probe_provider_connection,
-            sendable_key_variable,
-        )
-
-        provider = cfg.provider
-        probe = probe_provider_connection(
-            kind=provider.kind,
-            api_key=store.get(provider.api_key_ref) if provider.api_key_ref else None,
-            # The check adds the vendor's own variable when it calls the vendor's address.
-            api_key_env=sendable_key_variable(
-                default_api_key_env_for(provider.kind),
-                provider.api_key_env,
-                provider.api_key_ref,
-                is_own_address=False,
-            ),
-            base_url=provider.base_url,
-        )
+        probe = _probe_provider(cfg.provider, store)
         live_probe_ok = probe.ok
         live_probe_msg = probe.message
         checks["provider_live_probe"] = {

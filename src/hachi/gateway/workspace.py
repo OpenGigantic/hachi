@@ -421,14 +421,13 @@ def show_current_permissions(console: Console) -> None:
 
     permissions_file = get_permissions_file()
 
-    if not permissions_file.exists():
+    permissions = permissions_in_force(permissions_file)
+    if permissions.is_unset:
         console.print(
             "[yellow]No device-permissions.og found, so Hachi uses the sandbox tier. "
             "Run 'hachi run' to set up permissions.[/yellow]"
         )
         return
-
-    permissions = permissions_in_force(permissions_file)
     gate = permissions.gate
 
     # Build info table

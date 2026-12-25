@@ -37,7 +37,7 @@ class FakeAgent:
         self.session_id = session_id
         self.loop = SimpleNamespace(cancel=lambda: None)
 
-    def chat(self, prompt: str) -> str:
+    def chat(self, prompt: str, *, turn: object = None) -> str:
         if prompt == "hold-until-released":
             print("GATEWAY_E2E_CHAT_ENTERED", flush=True)
             if not release_chat.wait(timeout=30):

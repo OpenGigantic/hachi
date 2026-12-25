@@ -3,7 +3,7 @@ import { LoyalLoop } from './LoyalLoop';
 
 export interface ButtonProps extends AriaAttributes {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
-  size?: 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg';
   type?: 'button' | 'submit' | 'reset';
   onClick?: () => void;
   disabled?: boolean;
@@ -29,8 +29,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   ref,
 ) {
   const isDisabled = disabled || loading;
-  const height = size === 'lg' ? '44px' : '40px';
-  const px = size === 'lg' ? 'var(--space-5)' : 'var(--space-4)';
+  const height = { sm: 'var(--space-6)', md: '40px', lg: '44px' }[size];
+  const px = { sm: 'var(--space-3)', md: 'var(--space-4)', lg: 'var(--space-5)' }[size];
 
   const variantClass = `hachi-btn-${variant}`;
 
@@ -60,7 +60,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     padding: `0 ${px}`,
     borderRadius: 'var(--radius-md)',
     fontFamily: 'var(--font-body)',
-    fontSize: 'var(--type-body-size)',
+    fontSize: size === 'sm' ? 'var(--type-small-size)' : 'var(--type-body-size)',
     fontWeight: 'var(--weight-medium)' as CSSProperties['fontWeight'],
     lineHeight: 1,
     letterSpacing: 0,

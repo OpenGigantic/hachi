@@ -100,7 +100,7 @@ class TestSendMessageTypedError:
         """send_message raises SessionExpiredError (not bare GatewayProtocolError) when the
         session_id is in SQLite but not in active memory."""
         cp = GatewayControlPlane(
-            on_chat=lambda _sid, _prompt: "reply",
+            on_chat=lambda _sid, _prompt, *, turn=None: "reply",
             get_session_messages=lambda _sid, _limit: [
                 {"role": "user", "content": "hi", "time": "2026-06-22T00:00:00Z"}
             ],
@@ -114,7 +114,7 @@ class TestSendMessageTypedError:
     def test_unknown_session_raises_protocol_error_with_code(self) -> None:
         """send_message raises GatewayProtocolError with code='unknown_session' for garbage ids."""
         cp = GatewayControlPlane(
-            on_chat=lambda _sid, _prompt: "reply",
+            on_chat=lambda _sid, _prompt, *, turn=None: "reply",
             get_session_messages=lambda _sid, _limit: [],  # empty = not in SQLite
         )
         with pytest.raises(GatewayProtocolError) as exc_info:

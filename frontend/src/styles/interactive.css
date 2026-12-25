@@ -316,51 +316,6 @@ g:focus-visible > .og-focus-ring {
   border-color: var(--hachi-line-strong);
 }
 
-/* "+ N more waiting on the leash →" overflow button on Home screen.
- * Looks like a link but is a <button> for semantic correctness (it triggers
- * navigation, not a URL). Base background must be here so :hover can add
- * text-decoration without fighting a higher-specificity inline value (BB-76). */
-.hachi-more-approvals-link {
-  background: transparent;
-  border: none;
-  color: var(--hachi-trust);
-  font: 500 13px var(--font-body);
-  cursor: pointer;
-  padding: 6px 4px;
-  display: block;
-}
-.hachi-more-approvals-link:hover {
-  text-decoration: underline;
-}
-
-.hachi-home-ask-input {
-  border: 0.5px solid var(--hachi-line);
-}
-.hachi-home-ask-input:focus {
-  border-color: var(--hachi-brand);
-}
-
-.hachi-ask-hachi-btn {
-  background: var(--hachi-brand-hover);
-}
-.hachi-ask-hachi-btn:hover:not(:disabled) {
-  background: var(--hachi-brand-active);
-}
-
-.hachi-starter-chip {
-  background: var(--hachi-canvas);
-}
-.hachi-starter-chip:hover:not(:disabled) {
-  background: var(--hachi-cream);
-}
-
-.hachi-first-run-setup-btn {
-  background: var(--hachi-canvas);
-}
-.hachi-first-run-setup-btn:hover {
-  background: var(--hachi-cream);
-}
-
 /* Authoring screen. The selected row keeps its tint under the pointer, because its
    rule is as specific as the :hover rule and comes after it (BB-205). */
 .hachi-auth-target-row:hover {
@@ -432,13 +387,14 @@ g:focus-visible > .og-focus-ring {
   background: var(--hachi-cream);
 }
 
+/* The message bar's buttons sit on a soft fill, one step lighter than the bar. */
 .hachi-composer-attach-btn {
-  background: transparent;
+  background: var(--hachi-cream);
   color: var(--hachi-muted);
 }
 
 .hachi-composer-attach-btn:hover:not(:disabled) {
-  background: var(--hachi-cream);
+  background: var(--hachi-line-strong);
   color: var(--hachi-ink);
 }
 
@@ -446,11 +402,12 @@ g:focus-visible > .og-focus-ring {
  * through to the UA stylesheet, which paints ButtonFace (#F0F0F0 cold gray);
  * jarring on the warm bone canvas. See BB-76. */
 .hachi-composer-voice-btn {
-  background: transparent;
+  background: var(--hachi-cream);
 }
 
-.hachi-composer-voice-btn:hover {
-  background: var(--hachi-cream);
+.hachi-composer-voice-btn:hover,
+.hachi-composer-voice-btn[aria-expanded="true"] {
+  background: var(--hachi-line-strong);
   color: var(--hachi-ink);
 }
 

@@ -1,4 +1,4 @@
-"""Regression tests for session-bound approval ownership (BB-336)."""
+"""Regression tests for session-bound approval ownership (BB-345)."""
 
 from __future__ import annotations
 

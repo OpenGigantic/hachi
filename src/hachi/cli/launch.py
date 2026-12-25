@@ -55,6 +55,7 @@ from hachi.core.storage import is_damage
 from hachi.gateway.errors import explain_failed_call
 from hachi.gateway.orchestrator import AgentSession, boot_agent
 from hachi.gateway.schedule_service import ScheduleService
+from hachi.gateway.shared_services import ProcessSharedServices
 from hachi.gateway.workspace import ensure_device_permissions, ensure_workspace
 
 console = Console()
@@ -201,6 +202,7 @@ def _run_repl() -> None:
         ignore_repeats()
         agent.shutdown()
         schedules.stop()
+        ProcessSharedServices.shutdown_all()
 
 
 def _talk(agent: AgentSession) -> None:
@@ -416,6 +418,7 @@ def _run_once(prompt: str) -> None:
                 agent.shutdown()
             except Exception:  # noqa: BLE001 - shutdown is best-effort
                 pass
+            ProcessSharedServices.shutdown_all()
             _say_what_still_runs(threading.enumerate(), _say_notice)
 
     outcome = turn_outcome(response)

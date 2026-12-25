@@ -85,7 +85,7 @@ export function LiveRun() {
         <button
           type="button"
           className={['hachi-open-conversation-btn', styles.chatButton].join(' ')}
-          onClick={() => void navigate({ to: '/conversation' })}
+          onClick={() => void navigate({ to: '/' })}
         >
           <Icon name="message-square" size={15} />
           Open conversation

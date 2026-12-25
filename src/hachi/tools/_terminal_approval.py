@@ -6,9 +6,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from hachi.core.security import AskBefore, InteractivePermissionGate, PermissionResult, SwitchGate
+from hachi.core.security import (
+    AskBeforePolicy,
+    InteractivePermissionGate,
+    PermissionResult,
+    SwitchGate,
+)
 from hachi.tools._file_tool_hints import suggest_file_tool
-from hachi.tools._terminal_path_guard import check_terminal_paths, names_another_repository
+from hachi.tools._terminal_path_guard import (
+    check_shell_script,
+    check_terminal_paths,
+    names_another_repository,
+)
 from hachi.tools._terminal_workspace_guard import (
     WorkspaceGate,
     check_workspace,
@@ -26,7 +35,7 @@ class TerminalGate(WorkspaceGate, Protocol):
     """What the terminal tools need from a permission gate."""
 
     @property
-    def ask_before(self) -> AskBefore:
+    def ask_before(self) -> AskBeforePolicy:
         """The user's switches for what needs approval in every tier."""
         ...
 
@@ -52,6 +61,11 @@ class _PathReview:
     def blocked_folders(self) -> tuple[Path, ...]:
         """The folders that no approval opens."""
         return self._gate.blocked_folders
+
+    @property
+    def blocked_commands(self) -> tuple[str, ...]:
+        """The command patterns that no approval allows."""
+        return self._gate.blocked_commands
 
     def check_path(self, path: str, operation: str) -> PermissionResult:
         """Return a denial only if no approval can lift it."""
@@ -126,7 +140,7 @@ class TerminalVerdict:
 
     Attributes:
         denial: Why the command must not run, or None if it may.
-        environment: The environment it must run with, or None to inherit Hachi's.
+        environment: The environment it must run with, or None for the one every command gets.
     """
 
     denial: str | None = None
@@ -197,10 +211,17 @@ def shell_script_denial(gate: TerminalGate, shell: str, script: str, cwd: str) -
     switch = _switch_result(gate, script, cwd)
     text = f"{shell}\n{script}"
     if isinstance(gate, InteractivePermissionGate) and not isinstance(gate, SwitchGate):
-        concerns = [] if switch.allowed else [switch.reason]
+        review = _PathReview(gate)
+        denied = check_shell_script(review, script, cwd)
+        if denied is not None:
+            return denied
+        concerns = [*review.concerns, *([] if switch.allowed else [switch.reason])]
         denied = _command_denial(gate, gate.check_command(text, cwd, concerns), script)
+        second = _PathReview(gate)  # The folder may have become a link during the wait.
+        denied = denied or check_shell_script(second, script, cwd)
+        denied = denied or (None if second.checked == review.checked else _CHANGED)
     else:
-        denied = _command_denial(gate, gate.check_command(shell), script) or _ask_about(
-            switch, gate, text, cwd
-        )
+        denied = _command_denial(gate, gate.check_command(shell), script)
+        denied = denied or check_shell_script(gate, script, cwd)
+        denied = denied or _ask_about(switch, gate, text, cwd)
     return denied or _changed_since(switch, gate, script, cwd)

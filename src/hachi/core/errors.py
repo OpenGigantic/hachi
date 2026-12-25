@@ -10,7 +10,7 @@ contexts (TUI, sub-agents, tests).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 
 class HachiError(Exception):
@@ -131,3 +131,21 @@ class PermissionDeniedError(HachiError):
         kwargs.setdefault("code", "permission.denied")
         kwargs.setdefault("http_status", 403)
         super().__init__(detail, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# Conversation errors
+# ---------------------------------------------------------------------------
+
+
+class RewindError(HachiError):
+    """Raised when a conversation can't be rewound to an earlier turn.
+
+    Nothing has changed when it's raised. ``code`` says why, in the form the gateway
+    returns to clients: ``turn_not_found``, ``memory_busy``, or ``daily_cap_reached``.
+    """
+
+    def __init__(
+        self, detail: str, *, code: Literal["turn_not_found", "memory_busy", "daily_cap_reached"]
+    ) -> None:
+        super().__init__(detail, code=code, http_status=409)

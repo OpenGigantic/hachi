@@ -43,7 +43,7 @@ _UNANSWERED = pytest.mark.parametrize(
 
 def _send(reply: str) -> dict[str, Any]:
     """Send one prompt to a gateway whose agent answers with *reply*."""
-    control_plane = GatewayControlPlane(on_chat=lambda _session_id, _prompt: reply)
+    control_plane = GatewayControlPlane(on_chat=lambda _session_id, _prompt, **_turn: reply)
     client = TestClient(create_gateway_app(control_plane))
     session_id = client.post("/sessions", json=_CONNECT).json()["session_id"]
     answer: dict[str, Any] = client.post(
