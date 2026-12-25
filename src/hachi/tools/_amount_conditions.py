@@ -22,6 +22,9 @@ _TWO_MINUSES = (
     "ABS(to_number({name})) behind it."
 )
 _IS_EMPTY = "The cells of {name} with {text!r} are empty here. Use {name} IS NULL."
+_IS_UNCLEAR = (
+    "{name} holds texts such as {cell!r}, which are never equal to {number}. Use {advice}."
+)
 _IS_A_SHARE = "{cell!r} is {number:.15g} here, so write {percent:.15g} for {percent:.15g}%."
 
 _CASE = re.compile(r"\bcase\b(?:(?!\bcase\b|\bend\b).)*\bend\b", re.IGNORECASE | re.DOTALL)
@@ -60,6 +63,13 @@ def find_misleading_condition(sql: str, columns: Sequence[Column], reader: Amoun
                 return _TWO_MINUSES.format(name=show_name(column.name), number=number, cell=cell)
         if (text := _find_empty_text(sql, column)) is not None:
             return _IS_EMPTY.format(name=show_name(column.name), text=text)
+        if number_beside := _find_number_beside(sql, column):
+            return _IS_UNCLEAR.format(
+                name=show_name(column.name),
+                cell=column.writing.example,
+                number=number_beside,
+                advice=column.advise(),
+            )
         cell = column.writing.smallest_share
         number = reader.find_number(cell) if cell else None
         if number is not None and abs(number) >= 1 and (fraction := _find_fraction(sql, column)):
@@ -100,6 +110,18 @@ def _find_empty_text(sql: str, column: Column) -> str | None:
         re.IGNORECASE,
     )
     return next((text for text in texts if text.strip().lower() in gaps), None)
+
+
+def _find_number_beside(sql: str, column: Column) -> str:
+    """Return a number that no cell of a column is, because each one can be read in two ways."""
+    writing = column.writing
+    is_always_unclear = writing.with_point + writing.with_comma == column.values > 0
+    if column.decimal or column.is_number or not is_always_unclear:
+        return ""
+    name, number = write_pattern(column.name), r"([0-9]+(?:\.[0-9]+)?)(?![\w.])"
+    behind = rf"{name}\s*(?:==?|<>|!=|(?:not\s+)?in\s*\()\s*{number}"
+    found = re.search(rf"{behind}|(?<![\w.]){number}\s*(?:==?|<>|!=)\s*{name}", sql, re.IGNORECASE)
+    return (found[1] or found[2]) if found else ""
 
 
 def _asks_for_null(sql: str, name: str) -> bool:

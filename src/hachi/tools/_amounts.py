@@ -276,15 +276,21 @@ class AmountReader:
         self._decimals: set[Sign] = set()
         self._places: dict[str, _Place] = {}
 
-    def learn(self, cell: str, decimal: Sign) -> None:
-        """Note what a cell means, by the sign that its column has before the decimals."""
-        self._decimals.add(decimal)
+    def learn(self, cell: str, decimal: Sign | None) -> None:
+        """Note what a cell means, by the sign that its column has before the decimals.
+
+        Args:
+            cell: The cell.
+            decimal: The sign, or None if the column doesn't tell. Then ``3.500`` has no number.
+        """
+        if decimal:
+            self._decimals.add(decimal)
         if not _THREE_DIGITS.search(cell):
             return
         as_point, as_comma = _read_both_ways(cell)
         if as_point is None or as_comma is None or as_point == as_comma:
             return
-        value: float | None = as_point if decimal == "." else as_comma
+        value: float | None = as_point if decimal == "." else as_comma if decimal else None
         if self._known.setdefault(cell, value) != value:
             self._known[cell] = None
             self.has_conflicts = True

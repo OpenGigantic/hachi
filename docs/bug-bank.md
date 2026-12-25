@@ -9512,3 +9512,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   In a column of names, only the empty text counts as empty, because "n/a" is a text there.
 - Avoid: If a value is changed while a file is read, look at each question that names the value as it is in the file.
 - Locked by: `test_an_empty_text_is_looked_for_as_a_missing_one` in `tests/unit/tools/test_conditions_about_amounts.py`.
+
+### BB-906: Salaries such as 3.500 were read as 3.5 without a word
+
+- Symptom: In a file with semicolons, `SUM(to_number(pay))` of 3.500, 4.200, and 2.900 gave 10.6, and `pay = 3500` found nobody.
+- Root cause: The note on how a column writes its amounts was only kept if that is certain.
+  Without one, `to_number` took the text for a number of SQLite, which has a point before the decimals.
+- Fix: `AmountReader.learn` also notes that a text can be read in two ways, and then the question has to say which sign is before the decimals.
+  If another column of the file has 1.200,50, that tells it, also in a file with commas or tabs between the cells.
+- Avoid: "Not known" is a third state.
+  Keep it, instead of leaving out the note, or a default takes its place.
+- Locked by: `tests/unit/tools/test_unclear_amounts.py`.

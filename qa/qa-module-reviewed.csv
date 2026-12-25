@@ -674,3 +674,4 @@ tests/unit/core/runtime/test_same_facts.py,Memory & Context
 tests/unit/tools/test_needless_refusals.py,Files & Workspace
 tests/unit/tools/test_names_of_columns.py,Files & Workspace
 tests/unit/tools/test_amounts_in_brackets.py,Files & Workspace
+tests/unit/tools/test_unclear_amounts.py,Files & Workspace

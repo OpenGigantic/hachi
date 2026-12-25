@@ -222,12 +222,12 @@ class Column:
         """
         self.name = name
         self.is_code = self.points > 0 and bool(_VERSION.search(name))
-        if separator == ";" and 0 < self.points == self.groups and signs != {"."}:
+        usual: Sign = "," if separator == ";" or signs == {","} else "."
+        if usual == "," and 0 < self.points == self.groups and signs != {"."}:
             self.amount, self.amounts, self.numbers = self.grouped, self.numbers, 0
         self.writing.only_point += self.points - self.groups
         self.writing.with_point += self.groups
         self.writing.example = self.writing.example or self.grouped
-        usual: Sign = "," if separator == ";" else "."
         is_known = signs == {usual} or not (signs or self._can_have_three_decimals(usual))
         self.decimal = self.writing.find_decimal(usual if is_known else None)
         if self.numbers:

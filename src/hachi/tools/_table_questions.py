@@ -496,7 +496,7 @@ def _note_amounts(table: Table, amounts: AmountReader) -> Iterator[list[str | No
     places = [(n, column.decimal) for n, column in enumerate(table.columns) if column.amount]
     for row in read_cells(table):
         for place, decimal in places:
-            if decimal and (cell := row[place]):
+            if cell := row[place]:
                 amounts.learn(cell, decimal)
         yield row
 
