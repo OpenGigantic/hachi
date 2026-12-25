@@ -51,7 +51,7 @@ def test_a_word_is_neither_before_nor_after_a_date(sql: str, rows: list[str]) ->
     ("sql", "rows"),
     [
         ("SELECT COUNT(*) FROM data", ["7"]),
-        ("SELECT COUNT(due), MAX(to_date(due)) FROM data", ["7 | 2027-01-15"]),
+        ("SELECT COUNT(CAST(due AS TEXT)), MAX(to_date(due)) FROM data", ["7 | 2027-01-15"]),
         ("SELECT id FROM data WHERE due = 'TBD' OR to_date(due) > '2027-01-01'", ["4", "5"]),
         (
             "SELECT id FROM data WHERE due > '2027' AND due NOT IN ('TBD', 'n/a', '-')",

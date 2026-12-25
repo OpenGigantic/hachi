@@ -7,6 +7,7 @@ amounts that it gets.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass
@@ -18,7 +19,6 @@ from hachi.tools._amounts import describe_mix, find_unit_of, is_amount
 from hachi.tools._select_items import WORD
 
 if TYPE_CHECKING:
-    import re
     from collections.abc import Sequence
 
     from hachi.tools._amounts import AmountReader, Value
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 _SUMS = frozenset({"sum", "avg", "total", "min", "max"})
 _DECIMAL_SIGNS = frozenset({"'.'", "','"})
+_ASKS_IF_MISSING = re.compile(r"(?:is (?:not )?null|isnull|notnull|not null)\b")
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +35,7 @@ class _Read:
 
     start: int
     column: str  # Empty if it reads something else than a column.
+    is_only_looked_for: bool  # Whether the question asks only if there is a number.
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,11 +49,16 @@ class _Call:
 
 
 def only_adds_up(sql: str) -> bool:
-    """Return whether each amount that a question makes a number goes right into a sum."""
+    """Return whether each amount that a question makes a number goes right into a sum.
+
+    One that it only counts, or asks whether it is missing, can have any unit.
+    """
     words = _read_words(sql)
     sums, reads = _find_sums(words), _find_reads(words)
     return bool(reads) and all(
-        read.column and any(each.first < read.start < each.last for each in sums) for read in reads
+        read.is_only_looked_for
+        or (read.column and any(each.first < read.start < each.last for each in sums))
+        for read in reads
     )
 
 
@@ -66,7 +73,8 @@ def find_mixed_sum(db: sqlite3.Connection, sql: str, reader: AmountReader) -> st
     if not reader.has_mixes:
         return ""
     words = _read_words(sql)
-    reads, parts, done = _find_reads(words), [], 0
+    reads = [read for read in _find_reads(words) if not read.is_only_looked_for]
+    parts, done = [], 0
     for each in _find_sums(words):
         inside = (read.column for read in reads if each.first < read.start < each.last)
         if column := next(inside, ""):
@@ -163,9 +171,25 @@ def _find_reads(words: Sequence[re.Match[str]]) -> list[_Read]:
         while texts[last + 1] == ".":
             last += 2
         column = "".join(word[0] for word in words[number + 2 : last + 1])
-        if texts[last + 1] == "," and texts[last + 3 : last + 4] == [")"]:
-            if texts[last + 2] in _DECIMAL_SIGNS:
-                reads.append(_Read(words[number].start(), column))
-        else:
-            reads.append(_Read(words[number].start(), column if texts[last + 1] == ")" else ""))
+        end = last + 1
+        if texts[end] == "," and texts[end + 2 : end + 3] == [")"]:
+            if texts[end + 1] not in _DECIMAL_SIGNS:
+                continue
+            end += 2
+        is_only_looked_for = _is_only_looked_for(texts, number, end)
+        column = column if texts[end] == ")" else ""
+        reads.append(_Read(words[number].start(), column, is_only_looked_for))
     return reads
+
+
+def _is_only_looked_for(texts: Sequence[str], start: int, end: int) -> bool:
+    """Return whether a question only counts a value, or asks whether it is missing.
+
+    Args:
+        texts: The words of the question.
+        start: The place of the ``to_number`` that gives the value.
+        end: The place of the bracket behind it.
+    """
+    is_counted = texts[max(start - 2, 0) : start] == ["count", "("] and texts[end + 1] == ")"
+    behind = " ".join(texts[end + 1 : end + 4])
+    return texts[end] == ")" and (is_counted or bool(_ASKS_IF_MISSING.match(behind)))

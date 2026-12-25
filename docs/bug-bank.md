@@ -9807,3 +9807,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The empty text becomes a number only where it is a limit.
 - Avoid: Before a check replaces a value, look at what the question does with it.
 - Locked by: `test_an_empty_text_is_not_always_a_limit` in `tests/unit/tools/test_unknown_units.py`.
+
+### BB-930: The rows without a price left out those with TBC
+
+- Symptom: "How many trips have no cost?" was answered with 1, although a second one had TBC there.
+  In 800 questions about files that a model invented, this was the cause of 25 of 44 wrong answers.
+- Root cause: `cost IS NULL OR TRIM(cost) = ''` finds the empty cells, and `COUNT(cost)` counts the word.
+  `query_file` said nothing about it, because the numbers in the answer weren't wrong for SQLite.
+- Fix: A question that counts such a column, or asks whether a value is missing, also runs on tables without these words.
+  If that changes the answer, and the answer doesn't show the word, the question is sent back with `to_number(cost)` or `to_date(back)`.
+  Among whole numbers a word has to be rare, because among sizes it is a value.
+- Avoid: Test with files and questions that somebody else wrote, and with a model that answers in words.
+  My own questions never asked for what is missing.
+- Locked by: `test_a_word_for_no_value_is_not_overlooked` and `test_the_words_among_sizes_are_values` in `tests/unit/tools/test_words_for_no_value.py`.

@@ -75,7 +75,7 @@ def find_words_among_dates(
     instead = None if compared else "" if _TAKES_THE_LAST.search(rest.sql) else _AFTER_ALL
     # A question such as due = 'TBD' OR due > '2026-03-01' sees to this word itself.
     named = {text.text for text in texts if meanings.get(text.name)}
-    copy = _Copy(columns, instead, named)
+    copy = CopyWithoutWords(columns, instead, named)
     for table in finding.tables:
         copy_table(db, other, table, copy.find_change)
     copy_the_rest(db, other, finding)
@@ -101,7 +101,7 @@ def _find_limited(text: QuotedText, sql: str, meanings: Meanings) -> frozenset[s
     return meanings.get(text.name, frozenset()) if is_limit else frozenset()
 
 
-class _Copy:
+class CopyWithoutWords:
     """Writes the tables without the words in some columns.
 
     Attributes:

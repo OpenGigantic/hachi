@@ -49,6 +49,14 @@ _WORDS_IN_AN_ORDER = frozenset(
     | {"between", "distinct", "partition", "from", "where", "as", "offset", "true", "false"}
     | {"preceding", "following", "unbounded", "current", "row", "exclude"}
 )
+_MINDS_THE_MISSING = frozenset({"count", "coalesce", "ifnull", "nullif"})
+_READS_A_VALUE = frozenset(  # These give nothing for a word, so it is missing for them, too.
+    {"to_number", "to_date", "unit_of", "strftime", "date", "time", "datetime", "julianday"}
+    | {"unixepoch"}
+)
+_IS_MISSING = re.compile(
+    r"(?:is (?:not )?null|isnull|notnull|not null|(?:= =?|(?:< )?>|! =) ?'')(?: |$)"
+)
 _BEGINS_OR_ENDS_AN_ORDER = frozenset({"select", "order", "limit", "rows", "range", "groups"})
 
 
@@ -61,6 +69,7 @@ class Uses:
         as_texts: Those whose text it looks at.
         compared: Those that it calculates with, or asks to be above or below something.
         by_size: These, and those that it sorts to take the first ones.
+        if_missing: Those that it counts, or asks whether they are missing.
         is_sorted_by_them: Whether the rows of the answer are sorted by one of them.
         limit: Where the ``LIMIT`` of the answer begins, or how long the question is.
     """
@@ -70,6 +79,7 @@ class Uses:
     as_texts: set[str] = field(default_factory=set)
     compared: set[str] = field(default_factory=set)
     by_size: set[str] = field(default_factory=set)
+    if_missing: set[str] = field(default_factory=set)
     is_sorted_by_them: bool = False
 
 
@@ -180,6 +190,8 @@ class _Reader:
         self._uses.read |= columns
         if self._is_text(before, *self._words[number + 1 : number + 3]):
             self._uses.as_texts |= columns
+        if self._asks_if_missing(before, number + 1):
+            self._uses.if_missing |= columns
         is_unequal = "<>" in (
             self._words[first - 2] + before,
             after + self._words[number + 2],
@@ -196,6 +208,17 @@ class _Reader:
         if is_ranked or not columns.isdisjoint(self._uses.compared):
             self._uses.by_size |= columns
         self._uses.is_sorted_by_them |= self._is_in_order[0] and not is_counted
+
+    def _asks_if_missing(self, before: str, after: int) -> bool:
+        """Return whether a missing value matters, by the words from a place behind the value."""
+        if self._words[after] == "as" or not _READS_A_VALUE.isdisjoint(self._functions):
+            return False
+        is_alone = before in ("(", ",", "distinct") and self._words[after] in (")", ",")
+        if is_alone and not _MINDS_THE_MISSING.isdisjoint(self._functions):
+            return True
+        while self._words[after] == ")":
+            after += 1
+        return bool(_IS_MISSING.match(" ".join(self._words[after : after + 3])))
 
     def _is_text(self, before: str, after: str, behind: str) -> bool:
         """Return whether the question looks at the text of a value, by the words around it."""
