@@ -2633,3 +2633,11 @@ The maintainer chose this layout from mockups, along with the panel's minimal se
 Why.
 Starting work and watching it happen belong on one screen.
 A card that floats and folds away keeps the chat clean, and the panel's sections share one shape, so a new kind of activity is one more section, not another page.
+
+## Proposed: Build an optional native wheel (2026-12-25) (ADR)
+
+[ADR-0012](architecture/adr/0012-ship-rust-as-an-optional-wheel.md) proposes PyO3 and maturin for a separate, opt-in native wheel.
+Keep Hatchling and Python as the default because neither building nor running Hachi should require Rust during the pilot.
+Test the binding against the Python decision reference, then use the read-only ObjectGraph parser to test a larger boundary.
+This proposal does not add or approve a dependency.
+Native implementation and publication need separate approval.
