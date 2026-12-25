@@ -49,6 +49,26 @@ _RISKY_REASON_WORDS = frozenset(
 )
 
 
+_SETTLE_BUDGET_MS: dict[str, int] = {
+    "type_text": 50,
+    "paste_text": 50,
+    "scroll": 60,
+    "click": 120,
+    "double_click": 120,
+    "right_click": 120,
+    "drag": 120,
+    "hotkey": 120,
+    "symbolic_hotkey": 140,
+    "switch_window": 140,
+    "launch_app": 350,
+}
+
+
+def recommend_settle_ms(action: str) -> int:
+    """Return an action-typed settle timeout in ms for post-action frame capture."""
+    return _SETTLE_BUDGET_MS.get(action, 120)
+
+
 def recommend_reasoning_effort(
     *,
     consecutive_failures: int = 0,
@@ -296,15 +316,22 @@ def run_symbolic_hotkey(
     )
 
 
+def _resolve_scope(
+    session: DesktopVisionSession,
+    scope: Literal["auto", "window", "display"],
+) -> Literal["window", "display"]:
+    if scope == "auto":
+        return "display" if session._target.kind == "desktop_display" else "window"
+    return scope
+
+
 def _observe_current_scope(
     session: DesktopVisionSession,
     *,
     scope: Literal["auto", "window", "display"],
     max_dimension: int | None,
 ) -> DesktopVisionObservation:
-    resolved = scope
-    if resolved == "auto":
-        resolved = "display" if session._target.kind == "desktop_display" else "window"
+    resolved = _resolve_scope(session, scope)
     if resolved == "display":
         req = DesktopObserveRequest(
             mode="warm_stream",
@@ -318,6 +345,24 @@ def _observe_current_scope(
         max_dimension=max_dimension or 1280,
     )
     return session.observe(req)
+
+
+def _rearm_current_scope(
+    session: DesktopVisionSession,
+    *,
+    scope: Literal["auto", "window", "display"],
+    max_dimension: int | None,
+) -> DesktopVisionObservation:
+    resolved = _resolve_scope(session, scope)
+    if resolved == "display" and not session._config.scope.allow_full_display:
+        raise DesktopVisionError(
+            "Full-display capture is disabled for this desktop session.",
+            code="desktop.full_display_disallowed",
+        )
+    return session._transport.rearm(
+        scope=resolved,
+        max_dimension=max_dimension or (1440 if resolved == "display" else 1280),
+    )
 
 
 def _dispatch_batch_step(
@@ -416,7 +461,7 @@ def run_desktop_action_batch(
                 wait_for_desktop_settle(session, timeout_ms=step.timeout_ms)
                 continue
             if current_obs is None:
-                current_obs = _observe_current_scope(
+                current_obs = _rearm_current_scope(
                     session, scope=opts.observe_scope, max_dimension=opts.max_dimension
                 )
             receipt = _dispatch_batch_step(session, step, current_obs)

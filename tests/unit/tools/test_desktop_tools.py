@@ -26,6 +26,7 @@ from hachi.core.devices import (
     InMemoryReceiptSink,
     is_risky_desktop_action,
     recommend_reasoning_effort,
+    recommend_settle_ms,
 )
 from hachi.core.llm import ToolCall
 from hachi.tools.desktop_tools import register_desktop_tools
@@ -40,6 +41,7 @@ class _ToolFakeTransport:
     def __init__(self, tmp_path: Path) -> None:
         self._tmp = tmp_path
         self._gen = 0
+        self.calls: list[str] = []
         self.windows = (
             DesktopWindowSummary(
                 pid=42,
@@ -110,12 +112,42 @@ class _ToolFakeTransport:
         )
 
     def observe(self, request: DesktopObserveRequest | None = None) -> DesktopVisionObservation:
+        self.calls.append("observe:window")
         return self._obs("win", 1200, 700)
 
     def observe_display(
         self, request: DesktopObserveRequest | None = None
     ) -> DesktopVisionObservation:
+        self.calls.append("observe:display")
         return self._obs("disp", 1440, 935)
+
+    def rearm(
+        self,
+        *,
+        scope: str = "window",
+        display_id: int | None = None,
+        capture_scale: float | None = None,
+        max_dimension: int | None = None,
+    ) -> DesktopVisionObservation:
+        del display_id, capture_scale, max_dimension
+        self._gen += 1
+        self.calls.append(f"rearm:{scope}")
+        w, h = (1440, 935) if scope == "display" else (1200, 700)
+        return DesktopVisionObservation(
+            observation=uuid4(),
+            frame_generation=self._gen,
+            mode="warm_stream",
+            image_format="jpeg",
+            image_path="",
+            image_width=w,
+            image_height=h,
+            image_bytes=0,
+            window_frame=DesktopWindowFrame(x=0.0, y=0.0, width=float(w), height=float(h)),
+            backing_scale=2.0,
+            capture_scale=1.0,
+            capture_ms=0.0,
+            encode_ms=0.0,
+        )
 
     def click(self, request: DesktopClickRequest) -> DesktopActionResult:
         return DesktopActionResult(verified=True, dispatch_verify_ms=26.5)
@@ -457,3 +489,56 @@ class TestDesktopTools:
         assert recommend_reasoning_effort() == "low"
         assert recommend_reasoning_effort(consecutive_failures=1) == "medium"
         assert recommend_reasoning_effort(repeated_target=True) == "medium"
+
+    def test_batch_uses_zero_encode_rearm_and_large_paste_text(self, tmp_path: Path) -> None:
+        transport = _ToolFakeTransport(tmp_path)
+        registry = ToolRegistry()
+        sink = InMemoryReceiptSink()
+        session = DesktopVisionSession(
+            transport,
+            config=DesktopSessionConfig(
+                scope=DesktopApprovalScope(approved_owners=frozenset({"Spotify"})),
+                session_id="batch-rearm",
+            ),
+            receipt_sink=sink,
+        )
+        register_desktop_tools(registry, session=session, inline_images=False)
+        obs = _exec(registry, "desktop_observe", {"scope": "window"})
+        transport.calls.clear()
+
+        long_brief = "A" * 3800
+        out = _exec(
+            registry,
+            "desktop_act",
+            {
+                "observation": obs["observation"],
+                "auto_observe": True,
+                "actions": [
+                    {"action": "click", "x": 120, "y": 140, "reason": "Focus editor"},
+                    {"action": "paste_text", "text": long_brief, "reason": "Paste research brief"},
+                    {"action": "hotkey", "combo": "cmd+s", "reason": "Save document"},
+                ],
+            },
+        )
+        assert out["ok"] is True
+        assert out["completed"] == 3
+        # Between steps 1->2 and 2->3 only zero-encode rearm runs; observe runs once at the end.
+        assert transport.calls == ["rearm:window", "rearm:window", "observe:window"]
+
+        # type_text stays bounded at 512 bytes while paste_text allows up to 16 KiB.
+        too_long_type = _exec(
+            registry,
+            "desktop_act",
+            {
+                "action": "type_text",
+                "text": "x" * 600,
+                "observation": out["observation"],
+                "reason": "Too long for keystroke typing",
+            },
+        )
+        assert too_long_type["ok"] is False
+        assert too_long_type["code"] == "desktop.invalid_proposal"
+        assert recommend_settle_ms("paste_text") == 50
+        assert recommend_settle_ms("scroll") == 60
+        assert recommend_settle_ms("click") == 120
+        assert recommend_settle_ms("launch_app") == 350

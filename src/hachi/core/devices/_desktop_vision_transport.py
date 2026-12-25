@@ -7,6 +7,7 @@ import os
 import select
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
@@ -30,8 +31,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from uuid import UUID
 
-_MAX_FRAME_BYTES = 16384
+_MAX_FRAME_BYTES = 65536
 _MAX_TEXT_BYTES = 512
+_MAX_PASTE_TEXT_BYTES = 16384
 
 
 class _WireFrame(BaseModel):
@@ -90,11 +92,11 @@ _WIRE_REPLY: TypeAdapter[
 )
 
 
-def _validate_text_bytes(text: str) -> None:
+def _validate_text_bytes(text: str, *, max_bytes: int = _MAX_TEXT_BYTES) -> None:
     size = len(text.encode("utf-8"))
-    if not 1 <= size <= _MAX_TEXT_BYTES:
+    if not 1 <= size <= max_bytes:
         raise DesktopVisionError(
-            f"Text length must be between 1 and {_MAX_TEXT_BYTES} UTF-8 bytes.",
+            f"Text length must be between 1 and {max_bytes} UTF-8 bytes.",
             code="desktop.invalid_request",
         )
 
@@ -151,6 +153,7 @@ class DesktopVisionPipeTransport:
             ) from exc
         self._timeout = timeout
         self._closed = False
+        self._io_lock = threading.RLock()
 
     def status(self) -> DesktopVisionStatus:
         """Return permission and target-window status."""
@@ -200,6 +203,27 @@ class DesktopVisionPipeTransport:
         """Capture one full-display frame including Menu Bar and Dock."""
         return self._send_observe("observe_display", request or DesktopObserveRequest())
 
+    def rearm(
+        self,
+        *,
+        scope: Literal["window", "display"] = "window",
+        display_id: int | None = None,
+        capture_scale: float | None = None,
+        max_dimension: int | None = None,
+    ) -> DesktopVisionObservation:
+        """Re-arm a fresh one-use token from the warm stream without JPEG encoding."""
+        req: dict[str, object] = {"v": 1, "op": "rearm", "scope": scope}
+        if display_id is not None:
+            req["display_id"] = display_id
+        if capture_scale is not None:
+            req["capture_scale"] = capture_scale
+        if max_dimension is not None:
+            req["max_dimension"] = max_dimension
+        reply = self._exchange(req)
+        if not isinstance(reply, DesktopVisionObservation):
+            raise self._invalid_reply()
+        return reply
+
     def click(self, request: DesktopClickRequest) -> DesktopActionResult:
         """Dispatch a Quartz click bound to one observation."""
         return self._obs_action(
@@ -231,7 +255,7 @@ class DesktopVisionPipeTransport:
 
     def paste_text(self, *, observation: UUID, text: str) -> DesktopActionResult:
         """Dispatch clipboard-preserving paste text."""
-        _validate_text_bytes(text)
+        _validate_text_bytes(text, max_bytes=_MAX_PASTE_TEXT_BYTES)
         return self._obs_action("paste_text", observation, text=text)
 
     def hotkey(self, *, observation: UUID, combo: str) -> DesktopActionResult:
@@ -299,17 +323,18 @@ class DesktopVisionPipeTransport:
 
     def close(self) -> None:
         """Close pipes and reap the local helper subprocess."""
-        if self._closed:
-            return
-        self._closed = True
-        for handle in (self._process.stdin, self._process.stdout):
-            if handle is not None:
-                handle.close()
-        try:
-            self._process.wait(timeout=0.5)
-        except subprocess.TimeoutExpired:
-            self._process.kill()
-            self._process.wait()
+        with self._io_lock:
+            if self._closed:
+                return
+            self._closed = True
+            for handle in (self._process.stdin, self._process.stdout):
+                if handle is not None:
+                    handle.close()
+            try:
+                self._process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait()
 
     def _send_observe(
         self,
@@ -362,31 +387,32 @@ class DesktopVisionPipeTransport:
         | _DisplayListReply
         | _LaunchAppReply
     ):
-        if self._closed:
-            raise DesktopVisionError(
-                "The desktop vision session is closed. Start a new session.",
-                code="desktop.session_closed",
-            )
         payload = json.dumps(request, separators=(",", ":")).encode("utf-8") + b"\n"
         if len(payload) > _MAX_FRAME_BYTES:
             raise DesktopVisionError(
-                "Desktop helper request exceeds the 16 KiB frame limit.",
+                f"Desktop helper request exceeds the {_MAX_FRAME_BYTES // 1024} KiB frame limit.",
                 code="desktop.frame_too_large",
             )
-        stdin, stdout = self._process.stdin, self._process.stdout
-        if stdin is None or stdout is None:
-            raise self._invalid_reply()
-        deadline = time.monotonic() + self._timeout
-        try:
-            stdin.write(payload)
-            stdin.flush()
-            raw = _read_jsonl_frame(stdout.fileno(), deadline)
-            reply = _WIRE_REPLY.validate_json(raw)
-        except (ValidationError, OSError) as exc:
-            raise self._invalid_reply() from exc
-        except DesktopVisionError:
-            self.close()
-            raise
+        with self._io_lock:
+            if self._closed:
+                raise DesktopVisionError(
+                    "The desktop vision session is closed. Start a new session.",
+                    code="desktop.session_closed",
+                )
+            stdin, stdout = self._process.stdin, self._process.stdout
+            if stdin is None or stdout is None:
+                raise self._invalid_reply()
+            deadline = time.monotonic() + self._timeout
+            try:
+                stdin.write(payload)
+                stdin.flush()
+                raw = _read_jsonl_frame(stdout.fileno(), deadline)
+                reply = _WIRE_REPLY.validate_json(raw)
+            except (ValidationError, OSError) as exc:
+                raise self._invalid_reply() from exc
+            except DesktopVisionError:
+                self.close()
+                raise
         if isinstance(reply, _RefusedReply):
             raise DesktopVisionError(
                 f"Desktop helper refused the operation: {reply.error}.",

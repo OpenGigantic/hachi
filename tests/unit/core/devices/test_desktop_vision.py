@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 import pytest
@@ -156,6 +157,33 @@ class _FakeVisionTransport:
             capture_scale=opts.capture_scale or 1.0,
             capture_ms=0.0,
             encode_ms=2.3,
+        )
+
+    def rearm(
+        self,
+        *,
+        scope: Literal["window", "display"] = "window",
+        display_id: int | None = None,
+        capture_scale: float | None = None,
+        max_dimension: int | None = None,
+    ) -> DesktopVisionObservation:
+        self._gen += 1
+        self.calls.append(("rearm", {"scope": scope, "max_dimension": max_dimension}))
+        w, h = (1440, 935) if scope == "display" else (600, 400)
+        return DesktopVisionObservation(
+            observation=uuid4(),
+            frame_generation=self._gen,
+            mode="warm_stream",
+            image_format="jpeg",
+            image_path="",
+            image_width=w,
+            image_height=h,
+            image_bytes=0,
+            window_frame=DesktopWindowFrame(x=0.0, y=0.0, width=float(w), height=float(h)),
+            backing_scale=2.0,
+            capture_scale=capture_scale or 1.0,
+            capture_ms=0.0,
+            encode_ms=0.0,
         )
 
     def click(self, request: DesktopClickRequest) -> DesktopActionResult:

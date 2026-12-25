@@ -7,11 +7,12 @@ from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 
 from hachi.core.errors import DesktopError
 
 _MAX_TEXT_BYTES = 512
+_MAX_PASTE_TEXT_BYTES = 16384
 
 
 class DesktopVisionError(DesktopError):
@@ -97,7 +98,7 @@ class DesktopObserveRequest:
     mode: Literal["on_demand", "warm_stream"] = "warm_stream"
     capture_scale: float | None = None
     image_format: Literal["png", "jpeg"] = "jpeg"
-    jpeg_quality: float = 0.80
+    jpeg_quality: float = 0.75
     max_dimension: int | None = 1280
     display_id: int | None = None
 
@@ -156,11 +157,20 @@ class DesktopStepProposal(BaseModel):
     to_y: float | None = None
     delta_x: int = 0
     delta_y: int = 0
-    text: Annotated[str | None, Field(max_length=_MAX_TEXT_BYTES)] = None
+    text: Annotated[str | None, Field(max_length=_MAX_PASTE_TEXT_BYTES)] = None
     combo: Annotated[str | None, Field(max_length=64)] = None
     candidates: Annotated[int, Field(ge=0)] = 1
     answer: Annotated[str, Field(max_length=256)] = ""
     reason: Annotated[str, Field(max_length=256)] = ""
+
+    @model_validator(mode="after")
+    def _enforce_action_text_budget(self) -> DesktopStepProposal:
+        if self.text is None:
+            return self
+        limit = _MAX_PASTE_TEXT_BYTES if self.action == "paste_text" else _MAX_TEXT_BYTES
+        if len(self.text.encode("utf-8")) > limit:
+            raise ValueError(f"Text for {self.action} exceeds the {limit}-byte UTF-8 limit.")
+        return self
 
 
 def picture_pixel_to_desktop_point(
@@ -311,6 +321,16 @@ class DesktopVisionTransport(Protocol):
         request: DesktopObserveRequest | None = None,
     ) -> DesktopVisionObservation:
         """Capture one full-display frame including Menu Bar and Dock."""
+
+    def rearm(
+        self,
+        *,
+        scope: Literal["window", "display"] = "window",
+        display_id: int | None = None,
+        capture_scale: float | None = None,
+        max_dimension: int | None = None,
+    ) -> DesktopVisionObservation:
+        """Issue a fresh one-use observation token without encoding an image to disk."""
 
     def click(self, request: DesktopClickRequest) -> DesktopActionResult:
         """Dispatch a verified Quartz mouse click."""

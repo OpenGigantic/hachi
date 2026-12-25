@@ -33,6 +33,7 @@ from hachi.core.devices import (
     InMemoryReceiptSink,
     inspect_desktop_region,
     launch_desktop_app,
+    recommend_settle_ms,
     require_risky_confirmation,
     run_desktop_action_batch,
     run_symbolic_hotkey,
@@ -275,7 +276,16 @@ def _dispatch_switch(
     except DesktopVisionError as exc:
         return _json_error(exc.code, exc.detail, receipt=_latest_receipt(session))
     payload: dict[str, object] = {"ok": True, **receipt_meta(receipt)}
-    post = _auto_capture(session, last_obs=last_obs, scope="window") if auto_observe else None
+    post = (
+        _auto_capture(
+            session,
+            last_obs=last_obs,
+            scope="window",
+            settle_ms=recommend_settle_ms("switch_window"),
+        )
+        if auto_observe
+        else None
+    )
     return _attach_post_frame(
         payload, post, inline_images=inline_images, summary=f"Switched to {match.owner}"
     )
@@ -440,7 +450,10 @@ def _dispatch_batch(
             session,
             observation=obs,
             steps=steps,
-            options=DesktopBatchOptions(auto_observe=auto_observe),
+            options=DesktopBatchOptions(
+                auto_observe=auto_observe,
+                settle_ms=recommend_settle_ms(steps[-1].action),
+            ),
         )
     except DesktopVisionError as exc:
         return _json_error(exc.code, exc.detail, receipt=_latest_receipt(session), session=session)
@@ -481,7 +494,16 @@ def _dispatch_observed_action(
     scope: Literal["window", "display"] = (
         "display" if session._target.kind == "desktop_display" else "window"
     )
-    post = _auto_capture(session, last_obs=last_obs, scope=scope) if auto_observe else None
+    post = (
+        _auto_capture(
+            session,
+            last_obs=last_obs,
+            scope=scope,
+            settle_ms=recommend_settle_ms(action),
+        )
+        if auto_observe
+        else None
+    )
     return _attach_post_frame(
         payload, post, inline_images=inline_images, summary=f"Executed desktop {action}"
     )

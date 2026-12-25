@@ -172,6 +172,31 @@ Zero-hint human workflows ran through Hachi's real `ExecutionLoop` with the Auro
 - Missing navigation keys and fuzzy app launch: `VisionInput.swift` adds `pageup`, `pagedown`, `home`, `end`, and `f1` through `f12`, and `VisionSession.swift` resolves friendly app prefixes across standard application roots and `~/Downloads`.
 - Takeover resume and high-risk confirmation: `VisionOverlay.swift` adds a `Resume Desktop Session` menu bar item, `DesktopApprovalScope.require_confirm_for_risky` enforces opt-in `desktop.confirmation_required` (`needs_approval` ADR-0011 receipts) on delete/send actions, and `recommend_reasoning_effort` escalates from `low` to `medium` on retries or dense repeated targets.
 
+## Phase 9: latency micro-optimizations
+
+### Desktop vision micro-optimizations
+
+Five bottlenecks in the native Swift helper and Python batching layer were eliminated and measured on Apple silicon (macOS 27.4, 2.0x Retina):
+
+- Lazy zero-copy `WarmWindowStream` (`VisionCapture.swift`): `stream(_:didOutputSampleBuffer:of:)` previously copied the full 4 to 16 MB BGRA pixel buffer 30 times per second even while idle, and `waitForFrame` polled with a 5 ms `Task.sleep` loop.
+  The stream now retains a zero-copy `CVPixelBuffer` reference (`SendablePixelBuffer`), materializes and caches a `CGImage` only when `latestFrame()` or a waiter requests it, and wakes `waitForFrame(afterSequence:timeoutMs:)` immediately through a `CheckedContinuation`.
+- Cache-first `ensureWarmDisplayStream` (`VisionSession.swift`): previously ran `SCShareableContent` XPC (`makeDisplayFilter`) on every `observeDisplay` call before checking if the warm stream already matched.
+  Checking the cached `warmStreamDisplay` first cut warm 1440 px full-display `observe_display` (JPEG q=0.75, n=15) to 8.26 ms wall p50 (0.00 ms capture p50, 4.62 ms encode p50).
+- Zero-encode intra-batch `rearm` (`VisionSession.swift::rearmObservation`, `VisionPeer.swift`, `_desktop_vision_transport.py`, `_desktop_vision_ops.py`): `run_desktop_action_batch` previously encoded and wrote a full JPEG to disk between every step in a batch even though no model sees intermediate frames.
+  Intermediate batch steps now issue a token-only `rearm` call that validates `DisplayFrameFence`, `SecureInputFocus`, and `PhysicalInputMonitor` in memory with 0 bytes encoded and 0 disk writes (3.20 ms wall p50, 5.34 ms p95, n=15).
+  `--native-checks` now verifies 19 deterministic checks including `rearmObservation` click dispatch.
+- Single-shot 16 KiB `paste_text` and tightened Quartz timings (`VisionInput.swift`, `_desktop_vision_protocol.py`, `_desktop_vision_transport.py`): `DesktopStepProposal` and `DesktopVisionPipeTransport` now keep `type_text` capped at 512 UTF-8 bytes while allowing `paste_text` up to 16,384 UTF-8 bytes (pipe frame limit raised to 64 KiB), eliminating multi-turn chunked pastes for long documents.
+  Quartz input micro-delays were tightened (`move` 3 ms, `click` 6 ms, `hotkey` 6 ms, `pasteText` 4 ms pre / 35 ms post) while preserving synchronous `NSPasteboard` restoration.
+- Adaptive settle budgets and thread-safe pipe I/O (`_desktop_vision_ops.py::recommend_settle_ms`, `desktop_tools.py`, `_desktop_vision_transport.py`): fixed 160 ms post-action settles were replaced with action-typed timeouts (50 ms for `type_text` and `paste_text`, 60 ms for `scroll`, 120 ms for `click` and `hotkey`, 140 ms for `switch_window`, 350 ms for `launch_app`), navigation JPEG quality defaults to 0.75 (2x Retina `desktop_inspect` remains 0.85), and `DesktopVisionPipeTransport._exchange` serializes pipe I/O with a `threading.RLock` so concurrent Aurora orb state updates from background speech threads never interleave with `ExecutionLoop` calls.
+
+### Measured phase 9 native micro-benchmarks (n=15)
+
+| Operation | Wall p50 (ms) | Capture p50 (ms) | Encode p50 (ms) | Payload |
+|:--|:--|--:|--:|--:|
+| Warm full-display `observe_display` (1440 px JPEG q=0.75) | 8.26 | 0.00 | 4.62 | 349.9 KB |
+| Zero-encode intra-batch `rearm` (display scope) | 3.20 | 0.00 | 0.00 | 0 B |
+| Warm window `warm_stream` (`--native-checks`, 956x704, n=30) | 0.00 (p95 0.26) | 0.00 | 10.41 (PNG) | in-memory |
+
 ## Remaining ship checklist
 
 - Wire `desktop_tools` and `AppleSpeechProvider` registration from `settings.toml` with a CLI/TUI launcher (`hachi desktop`).
