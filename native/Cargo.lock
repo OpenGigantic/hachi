@@ -11,6 +11,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hachi-og-parser"
+version = "0.0.0"
+
+[[package]]
 name = "hachi-turn-decision"
 version = "0.0.0"
 

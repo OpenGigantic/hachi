@@ -14,5 +14,5 @@ hachi-turn-decision = { path = "core" }
 pyo3 = { version = "=0.28.3", features = ["abi3-py311"] }
 
 [workspace]
-members = ["core"]
+members = ["core", "og_parser"]
 resolver = "2"
