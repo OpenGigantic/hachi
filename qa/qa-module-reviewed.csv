@@ -729,3 +729,4 @@ tests/unit/tools/test_numbers_beside_texts.py,Files & Workspace
 tests/unit/tools/test_spellings_in_inner_questions.py,Files & Workspace
 tests/unit/tools/test_groups_in_two_units.py,Files & Workspace
 tests/unit/tools/test_advice_for_times.py,Files & Workspace
+tests/unit/tools/test_a_quarter_or_a_time.py,Files & Workspace

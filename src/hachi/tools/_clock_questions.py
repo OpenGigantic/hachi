@@ -40,6 +40,10 @@ _IS_IN_HOURS = (
     "to_number gives hours for the times in {name}, so {time} is {hours} there. "
     "Write {number}{other}."
 )
+_CAN_BE_BOTH = (
+    "{name} has times, and {time} can be one of them or a number of hours. Write {better} for the "
+    "time, or {other} for {time} hours."
+)
 _HAS_ITS_FORM = (
     "The times in {name} are written like {cell}, and SQLite compares {time} with them in another "
     "way. Write {better} there, and each other time in the same form."
@@ -388,11 +392,26 @@ class _Times:
             if isinstance(mark.cell, str):
                 self._note(_HAS_ITS_FORM, column, time=written, better=like_the_cells)
             return clock
-        if not seems_a_clock(written):
+        if not seems_a_clock(written) and (not mark or clock == number):
             return number
-        other = f", or {like_the_cells} beside the column" if mark else ""
-        self._note(_IS_IN_HOURS, column, time=written, other=other, **_write_hours(clock))
+        self._note_other_hours(written, column, like_the_cells if mark else "")
         return clock
+
+    def _note_other_hours(self, written: str, column: Column, like_the_cells: str) -> None:
+        """Note that a number such as 10.09 is another time than ``10:09``.
+
+        Args:
+            written: The number.
+            column: The times that the question compares it with.
+            like_the_cells: The time in their form, or empty if the question has their hours.
+        """
+        if seems_a_clock(written):
+            hours = _write_hours(convert_clock(written, HOURS_FIRST) or 0)
+            other = like_the_cells and f", or {like_the_cells} beside the column"
+            self._note(_IS_IN_HOURS, column, time=written, other=other, **hours)
+        else:
+            other = self._write_like_the_cells(column, float(written))
+            self._note(_CAN_BE_BOTH, column, time=written, better=like_the_cells, other=other)
 
     def _note(self, message: str, column: Column, **parts: str) -> None:
         cell = self.examples[column.name]

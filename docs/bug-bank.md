@@ -10754,3 +10754,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: For such a time, the advice is `to_number('10:09', 'h:mm')`, which can't be read in two ways.
 - Avoid: Ask the question again with the advice in it, for every value that the advice can have.
 - Locked by: `tests/unit/tools/test_advice_for_times.py`.
+
+### BB-1015: The shift that began at 11.25 wasn't found
+
+- Symptom: `Von = 11.25` found the shift from 11.15 in a list of shifts, and not the one from 11.25.
+- Root cause: Beside a column of times, a number with .25 or .50 always counted as hours, so 11.25 was a quarter past eleven.
+- Fix: If the two meanings give different answers, the tool asks, and names the text for each of them.
+- Avoid: If a number can mean two things and the answers differ, don't choose one of them silently.
+- Locked by: `tests/unit/tools/test_a_quarter_or_a_time.py`.
