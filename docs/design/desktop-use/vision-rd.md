@@ -53,8 +53,38 @@ Both providers passed the live move-after-approval check (`vision.target_moved`,
 `--native-checks` passed all nine contract checks (zero canvas AX nodes, capture benchmark, 2x Retina and 1x scaling clicks, warm-stream repaint freshness, stale token replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, and simulated Screen Recording and PostEvent denial and revocation).
 `--permission-denied` verified `screen_recording_denied` on a fresh macOS bundle launch without changing system privacy settings.
 
+## Phase 2 R&D: format scaling, warm verification, and real macOS apps
+
+### Format and scale matrix on `warm_stream` (thinking off, n=4 per cell)
+
+Switching pre-dispatch patch checks and post-click visual readback to `warm_stream` (`latestFrame()` plus `waitForFrame(afterSequence:)`) cut `dispatch+verify` p50 from 102.18 ms to 30.95 ms (3.3x faster).
+
+| Format and scale | Resolution | Payload (KB) | Verified | Encode p50 (ms) | Proposal p50 (ms) | Dispatch and verify p50 (ms) | End-to-end p50 / p95 (ms) |
+|:--|:--|--:|:--|--:|--:|--:|--:|
+| `png` at 2.0x | 960x704 | 134.7 | 4/4 | 6.18 | 416.0 | 30.95 | 491.7 / 775.6 |
+| `png` at 1.0x | 480x352 | 52.2 | 4/4 | 1.87 | 500.8 | 41.48 | 548.0 / 571.6 |
+| `jpeg` (q=0.80) at 2.0x | 960x704 | 39.0 | 4/4 | 1.45 | 417.5 | 30.99 | 457.2 / 627.7 |
+| `jpeg` (q=0.80) at 1.0x | 480x352 | 16.7 | 4/4 | 0.64 | 417.9 | 41.81 | 467.0 / 562.8 |
+
+JPEG (q=0.80) at 1.0x cut frame payload by 8.1x (134.7 KB to 16.7 KB) and encode time by 9.7x (6.18 ms to 0.64 ms) with zero wrong-target clicks and the tightest end-to-end p95 (562.8 ms).
+
+### Shared control and input primitives
+
+`VisionInput.swift` adds stateful Quartz primitives (`click` left/right/double, `move`, `drag`, `scroll`, `type_text`, `hotkey`, `release`), `SecureInputFocus` protection (`IsSecureEventInputEnabled()` refusing keyboard injection with `secure_input_active`), and a listen-only `CGEvent` `PhysicalInputMonitor` that ignores synthetic events tagged with `0x48414348` and immediately releases held inputs and refuses queued actions with `user_interrupted` when physical human input arrives.
+`--native-checks` now verifies all 11 deterministic native checks, including `SecureInputFocus` and physical-input preemption.
+
+### Live multi-step trials on ordinary macOS apps (zero accessibility tree)
+
+Run with `bash tests/fixtures/desktop_use/vision/run_vision.sh --real-apps --provider sarvam --model deepseekv4.1-flash-1214 --image-format jpeg --capture-scale 1.0`:
+
+- TextEdit (`thinking=off`, 5 steps): visually clicked the editor area, selected all (`cmd+a`), typed `"Vision handoff check 2026"`, saved (`cmd+s`), and reported done.
+  Independent disk readback matched exact bytes (0.00 ms capture, 0.85 to 1.56 ms JPEG encode, 12.6 to 14.0 KB frames, 30.0 to 37.9 ms dispatch, 474 to 796 ms proposal).
+  An earlier run with `"Hachi"` triggered macOS TextEdit's default spelling autocorrect (`"Hachi"` to `"Sachi"`), confirming that production Cocoa text entry needs an autocorrect or paste-based guard similar to Skydive's `PeriodSubstitutionGuard`.
+- Calculator (`27 * 14`, pixel clicks only, zero keyboard shortcuts): with `thinking=off`, the model hit `2`, `7`, and `x` accurately but drifted by one vertical button row on the dense 5x4 circular keypad (`1` vs `4`, `=` vs `+`), detected the error visually, and cleared to retry.
+  With `--reasoning low` (`reasoning_effort: "low"`), the model completed `2 -> 7 -> x -> 1 -> 4 -> = -> 378` in 7 steps with zero missed clicks (0.00 ms capture, 0.83 to 1.63 ms JPEG encode, 23.2 to 24.5 KB frames, 22.5 to 29.4 ms Quartz dispatch, 530 to 2248 ms proposal), verified against independent clipboard readback (`378`).
+
 ## Next R&D priorities
 
-- Measure JPEG versus PNG and 1x logical versus 2x Retina capture to cut encode size and model proposal latency on full-sized app windows.
-- Switch pre-dispatch and post-action verification to `warm_stream` frames to bring dispatch and verification below 40 ms.
-- Add Skydive-style multi-action Quartz primitives (`drag`, `scroll`, `type_text`, `hotkey`, `release`), `SecureInputFocus` protection, and physical-input preemption, then test multi-step vision-only tasks on ordinary visible macOS apps.
+- Add a Cocoa text-substitution guard (or clipboard-preserving paste fallback) for non-dictionary identifiers in native text views.
+- Evaluate adaptive reasoning routing in DU-04: default `thinking=off` for coarse controls and keyboard flows, escalating to `reasoning_effort="low"` (or hybrid AX when available) on dense small-control grids.
+- Wire the verified vision and AX helpers behind Hachi's opt-in local desktop session (`DU-04`) with ADR-0011 action receipts.
