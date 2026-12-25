@@ -10213,3 +10213,27 @@ The agent pays far more attention to a comment beside the function than to a doc
   Whether a name stands for the column or the written date depends on the brackets of its `SELECT`.
 - Avoid: Check what a question does with the values that it makes itself, and not only with those of the file.
 - Locked by: `test_written_dates_are_not_sorted`, `test_written_dates_are_not_compared`, `test_the_last_written_date_is_not_asked_for`, `test_a_condition_beside_the_new_name_is_about_the_column`, `test_written_dates_can_be_shown_and_found`, and `test_the_advice_is_right_for_dates_that_have_that_form_in_the_file` in `tests/unit/tools/test_written_dates.py`.
+
+### BB-969: One mistyped price made versions of all prices
+
+- Symptom: In a column with `12.75`, `3.50`, `3.25`, and `1.234.50`, the largest price was `12.75`, and `SUM` counted the last one as 1.234 without a word.
+  A column `Oz` with ounces and a column `Step` with `0.5`, `0.25`, and `0.125` were sorted as places in a list.
+- Root cause: One cell with two points was enough for a column of codes, and `Oz` and `Step` counted as names for places.
+- Fix: Without a name for versions or places, at least half of the cells with a point need two of them, or the cells rise from place to place.
+  `Oz` and `Step` are no such names anymore, and cells below 1 only count as places in a list that goes on step by step.
+- Avoid: Don't let one cell decide about a column.
+- Locked by: `test_one_odd_cell_makes_no_versions` and `test_a_list_with_deeper_places_keeps_its_order` in `tests/unit/tools/test_dotted_numbers.py`.
+
+### BB-970: The newest version was compared as a text
+
+- Symptom: `HAVING MAX(version) >= '3.9'` left out the team with version 3.10, and `ORDER BY latest DESC` put 3.9 above it.
+  In 6,000 random questions about versions, 822 answers were wrong without a word.
+  `pos IN (1.10)` and `CASE pos WHEN 1.10` found the row of 1.1, and `CAST(version AS REAL)` made 3.1 of 3.10.
+- Root cause: The order by parts belongs to the column, and SQLite forgets it behind a function.
+  The check for numbers without quotes only knew the signs for comparing.
+- Fix: Hachi runs the question again with `COLLATE parts` behind each result that is sorted or compared.
+  If the answer is another one, the question is sent back with the place where that is missing.
+  Numbers without quotes are also found in `IN` and `CASE`, and `CAST` as a number where the order matters.
+- Avoid: If a column has a rule of its own, try it behind functions, new names, and inner `SELECT`.
+  An independent calculation on random questions finds what examples miss.
+- Locked by: `test_the_order_of_versions_is_kept`, `test_other_questions_about_versions_are_answered`, `test_a_version_is_no_number`, and `test_a_place_in_a_list_needs_quotes` in `tests/unit/tools/test_order_of_codes.py`.

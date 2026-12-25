@@ -87,7 +87,7 @@ def find_dates_out_of_order(sql: str, columns: Collection[str]) -> str:
     for each in read_written_dates(sql):
         if not _ENDS_WITH_THE_YEAR.match(each.form):
             continue
-        is_sorted = each.found.start() in starts or _compares(sql, *each.found.span())
+        is_sorted = each.found.start() in starts or is_put_in_order(sql, *each.found.span())
         if is_sorted or (each.name and _sorts_by_name(sql, each, columns)):
             earlier, later = (day.strftime(each.form) for day in (_EARLIER, _LATER))
             return _IS_OUT_OF_ORDER.format(
@@ -99,11 +99,11 @@ def find_dates_out_of_order(sql: str, columns: Collection[str]) -> str:
 def _sorts_by_name(sql: str, date: WrittenDate, columns: Collection[str]) -> bool:
     code = _TEXTS.sub(lambda text: "_" * len(text[0]), sql)
     return any(
-        _compares(code, *found.span()) and date.is_meant_at(found.start(), columns)
+        is_put_in_order(code, *found.span()) and date.is_meant_at(found.start(), columns)
         for found in re.finditer(write_pattern(date.name), code, re.IGNORECASE)
     )
 
 
-def _compares(sql: str, start: int, end: int) -> bool:
+def is_put_in_order(sql: str, start: int, end: int) -> bool:
     """Return whether the order matters for what is at a place in a question."""
     return bool(_IS_SORTED.search(sql[:start]) or _IS_COMPARED.match(sql, end))

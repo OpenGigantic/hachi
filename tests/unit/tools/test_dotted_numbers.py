@@ -90,3 +90,42 @@ def test_the_order_of_codes() -> None:
         assert compare_parts(one, other) < 0 < compare_parts(other, one), (one, other)
     assert compare_parts("1.1", "1.1") == 0
     assert compare_parts("1.1", "v1.1") != 0
+
+
+@pytest.mark.parametrize(
+    ("name", "cells", "order"),
+    [
+        ("Price", "12.75|3.50|1.234.50|3.25", None),
+        ("pH", "7.1|7.35|6.9.1|7.4", None),
+        ("Oz", "8.5|16.90|16.9|8.25", "8.25 / 8.5 / 16.9 / 16.9"),
+        ("Step", "0.5|0.25|0.125", "0.125 / 0.25 / 0.5"),
+        ("Item", "0.5|0.25|0.50", "0.25 / 0.5 / 0.5"),
+        ("weight", "1.8|1.9|1.10|1.11", "1.1 / 1.11 / 1.8 / 1.9"),
+    ],
+)
+def test_one_odd_cell_makes_no_versions(ask: Ask, name: str, cells: str, order: str | None) -> None:
+    """BB-969: with 1.234.50 among them, the prices were sorted as versions."""
+    table = f"id;{name}\n" + "".join(f"{n};{cell}\n" for n, cell in enumerate(cells.split("|")))
+    rows = ask(table, f"SELECT {name} FROM data ORDER BY {name}")
+
+    assert "sorted by their parts" not in rows
+    if order:
+        assert rows == order
+
+
+@pytest.mark.parametrize(
+    ("name", "cells"),
+    [
+        ("firmware", "1.2.3|1.9.1|1.10.0"),
+        ("x", "1.1|1.1.1|1.1.2|1.2"),
+        ("Item", "2.1|1.1.2|1.3|1.10"),
+        ("OZ", "01.01.0010|01.01.0020|01.02.0010"),
+        ("Pos", "0.1|0.2|0.3|0.4|0.5|0.6|0.7|0.8|0.9|0.10"),
+    ],
+)
+def test_a_list_with_deeper_places_keeps_its_order(ask: Ask, name: str, cells: str) -> None:
+    table = f"id;{name}\n" + "".join(f"{n};{cell}\n" for n, cell in enumerate(cells.split("|")))
+    rows = ask(table, f"SELECT {name} FROM data ORDER BY {name}").split(" / ")
+
+    assert sorted(rows) == sorted(cells.split("|"))
+    assert rows == sorted(rows, key=lambda cell: [int(part) for part in cell.split(".")])

@@ -15,7 +15,7 @@ _DOTTED = re.compile(
 _HAS_A_ZERO = re.compile(r"\.0[0-9]")  # 1.05 is a number, or sorted in both ways.
 _GROUPED = re.compile(r"[0-9]{1,3}(?:\.[0-9]{3})+")  # 1.200.000
 _PLACE = re.compile(
-    r"(?<![^\W\d_])(?:pos(?:ition)?s?|nr|no|ref|oz|lfd|wbs|item|step|task|section|chapter|clause|"
+    r"(?<![^\W\d_])(?:pos(?:ition)?s?|nr|no|ref|lfd|wbs|item|task|section|chapter|clause|"
     r"article|paragraph|kapitel|abschnitt|artikel|punkt|ziffer|gliederung|rule)(?![^\W\d_])|\u00a7",
     re.IGNORECASE,
 )
@@ -48,7 +48,9 @@ class DottedFinder:
         self._cells = 0
         self._last = ""
         self._texts: dict[float, str] = {}  # The first text for each number.
-        self._is_deep = False  # Whether there is one like 1.10.2.
+        self._deep_ones = 0  # Such as 1.10.2.
+        self._pointed_ones = 0
+        self._has_parts_of_one = False  # Whether there is one like 0.25.
         self._is_grouped = True  # Whether each point can divide thousands.
         self._has_letters = False
         self._has_others = False
@@ -75,7 +77,9 @@ class DottedFinder:
 
     def _add_number(self, cell: str) -> None:
         points = cell.count(".")
-        self._is_deep |= points > 1 and not _GROUPED.fullmatch(cell)
+        self._deep_ones += points > 1 and not _GROUPED.fullmatch(cell)
+        self._pointed_ones += points > 0
+        self._has_parts_of_one |= points == 1 and cell.startswith("0.")
         if points <= 1:
             self._has_twins |= self._texts.setdefault(float(cell), cell) != cell
         if self._last and self._rises:
@@ -97,12 +101,17 @@ class DottedFinder:
         if self._has_others or not self._cells:
             return is_version and has_points
         if is_version:
-            return has_points or self._is_deep or self._has_letters
+            return bool(has_points or self._deep_ones or self._has_letters)
         if self._has_letters or self._is_grouped:
             return False
         is_a_list = self._rises and self._falls
-        is_place = _names(_PLACE, name) and (is_a_list or self._has_twins)
-        return self._is_deep or is_place or (is_a_list and self._goes_by_steps)
+        has_its_order = (is_a_list or self._has_twins) and not self._has_parts_of_one
+        is_place = _names(_PLACE, name) and has_its_order
+        # One price like 1.234.50 among others is a mistake there.
+        are_deep = self._deep_ones * 2 >= self._pointed_ones or self._rises
+        is_deep = self._deep_ones > 0 and (are_deep or _names(_PLACE, name))
+        is_numbered = is_a_list and self._goes_by_steps and not _is_a_measure(name)
+        return is_deep or is_place or is_numbered
 
 
 def names_a_version(name: str) -> bool:
@@ -111,7 +120,11 @@ def names_a_version(name: str) -> bool:
 
 def _names(kind: re.Pattern[str], name: str) -> bool:
     """Return whether a column has that kind of codes by its name, and not a measure of them."""
-    return bool(kind.search(name)) and not _MEASURE.search(_NEXT_WORD.sub(" ", name).lower())
+    return bool(kind.search(name)) and not _is_a_measure(name)
+
+
+def _is_a_measure(name: str) -> bool:
+    return bool(_MEASURE.search(_NEXT_WORD.sub(" ", name).lower()))
 
 
 def _read_parts(cell: str) -> tuple[int, ...]:

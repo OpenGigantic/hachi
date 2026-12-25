@@ -13,14 +13,10 @@ from typing import TYPE_CHECKING
 
 from hachi.core.errors import HachiError
 from hachi.tools._amounts import AmountReader
+from hachi.tools._answer_checks import CHECKS
 from hachi.tools._compound_questions import find_compounds
-from hachi.tools._cut_dates import find_cut_dates
-from hachi.tools._date_questions import find_misread_dates
 from hachi.tools._dates import DateReader
-from hachi.tools._dates_for_sqlite import find_unread_dates
 from hachi.tools._dotted_numbers import compare_parts
-from hachi.tools._dropped_rests import find_dropped_rests
-from hachi.tools._empty_cells_first import find_empty_cells_first
 from hachi.tools._file_table import (
     choose_kind,
     find_tables,
@@ -30,19 +26,12 @@ from hachi.tools._file_table import (
     show_name,
     write_value,
 )
-from hachi.tools._last_days import find_early_ends
 from hachi.tools._line_questions import find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
-from hachi.tools._other_spellings import find_other_spellings
 from hachi.tools._question_mistakes import ASK_FOR_LESS, LINES, find_mistake
-from hachi.tools._second_answer import find_lost_values
-from hachi.tools._split_spellings import find_split_spellings
 from hachi.tools._stopped_clock import stop_the_clock
 from hachi.tools._text_functions import add_text_functions
-from hachi.tools._total_rows import find_total_rows
 from hachi.tools._unit_sums import only_adds_up
-from hachi.tools._words_among_dates import find_words_among_dates
-from hachi.tools._words_for_no_value import find_words_for_no_value
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
@@ -426,22 +415,8 @@ class _Desk:
 
     def compare_answers(self, finding: Finding) -> str:
         """Return what to change if SQLite compares amounts or dates letter by letter."""
-        checks = (
-            find_lost_values,
-            find_misread_dates,
-            find_cut_dates,
-            find_unread_dates,
-            find_words_among_dates,
-            find_empty_cells_first,
-            find_words_for_no_value,
-            find_early_ends,
-            find_dropped_rests,
-            find_other_spellings,
-            find_split_spellings,
-            find_total_rows,
-        )
         finding = replace(finding, sql=stop_the_clock(finding.sql, datetime.now(UTC)))
-        return next(filter(None, (self._compare(finding, find) for find in checks)), "")
+        return next(filter(None, (self._compare(finding, find) for find in CHECKS)), "")
 
     def _compare(self, finding: Finding, find: Check) -> str:
         """Return what one of the checks finds, or nothing if it takes too long."""

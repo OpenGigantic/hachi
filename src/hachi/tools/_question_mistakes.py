@@ -12,13 +12,13 @@ from hachi.tools._amount_conditions import (
 )
 from hachi.tools._amount_questions import find_wrong_amounts
 from hachi.tools._clock_questions import find_clock_as_number, find_time_without_quotes
-from hachi.tools._file_table import quote
+from hachi.tools._file_table import quote, show_name
 from hachi.tools._line_questions import find_split_table
 from hachi.tools._parts_of_amounts import find_cut_clock
 from hachi.tools._quoted_texts import read_quoted_texts
 from hachi.tools._truth_values import find_truth_value
 from hachi.tools._unit_sums import find_mixed_sum
-from hachi.tools._written_dates import find_dates_out_of_order
+from hachi.tools._written_dates import find_dates_out_of_order, is_put_in_order
 
 if TYPE_CHECKING:
     import sqlite3
@@ -54,6 +54,10 @@ _OTHER_NAME = (
 _NOT_IN_QUOTES = (
     "{name} has codes such as {code!r}, and for SQLite, {number} without quotes is a number, in "
     "which 1.1 and 1.10 are the same. Write it as a text: '{number}'."
+)
+_IS_NO_NUMBER = (
+    "{name} has codes, and as a number, 3.10 is 3.1, which is below 3.9. {name} alone is sorted "
+    "and compared by its parts. If its cells are numbers, use to_number({name})."
 )
 _TAKES_MODIFIERS = frozenset({"date", "time", "datetime", "julianday", "unixepoch"})
 _IN_PLACE_OF_A_CAST = {"DATE": "date(to_date(...))", "TIME": "time(to_date(...))"}
@@ -147,9 +151,17 @@ def _find_code_without_quotes(finding: Finding) -> str:
             if not column.is_code:
                 continue
             name, number = write_pattern(column.name), r"(?P<number>[0-9]+\.[0-9]+)(?![\w.])"
-            found = re.search(rf"{name}\s*(?:[<>=!]+|between)\s*{number}", code, re.IGNORECASE)
-            found = found or re.search(rf"{number}\s*[<>=!]+\s*{name}", code, re.IGNORECASE)
-            if found:
+            uses = (
+                rf"{name}\s*(?:[<>=!]+|between|(?:not\s+)?in\s*\((?:[^()]*,)?)\s*{number}",
+                rf"\bcase\s+{name}\s+(?:(?!\bend\b).)*?\bwhen\s+{number}",
+                rf"{number}\s*[<>=!]+\s*{name}",
+            )
+            cast = rf"\bcast\s*\(\s*{name}\s+as\s+(?:real|float|double|decimal|numeric)[^()]*\)"
+            for each in re.finditer(cast, code, re.IGNORECASE):
+                if is_put_in_order(code, *each.span()):
+                    return _IS_NO_NUMBER.format(name=show_name(column.name))
+            searches = (re.search(use, code, re.IGNORECASE | re.DOTALL) for use in uses)
+            if found := next(filter(None, searches), None):
                 return _NOT_IN_QUOTES.format(
                     name=column.name, code=column.dotted.example, number=found["number"]
                 )
