@@ -33,6 +33,7 @@ if TYPE_CHECKING:
         record_voice_usage,
         today_utc_str,
     )
+    from hachi.core.llm._multimodal import estimate_block_chars
     from hachi.core.llm._routing.capability import Capability
     from hachi.core.llm._routing.classifier import classify_turn_capability
     from hachi.core.llm._routing.descriptor import BUNDLED_MODEL_DEFAULTS, ModelDescriptor
@@ -61,6 +62,7 @@ _EXPORTS = {
     "record_background_usage": "_cost",
     "record_voice_usage": "_cost",
     "today_utc_str": "_cost",
+    "estimate_block_chars": "_multimodal",
     "tool_use_history_block": "_tool_call_metadata",
     "Capability": "_routing.capability",
     "classify_turn_capability": "_routing.classifier",
@@ -99,6 +101,7 @@ __all__ = [
     "clamp_nonnegative_cost_delta",
     "classify_turn_capability",
     "create_llm_client",
+    "estimate_block_chars",
     "record_background_usage",
     "record_voice_usage",
     "resolve_available_models",

@@ -23,6 +23,8 @@ final class PhysicalInputMonitor: @unchecked Sendable {
         var armed = false
         var interrupted = false
         var lastEscNs: UInt64 = 0
+        var lastSyntheticNs: UInt64 = 0
+        var lastSyntheticPoint: CGPoint?
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -59,6 +61,8 @@ final class PhysicalInputMonitor: @unchecked Sendable {
                        event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Escape)
                     {
                         monitor.recordEscapePress()
+                    } else if type == .mouseMoved {
+                        monitor.recordMouseMove(at: event.location)
                     } else {
                         monitor.recordPhysicalEvent()
                     }
@@ -127,6 +131,16 @@ final class PhysicalInputMonitor: @unchecked Sendable {
         }
     }
 
+    func noteSyntheticEvent(at point: CGPoint? = nil) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        state.withLock { s in
+            s.lastSyntheticNs = now
+            if let point {
+                s.lastSyntheticPoint = point
+            }
+        }
+    }
+
     func simulatePhysicalInput() {
         recordPhysicalEvent()
     }
@@ -151,11 +165,33 @@ final class PhysicalInputMonitor: @unchecked Sendable {
         }
     }
 
-    private func recordPhysicalEvent() {
+    private func recordMouseMove(at location: CGPoint) {
+        let now = DispatchTime.now().uptimeNanoseconds
         state.withLock { s in
-            if s.armed {
-                s.interrupted = true
+            guard s.armed else { return }
+            // Ignore macOS-synthesized follow-up mouseMoved events within 180 ms of our own
+            // posted events or sub-12 pt trackpad micro-jitter around our synthetic pointer.
+            if s.lastSyntheticNs > 0 && (now - s.lastSyntheticNs) < 180_000_000 {
+                return
             }
+            if let prev = s.lastSyntheticPoint {
+                let dist = hypot(location.x - prev.x, location.y - prev.y)
+                if dist < 12.0 {
+                    return
+                }
+            }
+            s.interrupted = true
+        }
+    }
+
+    private func recordPhysicalEvent() {
+        let now = DispatchTime.now().uptimeNanoseconds
+        state.withLock { s in
+            guard s.armed else { return }
+            if s.lastSyntheticNs > 0 && (now - s.lastSyntheticNs) < 120_000_000 {
+                return
+            }
+            s.interrupted = true
         }
     }
 }
@@ -167,6 +203,7 @@ final class StatefulQuartzExecutor {
     private var heldButton: CGMouseButton?
     private var heldPosition: CGPoint?
     private var heldModifiers: CGEventFlags = []
+    var onSyntheticEvent: ((CGPoint?) -> Void)?
 
     var hasHeldInput: Bool {
         heldButton != nil || !heldModifiers.isEmpty
@@ -198,7 +235,7 @@ final class StatefulQuartzExecutor {
             throw VisionRefusal.nativeError
         }
         move.post(tap: .cghidEventTap)
-        usleep(6_000)
+        usleep(3_000)
     }
 
     func click(at point: CGPoint, kind: MouseButtonKind = .left) throws {
@@ -219,12 +256,12 @@ final class StatefulQuartzExecutor {
             heldButton = button
             heldPosition = point
             down.post(tap: .cghidEventTap)
-            usleep(10_000)
+            usleep(6_000)
             up.post(tap: .cghidEventTap)
             heldButton = nil
             heldPosition = nil
             if clickNum < count {
-                usleep(25_000)
+                usleep(20_000)
             }
         }
     }
@@ -385,10 +422,10 @@ final class StatefulQuartzExecutor {
         guard pb.setString(text, forType: .string) else {
             throw VisionRefusal.nativeError
         }
-        usleep(12_000)
+        usleep(4_000)
         try hotkey("cmd+v", isSecureInput: isSecureInput, isInterrupted: isInterrupted)
         // Give the target app time to read NSPasteboard before restoring the user's clipboard.
-        usleep(65_000)
+        usleep(35_000)
     }
 
     func hotkey(
@@ -418,9 +455,9 @@ final class StatefulQuartzExecutor {
         stamp(up)
         heldModifiers = parsed.modifiers
         down.post(tap: .cghidEventTap)
-        usleep(12_000)
+        usleep(6_000)
         up.post(tap: .cghidEventTap)
-        usleep(12_000)
+        usleep(6_000)
     }
 
     private func makeMouseEvent(type: CGEventType, at point: CGPoint, button: CGMouseButton) -> CGEvent? {
@@ -432,12 +469,13 @@ final class StatefulQuartzExecutor {
         ) else {
             return nil
         }
-        stamp(ev)
+        stamp(ev, at: point)
         return ev
     }
 
-    private func stamp(_ event: CGEvent) {
+    private func stamp(_ event: CGEvent, at point: CGPoint? = nil) {
         event.setIntegerValueField(.eventSourceUserData, value: hachiSyntheticEventTag)
+        onSyntheticEvent?(point)
     }
 }
 
@@ -491,6 +529,13 @@ private func ansiKeyCode(for token: String) -> CGKeyCode? {
         "escape": CGKeyCode(kVK_Escape), "esc": CGKeyCode(kVK_Escape),
         "left": CGKeyCode(kVK_LeftArrow), "right": CGKeyCode(kVK_RightArrow),
         "up": CGKeyCode(kVK_UpArrow), "down": CGKeyCode(kVK_DownArrow),
+        "pageup": CGKeyCode(kVK_PageUp), "page_up": CGKeyCode(kVK_PageUp),
+        "pagedown": CGKeyCode(kVK_PageDown), "page_down": CGKeyCode(kVK_PageDown),
+        "home": CGKeyCode(kVK_Home), "end": CGKeyCode(kVK_End),
+        "f1": CGKeyCode(kVK_F1), "f2": CGKeyCode(kVK_F2), "f3": CGKeyCode(kVK_F3),
+        "f4": CGKeyCode(kVK_F4), "f5": CGKeyCode(kVK_F5), "f6": CGKeyCode(kVK_F6),
+        "f7": CGKeyCode(kVK_F7), "f8": CGKeyCode(kVK_F8), "f9": CGKeyCode(kVK_F9),
+        "f10": CGKeyCode(kVK_F10), "f11": CGKeyCode(kVK_F11), "f12": CGKeyCode(kVK_F12),
         "-": CGKeyCode(kVK_ANSI_Minus), "=": CGKeyCode(kVK_ANSI_Equal),
         ".": CGKeyCode(kVK_ANSI_Period), ",": CGKeyCode(kVK_ANSI_Comma),
         "/": CGKeyCode(kVK_ANSI_Slash),

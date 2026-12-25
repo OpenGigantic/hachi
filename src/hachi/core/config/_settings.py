@@ -320,13 +320,22 @@ class VoiceSettings(BaseModel):
     # Provider selection. "openai" = OpenAI-compatible /audio endpoints (default,
     # back-compat; covers OpenAI Whisper/TTS and self-hosted compatible servers);
     # "elevenlabs" = ElevenLabs TTS.
-    stt_provider: Literal["openai"] = "openai"
-    tts_provider: Literal["openai", "elevenlabs"] = "openai"
+    stt_provider: Literal["openai", "apple"] = "openai"
+    tts_provider: Literal["openai", "elevenlabs", "piper"] = "openai"
     # ElevenLabs (TTS only), used when ``tts_provider == "elevenlabs"``.
     elevenlabs_api_key_env: str | None = None
     elevenlabs_voice_id: str | None = None
     # ElevenLabs model id. Defaults to eleven_turbo_v2_5 (low-latency, high quality).
     elevenlabs_model: str = "eleven_turbo_v2_5"
+    # Local on-device macOS Apple SpeechAnalyzer (STT) and Piper neural TTS (Jarvis).
+    apple_helper_path: str | None = None
+    apple_locale: str = "en_US"
+    apple_wake_word: str = "hachi"
+    piper_bin: str | None = None
+    piper_model: str | None = None
+    piper_config: str | None = None
+    piper_length_scale: float = 1.035
+    jarvis_inline_narration: bool = False
 
 
 class RoutingSettings(BaseModel):
@@ -462,6 +471,22 @@ class LocaleSettings(BaseModel):
     timezone: str | None = None
 
 
+class DesktopSettings(BaseModel):
+    """Optional ``[desktop]`` config section for opt-in macOS vision automation."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    enabled: bool = False
+    helper_path: str | None = None
+    allow_full_display: bool = False
+    approved_owners: list[str] = Field(default_factory=list)
+    require_confirm_for_risky: bool = True
+    show_overlay: bool = True
+    show_orb: bool = True
+    max_actions: int = 40
+    inline_images: bool = True
+
+
 class RuntimeSettings(BaseModel):
     """Optional ``[runtime]`` config section for engine backend selection."""
 
@@ -510,6 +535,8 @@ class ResolvedConfig(BaseModel):
     files: FileSettings = Field(default_factory=FileSettings)
     # Optional [retention] section; absent = conservative defaults (see RetentionSettings).
     retention: RetentionSettings = Field(default_factory=RetentionSettings)
+    # Optional [desktop] section; absent = desktop tools stay disabled (opt-in).
+    desktop: DesktopSettings = Field(default_factory=DesktopSettings)
     # Optional [runtime] section; absent = pure-Python turn-decision backend.
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
     # [mcp_servers.<name>] sections: Model Context Protocol servers registered via the

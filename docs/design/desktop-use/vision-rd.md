@@ -102,8 +102,135 @@ All trials ran with Sarvam `deepseekv4.1-flash-1214`, `warm_stream`, `jpeg` (`ma
 - Godot Engine (`main.tscn - DQ HD-2D Demo - Godot Engine`, 1295x859 custom canvas editor, `thinking=off`): first-shot hit on the top-right Run Project Play triangle at `(1084, 20)` (0.00 ms capture, 3.16 ms encode, 124.3 KB, 1103.6 ms proposal, 40.54 ms dispatch), spawning distinct foreground game window `DQ HD-2D Demo (DEBUG)` (`749x438`).
   Independent window listing verified both editor and game windows stayed alive at T+5s and T+15s and left the game open.
 
-## Next R&D priorities
+## Phase 4 (DU-04): opt-in Hachi engine integration
 
-- Promote the verified Swift helper and versioned JSONL protocol into `src/hachi/core/devices/` (`DU-04`) with strict mypy and ADR-0011 action receipts.
-- Unify Accessibility (`DU-01A`), Vision (`DU-03`), and Hybrid modes behind one opt-in local desktop session compatible with the Rust core migration.
-- Record native binary packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006) and connect Hachi's push-to-talk speech interface (`DU-02`).
+The verified vision protocol, approval scope, and ADR-0011 action-receipt pipeline now live in `src/hachi/core/devices/`:
+
+- `src/hachi/core/errors.py`: adds `DesktopError(HachiError)` domain base.
+- `src/hachi/core/devices/_desktop_receipts.py`: frozen ADR-0011 receipt models (`DesktopActionReceipt`, `DesktopApprovalScope`, `DesktopControlMode`, `ReceiptSink`, `InMemoryReceiptSink`) with `redact_secrets` scrubbing and SHA-256 canonical input hashing (never storing raw screenshots or typed text).
+- `src/hachi/core/devices/_desktop_vision_protocol.py`: strict Pydantic v2 wire models, `picture_pixel_to_desktop_point`, `parse_desktop_step_proposal`, `DesktopVisionTransport` protocol, and synchronous `DesktopVisionPipeTransport`.
+- `src/hachi/core/devices/_desktop_vision.py`: `DesktopVisionSession` enforcing per-session app allowlists, keyboard/paste policy toggles, action budgets, `stop()` invalidation, automatic temporary frame cleanup, and one ADR-0011 receipt per side-effecting action (zero receipts on read-only calls).
+
+All three modules pass strict mypy (`mypy-strict-gate.ini`), stay under the 600-line limit with zero ruff complexity findings, and are exported lazily through `hachi.core.devices`.
+
+## Phase 5: full-display capture and opt-in agent tools
+
+- `VisionCapture.swift`, `VisionSession.swift`, and `VisionPeer.swift` now support full-display `ScreenCaptureKit` capture (`SCContentFilter(display:excludingApplications:exceptingWindows:)` excluding our helper overlay PID) via `list_displays`, `observe_display`, and `--pipe --desktop`, sharing the same `WarmWindowStream`, `DisplayFrameFence`, `SecureInputFocus`, and `PhysicalInputMonitor` guardrails.
+  `--native-checks` now verifies 14 deterministic checks including full-display `warm_stream` capture.
+- `src/hachi/core/devices/_desktop_vision_transport.py` separates `DesktopVisionPipeTransport` from `_desktop_vision_protocol.py` so every core device module stays well below the 600-line limit with zero complexity findings.
+- `DesktopApprovalScope.allow_full_display` defaults to `False`, requiring explicit opt-in before `DesktopVisionSession.observe_display` can capture the whole screen.
+- `src/hachi/tools/desktop_tools.py` exposes four opt-in `ToolRegistry` tools (`desktop_list_windows`, `desktop_observe`, `desktop_act`, `desktop_stop`), blocked in `sandbox` tier and returning structured JSON with ADR-0011 receipt ids.
+
+## Phase 6: true reasoning execution inside Hachi's ExecutionLoop
+
+### Engine and native upgrades
+
+- `src/hachi/core/llm/_multimodal.py`: preserves canonical base64 `image` blocks inside `tool_result` for `OpenAICompatibleClient`, adds optional `reasoning_effort` and `thinking` request flags, and caps `estimate_block_chars` for base64 images so `MemoryManager` does not trigger false compaction on visual turns.
+- `src/hachi/core/agent/_image_window.py`: keeps only the latest two image blocks when building each outgoing `ExecutionLoop` request while leaving persisted history untouched.
+- `VisionSession.swift` and `VisionPeer.swift`: add `launch_app` (`NSWorkspace`), native 2x Retina `inspect_region` crops with direct sub-region click mapping, `wait` settle semantics, and `symbolic_hotkey` navigation.
+  `--native-checks` now verifies 16 deterministic checks.
+- `src/hachi/core/devices/_desktop_vision_ops.py` and `src/hachi/tools/desktop_tools.py`: add opt-in `inline_images=True` (`ToolResultBlocks`), `desktop_inspect`, `launch_app`, `symbolic_hotkey`, `wait`, default center coordinates for `scroll`, and ordered fail-fast `actions` batches with settled post-batch frame capture.
+
+### Measured before vs after on cold-desktop calculator (zero hints)
+
+Goal: `"Open the macOS Calculator app, compute 27 * 14 by clicking its on-screen buttons, and tell me the displayed result."`
+
+| Run | Mode | Result | Turns | Elapsed (s) | Input tokens |
+|:--|:--|:--|--:|--:|--:|
+| Step 1 baseline | `thinking=off`, single-step, no eviction | Timeout after `=` | 26 | 41.76 | 220,697 |
+| Step 1 baseline | `reasoning_effort=low`, `max_tokens=1024` | Truncated at step 13 | 13 | 24.67 | 60,908 |
+| Phase 6 `ExecutionLoop` | `reasoning_effort=low`, batches + N=2 eviction | Exact `378` (8 receipts) | 4 | 6.95 | 3,304 |
+
+Phase 6 cut cold-desktop latency by 6.0x (41.76 s to 6.95 s), turns by 6.5x (26 to 4), and input tokens by 66.8x (220,697 to 3,304) with zero missed clicks.
+
+## Phase 7: on-device speech and menu bar orb
+
+- `VisionSpeech.swift`: ports JARVIS's `swabble-jarvis.patch` `UtteranceController` onto Apple's macOS 26 `Speech.framework` (`AVAudioEngine` -> `SpeechAnalyzer` + `SpeechTranscriber`) with wake-word latching, multi-chunk accumulation, silence endpointing, validity filtering, and in-memory NDJSON echo gating (eliminating stale state-file polling).
+  A single shared `AVAudioEngine` tap feeds both speech recognition and live RMS mic levels.
+- `VisionOverlay.swift`: adds a non-activating draggable Aurora orb panel (`idle | heard | thinking | acting | speaking | stopped`) with live transcript caption pill and native macOS menu bar `NSStatusItem` inside the helper PID so `ScreenCaptureKit` and occlusion checks automatically exclude it without stealing focus.
+  `--native-checks` now verifies 18 deterministic checks.
+- `src/hachi/core/devices/_apple_speech.py` and `src/hachi/core/providers/_apple_speech_provider.py`: expose on-device offline file transcription (`AppleSpeechProvider` implementing `SpeechProvider`) and live wake-word / push-to-talk NDJSON events (`AppleSpeechListener`) strictly decoupled from `DesktopVisionSession`.
+
+## Phase 8: live multi-app evaluation and defect hardening
+
+Zero-hint human workflows ran through Hachi's real `ExecutionLoop` with the Aurora orb active and `reasoning_effort="low"` across nine macOS apps (zero Accessibility tree):
+
+| Workflow | Result | Turns | Elapsed (s) | Input tokens |
+|:--|:--|--:|--:|--:|
+| Chrome Wikipedia (`Voyager 1`) -> TextEdit memo | Pass (disk verified) | 9 | 11.65 | 13,089 |
+| System Settings (`General -> About`) | Pass (0 failed receipts) | 4 | 6.33 | 9,989 |
+| Spotify (search and play `Interstellar`) | Pass (`Cornfield Chase`) | 11 | 19.65 | 16,892 |
+| Safari -> `web.whatsapp.com` (read-only) | Pass (zero chat clicks) | 6 | 16.86 | 7,281 |
+| Godot Engine (cold -> Project Manager -> Editor -> Run) | Pass (`DQ HD-2D Demo`) | 10 | 16.31 | 11,846 |
+| 3-app invoice (`Preview -> Calculator -> TextEdit`) | Pass (disk verified, 0 failed) | 15 | 20.17 | 27,229 |
+
+### Observed defects fixed in phase 8
+
+- Post-launch window animation race (`BB-361`): `VisionSession.launchApp` now waits for two consecutive matching `CGWindowBounds` samples (up to 650 ms), and `desktop_tools._dispatch_launch` waits 350 ms before auto-capturing so macOS open/resize animations do not trip `DisplayFrameFence` on turn 2.
+- Multi-window app raise (`BB-362`): `VisionSession.switchTarget` now calls `raiseAXWindowMatchingBounds` (`kAXMainAttribute` + `kAXRaiseAction`) so switching to a specific `window_id` in multi-window apps like TextEdit or Chrome raises that exact window.
+- Child-window spawn turn loss: `desktop_tools._json_error` attaches up to six `visible_windows` entries whenever `desktop.wrong_window` fires so the agent switches directly to newly spawned editor/sheet windows without an extra `desktop_list_windows` turn.
+- Missing navigation keys and fuzzy app launch: `VisionInput.swift` adds `pageup`, `pagedown`, `home`, `end`, and `f1` through `f12`, and `VisionSession.swift` resolves friendly app prefixes across standard application roots and `~/Downloads`.
+- Takeover resume and high-risk confirmation: `VisionOverlay.swift` adds a `Resume Desktop Session` menu bar item, `DesktopApprovalScope.require_confirm_for_risky` enforces opt-in `desktop.confirmation_required` (`needs_approval` ADR-0011 receipts) on delete/send actions, and `recommend_reasoning_effort` escalates from `low` to `medium` on retries or dense repeated targets.
+
+## Phase 9: latency micro-optimizations and voice companion
+
+### Desktop vision micro-optimizations
+
+Five bottlenecks in the native Swift helper and Python batching layer were eliminated and measured on Apple silicon (macOS 27.4, 2.0x Retina):
+
+- Lazy zero-copy `WarmWindowStream` (`VisionCapture.swift`): `stream(_:didOutputSampleBuffer:of:)` previously copied the full 4 to 16 MB BGRA pixel buffer 30 times per second even while idle, and `waitForFrame` polled with a 5 ms `Task.sleep` loop.
+  The stream now retains a zero-copy `CVPixelBuffer` reference (`SendablePixelBuffer`), materializes and caches a `CGImage` only when `latestFrame()` or a waiter requests it, and wakes `waitForFrame(afterSequence:timeoutMs:)` immediately through a `CheckedContinuation`.
+- Cache-first `ensureWarmDisplayStream` (`VisionSession.swift`): previously ran `SCShareableContent` XPC (`makeDisplayFilter`) on every `observeDisplay` call before checking if the warm stream already matched.
+  Checking the cached `warmStreamDisplay` first cut warm 1440 px full-display `observe_display` (JPEG q=0.75, n=15) to 8.26 ms wall p50 (0.00 ms capture p50, 4.62 ms encode p50).
+- Zero-encode intra-batch `rearm` (`VisionSession.swift::rearmObservation`, `VisionPeer.swift`, `_desktop_vision_transport.py`, `_desktop_vision_ops.py`): `run_desktop_action_batch` previously encoded and wrote a full JPEG to disk between every step in a batch even though no model sees intermediate frames.
+  Intermediate batch steps now issue a token-only `rearm` call that validates `DisplayFrameFence`, `SecureInputFocus`, and `PhysicalInputMonitor` in memory with 0 bytes encoded and 0 disk writes (3.20 ms wall p50, 5.34 ms p95, n=15).
+  `--native-checks` now verifies 19 deterministic checks including `rearmObservation` click dispatch.
+- Single-shot 16 KiB `paste_text` and tightened Quartz timings (`VisionInput.swift`, `_desktop_vision_protocol.py`, `_desktop_vision_transport.py`): `DesktopStepProposal` and `DesktopVisionPipeTransport` now keep `type_text` capped at 512 UTF-8 bytes while allowing `paste_text` up to 16,384 UTF-8 bytes (pipe frame limit raised to 64 KiB), eliminating multi-turn chunked pastes for long documents.
+  Quartz input micro-delays were tightened (`move` 3 ms, `click` 6 ms, `hotkey` 6 ms, `pasteText` 4 ms pre / 35 ms post) while preserving synchronous `NSPasteboard` restoration.
+- Adaptive settle budgets and thread-safe pipe I/O (`_desktop_vision_ops.py::recommend_settle_ms`, `desktop_tools.py`, `_desktop_vision_transport.py`): fixed 160 ms post-action settles were replaced with action-typed timeouts (50 ms for `type_text` and `paste_text`, 60 ms for `scroll`, 120 ms for `click` and `hotkey`, 140 ms for `switch_window`, 350 ms for `launch_app`), navigation JPEG quality defaults to 0.75 (2x Retina `desktop_inspect` remains 0.85), and `DesktopVisionPipeTransport._exchange` serializes pipe I/O with a `threading.RLock` so concurrent Aurora orb state updates from background speech threads never interleave with `ExecutionLoop` calls.
+
+### Measured phase 9 native micro-benchmarks (n=15)
+
+| Operation | Wall p50 (ms) | Capture p50 (ms) | Encode p50 (ms) | Payload |
+|:--|:--|--:|--:|--:|
+| Warm full-display `observe_display` (1440 px JPEG q=0.75) | 8.26 | 0.00 | 4.62 | 349.9 KB |
+| Zero-encode intra-batch `rearm` (display scope) | 3.20 | 0.00 | 0.00 | 0 B |
+| Warm window `warm_stream` (`--native-checks`, 956x704, n=30) | 0.00 (p95 0.26) | 0.00 | 10.41 (PNG) | in-memory |
+
+### Decoupled local neural voice companion
+
+Jarvis voice output stays independent of `DesktopVisionSession` and plugs into Hachi's existing `SpeechProvider` interface:
+
+- `src/hachi/core/devices/_piper_speech.py`: provides `PiperSpeechConfig` (resolved via `HACHI_PIPER_BIN`, `HACHI_PIPER_MODEL`, `HACHI_PIPER_CONFIG`, and `HACHI_PIPER_LENGTH_SCALE`), `PiperSpeechSynthesizer` (warm resident `piper -m <model> -d <tempdir>` worker keeping the ONNX model loaded in memory across utterances), `JarvisVoiceCompanion` (owned single-worker non-blocking inline narrator with `barge_in()`, `wait_until_quiet()`, and `on_state_change` callbacks for Aurora orb / Swabble echo-gating), plus `drain_steering_notes` and `format_steering_directive` for injecting live spoken user guidance between `ExecutionLoop` turns.
+- `src/hachi/core/providers/_piper_speech_provider.py`: exposes `PiperSpeechProvider` implementing `SpeechProvider` (`Capability.TEXT_TO_SPEECH`) with `resilient_call` and `HealthRecorder`.
+
+Default cadence matches `jarvis-rs` (`en_GB-jarvis-medium.onnx` from `jgkawell/jarvis` with `length_scale=1.035`, `noise_scale=0.667`, `noise_w_scale=0.8`, `sentence_silence=0.24`).
+Measured on-device synthesis latency with the `jgkawell/jarvis` Piper ONNX models on Apple silicon:
+
+| Voice model (`jgkawell/jarvis`) | Model size | Cold first utterance (ms) | Warm utterance (ms) |
+|:--|:--|--:|--:|
+| `jarvis-medium.onnx` (recommended for inline narration) | 61 MB | 415.0 | 37.6 |
+| `jarvis-high.onnx` (highest vocal fidelity) | 109 MB | 639.8 | 291.5 |
+
+Download the authentic Jarvis voice models from Hugging Face (`jgkawell/jarvis`) and point Hachi at them via environment settings:
+
+```bash
+mkdir -p ~/.hachi/voices/jarvis
+curl -fsSL "https://huggingface.co/jgkawell/jarvis/resolve/main/en/en_GB/jarvis/medium/jarvis-medium.onnx" -o ~/.hachi/voices/jarvis/jarvis-medium.onnx
+curl -fsSL "https://huggingface.co/jgkawell/jarvis/resolve/main/en/en_GB/jarvis/medium/jarvis-medium.onnx.json" -o ~/.hachi/voices/jarvis/jarvis-medium.onnx.json
+export HACHI_PIPER_BIN="$(which piper)"
+export HACHI_PIPER_MODEL="$HOME/.hachi/voices/jarvis/jarvis-medium.onnx"
+```
+
+## Phase 10: product wiring, CLI launcher, and helper packaging
+
+- `src/hachi/core/config/_settings.py` and `settings.example.toml`: add opt-in `[desktop]` (`DesktopSettings`) and local `[voice]` (`apple` STT and `piper` TTS with `jarvis-rs` cadence defaults).
+- `src/hachi/core/providers/_local_speech_factory.py` and `src/hachi/core/providers/speech.py`: wire `build_stt_provider` (`"apple"` -> `AppleSpeechProvider`) and `build_tts_provider` (`"piper"` -> `PiperSpeechProvider`).
+- `src/hachi/core/devices/_desktop_helper_runtime.py`: resolves the signed helper bundle in deterministic order (`[desktop].helper_path` -> `HACHI_DESKTOP_HELPER` -> `<data_dir>/bin/Hachi Desktop Helper.app` -> `PATH`) and probes macOS Screen Recording TCC plus local speech readiness.
+- `src/hachi/cli/commands/desktop.py` and `src/hachi/cli/commands/diagnostics.py`: expose `hachi desktop status`, `hachi desktop run "<goal>"` (with `--app`, `--full-display`, `--orb`, `--jarvis`, `--confirm-risky`), and `desktop_and_voice` TCC checks in `hachi doctor`.
+- `docs/architecture/adr/0013-macos-desktop-vision-helper-packaging.md`: records the separate signed/notarized `.app` bundle packaging decision (DU-05).
+
+## Remaining ship checklist
+
+- Provision Developer ID signing and notarization credentials in CI for `Hachi Desktop Helper.app` releases (ADR-0013).
+- Evaluate optional `IOHIDPostEvent` relative mouse injection if 3D pointer-locked apps enter scope.

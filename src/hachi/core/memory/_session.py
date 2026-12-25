@@ -760,9 +760,11 @@ class MemoryManager(HistoryRewindMixin):
             if isinstance(msg.content, str):
                 total_chars += len(msg.content)
             elif isinstance(msg.content, list):
+                from hachi.core.llm import estimate_block_chars
+
                 for block in msg.content:
                     if isinstance(block, dict):
-                        total_chars += len(str(block))
+                        total_chars += estimate_block_chars(block)
         return total_chars // 4
 
     def clear_stale_tool_results(self, keep_recent_messages: int = 6, min_chars: int = 600) -> int:

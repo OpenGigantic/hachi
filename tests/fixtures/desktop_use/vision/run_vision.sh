@@ -17,6 +17,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key><string>desktop-use-vision</string>
     <key>CFBundleName</key><string>Hachi Vision Fixture</string>
     <key>CFBundlePackageType</key><string>APPL</string>
+    <key>NSMicrophoneUsageDescription</key><string>Hachi listens for your wake word and voice commands on-device.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Hachi transcribes your voice commands locally with Apple Speech.</string>
 </dict>
 </plist>
 PLIST
@@ -27,6 +29,7 @@ xcrun swiftc -warnings-as-errors -parse-as-library \
     "$vision_dir/VisionCapture.swift" \
     "$vision_dir/VisionInput.swift" \
     "$vision_dir/VisionOverlay.swift" \
+    "$vision_dir/VisionSpeech.swift" \
     "$vision_dir/VisionSession.swift" \
     "$vision_dir/VisionPeer.swift" \
     -o "$app/Contents/MacOS/desktop-use-vision"

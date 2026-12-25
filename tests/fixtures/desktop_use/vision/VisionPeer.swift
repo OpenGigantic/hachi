@@ -26,7 +26,17 @@ private struct PipeRequest: Decodable {
     let mutation: String?
     let pid: Int32?
     let windowId: UInt32?
+    let displayId: UInt32?
     let ownerContains: String?
+    let width: Double?
+    let height: Double?
+    let app: String?
+    let timeoutMs: Int?
+    let name: String?
+    let state: String?
+    let caption: String?
+    let micLevel: Double?
+    let scope: String?
 }
 
 private struct PipeErrorReply: Encodable {
@@ -89,6 +99,28 @@ private struct WindowListReply: Encodable {
     let windows: [WindowSummary]
 }
 
+private struct DisplayListReply: Encodable {
+    let v = 1
+    let displays: [DisplaySummary]
+}
+
+private struct PipeLaunchReply: Encodable {
+    let v = 1
+    let window: WindowSummary
+}
+
+private struct PipeWaitReply: Encodable {
+    let v = 1
+    let changed: Bool
+    let elapsedMs: Double
+}
+
+private struct PipeTranscribeReply: Encodable {
+    let v = 1
+    let text: String
+    let latencyMs: Double
+}
+
 @main
 @MainActor
 struct VisionPeer {
@@ -119,6 +151,8 @@ struct VisionPeer {
         let targetPID = argValue("--target-pid", in: args).flatMap { pid_t($0) }
         let targetWindowID = argValue("--target-window-id", in: args).flatMap { UInt32($0) }
         let enableOverlay = args.contains("--overlay")
+        let enableOrb = args.contains("--orb")
+        let desktopMode = args.contains("--desktop")
 
         do {
             if args.contains("--pipe") {
@@ -126,8 +160,31 @@ struct VisionPeer {
                     scratchDir: scratchDir,
                     targetPID: targetPID,
                     targetWindowID: targetWindowID,
-                    enableOverlay: enableOverlay
+                    enableOverlay: enableOverlay,
+                    enableOrb: enableOrb,
+                    desktopMode: desktopMode
                 )
+            } else if args.contains("--speech-pipe") {
+                let wakeWord = argValue("--wake-word", in: args) ?? "hachi"
+                let wakeEnabled = !args.contains("--no-wake")
+                let locale = argValue("--locale", in: args) ?? "en_US"
+                try await serveSpeechPipe(
+                    wakeWord: wakeWord,
+                    wakeEnabled: wakeEnabled,
+                    locale: locale,
+                    enableOrb: enableOrb
+                )
+            } else if let filePath = argValue("--transcribe-file", in: args) {
+                let locale = argValue("--locale", in: args) ?? "en_US"
+                do {
+                    let (text, latencyMs) = try await transcribeAudioFileOnDevice(
+                        path: filePath,
+                        localeIdentifier: locale
+                    )
+                    writeJSONLine(PipeTranscribeReply(text: text, latencyMs: latencyMs))
+                } catch let err as SpeechPipeError {
+                    writeJSONLine(PipeErrorReply(error: err.rawValue))
+                }
             } else if args.contains("--list-windows") {
                 let filter = argValue("--owner", in: args)
                 writeJSONLine(WindowListReply(windows: listVisibleAppWindows(ownerContains: filter)))
@@ -534,15 +591,243 @@ struct VisionPeer {
         let restored = pb.string(forType: .string)
         try require(restored == sentinel, "pasteText did not restore NSPasteboard (got \(restored ?? "nil")).")
 
+        // 14. Verify full-display ScreenCaptureKit capture (excluding our own overlay PID).
+        let displays = listActiveDisplays()
+        try require(!displays.isEmpty, "Expected at least one active macOS display.")
+        let dispObs = try await session.observeDisplay(
+            mode: .warmStream,
+            displayID: displays[0].displayId,
+            captureScale: 1.0,
+            imageFormat: .jpeg,
+            maxDimension: 1280
+        )
+        try require(
+            dispObs.imageWidth > 0 && dispObs.imageHeight > 0 && dispObs.imageBytes > 0,
+            "Full-display observation produced an empty frame."
+        )
+        try? FileManager.default.removeItem(atPath: dispObs.imagePath)
+
+        // 15. Verify high-res Retina inspectRegion crop + direct click inside crop coordinates.
+        state = try await sendMutation(.reset, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
+        let lowResObs = try await session.observe(mode: .onDemand, captureScale: 1.0, imageFormat: .jpeg)
+        let armLow = armCenterInPicturePixels(state: state, obs: lowResObs)
+        let cropX = max(0.0, armLow.x - 90.0)
+        let cropY = max(0.0, armLow.y - 45.0)
+        let cropObs = try await session.inspectRegion(
+            observationID: lowResObs.id,
+            x: cropX,
+            y: cropY,
+            width: 180.0,
+            height: 90.0,
+            imageFormat: .jpeg
+        )
+        try require(
+            cropObs.imageWidth > 180 && cropObs.imageHeight > 90,
+            "inspectRegion expected Retina >1x crop dimensions, got \(cropObs.imageWidth)x\(cropObs.imageHeight)."
+        )
+        let armInCropX = ((armLow.x - cropX) / 180.0) * Double(cropObs.imageWidth)
+        let armInCropY = ((armLow.y - cropY) / 90.0) * Double(cropObs.imageHeight)
+        _ = try await session.click(
+            observationID: cropObs.id,
+            pixelX: armInCropX,
+            pixelY: armInCropY,
+            verifyVisualChange: false
+        )
+        try await Task.sleep(nanoseconds: 50_000_000)
+        state = try requireState(stateURL)
+        try require(state.armPresses == 1, "inspectRegion crop click expected arm=1, got \(state.armPresses).")
+        try? FileManager.default.removeItem(atPath: lowResObs.imagePath)
+        try? FileManager.default.removeItem(atPath: cropObs.imagePath)
+
+        // 16. Verify waitForSettle returns cleanly either on live repaint or after timeout.
+        let (waitChanged, waitMs) = try await session.waitForSettle(timeoutMs: 120)
+        try require(
+            waitMs >= 0.0 && waitMs < 1500.0 && (waitChanged || waitMs >= 40.0),
+            "waitForSettle elapsed out of range: changed=\(waitChanged) ms=\(waitMs)."
+        )
+
+        // 17. Verify Swabble-style HachiUtteranceController wake-word latching, multi-chunk
+        // accumulation, punctuation cleanup, validity filter, and echo gating.
+        var capturedFinals: [String] = []
+        var capturedStates: [HachiOrbState] = []
+        let ctrl = HachiUtteranceController(
+            config: SpeechWakeConfig(
+                enabled: true,
+                word: "hachi",
+                aliases: ["hatchi"],
+                silenceMsAfterSpeech: 5000,
+                silenceMsAfterWakeOnly: 5000,
+                echoTailSeconds: 0.9
+            ),
+            onWake: { _ in },
+            onPartial: { _ in },
+            onFinal: { text, _ in capturedFinals.append(text) },
+            onStateChange: { st, _ in capturedStates.append(st) }
+        )
+        ctrl.handle(SpeechSegment(text: "random background speech", isFinal: true))
+        try require(capturedFinals.isEmpty && ctrl.combinedText().isEmpty, "Wake gate accepted non-wake speech.")
+        ctrl.handle(SpeechSegment(text: "Hachi, open Calculator", isFinal: true))
+        ctrl.handle(SpeechSegment(text: "and compute 27 times 14.", isFinal: true))
+        ctrl.flushNow()
+        try require(
+            capturedFinals == ["open Calculator and compute 27 times 14"],
+            "Unexpected UtteranceController transcript: \(capturedFinals)."
+        )
+        // Echo gating while thinking must drop subsequent speech.
+        ctrl.handle(SpeechSegment(text: "Hachi repeat echo", isFinal: true))
+        ctrl.flushNow()
+        try require(capturedFinals.count == 1, "Echo gate failed while in thinking state.")
+        // Reject stray punctuation / 1-char fragments after wake word.
+        ctrl.setExternalState(.idle)
+        ctrl.handle(SpeechSegment(text: "Hachi ,", isFinal: true), now: Date().addingTimeInterval(2.0))
+        ctrl.flushNow()
+        try require(capturedFinals.count == 1, "Validity filter accepted punctuation-only prompt.")
+
+        // 18. Verify Aurora Orb + NSStatusItem transitions cleanly without stealing focus.
+        session.overlay.enableAuroraOrb(showStatusItem: true)
+        session.overlay.setState(.heard, caption: "open Calculator", micLevel: 0.42)
+        session.overlay.setState(.acting, caption: "clicking keypad")
+        try await Task.sleep(nanoseconds: 50_000_000)
+        try require(
+            session.overlay.currentState == .acting,
+            "Aurora orb failed to transition to acting state."
+        )
+        try require(
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+            "Aurora Orb + NSStatusItem stole focus from the target fixture window."
+        )
+
+        // 19. Verify zero-encode rearmObservation produces a fresh one-use token and dispatches clicks.
+        state = try await sendMutation(.reset, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
+        let rearmed = try await session.rearmObservation(scope: .window)
+        try require(
+            rearmed.imageBytes == 0 && rearmed.encodeMs == 0.0 && rearmed.imagePath.isEmpty,
+            "rearmObservation unexpectedly encoded an image (\(rearmed.imageBytes) bytes)."
+        )
+        let armRearmed = armCenterInPicturePixels(state: state, obs: rearmed)
+        _ = try await session.click(
+            observationID: rearmed.id,
+            pixelX: armRearmed.x,
+            pixelY: armRearmed.y,
+            verifyVisualChange: false
+        )
+        try await Task.sleep(nanoseconds: 50_000_000)
+        state = try requireState(stateURL)
+        try require(state.armPresses == 1, "rearmObservation click expected arm=1, got \(state.armPresses).")
+
         await session.close()
-        print("Thirteen native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, and clipboard-preserving pasteText.")
+        print("Nineteen native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, clipboard-preserving pasteText, full-display capture, Retina inspectRegion crop click, waitForSettle, Swabble UtteranceController wake/echo gating, non-activating Aurora Orb + NSStatusItem, and zero-encode rearmObservation.")
+    }
+
+    private static func serveSpeechPipe(
+        wakeWord: String,
+        wakeEnabled: Bool,
+        locale: String,
+        enableOrb: Bool
+    ) async throws {
+        let overlay = VisionOverlayHUD()
+        if enableOrb {
+            overlay.enableAuroraOrb(showStatusItem: true)
+        }
+        let cfg = SpeechWakeConfig(
+            enabled: wakeEnabled,
+            word: wakeWord,
+            aliases: wakeWord.lowercased() == "hachi" ? ["hatchi", "hachee", "hey hachi"] : []
+        )
+        let controller = HachiUtteranceController(
+            config: cfg,
+            onWake: { live in
+                writeJSONLine(SpeechPipeEvent(
+                    event: "wake", text: live, state: "heard", micLevel: nil, latencyMs: nil, error: nil
+                ))
+            },
+            onPartial: { live in
+                writeJSONLine(SpeechPipeEvent(
+                    event: "partial", text: live, state: "heard", micLevel: nil, latencyMs: nil, error: nil
+                ))
+            },
+            onFinal: { prompt, ms in
+                writeJSONLine(SpeechPipeEvent(
+                    event: "final", text: prompt, state: "thinking", micLevel: nil, latencyMs: ms, error: nil
+                ))
+            },
+            onStateChange: { st, cap in
+                if enableOrb {
+                    overlay.setState(st, caption: cap)
+                }
+                writeJSONLine(SpeechPipeEvent(
+                    event: "state", text: cap.isEmpty ? nil : cap, state: st.rawValue,
+                    micLevel: nil, latencyMs: nil, error: nil
+                ))
+            }
+        )
+
+        let pipeline = AppleSpeechPipeline()
+        let stream: AsyncStream<SpeechSegment>
+        do {
+            stream = try await pipeline.start(localeIdentifier: locale) { level in
+                if enableOrb {
+                    Task { @MainActor in
+                        overlay.updateMicLevel(level)
+                    }
+                }
+            }
+        } catch let err as SpeechPipeError {
+            writeJSONLine(SpeechPipeEvent(
+                event: "error", text: nil, state: "stopped", micLevel: nil, latencyMs: nil, error: err.rawValue
+            ))
+            overlay.disable()
+            return
+        }
+
+        // Listen for stdin state/stop control messages in a detached reader thread.
+        let stopFlag = Task.detached {
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            while let line = readLine(strippingNewline: true) {
+                guard let data = line.data(using: .utf8),
+                      let req = try? decoder.decode(PipeRequest.self, from: data),
+                      req.v == 1
+                else { continue }
+                if req.op == "stop" {
+                    await pipeline.stop()
+                    return
+                }
+                if req.op == "set_state",
+                   let rawState = req.state,
+                   let parsed = HachiOrbState(rawValue: rawState.lowercased())
+                {
+                    let cap = req.caption ?? ""
+                    await MainActor.run {
+                        controller.setExternalState(parsed, caption: cap)
+                    }
+                } else if req.op == "flush" {
+                    await MainActor.run {
+                        controller.flushNow()
+                    }
+                }
+            }
+            await pipeline.stop()
+        }
+
+        writeJSONLine(SpeechPipeEvent(
+            event: "ready", text: nil, state: "idle", micLevel: nil, latencyMs: nil, error: nil
+        ))
+        for await seg in stream {
+            controller.handle(seg)
+        }
+        stopFlag.cancel()
+        await pipeline.stop()
+        overlay.disable()
     }
 
     private static func servePipe(
         scratchDir: URL,
         targetPID: pid_t? = nil,
         targetWindowID: UInt32? = nil,
-        enableOverlay: Bool = false
+        enableOverlay: Bool = false,
+        enableOrb: Bool = false,
+        desktopMode: Bool = false
     ) async throws {
         if !CGPreflightScreenCaptureAccess() {
             writeJSONLine(PipeErrorReply(error: VisionRefusal.screenRecordingDenied.rawValue))
@@ -558,6 +843,9 @@ struct VisionPeer {
         if let externalPID = targetPID, let externalWinID = targetWindowID {
             pid = externalPID
             windowID = CGWindowID(externalWinID)
+        } else if desktopMode {
+            pid = 0
+            windowID = 0
         } else {
             let (child, initialState) = try await launchFixture(stateURL: stateURL, sessionID: sessionID)
             launchedChild = child
@@ -568,8 +856,14 @@ struct VisionPeer {
 
         let session = VisionDesktopSession(pid: pid, windowID: windowID, scratchDir: scratchDir)
         session.startPhysicalMonitor()
-        if enableOverlay {
-            session.enableOverlay()
+        if enableOverlay || enableOrb {
+            session.overlay.enable(showAuroraOrb: enableOrb)
+            session.overlay.onUserResumeRequested = {
+                session.releaseInput()
+            }
+            session.overlay.onUserStopRequested = {
+                session.releaseInput()
+            }
         }
 
         let decoder = JSONDecoder()
@@ -599,12 +893,62 @@ struct VisionPeer {
                     writeJSONLine(WindowListReply(
                         windows: listVisibleAppWindows(ownerContains: req.ownerContains)
                     ))
+                case "list_displays":
+                    writeJSONLine(DisplayListReply(displays: listActiveDisplays()))
                 case "switch_window":
                     guard let newPID = req.pid, let newWID = req.windowId else {
                         throw VisionRefusal.invalidRequest
                     }
                     try await session.switchTarget(pid: newPID, windowID: CGWindowID(newWID))
                     writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: 0))
+                case "launch_app":
+                    guard let appQuery = req.app, !appQuery.isEmpty else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let summary = try await session.launchApp(appNameOrBundleID: appQuery)
+                    writeJSONLine(PipeLaunchReply(window: summary))
+                case "inspect_region":
+                    guard let x = req.x, let y = req.y, let width = req.width, let height = req.height else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let obsID = req.observation.flatMap { UUID(uuidString: $0) }
+                    let fmt = ImageFormat(rawValue: req.imageFormat ?? "jpeg") ?? .jpeg
+                    let obs = try await session.inspectRegion(
+                        observationID: obsID,
+                        x: x,
+                        y: y,
+                        width: width,
+                        height: height,
+                        imageFormat: fmt,
+                        jpegQuality: req.jpegQuality ?? 0.85
+                    )
+                    writeJSONLine(PipeObserveReply(
+                        observation: obs.id.uuidString.lowercased(),
+                        frameGeneration: obs.frameGeneration,
+                        mode: obs.mode.rawValue,
+                        imageFormat: obs.imageFormat.rawValue,
+                        imagePath: obs.imagePath,
+                        imageWidth: obs.imageWidth,
+                        imageHeight: obs.imageHeight,
+                        imageBytes: obs.imageBytes,
+                        windowFrame: obs.windowBounds,
+                        backingScale: obs.backingScale,
+                        captureScale: obs.captureScale,
+                        captureMs: obs.captureMs,
+                        encodeMs: obs.encodeMs
+                    ))
+                case "wait":
+                    let (changed, elapsed) = try await session.waitForSettle(timeoutMs: req.timeoutMs ?? 500)
+                    writeJSONLine(PipeWaitReply(changed: changed, elapsedMs: elapsed))
+                case "symbolic_hotkey":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let symName = req.name
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.symbolicHotkey(observationID: obsID, name: symName)
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
                 case "benchmark_capture":
                     let report = try await session.benchmarkCapturePaths(
                         samples: req.samples ?? 30,
@@ -612,6 +956,29 @@ struct VisionPeer {
                         captureScale: req.captureScale
                     )
                     writeJSONLine(PipeBenchmarkReply(benchmark: report))
+                case "rearm":
+                    let scope = CaptureScope(rawValue: req.scope ?? "window") ?? .window
+                    let obs = try await session.rearmObservation(
+                        scope: scope,
+                        displayID: req.displayId,
+                        captureScale: req.captureScale,
+                        maxDimension: req.maxDimension
+                    )
+                    writeJSONLine(PipeObserveReply(
+                        observation: obs.id.uuidString.lowercased(),
+                        frameGeneration: obs.frameGeneration,
+                        mode: obs.mode.rawValue,
+                        imageFormat: obs.imageFormat.rawValue,
+                        imagePath: obs.imagePath,
+                        imageWidth: obs.imageWidth,
+                        imageHeight: obs.imageHeight,
+                        imageBytes: obs.imageBytes,
+                        windowFrame: obs.windowBounds,
+                        backingScale: obs.backingScale,
+                        captureScale: obs.captureScale,
+                        captureMs: obs.captureMs,
+                        encodeMs: obs.encodeMs
+                    ))
                 case "observe":
                     let mode = CaptureMode(rawValue: req.mode ?? "on_demand") ?? .onDemand
                     let fmt = ImageFormat(rawValue: req.imageFormat ?? "png") ?? .png
@@ -621,6 +988,32 @@ struct VisionPeer {
                         imageFormat: fmt,
                         jpegQuality: req.jpegQuality ?? 0.80,
                         maxDimension: req.maxDimension
+                    )
+                    writeJSONLine(PipeObserveReply(
+                        observation: obs.id.uuidString.lowercased(),
+                        frameGeneration: obs.frameGeneration,
+                        mode: obs.mode.rawValue,
+                        imageFormat: obs.imageFormat.rawValue,
+                        imagePath: obs.imagePath,
+                        imageWidth: obs.imageWidth,
+                        imageHeight: obs.imageHeight,
+                        imageBytes: obs.imageBytes,
+                        windowFrame: obs.windowBounds,
+                        backingScale: obs.backingScale,
+                        captureScale: obs.captureScale,
+                        captureMs: obs.captureMs,
+                        encodeMs: obs.encodeMs
+                    ))
+                case "observe_display":
+                    let mode = CaptureMode(rawValue: req.mode ?? "warm_stream") ?? .warmStream
+                    let fmt = ImageFormat(rawValue: req.imageFormat ?? "jpeg") ?? .jpeg
+                    let obs = try await session.observeDisplay(
+                        mode: mode,
+                        displayID: req.displayId,
+                        captureScale: req.captureScale,
+                        imageFormat: fmt,
+                        jpegQuality: req.jpegQuality ?? 0.80,
+                        maxDimension: req.maxDimension ?? 1440
                     )
                     writeJSONLine(PipeObserveReply(
                         observation: obs.id.uuidString.lowercased(),
@@ -710,6 +1103,14 @@ struct VisionPeer {
                     }
                     let ms = try await session.hotkey(observationID: obsID, combo: combo)
                     writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "set_overlay_state":
+                    guard let rawState = req.state,
+                          let parsed = HachiOrbState(rawValue: rawState.lowercased())
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    session.overlay.setState(parsed, caption: req.caption, micLevel: req.micLevel)
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: 0))
                 case "release":
                     session.releaseInput()
                     writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: 0))

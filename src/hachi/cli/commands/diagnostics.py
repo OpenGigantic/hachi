@@ -13,6 +13,7 @@ from rich.panel import Panel
 from hachi.cli.commands.onboarding import _run_quickstart_wizard
 from hachi.core.agent import describe_turn_decision_backend
 from hachi.core.config import OnboardingService, get_hachi_paths, load_effective_config, read_env
+from hachi.core.devices import PiperSpeechConfig, probe_desktop_environment
 from hachi.core.memory import describe_backend
 from hachi.core.security import PermissionGate, create_default_secret_store
 from hachi.gateway.workspace import get_permissions_file
@@ -124,6 +125,19 @@ def doctor(
         "memory_backend": describe_backend(cfg.memory),
         "turn_decision_backend": describe_turn_decision_backend(getattr(cfg, "runtime", None)),
         "environment_detection": service.detect_environment(),
+        "desktop_and_voice": probe_desktop_environment(
+            helper_path=getattr(getattr(cfg, "desktop", None), "helper_path", None),
+            piper_config=PiperSpeechConfig(
+                binary_path=str(
+                    getattr(getattr(cfg, "voice", None), "piper_bin", None)
+                    or PiperSpeechConfig.from_env().binary_path
+                ),
+                model_path=str(
+                    getattr(getattr(cfg, "voice", None), "piper_model", None)
+                    or PiperSpeechConfig.from_env().model_path
+                ),
+            ),
+        ).to_dict(),
     }
     live_probe_msg: str | None = None
     live_probe_ok: bool | None = None
@@ -166,6 +180,17 @@ def doctor(
         f"[cyan]•[/cyan] Turn decision backend: "
         f"[bold]{escape(str(checks['turn_decision_backend']))}[/bold]",
     ]
+    dv = checks["desktop_and_voice"]
+    desktop_enabled = bool(getattr(getattr(cfg, "desktop", None), "enabled", False))
+    if isinstance(dv, dict) and (dv.get("platform_supported") or desktop_enabled):
+        scr = dv.get("screen_recording")
+        scr_lbl = "granted" if scr is True else ("denied" if scr is False else "unknown")
+        helper_lbl = "ready" if dv.get("helper_found") else "missing"
+        piper_lbl = "ready" if dv.get("piper_tts_configured") else "unset"
+        summary_lines.append(
+            f"[cyan]•[/cyan] Desktop vision: helper={helper_lbl}, "
+            f"screen_recording={scr_lbl}, piper_tts={piper_lbl}"
+        )
     if live_probe_msg is not None:
         mark = "[green]✓[/green]" if live_probe_ok else "[red]✗[/red]"
         summary_lines.append(f"{mark} Live probe: {live_probe_msg}")
