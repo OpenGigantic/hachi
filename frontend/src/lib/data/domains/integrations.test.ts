@@ -1,15 +1,50 @@
 // Tests for the adaptMcpServer status mapping and the SpendBreakdown helpers.
 // These are pure unit tests, with no DOM or React rendering.
 
-import { describe, it, expect } from 'vitest';
-
-import { adaptMcpServer, extractMcpSecrets, looksLikeMcpSecretKey } from './integrations';
+import { describe, expect, it } from 'vitest';
 import { EMPTY_VALUE } from '../../ui/format';
+import {
+  adaptIntegrationStatus,
+  adaptMcpServer,
+  extractMcpSecrets,
+  looksLikeMcpSecretKey,
+} from './integrations';
 
 // ---- BB-16: real-function regression lock for status mapping ----
 // adaptMcpServer is now exported, so test it directly instead of a replica.
 // The key regression: backend "pending_restart"/"stopped" (registered but not
 // running this session) must NOT render as "starting" (a boot that never ends).
+describe('adaptIntegrationStatus: GitHub gh CLI', () => {
+  it('keeps the gh source and gh_cli flags', () => {
+    const adapted = adaptIntegrationStatus({
+      id: 'github',
+      auth_type: 'oauth2',
+      configured: true,
+      connected: true,
+      source: 'gh',
+      gh_cli: { installed: true, authenticated: true },
+    });
+
+    expect(adapted.status).toBe('connected');
+    expect(adapted.source).toBe('gh');
+    expect(adapted.gh_cli).toEqual({ installed: true, authenticated: true });
+  });
+
+  it('keeps the gh_cli flags when gh is installed but logged out', () => {
+    const adapted = adaptIntegrationStatus({
+      id: 'github',
+      auth_type: 'oauth2',
+      configured: false,
+      connected: false,
+      source: null,
+      gh_cli: { installed: true, authenticated: false },
+    });
+
+    expect(adapted.status).toBe('none');
+    expect(adapted.gh_cli).toEqual({ installed: true, authenticated: false });
+  });
+});
+
 describe('adaptMcpServer: real mapping (BB-16)', () => {
   const map = (status: string) => adaptMcpServer({ name: 'x', status }).status;
 
@@ -242,7 +277,7 @@ describe('extractMcpSecrets: transparent secret handling', () => {
       'X-Api-Key': 'abc',
     });
     // The "-" in the header key must be coerced to match ^[\w.\-]+$.
-    expect(secrets[0].name).toMatch(/^[\w.\-]+$/);
+    expect(secrets[0].name).toMatch(/^[\w.-]+$/);
     expect(sanitized['X-Api-Key']).toBe(`secret:${secrets[0].name}`);
   });
 

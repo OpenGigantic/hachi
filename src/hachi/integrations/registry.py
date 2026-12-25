@@ -102,10 +102,10 @@ NATIVE_INTEGRATIONS: tuple[NativeIntegration, ...] = (
         # or a fine-grained PAT (`hachi secrets --set github_personal_token`).
         requires_scopes=(),
         setup_hint=(
-            "Create a GitHub OAuth App and set HACHI_OAUTH_GITHUB_CLIENT_ID and "
-            "HACHI_OAUTH_GITHUB_CLIENT_SECRET, then connect GitHub in Integrations. "
-            "For private repositories and write tools, set HACHI_OAUTH_GITHUB_SCOPES "
-            "or store a fine-grained PAT with `hachi secrets --set github_personal_token`."
+            "Run `gh auth login` on this machine, or create a GitHub OAuth App and set "
+            "HACHI_OAUTH_GITHUB_CLIENT_ID and HACHI_OAUTH_GITHUB_CLIENT_SECRET. "
+            "For a narrower token, store a fine-grained PAT with "
+            "`hachi secrets --set github_personal_token`."
         ),
         services=_github_services,
     ),

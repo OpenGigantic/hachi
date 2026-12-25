@@ -1,0 +1,14 @@
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--text-small);
+  color: var(--hachi-muted);
+  background: var(--hachi-cream);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+}
+
+.icon {
+  flex-shrink: 0;
+}

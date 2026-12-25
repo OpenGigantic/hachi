@@ -56,10 +56,11 @@ OAuth2 connectors (client_id is the minimum requirement):
   gitlab     | HACHI_OAUTH_GITLAB_CLIENT_ID            | GITLAB_CLIENT_ID
   gitlab     | HACHI_OAUTH_GITLAB_CLIENT_SECRET        | GITLAB_CLIENT_SECRET
 
-GitHub OAuth Apps cannot request read-only source-code access. Hachi requests no
-GitHub OAuth scopes and only reads public repository data. Private repository
-access requires a separate GitHub App installation-token flow, which is not
-implemented in this release.
+GitHub uses the local gh CLI login when it is available, then falls back to an
+OAuth App token, a vault personal token, or GITHUB_TOKEN / GH_TOKEN. A default
+OAuth App requests no scopes and reads public repository data only; private
+repositories and writes need the gh CLI login, HACHI_OAUTH_GITHUB_SCOPES, or a
+fine-grained personal access token.
 
 API-key connectors (field_key.upper() is already the conventional env var):
 
@@ -400,7 +401,7 @@ CONNECTORS: tuple[ConnectorDef, ...] = (
             ),
         ],
     ),
-    # --- GitHub (OAuth App default: public repos; opt-in HACHI_OAUTH_GITHUB_SCOPES or PAT) ---
+    # --- GitHub (gh CLI preferred; OAuth App and PAT fallbacks) ---
     ConnectorDef(
         id="github",
         name="GitHub",
@@ -409,9 +410,9 @@ CONNECTORS: tuple[ConnectorDef, ...] = (
         authorize_url="https://github.com/login/oauth/authorize",
         token_url="https://github.com/login/oauth/access_token",  # noqa: S106 - an endpoint URL, not a secret
         revoke_url="",
-        # No default scope = public-information access only. Set HACHI_OAUTH_GITHUB_SCOPES
-        # or store a fine-grained PAT (github_personal_token / GITHUB_TOKEN) for private
-        # repositories and write actions.
+        # No default scope = public-information access only. The gh CLI login,
+        # HACHI_OAUTH_GITHUB_SCOPES, or a fine-grained PAT (github_personal_token /
+        # GITHUB_TOKEN) covers private repositories and write actions.
         default_scopes=[],
         client_id_env="HACHI_OAUTH_GITHUB_CLIENT_ID",
         client_secret_env="HACHI_OAUTH_GITHUB_CLIENT_SECRET",  # noqa: S106 - an env var name, not a secret

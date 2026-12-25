@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import subprocess
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -56,6 +57,7 @@ class TestGitHubClient:
         from hachi.integrations.oauth_flow import OAuthTokenStore
 
         with (
+            patch("hachi.integrations.github.service.gh_cli_token", return_value=None),
             patch.object(OAuthTokenStore, "load", return_value=None),
             patch(
                 "hachi.integrations.github.service._load_vault_personal_token",
@@ -65,17 +67,40 @@ class TestGitHubClient:
         ):
             service._access_token()
 
+    def test_prefers_gh_cli_token(self) -> None:
+        service = GitHubRepositories()
+        from hachi.integrations.oauth_flow import OAuthTokenStore
+
+        with (
+            patch("hachi.integrations.github.service.gh_cli_token", return_value="gh-cli-token"),
+            patch.object(OAuthTokenStore, "load", return_value={"access_token": "oauth-token"}),
+        ):
+            assert service._access_token() == "gh-cli-token"
+
+    def test_falls_back_to_oauth_when_gh_cli_is_absent(self) -> None:
+        service = GitHubRepositories()
+        from hachi.integrations.oauth_flow import OAuthTokenStore
+
+        with (
+            patch("hachi.integrations.github.service.gh_cli_token", return_value=None),
+            patch.object(OAuthTokenStore, "load", return_value={"access_token": "oauth-token"}),
+        ):
+            assert service._access_token() == "oauth-token"
+
     def test_loads_token_from_secret_store_without_stale_cache(self) -> None:
         service = GitHubRepositories()
         from hachi.integrations.oauth_flow import OAuthTokenStore
 
-        with patch.object(
-            OAuthTokenStore,
-            "load",
-            side_effect=[
-                {"access_token": "first-token"},
-                {"access_token": "rotated-token"},
-            ],
+        with (
+            patch("hachi.integrations.github.service.gh_cli_token", return_value=None),
+            patch.object(
+                OAuthTokenStore,
+                "load",
+                side_effect=[
+                    {"access_token": "first-token"},
+                    {"access_token": "rotated-token"},
+                ],
+            ),
         ):
             assert service._access_token() == "first-token"
             assert service._access_token() == "rotated-token"
@@ -85,6 +110,7 @@ class TestGitHubClient:
         from hachi.integrations.oauth_flow import OAuthTokenStore
 
         with (
+            patch("hachi.integrations.github.service.gh_cli_token", return_value=None),
             patch.object(OAuthTokenStore, "load", return_value=None),
             patch(
                 "hachi.integrations.github.service._load_vault_personal_token",
@@ -99,6 +125,7 @@ class TestGitHubClient:
         from hachi.integrations.oauth_flow import OAuthTokenStore
 
         with (
+            patch("hachi.integrations.github.service.gh_cli_token", return_value=None),
             patch.object(OAuthTokenStore, "load", return_value=None),
             patch(
                 "hachi.integrations.github.service._load_vault_personal_token",
@@ -117,6 +144,54 @@ class TestGitHubClient:
         ):
             service._get("/repos/acme/secret")
         assert req.call_args.kwargs["follow_redirects"] is False
+
+
+class TestGhCliToken:
+    def test_returns_none_when_gh_is_not_installed(self) -> None:
+        from hachi.integrations.github import _gh_cli
+
+        with patch("hachi.integrations.github._gh_cli.shutil.which", return_value=None):
+            assert _gh_cli.gh_cli_token() is None
+
+    def test_returns_token_when_gh_is_logged_in(self) -> None:
+        from hachi.integrations.github import _gh_cli
+
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="gho_token\n", stderr=""
+        )
+        with (
+            patch("hachi.integrations.github._gh_cli.shutil.which", return_value="/usr/bin/gh"),
+            patch(
+                "hachi.integrations.github._gh_cli.subprocess.run", return_value=completed
+            ) as run,
+        ):
+            assert _gh_cli.gh_cli_token() == "gho_token"
+        assert run.call_args.args[0] == ["gh", "auth", "token", "--hostname", "github.com"]
+        assert "shell" not in run.call_args.kwargs
+
+    def test_returns_none_when_gh_is_logged_out(self) -> None:
+        from hachi.integrations.github import _gh_cli
+
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="not logged in"
+        )
+        with (
+            patch("hachi.integrations.github._gh_cli.shutil.which", return_value="/usr/bin/gh"),
+            patch("hachi.integrations.github._gh_cli.subprocess.run", return_value=completed),
+        ):
+            assert _gh_cli.gh_cli_token() is None
+
+    def test_returns_none_when_gh_times_out(self) -> None:
+        from hachi.integrations.github import _gh_cli
+
+        with (
+            patch("hachi.integrations.github._gh_cli.shutil.which", return_value="/usr/bin/gh"),
+            patch(
+                "hachi.integrations.github._gh_cli.subprocess.run",
+                side_effect=subprocess.TimeoutExpired(cmd="gh", timeout=5),
+            ),
+        ):
+            assert _gh_cli.gh_cli_token() is None
 
 
 class TestGitHubRepositoryTools:
