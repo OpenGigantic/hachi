@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from hachi.core.eval.corpus import DEFAULT_REPLAY_SUITE
     from hachi.core.eval.replay import (
         ReplayEvent,
         ReplayModelRequest,
@@ -43,6 +44,7 @@ _EXPORTS = {
     "TurnTrajectory": "runner",
     "run_case": "runner",
     "DEFAULT_SUITE": "runner",
+    "DEFAULT_REPLAY_SUITE": "corpus",
     "ReplayEvent": "replay",
     "ReplayModelRequest": "replay",
     "ReplayTrace": "replay",
@@ -63,6 +65,7 @@ __all__ = [
     "TurnTrajectory",
     "run_case",
     "DEFAULT_SUITE",
+    "DEFAULT_REPLAY_SUITE",
     "ReplayEvent",
     "ReplayModelRequest",
     "ReplayTrace",

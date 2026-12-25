@@ -3,8 +3,8 @@
 
 Guards against BB-94 (a silently empty 15 KB wheel that exited 0 with no ``src/``
 and no bundled ``.og`` skills), BB-170 (a wheel that shipped without the built web
-UI), broken package metadata, missing console entry points, and accidental
-inclusion of the optional Rust project.
+UI), broken package metadata, missing console entry points, a non-pure host
+wheel, and accidental inclusion of the optional Rust project.
 
 Usage:
     uv run python scripts/verify_dist.py dist/
@@ -26,14 +26,6 @@ if TYPE_CHECKING:
 MIN_WHEEL_BYTES = 200_000
 MIN_PYTHON_FILES = 100
 MIN_OG_SKILLS = 20
-_NATIVE_MARKERS = frozenset(
-    {
-        ("native", "Cargo.toml"),
-        ("native", "Cargo.lock"),
-        ("native", "pyproject.toml"),
-        ("native", "rust-toolchain.toml"),
-    }
-)
 
 #: A Vite content-hashed file, such as ``assets/index-B0a1C2d3.js``. The hash is
 #: what lets the browser cache an asset forever, so a build without one is not a
@@ -69,13 +61,37 @@ def _web_ui_errors(names: Sequence[str], artifact_name: str, dist_dir: str) -> l
     return []
 
 
-def _native_project_errors(names: Sequence[str], artifact_name: str) -> list[str]:
-    """Report Rust project markers, even under an archive's top-level directory."""
-    return [
-        f"{artifact_name}: leaked native Rust project marker {name}"
-        for name in names
-        if PurePosixPath(name).parts[-2:] in _NATIVE_MARKERS
-    ]
+def _native_project_errors(
+    names: Sequence[str], artifact_name: str, *, root_depth: int
+) -> list[str]:
+    """Report files from the native Rust project subtree.
+
+    Args:
+        names: The artifact's member names.
+        artifact_name: The artifact file name, used in the message.
+        root_depth: Leading path parts before the repository root.
+
+    Returns:
+        One error naming the first leaked file, or an empty list.
+    """
+    for name in names:
+        parts = PurePosixPath(name).parts
+        if len(parts) > root_depth and parts[root_depth] == "native":
+            return [f"{artifact_name}: leaked native Rust project file {name}"]
+    return []
+
+
+def _wheel_metadata_errors(
+    zf: zipfile.ZipFile, names: Sequence[str], artifact_name: str
+) -> list[str]:
+    """Require a pure Python wheel with an explicit purelib tag."""
+    wheel_files = [name for name in names if name.endswith(".dist-info/WHEEL")]
+    if not wheel_files:
+        return [f"{artifact_name}: missing dist-info/WHEEL"]
+    lines = {line.strip() for line in zf.read(wheel_files[0]).decode("utf-8").splitlines()}
+    if "Root-Is-Purelib: true" not in lines or "Tag: py3-none-any" not in lines:
+        return [f"{artifact_name}: host wheel must be pure Python (py3-none-any)"]
+    return []
 
 
 def verify_wheel(wheel_path: Path) -> list[str]:
@@ -112,7 +128,8 @@ def verify_wheel(wheel_path: Path) -> list[str]:
             if required not in names:
                 errors.append(f"{wheel_path.name}: missing required file {required}")
         errors.extend(_web_ui_errors(names, wheel_path.name, "hachi/webui/dist/"))
-        errors.extend(_native_project_errors(names, wheel_path.name))
+        errors.extend(_wheel_metadata_errors(zf, names, wheel_path.name))
+        errors.extend(_native_project_errors(names, wheel_path.name, root_depth=0))
 
         ep_files = [n for n in names if n.endswith(".dist-info/entry_points.txt")]
         if not ep_files:
@@ -148,7 +165,7 @@ def verify_sdist(sdist_path: Path) -> list[str]:
         # A wheel built from the sdist takes the UI from here, so an sdist without
         # it produces a wheel without it.
         errors.extend(_web_ui_errors(names, sdist_path.name, "frontend/dist/"))
-        errors.extend(_native_project_errors(names, sdist_path.name))
+        errors.extend(_native_project_errors(names, sdist_path.name, root_depth=1))
         if any(".anvaya" in n for n in names):
             errors.append(f"{sdist_path.name}: leaked .anvaya/ scratch files into sdist")
     return errors

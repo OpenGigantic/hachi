@@ -8,13 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from hachi.core.agent._model_response import choose_model_response_action
-from hachi.core.eval.corpus import DEFAULT_REPLAY_SUITE
+from hachi.core.agent import choose_model_response_action
+from hachi.core.eval import DEFAULT_REPLAY_SUITE
 from scripts.verify_native import (
     compare_decisions,
     console_script_path,
+    missing_license_files,
     parity_inputs,
     require_distribution_path,
+    require_recorded_path,
 )
 
 _EDGE_REASONS = (
@@ -110,3 +112,42 @@ def test_console_script_path_reports_a_missing_script(tmp_path: Path) -> None:
     """Reject an environment that did not install the hachi entry point."""
     with pytest.raises(RuntimeError, match="console script was not found"):
         console_script_path(tmp_path, windows=False)
+
+
+def test_console_script_path_ignores_a_checkout_launcher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Resolve the environment script even when the checkout has a hachi launcher."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / "hachi.bat").write_text("@echo off\n", encoding="utf-8")
+    scripts = tmp_path / "env" / "Scripts"
+    scripts.mkdir(parents=True)
+    script = scripts / "hachi.exe"
+    script.touch()
+    monkeypatch.chdir(checkout)
+
+    assert console_script_path(scripts, windows=True) == script.resolve()
+
+
+def test_require_recorded_path_rejects_unlisted_files(tmp_path: Path) -> None:
+    """Reject a file that shares a directory but not the distribution record."""
+    recorded = tmp_path / "recorded.py"
+    unlisted = tmp_path / "unlisted.py"
+    recorded.touch()
+    unlisted.touch()
+
+    require_recorded_path(recorded, [recorded])
+    with pytest.raises(RuntimeError, match="not listed in the distribution record"):
+        require_recorded_path(unlisted, [recorded])
+
+
+def test_missing_license_files_reports_missing_names() -> None:
+    """Require both the license and notice entries in a native wheel."""
+    recorded = [
+        "hachi_native/__init__.py",
+        "hachi_og_native-0.0.0.dist-info/licenses/LICENSE",
+        "hachi_og_native-0.0.0.dist-info/licenses/NOTICE",
+    ]
+    assert missing_license_files(recorded) == []
+    assert missing_license_files(recorded[:-1]) == ["NOTICE"]

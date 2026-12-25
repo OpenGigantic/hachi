@@ -9,14 +9,15 @@ import sys
 import sysconfig
 from importlib import import_module, machinery, metadata, util
 from itertools import product
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from types import ModuleType
 
-    from hachi.core.agent._model_response import ModelResponseAction
+    from hachi.core.agent import ModelResponseAction
 
 _NATIVE_MODULE = "hachi_native"
 _NATIVE_DIST = "hachi-og-native"
@@ -24,6 +25,7 @@ _HOST_ONLY_ERROR = (
     "This is the host-only check. Use --native when hachi_native or hachi-og-native is present."
 )
 _COMMAND_TIMEOUT = 60
+_REQUIRED_LICENSES = ("LICENSE", "NOTICE")
 _STOP_REASONS = (
     None,
     "",
@@ -55,7 +57,7 @@ def parity_inputs() -> list[tuple[bool, bool, str | None]]:
     Returns:
         Tuples of text presence, tool call presence, and stop reason.
     """
-    from hachi.core.eval.corpus import DEFAULT_REPLAY_SUITE
+    from hachi.core.eval import DEFAULT_REPLAY_SUITE
 
     replay_inputs = [
         (bool(response.content), bool(response.tool_calls), response.stop_reason)
@@ -113,15 +115,46 @@ def require_distribution_path(path: Path, root: Path) -> None:
         raise RuntimeError(f"{resolved_path} is outside the distribution root {resolved_root}.")
 
 
+def require_recorded_path(path: Path, recorded: Iterable[Path]) -> None:
+    """Require a module path to be listed in its distribution's record.
+
+    Args:
+        path: The module file to check.
+        recorded: File paths recorded by the installed distribution.
+
+    Raises:
+        RuntimeError: If the path is not in the record.
+    """
+    resolved = path.resolve()
+    if not any(item.resolve() == resolved for item in recorded):
+        raise RuntimeError(f"{resolved} is not listed in the distribution record.")
+
+
+def missing_license_files(recorded: Iterable[object]) -> list[str]:
+    """Return license files missing from a distribution record.
+
+    Args:
+        recorded: The distribution's recorded file entries.
+
+    Returns:
+        Missing file names from ``LICENSE`` and ``NOTICE``.
+    """
+    suffixes = {PurePosixPath(str(item)).parts[-2:] for item in recorded}
+    return [name for name in _REQUIRED_LICENSES if ("licenses", name) not in suffixes]
+
+
 def _verify_module_origin(module: ModuleType, distribution_name: str) -> None:
     path = getattr(module, "__file__", None)
     if path is None:
         raise RuntimeError(f"{module.__name__} has no module file to verify.")
     try:
-        root = metadata.distribution(distribution_name).locate_file("")
+        distribution = metadata.distribution(distribution_name)
     except metadata.PackageNotFoundError as exc:
         raise RuntimeError(f"Install the {distribution_name} wheel before verifying it.") from exc
-    require_distribution_path(Path(path), Path(root))
+    module_path = Path(path)
+    require_distribution_path(module_path, Path(distribution.locate_file("")))
+    recorded = [Path(distribution.locate_file(item)) for item in (distribution.files or ())]
+    require_recorded_path(module_path, recorded)
 
 
 def _verify_host(*, native: bool) -> None:
@@ -152,8 +185,14 @@ def _verify_native() -> int:
     if spec is None or not isinstance(spec.loader, machinery.ExtensionFileLoader):
         raise RuntimeError(f"{binding.__name__} did not load as a compiled extension.")
     _verify_module_origin(binding, _NATIVE_DIST)
+    distribution = metadata.distribution(_NATIVE_DIST)
+    missing = missing_license_files(distribution.files or ())
+    if missing:
+        raise RuntimeError(
+            f"The {_NATIVE_DIST} wheel is missing license files: {', '.join(missing)}."
+        )
 
-    from hachi.core.agent._model_response import choose_model_response_action
+    from hachi.core.agent import choose_model_response_action
 
     return compare_decisions(choose_model_response_action, choose_native)
 
@@ -251,6 +290,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--native", action="store_true", help="Verify the installed native wheel.")
     parser.add_argument("--product", action="store_true", help="Run the installed hachi commands.")
     args = parser.parse_args(argv)
+    # The CLI loads .env during import, so disable that before importing it.
+    os.environ["HACHI_DISABLE_DOTENV_AUTOLOAD"] = "1"
 
     _verify_host(native=args.native)
     summary = ["host wheel"]
