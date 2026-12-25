@@ -10900,11 +10900,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Locked by: `tests/unit/tools/test_units_in_quotes.py`.
 
 
-### BB-1029: A train at ten past eight left at 16:00
+### BB-1029: The advice for ten past eight led to 16:00
 
-- Symptom: `strftime('%H', to_number(Departs, 'h:mm')) = '09'` found nothing, and `time(to_number(Departs, 'h:mm'))` gave 16:00:00 for `08.10`.
-  Both follow from the advice to use `to_number` for `strftime('%H', Departs)`.
-- Root cause: To a date function, a number is a day, counted from 4713 before Christ, and 8.17 is one of its first.
-- Fix: If a number between 0 and 48 gets there in a question with `to_number`, the question is refused with the form that SQLite reads, `... * 3600, 'unixepoch'`.
-- Avoid: An advice that names a function has to work where the question has the column.
+- Symptom: For `strftime('%H', Departs)`, the advice was to use `to_number(Departs, 'h:mm')`.
+  Put into the question as it stands, that gave the hours of a day in the year 4713 before Christ, such as 16:00 for `08.10`.
+- Root cause: To a date function, a number is a day.
+  The advice named the new value and not that the function around it has to go.
+- Fix: The advice says to leave the function out.
+  A check that refused every number of hours in a date function was taken back, because it also refused parts of a day such as `time(hours / 24.0 + 0.5)`, with advice that was wrong for minutes.
+- Avoid: Follow an advice literally in the question that it is for.
 - Locked by: `tests/unit/tools/test_hours_in_date_functions.py`.

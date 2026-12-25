@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from hachi.tools._amount_conditions import write_pattern
 from hachi.tools._column_uses import find_meanings
+from hachi.tools._dates_for_sqlite import IS_NO_DAY
 from hachi.tools._file_table import show_name
 from hachi.tools._parts_of_amounts import HOURS_FIRST, convert_clock, seems_a_clock
 from hachi.tools._quoted_texts import read_quoted_texts
@@ -489,7 +490,10 @@ class _Times:
         hour, minute = divmod(round(hours * 60), 60)
         message = _IS_A_TIME if column.clocks.example else _IS_NO_NUMBER
         name, number = show_name(column.name), f"{hour}.{minute:02}"
-        return message.format(name=name, cell=cell, hours=f"{hours:.4g}", number=number)
+        advice = message.format(name=name, cell=cell, hours=f"{hours:.4g}", number=number)
+        if call := _READS_A_DAY.search(_NOT_NAMES.sub(_leave_out, self.finding.sql)):
+            advice += IS_NO_DAY.format(function=call[0].partition("(")[0].strip().lower())
+        return advice
 
 
 def _leave_out(found: re.Match[str]) -> str:

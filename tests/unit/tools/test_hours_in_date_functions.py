@@ -1,4 +1,4 @@
-"""BB-1029: SQLite took 8.17 hours for a day in the year 4713 before Christ."""
+"""BB-1029: the advice for 8:10 led to a time of 16:00."""
 
 from __future__ import annotations
 
@@ -11,55 +11,35 @@ if TYPE_CHECKING:
 
     Ask = Callable[..., str]
 
-_TRAINS = "Train,Departs,Days\nA,08.10,1\nB,09.05,2\nC,10.12,3\nD,12.05,4\n"
-_HOURS = "to_number(Departs, 'h:mm')"
+_POINTS = "Train,Departs\nA,08.10\nB,09.05\nC,10.12\nD,12.05\n"
+_COLONS = "Train,Departs\nA,8:10\nB,9:05\nC,10:12\nD,12:05\n"
 
 
+@pytest.mark.parametrize("table", [_POINTS, _COLONS])
 @pytest.mark.parametrize(
-    ("sql", "advice", "rows"),
+    ("sql", "function"),
     [
-        (
-            f"SELECT Train FROM data WHERE strftime('%H', {_HOURS}) = '09'",
-            f"strftime('%H', ({_HOURS}) * 3600, 'unixepoch')",
-            "B",
-        ),
-        (
-            f"SELECT time({_HOURS}) FROM data",
-            f"time(({_HOURS}) * 3600, 'unixepoch')",
-            "08:10:00 / 09:05:00 / 10:12:00 / 12:05:00",
-        ),
-        (
-            f"SELECT time({_HOURS}, '+30 minutes') FROM data WHERE Train = 'A'",
-            f"time(({_HOURS}) * 3600, 'unixepoch', '+30 minutes')",
-            "08:40:00",
-        ),
-        (
-            f"WITH t AS (SELECT Train, {_HOURS} AS h FROM data) "
-            "SELECT time(h) FROM t WHERE Train = 'D'",
-            "time((h) * 3600, 'unixepoch')",
-            "12:05:00",
-        ),
+        ("SELECT Train FROM data WHERE strftime('%H', Departs) = '09'", "strftime"),
+        ("SELECT time(Departs) FROM data", "time"),
     ],
 )
-def test_hours_are_no_day(ask: Ask, sql: str, advice: str, rows: str) -> None:
-    function = advice.partition("(")[0]
-    start = sql.index(f"{function}(")
-    end = start + len(advice.replace("(h)", "h").replace(f"({_HOURS})", _HOURS))
-    end -= len(" * 3600, 'unixepoch'")
+def test_the_advice_leaves_the_date_function_out(
+    ask: Ask, table: str, sql: str, function: str
+) -> None:
+    refused = ask(table, sql)
 
-    assert f"Write {advice}, or calculate with the hours alone." in ask(_TRAINS, sql)
-    assert ask(_TRAINS, sql[:start] + advice + sql[end:]) == rows
+    assert "Use to_number(Departs" in refused
+    assert f"Leave out {function}(...) then, because it takes a number for a day." in refused
 
 
-@pytest.mark.parametrize(
-    ("sql", "rows"),
-    [
-        (f"SELECT time({_HOURS} * 3600, 'unixepoch') FROM data WHERE Train = 'B'", "09:05:00"),
-        (f"SELECT CAST({_HOURS} AS INTEGER) FROM data WHERE Train = 'B'", "9"),
-        ("SELECT date(2460000.5 + to_number(Days)) FROM data LIMIT 1", "2023-02-26"),
-        ("SELECT date('2025-01-01', to_number(Days) || ' days') FROM data LIMIT 1", "2025-01-02"),
-        ("SELECT date(to_number(Days) * 86400, 'unixepoch') FROM data LIMIT 1", "1970-01-02"),
-    ],
-)
-def test_other_numbers_in_date_functions_are_answered(ask: Ask, sql: str, rows: str) -> None:
-    assert ask(_TRAINS, sql) == rows
+def test_other_advice_about_times_names_no_date_function(ask: Ask) -> None:
+    refused = ask(_POINTS, "SELECT AVG(Departs) FROM data")
+
+    assert "Use to_number(Departs, 'h:mm')" in refused
+    assert "Leave out" not in refused
+
+
+def test_parts_of_a_day_are_answered(ask: Ask) -> None:
+    table = "Name,Start,Pause\nAnna,8:10,45 min\nBen,7:30,30 min\n"
+
+    assert ask(table, "SELECT time(AVG(to_number(Start)) / 24.0 + 0.5) FROM data") == "07:50:00"
