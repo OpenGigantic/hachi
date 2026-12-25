@@ -185,19 +185,3 @@ class TurnDecisionError(HachiError):
             http_status=500,
             context=context,
         )
-=======
-# Runtime errors
-# ---------------------------------------------------------------------------
-
-
-class TurnDecisionError(HachiError):
-    """Raised when the configured turn-decision backend fails during a turn."""
-
-    def __init__(self, detail: str = "", *, context: dict[str, Any] | None = None) -> None:
-        super().__init__(
-            detail,
-            code="runtime.turn_decision_failed",
-            http_status=500,
-            context=context,
-        )
->>>>>>> origin/feat/rust_migr
