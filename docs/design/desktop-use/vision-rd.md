@@ -151,7 +151,29 @@ Phase 6 cut cold-desktop latency by 6.0x (41.76 s to 6.95 s), turns by 6.5x (26 
   `--native-checks` now verifies 18 deterministic checks.
 - `src/hachi/core/devices/_apple_speech.py` and `src/hachi/core/providers/_apple_speech_provider.py`: expose on-device offline file transcription (`AppleSpeechProvider` implementing `SpeechProvider`) and live wake-word / push-to-talk NDJSON events (`AppleSpeechListener`) strictly decoupled from `DesktopVisionSession`.
 
-## Next R&D priorities
+## Phase 8: live multi-app evaluation and defect hardening
 
-- Record native Swift helper packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006).
-- Evaluate optional `IOHIDPostEvent` relative mouse injection if 3D pointer-locked apps are added to scope.
+Zero-hint human workflows ran through Hachi's real `ExecutionLoop` with the Aurora orb active and `reasoning_effort="low"` across nine macOS apps (zero Accessibility tree):
+
+| Workflow | Result | Turns | Elapsed (s) | Input tokens |
+|:--|:--|--:|--:|--:|
+| Chrome Wikipedia (`Voyager 1`) -> TextEdit memo | Pass (disk verified) | 9 | 11.65 | 13,089 |
+| System Settings (`General -> About`) | Pass (0 failed receipts) | 4 | 6.33 | 9,989 |
+| Spotify (search and play `Interstellar`) | Pass (`Cornfield Chase`) | 11 | 19.65 | 16,892 |
+| Safari -> `web.whatsapp.com` (read-only) | Pass (zero chat clicks) | 6 | 16.86 | 7,281 |
+| Godot Engine (cold -> Project Manager -> Editor -> Run) | Pass (`DQ HD-2D Demo`) | 10 | 16.31 | 11,846 |
+| 3-app invoice (`Preview -> Calculator -> TextEdit`) | Pass (disk verified, 0 failed) | 15 | 20.17 | 27,229 |
+
+### Observed defects fixed in phase 8
+
+- Post-launch window animation race (`BB-361`): `VisionSession.launchApp` now waits for two consecutive matching `CGWindowBounds` samples (up to 650 ms), and `desktop_tools._dispatch_launch` waits 350 ms before auto-capturing so macOS open/resize animations do not trip `DisplayFrameFence` on turn 2.
+- Multi-window app raise (`BB-362`): `VisionSession.switchTarget` now calls `raiseAXWindowMatchingBounds` (`kAXMainAttribute` + `kAXRaiseAction`) so switching to a specific `window_id` in multi-window apps like TextEdit or Chrome raises that exact window.
+- Child-window spawn turn loss: `desktop_tools._json_error` attaches up to six `visible_windows` entries whenever `desktop.wrong_window` fires so the agent switches directly to newly spawned editor/sheet windows without an extra `desktop_list_windows` turn.
+- Missing navigation keys and fuzzy app launch: `VisionInput.swift` adds `pageup`, `pagedown`, `home`, `end`, and `f1` through `f12`, and `VisionSession.swift` resolves friendly app prefixes across standard application roots and `~/Downloads`.
+- Takeover resume and high-risk confirmation: `VisionOverlay.swift` adds a `Resume Desktop Session` menu bar item, `DesktopApprovalScope.require_confirm_for_risky` enforces opt-in `desktop.confirmation_required` (`needs_approval` ADR-0011 receipts) on delete/send actions, and `recommend_reasoning_effort` escalates from `low` to `medium` on retries or dense repeated targets.
+
+## Remaining ship checklist
+
+- Wire `desktop_tools` and `AppleSpeechProvider` registration from `settings.toml` with a CLI/TUI launcher (`hachi desktop`).
+- Record native Swift helper packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006) and add TCC checks to `hachi doctor`.
+- Evaluate optional `IOHIDPostEvent` relative mouse injection if 3D pointer-locked apps enter scope.

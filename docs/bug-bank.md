@@ -3749,6 +3749,22 @@ for (const logo of logos) {
 - Avoid: don't line up an element in the page's flow with one pinned to the screen at a fixed offset; pin both, or neither.
 - Locked by: `frontend/tests/sidebar.test.tsx` (`covers the screen from the top, so the top bar never cuts into it` and `has its own close button, which gives focus back to the menu button`).
 
+### BB-361: Desktop actions failed with stale_observation right after launch_app
+
+- Symptom: in live macOS trials on System Settings and Safari, the first action after `launch_app` returned `desktop.stale_observation` or executed zero batch steps.
+- Root cause: macOS finished its window open/resize animation 200 to 400 ms after `launch_app` returned and auto-captured a frame, changing the window bounds and tripping `DisplayFrameFence`.
+- Fix: `VisionSession.launchApp` now waits for two consecutive matching `CGWindowBounds` readings (up to 650 ms), and `desktop_tools._dispatch_launch` waits 350 ms before auto-capturing the initial frame.
+- Avoid: never capture the initial post-launch desktop observation before the newly opened macOS window's bounds have stopped animating.
+- Locked by: `tests/fixtures/desktop_use/vision/run_vision.sh` (`--native-checks`) and `tests/unit/tools/test_desktop_tools.py`.
+
+### BB-362: Switching to a window in a multi-window macOS app left another window in front
+
+- Symptom: calling `switch_window` on TextEdit with `expense_check.txt` raised TextEdit's PID, but left a different TextEdit document window in front so typing went to the wrong window.
+- Root cause: `VisionSession.switchTarget` activated the `NSRunningApplication` and set `kAXFrontmostAttribute` on the app without raising the specific `AXWindow` matching `windowID`.
+- Fix: `VisionSession.switchTarget` now calls `raiseAXWindowMatchingBounds` to match the target `CGWindowBounds` against `kAXWindowsAttribute` and invoke `kAXMainAttribute` plus `kAXRaiseAction`.
+- Avoid: never assume activating a macOS app PID brings a specific `CGWindowID` to front when the app owns multiple windows.
+- Locked by: `tests/fixtures/desktop_use/vision/run_vision.sh` (`--native-checks`) and live multi-window TextEdit verification in `docs/design/desktop-use/vision-rd.md`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

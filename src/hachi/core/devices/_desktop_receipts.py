@@ -46,6 +46,7 @@ class DesktopApprovalScope:
     allow_full_display: bool = False
     allow_keyboard: bool = True
     allow_paste: bool = True
+    require_confirm_for_risky: bool = False
     max_actions: int = 50
 
     def is_window_approved(self, *, owner: str, window_id: int) -> bool:

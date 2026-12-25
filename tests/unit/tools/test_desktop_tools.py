@@ -24,6 +24,8 @@ from hachi.core.devices import (
     DesktopWindowFrame,
     DesktopWindowSummary,
     InMemoryReceiptSink,
+    is_risky_desktop_action,
+    recommend_reasoning_effort,
 )
 from hachi.core.llm import ToolCall
 from hachi.tools.desktop_tools import register_desktop_tools
@@ -380,3 +382,78 @@ class TestDesktopTools:
         assert out["code"] == "desktop.target_moved"
         assert out["stopped_index"] == 1
         assert out["completed"] == 1
+
+    def test_wrong_window_error_attaches_visible_windows_hint(self, tmp_path: Path) -> None:
+        class _WrongWindowTransport(_ToolFakeTransport):
+            def observe(
+                self, request: DesktopObserveRequest | None = None
+            ) -> DesktopVisionObservation:
+                del request
+                raise DesktopVisionError("wrong window", code="desktop.wrong_window")
+
+        registry = ToolRegistry()
+        sink = InMemoryReceiptSink()
+        session = DesktopVisionSession(
+            _WrongWindowTransport(tmp_path),
+            config=DesktopSessionConfig(
+                scope=DesktopApprovalScope(approved_owners=frozenset({"Spotify"})),
+                session_id="wrong-window-hint",
+            ),
+            receipt_sink=sink,
+        )
+        register_desktop_tools(registry, session=session, inline_images=False)
+        out = _exec(registry, "desktop_observe", {"scope": "window"})
+        assert out["ok"] is False
+        assert out["code"] == "desktop.wrong_window"
+        windows = out.get("visible_windows")
+        assert isinstance(windows, list) and len(windows) == 2
+
+    def test_risky_action_confirmation_gate_and_adaptive_reasoning(self, tmp_path: Path) -> None:
+        registry = ToolRegistry()
+        sink = InMemoryReceiptSink()
+        session = DesktopVisionSession(
+            _ToolFakeTransport(tmp_path),
+            config=DesktopSessionConfig(
+                scope=DesktopApprovalScope(
+                    approved_owners=frozenset({"Spotify"}),
+                    require_confirm_for_risky=True,
+                ),
+                session_id="risky-gate",
+            ),
+            receipt_sink=sink,
+        )
+        register_desktop_tools(registry, session=session, inline_images=False)
+        obs = _exec(registry, "desktop_observe", {"scope": "window"})
+
+        blocked = _exec(
+            registry,
+            "desktop_act",
+            {
+                "action": "hotkey",
+                "combo": "cmd+backspace",
+                "observation": obs["observation"],
+                "reason": "Delete selected file",
+            },
+        )
+        assert blocked["ok"] is False
+        assert blocked["code"] == "desktop.confirmation_required"
+        assert sink.receipts[-1].policy_decision == "needs_approval"
+
+        # Same observation token stays valid once the user explicitly confirms.
+        allowed = _exec(
+            registry,
+            "desktop_act",
+            {
+                "action": "hotkey",
+                "combo": "cmd+backspace",
+                "observation": obs["observation"],
+                "reason": "Delete selected file",
+                "confirmed": True,
+            },
+        )
+        assert allowed["ok"] is True
+        assert is_risky_desktop_action(action="hotkey", combo="cmd+return")
+        assert not is_risky_desktop_action(action="click", reason="Click Play")
+        assert recommend_reasoning_effort() == "low"
+        assert recommend_reasoning_effort(consecutive_failures=1) == "medium"
+        assert recommend_reasoning_effort(repeated_target=True) == "medium"

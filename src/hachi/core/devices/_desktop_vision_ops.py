@@ -34,6 +34,81 @@ if TYPE_CHECKING:
     from hachi.core.devices._desktop_vision import DesktopVisionSession
 
 _MAX_BATCH_STEPS = 12
+_RISKY_HOTKEYS = frozenset(
+    {
+        "cmd+backspace",
+        "cmd+delete",
+        "cmd+shift+backspace",
+        "cmd+shift+delete",
+        "cmd+return",
+        "cmd+enter",
+    }
+)
+_RISKY_REASON_WORDS = frozenset(
+    {"delete", "remove permanently", "empty trash", "send message", "send email", "purchase", "pay"}
+)
+
+
+def recommend_reasoning_effort(
+    *,
+    consecutive_failures: int = 0,
+    repeated_target: bool = False,
+) -> Literal["low", "medium"]:
+    """Choose adaptive desktop reasoning effort, escalating on retries or dense targets."""
+    if consecutive_failures >= 1 or repeated_target:
+        return "medium"
+    return "low"
+
+
+def is_risky_desktop_action(
+    *,
+    action: str,
+    combo: str | None = None,
+    reason: str = "",
+) -> bool:
+    """Return whether an action matches high-risk delete/send patterns."""
+    if action == "hotkey" and combo:
+        normalized = "+".join(part.strip().lower() for part in combo.split("+") if part.strip())
+        if normalized in _RISKY_HOTKEYS:
+            return True
+    lower_reason = reason.lower()
+    return any(phrase in lower_reason for phrase in _RISKY_REASON_WORDS)
+
+
+def require_risky_confirmation(
+    session: DesktopVisionSession,
+    *,
+    operation: str,
+    reason: str,
+    combo: str | None = None,
+    confirmed: bool = False,
+) -> None:
+    """Block unconfirmed high-risk actions when ``require_confirm_for_risky`` is enabled."""
+    if not session._config.scope.require_confirm_for_risky or confirmed:
+        return
+    if not is_risky_desktop_action(action=operation, combo=combo, reason=reason):
+        return
+    from hachi.core.devices._desktop_vision import _AuditSpec
+
+    spec = _AuditSpec(
+        operation=operation,
+        target=session._target,
+        reason=reason or operation,
+        input_fields={"combo": combo or "", "confirmed": False},
+    )
+    session._deny_and_raise(
+        spec,
+        outcome=DesktopReceiptOutcome(
+            policy_decision="needs_approval",
+            effect_status="denied",
+            verification=DesktopReceiptVerification(status="not_required", required=False),
+            error_code="desktop.confirmation_required",
+        ),
+        detail=(
+            f"Desktop action '{operation}' requires explicit user confirmation "
+            "(re-run with confirmed=true after user approval)."
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)

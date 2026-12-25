@@ -164,6 +164,13 @@ DESKTOP_ACT_SCHEMA: dict[str, Any] = {
                 "type": "boolean",
                 "description": "Capture and return one fresh settled screenshot after acting.",
             },
+            "confirmed": {
+                "type": "boolean",
+                "description": (
+                    "Set true only after explicit user confirmation for high-risk actions "
+                    "(delete, send, purchase)."
+                ),
+            },
             "reason": {
                 "type": "string",
                 "description": "Short explanation recorded in the receipt.",

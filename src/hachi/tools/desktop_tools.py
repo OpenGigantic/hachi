@@ -16,6 +16,7 @@ constructed :class:`~hachi.core.devices.DesktopVisionSession` with a caller-appr
 
 from __future__ import annotations
 
+import contextlib
 import json
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID
@@ -32,6 +33,7 @@ from hachi.core.devices import (
     InMemoryReceiptSink,
     inspect_desktop_region,
     launch_desktop_app,
+    require_risky_confirmation,
     run_desktop_action_batch,
     run_symbolic_hotkey,
     wait_for_desktop_settle,
@@ -66,11 +68,20 @@ def _tier_blocked(gate: object | None) -> str | None:
     return str(tier) if tier in _BLOCKED_TIERS else None
 
 
-def _json_error(code: str, message: str, *, receipt: DesktopActionReceipt | None = None) -> str:
+def _json_error(
+    code: str,
+    message: str,
+    *,
+    receipt: DesktopActionReceipt | None = None,
+    session: DesktopVisionSession | None = None,
+) -> str:
     payload: dict[str, object] = {"ok": False, "code": code, "error": message}
     if receipt is not None:
         payload["receipt_id"] = receipt.receipt_id
         payload["effect_status"] = receipt.effect_status
+    if code == "desktop.wrong_window" and session is not None:
+        with contextlib.suppress(DesktopVisionError):
+            payload["visible_windows"] = [w.model_dump() for w in session.list_windows()[:6]]
     return json.dumps(payload, separators=(",", ":"))
 
 
@@ -178,7 +189,7 @@ def _make_observe(
         try:
             obs = session.observe_display(req) if scope == "display" else session.observe(req)
         except DesktopVisionError as exc:
-            return _json_error(exc.code, exc.detail)
+            return _json_error(exc.code, exc.detail, session=session)
         last_obs.clear()
         last_obs[obs.observation] = obs
         return build_image_tool_result(
@@ -290,7 +301,12 @@ def _dispatch_launch(
     except DesktopVisionError as exc:
         return _json_error(exc.code, exc.detail, receipt=_latest_receipt(session))
     payload: dict[str, object] = {"ok": True, **receipt_meta(receipt), "window": win.model_dump()}
-    post = _auto_capture(session, last_obs=last_obs, scope="window") if auto_observe else None
+    # BB-361: allow macOS open/resize animations to settle before first capture.
+    post = (
+        _auto_capture(session, last_obs=last_obs, scope="window", settle_ms=350)
+        if auto_observe
+        else None
+    )
     return _attach_post_frame(
         payload, post, inline_images=inline_images, summary=f"Launched {win.owner}"
     )
@@ -408,8 +424,17 @@ def _dispatch_batch(
     obs, obs_error = _resolve_observation(kwargs, last_obs)
     if obs_error is not None or obs is None:
         return obs_error or _json_error("desktop.stale_observation", "Missing observation.")
+    confirmed = bool(kwargs.get("confirmed", False))
     try:
         steps = parse_batch_steps(kwargs.get("actions"))
+        for step in steps:
+            require_risky_confirmation(
+                session,
+                operation=step.action,
+                reason=step.reason,
+                combo=step.combo,
+                confirmed=confirmed,
+            )
         last_obs.pop(obs.observation, None)
         result = run_desktop_action_batch(
             session,
@@ -418,7 +443,7 @@ def _dispatch_batch(
             options=DesktopBatchOptions(auto_observe=auto_observe),
         )
     except DesktopVisionError as exc:
-        return _json_error(exc.code, exc.detail, receipt=_latest_receipt(session))
+        return _json_error(exc.code, exc.detail, receipt=_latest_receipt(session), session=session)
     return format_batch_result(result, last_obs=last_obs, inline_images=inline_images)
 
 
@@ -434,12 +459,21 @@ def _dispatch_observed_action(
     obs, obs_error = _resolve_observation(kwargs, last_obs)
     if obs_error is not None or obs is None:
         return obs_error or _json_error("desktop.stale_observation", "Missing observation.")
+    confirmed = bool(kwargs.get("confirmed", False))
     try:
+        raw_combo = kwargs.get("combo")
+        require_risky_confirmation(
+            session,
+            operation=action,
+            reason=str(kwargs.get("reason") or ""),
+            combo=raw_combo if isinstance(raw_combo, str) else None,
+            confirmed=confirmed,
+        )
         receipt = _dispatch_single_action(session, action, obs, kwargs)
     except DesktopVisionError as exc:
-        if exc.code != "desktop.invalid_proposal":
+        if exc.code not in {"desktop.invalid_proposal", "desktop.confirmation_required"}:
             last_obs.pop(obs.observation, None)
-        return _json_error(exc.code, exc.detail, receipt=_latest_receipt(session))
+        return _json_error(exc.code, exc.detail, receipt=_latest_receipt(session), session=session)
     except ValueError as exc:
         return _json_error("desktop.invalid_proposal", str(exc))
     last_obs.pop(obs.observation, None)
