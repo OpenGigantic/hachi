@@ -494,8 +494,14 @@ jobs:
       - name: Verify host-only installs before Rust is installed
         shell: bash
         run: |
+          shopt -s nullglob
+          wheels=( host-dist/*.whl )
+          if [ "${#wheels[@]}" -ne 1 ]; then
+            echo "Expected one host wheel in host-dist, found ${#wheels[@]}."
+            exit 1
+          fi
           for version in 3.11 3.12 3.13 3.14; do
-            uv run --no-project --python "$version" --with host-dist/*.whl python scripts/verify_native.py --product
+            uv run --no-project --python "$version" --with "${wheels[0]}" python scripts/verify_native.py --product
           done
 
       - name: Install the pinned Rust toolchain
@@ -558,8 +564,15 @@ jobs:
       - name: Verify installed wheel parity
         shell: bash
         run: |
+          shopt -s nullglob
+          host_wheels=( host-dist/*.whl )
+          native_wheels=( dist-native/*.whl )
+          if [ "${#host_wheels[@]}" -ne 1 ] || [ "${#native_wheels[@]}" -ne 1 ]; then
+            echo "Expected one host wheel and one native wheel."
+            exit 1
+          fi
           for version in 3.11 3.12 3.13 3.14; do
-            uv run --no-project --python "$version" --with host-dist/*.whl --with dist-native/*.whl python scripts/verify_native.py --native --product
+            uv run --no-project --python "$version" --with "${host_wheels[0]}" --with "${native_wheels[0]}" python scripts/verify_native.py --native --product
           done
 
   quality-gate:

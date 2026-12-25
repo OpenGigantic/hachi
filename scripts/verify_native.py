@@ -178,7 +178,12 @@ def _require_native_absent() -> None:
 
 
 def _verify_native() -> int:
-    native = import_module(_NATIVE_MODULE)
+    try:
+        native = import_module(_NATIVE_MODULE)
+    except ImportError as exc:
+        raise RuntimeError(
+            "Install the hachi-og-native wheel for this interpreter, or run without --native."
+        ) from exc
     choose_native = native.choose_model_response_action
     binding = import_module(choose_native.__module__)
     spec = binding.__spec__
