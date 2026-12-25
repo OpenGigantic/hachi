@@ -10946,3 +10946,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   This was so before BB-964.
 - Avoid: When a rule is made narrower, keep the cases that it had right for another reason.
 - Locked by: `tests/unit/tools/test_mixed_signs_in_times.py`.
+
+
+### BB-1045: A day joined with 8.15 gave empty cells
+
+- Symptom: `SELECT datetime(Day || ' ' || Start) FROM data` gave a row without a value for each day, if `Start` has times such as 8.15 or 08.12.
+- Root cause: The check for cells that SQLite can't read had advice only for dates and for times with a colon, and said nothing without advice.
+- Fix: It also knows the columns whose numbers seem to be times, and names the calculation that gives a day with its time.
+- Avoid: A check that finds something and has no advice for it still has to say what it found.
+- Locked by: `test_a_day_with_a_pointed_time_is_no_silent_gap`.

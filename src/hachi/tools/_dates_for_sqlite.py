@@ -29,6 +29,10 @@ _NO_VALUE = (
     "such as '2026-02-28' and times such as '08:15'. Use {advice}."
 )
 IS_NO_DAY = " Leave out {function}(...) then, because it takes a number for a day."
+_A_DAY_WITH_ITS_TIME = (
+    " Or keep it, with julianday(to_date({day})) + to_number({time}{form}) / 24.0 for a day with "
+    "its time."
+)
 _IN_UTC = (
     "The times in {name} are in different zones ({zones}). {function}(...) gives the time in UTC, "
     "and that changes the answer here. For the time that is written there, use "
@@ -74,9 +78,11 @@ def find_unread_dates(
             columns = [column for column in table.columns if _names(call.inside, column)]
             cells = _find_unread(db, call, table, columns) if columns else ()
             for column, cell in zip(columns, cells, strict=False):
-                if advice := _advise(finding.dates, column, str(cell), columns):
-                    message = _NO_VALUE + (IS_NO_DAY if advice.startswith("to_number(") else "")
-                    return message.format(function=call.function, cell=str(cell), advice=advice)
+                if advice := _advise(finding.dates, column, str(cell)):
+                    message = _NO_VALUE.format(function=call.function, cell=cell, advice=advice)
+                    if not advice.startswith("to_number("):
+                        return message
+                    return message + IS_NO_DAY.format(function=call.function) + _add_day(columns)
     return _find_other_zones(db, finding, calls)
 
 
@@ -121,21 +127,29 @@ def _find_unread(
     return cells or ()
 
 
-def _advise(dates: DateReader, column: Column, cell: str, columns: list[Column]) -> str:
+def _advise(dates: DateReader, column: Column, cell: str) -> str:
     """Return how to get the value of a cell that SQLite can't read, or nothing."""
     name = show_name(column.name)
     whole = read_whole(cell.strip()) if ":" in cell else None
-    if whole:
-        use = f"to_number({name}), which is {whole.number:.6g} hours for {cell!r}"
-        days = [show_name(each.name) for each in columns if each.is_date]
-        together = f"julianday(to_date({days[0]})) + to_number({name}) / 24.0" if days else ""
-        return f"{use}, or {together} for a day with its time" if together else use
+    if whole or column.has_pointed_clocks:
+        hours = f"to_number({name})" if whole else f"to_number({name}, 'h:mm')"
+        return f"{hours}, which is {whole.number:.6g} hours for {cell!r}" if whole else hours
     # to_date itself would add a remark about a cell such as 12a.
     text = write_out_date(cell.strip())
     reading = read_date(text)
     day = dates.find_date(text, column.dates.find_order(reading.sign) if reading else None)
     is_known = day and day != cell
     return f"to_date({name}), which is {day!r} for {cell!r}" if is_known else ""
+
+
+def _add_day(columns: list[Column]) -> str:
+    """Return how to get a day with its time if a call reads both of them, or an empty text."""
+    day = next((show_name(each.name) for each in columns if each.is_date), "")
+    time = next((each for each in columns if not each.is_date), None)
+    if not (day and time):
+        return ""
+    form = ", 'h:mm'" if time.has_pointed_clocks else ""
+    return _A_DAY_WITH_ITS_TIME.format(day=day, time=show_name(time.name), form=form)
 
 
 def _find_other_zones(db: sqlite3.Connection, finding: Finding, calls: list[_Call]) -> str:
