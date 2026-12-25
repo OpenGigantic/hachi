@@ -10117,3 +10117,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   A question that looks for the point is sent back.
 - Avoid: Collect how people write a time in each country, as for dates and amounts.
 - Locked by: `test_the_hours_of_a_time_sheet`, `test_a_point_in_the_question_is_corrected`, `test_a_point_that_the_question_replaces_does_no_harm`, and `test_other_numbers_stay_numbers` in `tests/unit/tools/test_pointed_clocks.py`.
+
+### BB-960: A join of two price lists only ended with "ask for less"
+
+- Symptom: A join by `to_number(price)` over 2,000 and 3,000 rows ended after 20 seconds with "Ask for less at once", and there was no smaller question that answers it.
+- Root cause: SQLite calculates both numbers again for each of the six million pairs, and the message didn't know a way around that.
+- Fix: The message names it: `WITH ... AS MATERIALIZED`, which calculates each number once and takes 0.1 seconds here.
+- Avoid: A message about a limit names a way to stay within it, and a test follows that way.
+- Locked by: `test_the_advice_for_a_slow_join_is_fast` in `tests/unit/tools/test_file_query.py`.

@@ -288,6 +288,18 @@ def test_an_endless_question_ends(files: _Files, monkeypatch: pytest.MonkeyPatch
     assert "took longer" in files.ask("sales.csv", _SALES, endless)
 
 
+def test_the_advice_for_a_slow_join_is_fast(files: _Files, monkeypatch: pytest.MonkeyPatch) -> None:
+    """BB-960: a join by the numbers in 2 × 700 prices ended with "Ask for less at once"."""
+    monkeypatch.setattr(_table_questions, "MOST_SECONDS", 0.3)
+    content = "id,price\n" + "".join(f'{n},"{n + 1000:,}"\n' for n in range(700))
+    slow = "SELECT COUNT(*) FROM data a JOIN data b ON to_number(a.price) = to_number(b.price)"
+    values = "AS MATERIALIZED (SELECT to_number(price) AS p FROM data)"
+    fast = f"WITH a {values}, b {values} SELECT COUNT(*) FROM a JOIN b ON a.p = b.p"
+
+    assert "WITH a AS MATERIALIZED (SELECT" in files.ask("p.csv", content, slow)
+    assert _rows(files.ask("p.csv", content, fast))[1:] == ["700"]
+
+
 def test_a_huge_value_is_refused(files: _Files) -> None:
     answer = files.ask("sales.csv", _SALES, "SELECT length(zeroblob(2000000000))")
 

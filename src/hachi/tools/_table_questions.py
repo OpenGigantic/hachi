@@ -34,7 +34,7 @@ from hachi.tools._last_days import find_early_ends
 from hachi.tools._line_questions import find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
 from hachi.tools._other_spellings import find_other_spellings
-from hachi.tools._question_mistakes import LINES, find_mistake
+from hachi.tools._question_mistakes import ASK_FOR_LESS, LINES, find_mistake
 from hachi.tools._second_answer import find_lost_values
 from hachi.tools._split_spellings import find_split_spellings
 from hachi.tools._stopped_clock import stop_the_clock
@@ -576,7 +576,7 @@ def _show_cell(value: object) -> str:
 def _explain(exc: Exception) -> str:
     detail = str(exc)
     if "interrupted" in detail:
-        return f"The question took longer than {MOST_SECONDS:g} seconds. Ask for less at once."
+        return f"The question took longer than {MOST_SECONDS:g} seconds. {ASK_FOR_LESS}"
     if "not authorized" in detail or "prohibited" in detail:
         return "Only a SELECT that reads the tables works here. This tool changes nothing."
     if "user-defined function" in detail:

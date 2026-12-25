@@ -24,6 +24,11 @@ if TYPE_CHECKING:
     from hachi.tools._table_questions import Finding
 
 LINES = "lines"
+ASK_FOR_LESS = (
+    "Ask for less at once. For a join or an inner SELECT that compares calculated values, "
+    "calculate them first, as in WITH a AS MATERIALIZED (SELECT id, to_number(price) AS p FROM "
+    "data) SELECT ... JOIN ... ON a.p = b.p."
+)
 _MIXED_KINDS = (
     "{column} has numbers in one SELECT and texts in another, and 101 is never the same as '101'. "
     "Use {conversion} for this column in each SELECT."
