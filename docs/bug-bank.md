@@ -10557,3 +10557,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The texts in quotes are left out first.
 - Avoid: Look for names in the code of a question, not in its texts.
 - Locked by: `test_a_column_that_is_only_a_text_is_not_named` in `tests/unit/tools/test_advice_for_spellings.py`.
+
+### BB-998: Nobody could count the wins at home in a cup of three teams
+
+- Symptom: `CASE winner WHEN home THEN 'home' END` was refused with the reason that no text is true.
+  It took a column with at most three different texts.
+- Root cause: What stands behind `WHEN` was always read as a condition.
+  Behind a `CASE` with a value, it is another value.
+- Fix: The `WHEN` of such a `CASE` is left out before the search, and one inside another counts by itself.
+- Avoid: `CASE` has two forms, so test each rule about it with both of them.
+- Locked by: `tests/unit/tools/test_case_with_a_value.py`.

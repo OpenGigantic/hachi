@@ -28,6 +28,10 @@ _IS_A_TEXT = (
 )
 _NOT_CODE = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _BETWEEN = re.compile(r"\bbetween\b(?:(?!\b(?:between|and)\b).)*\band\b", re.IGNORECASE | re.DOTALL)
+_CASES = re.compile(
+    r"\"[^\"]*\"|`[^`]*`|\[[^\]]*\]|\b(?:(?P<case>case)\b(?!\s*when\b)|case\b|when\b|end\b)",
+    re.IGNORECASE,
+)
 _SEE = "_see_truth"
 _DIGIT = re.compile(r"[0-9]")
 _YES = frozenset({"true", "yes", "y", "t", "x", "ja", "oui", "si", "s\u00ed", "sim", "да", "tak"})
@@ -143,9 +147,23 @@ def _advise(name: str, texts: list[str], known: Collection[str] = ()) -> str:
 def _leave_out_texts(sql: str) -> str:
     """Return a question of the same length, with only quotes for its texts and comments.
 
-    The ``AND`` of a ``BETWEEN`` is left out, too, because a value is behind it.
+    The ``AND`` of a ``BETWEEN`` is left out, too, because a value is behind it, and so is each
+    ``WHEN`` in ``CASE winner WHEN home``.
     """
     code = _NOT_CODE.sub(lambda found: "'" * len(found[0]), sql)
+    has_value: list[bool] = []  # For each CASE that is open.
+
+    def _leave_out(found: re.Match[str]) -> str:
+        word = found[0].lower()
+        if word == "case":
+            has_value.append(bool(found["case"]))
+        elif word == "end" and has_value:
+            has_value.pop()
+        elif word == "when" and has_value and has_value[-1]:
+            return " " * len(word)
+        return found[0]
+
+    code = _CASES.sub(_leave_out, code)
     return _BETWEEN.sub(lambda found: found[0][: -len("and")] + "   ", code)
 
 
