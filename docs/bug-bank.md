@@ -10907,3 +10907,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: If a number between 0 and 48 gets there in a question with `to_number`, the question is refused with the form that SQLite reads, `... * 3600, 'unixepoch'`.
 - Avoid: An advice that names a function has to work where the question has the column.
 - Locked by: `tests/unit/tools/test_hours_in_date_functions.py`.
+
+
+### BB-1040: A due date with the days from a column was refused
+
+- Symptom: `date(Start, '+' || Days || ' days')` was refused, because `'+'` isn't a modifier.
+- Root cause: The check for unknown modifiers took the first part of a longer text for all of it.
+- Fix: It only looks at a text that is the whole value.
+- Avoid: Before a text in a question is judged, look at what stands behind it, too.
+- Locked by: `tests/unit/tools/test_days_from_a_column.py`.
