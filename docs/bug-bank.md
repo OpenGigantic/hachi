@@ -9374,3 +9374,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: It stays a text for the order and for comparisons, and a calculation with it gets the same look as one with two currencies.
 - Avoid: When a value is left out of a rule on purpose, ask for each use of it if that is still right.
 - Locked by: `test_grams_and_liters_are_not_added_up`.
+
+### BB-894: `to_number` hid what a question had cut off or mixed
+
+- Symptom: In 2 of 14 live chats, a model got one total for euros and dollars with `SUM(to_number(REPLACE(REPLACE(amount, '$', ''), '€', '')))`.
+  With `SUBSTR` in it, a cut off digit wasn't noticed, and a debit without its "DR" was added.
+- Root cause: The comparison of a cleaned text with its amount only looked where SQLite reads the text, and not where `to_number` does.
+- Fix: `to_number` around a cleaned text gets the same look, by the number that it reads.
+- Avoid: If a check covers one way to turn a text into a number, list the others and check them too.
+- Locked by: `test_grams_and_liters_are_not_added_up`, `test_to_number_gets_the_whole_number_of_a_cleaned_amount`, and `test_a_debit_keeps_its_sign_in_to_number`.

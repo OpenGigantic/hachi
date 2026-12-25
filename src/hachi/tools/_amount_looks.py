@@ -57,6 +57,7 @@ class Place:
         is_text: Whether it is a function that gives a text, and not the column.
         cleaned: The column whose amounts it only writes in another way, or empty.
         is_cut: Whether it takes a part of them, such as the one without the unit.
+        is_read: Whether ``to_number`` reads the value, and not SQLite.
     """
 
     start: int
@@ -69,6 +70,7 @@ class Place:
     is_text: bool = False
     cleaned: str = ""
     is_cut: bool = False
+    is_read: bool = False
 
 
 @dataclass(slots=True)
@@ -107,15 +109,14 @@ class Look:
         """
         if not isinstance(value, str):
             return value
-        text = value.strip()
+        text, is_read = value.strip(), self.places[place].is_read
         if isinstance(cell, str) and self.places[place].is_cut and not has_more(cell):
             cell = None  # Somebody who takes 6,6 apart doesn't mean 6.6.
         amount = cell.strip() if isinstance(cell, str) else text
-        number, found = self.reader.find_number(amount), read_like_sqlite(text)
-        is_other = isinstance(cell, str) and number is not None and abs(number) != abs(found)
-        if number is not None and number < 0 < found and not minds_the_sign(self.sql, amount):
-            is_other = True
-        if self._is_word(text):
+        number = self.reader.find_number(amount)
+        found = self.reader.find_number(text) if is_read else read_like_sqlite(text)
+        is_wrong = self._differs(amount, number, found, is_same=isinstance(cell, str))
+        if not is_read and self._is_word(text):
             self.reader.zeros.add(text)
             if not _ONLY_ADDS.match(self.sql):
                 self.mistake = _IS_A_WORD.format(text=text, advice=self._advise(self.places[place]))
@@ -127,13 +128,30 @@ class Look:
             if len(units) > 1:  # A question about the ones in € only can add them up.
                 self.mistake = describe_mix(*mix)
                 raise ValueError
-        if is_misread(text) or is_other:
+        if is_wrong or (not is_read and is_misread(text)):
             advice = f"to_number({mix[0]})" if mix else self._advise(self.places[place])
             advice = _add_example(advice, amount, number)
             self.mistake = _MISREAD.format(amount=text, advice=advice)
             if not mix:  # If a second unit follows, that is the mistake.
                 raise ValueError
         return value
+
+    def _differs(
+        self, amount: str, number: float | None, found: float | None, *, is_same: bool
+    ) -> bool:
+        """Return whether the number *found* in a value isn't the *number* of its amount.
+
+        Args:
+            amount: The amount in the file.
+            number: Its number, if it has one.
+            found: The number that the calculation gets.
+            is_same: Whether both should be the same, apart from the sign.
+        """
+        if number is None or found is None:
+            return False
+        if number < 0 < found and not minds_the_sign(self.sql, amount):
+            return True
+        return is_same and abs(number) != abs(found)
 
     def _is_word(self, text: str) -> bool:
         return self.has_words and bool(text) and not any(map(str.isdigit, text))

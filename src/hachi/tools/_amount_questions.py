@@ -72,6 +72,7 @@ class _Bracket:
         is_condition: Whether a condition is being read, whose values go nowhere.
         is_compound: Whether they belong to a UNION. Its order can only name its columns.
         is_direct: Whether nothing is done with a value before it is sorted.
+        is_read: Whether ``to_number`` reads the texts in it.
     """
 
     use: Use = ""
@@ -79,6 +80,7 @@ class _Bracket:
     is_condition: bool = False
     is_compound: bool = False
     is_direct: bool = False
+    is_read: bool = False
 
 
 def find_wrong_amounts(
@@ -227,8 +229,9 @@ def _find_text(
     texts = ["", *(found[0].lower() for found in words), ""]
     end = _find_in_bracket(texts, number, ")")
     use = _find_result_use(texts, (number - 1, end), bracket, names) if end else ""
+    is_read = not use and bracket.is_read and not bracket.is_condition
     is_beside_another = end > 0 and _is_beside_a_part(texts, number - 1, end)
-    if not use and not is_beside_another:
+    if not use and not is_beside_another and not is_read:
         return
     inside = [text.strip('"`[]') for text in texts[number:end]]
     columns = [text for text in inside if text in names.advice]
@@ -238,15 +241,19 @@ def _find_text(
     functions = {text for text, after in pairwise(inside) if after == "(" and text != "("}
     functions.add(texts[number - 1])
     is_same = len(set(columns)) == 1 and functions <= _CLEANS | _CUTS
+    if is_read and not is_same:
+        return
+    limit = "" if is_read else _PART_LIMIT
     yield Place(
         words[number - 2].start(),
         words[end - 1].end(),
         columns[0] if columns else "",
-        {"sorted": bracket.function, "compared": _LIMIT, "": _PART_LIMIT}.get(use, ""),
+        {"sorted": bracket.function, "compared": _LIMIT, "": limit}.get(use, ""),
         frozenset({NO_TEXT}) if use == "compared" else frozenset(),
         is_text=True,
         cleaned=column if is_same else "",
         is_cut=not functions <= _CLEANS,
+        is_read=is_read,
     )
 
 
@@ -326,6 +333,8 @@ def _open_bracket(words: Sequence[str], start: int, around: _Bracket, names: _Na
     word = words[start - 1]
     if _makes_a_number(words, start):
         return _Bracket("number")
+    if word == "to_number":
+        return _Bracket(is_read=True)
     is_name = word not in _NO_FUNCTIONS and (word[:1].isalnum() or word[:1] in ('"', "_", "`", "["))
     if word not in _PASSES_ON | _SORTS and is_name:
         return _Bracket()

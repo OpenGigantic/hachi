@@ -158,3 +158,33 @@ def test_an_amount_does_not_lose_a_digit_with_its_unit(ask: Ask) -> None:
 )
 def test_a_part_of_an_amount_can_be_used(ask: Ask, table: str, sql: str, right: str) -> None:
     assert ask(table, sql) == right
+
+
+@pytest.mark.parametrize(
+    ("argument", "right"),
+    [
+        ("REPLACE(amount, ' CR', '')", "2095.78"),
+        ("SUBSTR(amount, 1, LENGTH(amount) - 3)", "2095.78"),
+        ("REPLACE(REPLACE(amount, ' CR', ''), ',', '')", "2095.78"),
+        ("SUBSTR(amount, 1, LENGTH(amount) - 4)", ""),
+    ],
+)
+def test_to_number_gets_the_whole_number_of_a_cleaned_amount(
+    ask: Ask, argument: str, right: str
+) -> None:
+    """BB-894: only SUM(CAST(...)) was checked for that."""
+    table = 'text,amount\nSalary,"1,200.50 CR"\nGift,695.28 CR\nBonus,200.00 CR\n'
+
+    answer = ask(table, f"SELECT SUM(to_number({argument})) FROM data")
+
+    if right:
+        assert answer == right
+    else:
+        assert "Use to_number(amount)" in answer
+
+
+def test_a_debit_keeps_its_sign_in_to_number(ask: Ask) -> None:
+    table = 'text,amount\nSalary,"1,200.50 CR"\nRent,695.28 DR\n'
+    cleaned = "to_number(REPLACE(REPLACE(amount, ' CR', ''), ' DR', ''))"
+
+    assert "Use to_number(amount)" in ask(table, f"SELECT SUM({cleaned}) FROM data")

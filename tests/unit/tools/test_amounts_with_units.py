@@ -204,6 +204,8 @@ _RECIPE = 'item,amount\nflour,500 g\nmilk,2 l\nsugar,"1,200 g"\nwater,3 l\n'
         "SELECT SUM(CAST(amount AS REAL)) FROM data",
         "SELECT SUM(REPLACE(REPLACE(amount, ' g', ''), ' l', '')) FROM data",
         "SELECT SUM(to_number(amount)) FROM data",
+        "SELECT SUM(to_number(REPLACE(REPLACE(amount, ' g', ''), ' l', ''))) FROM data",
+        "SELECT SUM(to_number(RTRIM(amount, ' gl'))) FROM data",
     ],
 )
 def test_grams_and_liters_are_not_added_up(ask: Ask, sql: str) -> None:
