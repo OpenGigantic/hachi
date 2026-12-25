@@ -42,3 +42,10 @@ def test_a_sum_in_quotes_keeps_its_size(ask: Ask) -> None:
 
     assert "which is 4000 for '4 kg'." in ask(_BOTH, question.format("'4 kg'"))
     assert ask(_BOTH, question.format("4000")) == "much"
+
+
+def test_a_long_number_is_converted_in_the_question(ask: Ask) -> None:
+    question = "SELECT Item FROM data WHERE to_number(Qty, 'lb') < {}"
+
+    assert "Write to_number('300 g', 'lb') there" in ask(_BOTH, question.format("'300 g'"))
+    assert ask(_BOTH, question.format("to_number('300 g', 'lb')")) == "Saffron / Pepper"

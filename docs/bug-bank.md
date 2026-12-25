@@ -10895,6 +10895,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: For `to_number(Qty, 'g') BETWEEN 100 AND '2 kg'`, the advice was to write 2 without quotes, which finds nothing.
 - Root cause: The advice took the number in the text and dropped its unit.
 - Fix: The number is converted to the unit that `to_number` gives, which is the one in the call, or the only one of the column.
+  If it is a long one, the advice converts it in the question, as in `to_number('300 g', 'lb')`.
 - Avoid: Put the number of an advice into the question, and compare the answer with the right one.
 - Locked by: `tests/unit/tools/test_units_in_quotes.py`.
 

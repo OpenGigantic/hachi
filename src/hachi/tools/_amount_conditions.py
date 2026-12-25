@@ -122,17 +122,19 @@ def find_number_in_quotes(sql: str, columns: Sequence[Column], reader: AmountRea
         text = found["before"] or found["behind"] or ""
         way = _CLOCK.search(found[0])
         number = convert_clock(text, way[1]) if way else None
+        form = f", '{way[1]}'" if way else ""
         if number is None:
             wanted, own = _find_unit_of_a_call(found[0], columns), reader.find_unit_of(text)
             number = reader.find_number(text)
-            if number is not None and wanted and own and are_of_one_kind((wanted, own)):
+            is_other = wanted and own and own != wanted and are_of_one_kind((wanted, own))
+            if number is not None and wanted and own and is_other:
                 number = float(f"{number * own.size / wanted.size:.14g}")
+                form = f", '{wanted.name}'"
         if number is not None:
             function = found["first"] or found["last"]
             shown = f"{number:.15g}"
             if len(shown) < _LONGEST_NUMBER and not (":" in text and seems_a_clock(shown)):
                 return _IN_QUOTES.format(function=function, number=shown, text=text)
-            form = f", '{way[1]}'" if way else ""
             better = f"to_number('{text}'{form})"  # 9.66666666666667 isn't what 9:40 gives.
             return _IS_LONG_IN_QUOTES.format(function=function, better=better, number=shown)
     return ""
