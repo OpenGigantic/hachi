@@ -12,6 +12,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
+from hachi.tools._parts_of_amounts import read_whole
 from hachi.tools._units import Unit, find_currency, find_unit
 
 if TYPE_CHECKING:
@@ -56,6 +57,8 @@ def is_missing(cell: str) -> bool:
 
 def is_amount(cell: str) -> bool:
     """Return whether the cell is an amount in a form for people, such as ``1.200,50 €``."""
+    if read_whole(cell.strip()):
+        return True
     if not 0 < sum(map(str.isdigit, cell)) <= _MOST_DIGITS or DATE.search(cell):
         return False
     cell = _write_cents(cell)
@@ -73,7 +76,8 @@ def _write_cents(cell: str) -> str:
 
 def find_unit_of(amount: str) -> Unit | None:
     """Return the unit of an amount, or None if it has none that is known."""
-    return find_unit(read_unit(amount).strip("-+\u2212/"))
+    whole = read_whole(amount.strip())
+    return whole.unit if whole else find_unit(read_unit(amount).strip("-+\u2212/"))
 
 
 def read_unit(amount: str) -> str:
@@ -83,7 +87,7 @@ def read_unit(amount: str) -> str:
 
 def has_more(amount: str) -> bool:
     """Return whether there is more in an amount than its number, such as a unit or brackets."""
-    return "(" in amount or bool(read_unit(amount))
+    return not read_whole(amount.strip()) and ("(" in amount or bool(read_unit(amount)))
 
 
 def read_amount(cell: str, decimal: Sign) -> float | None:
@@ -97,6 +101,8 @@ def read_amount(cell: str, decimal: Sign) -> float | None:
         decimal: The sign before the decimals. The other one, a space, and an apostrophe divide
             the thousands.
     """
+    if whole := read_whole(cell.strip()):
+        return whole.number
     parts = _split(cell)
     value = _read_digits(parts[0], decimal) if parts else None
     return -value if value is not None and parts and parts[1] else value
@@ -133,6 +139,8 @@ def _read_digits(number: str, decimal: Sign) -> float | None:
 
 
 def _read_both_ways(cell: str) -> tuple[float | None, float | None]:
+    if whole := read_whole(cell.strip()):
+        return whole.number, whole.number
     if not (parts := _split(cell)):
         return None, None
     as_point, as_comma = _read_digits(parts[0], "."), _read_digits(parts[0], ",")
@@ -195,7 +203,7 @@ class AmountFinder:
             return
         unit = find_unit_of(cell)
         self.units[unit] += 1
-        self.has_codes = self.has_codes or bool(_CODE.match(cell))
+        self.has_codes = self.has_codes or (":" not in cell and bool(_CODE.match(cell)))
         if unit is None and len(self.shortened) < _MOST_KEPT and _TWO_DECIMALS.search(cell):
             self.has_codes |= self.shortened.setdefault(cell.removesuffix("0"), cell) != cell
         value = as_comma if as_point is None else as_point
@@ -365,6 +373,18 @@ class AmountReader:
         number = self._read(cell.strip(), is_from_question=False)
         self.mistake = before
         return number
+
+    def find_size(self, cell: str) -> float | None:
+        """Return the number in a cell, in the smallest unit if there are several of a kind."""
+        number, unit = self.find_number(cell), find_unit_of(cell)
+        if number is None or unit is None or not (self.find_mix(unit) or self.asks_beside(unit)):
+            return number
+        return _measure(_Place(0, number, unit))
+
+    def asks_beside(self, unit: Unit) -> bool:
+        """Return whether the question names an amount in another unit of the same kind."""
+        asked = (find_unit_of(text) for text in self.quoted)
+        return any(other and other.kind == unit.kind and other != unit for other in asked)
 
     def to_number(self, value: Value, decimal: Value = None) -> Value:
         """Return the number in an amount, or None if it has none.

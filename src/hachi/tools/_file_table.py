@@ -164,7 +164,7 @@ class Column:
         if is_amount(cell):
             self.amounts += 1
             self.amount = self.amount or cell
-        elif not self.date and DATE.search(cell):
+        if not self.date and DATE.search(cell):
             self.date = cell
 
     @property

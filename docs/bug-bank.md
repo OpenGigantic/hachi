@@ -9545,3 +9545,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   Of 552 generated questions that sort numbers and words, 291 are refused (399 before).
 - Avoid: Put the advice of each refusal through the same check, in each way to write it.
 - Locked by: `test_an_order_that_misleads_nobody_is_no_mistake` in `tests/unit/tools/test_needless_refusals.py`.
+
+### BB-909: The last appointment of the day was the one at 9:30
+
+- Symptom: `MAX(start)` of 8:05, 9:30, 10:15, and 14:00 gave 9:30.
+  `SUM(hours)` of 1:30, 0:45, and 10:00 gave 11, and "1h 30min" was left out of a sum of durations.
+- Root cause: Times and amounts with several parts counted as plain text, so SQLite sorted them by letters and added up what is before the first colon.
+- Fix: `_parts_of_amounts.py` reads such a cell as one number, 9.5 for "9:30" and 1.5 h for "1h 30min".
+  With that, all that is known about amounts goes for times too: their order, `to_number`, and the refusal of a sum of texts.
+  The second answer now also covers columns with several units, and a limit in another unit.
+  Of 9,000 generated questions about times, 56 of 100 were answered wrongly before, and none now.
+- Avoid: Ask for each kind of everyday value (amount, time, date, version) whether its letters have the order of its meaning.
+- Locked by: `tests/unit/tools/test_times_and_durations.py`.

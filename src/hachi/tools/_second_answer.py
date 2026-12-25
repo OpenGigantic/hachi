@@ -114,7 +114,12 @@ def _find_number_columns(finding: Finding) -> list[Column]:
     amounts = [column for column in amounts if column.is_amount or column.has_words]
     if _NAMES_A_UNIT.search(finding.sql):
         amounts = [column for column in amounts if not column.writing.known_units]
-    amounts = [column for column in amounts if len(column.writing.known_units) < 2]  # noqa: PLR2004
+    if "to_number" in finding.sql.lower():  # It gives minutes for 90 min, and hours for 2 h.
+        amounts = [
+            column
+            for column in amounts
+            if not any(map(finding.amounts.asks_beside, column.writing.known_units))
+        ]
     meanings = find_meanings(finding, amounts)
     uses = find_uses(finding.sql, meanings)
     return [
@@ -165,7 +170,7 @@ def _write_numbers(sql: str, meanings: Meanings, amounts: AmountReader) -> str:
 
 def _find_limit(text: str, before: str, amounts: AmountReader) -> str:
     """Return the number for a text beside a column of amounts, or an empty text."""
-    number = amounts.find_number(text) if is_amount(text) else None
+    number = amounts.find_size(text) if is_amount(text) else None
     if not text and before in ("<", ">", "="):
         return "-9e999"
     return "" if number is None else f"{number:.15g}"
@@ -243,7 +248,7 @@ class _Copy:
 
 
 def _find_number(cell: Value, amounts: AmountReader) -> Value:
-    number = amounts.find_number(cell) if isinstance(cell, str) else None
+    number = amounts.find_size(cell) if isinstance(cell, str) else None
     return cell if number is None else number
 
 
