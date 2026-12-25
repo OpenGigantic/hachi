@@ -59,6 +59,8 @@ class BootDeps:
     max_session_tokens: int = 0
     max_turn_cost_usd: float = 0.0
     max_turn_tokens: int = 0
+    # Shared turn cancellation event so cancelling the parent loop stops sub-agents.
+    cancel_event: Any = None
 
 
 def register_memory_tool_set(deps: BootDeps) -> None:

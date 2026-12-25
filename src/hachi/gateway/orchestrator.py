@@ -2841,6 +2841,8 @@ def boot_agent(
         limits_cfg.get("max_turn_tokens"), read_env("HACHI_MAX_TURN_TOKENS")
     )
 
+    _loop_cancel_event = threading.Event()
+
     def _make_deps() -> BootDeps:
         return BootDeps(
             gate=runtime_gate,
@@ -2868,6 +2870,7 @@ def boot_agent(
             max_session_tokens=max_session_tokens,
             max_turn_cost_usd=max_turn_cost_usd,
             max_turn_tokens=max_turn_tokens,
+            cancel_event=_loop_cancel_event,
         )
 
     deps = _make_deps()
@@ -2991,6 +2994,7 @@ def boot_agent(
         routing_store=getattr(_shared, "routing_store", None),
     )
     loop.configure_ask_before(_ask_before_policy, action_approver)
+    loop.attach_cancel_event(_loop_cancel_event)
 
     # BB-32: if live MCP servers were present at boot, persist "mcp" as an
     # always-on group so MCP tools are visible to the LLM every turn without
