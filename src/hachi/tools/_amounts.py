@@ -33,6 +33,7 @@ _MEASURED = re.compile(
 )
 _PARTS = re.compile(r"(?P<before>[^0-9]*)(?P<number>[0-9][0-9.,'\u2019\s]*)(?P<after>[^0-9]*)")
 _WITHOUT_CENTS = re.compile(r"(?<=[.,])[-\u2212\u2013]{1,2}(?=[^0-9]*$)")
+_END_IN_INDIA = re.compile(r"(?<=[0-9])\s?/-+$")
 _TWO_DECIMALS = re.compile(r"[.,][0-9]{1,2}$")
 _MOST_DIGITS = 15  # Of more, a number loses the last ones, so two ids would be the same.
 _CODE = re.compile(r"\+?0[0-9]|[0-9]+-$|.*\+$")  # A phone number, 2- as a grade, and 18+.
@@ -65,13 +66,13 @@ def is_amount(cell: str) -> bool:
 
 
 def _write_cents(cell: str) -> str:
-    """Return ``1.200,00`` for ``1.200,-``, and other texts as they are."""
-    return _WITHOUT_CENTS.sub("00", cell)
+    """Return ``1.200,00`` for ``1.200,-``, 1,200 for ``1,200/-``, and other texts as they are."""
+    return _END_IN_INDIA.sub("", _WITHOUT_CENTS.sub("00", cell))
 
 
 def find_unit_of(amount: str) -> Unit | None:
     """Return the unit of an amount, or None if it has none that is known."""
-    return find_unit(read_unit(amount).strip("-+\u2212"))
+    return find_unit(read_unit(amount).strip("-+\u2212/"))
 
 
 def read_unit(amount: str) -> str:

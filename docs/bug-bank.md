@@ -9308,3 +9308,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   Two parts of a text that are above or below each other are looked at like amounts: if they have a different number of digits, the question is refused with `to_number(...)`.
 - Avoid: A comparison has two sides, so test a check for one with both orders.
 - Locked by: `test_a_part_of_a_text_is_refused_behind_a_number` and `test_two_parts_of_a_text_are_compared_as_numbers`.
+
+### BB-886: Prices in crowns, zloty, and reais were sorted as texts
+
+- Symptom: Of the prices 1,200, 950, and 12,500 in `Kč`, `zł`, `R$`, `US$`, `AUD`, or `Fr.`, 950 was the highest, and `to_number` found no number in any of them.
+  `Rs. 1,200/-`, as people write it in India, wasn't read either.
+- Root cause: The list of currencies had the largest ones and the signs that Unicode calls a currency.
+- Fix: The list has 19 more signs and short names, and 44 codes such as AUD.
+  The codes only count in capitals, because "10 Try" isn't money.
+- Avoid: Try a list of names with files from countries that aren't on it.
+- Locked by: `test_amounts_in_many_currencies_are_read` and `test_a_word_beside_a_number_is_no_currency`.

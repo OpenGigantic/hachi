@@ -48,7 +48,19 @@ _MEASURES: dict[str, dict[str, float]] = {
 # None of these can be converted into another one.
 _OTHERS = ("°C", "°F", "%", "pcs pc piece pieces", "Stück Stk", "items item", "units unit")
 _COUNTS = ("people person persons", "points point pts", "pages page")
-_CURRENCIES = ("€ EUR EURO EUROS", "$ USD", "₹ INR RS", "£ GBP", "CHF", "¥", "JPY", "CNY", "KR")
+_CURRENCIES = (
+    *("€ EUR EURO EUROS", "$ USD US$", "₹ INR RS", "£ GBP", "CHF FR SFR", "¥", "JPY 円", "KR"),
+    *("CNY 元 RMB", "CZK KČ", "PLN ZŁ", "BRL R$", "AUD A$ AU$", "CAD C$ CA$", "NZD NZ$", "HKD HK$"),
+    *("SGD S$", "MXN MX$", "MYR RM", "IDR RP", "RON LEI"),
+)
+# Some of these are words too, so they only count in capitals.
+_CODES = frozenset(
+    {"SEK", "NOK", "DKK", "ISK", "HUF", "BGN", "TRY", "RUB", "UAH", "ILS", "AED"}
+    | {"SAR", "QAR", "KWD", "EGP", "ZAR", "NGN", "KES", "GHS", "MAD", "ARS", "CLP"}
+    | {"COP", "PEN", "KRW", "TWD", "THB", "PHP", "VND", "PKR", "BDT", "LKR", "NPR"}
+    | {"AUD", "CAD", "NZD", "HKD", "SGD", "MXN", "MYR", "IDR", "RON", "BRL", "PLN"}
+    | {"CZK"}
+)
 _NEEDS_ITS_CASE = frozenset({"mg", "ms", "mw"})  # An M is a million, and an m a thousandth.
 _LONGEST_IN_ANY_CASE = 3
 
@@ -79,8 +91,12 @@ _MONEY = {
 @lru_cache(maxsize=1_000)
 def find_currency(text: str) -> Unit | None:
     """Return the currency that a text names, such as ``€``, ``EUR``, and ``Rs``."""
+    if text.upper() in _CODES and not text.isupper():
+        return None
     if text.upper() in _MONEY:
         return _MONEY[text.upper()]
+    if text in _CODES:
+        return Unit(text, text, is_money=True)
     is_sign = len(text) == 1 and unicodedata.category(text) == "Sc"
     return Unit(text, text, is_money=True) if is_sign else None
 

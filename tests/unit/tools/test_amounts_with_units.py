@@ -157,3 +157,37 @@ def test_an_address_has_no_number(ask: Ask) -> None:
     answer = ask("place\n12 Main St\n7 Oak Ave\n", "SELECT SUM(to_number(place)) FROM data")
 
     assert "to_number found no number in '12 Main St', '7 Oak Ave'" in answer
+
+
+@pytest.mark.parametrize(
+    ("written", "unit"),
+    [
+        ("{} K\u010d", "CZK"),
+        ("{} z\u0142", "PLN"),
+        ("R$ {}", "BRL"),
+        ("US$ {}", "$"),
+        ("A${}", "AUD"),
+        ("AUD {}", "AUD"),
+        ("{} SEK", "SEK"),
+        ("Fr. {}", "CHF"),
+        ("Rs. {}/-", "\u20b9"),
+        ("{} \u5186", "JPY"),
+        ("RM{}", "MYR"),
+    ],
+)
+def test_amounts_in_many_currencies_are_read(ask: Ask, written: str, unit: str) -> None:
+    """BB-886: the dearest was 950, because no currency but the largest was known."""
+    prices = ["1,200.00", "950.00", "12,500.00"]
+    cells = [written.replace("{}", price) for price in prices]
+    table = "item,price\n" + "".join(f'{i},"{cell}"\n' for i, cell in enumerate(cells))
+
+    assert ask(table, "SELECT item FROM data ORDER BY price DESC") == "2 / 0 / 1"
+    assert ask(table, "SELECT SUM(to_number(price)) FROM data") == "14650"
+    assert ask(table, "SELECT DISTINCT unit_of(price) FROM data") == unit
+
+
+@pytest.mark.parametrize("word", ["Try", "aud", "Pen", "mad", "Box", "ALL"])
+def test_a_word_beside_a_number_is_no_currency(ask: Ask, word: str) -> None:
+    table = f"item,note\na,10 {word}\nb,9 {word}\n"
+
+    assert ask(table, "SELECT MAX(note) FROM data") == f"9 {word}"
