@@ -19,6 +19,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from hachi.core.config import default_api_key_env_for, read_env
+from hachi.core.llm import _multimodal as _mm
 from hachi.core.llm import _tool_call_metadata as _tc_meta
 from hachi.core.llm._saved_key import read_saved_key
 from hachi.core.security import SecretStore
@@ -482,6 +483,9 @@ class AnthropicClient(BaseLLMClient):
 class OpenAICompatibleClient(BaseLLMClient):
     """OpenAI-compatible chat completions client (works for hosted and local endpoints)."""
 
+    reasoning_effort: str | None = None
+    thinking: bool | None = None
+
     def __init__(
         self,
         base_url: str,
@@ -495,6 +499,8 @@ class OpenAICompatibleClient(BaseLLMClient):
         self.model = model
         self.api_key = api_key
         self.max_tokens = max_tokens
+        self.reasoning_effort: str | None = None
+        self.thinking: bool | None = None
         # Request usage metadata in streamed responses (OpenAI stream_options.include_usage).
         # Default True: every major hosted provider (OpenAI, Groq, Together, DeepSeek,
         # OpenRouter, Gemini-compat, recent Ollama/vLLM) supports it and without it the
@@ -505,6 +511,16 @@ class OpenAICompatibleClient(BaseLLMClient):
         # losing usage metrics for that provider.
         self._stream_usage: bool = stream_usage
         self._http = httpx.Client(timeout=timeout)
+
+    def configure_reasoning(
+        self,
+        *,
+        effort: str | None = None,
+        thinking: bool | None = None,
+    ) -> None:
+        """Set optional reasoning effort or thinking flag for subsequent requests."""
+        self.reasoning_effort = effort
+        self.thinking = thinking
 
     def close(self) -> None:
         """Close the underlying HTTP client and release its connections."""
@@ -550,25 +566,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                     out["tool_calls"] = tool_calls
                 adapted.append(out)
             elif msg.role == "user":
-                # tool_result blocks → individual role="tool" messages
-                other_text: list[str] = []
-                for block in content:
-                    btype = block.get("type", "")
-                    if btype == "tool_result":
-                        rc = block.get("content", "")
-                        if isinstance(rc, list):
-                            rc = "\n".join(b.get("text", "") for b in rc if b.get("type") == "text")
-                        adapted.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": block["tool_use_id"],
-                                "content": str(rc),
-                            }
-                        )
-                    elif btype == "text":
-                        other_text.append(block.get("text", ""))
-                if other_text:
-                    adapted.append({"role": "user", "content": " ".join(other_text)})
+                adapted.extend(_mm.adapt_user_blocks(content))
             else:
                 # Unexpected role: best-effort pass-through
                 adapted.append(
@@ -629,6 +627,9 @@ class OpenAICompatibleClient(BaseLLMClient):
             "messages": payload_messages,
             "max_tokens": self.max_tokens,
         }
+        _mm.apply_reasoning_options(
+            payload, reasoning_effort=self.reasoning_effort, thinking=self.thinking
+        )
         adapted_tools = self._adapt_tools(tools)
         if adapted_tools:
             payload["tools"] = adapted_tools

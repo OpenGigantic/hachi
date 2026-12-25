@@ -31,6 +31,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from hachi.core.agent import _safety_guards, _schema_validation
+from hachi.core.agent._image_window import evict_stale_image_blocks
 from hachi.core.agent._model_response import ModelResponseAction, choose_model_response_action
 from hachi.core.agent._tool_results import ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
@@ -1037,7 +1038,7 @@ class ExecutionLoop:
                 # of rewriting it every turn (time/recall live in the dynamic tail).
                 cacheable_system, dynamic_system = self._system_blocks()
                 gen_kwargs: dict[str, Any] = {
-                    "messages": self.memory.history,
+                    "messages": evict_stale_image_blocks(self.memory.history),
                     "system_prompt": cacheable_system,
                     "tools": self.registry.get_schemas(self._active_groups),
                 }
