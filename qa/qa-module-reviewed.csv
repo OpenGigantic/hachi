@@ -742,4 +742,3 @@ tests/unit/tools/test_a_point_beside_times.py,Files & Workspace
 tests/unit/tools/test_wages_beside_times.py,Files & Workspace
 tests/unit/tools/test_units_in_quotes.py,Files & Workspace
 tests/unit/tools/test_hours_in_date_functions.py,Files & Workspace
-tests/unit/tools/test_days_from_a_column.py,Files & Workspace

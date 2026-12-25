@@ -172,8 +172,6 @@ def _find_unknown_modifier(db: sqlite3.Connection, sql: str) -> str:
     for each in read_quoted_texts(sql):
         if each.inside not in _TAKES_MODIFIERS or each.before != ",":
             continue
-        if each.after not in (",", ")"):
-            continue  # It is only the first part, as in '+' || days || ' days'.
         # Some are only for a number of seconds.
         ask = f"SELECT COALESCE({each.inside}('2026-01-01', ?1), {each.inside}(1767225600, ?1))"  # noqa: S608 (a known function)
         if db.execute(ask, (each.text,)).fetchone() == (None,):
