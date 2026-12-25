@@ -10771,3 +10771,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: In the second answer, a time inside `replace` in a function for dates is the time with its colon.
 - Avoid: If two answers are compared, make sure that the second one can have a value.
 - Locked by: `tests/unit/tools/test_points_made_colons.py`.
+
+
+### BB-1017: The total of an invoice was refused
+
+- Symptom: `SUM(Qty * "Unit Price")` was refused with the reason that Unit has texts such as pcs, and there was nothing that the question could change.
+- Root cause: The pattern for a column's name also matched a word inside a longer name in quotes.
+- Fix: A name in quotes has to match as a whole, and a word between two quotes isn't the name of a column.
+- Avoid: Test a pattern for names with names that contain each other.
+- Locked by: `tests/unit/tools/test_names_in_longer_names.py`.

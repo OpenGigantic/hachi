@@ -226,8 +226,14 @@ def _find_fraction(sql: str, column: Column) -> float:
 def write_pattern(name: str) -> str:
     """Return a pattern for a column, also in quotes or behind the name of its table.
 
+    The column ``Unit`` isn't in ``"Unit Price"``.
+
     Args:
         name: The column.
     """
     names = "|".join(map(re.escape, dict.fromkeys((name, name.replace('"', '""')))))
-    return rf"(?:\w+\s*\.\s*)?(?<![\w$])[\"`\[]?(?i:{names})[\"`\]]?(?![\w$]|\s*\()"
+    names = f"(?i:{names})"
+    in_quotes = rf"\"{names}\"|`{names}`|\[{names}\]"
+    is_outside = r"(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)"  # As many quotes begin behind it as end.
+    alone = rf"(?<![\"`\[]){names}(?![\w$\"`\]]){is_outside}"
+    return rf"(?:\w+\s*\.\s*)?(?<![\w$])(?:{in_quotes}|{alone})(?!\s*\()"
