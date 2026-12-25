@@ -23,10 +23,18 @@ ever lying about pass/fail:
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from typing import Any  # noqa: UP035 (needed for the Any annotation in test helpers)
 
 import pytest
 
+from hachi.core.eval import (
+    ReplayEvent,
+    ReplayModelRequest,
+    capture_replay_trace,
+    compare_replay_traces,
+)
 from hachi.core.eval.corpus import DEFAULT_REPLAY_SUITE
 from hachi.core.eval.replay import (
     ReplayCase,
@@ -158,6 +166,110 @@ def test_turn_fn_cost_is_zero() -> None:
     rc = _simple_replay_case("cost_check", [LLMResponse(content="x")], [no_error()])
     traj = make_replay_turn_fn(rc)("hi")
     assert traj.cost_usd == 0.0
+
+
+@pytest.mark.parametrize(
+    ("content", "stop_reason", "suffix"),
+    [("ready", "end_turn", "ready"), ("", "end_turn", ""), ("partial", "max_tokens", "truncated")],
+)
+def test_trace_captures_terminal_reply_and_request(
+    content: str, stop_reason: str, suffix: str
+) -> None:
+    replay = _simple_replay_case(
+        "text", [LLMResponse(content=content, stop_reason=stop_reason)], []
+    )
+
+    trace = capture_replay_trace(replay)
+
+    assert trace.error is None
+    if suffix == "truncated":
+        assert trace.output.startswith(content)
+        assert "truncated" in trace.output.lower()
+    else:
+        assert trace.output == suffix
+    requests = [step for step in trace.steps if isinstance(step, ReplayModelRequest)]
+    assert len(requests) == 1
+    assert json.loads(requests[0].messages[0]) == {"role": "user", "content": "test input"}
+    assert requests[0].system_prompt == "eval-replay"
+    chunks = [
+        step for step in trace.steps if isinstance(step, ReplayEvent) and step.name == "text_delta"
+    ]
+    assert [json.loads(chunk.payload) for chunk in chunks] == (
+        [{"text": content}] if content else []
+    )
+
+
+def _record_value(value: str) -> str:
+    return f"Recorded: {value}"
+
+
+def _tool_trace_case(value: str = "blue") -> ReplayCase:
+    call = ToolCall(id="call-1", name="record_value", input={"value": value})
+    return _simple_replay_case(
+        "record",
+        [LLMResponse(tool_calls=[call]), LLMResponse(content="done")],
+        [],
+        [ToolSpec(name="record_value", callable=_record_value)],
+    )
+
+
+def test_trace_records_tool_result_paired_to_the_original_call() -> None:
+    trace = capture_replay_trace(_tool_trace_case())
+    requests = [step for step in trace.steps if isinstance(step, ReplayModelRequest)]
+    events = [step for step in trace.steps if isinstance(step, ReplayEvent)]
+
+    assert trace.output == "done"
+    assert trace.error is None
+    assert [event.name for event in events] == [
+        "budget_nudge",
+        "thinking",
+        "tool_call",
+        "tool_result",
+        "thinking",
+        "text_delta",
+    ]
+    assert json.loads(events[2].payload) == {"input": {"value": "blue"}, "name": "record_value"}
+    assert [json.loads(schema)["name"] for schema in requests[0].tools] == ["record_value"]
+    assert len(requests[0].messages) == 1
+    user, assistant, result = [json.loads(message) for message in requests[1].messages]
+    assert user == {"role": "user", "content": "test input"}
+    assert assistant["content"] == [
+        {"type": "tool_use", "id": "call-1", "name": "record_value", "input": {"value": "blue"}}
+    ]
+    assert result["content"] == [
+        {"type": "tool_result", "tool_use_id": "call-1", "content": "Recorded: blue"}
+    ]
+
+
+def test_trace_comparison_matches_independent_replays() -> None:
+    replay = _tool_trace_case()
+    assert compare_replay_traces(capture_replay_trace(replay), capture_replay_trace(replay)) == ()
+
+
+def test_trace_comparison_detects_a_changed_tool_request() -> None:
+    reference = capture_replay_trace(_tool_trace_case())
+    candidate = capture_replay_trace(_tool_trace_case("green"))
+    assert compare_replay_traces(reference, candidate) == ("steps[3]",)
+
+
+def test_trace_comparison_detects_a_changed_event_order() -> None:
+    trace = capture_replay_trace(_tool_trace_case())
+    steps = list(trace.steps)
+    steps[3], steps[4] = steps[4], steps[3]
+    assert compare_replay_traces(trace, replace(trace, steps=tuple(steps))) == ("steps[3]",)
+
+
+def test_trace_comparison_detects_a_missing_step() -> None:
+    trace = capture_replay_trace(_tool_trace_case())
+    assert compare_replay_traces(trace, replace(trace, steps=trace.steps[:-1])) == (
+        f"steps[{len(trace.steps) - 1}]",
+    )
+
+
+def test_trace_comparison_detects_a_changed_outcome() -> None:
+    trace = capture_replay_trace(_tool_trace_case())
+    candidate = replace(trace, output="", error="stopped")
+    assert compare_replay_traces(trace, candidate) == ("output", "error")
 
 
 # ---------------------------------------------------------------------------

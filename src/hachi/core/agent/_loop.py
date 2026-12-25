@@ -171,7 +171,7 @@ class ToolRegistry:
     Separates the tool schemas (for the LLM) from the actual Python implementations.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._tools: dict[str, Callable[..., Any]] = {}
         self._schemas: list[dict[str, Any]] = []
         # tool_name -> lazy-loading group. Default "core" means a tool is always
