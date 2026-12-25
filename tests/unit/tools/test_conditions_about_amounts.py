@@ -132,3 +132,29 @@ def test_a_share_is_not_compared_with_a_fraction(ask: Ask, condition: str) -> No
     assert ask(_SHARES, "SELECT shop FROM data WHERE margin > 10") == "b / c"
     assert ask(_SHARES, "SELECT shop FROM data WHERE margin > '10%'") == "b / c"
     assert ask(f"{_SHARES}d,0.5%\n", "SELECT shop FROM data WHERE margin < 0.7") == "d"
+
+
+_CUT = "CAST(REPLACE(SUBSTR(amount, 1, LENGTH(amount) - {}), ',', '') AS REAL)"
+
+
+def test_an_amount_does_not_lose_a_digit_with_its_unit(ask: Ask) -> None:
+    """BB-889: a model cut " CR" off with four characters, so 695.28 became 695.2."""
+    table = 'text,amount\nSalary,695.28 CR\nRent,"1,200.50 DR"\n'
+
+    refused = ask(table, f"SELECT SUM({_CUT.format(4)}) FROM data")
+
+    assert "Use to_number(amount)" in refused
+    assert ask(table, f"SELECT SUM({_CUT.format(3)}) FROM data") == "1895.78"
+
+
+@pytest.mark.parametrize(
+    ("table", "sql", "right"),
+    [
+        ("id,price\n1,$950.00\n2,$12.50\n", "SELECT SUM(SUBSTR(price, 2)) FROM data", "962.5"),
+        ('id,seat\n1,"6,6"\n2,"6,7"\n', "SELECT SUM(SUBSTR(seat, 3, 1)) FROM data", "13"),
+        ('id,code\n1,"1,200"\n2,950\n', "SELECT MAX(LENGTH(code)) FROM data", "5"),
+        ("id,day\n1,5 h\n2,12 h\n", "SELECT COUNT(*) FROM data WHERE SUBSTR(day, 1, 1) = '1'", "1"),
+    ],
+)
+def test_a_part_of_an_amount_can_be_used(ask: Ask, table: str, sql: str, right: str) -> None:
+    assert ask(table, sql) == right

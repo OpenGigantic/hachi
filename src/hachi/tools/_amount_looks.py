@@ -12,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from hachi.tools._amounts import describe_mix, find_unit_of, is_amount
+from hachi.tools._amounts import describe_mix, find_unit_of, has_more, is_amount
 from hachi.tools._misread_amounts import (
     holds_a_number,
     is_misread,
@@ -56,6 +56,7 @@ class Place:
         stands_for: Where the thing is that the name stands for, if that isn't the column.
         is_text: Whether it is a function that gives a text, and not the column.
         cleaned: The column whose amounts it only writes in another way, or empty.
+        is_cut: Whether it takes a part of them, such as the one without the unit.
     """
 
     start: int
@@ -67,6 +68,7 @@ class Place:
     stands_for: tuple[int, int] | None = None
     is_text: bool = False
     cleaned: str = ""
+    is_cut: bool = False
 
 
 @dataclass(slots=True)
@@ -104,6 +106,8 @@ class Look:
         if not isinstance(value, str):
             return value
         text = value.strip()
+        if isinstance(cell, str) and self.places[place].is_cut and not has_more(cell):
+            cell = None  # Somebody who takes 6,6 apart doesn't mean 6.6.
         amount = cell.strip() if isinstance(cell, str) else text
         number, found = self.reader.find_number(amount), read_like_sqlite(text)
         is_other = isinstance(cell, str) and number is not None and abs(number) != abs(found)

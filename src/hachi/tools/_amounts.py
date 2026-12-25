@@ -80,6 +80,11 @@ def read_unit(amount: str) -> str:
     return re.sub(r"^[-+\u2212]|[0-9.,'\u2019()\s]", "", amount)
 
 
+def has_more(amount: str) -> bool:
+    """Return whether there is more in an amount than its number, such as a unit or brackets."""
+    return "(" in amount or bool(read_unit(amount))
+
+
 def read_amount(cell: str, decimal: Sign) -> float | None:
     """Return the number in an amount, or None if it isn't one that is written with *decimal*.
 

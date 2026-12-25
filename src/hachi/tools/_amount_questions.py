@@ -44,6 +44,7 @@ _SORTS = frozenset({"min", "max"})
 # What is in the brackets behind these words is used like the brackets.
 _PASSES_ON = frozenset({"coalesce", "ifnull", "nullif", "iif", "then", "else", "distinct", "case"})
 _CLEANS = frozenset({"replace", "trim", "ltrim", "rtrim"})
+_CUTS = frozenset({"substr", "substring", "split_part", "length", "instr"})
 # They give a text of their own, so what they give is looked at, and not the column.
 _MAKES_A_TEXT = _CLEANS | {"substr", "substring", "split_part", "printf", "format"}
 _NO_FUNCTIONS = frozenset(
@@ -233,9 +234,9 @@ def _find_text(
     if not columns and use == "compared":
         return  # The caller refuses that for every text, and says why.
     column = _read_whole_name(sql, words[number - 1 : end - 1], columns[0]) if columns else ""
-    is_clean = len(columns) == 1 and _CLEANS.issuperset(
-        text for text, after in pairwise(inside) if after == "(" and text != "("
-    )
+    functions = {text for text, after in pairwise(inside) if after == "(" and text != "("}
+    functions.add(texts[number - 1])
+    is_same = len(set(columns)) == 1 and functions <= _CLEANS | _CUTS
     yield Place(
         words[number - 2].start(),
         words[end - 1].end(),
@@ -243,7 +244,8 @@ def _find_text(
         {"sorted": bracket.function, "compared": _LIMIT, "": _PART_LIMIT}.get(use, ""),
         frozenset({NO_TEXT}) if use == "compared" else frozenset(),
         is_text=True,
-        cleaned=column if is_clean else "",
+        cleaned=column if is_same else "",
+        is_cut=not functions <= _CLEANS,
     )
 
 

@@ -9337,3 +9337,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A part has at least 1,000 characters, and the description names both ends of the range.
 - Avoid: If a value can only be a mix-up, do what was meant instead of what was written.
 - Locked by: `test_a_small_limit_means_lines_and_not_five_characters`.
+
+### BB-889: An amount lost its last digit together with its unit
+
+- Symptom: A model cut " CR" off with `SUBSTR(amount, 1, LENGTH(amount) - 4)`, one character too many, so 695.28 counted as 695.2, and the balance was wrong by 1.38.
+  The other way around, a seat such as `6,6` that a question took apart with `split_part(seat, ',', 2)` was refused with the advice to read it as 6.6.
+- Root cause: The comparison of a cleaned text with its amount only knew `REPLACE` and `TRIM`, and it left out the outermost function.
+- Fix: It knows `SUBSTR`, `split_part`, `LENGTH`, and `INSTR` too, if the amount has a unit, a sign, or brackets.
+  A plain `6,6` can be taken apart.
+- Avoid: Check the result of a calculation and not only the way that it was written.
+- Locked by: `test_an_amount_does_not_lose_a_digit_with_its_unit` and `test_a_part_of_an_amount_can_be_used`.
