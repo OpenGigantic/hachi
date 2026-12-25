@@ -22,7 +22,6 @@ from hachi.core.memory import (
     redact_text,
 )
 from hachi.core.storage import find_excerpt
-from hachi.tools._past_messages import write_messages
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -323,6 +322,7 @@ def _refuse_words(stores: Stores, words: str) -> str:
 def _list_messages(stores: Stores, words: str) -> str:
     """Return the past messages with some words and their ids, or an empty text."""
     from hachi.core.runtime.forgetting import find_messages_about, is_about
+    from hachi.tools._past_messages import write_messages
 
     found = find_messages_about(stores, words)
     if not found:
