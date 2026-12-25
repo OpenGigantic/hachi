@@ -53,7 +53,7 @@ def _to_openai_image_block(block: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _split_tool_result_content(
-    raw_content: Any,
+    raw_content: object,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Separate text payload from image blocks inside one ``tool_result``."""
     if not isinstance(raw_content, list):
