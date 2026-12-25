@@ -108,7 +108,7 @@ _TAKES_A_TEXT = re.compile(
 )
 _READS_A_DAY = re.compile(
     r"\b(?:(?:date|time|datetime|julianday|unixepoch)\s*\(|strftime\s*\(\s*'_*'\s*,)"
-    rf"\s*(?P<name>{_NAME})\s*(?=[,)])",
+    rf"\s*(?:replace\s*\(\s*)?(?P<name>{_NAME})\s*(?=[,)])",
     re.IGNORECASE,
 )
 _MAKES_A_NUMBER = re.compile(  # Of a text such as REPLACE(x, ' Uhr', '').
@@ -475,7 +475,8 @@ def _write_question(sql: str) -> str:
         changes[found.span("name")] = f"{_WITH_COLON}({sql[slice(*found.span('name'))]})"
     if not _MAKES_A_NUMBER.search(code):
         for found in _find_all(_TAKES_A_TEXT, code):
-            changes[found.span("name")] = f"{_TEXT_ONLY}({sql[slice(*found.span('name'))]})"
+            text = f"{_TEXT_ONLY}({sql[slice(*found.span('name'))]})"
+            changes.setdefault(found.span("name"), text)
     for value, (start, end) in _find_times(code):
         time = sql[start:end]
         written = "" if time.lower().startswith("to_number") else time.strip("'")

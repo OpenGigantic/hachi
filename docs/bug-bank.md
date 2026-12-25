@@ -10762,3 +10762,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: If the two meanings give different answers, the tool asks, and names the text for each of them.
 - Avoid: If a number can mean two things and the answers differ, don't choose one of them silently.
 - Locked by: `tests/unit/tools/test_a_quarter_or_a_time.py`.
+
+### BB-1016: The length of every shift was empty
+
+- Symptom: `julianday(replace(Bis, '.', ':')) - julianday(replace(Von, '.', ':'))` had no value in any row, and the answer didn't say why.
+- Root cause: 11.30 is the number 11.3 in the table, so the text became 11:3, which SQLite can't read.
+  The second answer, which is there to find such mistakes, had the hours in the text, so it was empty as well.
+- Fix: In the second answer, a time inside `replace` in a function for dates is the time with its colon.
+- Avoid: If two answers are compared, make sure that the second one can have a value.
+- Locked by: `tests/unit/tools/test_points_made_colons.py`.
