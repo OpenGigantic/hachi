@@ -28,7 +28,7 @@ from hachi.tools._units import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Mapping
 
     from hachi.tools._amount_writing import AmountFinder
     from hachi.tools._mixed_times import UnlikeNumber
@@ -204,6 +204,7 @@ class AmountReader:
         keeps_units_apart: Whether the question sees itself to the units.
         quoted: The texts that it has in quotes. They are written like the amounts in the files.
         pointed_times: The numbers in the files, such as 7.3, that can be times with a point.
+        asked_units: For each unit that the question wants, those of the columns it asks for.
     """
 
     def __init__(self) -> None:
@@ -214,6 +215,7 @@ class AmountReader:
         self.keeps_units_apart = False
         self.quoted: Collection[str] = ()
         self.pointed_times: set[Value] = set()
+        self.asked_units: Mapping[Unit, Collection[Unit | None]] = {}
         self._units: dict[str, tuple[str, list[Unit]]] = {}  # Each column and its units.
         self._words: tuple[str, ...] = ()  # Units that aren't listed, from the columns.
         self._meant: dict[Unit, Unit | None] = {}  # An m that is a minute, for example.
@@ -281,6 +283,9 @@ class AmountReader:
         units = self._beside.get(text, (wanted,))
         alike = [unit for unit in units if unit is None or are_of_one_kind((unit, wanted))]
         alike = alike or list(units)
+        if len(alike) > 1:
+            asked = self.asked_units.get(wanted, frozenset())
+            alike = [unit for unit in alike if unit in asked] if len(asked) == 1 else alike
         if len(alike) == 1:
             return alike[0]
         self.mistake = _IN_TWO_UNITS.format(number=text[:_MOST_CHARS_SHOWN])

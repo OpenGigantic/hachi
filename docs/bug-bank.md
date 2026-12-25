@@ -10620,3 +10620,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   The check for times no longer reads a function in a name such as `"Lead time (days)"`.
 - Avoid: If a name can stand for two things, try the cells of both, also on short lists.
 - Locked by: `tests/unit/tools/test_versions_or_measures.py`, `test_a_name_with_a_function_in_it_is_a_name`.
+### BB-1003: A plain number had no unit because of a column nobody asked for
+
+- Symptom: In a table with `weight` in kilograms and `weight_gross` in grams, `SUM(to_number(weight_gross, 'g'))` was refused if a plain 15 was in both columns.
+  A sum of distances in kilometers beside a sum of climbs in meters was refused in the same way.
+- Root cause: The names of the columns were searched for as parts of the question, so `weight` was found in `weight_gross`.
+  If a question used two columns, nothing told which one a call of `to_number` reads.
+- Fix: A column counts as asked for only by its whole name.
+  Each unit in a question belongs to the columns that the question turns into that unit, unless a new name, a compound question, or another call leaves that open.
+- Avoid: Don't search for a name as a part of a text, and refuse only what the question really leaves open.
+- Locked by: `tests/unit/tools/test_units_of_the_asked_columns.py`.
