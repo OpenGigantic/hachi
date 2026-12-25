@@ -25,7 +25,8 @@ def answer_unknown_tool(
 
     A tool also fits if its description has a word of the guessed name, such as "reminder" for
     a schedule. A word in the name counts more, and so does one that few tools have. The first
-    word counts least, because "list" and "set" don't say what a tool is about.
+    word counts least, because "list" and "set" don't say what a tool is about. The one of
+    schedule_task does, as in create_schedule (BB-877).
 
     Args:
         name: What the model called.
@@ -38,7 +39,9 @@ def answer_unknown_tool(
     in_texts = {tool: _find_words(words, read_words(descriptions.get(tool, ""))) for tool in groups}
     shared = Counter(word for held in in_texts.values() for word in held)
     shared += Counter(word for held in in_names.values() for word in held)
-    weights = dict.fromkeys(words, 1.0) | dict.fromkeys(words[: len(words) > 1], _FIRST_WORD)
+    weights = dict.fromkeys(words, 1.0)
+    if len(words) > 1 and not _is_topic(words[0], groups):
+        weights[words[0]] = _FIRST_WORD
     scores = {
         tool: sum(weights[word] + 1 / shared[word] for word in in_names[tool])
         + sum(weights[word] * _IN_TEXT + 1 / shared[word] for word in in_texts[tool])
@@ -58,6 +61,13 @@ def answer_unknown_tool(
     if shown != similar:
         answer += " To see what a tool takes, call use_tools with its group."
     return answer
+
+
+def _is_topic(word: str, tools: Collection[str]) -> bool:
+    """Return whether a word is mostly the last one in the names of tools that have it."""
+    names = [_split_name(tool) for tool in tools]
+    ends = sum(bool(_find_words([word], name[-1:])) for name in names)
+    return ends * 2 > sum(bool(_find_words([word], name)) for name in names)
 
 
 def _split_name(name: str) -> list[str]:

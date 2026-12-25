@@ -63,6 +63,15 @@ def test_what_a_tool_is_about_counts_more_than_what_it_does(name: str, first: st
     assert f"Similar ones are: {first}" in answer
 
 
+def test_a_first_word_can_say_what_a_tool_is_about() -> None:
+    """BB-877: schedule_task got the tools for sub-agents and for Google Tasks."""
+    tasks = ["delegate_task", "delegate_task_later", "create_task", "delete_task"]
+
+    answer = _call("schedule_task", {"core": [*tasks, *_TOOLS["schedule"]]}, {})
+
+    assert "Similar ones are: create_schedule" in answer
+
+
 def test_tools_that_are_always_there_need_no_group() -> None:
     answer = _call("read_files", _TOOLS)
 

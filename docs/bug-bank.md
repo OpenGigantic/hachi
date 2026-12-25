@@ -9215,3 +9215,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The order of the words counts, except around "is", so "Rao is the dentist" is still the same as "The dentist is Rao".
 - Avoid: Don't delete something because it has the same words, since their order can turn the meaning around.
 - Locked by: `test_the_opposite_in_the_same_words_stays` and `test_the_model_learns_what_is_left_of_the_message`.
+
+### BB-877: A guessed schedule_task led to the tools for sub-agents
+
+- Symptom: A model that called `schedule_task` learned about `delegate_task` and the tools for Google Tasks, and not about `create_schedule`.
+- Root cause: The first word of a guessed name counted half, because it mostly says what to do, as in `list_files`.
+- Fix: It counts fully if it is mostly the last word in the names of the tools that have it, as in `create_schedule`.
+- Avoid: Try a rule about names with the list of all real tools, and compare what it finds before and after.
+- Locked by: `test_a_first_word_can_say_what_a_tool_is_about`.
