@@ -14,6 +14,19 @@ from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
+if __package__:
+    from scripts.verify_native_og import (
+        ParserBenchmark,
+        compare_og_parsers,
+        measure_og_parser_binding,
+    )
+else:
+    from verify_native_og import (
+        ParserBenchmark,
+        compare_og_parsers,
+        measure_og_parser_binding,
+    )
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from types import ModuleType
@@ -249,7 +262,16 @@ def _require_native_absent() -> None:
     raise RuntimeError(_HOST_ONLY_ERROR)
 
 
-def _verify_native() -> tuple[int, int]:
+def _verify_native_callable(func: object, expected_binding: ModuleType) -> None:
+    module_name = getattr(func, "__module__", None)
+    if module_name != expected_binding.__name__:
+        raise RuntimeError(
+            f"Native callable {func!r} resolved to {module_name!r}, "
+            f"expected {expected_binding.__name__!r}."
+        )
+
+
+def _verify_native() -> tuple[int, int, int, int, ParserBenchmark]:
     try:
         native = import_module(_NATIVE_MODULE)
     except ImportError as exc:
@@ -257,10 +279,12 @@ def _verify_native() -> tuple[int, int]:
             "Install the hachi-og-native wheel for this interpreter, or run without --native."
         ) from exc
     choose_native = native.choose_model_response_action
+    parse_og_native = native.parse_og_str
     binding = import_module(choose_native.__module__)
     spec = binding.__spec__
     if spec is None or not isinstance(spec.loader, machinery.ExtensionFileLoader):
         raise RuntimeError(f"{binding.__name__} did not load as a compiled extension.")
+    _verify_native_callable(parse_og_native, binding)
     _verify_module_origin(binding, _NATIVE_DIST)
     distribution = metadata.distribution(_NATIVE_DIST)
     missing = missing_license_files(distribution.files or ())
@@ -279,7 +303,9 @@ def _verify_native() -> tuple[int, int]:
     python_runtime = default_turn_decision_runtime()
     native_runtime = resolve_turn_decision_runtime("native")
     trace_count = compare_replay_suite(python_runtime, native_runtime)
-    return decision_count, trace_count
+    og_valid, og_failures = compare_og_parsers(parse_og_native)
+    og_bench = measure_og_parser_binding(parse_og_native, repetitions=3)
+    return decision_count, trace_count, og_valid, og_failures, og_bench
 
 
 def _check_command(
@@ -368,8 +394,7 @@ def _verify_host_only_native_rejection() -> None:
 def _installed_settings_path(*, cwd: Path, env: dict[str, str]) -> Path:
     """Return the settings.toml path resolved by the installed Hachi package."""
     script = (
-        "from hachi.core.config import get_hachi_paths; "
-        "print(get_hachi_paths().global_config_toml)"
+        "from hachi.core.config import get_hachi_paths; print(get_hachi_paths().global_config_toml)"
     )
     try:
         result = subprocess.run(
@@ -485,9 +510,15 @@ def main(argv: list[str] | None = None) -> int:
     _verify_host(native=args.native)
     summary = ["host wheel"]
     if args.native:
-        decision_count, trace_count = _verify_native()
+        decision_count, trace_count, og_valid, og_failures, og_bench = _verify_native()
         summary.append(
-            f"native wheel ({decision_count} parity inputs, {trace_count} replay traces)"
+            f"native wheel ({decision_count} parity inputs, {trace_count} replay traces, "
+            f"{og_valid} og parity cases, {og_failures} og failure cases; "
+            f"og corpus {og_bench.corpus_files} files median: "
+            f"python={og_bench.python_median_ms:.2f}ms, "
+            f"native_dict={og_bench.native_dict_median_ms:.2f}ms, "
+            f"native_model={og_bench.native_model_median_ms:.2f}ms, "
+            f"model_conv={og_bench.model_conversion_ms:.2f}ms)"
         )
     if args.product:
         _verify_product(native=args.native)
