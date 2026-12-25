@@ -7,6 +7,7 @@ the largest total can be the wrong one. The question also runs with one spelling
 from __future__ import annotations
 
 import re
+from functools import partial
 from typing import TYPE_CHECKING
 
 from hachi.tools._file_table import quote, show_name
@@ -23,15 +24,20 @@ if TYPE_CHECKING:
     from hachi.tools._table_questions import Finding
 
 _ARE_APART = (
-    "{name} has the same text in several spellings, such as {one!r} and {other!r}. SQLite takes "
-    "them for different ones, and that changes the answer here. Use LOWER({name}) to take them "
-    "for the same, or {name} COLLATE BINARY to keep them apart."
+    "{name} the same text in several spellings, such as {one!r} and {other!r}. SQLite takes "
+    "them for different ones, and that changes the answer here. Use LOWER({column}) to take them "
+    "for the same, or {column} COLLATE BINARY to keep them apart, if capital letters have a "
+    "meaning, as in mW and MW."
 )
 _PUTS_TOGETHER = re.compile(
     r"\b(?:group\s+by|partition\s+by|distinct|join|union|intersect|except|in\s*\(\s*select)\b"
     r"|=\s*\w+\s*\.",
     re.IGNORECASE,
 )
+_COMPARES_COLUMNS = re.compile(
+    r"\b(?:join|union|intersect|except|in\s*\(\s*select)\b|=\s*\w+\s*\.", re.IGNORECASE
+)
+_QUOTED = re.compile(r"'((?:[^']|'')*)'")
 _KEEPS_APART = re.compile(r"\bcollate\s+binary\b", re.IGNORECASE)
 
 
@@ -63,45 +69,69 @@ def find_split_spellings(
         copy_table(db, other, table, spellings.find_change)
     copy_the_rest(db, other, finding)
     limit()
-    rows, others = (_show(each.execute(sql)) for each in (db, other))
+    rows, others = _show(db.execute(sql)), _show(other.execute(spellings.write_question()))
     if are_same(rows, others, is_ordered=False):
         return ""
-    name, first, second = spellings.example
-    return _ARE_APART.format(name=show_name(name), one=first, other=second)
+    names, first, second = spellings.example
+    shown = [show_name(name) for name in dict.fromkeys(names)]
+    return _ARE_APART.format(
+        name=f"{' and '.join(shown)} {'has' if len(shown) == 1 else 'have'}",
+        column=shown[-1],
+        one=first,
+        other=second,
+    )
 
 
 class _Spellings:
     """The texts in the columns of a question, each with the spelling that comes first.
 
     Attributes:
-        example: A column with two spellings of a text in the files, or nothing.
+        example: The columns with two spellings of a text in the files, and these two, or nothing.
     """
 
     def __init__(self, sql: str) -> None:
-        self.example: tuple[str, str, str] | None = None
-        self._sql = sql.lower()
-        self._first: dict[str, str] = {}
+        self.example: tuple[tuple[str, str], str, str] | None = None
+        self._sql = sql
+        # Yes in one column and yes in another only matter if the question compares the two.
+        self._is_shared = bool(_COMPARES_COLUMNS.search(sql))
+        self._first: dict[tuple[str, str], tuple[str, str]] = {}  # With the name of its column.
 
     def has(self, column: Column) -> bool:
         """Return whether a question names a column of texts."""
         is_text = not (column.is_number or column.is_date or column.is_amount or column.is_code)
-        return is_text and column.name.lower() in self._sql
+        return is_text and column.name.lower() in self._sql.lower()
+
+    def _find_key(self, column: str, text: str) -> tuple[str, str]:
+        return "" if self._is_shared else column.lower(), write_small(text)
 
     def learn(self, column: Column, cells: Iterator[Value]) -> None:
         """Note the first spelling of each text in a column."""
         for cell in cells:
             if not isinstance(cell, str):
                 continue
-            first = self._first.setdefault(write_small(cell), cell)
+            key = self._find_key(column.name, cell)
+            name, first = self._first.setdefault(key, (column.name, cell))
             if first != cell and not self.example:
-                self.example = column.name, first, cell
+                self.example = (name, column.name), first, cell
 
     def find_change(self, column: Column) -> Change | None:
         """Return what to write for the cells of a column, or None if it stays as it is."""
-        return ("TEXT", self._write) if self.has(column) else None
+        return ("TEXT", partial(self._write, column.name)) if self.has(column) else None
 
-    def _write(self, cell: Value) -> Value:
-        return self._first.get(write_small(cell), cell) if isinstance(cell, str) else cell
+    def _write(self, column: str, cell: Value) -> Value:
+        if not isinstance(cell, str):
+            return cell
+        return self._first.get(self._find_key(column, cell), ("", cell))[1]
+
+    def write_question(self) -> str:
+        """Return the question, in which a text has the same spelling as in the copy."""
+        if not self._is_shared:
+            return self._sql
+        return _QUOTED.sub(self._write_text, self._sql)
+
+    def _write_text(self, found: re.Match[str]) -> str:
+        text = found[1].replace("''", "'")
+        return "'" + str(self._write("", text)).replace("'", "''") + "'"
 
 
 def _show(rows: Iterator[tuple[Value, ...]]) -> Iterator[tuple[str, ...]]:

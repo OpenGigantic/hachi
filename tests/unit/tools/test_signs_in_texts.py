@@ -1,4 +1,4 @@
-"""BB-962 and BB-963: texts in which a sign has a meaning, and letters with two forms."""
+"""BB-962, BB-963, and BB-964: texts in which a sign or a capital letter has a meaning."""
 
 from __future__ import annotations
 
@@ -98,3 +98,55 @@ def test_a_pattern_finds_sigma_and_sharp_s(ask: Ask, condition: str, rows: str) 
     table = _write("name", "Θεσσαλονίκη|ΘΕΣΣΑΛΟΝΙΚΗ|ΑΘΗΝΑΣ|Hauptstraße 5|WEGSTRASSE 7|Maße")
 
     assert ask(table, f"SELECT group_concat(id) FROM data WHERE {condition}") == rows
+
+
+_SURVEY = "Region,Smoker,Vaccinated\nNorth,yes,Yes\nNorth,no,Yes\nSouth,yes,No\nSouth,no,Yes\n"
+_SHIRTS = "Sex,Size,Team\nm,M,red\nf,M,red\nm,L,blue\nm,M,blue\n"
+
+
+@pytest.mark.parametrize(
+    ("table", "sql", "rows"),
+    [
+        (
+            _SURVEY,
+            "SELECT Region, COUNT(*) FROM data WHERE Smoker = 'no' AND Vaccinated = 'Yes' "
+            "GROUP BY Region",
+            "North | 1 / South | 1",
+        ),
+        (
+            _SURVEY,
+            "SELECT Region, SUM(CASE WHEN Vaccinated = 'Yes' THEN 1 ELSE 0 END) FROM data "
+            "WHERE Smoker = 'yes' GROUP BY Region",
+            "North | 1 / South | 0",
+        ),
+        (
+            _SHIRTS,
+            "SELECT Sex, COUNT(*) FROM data WHERE Size = 'M' GROUP BY Sex",
+            "f | 1 / m | 2",
+        ),
+        (
+            _SHIRTS,
+            "SELECT a.Sex, COUNT(*) FROM data AS a JOIN (SELECT DISTINCT Team FROM data) AS b "
+            "ON a.Team = b.Team WHERE a.Size = 'M' GROUP BY a.Sex",
+            "f | 1 / m | 2",
+        ),
+    ],
+)
+def test_two_columns_can_have_their_own_spelling(ask: Ask, table: str, sql: str, rows: str) -> None:
+    """An m for the sex and an M for the size aren't two spellings of one text."""
+    assert ask(table, sql) == rows
+
+
+def test_two_columns_that_are_compared_have_the_same_one(ask: Ask) -> None:
+    table = "id,name,boss\n1,Ann,\n2,Bo,ANN\n3,Cy,ann\n"
+    refused = ask(table, "SELECT b.name FROM data AS a JOIN data AS b ON b.boss = a.name")
+
+    assert "have the same text in several spellings" in refused
+
+
+def test_units_with_capital_letters_have_a_way_to_stay_apart(ask: Ask) -> None:
+    table = "unit,value\nMW,1\nmW,5\nMW,3\n"
+
+    assert "as in mW and MW" in ask(table, "SELECT unit, SUM(value) FROM data GROUP BY unit")
+    apart = "SELECT unit, SUM(value) FROM data GROUP BY unit COLLATE BINARY"
+    assert ask(table, apart) == "MW | 4 / mW | 5"

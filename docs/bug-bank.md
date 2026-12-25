@@ -10163,3 +10163,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `LIKE` takes both forms of the small sigma for the same, and a `ß` in the pattern for `ss` in a text that is all in capitals.
 - Avoid: Test functions for letters with those that have two small forms, or none for the capital one.
 - Locked by: `test_a_pattern_finds_sigma_and_sharp_s` in `tests/unit/tools/test_signs_in_texts.py`.
+
+### BB-964: An m for the sex and an M for the size were one text
+
+- Symptom: `SELECT sex, COUNT(*) FROM shirts WHERE size = 'M' GROUP BY sex` was refused, because `size` had the same text in two spellings.
+  It had one, and the other was in the column `sex`.
+- Root cause: The check for texts in several spellings kept one list for all columns.
+- Fix: Each column has its own list, unless the question can compare columns, as a join does.
+  Then the texts in the question get the same spelling as those in the table.
+  The message also says that capital letters can have a meaning, as in `mW` and `MW`.
+- Avoid: What is known about one column says nothing about another one.
+- Locked by: `test_two_columns_can_have_their_own_spelling`, `test_two_columns_that_are_compared_have_the_same_one`, and `test_units_with_capital_letters_have_a_way_to_stay_apart` in `tests/unit/tools/test_signs_in_texts.py`.
