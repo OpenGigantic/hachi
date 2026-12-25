@@ -32,7 +32,7 @@ _MEASURED = re.compile(
 )
 _PARTS = re.compile(r"(?P<before>[^0-9]*)(?P<number>[0-9][0-9.,'\u2019\s]*)(?P<after>[^0-9]*)")
 _WITHOUT_CENTS = re.compile(r"(?<=[.,])[-\u2212\u2013]{1,2}(?=[^0-9]*$)")
-_DECIMALS = re.compile(r"[.,](?P<decimals>[0-9]+)(?=[^0-9]*$)")
+_TWO_DECIMALS = re.compile(r"[.,][0-9]{1,2}$")
 _MOST_DIGITS = 15  # Of more, a number loses the last ones, so two ids would be the same.
 _CODE = re.compile(r"\+?0[0-9]|[0-9]+-$|.*\+$")  # A phone number, 2- as a grade, and 18+.
 _THREE_DIGITS = re.compile(r"[.,][0-9]{3}(?![0-9])")
@@ -41,7 +41,6 @@ _WRONG_SIGN = (
     "The second value of to_number is the sign before the decimals, '.' or ',', or a unit "
     "such as 'kg'. Without it, to_number(price) is mostly enough."
 )
-_GROUP = 3  # The digits of a group of thousands.
 _DIGITS_KEPT = 6  # Behind the point. 1.1 * 1000 is 1100.0000000000002.
 _MOST_KEPT = 100_000
 _MOST_CHARS_SHOWN = 30
@@ -90,21 +89,24 @@ def read_amount(cell: str, decimal: Sign) -> float | None:
         decimal: The sign before the decimals. The other one, a space, and an apostrophe divide
             the thousands.
     """
+    parts = _split(cell)
+    value = _read_digits(parts[0], decimal) if parts else None
+    return -value if value is not None and parts and parts[1] else value
+
+
+def _split(cell: str) -> tuple[str, bool] | None:
+    """Return the digits of an amount with the signs between them, and whether it is below zero."""
     text = _write_cents(cell.strip())
     is_in_brackets = text.startswith("(") and text.endswith(")")
     found = _PARTS.fullmatch(text[1:-1] if is_in_brackets else text)
     if not found or not is_amount(text) or found["before"].strip() in (".", ","):
         return None
-    number, after = found["number"].rstrip(" '\u2019\u00a0\u202f"), found["after"]
-    if number[-1] in ".,":
-        return None
-    value = _read_digits(number, decimal)
-    beside = found["before"] + after
+    number = found["number"].rstrip(" '\u2019\u00a0\u202f")
+    beside = found["before"] + found["after"]
     minuses = beside.count("-") + beside.count("\u2212") + is_in_brackets
-    if value is None or minuses > 1:
+    if number[-1] in ".," or minuses > 1:
         return None
-    is_debit = read_unit(text).upper().endswith("DR")
-    return -value if minuses or is_debit else value
+    return number, bool(minuses) or read_unit(text).upper().endswith("DR")
 
 
 def _read_digits(number: str, decimal: Sign) -> float | None:
@@ -121,7 +123,13 @@ def _read_digits(number: str, decimal: Sign) -> float | None:
 
 
 def _read_both_ways(cell: str) -> tuple[float | None, float | None]:
-    return read_amount(cell, "."), read_amount(cell, ",")
+    if not (parts := _split(cell)):
+        return None, None
+    as_point, as_comma = _read_digits(parts[0], "."), _read_digits(parts[0], ",")
+    if parts[1]:
+        as_point = None if as_point is None else -as_point
+        as_comma = None if as_comma is None else -as_comma
+    return as_point, as_comma
 
 
 def _has_comma(as_point: float, as_comma: float) -> bool:
@@ -140,9 +148,9 @@ class AmountFinder:
         with_comma: How many are like ``1,200``, which could be 1200 or 1.2.
         with_point: How many are like ``1.200``.
         units: What is beside the numbers, such as ``€``, and how often.
-        lengths: How many decimals they have, where that isn't three.
-        has_zeros: Whether some have a zero at the end of their decimals, such as ``1,20``.
-        has_names: Whether some digits are a name, such as ``0170 12345``.
+        shortened: Each one with decimals but no unit, by its text without a zero at the end.
+        has_codes: Whether some are a name, such as ``0170 12345`` and ``18+``, or a list. ``1,2``
+            and ``1,20`` are different lists, but the same amount.
         example: The first one that can be read in two ways.
     """
 
@@ -152,9 +160,8 @@ class AmountFinder:
     with_comma: int = 0
     with_point: int = 0
     units: Counter[Unit | None] = field(default_factory=Counter)
-    lengths: set[int] = field(default_factory=set)
-    has_zeros: bool = False
-    has_names: bool = False
+    shortened: dict[str, str] = field(default_factory=dict)
+    has_codes: bool = False
     example: str = ""
 
     def add(self, cell: str) -> None:
@@ -163,11 +170,11 @@ class AmountFinder:
         if as_point is None and as_comma is None:
             self.others += 1
             return
-        self.has_names = self.has_names or bool(_CODE.match(cell))
-        self.units[find_unit_of(cell)] += 1
-        if (found := _DECIMALS.search(cell)) and len(found["decimals"]) != _GROUP:
-            self.lengths.add(len(found["decimals"]))
-            self.has_zeros = self.has_zeros or bool(re.fullmatch("[0-9]+0", found["decimals"]))
+        unit = find_unit_of(cell)
+        self.units[unit] += 1
+        self.has_codes = self.has_codes or bool(_CODE.match(cell))
+        if unit is None and len(self.shortened) < _MOST_KEPT and _TWO_DECIMALS.search(cell):
+            self.has_codes |= self.shortened.setdefault(cell.removesuffix("0"), cell) != cell
         if as_comma is None:
             self.only_point += 1
         elif as_point is None:
@@ -185,16 +192,6 @@ class AmountFinder:
         is_known = not self.units[None] or (len(self.known_units) < 2 and not has_shares)
         can_compare = len({unit.kind for unit in self.known_units}) < 2 and is_known
         return not self.others and not self.has_codes and can_compare and is_clear
-
-    @property
-    def has_codes(self) -> bool:
-        """Whether the texts are names, such as ``0170 12345`` and ``18+``, or lists of numbers.
-
-        ``1,2`` and ``1,20`` are different lists. Amounts without a unit have the same number of
-        decimals in each row, or no zero at their end.
-        """
-        has_lists = self.has_zeros and len(self.lengths) > 1 and not self.known_units
-        return self.has_names or has_lists
 
     @property
     def known_units(self) -> list[Unit]:

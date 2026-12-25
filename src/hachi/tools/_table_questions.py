@@ -23,6 +23,7 @@ from hachi.tools._file_table import (
     write_value,
 )
 from hachi.tools._misread_amounts import keeps_units_apart
+from hachi.tools._second_answer import find_lost_values
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -300,7 +301,7 @@ def open_question(
                 compounds,
                 desk.amounts,
             )
-            if mistake := _find_mistake(db, finding):
+            if mistake := _find_mistake(db, finding) or desk.find_lost_values(finding):
                 raise QueryError(mistake, described)
             yield finding
         # Before Python 3.12, a second statement is a warning.
@@ -416,6 +417,12 @@ class _Desk:
                     self.add_other(other)
                 tried.add(name.lower())
                 sql = _put_in_quotes(sql, name)
+
+    def find_lost_values(self, finding: Finding) -> str:
+        """Return what to change if SQLite doesn't compare the amounts by their numbers."""
+        with closing(sqlite3.connect(":memory:", isolation_level=None)) as other:
+            desk = _Desk(other, amounts=self.amounts)
+            return find_lost_values(self.db, other, finding, lambda: _limit(desk.db, self.size))
 
     def describe(self) -> str:
         others = (f"{show_name(name)} (number, text)" for name in self.line_tables)

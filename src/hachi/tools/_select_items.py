@@ -9,11 +9,13 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
+# For SQLite, each sign beyond ASCII is a letter, such as that of the euro in a name.
+_LETTER = r"(?:[\w$]|[^\x00-\x7f])"
+_IN_QUOTES = r"""\"(?:[^\"]|\"\")*\"|`[^`]*`|\[[^\]]*\]"""
 WORD = re.compile(
-    r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|/\*.*?\*/|\w+|[^\s\w]""",
-    re.DOTALL,
+    rf"""'(?:[^']|'')*'|{_IN_QUOTES}|--[^\n]*|/\*.*?\*/|{_LETTER}+|[^\s\w]""", re.DOTALL
 )
-_NAME = re.compile(r"""[^\W\d]\w*|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]""")
+_NAME = re.compile(rf"(?![0-9]){_LETTER}+|{_IN_QUOTES}")
 _ENDS_OF_A_LIST = frozenset(
     {"from", "where", "group", "having", "window", "order", "limit"}
     | {"union", "except", "intersect"}

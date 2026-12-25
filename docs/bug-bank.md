@@ -9235,3 +9235,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: What makes two texts equal has to be tried with texts that must stay different.
   The tests and the generated questions about amounts only had columns of real amounts.
 - Locked by: `test_different_codes_are_not_the_same`, `test_the_advice_for_codes_can_be_followed`, and `test_amounts_still_go_by_their_value`.
+
+### BB-879: The order by value got lost on the way through a question
+
+- Symptom: `HAVING MAX(price) > MIN(price)` found no category, `s.average < d.price` found the cheap items, `ORDER BY 2` of an inner SELECT put 9.00 above 12,500.00, and `SUM(CEIL(price))` counted 1,200 as 1.
+  In 3,000 generated questions with an inner SELECT or a calculation, 736 answers were wrong, and nothing said so.
+  A table with numbers and one with `$1,200` had no row in common in a `NATURAL JOIN` or with `EXCEPT`.
+- Root cause: SQLite compares a column by the numbers of its amounts, but not what is calculated from it, or what stands to the right of another value.
+  Hachi looked for the places where that happens, and its list was never complete.
+- Fix: The question also runs on tables that hold the numbers themselves (`_second_answer.py`).
+  If the two answers differ, the question is refused, and the refusal names `to_number(price)`.
+  A column whose text the question looks at, for example with `LIKE`, is left out of that.
+- Avoid: Don't list the ways in which something goes wrong if a second way to the same answer shows whether it did.
+- Locked by: `test_an_order_that_got_lost_is_noticed`, `test_numbers_are_the_same_as_amounts_in_another_file`, `test_what_keeps_the_order_is_still_answered`, and `test_an_unusual_name_hides_no_amount`.
