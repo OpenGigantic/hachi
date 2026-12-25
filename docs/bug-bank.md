@@ -9347,3 +9347,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   A plain `6,6` can be taken apart.
 - Avoid: Check the result of a calculation and not only the way that it was written.
 - Locked by: `test_an_amount_does_not_lose_a_digit_with_its_unit` and `test_a_part_of_an_amount_can_be_used`.
+
+### BB-890: The advice for a column named like an SQL word was a syntax error
+
+- Symptom: For a file with a column `order`, Hachi advised `to_number(order)`, and SQLite answered "near "order": syntax error".
+- Root cause: A name counted as plain if it had only letters, digits, and underscores.
+- Fix: The words that SQLite doesn't take as a name are quoted, for tables and columns.
+- Avoid: Run the advice of a message in a test, also with names such as `order`, `from`, and `to`.
+- Locked by: `test_the_advice_for_a_column_named_like_an_sql_word_works`.

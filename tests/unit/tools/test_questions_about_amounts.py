@@ -5,6 +5,7 @@ SQLite takes 1,200.50 for 1 and says nothing about it, so a wrong answer looks l
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 
 import pytest
@@ -588,3 +589,15 @@ def test_two_parts_of_a_text_are_compared_as_numbers(ask: Ask) -> None:
     assert ask(_SCORES, f"SELECT COUNT(*) FROM data WHERE {first} = {second}") == "0"
     years = "split_part(day, '-', 1) > split_part('2024-01-01', '-', 1)"
     assert ask(_SCORES, f"SELECT team FROM data WHERE {years}") == "c"
+
+
+@pytest.mark.parametrize("name", ["order", "Group", "from", "to", "limit", "check", "set", "price"])
+def test_the_advice_for_a_column_named_like_an_sql_word_works(ask: Ask, name: str) -> None:
+    """BB-890: "Use to_number(order)" was a syntax error."""
+    table = f'id,{name}\n1,"1,200.50 €"\n2,950.00 €\n'
+
+    refused = ask(table, f'SELECT SUM("{name}") FROM data')
+    advice = re.search(r"Use (to_number\(.*?\))", refused)
+
+    assert advice is not None
+    assert ask(table, f"SELECT SUM({advice[1]}) FROM data") == "2150.5"

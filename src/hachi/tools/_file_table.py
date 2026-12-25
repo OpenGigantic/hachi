@@ -43,6 +43,74 @@ _MONTH = re.compile(
 )
 _UP_TO_A_DATE = re.compile(rf".*?(?:{DATE.pattern})[0-9./:-]*")
 _PLAIN_NAME = re.compile(r"[^\W\d]\w*")
+# SQLite doesn't take these as a name without quotes.
+_SQL_WORDS = frozenset(
+    {
+        "add",
+        "all",
+        "alter",
+        "and",
+        "as",
+        "autoincrement",
+        "between",
+        "case",
+        "cast",
+        "check",
+        "collate",
+        "commit",
+        "constraint",
+        "create",
+        "current_date",
+        "current_time",
+        "current_timestamp",
+        "default",
+        "deferrable",
+        "delete",
+        "distinct",
+        "drop",
+        "else",
+        "escape",
+        "except",
+        "exists",
+        "foreign",
+        "from",
+        "group",
+        "having",
+        "in",
+        "index",
+        "insert",
+        "intersect",
+        "into",
+        "is",
+        "isnull",
+        "join",
+        "limit",
+        "not",
+        "nothing",
+        "notnull",
+        "null",
+        "on",
+        "or",
+        "order",
+        "primary",
+        "raise",
+        "references",
+        "returning",
+        "select",
+        "set",
+        "table",
+        "then",
+        "to",
+        "transaction",
+        "union",
+        "unique",
+        "update",
+        "using",
+        "values",
+        "when",
+        "where",
+    }
+)
 _MOSTLY = 0.9
 
 
@@ -385,8 +453,9 @@ def quote(name: str) -> str:
 
 
 def show_name(name: str) -> str:
-    """Return the name of a table as a question has to write it."""
-    return name if _PLAIN_NAME.fullmatch(name) else quote(name)
+    """Return the name of a table or a column as a question has to write it."""
+    is_plain = _PLAIN_NAME.fullmatch(name) and name.lower() not in _SQL_WORDS
+    return name if is_plain else quote(name)
 
 
 def read_cells(table: Table) -> Iterator[list[str | None]]:
