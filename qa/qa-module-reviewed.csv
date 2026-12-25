@@ -692,3 +692,4 @@ tests/unit/tools/test_odd_cells_among_numbers.py,Files & Workspace
 tests/unit/tools/test_months_in_questions.py,Files & Workspace
 tests/unit/tools/test_unknown_modifiers.py,Files & Workspace
 tests/unit/tools/test_cut_dates.py,Files & Workspace
+tests/unit/tools/test_unlike_amounts.py,Files & Workspace

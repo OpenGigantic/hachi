@@ -150,7 +150,7 @@ def _find_number_columns(finding: Finding) -> list[Column]:
     amounts = [
         column
         for column in amounts
-        if column.is_amount or column.has_words or column.writing.mixes_clocks
+        if column.is_amount or column.has_words or column.has_unlike_amounts
     ]
     if _NAMES_A_UNIT.search(finding.sql):
         amounts = [

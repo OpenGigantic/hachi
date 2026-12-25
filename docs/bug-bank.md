@@ -9896,3 +9896,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Check what a part means in each row, not how the question is written.
   In 7,300 recorded calls, 20 are refused now: 14 of them were wrong, and the other 6 sorted out each form by hand.
 - Locked by: `test_a_part_that_is_no_month_is_not_taken_for_one` and `test_a_part_that_is_the_same_in_each_date_can_be_cut_out` in `tests/unit/tools/test_cut_dates.py`.
+
+### BB-938: A participant without a result was above 80%
+
+- Symptom: `WHERE percent >= 80` also gave the rows with `n/a`, and `WHERE percent < 50` those with `-`.
+  In another file, `WHERE kg > 61` gave `61.0 kg`.
+- Root cause: The files had `64,5%` beside `92.5%`, so the column couldn't be compared by its value and went by letters.
+  The check that answers a question a second time with numbers only looked at columns that are readable as a whole, or that have words.
+- Fix: It also looks at columns with both signs before the decimals.
+- Avoid: What makes a column hard to read is a reason to check more, not less.
+- Locked by: `test_two_signs_before_decimals_are_no_reason_to_go_by_letters` and `test_other_questions_about_them_are_answered` in `tests/unit/tools/test_unlike_amounts.py`.

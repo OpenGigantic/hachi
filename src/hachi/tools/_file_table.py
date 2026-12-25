@@ -220,6 +220,13 @@ class Column:
         return is_most or self.has_words
 
     @property
+    def has_unlike_amounts(self) -> bool:
+        """Whether it goes by letters although each value is an amount: ``64,5%`` and ``92.5%``."""
+        writing = self.writing
+        is_clear = bool(writing.only_point and writing.only_comma) or writing.mixes_clocks
+        return self.seems_a_number and is_clear and not writing.others and not writing.has_codes
+
+    @property
     def mixes_measures(self) -> bool:
         """Whether all its values have a unit, and these can't be converted: ``5 kg`` and ``2 l``.
 
