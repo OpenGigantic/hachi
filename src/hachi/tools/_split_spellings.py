@@ -43,6 +43,8 @@ _TWO_NAMES = re.compile(
     rf"(?={_NAME}\s*(?:==?|<>|!=|\bis\b(?:\s+not)?|(?:\bnot\s+)?\bin\s*\()\s*{_NAME})(?<!\w)",
     re.IGNORECASE,
 )
+_CASE_OF_A_NAME = re.compile(rf"\bcase\s+{_NAME}\s+when\b(.*?)\bend\b", re.IGNORECASE | re.DOTALL)
+_NAME_BEHIND_WHEN = re.compile(rf"\bwhen\s+{_NAME}", re.IGNORECASE)
 _QUOTED = re.compile(r"'((?:[^']|'')*)'")
 _KEEPS_APART = re.compile(r"\bcollate\s+binary\b", re.IGNORECASE)
 
@@ -99,7 +101,10 @@ def _write_list(names: list[str]) -> str:
 
 
 def _compares_two(finding: Finding) -> bool:
-    """Return whether a question compares two columns of texts, as in ``winner = home``."""
+    """Return whether a question compares two columns of texts, as in ``winner = home``.
+
+    ``CASE winner WHEN home THEN 1 END`` does that, too.
+    """
     texts = {
         column.name.lower()
         for table in finding.used_tables
@@ -107,8 +112,10 @@ def _compares_two(finding: Finding) -> bool:
         if _holds_texts(column)
     }
     code = _QUOTED.sub(lambda text: "'" * len(text[0]), finding.sql)
-    pairs = (map(unquote, found.groups()) for found in _TWO_NAMES.finditer(code))
-    return any({one.lower(), other.lower()} <= texts for one, other in pairs)
+    pairs = [found.groups() for found in _TWO_NAMES.finditer(code)]
+    for case in _CASE_OF_A_NAME.finditer(code):
+        pairs += [(case[1], when[1]) for when in _NAME_BEHIND_WHEN.finditer("when" + case[2])]
+    return any({unquote(name).lower() for name in pair} <= texts for pair in pairs)
 
 
 def _holds_texts(column: Column) -> bool:

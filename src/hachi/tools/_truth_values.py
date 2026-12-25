@@ -29,7 +29,7 @@ _IS_A_TEXT = (
 _NOT_CODE = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _BETWEEN = re.compile(r"\bbetween\b(?:(?!\b(?:between|and)\b).)*\band\b", re.IGNORECASE | re.DOTALL)
 _CASES = re.compile(
-    r"\"[^\"]*\"|`[^`]*`|\[[^\]]*\]|\b(?:(?P<case>case)\b(?!\s*when\b)|case\b|when\b|end\b)",
+    r"\"[^\"]*\"|`[^`]*`|\[[^\]]*\]|\b(?:(?P<case>case)\b(?!\s*(?:when|true|false|[01])\b)|case\b|when\b|end\b)",
     re.IGNORECASE,
 )
 _SEE = "_see_truth"
@@ -156,7 +156,7 @@ def _leave_out_texts(sql: str) -> str:
     """Return a question of the same length, with only quotes for its texts and comments.
 
     The ``AND`` of a ``BETWEEN`` is left out, too, because a value is behind it, and so is each
-    ``WHEN`` in ``CASE winner WHEN home``.
+    ``WHEN`` in ``CASE winner WHEN home``. In ``CASE TRUE WHEN paid``, it is a condition.
     """
     code = _NOT_CODE.sub(lambda found: "'" * len(found[0]), sql)
     has_value: list[bool] = []  # For each CASE that is open.

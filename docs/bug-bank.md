@@ -5009,6 +5009,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   The notice says that web search isn't set up, and the Routines tab begins the message that sets up a routine.
 - Avoid: Show an unknown value as unknown, and write a label from what the data covers.
 - Locked by: `frontend/src/lib/data/domains/skills.test.ts`, `frontend/src/features/authoring/Authoring.test.tsx`, `frontend/src/features/settings/components/sections/SpendSection.test.tsx`, `frontend/tests/work-route.test.tsx`, `frontend/tests/integrations-mcp.test.tsx`, `frontend/src/components/overlays/CommandPalette.interaction.test.tsx`, `tests/integration/test_conversation_search.py`, `tests/unit/cli/test_library_without_a_session.py`, and `tests/unit/gateway/test_spend_modality.py`.
+
 ### BB-466: A long task lost the request it was working on
 
 - Symptom: You asked for something that takes more than 14 steps, later than in your first message.
@@ -5074,6 +5075,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Between Latin or Cyrillic letters, or several in a row, they are still refused, and the search for instructions still ignores all of them.
 - Avoid: Before you refuse a character, check which languages are written with it.
 - Locked by: `tests/test_memory_guard.py`.
+
 ### BB-433: The terminal UI showed each answer one turn late
 
 - Symptom: From the second message on, the chat showed the answer of the turn before.
@@ -5287,6 +5289,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The answer names both facts and `hachi daemon install`.
 - Avoid: When a tool's effect depends on something that the model can't see, say so in the tool's answer.
 - Locked by: `tests/unit/tools/test_schedule_answers.py`.
+
 ### BB-481: Started in the home folder, Hachi couldn't use the terminal at all
 
 - Symptom: "What's in my Downloads folder?" failed in 3 of 3 tries with `hachi run`, although Downloads was allowed.
@@ -6309,6 +6312,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Programs that a test starts aren't covered.
 - Avoid: Make the test suite refuse what no test may do, instead of asking each test to remember it.
 - Locked by: `tests/unit/test_network_guard.py`.
+
 ### BB-590: A Gemini provider at another address got Google's key
 
 - Symptom: With `kind = "gemini"`, your own server in `base_url`, and no key for it, each request carried the key from `GEMINI_API_KEY` or `GOOGLE_AI_API_KEY` to that server.
@@ -6432,6 +6436,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The first session of a process saves the missing digests of the 20 newest conversations that never ended.
 - Avoid: Work that happens at the end needs a catch-up at the next start, because the end can fail to come.
 - Locked by: `tests/integration/test_digests_after_a_kill.py`.
+
 ### BB-580: A saved setting hid the turn that ran from everything that ends or follows a session
 
 - Symptom: After a provider or a permission setting was saved during an answer, Stop and closing the session didn't reach that answer.
@@ -6551,6 +6556,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   A conversation that is opened again gets the same notes.
 - Avoid: Keep a rule about the history where messages enter it, not at each place that can break it.
 - Locked by: `tests/integration/test_unanswered_questions.py`.
+
 ### BB-620: A new provider's key went to the old provider's server
 
 - Symptom: In the settings page, you edited a provider at your own server, picked Groq, OpenRouter, DeepSeek, or Anthropic, and typed its key.
@@ -6758,6 +6764,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   The routes for allowed folders and commands refuse too, because a change there starts the open chats again, and without the file these moved to another provider.
 - Avoid: Never show a default as if it were the user's setting, and never start a chat again from settings that can't be read.
 - Locked by: `tests/integration/test_unreadable_settings_pages.py`, `Settings.test.tsx`, `config.unusableSettings.test.ts`.
+
 ### BB-602: Two saves at the same time broke `settings.toml` or lost a change
 
 - Symptom: With `hachi config-set` next to a running gateway, or two switches in the web UI, one of the two changes was missing afterward.
@@ -7042,6 +7049,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Both keep the same text, and erasing also finds the whole text that older versions logged.
 - Avoid: When two tables keep the same text, cut it in the same way.
 - Locked by: `test_no_digest_holds_a_declined_message` and `test_erasing_a_long_message_finds_the_log_of_an_older_version`.
+
 ### BB-660: A tool server was deleted although the request was refused
 
 - Symptom: With a typo in `settings.toml`, removing a tool server in the web UI answered with an error.
@@ -7157,6 +7165,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The one function that answers for a failed turn takes them out for the log and the client alike.
 - Avoid: Clean a message where it leaves the process, not in each place that writes one.
 - Locked by: `test_a_key_that_hachi_did_not_send_is_not_shown_either`.
+
 ### BB-670: Turns that ran at once could each spend the whole daily cap
 
 - Symptom: With a daily cap of $5, one chat stopped at $3.85, four chats of one gateway spent $15.42, and three `hachi run` processes $11.44.
@@ -7261,6 +7270,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: That answer counts as one of a model that declines (BB-650), with the filter's reason.
 - Avoid: Read the code of an error before you treat all errors with one status alike.
 - Locked by: the `filter` cases in `tests/integration/test_declined_answers.py`.
+
 ### BB-680: A setting that was saved during a resumed task left half of the old agent running
 
 - Symptom: After you saved a setting or closed the chat while a resumed task ran, the log said `Agent shutdown failed` and `cannot join current thread`.
@@ -8266,6 +8276,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   `TZ` can name a link to a zone file, and a plain copy at `/etc/localtime` leaves the name to `/etc/timezone`.
 - Avoid: Two zones are the same only if they agree all year.
 - Locked by: `tests/unit/core/config/test_time_zones.py`
+
 ### BB-784: Without a keychain, several ways of saving a key still hid why they failed
 
 - Symptom: The web form for another provider answered "An unexpected error occurred", and `hachi channel telegram --setup` ended in a traceback.
@@ -8292,6 +8303,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   The keychain store reads the entry back after it deletes it.
 - Avoid: Test a delete with each store absent, and check afterwards that the key is gone.
 - Locked by: `test_keys_without_a_keychain.py`.
+
 ### BB-786: An overloaded Claude server ended the turn sooner than before
 
 - Symptom: A Claude server that was overloaded and sent `Retry-After: 1` failed a turn after 3 seconds, although it was back after 6.
@@ -8452,6 +8464,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   `authoring_generate` splits a text at line feeds only, so the patch has every other character of it.
 - Avoid: Say what you have compared, and not what is left when other cases are ruled out.
 - Locked by: `rejectAuthoring` in `authoring.test.ts`, `waits for an apply that still runs` in `usePatchDraft.test.ts`, and `test_the_patch_has_every_character_of_the_old_text`.
+
 ### BB-800: A deleted key was reported as removed while an older copy stayed
 
 - Symptom: A key saved over SSH and again at the desk was "Removed", exit 0, and the older copy could still be read in the other place.
@@ -8547,6 +8560,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Names, texts, and comments are taken out before a question is checked, and a saved answer names the texts that it compared.
 - Avoid: Try a rule about files on files where the exception is in every row.
 - Locked by: `test_regular_commas_in_the_cells_do_not_divide_them`, `test_a_first_row_of_values_is_not_taken_for_names`, `test_versions_are_counted_apart`, `test_only_a_division_is_a_division`, `test_a_saved_comparison_with_a_text_is_mentioned`.
+
 ### BB-805: Two short failures of the server cost a good picture for the rest of the chat
 
 - Symptom: A model had answered with a picture, and its server then failed twice and came back.
@@ -9766,6 +9780,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   The refusal names both ways, `NULLS LAST` and `NULLS FIRST`.
 - Avoid: Test "the smallest" and "the first" with an empty cell, too, not only "the largest".
 - Locked by: `tests/unit/tools/test_empty_cells_first.py`.
+
 ### BB-914: Each fact that Hachi learned made Claude read the whole chat again
 
 - Symptom: In a live chat with Haiku 5.5, 97% of the second question came from the prompt cache, and 13% of the third one.
@@ -10587,6 +10602,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   If two cells such as `1 kg` and `1000 g` have the same size, the check finds nothing.
 - Avoid: Ask with the expression that Hachi itself recommends, for each column of all test files, after each change to a check.
 - Locked by: `tests/unit/tools/test_numbers_of_sizes.py`.
+
 ### BB-1001: A time such as 08.30 was a text with a point, and strftime found nothing in it
 
 - Symptom: In a plan with `08.30` below `Beginn`, `strftime('%H', Beginn) = '08'` and `time(Ende) >= '15:00'` found no row, without a word.
@@ -10604,6 +10620,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't treat what is certain like what is unclear, only because both look alike in some files.
   Look at what a change takes away before you extend it.
 - Locked by: `tests/unit/tools/test_certain_times.py`, `test_a_certain_time_is_read`.
+
 ### BB-1002: Rates in pesos were taken for versions of PHP
 
 - Symptom: In a column `PHP` with 55.12, 55.3, and 55.27, `MAX(PHP)` was 55.27, and `PHP > 55.2` was refused.
@@ -10620,6 +10637,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   The check for times no longer reads a function in a name such as `"Lead time (days)"`.
 - Avoid: If a name can stand for two things, try the cells of both, also on short lists.
 - Locked by: `tests/unit/tools/test_versions_or_measures.py`, `test_a_name_with_a_function_in_it_is_a_name`.
+
 ### BB-1003: A plain number had no unit because of a column nobody asked for
 
 - Symptom: In a table with `weight` in kilograms and `weight_gross` in grams, `SUM(to_number(weight_gross, 'g'))` was refused if a plain 15 was in both columns.
@@ -10630,6 +10648,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Each unit in a question belongs to the columns that the question turns into that unit, unless a new name, a compound question, or another call leaves that open.
 - Avoid: Don't search for a name as a part of a text, and refuse only what the question really leaves open.
 - Locked by: `tests/unit/tools/test_units_of_the_asked_columns.py`.
+
 ### BB-1004: An upper limit in quotes was no limit for a number
 
 - Symptom: `to_number(dauer, 'h:mm') BETWEEN 0.5 AND '1:00'` found every shift from half an hour on, and `IN (0.75, '1:30')` missed the one of an hour and a half.
@@ -10640,6 +10659,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   A closing bracket counts only if its opening one was found.
 - Avoid: In a pattern, tie an optional closing bracket to the opening one.
 - Locked by: `tests/unit/tools/test_numbers_beside_texts.py`.
+
 ### BB-1005: A first and a last name in small letters were not found
 
 - Symptom: `LOWER(TRIM(first)) || ' ' || LOWER(TRIM(last)) = 'Ann Abel'` found nothing and said nothing.
@@ -10651,6 +10671,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   If only a part goes through `LOWER`, the advice is `COLLATE NOCASE`.
 - Avoid: Whether a condition can be true is something to try, and not to read from its form.
 - Locked by: `test_names_that_are_put_together_in_small_letters` in `tests/unit/tools/test_codes_without_separators.py`.
+
 ### BB-1006: A city in an inner question was not checked for other spellings
 
 - Symptom: `customer IN (SELECT customer FROM data WHERE city = 'berlin')` left out the customers from `Berlin` and said nothing.
@@ -10660,6 +10681,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A bracket that begins with `SELECT` is no list.
 - Avoid: A check that fails is a bug of its own, so a test of a check looks at the log, too.
 - Locked by: `tests/unit/tools/test_spellings_in_inner_questions.py`.
+
 ### BB-1007: The advice about spellings was refused itself
 
 - Symptom: If a file had a city in eight spellings, the advice listed six of them, and the question with these six was refused again.
@@ -10667,3 +10689,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The advice has every spelling, and the list in front of it says how many more there are.
 - Avoid: Follow every advice literally in a test, also with more cases than it shows.
 - Locked by: `test_advice_has_every_spelling` in `tests/unit/tools/test_advice_for_spellings.py`.
+
+### BB-1008: A win at home was missing if the winner was in capital letters
+
+- Symptom: `SUM(CASE winner WHEN home THEN 1 ELSE 0 END)` left out the rows in which one column has another spelling than the other, and said nothing.
+  `CASE TRUE WHEN paid THEN 1 ELSE 0 END` was 0 in each row if `paid` has texts.
+- Root cause: BB-998 took `WHEN` in a `CASE` with a value for no condition, which let both questions through.
+  The check for spellings only knew `winner = home` as a comparison of two columns.
+- Fix: `CASE winner WHEN home` counts as a comparison of two columns.
+  Behind `CASE TRUE`, `CASE FALSE`, `CASE 1`, and `CASE 0`, `WHEN` has a condition.
+- Avoid: If a check stops refusing a question, look at which other checks have to see it now.
+- Locked by: `test_two_columns_in_a_case_can_have_other_spellings` and `test_a_condition_behind_when_is_no_text` in `tests/unit/tools/test_case_with_a_value.py`.
