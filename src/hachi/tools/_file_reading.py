@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 # The execution loop cuts a tool result here, so a longer part would lose its end.
 MAX_PART_CHARS = 8_000
+_MIN_PART_CHARS = 1_000  # A model that asks for 5 means lines.
 _HEAD_BYTES = 65_536
 
 # prose: off
@@ -36,7 +37,7 @@ PART_PROPERTIES: dict[str, Any] = {
     },
     "limit": {
         "type": "integer",
-        "description": f"Most characters to return, up to {MAX_PART_CHARS}.",
+        "description": f"Characters to return, {_MIN_PART_CHARS} to {MAX_PART_CHARS}.",
     },
 }
 
@@ -65,13 +66,14 @@ def take_part(labeled: str, offset: int | None = None, limit: int | None = None)
     """Return the part of a labeled text that a tool call asks for.
 
     Without an offset and a limit, that is the whole text, which the execution loop cuts
-    with a note about its length.
+    with a note about its length. A part has at least 1,000 characters.
     """
     # A model may send a number as text.
     start, size = int(offset or 0), int(limit or MAX_PART_CHARS)
     if not labeled or (start <= 0 and limit is None):
         return labeled
-    return take_guarded_part(labeled, start, min(size, MAX_PART_CHARS))
+    size = min(max(size, _MIN_PART_CHARS), MAX_PART_CHARS)
+    return take_guarded_part(labeled, start, size)
 
 
 def read_labeled_file(path: Path, offset: int | None = None, limit: int | None = None) -> str:
@@ -80,7 +82,7 @@ def read_labeled_file(path: Path, offset: int | None = None, limit: int | None =
     Args:
         path: The file. The text of a PDF, Word, or Excel file is extracted.
         offset: The first character to return, counted from 0.
-        limit: The most characters to return.
+        limit: How many characters to return, 1,000 to 8,000.
     """
     if is_picture(resolve_media_type(path.name)):
         return (

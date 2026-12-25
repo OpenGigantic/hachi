@@ -9329,3 +9329,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   A question that splits the lines by the separator of the table is refused with the name of the column, unless it leaves out the heading and the file has no quotes.
 - Avoid: A check only protects the way that it stands on, so look for the way around it in live calls.
 - Locked by: `test_the_lines_of_a_table_are_not_taken_apart`, `test_other_lines_can_be_taken_apart`, and `test_a_column_that_the_lines_lack_is_named_with_its_table`.
+
+### BB-888: Asked for five lines, `read_file` gave five characters
+
+- Symptom: In 64 of 1,425 recorded chats, a model read a file with `limit` 3, 5, 10, or 20, got "item,", and read on with offset 5.
+- Root cause: `limit` counts characters, and in most other tools a small limit counts lines.
+- Fix: A part has at least 1,000 characters, and the description names both ends of the range.
+- Avoid: If a value can only be a mix-up, do what was meant instead of what was written.
+- Locked by: `test_a_small_limit_means_lines_and_not_five_characters`.

@@ -93,19 +93,20 @@ def test_a_part_says_where_it_is_and_how_much_is_left(call: _Call, folder: Path)
     path = folder / "long.txt"
     path.write_text(_TEXT, "utf-8", newline="")
 
-    middle = call("read_file", path=str(path), offset=100, limit=20)
+    middle = call("read_file", path=str(path), offset=100, limit=1_000)
     end = call("read_file", path=str(path), offset=19_990)
 
-    assert "\nline 0010\nline 0011\n\n" in middle
+    assert "\nline 0010\nline 0011\n" in middle
+    assert "\nline 0109\n\n" in middle
     assert middle.endswith(
-        "\n[characters 100 to 120 of 20000, 19880 left: read on with offset 120]"
+        "\n[characters 100 to 1100 of 20000, 18900 left: read on with offset 1100]"
     )
     assert end.endswith("\n[characters 19990 to 20000 of 20000, 0 left]")
 
 
 @pytest.mark.parametrize(
     ("offset", "limit", "content"),
-    [(None, "9", "line 0000"), ("10", None, _TEXT[10:8_010]), (None, None, _TEXT[:8_000])],
+    [(None, "1500", _TEXT[:1_500]), ("10", None, _TEXT[10:8_010]), (None, None, _TEXT[:8_000])],
 )
 def test_a_position_can_be_text_or_missing(
     call: _Call, folder: Path, offset: str | None, limit: str | None, content: str
@@ -118,6 +119,20 @@ def test_a_position_can_be_text_or_missing(
 
     assert match is not None
     assert match[1] == content
+
+
+@pytest.mark.parametrize("limit", [1, 5, "20", 999])
+def test_a_small_limit_means_lines_and_not_five_characters(
+    call: _Call, folder: Path, limit: int | str
+) -> None:
+    """BB-888: for the first 5 lines, a model asked for limit 5, and read "item,"."""
+    path = folder / "long.txt"
+    path.write_text(_TEXT, "utf-8", newline="")
+
+    match = _CONTENT.search(call("read_file", path=str(path), limit=limit))
+
+    assert match is not None
+    assert match[1] == _TEXT[:1_000]
 
 
 def test_a_tool_result_that_was_cut_can_be_read_on(call: _Call, folder: Path) -> None:
