@@ -34,16 +34,21 @@ _ARE_MORE = (
 _NEVER = "{function}(...) never gives {text}, because of its {letters} letters. Write {better}."
 _LETTERS = {"lower": "capital", "upper": "small"}
 _IS_EQUAL = re.compile(r"(?:(?P<is_not><>|!=|\bis\s+not)|==?|\bis)\s*$", re.IGNORECASE)
+_IS_LISTED = re.compile(r"\s*(?:(?:not|in)\b\s*\(?\s*)*(?:'[^']*'\s*,\s*)*", re.IGNORECASE)
 _IS_EXACT = re.compile(r"\s*collate\b", re.IGNORECASE)
+_PIECE = r"(?:{}\s*\([^()]*\)|'[^']*')"
+_IS_PUT_TOGETHER = r"(?<!\|)(?<!\|\s){0}(?:\s*\|\|\s*{0})+\s*(?:[<>!=]+|\bis\b|\bnot\b|\bin\s*\()"
 _MOST_SHOWN = 6
 _MANY_DIGITS = 7
+_ENOUGH_DIGITS = 5  # Room 1-12 isn't room 112, but 114 55 is the postal code 11455.
 _DASHES = re.compile(r"[\u2010-\u2015\u2212]")
 _SEPARATOR, _MINUS = "\0", "\1"
 _BETWEEN_DIGITS = re.compile(r"(?<=[0-9])[^\w+#*]+(?=[0-9])")
 _BELOW_ZERO = re.compile(r"(?<!\w)-(?=[0-9])")
 _HAVE_A_MEANING = frozenset("+#*-" + _SEPARATOR + _MINUS)  # In O+, O-, C#, and C++.
-_HAS_NO_MEANING = re.compile(  # In Team #1 and Köln-Bonn.
-    r"^[+#*]+|#(?=[0-9])|(?<=[^\s(+#*\-])-(?=[^\s()+#*\-,;/])"
+_INSIDE_A_CODE = re.compile(r"(?<=[0-9])(?:\s?[-\u2010-\u2015\u2212]\s?|\s)(?=[0-9])")
+_HAS_NO_MEANING = re.compile(  # In Team #1, Germany*, and Köln-Bonn.
+    r"^[+#*]+|#(?=[0-9])|(?<=[^\W\d_]{3})[*+]+$|(?<=[^\s(+#*\-])-(?=[^\s()+#*\-,;/])"
 )
 _WITH_ACCENTS = ("LATIN", "GREEK", "CYRILLIC", "ARABIC", "HEBREW")  # Others have vowels there.
 
@@ -67,8 +72,8 @@ def find_other_spellings(
     limit()
     known: dict[str, _Cells] = {}
     for each in texts:
-        is_whole = each.function in _LETTERS and not each.is_joined
-        if is_whole and (mistake := _find_never(each)):
+        is_all = each.function in _LETTERS and (not each.is_joined or _is_in_one_size(each))
+        if is_all and (mistake := _find_never(each)):
             return mistake
         columns = [
             (quote(table.name), column)
@@ -94,6 +99,17 @@ def _is_compared(each: QuotedText) -> bool:
 
 def _holds_texts(column: Column) -> bool:
     return not (column.is_number or column.is_date or column.is_code)
+
+
+def _is_in_one_size(each: QuotedText) -> bool:
+    """Return whether a text beside ``LOWER(first) || ' ' || LOWER(last)`` has to be small."""
+    piece = _PIECE.format(each.function)
+    front = each.found.string[: each.found.start()]
+    *_, last = [None, *re.finditer(_IS_PUT_TOGETHER.format(piece), front, re.IGNORECASE)]
+    if last is None or not _IS_LISTED.fullmatch(front, last.end()):
+        return False
+    signs = "".join(re.findall(r"'([^']*)'", last[0]))
+    return signs == (signs.lower() if each.function == "lower" else signs.upper())
 
 
 def _find_never(each: QuotedText) -> str:
@@ -127,6 +143,10 @@ class _Cells:
     def _by_sound(self) -> dict[str, list[str]]:
         return self._sort(_fold_loosely)
 
+    @cached_property
+    def _by_digits(self) -> dict[str, list[str]]:
+        return self._sort(lambda cell: _fold_loosely(_INSIDE_A_CODE.sub("", cell)))
+
     def _sort(self, fold: Callable[[str], str]) -> dict[str, list[str]]:
         found: dict[str, list[str]] = {}
         for text in sorted(self.texts):
@@ -138,7 +158,15 @@ class _Cells:
         if text in self.texts:
             return [other for other in self._by_letters[_fold(text)] if other != text]
         plain = _fold_loosely(text)
-        return self._by_sound.get(plain, []) if plain else []
+        return (self._by_sound.get(plain) or self._find_undivided(text)) if plain else []
+
+    def _find_undivided(self, text: str) -> list[str]:
+        """Return the same codes with spaces or hyphens, or without them if the text has some."""
+        digits, whole = sum(map(str.isdigit, text)), _INSIDE_A_CODE.sub("", text)
+        if digits + any(map(str.isalpha, text)) < _ENOUGH_DIGITS:
+            return []
+        others = self._by_digits.get(_fold_loosely(whole), [])
+        return [each for each in others if text == whole or not _INSIDE_A_CODE.search(each)]
 
 
 def _find_others(db: sqlite3.Connection, sql: str, each: QuotedText, cells: _Cells) -> str:

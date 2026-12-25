@@ -10486,3 +10486,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   They are places if they rise by their parts and fall as numbers.
 - Avoid: If a name can stand for two things, let it open the question, and let the cells answer it.
 - Locked by: `tests/unit/tools/test_columns_named_after_products.py`.
+
+### BB-991: Nobody lived at postal code 11455, because the file writes 114 55
+
+- Symptom: `postcode = '11455'`, `part = 'AB1234'`, and `country = 'Germany'` found nothing without a word, although the file has `114 55`, `AB-12-34`, and `Germany*`.
+  `LIKE '%Straße 1%'` missed a street in capitals with a capital sharp s.
+  `LOWER(first) || ' ' || LOWER(last) = 'Ann Lee'` found nobody, and no remark said why.
+- Root cause: Since BB-962, a sign between digits counts in codes with less than seven digits, so that `1-12` isn't `112`.
+  A star behind a name got a meaning, too, because one behind a letter is a grade.
+- Fix: With five digits, or four and a letter, a code without any space or hyphen is the same as one with some.
+  Stars and plus signs behind a word of three letters or more don't count.
+  A text beside several `LOWER(...)` has to be in small letters, unless a part of it can have capital ones.
+- Avoid: If you make a comparison stricter, count what it doesn't find anymore, and not only what it no longer mixes up.
+- Locked by: `tests/unit/tools/test_codes_without_separators.py`.

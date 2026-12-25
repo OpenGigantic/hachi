@@ -70,11 +70,12 @@ def _is_like(pattern: Value, value: Value, escape: Value = None) -> bool | None:
     if pattern is None or value is None:
         return None
     text = str(value)
-    wanted = write_small(str(pattern))
+    wanted, small = write_small(str(pattern)), write_small(text)
     if "\u00df" in wanted and text == text.upper() and _has_a_word(wanted):
-        wanted = wanted.replace("\u00df", "ss")  # In capitals, Straße is STRASSE.
+        # In capitals, Straße is STRASSE or STRAẞE.
+        wanted, small = wanted.replace("\u00df", "ss"), small.replace("\u00df", "ss")
     like = _read_pattern(_write_one_sigma(wanted), str(escape or ""))
-    return bool(like.fullmatch(_write_one_sigma(write_small(text))))
+    return bool(like.fullmatch(_write_one_sigma(small)))
 
 
 def _has_a_word(pattern: str) -> bool:
