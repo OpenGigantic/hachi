@@ -55,6 +55,9 @@ _REMINDERS_ELSEWHERE = (
 
 
 _MOST_MESSAGES = 10
+_STILL_KNOWN = (
+    "Hachi still knows these. core_delete_memory can make Hachi forget these by their IDs too."
+)
 _MOST_LISTED = 40  # A long message can teach hundreds of facts.
 _CHARS_SHOWN = 200
 _MESSAGE_ID = re.compile(r"message:(\d{1,18})")
@@ -403,7 +406,7 @@ def search_facts(provider: MemoryProvider, query: str, top_k: int = 5) -> str:
         with open_stores(provider) as stores:
             messages = _list_messages(stores, query)
         if messages:
-            lines += [messages, "core_delete_memory can make Hachi forget these by their IDs too."]
+            lines += [messages, _STILL_KNOWN]
     return "\n".join(lines)
 
 

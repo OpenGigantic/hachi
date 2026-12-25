@@ -9458,3 +9458,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   Two units in one sum are refused, and sums of one unit each are answered, also with `CASE WHEN amount LIKE '€%'` and `GROUP BY 1`.
 - Avoid: What a question adds up depends on its rows, so look at the rows and not at the words.
 - Locked by: `test_unit_of_does_not_allow_adding_up_two_currencies`, `test_sums_of_one_currency_each_are_answered`, and `test_units_can_be_kept_apart_by_a_part_of_the_text`.
+
+### BB-901: In a new installation, the answer that repeated a forgotten fact stayed
+
+- Symptom: "My dentist is Dr. Rao, phone 555-0142" was the first message, and the second chat asked for the number.
+  After "Please forget that number", the third chat still knew it from the answer in the second one.
+- Root cause: A message repeats a fact if it has most of the fact's rare words.
+  "User's" gave the word "s", which almost no message had, so it counted more than the number and the name together.
+- Fix: `_repeats.py` leaves the "s" out, like "user".
+- Avoid: Try a rule about rare words with four messages, not only with thousands.
+- Locked by: `test_an_answer_that_repeats_a_fact_is_taken_back_in_the_second_chat`.

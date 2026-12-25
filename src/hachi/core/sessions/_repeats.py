@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 _LEAST_SHARE = 0.6
 _PASSAGE = 300  # A long answer holds many words that have nothing to do with each other.
 _MOST_READ = 50
-_IGNORED = {"user"}  # What a fact calls the person, who never says it.
+_IGNORED = {"user", "s"}  # What a fact calls the person, who never says it: "User's".
 
 # Text without spaces is in a table of its own.
 _BEST_MATCHES = """

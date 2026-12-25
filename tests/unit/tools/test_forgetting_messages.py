@@ -47,6 +47,32 @@ def _read_ids(answer: str) -> list[str]:
     return re.findall(r"\(ID: ([^)]+)\)", answer)
 
 
+@pytest.mark.parametrize(
+    "fact",
+    [
+        "User's dentist is Dr. Rao, phone 555-0142.",
+        "User's dentist is Dr. Rao, reachable at 555-0142.",
+    ],
+)
+def test_an_answer_that_repeats_a_fact_is_taken_back_in_the_second_chat(
+    stores: Stores, fact: str
+) -> None:
+    """BB-901: the "s" of "User's" counted as the rarest word, and the next chat had the number."""
+    taught = "dentist is Dr. Rao, phone 555-0142."
+    said = _say(stores, f"My {taught}", f"Saved to memory: {taught}")
+    _say(
+        stores,
+        "What is my dentist's phone number?",
+        "Your dentist is Dr. Rao, and their phone number is **555-0142**.",
+    )
+    _learn(stores, said, "dentist", fact)
+
+    answer = delete_fact(stores.memory, "profile:dentist")
+
+    assert "The 2 message(s) that say it" in answer
+    assert "What is my dentist's phone number?" in _read_taken_back(stores)
+
+
 @pytest.mark.parametrize("fact_id", ["profile:dentist", "profile:fact-1a2b3c", "dentist-dr-rao"])
 def test_a_fact_that_is_gone_already_takes_no_other_message_with_it(
     stores: Stores, fact_id: str
