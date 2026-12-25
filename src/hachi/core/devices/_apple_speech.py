@@ -93,6 +93,7 @@ class AppleSpeechConfig:
     helper_path: str
     wake_word: str = "hachi"
     wake_enabled: bool = True
+    steering: bool = False
     locale: str = "en_US"
     show_orb: bool = True
 
@@ -222,6 +223,8 @@ class AppleSpeechListener:
         ]
         if not config.wake_enabled:
             argv.append("--no-wake")
+        if config.steering:
+            argv.append("--steering")
         if config.show_orb:
             argv.append("--orb")
         self._process = subprocess.Popen(  # noqa: S603 - explicit argv list to local native helper
