@@ -1,0 +1,337 @@
+import CoreGraphics
+import CoreMedia
+import CoreVideo
+import Foundation
+import ImageIO
+import ScreenCaptureKit
+import UniformTypeIdentifiers
+import os
+
+struct CapturedFrame: @unchecked Sendable {
+    let image: CGImage
+    let sequence: UInt64
+    let captureDurationMs: Double
+    let capturedAtNs: UInt64
+}
+
+enum CaptureMode: String, Codable {
+    case onDemand = "on_demand"
+    case warmStream = "warm_stream"
+}
+
+enum ImageFormat: String, Codable {
+    case png
+    case jpeg
+
+    var fileExtension: String {
+        switch self {
+        case .png: return "png"
+        case .jpeg: return "jpg"
+        }
+    }
+
+    var utTypeIdentifier: String {
+        switch self {
+        case .png: return UTType.png.identifier
+        case .jpeg: return UTType.jpeg.identifier
+        }
+    }
+}
+
+struct EncodedImageStats {
+    let encodeMs: Double
+    let byteCount: Int
+}
+
+enum CaptureError: Error, Equatable {
+    case windowNotFound
+    case streamTimeout
+    case imageConversionFailed
+    case pngEncodeFailed
+}
+
+private func cgImage(from sampleBuffer: CMSampleBuffer) -> CGImage? {
+    guard let attachments = CMSampleBufferGetSampleAttachmentsArray(
+        sampleBuffer,
+        createIfNecessary: false
+    ) as? [[SCStreamFrameInfo: Any]],
+        let statusRaw = attachments.first?[.status] as? Int,
+        let status = SCFrameStatus(rawValue: statusRaw),
+        status == .complete
+    else {
+        return nil
+    }
+    guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+        return nil
+    }
+    CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+    let width = CVPixelBufferGetWidth(pixelBuffer)
+    let height = CVPixelBufferGetHeight(pixelBuffer)
+    let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+    guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+        return nil
+    }
+    let byteCount = bytesPerRow * height
+    let copied = Data(bytes: baseAddress, count: byteCount)
+    guard let provider = CGDataProvider(data: copied as CFData) else {
+        return nil
+    }
+    let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue
+        | CGImageAlphaInfo.premultipliedFirst.rawValue
+    return CGImage(
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bitsPerPixel: 32,
+        bytesPerRow: bytesPerRow,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+        provider: provider,
+        decode: nil,
+        shouldInterpolate: false,
+        intent: .defaultIntent
+    )
+}
+
+func findSCWindow(windowID: CGWindowID) async throws -> SCWindow {
+    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    guard let match = content.windows.first(where: { $0.windowID == windowID }) else {
+        throw CaptureError.windowNotFound
+    }
+    return match
+}
+
+func makeWindowStreamConfiguration(
+    window: SCWindow,
+    captureScale: Double,
+    fps: Int32 = 30,
+    maxDimension: Int? = nil
+) -> SCStreamConfiguration {
+    let config = SCStreamConfiguration()
+    var width = Double(window.frame.width) * captureScale
+    var height = Double(window.frame.height) * captureScale
+    if let cap = maxDimension, cap > 0 {
+        let longest = max(width, height)
+        if longest > Double(cap) {
+            let ratio = Double(cap) / longest
+            width *= ratio
+            height *= ratio
+        }
+    }
+    config.width = max(1, Int(width.rounded()))
+    config.height = max(1, Int(height.rounded()))
+    config.pixelFormat = kCVPixelFormatType_32BGRA
+    config.showsCursor = false
+    config.ignoreShadowsSingleWindow = true
+    config.scalesToFit = true
+    config.queueDepth = 3
+    config.minimumFrameInterval = CMTime(value: 1, timescale: fps)
+    return config
+}
+
+func captureOnDemand(
+    window: SCWindow,
+    captureScale: Double,
+    sequence: UInt64,
+    maxDimension: Int? = nil
+) async throws -> CapturedFrame {
+    let started = DispatchTime.now().uptimeNanoseconds
+    let filter = SCContentFilter(desktopIndependentWindow: window)
+    let config = makeWindowStreamConfiguration(
+        window: window,
+        captureScale: captureScale,
+        maxDimension: maxDimension
+    )
+    let image = try await SCScreenshotManager.captureImage(
+        contentFilter: filter,
+        configuration: config
+    )
+    let finished = DispatchTime.now().uptimeNanoseconds
+    let elapsedMs = Double(finished - started) / 1_000_000.0
+    return CapturedFrame(
+        image: image,
+        sequence: sequence,
+        captureDurationMs: elapsedMs,
+        capturedAtNs: finished
+    )
+}
+
+/// Maintains a single warm SCStream and retains only the latest frame in memory.
+final class WarmWindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private struct Slot {
+        var image: CGImage?
+        var sequence: UInt64 = 0
+        var capturedAtNs: UInt64 = 0
+        var stopped: Bool = false
+    }
+
+    private let queue = DispatchQueue(label: "org.opengigantic.hachi.vision.stream", qos: .userInteractive)
+    private let slot = OSAllocatedUnfairLock(initialState: Slot())
+    private var stream: SCStream?
+    private let window: SCWindow
+    private let captureScale: Double
+    private let maxDimension: Int?
+
+    init(window: SCWindow, captureScale: Double, maxDimension: Int? = nil) {
+        self.window = window
+        self.captureScale = captureScale
+        self.maxDimension = maxDimension
+        super.init()
+    }
+
+    func start() async throws {
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let config = makeWindowStreamConfiguration(
+            window: window,
+            captureScale: captureScale,
+            fps: 30,
+            maxDimension: maxDimension
+        )
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try await stream.startCapture()
+        self.stream = stream
+        _ = try await waitForFrame(afterSequence: 0, timeoutMs: 2_000)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        slot.withLock { state in
+            state.stopped = true
+            state.image = nil
+        }
+    }
+
+    func stop() async {
+        guard let active = stream else { return }
+        stream = nil
+        try? await active.stopCapture()
+    }
+
+    func stream(
+        _ stream: SCStream,
+        didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
+        of outputType: SCStreamOutputType
+    ) {
+        guard outputType == .screen, let image = cgImage(from: sampleBuffer) else { return }
+        let now = DispatchTime.now().uptimeNanoseconds
+        slot.withLock { state in
+            state.image = image
+            state.sequence &+= 1
+            state.capturedAtNs = now
+        }
+    }
+
+    func latestFrame() throws -> CapturedFrame {
+        let started = DispatchTime.now().uptimeNanoseconds
+        let snapshot = slot.withLock { $0 }
+        guard !snapshot.stopped, let image = snapshot.image else {
+            throw CaptureError.streamTimeout
+        }
+        let finished = DispatchTime.now().uptimeNanoseconds
+        return CapturedFrame(
+            image: image,
+            sequence: snapshot.sequence,
+            captureDurationMs: Double(finished - started) / 1_000_000.0,
+            capturedAtNs: snapshot.capturedAtNs
+        )
+    }
+
+    func waitForFrame(afterSequence: UInt64, timeoutMs: UInt64 = 500) async throws -> CapturedFrame {
+        let started = DispatchTime.now().uptimeNanoseconds
+        let deadline = started + timeoutMs * 1_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline {
+            let snapshot = slot.withLock { $0 }
+            if let image = snapshot.image, snapshot.sequence > afterSequence {
+                let finished = DispatchTime.now().uptimeNanoseconds
+                return CapturedFrame(
+                    image: image,
+                    sequence: snapshot.sequence,
+                    captureDurationMs: Double(finished - started) / 1_000_000.0,
+                    capturedAtNs: snapshot.capturedAtNs
+                )
+            }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        throw CaptureError.streamTimeout
+    }
+}
+
+func writeImage(
+    _ image: CGImage,
+    to url: URL,
+    format: ImageFormat = .png,
+    jpegQuality: Double = 0.80
+) throws -> EncodedImageStats {
+    let started = DispatchTime.now().uptimeNanoseconds
+    guard let destination = CGImageDestinationCreateWithURL(
+        url as CFURL,
+        format.utTypeIdentifier as CFString,
+        1,
+        nil
+    ) else {
+        throw CaptureError.pngEncodeFailed
+    }
+    var props: [CFString: Any]?
+    if format == .jpeg {
+        props = [kCGImageDestinationLossyCompressionQuality: max(0.1, min(1.0, jpegQuality))]
+    }
+    CGImageDestinationAddImage(destination, image, props as CFDictionary?)
+    guard CGImageDestinationFinalize(destination) else {
+        throw CaptureError.pngEncodeFailed
+    }
+    let finished = DispatchTime.now().uptimeNanoseconds
+    let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+    let bytes = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+    return EncodedImageStats(
+        encodeMs: Double(finished - started) / 1_000_000.0,
+        byteCount: bytes
+    )
+}
+
+func writePNG(_ image: CGImage, to url: URL) throws -> Double {
+    try writeImage(image, to: url, format: .png).encodeMs
+}
+
+/// Extract an RGBA patch centered at (centerX, centerY) in picture pixels.
+func extractPatch(
+    from image: CGImage,
+    centerX: Int,
+    centerY: Int,
+    radius: Int = 20
+) -> [UInt8]? {
+    let side = radius * 2 + 1
+    let minX = max(0, min(image.width - side, centerX - radius))
+    let minY = max(0, min(image.height - side, centerY - radius))
+    let cropRect = CGRect(x: minX, y: minY, width: min(side, image.width), height: min(side, image.height))
+    guard let cropped = image.cropping(to: cropRect) else { return nil }
+    let w = cropped.width
+    let h = cropped.height
+    var bytes = [UInt8](repeating: 0, count: w * h * 4)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue
+        | CGImageAlphaInfo.premultipliedLast.rawValue
+    guard let ctx = CGContext(
+        data: &bytes,
+        width: w,
+        height: h,
+        bitsPerComponent: 8,
+        bytesPerRow: w * 4,
+        space: colorSpace,
+        bitmapInfo: bitmapInfo
+    ) else {
+        return nil
+    }
+    ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return bytes
+}
+
+func normalizedMeanAbsDiff(_ lhs: [UInt8], _ rhs: [UInt8]) -> Double {
+    guard lhs.count == rhs.count, !lhs.isEmpty else { return 1.0 }
+    var total: UInt64 = 0
+    for idx in 0..<lhs.count {
+        total += UInt64(abs(Int(lhs[idx]) - Int(rhs[idx])))
+    }
+    return Double(total) / (Double(lhs.count) * 255.0)
+}

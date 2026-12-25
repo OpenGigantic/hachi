@@ -1,0 +1,109 @@
+# macOS vision desktop use research
+
+This document records research, benchmarks, and contract verification for Hachi's native macOS vision desktop capability (checkpoint DU-03).
+All trials in this document operate without giving the model an Accessibility tree.
+
+## Architecture and design
+
+The native helper is a session-scoped Swift binary compiled for `arm64-apple-macosx26.0` and driven by Python over newline-delimited JSON pipes.
+Keeping the helper protocol bounded and versioned lets the planned Rust core replace the Python caller without rewriting the macOS API layer.
+
+Key design choices verified in DU-03:
+
+- Separate picture-pixel coordinates from Quartz desktop points with an explicit `PictureToDesktopTransform` attached to each observation.
+  Display scaling and multi-display origins stay on the local client.
+- Compare on-demand `SCScreenshotManager.captureImage` capture against a warm `SCStream` latest-frame buffer before dispatching input.
+  `SCStreamConfiguration.queueDepth` must stay at 3 or higher so macOS does not starve the IOSurface pool and freeze the stream after the first frame, while the client retains only the single latest `CGImage` in memory.
+- Gate every Quartz click on a one-use observation UUID, window focus and bounds (`DisplayFrameFence`), display scale consistency, `CGWindowListCopyWindowInfo` occlusion checks (excluding macOS's full-screen `Dock` compositing surface at `kCGDockWindowLevel`), and a pre-dispatch pixel-patch check around the proposed coordinate so a target that moves without changing window focus is refused as `target_moved`.
+- Keep raw screenshots inside `$ANV_SCRATCH_DIR` and delete them when the runner exits.
+
+## Verification commands
+
+Run from the worktree root in an unlocked Apple silicon macOS desktop session with Screen Recording and Accessibility granted to the runner:
+
+```bash
+bash tests/fixtures/desktop_use/vision/run_vision.sh --native-checks
+bash tests/fixtures/desktop_use/vision/run_vision.sh --permission-denied
+UV_PROJECT_ENVIRONMENT="$PWD/.venv" bash tests/fixtures/desktop_use/vision/run_vision.sh --live-trial --provider sarvam --model deepseekv4.1-flash-1214 --trials 5
+UV_PROJECT_ENVIRONMENT="$PWD/.venv" bash tests/fixtures/desktop_use/vision/run_vision.sh --live-trial --provider siemens --model deepseek-v4.1-flash --trials 2
+```
+
+## Measured DU-03 results
+
+Environment: Apple silicon Mac, macOS 27.4, Swift 6.4, 2.0x Retina display, visual-only canvas fixture (`480x320` points, `960x704` captured window pixels, `0` actionable Accessibility nodes on the canvas).
+
+### Capture-only comparison (n=30 after 5 warm-ups)
+
+| Capture mode | Capture p50 (ms) | Capture p95 (ms) | PNG encode p50 (ms) |
+|:--|--:|--:|--:|
+| `on_demand` (`SCScreenshotManager`) | 15.96 | 18.68 | 5.68 |
+| `warm_stream` (`SCStream`, latest-frame slot) | 0.00 | 0.00 | 5.24 |
+
+### Live vision-only trials (zero accessibility tree)
+
+| Provider and model | Mode | Verified | Capture p50 (ms) | Proposal p50 (ms) | Dispatch and verify p50 (ms) | End-to-end p50 / p95 (ms) |
+|:--|:--|:--|--:|--:|--:|--:|
+| Sarvam `deepseekv4.1-flash-1214` (thinking off) | `on_demand` | 5/5 | 21.26 | 574.9 | 102.18 | 715.9 / 812.8 |
+| Sarvam `deepseekv4.1-flash-1214` (thinking off) | `warm_stream` | 5/5 | 0.00 | 826.0 | 103.52 | 945.0 / 1765.6 |
+| Siemens `deepseek-v4.1-flash` (`reasoning_effort: "none"`) | `on_demand` | 2/2 | 19.24 | 1027.7 | 108.21 | 1172.2 / 1888.1 |
+| Siemens `deepseek-v4.1-flash` (`reasoning_effort: "none"`) | `warm_stream` | 2/2 | 0.00 | 781.7 | 92.33 | 887.1 / 938.0 |
+
+All runs recorded zero wrong-target clicks and zero duplicate presses.
+Both providers passed the live move-after-approval check (`vision.target_moved`, `arm_presses=0`) and the live ambiguous duplicate-target check (`action=refuse`, `candidates=2`, `arm_presses=0`).
+`--native-checks` passed all nine contract checks (zero canvas AX nodes, capture benchmark, 2x Retina and 1x scaling clicks, warm-stream repaint freshness, stale token replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, and simulated Screen Recording and PostEvent denial and revocation).
+`--permission-denied` verified `screen_recording_denied` on a fresh macOS bundle launch without changing system privacy settings.
+
+## Phase 2 R&D: format scaling, warm verification, and real macOS apps
+
+### Format and scale matrix on `warm_stream` (thinking off, n=4 per cell)
+
+Switching pre-dispatch patch checks and post-click visual readback to `warm_stream` (`latestFrame()` plus `waitForFrame(afterSequence:)`) cut `dispatch+verify` p50 from 102.18 ms to 30.95 ms (3.3x faster).
+
+| Format and scale | Resolution | Payload (KB) | Verified | Encode p50 (ms) | Proposal p50 (ms) | Dispatch and verify p50 (ms) | End-to-end p50 / p95 (ms) |
+|:--|:--|--:|:--|--:|--:|--:|--:|
+| `png` at 2.0x | 960x704 | 134.7 | 4/4 | 6.18 | 416.0 | 30.95 | 491.7 / 775.6 |
+| `png` at 1.0x | 480x352 | 52.2 | 4/4 | 1.87 | 500.8 | 41.48 | 548.0 / 571.6 |
+| `jpeg` (q=0.80) at 2.0x | 960x704 | 39.0 | 4/4 | 1.45 | 417.5 | 30.99 | 457.2 / 627.7 |
+| `jpeg` (q=0.80) at 1.0x | 480x352 | 16.7 | 4/4 | 0.64 | 417.9 | 41.81 | 467.0 / 562.8 |
+
+JPEG (q=0.80) at 1.0x cut frame payload by 8.1x (134.7 KB to 16.7 KB) and encode time by 9.7x (6.18 ms to 0.64 ms) with zero wrong-target clicks and the tightest end-to-end p95 (562.8 ms).
+
+### Shared control and input primitives
+
+`VisionInput.swift` adds stateful Quartz primitives (`click` left/right/double, `move`, `drag`, `scroll`, `type_text`, `hotkey`, `release`), `SecureInputFocus` protection (`IsSecureEventInputEnabled()` refusing keyboard injection with `secure_input_active`), and a listen-only `CGEvent` `PhysicalInputMonitor` that ignores synthetic events tagged with `0x48414348` and immediately releases held inputs and refuses queued actions with `user_interrupted` when physical human input arrives.
+`--native-checks` now verifies all 11 deterministic native checks, including `SecureInputFocus` and physical-input preemption.
+
+### Live multi-step trials on ordinary macOS apps (zero accessibility tree)
+
+Run with `bash tests/fixtures/desktop_use/vision/run_vision.sh --real-apps --provider sarvam --model deepseekv4.1-flash-1214 --image-format jpeg --capture-scale 1.0`:
+
+- TextEdit (`thinking=off`, 5 steps): visually clicked the editor area, selected all (`cmd+a`), typed `"Vision handoff check 2026"`, saved (`cmd+s`), and reported done.
+  Independent disk readback matched exact bytes (0.00 ms capture, 0.85 to 1.56 ms JPEG encode, 12.6 to 14.0 KB frames, 30.0 to 37.9 ms dispatch, 474 to 796 ms proposal).
+  An earlier run with `"Hachi"` triggered macOS TextEdit's default spelling autocorrect (`"Hachi"` to `"Sachi"`), confirming that production Cocoa text entry needs an autocorrect or paste-based guard similar to Skydive's `PeriodSubstitutionGuard`.
+- Calculator (`27 * 14`, pixel clicks only, zero keyboard shortcuts): with `thinking=off`, the model hit `2`, `7`, and `x` accurately but drifted by one vertical button row on the dense 5x4 circular keypad (`1` vs `4`, `=` vs `+`), detected the error visually, and cleared to retry.
+  With `--reasoning low` (`reasoning_effort: "low"`), the model completed `2 -> 7 -> x -> 1 -> 4 -> = -> 378` in 7 steps with zero missed clicks (0.00 ms capture, 0.83 to 1.63 ms JPEG encode, 23.2 to 24.5 KB frames, 22.5 to 29.4 ms Quartz dispatch, 530 to 2248 ms proposal), verified against independent clipboard readback (`378`).
+
+## Phase 3 R&D: paste guard, focus-safe overlay, and complex real apps
+
+### Hardening additions
+
+- `VisionInput.swift` adds clipboard-preserving `pasteText` (snapshots all `NSPasteboard.general` item types, pastes via `cmd+v`, and restores the user's clipboard cleanly) plus double-Escape (`Esc x2` within 1 s) emergency abort in `PhysicalInputMonitor`.
+- `VisionOverlay.swift` adds a non-activating, click-through transparent `NSPanel` (`VisionOverlayHUD`) showing an armed top-center pill and a 250 ms click reticle at each dispatched desktop point without stealing focus or tripping occlusion checks.
+- `VisionCapture.swift` adds `maxDimension` proportional scaling (default 1280 px) so wide Retina windows (Spotify 1206x715, Godot 1295x859) stay compact while `PictureToDesktopTransform` preserves exact sub-point click mapping.
+- `VisionSession.swift` adds `listVisibleAppWindows` and `switchTarget` (using `NSRunningApplication.activate()` plus `kAXFrontmostAttribute` so background `.accessory` helpers can activate approved apps under macOS cooperative activation), invalidating observations and bumping `DisplayFrameFence` on every switch.
+- `--native-checks` now verifies 13 deterministic checks, adding non-activating overlay focus/click verification and `pasteText` clipboard restoration.
+
+### Live complex-app trials (zero accessibility tree, overlay active)
+
+All trials ran with Sarvam `deepseekv4.1-flash-1214`, `warm_stream`, `jpeg` (`max_dimension=1280`), `--overlay`, and adaptive reasoning (`thinking=off` first, escalating to `reasoning_effort="low"` only if needed):
+
+- TextEdit (`"Hachi vision handoff 2026"` via `paste_text`, 5 steps, `thinking=off`): exact bytes `"Hachi vision handoff 2026"` verified on disk with zero macOS autocorrect corruption (0.00 ms capture, 0.90 to 1.45 ms encode, 12.6 to 14.0 KB frames, 32 to 116 ms dispatch).
+- Spotify (1206x715 Electron/CEF window, `thinking=off`): first-shot Play/Pause hit at `(640, 700)` (0.00 ms capture, 3.52 ms encode, 154.4 KB, 1133.1 ms proposal, 49.14 ms dispatch), visually verified `icon_diff = 0.0903`, read the visible track title, and toggled back to restore playback state.
+- Godot Engine (`main.tscn - DQ HD-2D Demo - Godot Engine`, 1295x859 custom canvas editor, `thinking=off`): first-shot hit on the top-right Run Project Play triangle at `(1084, 20)` (0.00 ms capture, 3.16 ms encode, 124.3 KB, 1103.6 ms proposal, 40.54 ms dispatch), spawning distinct foreground game window `DQ HD-2D Demo (DEBUG)` (`749x438`).
+  Independent window listing verified both editor and game windows stayed alive at T+5s and T+15s and left the game open.
+
+## Next R&D priorities
+
+- Promote the verified Swift helper and versioned JSONL protocol into `src/hachi/core/devices/` (`DU-04`) with strict mypy and ADR-0011 action receipts.
+- Unify Accessibility (`DU-01A`), Vision (`DU-03`), and Hybrid modes behind one opt-in local desktop session compatible with the Rust core migration.
+- Record native binary packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006) and connect Hachi's push-to-talk speech interface (`DU-02`).

@@ -1,0 +1,799 @@
+import AppKit
+import CoreGraphics
+import Foundation
+
+private struct PipeRequest: Decodable {
+    let v: Int
+    let op: String
+    let mode: String?
+    let imageFormat: String?
+    let jpegQuality: Double?
+    let captureScale: Double?
+    let maxDimension: Int?
+    let observation: String?
+    let x: Double?
+    let y: Double?
+    let toX: Double?
+    let toY: Double?
+    let button: String?
+    let deltaX: Int32?
+    let deltaY: Int32?
+    let text: String?
+    let combo: String?
+    let verifyVisualChange: Bool?
+    let candidates: Int?
+    let samples: Int?
+    let mutation: String?
+    let pid: Int32?
+    let windowId: UInt32?
+    let ownerContains: String?
+}
+
+private struct PipeErrorReply: Encodable {
+    let v = 1
+    let error: String
+}
+
+private struct PipeStatusReply: Encodable {
+    let v = 1
+    let screenRecording: Bool
+    let postEvent: Bool
+    let accessibility: Bool
+    let windowId: UInt32
+    let backingScale: Double
+    let canvasAxActionableCount: Int
+}
+
+private struct PipeObserveReply: Encodable {
+    let v = 1
+    let observation: String
+    let frameGeneration: UInt64
+    let mode: String
+    let imageFormat: String
+    let imagePath: String
+    let imageWidth: Int
+    let imageHeight: Int
+    let imageBytes: Int
+    let windowFrame: WindowRect
+    let backingScale: Double
+    let captureScale: Double
+    let captureMs: Double
+    let encodeMs: Double
+}
+
+private struct PipeClickReply: Encodable {
+    let v = 1
+    let verified: Bool
+    let dispatchVerifyMs: Double
+}
+
+private struct PipeCounterReply: Encodable {
+    let v = 1
+    let state: CanvasFixtureState
+    let canvasAxActionableCount: Int
+}
+
+private struct PipeBenchmarkReply: Encodable {
+    let v = 1
+    let benchmark: CaptureBenchmarkReport
+}
+
+private struct WindowLookupReply: Encodable {
+    let v = 1
+    let pid: Int32
+    let windowId: UInt32
+}
+
+private struct WindowListReply: Encodable {
+    let v = 1
+    let windows: [WindowSummary]
+}
+
+@main
+@MainActor
+struct VisionPeer {
+    private static let bundleIdentifier = "org.opengigantic.hachi.desktop-vision-fixture"
+
+    static func main() async {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if args.first == "--fixture" {
+            guard let statePath = argValue("--state-file", in: args),
+                  let sessionID = argValue("--session-id", in: args)
+            else {
+                FileHandle.standardError.write(Data("Missing --state-file or --session-id.\n".utf8))
+                exit(EXIT_FAILURE)
+            }
+            let app = NSApplication.shared
+            let delegate = VisionFixtureDelegate(
+                stateURL: URL(fileURLWithPath: statePath),
+                sessionID: sessionID
+            )
+            app.delegate = delegate
+            withExtendedLifetime(delegate) { app.run() }
+            return
+        }
+
+        let scratchPath = argValue("--scratch-dir", in: args) ?? NSTemporaryDirectory()
+        let scratchDir = URL(fileURLWithPath: scratchPath, isDirectory: true)
+
+        let targetPID = argValue("--target-pid", in: args).flatMap { pid_t($0) }
+        let targetWindowID = argValue("--target-window-id", in: args).flatMap { UInt32($0) }
+        let enableOverlay = args.contains("--overlay")
+
+        do {
+            if args.contains("--pipe") {
+                try await servePipe(
+                    scratchDir: scratchDir,
+                    targetPID: targetPID,
+                    targetWindowID: targetWindowID,
+                    enableOverlay: enableOverlay
+                )
+            } else if args.contains("--list-windows") {
+                let filter = argValue("--owner", in: args)
+                writeJSONLine(WindowListReply(windows: listVisibleAppWindows(ownerContains: filter)))
+            } else if args.contains("--native-checks") {
+                try await runNativeContractChecks(scratchDir: scratchDir)
+            } else if args.contains("--launch-app") {
+                guard let appPath = argValue("--app-path", in: args) else {
+                    throw VisionRefusal.invalidRequest
+                }
+                let filePath = argValue("--file", in: args)
+                let found = try await launchExternalApp(appPath: appPath, filePath: filePath)
+                writeJSONLine(found)
+            } else if args.contains("--find-window") {
+                let queryPID = argValue("--pid", in: args).flatMap { pid_t($0) }
+                let queryBundle = argValue("--bundle-id", in: args)
+                let found = try await waitForAppWindow(pid: queryPID, bundleID: queryBundle)
+                writeJSONLine(found)
+            } else if args.contains("--check-permission") {
+                if !CGPreflightScreenCaptureAccess() {
+                    writeJSONLine(PipeErrorReply(error: VisionRefusal.screenRecordingDenied.rawValue))
+                    exit(0)
+                }
+                writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: 0))
+            } else {
+                FileHandle.standardError.write(
+                    Data("Use --native-checks, --pipe --scratch-dir <dir>, or --check-permission.\n".utf8)
+                )
+                exit(2)
+            }
+        } catch {
+            FileHandle.standardError.write(Data("Vision fixture failed: \(error)\n".utf8))
+            exit(EXIT_FAILURE)
+        }
+    }
+
+    private static func argValue(_ flag: String, in args: [String]) -> String? {
+        guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
+        return args[idx + 1]
+    }
+
+    private static func launchExternalApp(
+        appPath: String,
+        filePath: String?
+    ) async throws -> WindowLookupReply {
+        let appURL = URL(fileURLWithPath: appPath)
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.activates = true
+        config.addsToRecentItems = false
+        let running: NSRunningApplication
+        if let filePath {
+            let fileURL = URL(fileURLWithPath: filePath)
+            running = try await NSWorkspace.shared.open(
+                [fileURL],
+                withApplicationAt: appURL,
+                configuration: config
+            )
+        } else {
+            running = try await NSWorkspace.shared.openApplication(
+                at: appURL,
+                configuration: config
+            )
+        }
+        return try await waitForAppWindow(pid: running.processIdentifier, bundleID: nil)
+    }
+
+    private static func waitForAppWindow(
+        pid: pid_t?,
+        bundleID: String?
+    ) async throws -> WindowLookupReply {
+        let deadline = DispatchTime.now().uptimeNanoseconds + 6_000_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline {
+            let resolvedPID: pid_t?
+            if let pid {
+                resolvedPID = pid
+            } else if let bundleID {
+                resolvedPID = NSRunningApplication
+                    .runningApplications(withBundleIdentifier: bundleID)
+                    .last?.processIdentifier
+            } else {
+                resolvedPID = nil
+            }
+            if let targetPID = resolvedPID {
+                if let app = NSRunningApplication(processIdentifier: targetPID) {
+                    app.activate()
+                }
+                if let list = CGWindowListCopyWindowInfo(
+                    [.optionOnScreenOnly, .excludeDesktopElements],
+                    kCGNullWindowID
+                ) as? [[String: Any]] {
+                    for info in list {
+                        guard let ownerPID = info[kCGWindowOwnerPID as String] as? Int32,
+                              ownerPID == targetPID,
+                              let layer = info[kCGWindowLayer as String] as? Int,
+                              layer == 0,
+                              let wid = info[kCGWindowNumber as String] as? UInt32,
+                              let boundsDict = info[kCGWindowBounds as String] as? NSDictionary
+                        else { continue }
+                        var rect = CGRect.zero
+                        if CGRectMakeWithDictionaryRepresentation(boundsDict, &rect),
+                           rect.width >= 120, rect.height >= 120
+                        {
+                            return WindowLookupReply(pid: targetPID, windowId: wid)
+                        }
+                    }
+                }
+            }
+            try await Task.sleep(nanoseconds: 40_000_000)
+        }
+        throw VisionRefusal.wrongWindow
+    }
+
+    private static func launchFixture(
+        stateURL: URL,
+        sessionID: String
+    ) async throws -> (NSRunningApplication, CanvasFixtureState) {
+        guard Bundle.main.bundleIdentifier == bundleIdentifier else {
+            throw VisionRefusal.nativeError
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.arguments = ["--fixture", "--state-file", stateURL.path, "--session-id", sessionID]
+        config.createsNewApplicationInstance = true
+        config.activates = true
+        config.addsToRecentItems = false
+        let child = try await NSWorkspace.shared.openApplication(
+            at: Bundle.main.bundleURL,
+            configuration: config
+        )
+        let deadline = DispatchTime.now().uptimeNanoseconds + 5_000_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline {
+            if let state = readState(from: stateURL),
+               NSWorkspace.shared.frontmostApplication?.processIdentifier == child.processIdentifier,
+               currentCGWindowBounds(windowID: CGWindowID(state.windowId)) != nil
+            {
+                return (child, state)
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        child.terminate()
+        throw VisionRefusal.wrongWindow
+    }
+
+    private static func readState(from url: URL) -> CanvasFixtureState? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(CanvasFixtureState.self, from: data)
+    }
+
+    private static func sendMutation(
+        _ command: FixtureControlCommand,
+        sessionID: String,
+        stateURL: URL,
+        previousGeneration: Int
+    ) async throws -> CanvasFixtureState {
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name(command.rawValue),
+            object: sessionID,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+        let deadline = DispatchTime.now().uptimeNanoseconds + 2_000_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline {
+            if let state = readState(from: stateURL), state.generation > previousGeneration {
+                // Allow WindowServer one vsync to composite the updated canvas/occluder.
+                try await Task.sleep(nanoseconds: 60_000_000)
+                return state
+            }
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        throw VisionRefusal.nativeError
+    }
+
+    private static func runNativeContractChecks(scratchDir: URL) async throws {
+        guard CGPreflightScreenCaptureAccess() else {
+            throw VisionRefusal.screenRecordingDenied
+        }
+        guard CGPreflightPostEventAccess() else {
+            throw VisionRefusal.postEventDenied
+        }
+
+        let sessionID = UUID().uuidString
+        let stateURL = scratchDir.appendingPathComponent("fixture_state_\(sessionID).json")
+        defer { try? FileManager.default.removeItem(at: stateURL) }
+
+        let (child, initialState) = try await launchFixture(stateURL: stateURL, sessionID: sessionID)
+        defer { child.terminate() }
+
+        let pid = child.processIdentifier
+        let windowID = CGWindowID(initialState.windowId)
+        let session = VisionDesktopSession(pid: pid, windowID: windowID, scratchDir: scratchDir)
+        defer { Task { await session.close() } }
+
+        // 1. Verify canvas has zero actionable AX nodes.
+        let axCount = countActionableCanvasAXNodes(pid: pid)
+        try require(axCount == 0, "Expected 0 actionable AX nodes on canvas, got \(axCount).")
+
+        // 2. Compare capture paths BEFORE enabling Quartz input.
+        let bench = try await session.benchmarkCapturePaths(samples: 30, warmup: 5)
+        print(
+            String(
+                format: "Capture benchmark (n=%d, %dx%d @ %.1fx): on_demand p50=%.2f ms p95=%.2f ms (png p50=%.2f ms) | warm_stream p50=%.2f ms p95=%.2f ms (png p50=%.2f ms)",
+                bench.onDemand.samples,
+                bench.imageWidth,
+                bench.imageHeight,
+                bench.captureScale,
+                bench.onDemand.p50Ms,
+                bench.onDemand.p95Ms,
+                bench.onDemand.encodeP50Ms,
+                bench.warmStream.p50Ms,
+                bench.warmStream.p95Ms,
+                bench.warmStream.encodeP50Ms
+            )
+        )
+
+        // 3. Verify native backing-scale (2x Retina) click and independent counter == 1.
+        let obsRetina = try await session.observe(mode: .warmStream)
+        let armCenterRetina = armCenterInPicturePixels(state: initialState, obs: obsRetina)
+        _ = try await session.click(
+            observationID: obsRetina.id,
+            pixelX: armCenterRetina.x,
+            pixelY: armCenterRetina.y
+        )
+        try await Task.sleep(nanoseconds: 50_000_000)
+        var state = try requireState(stateURL)
+        try require(state.armPresses == 1 && state.decoyPresses == 0, "Retina click expected arm=1, got \(state.armPresses).")
+
+        // 4. Verify stale/reused observation refusal.
+        try await expectRefusal(.staleObservation) {
+            _ = try await session.click(
+                observationID: obsRetina.id,
+                pixelX: armCenterRetina.x,
+                pixelY: armCenterRetina.y
+            )
+        }
+        state = try requireState(stateURL)
+        try require(state.armPresses == 1, "Reused observation incremented counter.")
+
+        // 5. Verify 1x display-scaling transform (picture pixels != 2x Retina backing pixels).
+        let obs1x = try await session.observe(mode: .onDemand, captureScale: 1.0)
+        let armCenter1x = armCenterInPicturePixels(state: state, obs: obs1x)
+        _ = try await session.click(
+            observationID: obs1x.id,
+            pixelX: armCenter1x.x,
+            pixelY: armCenter1x.y
+        )
+        try await Task.sleep(nanoseconds: 50_000_000)
+        state = try requireState(stateURL)
+        try require(state.armPresses == 2, "1x-scaled click expected arm=2, got \(state.armPresses).")
+
+        // 6. Verify warm-stream reflects repaints (regression guard against frozen SCStream)
+        // and ambiguous target refusal.
+        let beforeAmbigWarm = try await session.observe(mode: .warmStream)
+        state = try await sendMutation(.setAmbiguous, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
+        let obsAmbig = try await session.observe(mode: .warmStream)
+        let dupCenterX = Int(((56.0 + 75.0) / obsAmbig.windowBounds.width) * Double(obsAmbig.imageWidth))
+        let dupCenterY = Int(((state.contentOriginYFromTop + 186.0 + 30.0) / obsAmbig.windowBounds.height) * Double(obsAmbig.imageHeight))
+        if let pBefore = extractPatch(from: beforeAmbigWarm.image, centerX: dupCenterX, centerY: dupCenterY, radius: 14),
+           let pAfter = extractPatch(from: obsAmbig.image, centerX: dupCenterX, centerY: dupCenterY, radius: 14)
+        {
+            try require(
+                normalizedMeanAbsDiff(pBefore, pAfter) > 0.15,
+                "Warm SCStream did not reflect the repainted canvas."
+            )
+        }
+        let centerAmbig = armCenterInPicturePixels(state: state, obs: obsAmbig)
+        try await expectRefusal(.ambiguousTarget) {
+            _ = try await session.click(
+                observationID: obsAmbig.id,
+                pixelX: centerAmbig.x,
+                pixelY: centerAmbig.y,
+                candidateCount: 2
+            )
+        }
+        state = try requireState(stateURL)
+        try require(state.armPresses == 2, "Ambiguous request incremented counter.")
+
+        // 7. Reset and verify move-after-approval without focus change is refused (target_moved).
+        state = try await sendMutation(.reset, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
+        let obsBeforeMove = try await session.observe(mode: .onDemand)
+        let oldCenter = armCenterInPicturePixels(state: state, obs: obsBeforeMove)
+        state = try await sendMutation(.moveTarget, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
+        try await expectRefusal(.targetMoved) {
+            _ = try await session.click(
+                observationID: obsBeforeMove.id,
+                pixelX: oldCenter.x,
+                pixelY: oldCenter.y
+            )
+        }
+        state = try requireState(stateURL)
+        try require(state.armPresses == 0, "Moved-target click incremented counter.")
+
+        // 8. Verify occlusion refusal.
+        state = try await sendMutation(.reset, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
+        let obsBeforeOcclude = try await session.observe(mode: .onDemand)
+        let occludeCenter = armCenterInPicturePixels(state: state, obs: obsBeforeOcclude)
+        state = try await sendMutation(.setOccluded, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
+        try await expectRefusal(.targetOccluded) {
+            _ = try await session.click(
+                observationID: obsBeforeOcclude.id,
+                pixelX: occludeCenter.x,
+                pixelY: occludeCenter.y
+            )
+        }
+        state = try await sendMutation(.clearOccluded, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
+        try require(state.armPresses == 0, "Occluded click incremented counter.")
+
+        // 9. Verify simulated Screen Recording denial, mid-session revocation, and PostEvent denial.
+        var screenAllowed = false
+        var postAllowed = true
+        let gatedSession = VisionDesktopSession(
+            pid: pid,
+            windowID: windowID,
+            scratchDir: scratchDir,
+            screenRecordingAllowed: { screenAllowed },
+            postEventAllowed: { postAllowed }
+        )
+        try await expectRefusal(.screenRecordingDenied) {
+            _ = try await gatedSession.observe(mode: .onDemand)
+        }
+        screenAllowed = true
+        let gatedObs = try await gatedSession.observe(mode: .onDemand)
+        let gatedCenter = armCenterInPicturePixels(state: state, obs: gatedObs)
+        screenAllowed = false
+        try await expectRefusal(.screenRecordingDenied) {
+            _ = try await gatedSession.click(observationID: gatedObs.id, pixelX: gatedCenter.x, pixelY: gatedCenter.y)
+        }
+        screenAllowed = true
+        try await expectRefusal(.staleObservation) {
+            _ = try await gatedSession.click(observationID: gatedObs.id, pixelX: gatedCenter.x, pixelY: gatedCenter.y)
+        }
+        let gatedObs2 = try await gatedSession.observe(mode: .onDemand)
+        postAllowed = false
+        try await expectRefusal(.postEventDenied) {
+            _ = try await gatedSession.click(observationID: gatedObs2.id, pixelX: gatedCenter.x, pixelY: gatedCenter.y)
+        }
+        await gatedSession.close()
+        state = try requireState(stateURL)
+        try require(state.armPresses == 0, "Permission-denied check incremented counter.")
+
+        // 10. Verify SecureInputFocus guard refuses keyboard injection.
+        let secureOn = true
+        let secureSession = VisionDesktopSession(
+            pid: pid,
+            windowID: windowID,
+            scratchDir: scratchDir,
+            secureInputActive: { secureOn }
+        )
+        let secObs1 = try await secureSession.observe(mode: .onDemand)
+        try await expectRefusal(.secureInputActive) {
+            _ = try await secureSession.typeText(observationID: secObs1.id, text: "secret")
+        }
+        let secObs2 = try await secureSession.observe(mode: .onDemand)
+        try await expectRefusal(.secureInputActive) {
+            _ = try await secureSession.hotkey(observationID: secObs2.id, combo: "cmd+s")
+        }
+        await secureSession.close()
+
+        // 11. Verify physical-input preemption refuses queued action and releases held state.
+        let preemptMonitor = PhysicalInputMonitor()
+        let preemptSession = VisionDesktopSession(
+            pid: pid,
+            windowID: windowID,
+            scratchDir: scratchDir,
+            physicalMonitor: preemptMonitor
+        )
+        let preemptObs = try await preemptSession.observe(mode: .onDemand)
+        let preemptCenter = armCenterInPicturePixels(state: state, obs: preemptObs)
+        preemptMonitor.simulatePhysicalInput()
+        try await expectRefusal(.userInterrupted) {
+            _ = try await preemptSession.click(
+                observationID: preemptObs.id,
+                pixelX: preemptCenter.x,
+                pixelY: preemptCenter.y
+            )
+        }
+        try require(!preemptSession.executor.hasHeldInput, "Preempted session retained held input.")
+        await preemptSession.close()
+        state = try requireState(stateURL)
+        try require(state.armPresses == 0, "Preempted click incremented counter.")
+
+        // 12. Verify focus-safe click-through overlay does not steal focus or cause occlusion.
+        session.enableOverlay()
+        let overlayObs = try await session.observe(mode: .warmStream)
+        let overlayCenter = armCenterInPicturePixels(state: state, obs: overlayObs)
+        try require(
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+            "VisionOverlay stole focus from the target fixture window."
+        )
+        _ = try await session.click(
+            observationID: overlayObs.id,
+            pixelX: overlayCenter.x,
+            pixelY: overlayCenter.y
+        )
+        try await Task.sleep(nanoseconds: 50_000_000)
+        state = try requireState(stateURL)
+        try require(state.armPresses == 1, "Overlay blocked click dispatch (arm=\(state.armPresses)).")
+
+        // 13. Verify clipboard-preserving pasteText restores the user's NSPasteboard cleanly.
+        let sentinel = "hachi-clipboard-sentinel-\(UUID().uuidString)"
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        _ = pb.setString(sentinel, forType: .string)
+        let pasteObs = try await session.observe(mode: .onDemand)
+        _ = try await session.pasteText(observationID: pasteObs.id, text: "Hachi paste test")
+        let restored = pb.string(forType: .string)
+        try require(restored == sentinel, "pasteText did not restore NSPasteboard (got \(restored ?? "nil")).")
+
+        await session.close()
+        print("Thirteen native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, and clipboard-preserving pasteText.")
+    }
+
+    private static func servePipe(
+        scratchDir: URL,
+        targetPID: pid_t? = nil,
+        targetWindowID: UInt32? = nil,
+        enableOverlay: Bool = false
+    ) async throws {
+        if !CGPreflightScreenCaptureAccess() {
+            writeJSONLine(PipeErrorReply(error: VisionRefusal.screenRecordingDenied.rawValue))
+            return
+        }
+        let sessionID = UUID().uuidString
+        let stateURL = scratchDir.appendingPathComponent("pipe_state_\(sessionID).json")
+        defer { try? FileManager.default.removeItem(at: stateURL) }
+
+        var launchedChild: NSRunningApplication?
+        let pid: pid_t
+        let windowID: CGWindowID
+        if let externalPID = targetPID, let externalWinID = targetWindowID {
+            pid = externalPID
+            windowID = CGWindowID(externalWinID)
+        } else {
+            let (child, initialState) = try await launchFixture(stateURL: stateURL, sessionID: sessionID)
+            launchedChild = child
+            pid = child.processIdentifier
+            windowID = CGWindowID(initialState.windowId)
+        }
+        defer { launchedChild?.terminate() }
+
+        let session = VisionDesktopSession(pid: pid, windowID: windowID, scratchDir: scratchDir)
+        session.startPhysicalMonitor()
+        if enableOverlay {
+            session.enableOverlay()
+        }
+
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        while let line = readLine(strippingNewline: true) {
+            guard !line.isEmpty else { continue }
+            guard let data = line.data(using: .utf8),
+                  let req = try? decoder.decode(PipeRequest.self, from: data),
+                  req.v == 1
+            else {
+                writeJSONLine(PipeErrorReply(error: VisionRefusal.invalidRequest.rawValue))
+                continue
+            }
+
+            do {
+                switch req.op {
+                case "status":
+                    writeJSONLine(PipeStatusReply(
+                        screenRecording: CGPreflightScreenCaptureAccess(),
+                        postEvent: CGPreflightPostEventAccess(),
+                        accessibility: AXIsProcessTrusted(),
+                        windowId: UInt32(session.windowID),
+                        backingScale: session.currentBackingScale(),
+                        canvasAxActionableCount: countActionableCanvasAXNodes(pid: session.pid)
+                    ))
+                case "list_windows":
+                    writeJSONLine(WindowListReply(
+                        windows: listVisibleAppWindows(ownerContains: req.ownerContains)
+                    ))
+                case "switch_window":
+                    guard let newPID = req.pid, let newWID = req.windowId else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    try await session.switchTarget(pid: newPID, windowID: CGWindowID(newWID))
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: 0))
+                case "benchmark_capture":
+                    let report = try await session.benchmarkCapturePaths(
+                        samples: req.samples ?? 30,
+                        warmup: 5,
+                        captureScale: req.captureScale
+                    )
+                    writeJSONLine(PipeBenchmarkReply(benchmark: report))
+                case "observe":
+                    let mode = CaptureMode(rawValue: req.mode ?? "on_demand") ?? .onDemand
+                    let fmt = ImageFormat(rawValue: req.imageFormat ?? "png") ?? .png
+                    let obs = try await session.observe(
+                        mode: mode,
+                        captureScale: req.captureScale,
+                        imageFormat: fmt,
+                        jpegQuality: req.jpegQuality ?? 0.80,
+                        maxDimension: req.maxDimension
+                    )
+                    writeJSONLine(PipeObserveReply(
+                        observation: obs.id.uuidString.lowercased(),
+                        frameGeneration: obs.frameGeneration,
+                        mode: obs.mode.rawValue,
+                        imageFormat: obs.imageFormat.rawValue,
+                        imagePath: obs.imagePath,
+                        imageWidth: obs.imageWidth,
+                        imageHeight: obs.imageHeight,
+                        imageBytes: obs.imageBytes,
+                        windowFrame: obs.windowBounds,
+                        backingScale: obs.backingScale,
+                        captureScale: obs.captureScale,
+                        captureMs: obs.captureMs,
+                        encodeMs: obs.encodeMs
+                    ))
+                case "click":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let x = req.x,
+                          let y = req.y
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let btn = MouseButtonKind(rawValue: req.button ?? "left") ?? .left
+                    let ms = try await session.click(
+                        observationID: obsID,
+                        pixelX: x,
+                        pixelY: y,
+                        button: btn,
+                        candidateCount: req.candidates ?? 1,
+                        verifyVisualChange: req.verifyVisualChange ?? true
+                    )
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "drag":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let x = req.x, let y = req.y,
+                          let toX = req.toX, let toY = req.toY
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.drag(
+                        observationID: obsID,
+                        fromX: x, fromY: y,
+                        toX: toX, toY: toY
+                    )
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "scroll":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let x = req.x, let y = req.y
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.scroll(
+                        observationID: obsID,
+                        pixelX: x, pixelY: y,
+                        deltaX: req.deltaX ?? 0,
+                        deltaY: req.deltaY ?? 0
+                    )
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "type_text":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let text = req.text
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.typeText(observationID: obsID, text: text)
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "paste_text":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let text = req.text
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.pasteText(observationID: obsID, text: text)
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "hotkey":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let combo = req.combo
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.hotkey(observationID: obsID, combo: combo)
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "release":
+                    session.releaseInput()
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: 0))
+                case "read_counter":
+                    let state = try requireState(stateURL)
+                    writeJSONLine(PipeCounterReply(
+                        state: state,
+                        canvasAxActionableCount: countActionableCanvasAXNodes(pid: pid)
+                    ))
+                case "mutate_fixture":
+                    let current = try requireState(stateURL)
+                    let cmd: FixtureControlCommand
+                    switch req.mutation {
+                    case "reset": cmd = .reset
+                    case "move_target": cmd = .moveTarget
+                    case "set_ambiguous": cmd = .setAmbiguous
+                    case "set_occluded": cmd = .setOccluded
+                    case "clear_occluded": cmd = .clearOccluded
+                    default: throw VisionRefusal.invalidRequest
+                    }
+                    let updated = try await sendMutation(
+                        cmd,
+                        sessionID: sessionID,
+                        stateURL: stateURL,
+                        previousGeneration: current.generation
+                    )
+                    writeJSONLine(PipeCounterReply(
+                        state: updated,
+                        canvasAxActionableCount: countActionableCanvasAXNodes(pid: pid)
+                    ))
+                default:
+                    throw VisionRefusal.invalidRequest
+                }
+            } catch let refusal as VisionRefusal {
+                writeJSONLine(PipeErrorReply(error: refusal.rawValue))
+            } catch {
+                writeJSONLine(PipeErrorReply(error: VisionRefusal.nativeError.rawValue))
+            }
+        }
+        await session.close()
+    }
+
+    private static func armCenterInPicturePixels(
+        state: CanvasFixtureState,
+        obs: VisionObservationRecord
+    ) -> CGPoint {
+        let localX = state.armRect.x + state.armRect.width / 2.0
+        let localY = state.contentOriginYFromTop + state.armRect.y + state.armRect.height / 2.0
+        let px = (localX / obs.windowBounds.width) * Double(obs.imageWidth)
+        let py = (localY / obs.windowBounds.height) * Double(obs.imageHeight)
+        return CGPoint(x: px, y: py)
+    }
+
+    private static func requireState(_ url: URL) throws -> CanvasFixtureState {
+        guard let state = readState(from: url) else {
+            throw VisionRefusal.nativeError
+        }
+        return state
+    }
+
+    private static func expectRefusal(
+        _ expected: VisionRefusal,
+        _ action: () async throws -> Void
+    ) async throws {
+        do {
+            try await action()
+        } catch let actual as VisionRefusal where actual == expected {
+            return
+        }
+        throw VisionRefusal.nativeError
+    }
+
+    private static func require(_ condition: Bool, _ message: String) throws {
+        if !condition {
+            FileHandle.standardError.write(Data("Assertion failed: \(message)\n".utf8))
+            throw VisionRefusal.nativeError
+        }
+    }
+
+    private static func writeJSONLine<T: Encodable>(_ value: T) {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        guard let data = try? encoder.encode(value) else { return }
+        FileHandle.standardOutput.write(data)
+        FileHandle.standardOutput.write(Data("\n".utf8))
+    }
+}
