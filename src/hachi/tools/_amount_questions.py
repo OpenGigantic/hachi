@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 _ORDER_BY = "ORDER BY"
 _LIMIT = "The comparison with a number"
+_PART_LIMIT = "The comparison of two parts"
 _LITERAL = r"'[^']*'|[-+]?[0-9]+(?:\.[0-9]+)?"
 _LIMITS = re.compile(
     rf"\s*(?:[<>]=?\s*({_LITERAL})|(?:not\s+)?between\s+({_LITERAL})\s+and\s+({_LITERAL}))"
@@ -224,7 +225,8 @@ def _find_text(
     texts = ["", *(found[0].lower() for found in words), ""]
     end = _find_in_bracket(texts, number, ")")
     use = _find_result_use(texts, (number - 1, end), bracket, names) if end else ""
-    if not use:
+    is_beside_another = end > 0 and _is_beside_a_part(texts, number - 1, end)
+    if not use and not is_beside_another:
         return
     inside = [text.strip('"`[]') for text in texts[number:end]]
     columns = [text for text in inside if text in names.advice]
@@ -238,11 +240,21 @@ def _find_text(
         words[number - 2].start(),
         words[end - 1].end(),
         columns[0] if columns else "",
-        {"sorted": bracket.function, "compared": _LIMIT}.get(use, ""),
+        {"sorted": bracket.function, "compared": _LIMIT, "": _PART_LIMIT}.get(use, ""),
         frozenset({NO_TEXT}) if use == "compared" else frozenset(),
         is_text=True,
         cleaned=column if is_clean else "",
     )
+
+
+def _is_beside_a_part(texts: Sequence[str], first: int, last: int) -> bool:
+    """Return whether a part of a text is above or below another one."""
+    if texts[first] != "split_part":
+        return False
+    behind = [text for text in texts[last + 1 : last + 4] if text != "="]
+    before = [text for text in texts[max(0, first - 2) : first] if text != "="]
+    is_above = behind[0] in ("<", ">") and behind[1] == "split_part"
+    return is_above or (before[-1:] in (["<"], [">"]))
 
 
 def _read_whole_name(sql: str, words: Sequence[re.Match[str]], column: str) -> str:

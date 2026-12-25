@@ -9299,3 +9299,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   A question that names a word, compares for equality, or counts the cells still sees texts, because M can be a size.
 - Avoid: A note about the kind of a column doesn't stop a model from using a wrong answer.
 - Locked by: `test_a_word_among_the_numbers_does_not_change_the_answer`, `test_a_word_does_not_change_an_answer_in_two_steps`, `test_the_words_themselves_can_be_asked_for`, `test_codes_with_digits_stay_texts`, and `test_a_word_is_not_the_lowest_price`.
+
+### BB-885: 2024 was not the year 2024 if it came first
+
+- Symptom: `2024 = strftime('%Y', day)` found no row, `CASE strftime('%m', day) WHEN 1` was never true, and a score of 10-9 wasn't won, because '10' isn't above '9'.
+- Root cause: The check for a part of a text beside a number only read `strftime(...) = 2024`, with the function first.
+- Fix: The check reads both orders and CASE.
+  Two parts of a text that are above or below each other are looked at like amounts: if they have a different number of digits, the question is refused with `to_number(...)`.
+- Avoid: A comparison has two sides, so test a check for one with both orders.
+- Locked by: `test_a_part_of_a_text_is_refused_behind_a_number` and `test_two_parts_of_a_text_are_compared_as_numbers`.

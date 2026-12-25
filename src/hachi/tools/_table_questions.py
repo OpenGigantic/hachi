@@ -64,11 +64,14 @@ _NOT_CODE = re.compile(rf"{_IN_QUOTES}|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
 _UNION = re.compile(r"\b(?:union|except|intersect)\b", re.IGNORECASE)
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
+_PART = (
+    r"\b(split_part|substr|substring|strftime|date|time|datetime|l?trim|rtrim|replace|lower|upper)"
+    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*"
+)
 _COMPARES_A_PART = re.compile(
-    r"(?<![-+*/%])(?<![-+*/%] )\b"
-    r"(split_part|substr|substring|strftime|date|time|datetime|l?trim|rtrim|replace|lower|upper)"
-    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
-    r"\s*(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]",
+    rf"(?<![-+*/%])(?<![-+*/%] ){_PART}(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]"
+    rf"|(?<![\w.])[0-9]+(?:\.[0-9]+)?\s*[<>=!]+\s*{_PART}(?![-+*/%])"
+    rf"|\bcase\s+{_PART}when\s*[-+]?[0-9]",
     re.IGNORECASE,
 )
 _NUMBER_IN_QUOTES = (
@@ -252,7 +255,7 @@ def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
         return mistake
     code = _NOT_NAMES.sub("''", finding.sql)
     if part := _COMPARES_A_PART.search(code):
-        return _PART_IS_TEXT.replace("{function}", part[1])
+        return _PART_IS_TEXT.replace("{function}", part[1] or part[2] or part[3])
     if number := _COMPARES_WITH_QUOTES.search(finding.sql):
         return _NUMBER_IN_QUOTES.format(function=number[1])
     for compound in finding.compounds:

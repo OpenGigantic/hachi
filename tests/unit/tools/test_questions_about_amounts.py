@@ -555,3 +555,36 @@ def test_three_digits_in_each_row_can_be_decimals(ask: Ask, unit: str) -> None:
     assert ask(table, "SELECT place FROM data WHERE to_number(value, '.') > 51") == "a"
     # One without a point shows that it divides the thousands.
     assert ask(f"{table}c;950{unit}\n", "SELECT MAX(to_number(value)) FROM data") == "52520"
+
+
+_SCORES = "team,day,score\na,2024-01-05,10-9\nb,2024-01-06,2-3\nc,2025-02-07,9-1\n"
+
+
+@pytest.mark.parametrize(
+    ("sql", "part"),
+    [
+        ("SELECT team FROM data WHERE 2024 = strftime('%Y', day)", "strftime('%Y', day)"),
+        (
+            "SELECT SUM(CASE strftime('%m', day) WHEN 1 THEN 1 ELSE 0 END) FROM data",
+            "strftime('%m', day)",
+        ),
+    ],
+)
+def test_a_part_of_a_text_is_refused_behind_a_number(ask: Ask, sql: str, part: str) -> None:
+    """BB-885: 2024 is never '2024', so no row was found."""
+    assert "CAST(strftime(...) AS INTEGER)" in ask(_SCORES, sql)
+    assert ask(_SCORES, sql.replace(part, f"CAST({part} AS INTEGER)")) in ("a / b", "2")
+
+
+def test_two_parts_of_a_text_are_compared_as_numbers(ask: Ask) -> None:
+    """BB-885: 10 is above 9, but '10' isn't above '9'."""
+    first, second = "split_part(score, '-', 1)", "split_part(score, '-', 2)"
+
+    refused = ask(_SCORES, f"SELECT team FROM data WHERE {first} > {second}")
+
+    assert "Use to_number(...)" in refused
+    right = f"SELECT team FROM data WHERE to_number({first}) > to_number({second})"
+    assert ask(_SCORES, right) == "a / c"
+    assert ask(_SCORES, f"SELECT COUNT(*) FROM data WHERE {first} = {second}") == "0"
+    years = "split_part(day, '-', 1) > split_part('2024-01-01', '-', 1)"
+    assert ask(_SCORES, f"SELECT team FROM data WHERE {years}") == "c"
