@@ -83,8 +83,27 @@ Run with `bash tests/fixtures/desktop_use/vision/run_vision.sh --real-apps --pro
 - Calculator (`27 * 14`, pixel clicks only, zero keyboard shortcuts): with `thinking=off`, the model hit `2`, `7`, and `x` accurately but drifted by one vertical button row on the dense 5x4 circular keypad (`1` vs `4`, `=` vs `+`), detected the error visually, and cleared to retry.
   With `--reasoning low` (`reasoning_effort: "low"`), the model completed `2 -> 7 -> x -> 1 -> 4 -> = -> 378` in 7 steps with zero missed clicks (0.00 ms capture, 0.83 to 1.63 ms JPEG encode, 23.2 to 24.5 KB frames, 22.5 to 29.4 ms Quartz dispatch, 530 to 2248 ms proposal), verified against independent clipboard readback (`378`).
 
+## Phase 3 R&D: paste guard, focus-safe overlay, and complex real apps
+
+### Hardening additions
+
+- `VisionInput.swift` adds clipboard-preserving `pasteText` (snapshots all `NSPasteboard.general` item types, pastes via `cmd+v`, and restores the user's clipboard cleanly) plus double-Escape (`Esc x2` within 1 s) emergency abort in `PhysicalInputMonitor`.
+- `VisionOverlay.swift` adds a non-activating, click-through transparent `NSPanel` (`VisionOverlayHUD`) showing an armed top-center pill and a 250 ms click reticle at each dispatched desktop point without stealing focus or tripping occlusion checks.
+- `VisionCapture.swift` adds `maxDimension` proportional scaling (default 1280 px) so wide Retina windows (Spotify 1206x715, Godot 1295x859) stay compact while `PictureToDesktopTransform` preserves exact sub-point click mapping.
+- `VisionSession.swift` adds `listVisibleAppWindows` and `switchTarget` (using `NSRunningApplication.activate()` plus `kAXFrontmostAttribute` so background `.accessory` helpers can activate approved apps under macOS cooperative activation), invalidating observations and bumping `DisplayFrameFence` on every switch.
+- `--native-checks` now verifies 13 deterministic checks, adding non-activating overlay focus/click verification and `pasteText` clipboard restoration.
+
+### Live complex-app trials (zero accessibility tree, overlay active)
+
+All trials ran with Sarvam `deepseekv4.1-flash-1214`, `warm_stream`, `jpeg` (`max_dimension=1280`), `--overlay`, and adaptive reasoning (`thinking=off` first, escalating to `reasoning_effort="low"` only if needed):
+
+- TextEdit (`"Hachi vision handoff 2026"` via `paste_text`, 5 steps, `thinking=off`): exact bytes `"Hachi vision handoff 2026"` verified on disk with zero macOS autocorrect corruption (0.00 ms capture, 0.90 to 1.45 ms encode, 12.6 to 14.0 KB frames, 32 to 116 ms dispatch).
+- Spotify (1206x715 Electron/CEF window, `thinking=off`): first-shot Play/Pause hit at `(640, 700)` (0.00 ms capture, 3.52 ms encode, 154.4 KB, 1133.1 ms proposal, 49.14 ms dispatch), visually verified `icon_diff = 0.0903`, read the visible track title, and toggled back to restore playback state.
+- Godot Engine (`main.tscn - DQ HD-2D Demo - Godot Engine`, 1295x859 custom canvas editor, `thinking=off`): first-shot hit on the top-right Run Project Play triangle at `(1084, 20)` (0.00 ms capture, 3.16 ms encode, 124.3 KB, 1103.6 ms proposal, 40.54 ms dispatch), spawning distinct foreground game window `DQ HD-2D Demo (DEBUG)` (`749x438`).
+  Independent window listing verified both editor and game windows stayed alive at T+5s and T+15s and left the game open.
+
 ## Next R&D priorities
 
-- Add a Cocoa text-substitution guard (or clipboard-preserving paste fallback) for non-dictionary identifiers in native text views.
-- Evaluate adaptive reasoning routing in DU-04: default `thinking=off` for coarse controls and keyboard flows, escalating to `reasoning_effort="low"` (or hybrid AX when available) on dense small-control grids.
-- Wire the verified vision and AX helpers behind Hachi's opt-in local desktop session (`DU-04`) with ADR-0011 action receipts.
+- Promote the verified Swift helper and versioned JSONL protocol into `src/hachi/core/devices/` (`DU-04`) with strict mypy and ADR-0011 action receipts.
+- Unify Accessibility (`DU-01A`), Vision (`DU-03`), and Hybrid modes behind one opt-in local desktop session compatible with the Rust core migration.
+- Record native binary packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006) and connect Hachi's push-to-talk speech interface (`DU-02`).
