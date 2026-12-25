@@ -37,11 +37,17 @@ _IS_LONG_IN_QUOTES = (
     "there, which is {number}."
 )
 _GIVES_A_NUMBER = (
-    r"\b(?:(?:min|max)\s*\(\s*)?(?P<{}>to_number|sum|avg|total|count|abs|round|length)"
-    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)(?:\s*\))?"
+    r"(?P<around_{0}>(?<!\w)(?:min|max)?\s*\(\s*)?"
+    r"(?<!\w)(?P<{0}>to_number|sum|avg|total|count|abs|round|length)"
+    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)(?(around_{0})\s*\))"
+)
+# Also the second text in BETWEEN 0.5 AND '1:00', and each one in IN (0.75, '1:30').
+_BEFORE_A_TEXT = (
+    r"(?:[<>=!]+|(?:not\s+)?(?:in\s*\((?:[^()']*,)?"
+    r"|between(?:\s+(?:[^\s'()]+|\w+\([^()]*\))\s+and)?))\s*"
 )
 _BESIDE_A_NUMBER = re.compile(
-    rf"{_GIVES_A_NUMBER.format('first')}\s*(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*'([^']*)'"
+    rf"{_GIVES_A_NUMBER.format('first')}\s*{_BEFORE_A_TEXT}'(?P<behind>[^']*)'"
     rf"|'(?P<before>[^']*)'\s*[<>=!]+\s*{_GIVES_A_NUMBER.format('last')}",
     re.IGNORECASE,
 )
@@ -107,7 +113,7 @@ def find_number_in_quotes(sql: str, reader: AmountReader) -> str:
         reader: What reads the amounts in the files.
     """
     for found in _BESIDE_A_NUMBER.finditer(sql):
-        text = found["before"] or found[2] or ""
+        text = found["before"] or found["behind"] or ""
         way = _CLOCK.search(found[0])
         number = convert_clock(text, way[1]) if way else None
         number = reader.find_number(text) if number is None else number

@@ -10630,3 +10630,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   Each unit in a question belongs to the columns that the question turns into that unit, unless a new name, a compound question, or another call leaves that open.
 - Avoid: Don't search for a name as a part of a text, and refuse only what the question really leaves open.
 - Locked by: `tests/unit/tools/test_units_of_the_asked_columns.py`.
+### BB-1004: An upper limit in quotes was no limit for a number
+
+- Symptom: `to_number(dauer, 'h:mm') BETWEEN 0.5 AND '1:00'` found every shift from half an hour on, and `IN (0.75, '1:30')` missed the one of an hour and a half.
+  On the other hand, `printf('%d', COUNT(*)) = '2'` and `SUBSTR(code, LENGTH(code)) = '1'` were refused, although both sides are texts.
+- Root cause: Only the first value behind `BETWEEN` and `IN` was looked at.
+  A bracket that closes another function counted as the one that closes `MIN` or `MAX`.
+- Fix: The second limit and each value of a list are looked at, too.
+  A closing bracket counts only if its opening one was found.
+- Avoid: In a pattern, tie an optional closing bracket to the opening one.
+- Locked by: `tests/unit/tools/test_numbers_beside_texts.py`.
