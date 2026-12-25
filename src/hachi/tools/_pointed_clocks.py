@@ -27,11 +27,18 @@ _BEGINS_OR_ENDS = frozenset(
     "pukul abfahrt ankunft departure arrival departs arrives salida llegada partenza arrivo "
     "départ arrivée".split()
 )
+_ONLY_TIMES = frozenset(
+    "uhrzeit pukul abfahrt ankunft departure arrival departs arrives salida llegada partenza "  # noqa: SIM905
+    "arrivo départ arrivée".split()
+)
 _CAN_BE_A_TIME = frozenset(
     "von bis from to until fra til dari sampai time zeit jam hora heure ora open opens close "  # noqa: SIM905
     "closes in out".split()
 )
-_BESIDE_THEM = frozenset(("shift", "schicht", "work", "arbeit", "arbeits", "kerja", "train", "zug"))
+_BESIDE_THEM = frozenset(
+    "shift schicht work arbeit arbeits kerja train zug actual planned scheduled expected estimated "  # noqa: SIM905
+    "ist soll plan geplant tatsächlich rencana jadwal real prevista effettivo prévu réel".split()
+)
 _QUARTERS = frozenset((0, 15, 30, 45))
 _ODD_QUARTERS = frozenset((15, 45))  # Half an hour is also 7.50, and 7.30 can be any number.
 _LEAST_CELLS = 2
@@ -53,6 +60,7 @@ class PointedClockFinder:
         minutes: All different minutes.
         latest: The latest hour.
         example: The first time that would be wrong as a number: with minutes, and without a word.
+        with_word: The first time with a word.
         is_padded: Whether each hour has two digits.
         has_zero: Whether one begins with a zero.
     """
@@ -66,6 +74,7 @@ class PointedClockFinder:
     minutes: set[int] = field(default_factory=set)
     latest: int = 0
     example: str = ""
+    with_word: str = ""
     is_padded: bool = True
     has_zero: bool = False
 
@@ -80,6 +89,7 @@ class PointedClockFinder:
             self.can_be = False
             return
         self.has_word |= bool(found["word"])
+        self.with_word = self.with_word or (cell if found["word"] else "")
         self.has_hours |= bool(found["hours"])
         self.latest = max(self.latest, int(found["hour"]))
         if found["minute"]:
@@ -111,15 +121,15 @@ class PointedClockFinder:
 
     @property
     def has_only_quarters(self) -> bool:
-        has_odd_ones = bool(self.minutes & _ODD_QUARTERS)
-        return has_odd_ones and self.minutes <= _QUARTERS and self.latest >= _LEAST_HOUR
+        return self.minutes <= _QUARTERS and self.latest >= _LEAST_HOUR
 
 
 def find_pointed_clocks(names: Sequence[str], finders: Sequence[PointedClockFinder]) -> list[int]:
     """Return the places of the columns that have times with a point.
 
     If one column has them for certain, the others that fit do so, too. Otherwise, two columns
-    such as ``Beginn`` and ``Ende`` need enough times that are all at a quarter of an hour.
+    such as ``Beginn`` and ``Ende`` need enough times that are all at a quarter of an hour,
+    and not only at a half or a full one.
 
     Args:
         names: The names of the columns.
@@ -127,8 +137,13 @@ def find_pointed_clocks(names: Sequence[str], finders: Sequence[PointedClockFind
     """
     pairs = enumerate(zip(names, finders, strict=True))
     found = {place: finder for place, (name, finder) in pairs if finder.fits(name)}
-    if not any(finder.is_certain for finder in found.values()):
+    if not any(each.is_certain or _names_a_time(names[place]) for place, each in found.items()):
         found = {place: each for place, each in found.items() if each.has_only_quarters}
         is_enough = sum(each.cells for each in found.values()) >= _LEAST_CELLS_OF_TWO
-        found = found if is_enough and len(found) > 1 else {}
+        has_odd_ones = any(each.minutes & _ODD_QUARTERS for each in found.values())
+        found = found if is_enough and has_odd_ones and len(found) > 1 else {}
     return [place for place, finder in found.items() if finder.example]
+
+
+def _names_a_time(name: str) -> bool:
+    return not _ONLY_TIMES.isdisjoint(_WORDS.findall(name.lower()))

@@ -10118,6 +10118,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   If the name of the column and its cells speak for times of day, a question that calculates with them is asked which of the two is meant: `to_number(beginn, 'h:mm')` or `to_number(beginn, '.')`.
   The first version of this fix took one sign as enough, and turned `7.50 h`, prices below `open`, and seconds below `time` into times.
   The second one asked for more signs, but still wrote `7:30` into the table: `beginn > 7.30` compared it with 7.5, and only one of two columns could have become times.
+  The third one looked for calculations in the text of the question, and missed many of them (BB-980).
 - Avoid: Don't change a value that can mean two things.
   Keep it as it is, and ask back only where the answer depends on it, with a way out for each meaning.
   Before a fix reads a value in a new way, collect the values that look the same and mean something else.
@@ -10260,7 +10261,8 @@ The agent pays far more attention to a comment beside the function than to a doc
   The check for different units didn't know the times with a colon, because they have no unit.
 - Fix: `find_unlike_number` in `_mixed_times.py` compares the plain numbers of a column with its times.
   If they are far too large for hours, the question is sent back, and `to_number(pause, 'h:mm', 'min')` says what both are.
-  With `'h:mm'` and `'m:ss'`, amounts such as `45 min` are converted, too, and 7.25 beside 7:30 stays a decimal.
+  With `'h:mm'` and `'m:ss'`, amounts such as `45 min` are converted, too.
+  Beside 7:30, 7.25 stays a decimal if one of these numbers can't be a time, such as 7.75, and `14.45` beside `16h00` is a time.
 - Avoid: A number without a unit has one in the head of the person who wrote it.
   Compare its size with the cells around it before you add them up.
 - Locked by: `test_minutes_are_not_added_to_hours`, `test_the_question_says_what_the_numbers_are`, `test_minutes_with_their_unit_are_converted`, and `test_times_with_seconds_beside_minutes_are_converted` in `tests/unit/tools/test_minutes_beside_times.py`.
@@ -10338,3 +10340,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The second name only passes in the same list, in the same `CASE`, or in a condition that `OR` connects with the right one.
 - Avoid: An exception for two things that stand side by side has to check that they do.
 - Locked by: `test_two_counts_for_one_currency_are_a_mistake` and `test_a_second_name_of_a_currency_does_no_harm` in `tests/unit/tools/test_units_in_questions.py`.
+
+### BB-980: Every shift began before eight, and four days had 31.15 hours
+
+- Symptom: For a time sheet with `7.30` and `15.15`, `WHERE beginn < '8:00'` gave every row, and `beginn = '7:30'` none.
+  `WITH t(b, e) AS (...) SELECT SUM(e - b)`, `ROUND(ende, 2) - ROUND(beginn, 2)`, `CASE ... THEN ende END`, and `time(beginn)` calculated with 15.15 hours, without a word.
+  With `7.30 Uhr`, `beginn = '7.30'` found nothing, and `to_number(ende) - to_number(beginn) > 7.40` was refused, although it was right.
+- Root cause: To decide whether the times matter, the check of BB-959 looked for calculations and comparisons in the text of the question.
+  Each way to write one that was missing from its list was a wrong answer.
+- Fix: `find_misread_clocks` runs the question a second time, on a copy that has 7.5 hours in place of `7.30`, and reads the times of the question in the way in which the cells beside them are written.
+  If both answers are the same, there is nothing to say.
+  Otherwise, the message names the form that the cells have, or the two ways to read them.
+  In 8,400 random questions about times, 1,634 answers were wrong without a word before, and 2 are now.
+- Avoid: Don't decide from the text of a question whether a doubt matters.
+  Answer it in both ways, and ask only if the answers differ.
+- Locked by: `test_each_way_to_calculate_with_times_is_found`, `test_a_time_in_another_form_is_compared`, `test_a_word_in_some_cells_counts_for_all`, `test_a_question_that_is_right_with_a_word_is_answered`, `test_the_letters_of_a_time_are_those_of_the_file`, `test_a_time_is_compared_with_the_planned_one`, `test_a_column_can_be_called_end`, `test_few_cells_can_be_enough`, and `test_prices_of_a_day_stay_prices` in `tests/unit/tools/test_pointed_clocks.py`.

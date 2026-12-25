@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -54,13 +55,128 @@ def test_a_question_says_whether_these_are_times(ask: Ask, table: str) -> None:
         "SELECT ende - beginn FROM data",
         "SELECT AVG(beginn) FROM data",
         "WITH t AS (SELECT beginn AS b, ende AS e FROM data) SELECT SUM(e - b) FROM t",
-        "SELECT replace(beginn, '.', ':') FROM data",
         "SELECT split_part(ende, '.', 2) FROM data",
+        "WITH t(b, e) AS (SELECT beginn, ende FROM data) SELECT SUM(e - b) FROM t",
+        "SELECT SUM(ROUND(ende, 2) - ROUND(beginn, 2)) FROM data",
+        "SELECT COALESCE(ende, 0) - COALESCE(beginn, 0) FROM data",
+        "SELECT SUM(CASE WHEN tag > 1 THEN ende END) FROM data",
+        "WITH t AS (SELECT to_number(beginn, 'h:mm') AS b, ende AS e FROM data) "
+        "SELECT SUM(e - b) FROM t",
+        "SELECT strftime('%H:%M', ende) FROM data",
+        "SELECT MIN(time(beginn)) FROM data",
     ],
 )
-def test_each_way_to_calculate_with_times_is_found(ask: Ask, sql: str) -> None:
-    """As a number, 15.30 is 15.3, and its minutes would be 3."""
+@pytest.mark.parametrize("table", [_BARE, _PADDED], ids=["bare", "padded"])
+def test_each_way_to_calculate_with_times_is_found(ask: Ask, table: str, sql: str) -> None:
+    """As a number, 15.30 is 15.3, and its minutes would be 3. As a day, it is 15:36."""
+    assert _ASKS_BACK in ask(table, sql)
+
+
+@pytest.mark.parametrize(
+    ("table", "condition", "better", "tags"),
+    [
+        (_BARE, "beginn < '8:00'", "8.00", "1"),
+        (_BARE, "beginn = '7:30'", "7.30", "1"),
+        (_BARE, "ende > '15:30'", "15.30", "2 / 3"),
+        (_BARE, "'08:00' <= beginn", "8.00", "2 / 3"),
+        (_BARE, "beginn IN ('07:30')", "7.30", "1"),
+        (_PADDED, "beginn = '7:30'", "'07.30'", "1"),
+        (_GERMAN, "beginn = '7.30'", "'7.30 Uhr'", "1"),
+        (_GERMAN, "beginn > '7.30'", "'7.30 Uhr'", "2 / 3"),
+        (_WITH_A_WORD["in English"], "ende = '16.45'", "'4.45pm'", "2"),
+    ],
+)
+def test_a_time_in_another_form_is_compared(
+    ask: Ask, table: str, condition: str, better: str, tags: str
+) -> None:
+    """Every shift began before '8:00', because SQLite puts each number before each text."""
+    asked = re.search(r"'[^']+'", condition)
+    refused = ask(table, f"SELECT tag FROM data WHERE {condition}")
+
+    assert asked
+    assert f"Write {better} there" in refused
+    assert ask(table, f"SELECT tag FROM data WHERE {condition.replace(asked[0], better)}") == tags
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT tag FROM data ORDER BY beginn",
+        "SELECT tag FROM data WHERE beginn < '7.45 Uhr'",
+        "SELECT SUM(to_number(beginn)) FROM data",
+    ],
+)
+def test_a_word_in_some_cells_counts_for_all(ask: Ask, sql: str) -> None:
+    """7.45 came before 7.30 Uhr, which counts as 7.5."""
+    table = "tag;beginn\n1;7.30 Uhr\n2;7.30\n3;8.00 Uhr\n4;7.45\n"
+
+    assert _ASKS_BACK in ask(table, sql)
+    by_hours = "SELECT tag FROM data ORDER BY to_number(beginn, 'h:mm'), tag"
+    assert ask(table, by_hours) == "1 / 2 / 4 / 3"
+    assert ask(table, "SELECT SUM(to_number(beginn, 'h:mm')) FROM data") == "30.75"
+
+
+@pytest.mark.parametrize(
+    ("sql", "rows"),
+    [
+        ("SELECT REPLACE(beginn, '.', ':') FROM data WHERE tag = 1", "7:30 Uhr"),
+        ("SELECT SUBSTR(beginn, 1, INSTR(beginn, ' ') - 1) FROM data WHERE tag < 3", "7.30 / 8.00"),
+        ("SELECT tag FROM data WHERE to_number(ende) - to_number(beginn) > 7.40", "1 / 2 / 3"),
+        ("SELECT tag FROM data WHERE CASE WHEN beginn < 9.30 THEN 1 END = 1", "1 / 2"),
+    ],
+)
+def test_a_question_that_is_right_with_a_word_is_answered(ask: Ask, sql: str, rows: str) -> None:
+    """The check asked back for 7.40 hours, and for a text without its word."""
+    assert ask(_GERMAN, sql) == rows
+
+
+def test_the_letters_of_a_time_are_those_of_the_file(ask: Ask) -> None:
+    """07.30 is a text there, but 7.30 is a number, and its letters are 7.3."""
+    sql = "SELECT REPLACE(beginn, '.', ':') FROM data"
+
+    assert ask(_PADDED, sql) == "07:30 / 08:00 / 10:15"
     assert _ASKS_BACK in ask(_BARE, sql)
+
+
+def test_a_time_is_compared_with_the_planned_one(ask: Ask) -> None:
+    table = "Train;Departure;Actual departure\n1;06.05;06.09\n2;07.35;07.35\n3;16.20;16.31\n"
+
+    late = 'SELECT Train FROM data WHERE "Actual departure" > Departure'
+    assert ask(table, late) == "1 / 3"
+    assert "Write '16.20' there" in ask(table, "SELECT Train FROM data WHERE Departure = 16.20")
+    assert ask(table, "SELECT Train FROM data WHERE Departure = '16.20'") == "3"
+    as_number = "SELECT Train FROM data WHERE CAST(Departure AS REAL) > 7.35"
+    assert ask(table, as_number) == "3"
+
+
+def test_a_column_can_be_called_end(ask: Ask) -> None:
+    """In SQL, the word also closes a CASE."""
+    table = _BARE.replace("ende", "end")
+
+    refused = ask(table, "SELECT CASE WHEN end > '15:30' THEN 1 END FROM data")
+    assert "Write 15.30 there" in refused
+    assert ask(table, "SELECT tag FROM data WHERE CASE WHEN end > 15.30 THEN 1 END = 1") == "2 / 3"
+
+
+@pytest.mark.parametrize(
+    ("table", "sql"),
+    [
+        ("zug;abfahrt\n1;8.05\n2;10.20\n3;6.40\n", "SELECT AVG(abfahrt) FROM data"),
+        ("tag;von;bis\n1;6.00;13.00\n2;10.00;21.00\n3;5.30;18.15\n", "SELECT bis - von FROM data"),
+        ("tag;time\n1;7.05\n2;7.20\n3;9.40\n", "SELECT tag FROM data WHERE time < '7:15'"),
+    ],
+    ids=["a departure", "one column with quarters", "a time in the question"],
+)
+def test_few_cells_can_be_enough(ask: Ask, table: str, sql: str) -> None:
+    assert ask(table, sql).startswith("Error")
+
+
+def test_prices_of_a_day_stay_prices(ask: Ask) -> None:
+    """These are 10.30 on average, as times and as prices."""
+    table = "day;open;close\n1;10.15;10.30\n2;10.30;10.45\n3;10.45;10.15\n"
+
+    assert ask(table, "SELECT AVG(close) FROM data") == "10.3"
+    assert ask(table, "SELECT SUM(close - open) FROM data") == "0"
 
 
 @pytest.mark.parametrize(
@@ -72,6 +188,11 @@ def test_each_way_to_calculate_with_times_is_found(ask: Ask, sql: str) -> None:
         ("SELECT tag FROM data WHERE beginn <= 7.30 AND ende >= 15.00", "1"),
         ("SELECT tag FROM data ORDER BY beginn DESC LIMIT 1", "3"),
         ("SELECT COUNT(beginn), MAX(ende) FROM data", "3 | 18"),
+        ("SELECT tag, beginn FROM data WHERE beginn = 7.30", "1 | 7.3"),
+        ("SELECT SUM(to_number(ende, 'h:mm')) FROM data WHERE beginn < 8.00", "15.25"),
+        ("SELECT tag FROM data WHERE ende > beginn + 8", "2"),
+        ("SELECT COUNT(*) FROM data WHERE to_number(beginn, '.') = 7.30", "1"),
+        ("WITH t AS (SELECT COUNT(beginn) AS n FROM data) SELECT n FROM t WHERE n > 2.45", "3"),
         ("SELECT MIN(to_number(beginn, 'h:mm')) FROM data", "7.5"),
         (
             "SELECT e - b FROM (SELECT to_number(beginn, 'h:mm') AS b, "
@@ -85,13 +206,17 @@ def test_times_are_compared_as_the_file_writes_them(ask: Ask, sql: str, rows: st
     assert ask(_BARE, sql) == rows
 
 
-@pytest.mark.parametrize("condition", ["beginn > 7.30", "to_number(beginn) BETWEEN 7.30 AND 9"])
+@pytest.mark.parametrize("condition", ["beginn > 7.30", "to_number(beginn) BETWEEN 7 AND 7.30"])
 def test_a_number_beside_hours_is_no_time(ask: Ask, condition: str) -> None:
     refused = ask(_GERMAN, f"SELECT tag FROM data WHERE {condition}")
 
     assert "so 7.30 is 7.5 there" in refused
     assert ask(_GERMAN, "SELECT tag FROM data WHERE beginn > '7.30 Uhr'") == "2 / 3"
     assert ask(_GERMAN, "SELECT tag FROM data WHERE to_number(beginn) > 7.5") == "2 / 3"
+    # From 7.3 and from 7.5 hours on, these are the same rows.
+    assert (
+        ask(_GERMAN, "SELECT tag FROM data WHERE to_number(beginn) BETWEEN 7.30 AND 9") == "1 / 2"
+    )
 
 
 def _write(name: str, cells: str) -> str:

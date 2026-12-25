@@ -11,7 +11,6 @@ from hachi.tools._amount_conditions import (
     write_pattern,
 )
 from hachi.tools._amount_questions import find_wrong_amounts
-from hachi.tools._clock_questions import find_clock_as_number, find_time_without_quotes
 from hachi.tools._file_table import quote, show_name
 from hachi.tools._line_questions import find_split_table
 from hachi.tools._parts_of_amounts import find_cut_clock
@@ -95,7 +94,6 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
     mistake = mistake or _find_other_unit(finding) or find_truth_value(db, finding)
     mistake = mistake or _find_code_without_quotes(finding)
-    mistake = mistake or find_clock_as_number(finding) or find_time_without_quotes(finding)
     mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
     mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
     mistake = mistake or find_cut_clock(finding.sql, columns)
