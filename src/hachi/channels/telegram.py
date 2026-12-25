@@ -17,6 +17,9 @@ annotated for the agent.
 from __future__ import annotations
 
 import logging
+import os
+from pathlib import Path
+from tempfile import mkstemp
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -82,6 +85,7 @@ def parse_updates(updates: list[dict[str, Any]]) -> list[InboundMessage]:
                 sender_id=str(chat.get("id", "")),
                 text=str(text),
                 sender_name=str(sender.get("username") or sender.get("first_name") or ""),
+                message_id=str(update.get("update_id", "")),
             )
         )
     return messages
@@ -94,8 +98,37 @@ def latest_offset(updates: list[dict[str, Any]], current: int) -> int:
     return max(int(u.get("update_id", current - 1)) for u in updates) + 1
 
 
+def _load_persisted_offset(path: Path | None) -> int:
+    """Load the persisted Telegram update offset from *path*, or 0 if absent/corrupt."""
+    if path is None or not path.exists():
+        return 0
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+        value = int(raw)
+    except (OSError, ValueError):
+        logger.warning("Ignoring invalid Telegram offset file at %s", path)
+        return 0
+    return max(0, value)
+
+
+def _save_persisted_offset(path: Path, offset: int) -> None:
+    """Atomically write *offset* to *path* so restarts resume cleanly (BB-372)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(f"{offset}\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 class TelegramAdapter(ChannelAdapter):
-    """Long-polling Telegram bot transport."""
+    """Long-polling Telegram bot transport with optional persistent offset tracking."""
 
     name = "telegram"
 
@@ -105,13 +138,26 @@ class TelegramAdapter(ChannelAdapter):
         *,
         timeout: int = 30,
         command_registry: TelegramCommandRegistry | None = None,
+        offset_path: Path | None = None,
+        defer_commit: bool = False,
     ) -> None:
         if not token:
             raise ValueError("Telegram bot token is required")
         self._token = token
         self._timeout = timeout
-        self._offset = 0
+        self._offset_path = offset_path
+        self._defer_commit = defer_commit
+        self._offset = _load_persisted_offset(offset_path)
+        self._pending_offset = self._offset
+        self._committed_offset = self._offset
         self._command_registry = command_registry
+
+    def commit_offset(self) -> None:
+        """Persist the latest polled offset to disk after batch dispatch succeeds."""
+        if self._offset_path is None or self._pending_offset <= self._committed_offset:
+            return
+        _save_persisted_offset(self._offset_path, self._pending_offset)
+        self._committed_offset = self._pending_offset
 
     def _call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         # Build the real URL with the token only for the actual request.
@@ -134,6 +180,9 @@ class TelegramAdapter(ChannelAdapter):
             return []
         updates = result.get("result", []) or []
         self._offset = latest_offset(updates, self._offset)
+        self._pending_offset = self._offset
+        if not self._defer_commit:
+            self.commit_offset()
         messages = parse_updates(updates)
         if self._command_registry is not None and messages:
             messages = self._command_registry.intercept_messages(messages)

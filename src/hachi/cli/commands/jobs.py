@@ -18,17 +18,11 @@ jobs_app = typer.Typer(help="Manage the durable background job queue.")
 
 
 def _open_queue() -> SQLiteJobQueue:
-    """Open the default SQLiteJobQueue using standard platform paths."""
-    from pathlib import Path
-
-    from platformdirs import PlatformDirs
-
+    """Open the default SQLiteJobQueue using standard HachiPaths."""
+    from hachi.core.config import get_hachi_paths
     from hachi.jobs.queue import SQLiteJobQueue
 
-    # The queue DB lives under the user state dir (not the config dir).
-    dirs = PlatformDirs("hachi", "opengigantic")
-    db_path = Path(dirs.user_state_dir) / "jobs.db"
-    return SQLiteJobQueue(db_path=db_path, recover=False)
+    return SQLiteJobQueue(db_path=get_hachi_paths().jobs_db, recover=False)
 
 
 @jobs_app.command("dead-letter")

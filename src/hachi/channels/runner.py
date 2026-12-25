@@ -26,23 +26,42 @@ class GatewaySessionRunner:
     def __init__(self, boot: Callable[[], AgentSession] = boot_agent) -> None:
         self._boot = boot
         self._agents: dict[str, AgentSession] = {}
+        self._session_locks: dict[str, threading.Lock] = {}
         self._lock = threading.Lock()
+
+    def _lock_for(self, session_key: str) -> threading.Lock:
+        with self._lock:
+            lock = self._session_locks.get(session_key)
+            if lock is None:
+                lock = threading.Lock()
+                self._session_locks[session_key] = lock
+            return lock
 
     def _agent_for(self, session_key: str) -> AgentSession:
         with self._lock:
             agent = self._agents.get(session_key)
-            if agent is None:
-                agent = self._boot()
-                self._agents[session_key] = agent
+        if agent is not None:
             return agent
+        # Boot outside the global map lock so slow MCP/agent startup for one sender
+        # never stalls other senders (BB-372).
+        booted = self._boot()
+        with self._lock:
+            existing = self._agents.get(session_key)
+            if existing is None:
+                self._agents[session_key] = booted
+                return booted
+        booted.shutdown()
+        return existing
 
     def __call__(self, session_key: str, text: str) -> str:
-        return self._agent_for(session_key).chat(text)
+        with self._lock_for(session_key):
+            return self._agent_for(session_key).chat(text)
 
     def shutdown(self) -> None:
         with self._lock:
             agents = list(self._agents.values())
             self._agents.clear()
+            self._session_locks.clear()
         for agent in agents:
             try:
                 agent.shutdown()

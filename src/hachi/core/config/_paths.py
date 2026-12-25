@@ -102,6 +102,21 @@ class HachiPaths:
         """SQLite database for file attachment metadata."""
         return self.state_dir / "files.db"
 
+    @property
+    def jobs_db(self) -> Path:
+        """SQLite database for the durable background job queue."""
+        return self.state_dir / "jobs.db"
+
+    @property
+    def runs_db(self) -> Path:
+        """SQLite database for durable run state."""
+        return self.data_dir / "runs.db"
+
+    @property
+    def telegram_offset_file(self) -> Path:
+        """Persisted Telegram getUpdates offset file."""
+        return self.state_dir / "telegram_offset.txt"
+
     def journal_shard_path(self, device_id: str | None = None) -> Path:
         """Per-device journal file path for conflict-free git sync.
 
