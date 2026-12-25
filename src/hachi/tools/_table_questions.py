@@ -11,7 +11,7 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from hachi.core.errors import HachiError
-from hachi.tools._amount_conditions import find_misleading_condition
+from hachi.tools._amount_conditions import find_misleading_condition, find_number_in_quotes
 from hachi.tools._amount_questions import find_wrong_amounts
 from hachi.tools._amounts import AmountReader
 from hachi.tools._compound_questions import find_compounds
@@ -77,16 +77,6 @@ _COMPARES_A_PART = re.compile(
     rf"(?<![-+*/%])(?<![-+*/%] ){_PART}(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]"
     rf"|(?<![\w.])[0-9]+(?:\.[0-9]+)?\s*[<>=!]+\s*{_PART}(?![-+*/%])"
     rf"|\bcase\s+{_PART}when\s*[-+]?[0-9]",
-    re.IGNORECASE,
-)
-_NUMBER_IN_QUOTES = (
-    "{function} gives a number, and SQLite puts every number below every text. Write the number "
-    "without quotes."
-)
-_COMPARES_WITH_QUOTES = re.compile(
-    r"\b(to_number|sum|avg|total|count|abs|round|length)"
-    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
-    r"\s*(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*'[-+]?[0-9][0-9.,]*'",
     re.IGNORECASE,
 )
 _COUNTS = re.compile(r"\bcount\s*\(", re.IGNORECASE)
@@ -263,8 +253,8 @@ def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     code = _NOT_NAMES.sub("''", finding.sql)
     if part := _COMPARES_A_PART.search(code):
         return _PART_IS_TEXT.replace("{function}", part[1] or part[2] or part[3])
-    if number := _COMPARES_WITH_QUOTES.search(finding.sql):
-        return _NUMBER_IN_QUOTES.format(function=number[1])
+    if mistake := find_number_in_quotes(finding.sql, finding.amounts):
+        return mistake
     for compound in finding.compounds:
         if mixed := compound.find_mixed_kinds(db):
             conversion = "to_number(...)"

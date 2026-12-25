@@ -9523,3 +9523,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: "Not known" is a third state.
   Keep it, instead of leaving out the note, or a default takes its place.
 - Locked by: `tests/unit/tools/test_unclear_amounts.py`.
+
+### BB-907: A price above '1,000 €' wasn't found
+
+- Symptom: `'1,000 €' < to_number(price)` and `'1000' < to_number(price)` answered "No rows."
+  `to_number(price) > '1,000 €'` was refused with the advice to use `to_number(price)`, which the question already did.
+- Root cause: Only a plain number in quotes behind the sign was looked for, and not an amount, or one in front.
+- Fix: `find_number_in_quotes` in `_amount_conditions.py` looks on both sides, and names the number to write.
+- Avoid: Try a check of a comparison with its two sides swapped, and try whether its advice changes the question.
+- Locked by: `test_a_number_is_not_compared_with_an_amount_in_quotes` in `tests/unit/tools/test_conditions_about_amounts.py`.

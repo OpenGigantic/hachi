@@ -27,6 +27,20 @@ _IS_UNCLEAR = (
 )
 _IS_A_SHARE = "{cell!r} is {number:.15g} here, so write {percent:.15g} for {percent:.15g}%."
 
+_IN_QUOTES = (
+    "{function} gives a number, and SQLite puts every number below every text. Write the number "
+    "without quotes, which is {number} for {text!r}."
+)
+_GIVES_A_NUMBER = (
+    r"\b(?P<{}>to_number|sum|avg|total|count|abs|round|length)"
+    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+)
+_BESIDE_A_NUMBER = re.compile(
+    rf"{_GIVES_A_NUMBER.format('first')}\s*(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*'([^']*)'"
+    rf"|'(?P<before>[^']*)'\s*[<>=!]+\s*{_GIVES_A_NUMBER.format('last')}",
+    re.IGNORECASE,
+)
+
 _CASE = re.compile(r"\bcase\b(?:(?!\bcase\b|\bend\b).)*\bend\b", re.IGNORECASE | re.DOTALL)
 _IIF = re.compile(
     r"\biif\s*\((?:[^()']|'[^']*'|\((?:[^()']|'[^']*'|\([^()]*\))*\))*\)", re.IGNORECASE
@@ -74,6 +88,21 @@ def find_misleading_condition(sql: str, columns: Sequence[Column], reader: Amoun
         number = reader.find_number(cell) if cell else None
         if number is not None and abs(number) >= 1 and (fraction := _find_fraction(sql, column)):
             return _IS_A_SHARE.format(cell=cell, number=number, percent=round(fraction * 100, 9))
+    return ""
+
+
+def find_number_in_quotes(sql: str, reader: AmountReader) -> str:
+    """Return what to change if a question compares a number with one in quotes, or an empty text.
+
+    Args:
+        sql: The question.
+        reader: What reads the amounts in the files.
+    """
+    for found in _BESIDE_A_NUMBER.finditer(sql):
+        text = found["before"] or found[2] or ""
+        if (number := reader.find_number(text)) is not None:
+            function = found["first"] or found["last"]
+            return _IN_QUOTES.format(function=function, number=f"{number:.15g}", text=text)
     return ""
 
 

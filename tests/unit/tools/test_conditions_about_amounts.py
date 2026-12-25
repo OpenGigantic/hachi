@@ -232,3 +232,45 @@ def test_a_right_question_about_empty_texts_is_answered(
 
 def test_a_column_without_empty_cells_can_be_compared_with_an_empty_text(ask: Ask) -> None:
     assert ask(_PEOPLE, "SELECT COUNT(*) FROM data WHERE name = ''") == "0"
+
+
+_ITEMS = 'name,price\nTea,"1,200.50 €"\nCup,950.00 €\nJar,"2,000.00 €"\nPen,80.00 €\n'
+
+
+@pytest.mark.parametrize(
+    ("condition", "number", "right", "names"),
+    [
+        ("to_number(price) > '1,000 €'", "1000", "to_number(price) > 1000", "Tea / Jar"),
+        ("'1,000 €' < to_number(price)", "1000", "1000 < to_number(price)", "Tea / Jar"),
+        ("'1000' < to_number(price)", "1000", "1000 < to_number(price)", "Tea / Jar"),
+        ("to_number(price) = '80 €'", "80", "to_number(price) = 80", "Pen"),
+        (
+            "to_number(price) IN ('80 €', '950 €')",
+            "80",
+            "to_number(price) IN (80, 950)",
+            "Cup / Pen",
+        ),
+        (
+            "ROUND(to_number(price)) > '900 €'",
+            "900",
+            "ROUND(to_number(price)) > 900",
+            "Tea / Cup / Jar",
+        ),
+    ],
+)
+def test_a_number_is_not_compared_with_an_amount_in_quotes(
+    ask: Ask, condition: str, number: str, right: str, names: str
+) -> None:
+    """BB-907: ``'1,000 €' < to_number(price)`` found nothing, as each text is above each number."""
+    refused = ask(_ITEMS, f"SELECT name FROM data WHERE {condition}")
+
+    assert f"Write the number without quotes, which is {number} for " in refused
+    assert ask(_ITEMS, f"SELECT name FROM data WHERE {right}") == names
+
+
+def test_two_numbers_and_two_texts_can_be_compared(ask: Ask) -> None:
+    asked = "SELECT name FROM data WHERE to_number(price) > to_number('1,000 €')"
+
+    assert ask(_ITEMS, asked) == "Tea / Jar"
+    assert ask(_ITEMS, "SELECT name FROM data WHERE price > '1,000 €'") == "Tea / Jar"
+    assert ask(_ITEMS, "SELECT COUNT(*) FROM data WHERE unit_of(price) = '€'") == "4"
