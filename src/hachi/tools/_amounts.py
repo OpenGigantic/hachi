@@ -18,6 +18,8 @@ from hachi.tools._parts_of_amounts import (
 )
 from hachi.tools._short_numbers import write_cents, write_out
 from hachi.tools._units import (
+    HOUR,
+    MINUTE,
     Unit,
     are_of_one_kind,
     describe_mix,
@@ -29,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection
 
     from hachi.tools._amount_writing import AmountFinder
+    from hachi.tools._mixed_times import UnlikeNumber
 
     Value = str | bytes | int | float | None
 
@@ -60,7 +63,8 @@ _WRONG_SIGN = (
     "such as 'kg'. For both, write to_number(price, 'kg', '.'). Without them, to_number(price) is "
     "mostly enough."
 )
-_DIGITS_KEPT = 6  # Behind the point. 1.1 * 1000 is 1100.0000000000002.
+_DIGITS_KEPT = 6  # Behind the point.
+_ALMOST = 1e-9
 _MOST_KEPT = 100_000
 _MOST_CHARS_SHOWN = 30
 
@@ -210,6 +214,9 @@ class AmountReader:
         self._seen: set[Unit] = set()  # Those of the amounts that became numbers.
         self._known: dict[str, float | None] = {}  # What can be read in two ways, by its column.
         self._undecided: set[str] = set()  # The same, but in columns that don't tell.
+        self._unlike: dict[str, UnlikeNumber] = {}  # What to say about 45 and 0:45 in a column.
+        self._hours: set[str] = set()  # Numbers beside 7:30, where 7.25 is no time.
+        self._beside: dict[str, Unit | None] = {}  # What 750 is in a column with 500 g.
         self._decimals: set[Sign] = set()
         self._places: dict[str, _Place] = {}
 
@@ -235,10 +242,28 @@ class AmountReader:
             self._known[cell] = None
             self.has_conflicts = True
 
-    def leave_open(self, cell: str) -> None:
-        """Note that nothing tells whether ``59:12`` begins with hours or with minutes."""
-        if (whole := read_whole(cell)) and whole.is_open:
+    def learn_time(self, cell: str, writing: AmountFinder) -> None:
+        """Note what a cell in a column of times means, or that nothing tells.
+
+        Args:
+            cell: The cell, such as ``59:12``, which can begin with hours or with minutes.
+            writing: How the column writes its amounts.
+        """
+        whole = read_whole(cell)
+        is_number = NUMBER.fullmatch(cell) is not None
+        if writing.unlike and (is_number or (whole and whole.is_open)):
+            self._unlike[cell] = writing.unlike
             self._undecided.add(cell)
+        elif whole and whole.is_open and writing.has_unclear_times:
+            self._undecided.add(cell)
+        elif is_number and not writing.has_other_times:
+            self._hours.add(cell)
+
+    def learn_plain(self, cell: str, unit: Unit | None) -> None:
+        """Note what a number without a unit is by the others in its column, or None for nothing."""
+        if find_unit_of(cell) is None and read_whole(cell) is None:
+            known = self._beside.setdefault(cell, unit)
+            self._beside[cell] = unit if known == unit else None
 
     def learn_units(self, name: str, writing: AmountFinder) -> None:
         """Note which units a column has. Files that have a column in common add to it.
@@ -255,6 +280,9 @@ class AmountReader:
     def find_unit_of(self, amount: str) -> Unit | None:
         """Return the unit of an amount, by what its column means with it."""
         unit = find_unit_of(amount)
+        if unit is None and ":" in amount and self.find_mix(HOUR):  # 1:02:45 beside 45 min.
+            whole = read_whole(amount.strip())
+            return HOUR if whole and not whole.is_open else None
         if unit is None or any(unit in units for _, units in self._units.values()):
             return unit
         return self._meant.get(unit, unit)
@@ -344,8 +372,8 @@ class AmountReader:
         if not others and (sign is None or second_way is None):
             number = self._read_by(text, sign)
             self._note_unit(text, sign)
-        elif others in ([HOURS_FIRST], [MINUTES_FIRST]):
-            number = convert_clock(text, str(others[0]))
+        elif others and others[0] in (HOURS_FIRST, MINUTES_FIRST):
+            number = self._read_time(text, *map(str, others))
         elif len(others) == 1 and (wanted := find_unit(str(others[0]))):
             number = self._read_as(text, wanted, sign)
         else:
@@ -355,6 +383,35 @@ class AmountReader:
         if number is None:
             self.unread.add(text[:_MOST_CHARS_SHOWN])
         return number
+
+    def _read_time(self, text: str, form: str, plain: str = "") -> float | None:
+        """Return the hours in a time or in an amount such as ``45 min``, or the minutes.
+
+        Args:
+            text: The text.
+            form: ``h:mm`` for hours, or ``m:ss`` for minutes.
+            plain: The unit of a number that has none.
+        """
+        wanted, unit = HOUR if form == HOURS_FIRST else MINUTE, find_unit(plain)
+        if plain and (unit is None or unit.kind != HOUR.kind):
+            self.mistake = _WRONG_SIGN
+            return None
+        if NUMBER.fullmatch(text):
+            if unit is None and text in self._unlike:
+                self._note_unclear(text, "")
+                return None
+            is_open = unit is None and text not in self._hours
+            unit = unit or (self._beside.get(text) if is_open else wanted)
+            if unit is None:
+                return None if text in self._beside else convert_clock(text, form)
+            return _convert(float(text), unit, wanted)
+        clock = convert_clock(text, form)
+        unit = self.find_unit_of(text)
+        is_clock = clock is not None and form == HOURS_FIRST  # 7.30 h can be half past seven.
+        if is_clock or unit is None or unit.kind != HOUR.kind:
+            return clock
+        number = self._read(text)
+        return None if number is None else _convert(number, unit, wanted)
 
     def unit_of(self, value: Value) -> Value:
         """Return the unit of an amount, or None if it has none."""
@@ -393,7 +450,7 @@ class AmountReader:
         """Return the number that an amount has in another unit."""
         whole = read_whole(text)
         if whole and whole.is_open and not self.find_mix(wanted):
-            self.mistake = f"{text!r} has no unit. Use {describe_clock('...', text)}."
+            self.mistake = f"{text!r} has no unit. Use {self._describe_time(text)}."
             return None
         is_hours = whole and not (whole.unit or whole.is_open)
         unit = find_unit("h") if is_hours else self.find_unit_of(text)
@@ -401,11 +458,13 @@ class AmountReader:
         if number is None or unit == wanted:
             return number
         if unit is None:  # The other amounts say what it is, if they agree.
-            return None if self.find_mix(wanted) else number
-        if not are_of_one_kind((unit, wanted)):
+            if self.find_mix(wanted):
+                return None
+            unit = self._beside.get(text, wanted)
+        if unit is None or not are_of_one_kind((unit, wanted)):
             self.mistake = f"{text[:_MOST_CHARS_SHOWN]!r} can't be converted to {wanted.name}."
             return None
-        return round(number * unit.size / wanted.size, _DIGITS_KEPT)
+        return _convert(number, unit, wanted)
 
     def _drop_own_word(self, text: str) -> str:
         """Return an amount without a unit that only its column knows."""
@@ -455,12 +514,32 @@ class AmountReader:
             return None
         return as_point
 
+    def _describe_time(self, text: str) -> str:
+        unlike = self._unlike.get(text)
+        return unlike.describe("...") if unlike else describe_clock("...", text)
+
     def _note_unclear(self, text: str, wanted: str) -> None:
         name = f"..., {wanted!r}" if wanted and not read_whole(text) else "..."
-        advice = describe_reading(name, text, None, is_unclear=True)
+        is_time = text in self._unlike
+        advice = (
+            self._describe_time(text)
+            if is_time
+            else describe_reading(name, text, None, is_unclear=True)
+        )
         self.mistake = (
             f"The files don't tell how to read {text[:_MOST_CHARS_SHOWN]!r}. Use {advice}."
         )
+
+
+def _convert(number: float, unit: Unit, wanted: Unit) -> float:
+    """Return an amount in another unit. 1.1 * 1000 is 1100.0000000000002."""
+    if unit == wanted:
+        return number
+    converted = number * unit.size / wanted.size
+    whole = float(round(converted))
+    if unit.kind != HOUR.kind:
+        return float(f"{converted:.14g}")
+    return whole if abs(converted - whole) < _ALMOST else converted  # 0:35 is 35 / 60.
 
 
 def _measure(place: _Place) -> float:

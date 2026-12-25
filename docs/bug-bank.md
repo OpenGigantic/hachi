@@ -10250,3 +10250,25 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't take the first line of a file for its names without a look at the rows below.
   Names that are narrower than their rows, and a heading over several columns, stay as they were.
 - Locked by: `tests/unit/tools/test_lines_above_the_names.py`.
+
+### BB-972: A break of 45 minutes was added to one of 0:45 as if both were hours
+
+- Symptom: In a time sheet with the breaks `45`, `0:45`, and `1:00`, the sum was 46.75, and the longest break was 45.
+  `7h 50min` beside `470`, and `0:45` beside `45 min`, were added up in the same way.
+  Haiku 5.5 told somebody that the longest break was 45 minutes, although there was one of an hour.
+- Root cause: `to_number` read each cell by itself, `0:45` in hours and `45` as it is.
+  The check for different units didn't know the times with a colon, because they have no unit.
+- Fix: `find_unlike_number` in `_mixed_times.py` compares the plain numbers of a column with its times.
+  If they are far too large for hours, the question is sent back, and `to_number(pause, 'h:mm', 'min')` says what both are.
+  With `'h:mm'` and `'m:ss'`, amounts such as `45 min` are converted, too, and 7.25 beside 7:30 stays a decimal.
+- Avoid: A number without a unit has one in the head of the person who wrote it.
+  Compare its size with the cells around it before you add them up.
+- Locked by: `test_minutes_are_not_added_to_hours`, `test_the_question_says_what_the_numbers_are`, `test_minutes_with_their_unit_are_converted`, and `test_times_with_seconds_beside_minutes_are_converted` in `tests/unit/tools/test_minutes_beside_times.py`.
+
+### BB-973: Beside 500 g, the number 750 counted as 750 kg
+
+- Symptom: `SUM(to_number(weight, 'kg'))` over `500 g`, `750`, and `250 g` gave 750.75.
+- Root cause: A number without a unit was taken to be in the unit that the question asks for, and not in the one of its column.
+- Fix: `AmountReader.learn_plain` notes the unit that all other amounts of the column have, and the number is converted from it.
+- Avoid: If a value gets its meaning from its column, note that while the column is read.
+- Locked by: `test_a_number_without_a_unit_has_that_of_its_column` in `tests/unit/tools/test_minutes_beside_times.py`.

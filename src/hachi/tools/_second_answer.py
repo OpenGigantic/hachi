@@ -156,9 +156,7 @@ def _find_number_columns(finding: Finding) -> list[Column]:
             column
             for column in amounts
             if not (
-                column.writing.known_units
-                or column.writing.has_full_clocks
-                or column.has_pointed_clocks
+                column.writing.known_units or column.writing.has_times or column.has_pointed_clocks
             )
         ]
     if "to_number" in finding.sql.lower():  # It gives minutes for 90 min, and hours for 2 h.

@@ -127,7 +127,7 @@ def read_whole(cell: str) -> Whole | None:
         minutes, word = clock["minutes"] or clock["past"] or "00", clock["word"] or clock["half"]
         return _read_clock(f"{clock['hour']}:{minutes}{word}")
     if hours := _HOURS_WITH_MINUTES.fullmatch(cell):
-        number = int(hours[2]) + int(hours[3]) / 60
+        number = (int(hours[2]) * 60 + int(hours[3])) / 60
         return Whole(-number if hours[1] else number, find_unit("h"))
     found = _PARTS.fullmatch(cell)
     if not found:
@@ -155,6 +155,7 @@ def _read_clock(cell: str) -> Whole | None:
             return None
         whole %= _HOURS_OF_HALF_A_DAY
         whole += _HOURS_OF_HALF_A_DAY if found["half"] in "Pp" else 0
-    number = whole + int(found["minutes"]) / 60 + float(found["seconds"] or 0) / 3600
+    minutes = whole * 60 + int(found["minutes"])  # So that 1:55 is the same as 115 / 60.
+    number = (minutes * 60 + float(found["seconds"] or 0)) / 3600
     is_open = not (found["seconds"] or found["half"] or found["word"])
     return Whole(-number if found["minus"] else number, is_open=is_open)

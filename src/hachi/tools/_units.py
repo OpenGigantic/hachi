@@ -178,7 +178,7 @@ def _list_units() -> dict[str, Unit]:
 
 
 _UNITS = _list_units()
-METER, MINUTE, MONTH = _UNITS["m"], _UNITS["min"], _UNITS["mo"]
+METER, HOUR, MINUTE, MONTH = _UNITS["m"], _UNITS["h"], _UNITS["min"], _UNITS["mo"]
 _IN_ANY_CASE = {
     name.lower(): unit for name, unit in _UNITS.items() if name.lower() not in _NEEDS_ITS_CASE
 }

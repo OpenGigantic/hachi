@@ -470,12 +470,18 @@ def _note_cells(
     """Yield the cells of each row, and tell *amounts* and *dates* how each column writes them."""
     dated = [(n, column) for n, column in enumerate(table.columns) if column.is_date]
     places = [(n, column) for n, column in enumerate(table.columns) if column.amount]
+    timed = {
+        n for n, column in places if column.writing.has_times and not column.has_pointed_clocks
+    }
+    units = {n: column.writing.only_unit for n, column in places if column.writing.has_plain}
     for row in read_cells(table):
         for place, column in places:
-            if (cell := row[place]) and column.writing.mixes_clocks:
-                amounts.leave_open(cell)
-            elif cell:
+            if (cell := row[place]) and place in timed:
+                amounts.learn_time(cell, column.writing)
+            if cell:
                 amounts.learn(cell, column.decimal)
+                if place in units:
+                    amounts.learn_plain(cell, units[place])
         for place, column in dated:
             if (cell := row[place]) and column.dates.opened:
                 dates.learn(cell, column.dates.order)

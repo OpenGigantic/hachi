@@ -9,13 +9,14 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from hachi.tools._amounts import find_unit_of, has_comma, read_both_ways
-from hachi.tools._parts_of_amounts import is_ratio, read_whole
-from hachi.tools._units import METER, MINUTE, MONTH, are_of_one_kind
+from hachi.tools._parts_of_amounts import describe_clock, is_ratio, read_whole
+from hachi.tools._units import HOUR, METER, MINUTE, MONTH, are_of_one_kind
 
 if TYPE_CHECKING:
     from collections.abc import Collection
 
     from hachi.tools._amounts import Sign
+    from hachi.tools._mixed_times import UnlikeNumber
     from hachi.tools._units import Unit
 
 _CODE = re.compile(r"\+?0[0-9]|[0-9]+-$|.*\+$")  # A phone number, 2- as a grade, and 18+.
@@ -42,6 +43,7 @@ class AmountFinder:
         has_ratios: Whether one of them is a ratio or a score, such as ``16:9``.
         open_clock: The first time that can be hours or minutes, such as ``59:12``.
         has_full_clocks: Whether it has others, such as ``1:02:45`` and ``9:30 AM``.
+        unlike: A number that has another unit than the times, such as 45 beside ``0:45``.
         only_point: How many can only be read with a point before the decimals.
         only_comma: How many can only be read with a comma there.
         with_comma: How many are like ``1,200``, which could be 1200 or 1.2.
@@ -64,6 +66,7 @@ class AmountFinder:
     has_ratios: bool = False
     open_clock: str = ""
     has_full_clocks: bool = False
+    unlike: UnlikeNumber | None = None
     only_point: int = 0
     only_comma: int = 0
     with_comma: int = 0
@@ -123,7 +126,7 @@ class AmountFinder:
         has_shares = any(unit.name == "%" for unit in self.known_units)
         is_known = not self.units[None] or (len(self.known_units) < 2 and not has_shares)
         can_compare = are_of_one_kind(self.known_units) and is_known
-        is_clear = is_clear and not self.mixes_clocks
+        is_clear = is_clear and not self.has_unclear_times
         return not self.others and not self.has_codes and can_compare and is_clear
 
     @property
@@ -144,10 +147,48 @@ class AmountFinder:
         return bool(self.open_clock) and self.has_full_clocks
 
     @property
+    def has_times(self) -> bool:
+        """Whether amounts count in hours, such as ``0:45``, ``1:02:45``, and ``8 h``."""
+        has_clocks = bool(self.open_clock) or self.has_full_clocks
+        return has_clocks or self.known_units == [HOUR]
+
+    @property
+    def has_other_times(self) -> bool:
+        """Whether it has amounts such as ``45 min`` and ``2 d``, and not only hours."""
+        return any(unit.kind == HOUR.kind and unit != HOUR for unit in self.known_units)
+
+    @property
+    def has_unclear_times(self) -> bool:
+        """Whether its times can't be used as numbers before a question says what they are."""
+        is_mixed = self.has_full_clocks or self.has_other_times
+        return bool(self.unlike) or (bool(self.open_clock) and is_mixed)
+
+    def describe_times(self, name: str) -> str:
+        """Return how a question gets numbers from its times.
+
+        Args:
+            name: The column, as a question has to write it.
+        """
+        return self.unlike.describe(name) if self.unlike else describe_clock(name, self.open_clock)
+
+    @property
+    def has_plain(self) -> bool:
+        """Whether it has numbers without a unit beside others with one."""
+        return self.units[None] > 0 and bool(self.known_units)
+
+    @property
+    def only_unit(self) -> Unit | None:
+        """The unit of all amounts that have one."""
+        units = self.known_units
+        return units[0] if len(units) == 1 else None
+
+    @property
     def known_units(self) -> list[Unit]:
         """The units, those first that most amounts have."""
         written = [unit for unit, _ in self.units.most_common() if unit]
         meant = self.find_meanings(written)
+        if self.has_full_clocks and any(unit.kind == HOUR.kind for unit in written):
+            written.append(HOUR)  # Of 1:02:45, beside 45 min.
         return list(dict.fromkeys(unit for each in written if (unit := meant.get(each, each))))
 
     def find_meanings(self, written: Collection[Unit]) -> dict[Unit, Unit | None]:

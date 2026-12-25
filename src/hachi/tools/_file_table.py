@@ -22,7 +22,7 @@ from hachi.tools._amounts import (
 from hachi.tools._dates import DateFinder
 from hachi.tools._dotted_numbers import DottedFinder, names_a_version
 from hachi.tools._lines_above import ROWS_TO_LOOK_AT, count_lines_above, find_given_separator
-from hachi.tools._parts_of_amounts import describe_clock
+from hachi.tools._mixed_times import find_unlike_number
 from hachi.tools._pointed_clocks import PointedClockFinder, find_pointed_clocks
 from hachi.tools._units import describe_conversion
 
@@ -231,7 +231,7 @@ class Column:
         writing = self.writing
         if self.seems_a_number and writing.own_words:
             return True
-        is_clear = bool(writing.only_point and writing.only_comma) or writing.mixes_clocks
+        is_clear = bool(writing.only_point and writing.only_comma) or writing.has_unclear_times
         return self.seems_a_number and is_clear and not writing.others and not writing.has_codes
 
     @property
@@ -313,12 +313,12 @@ class Column:
 
     def advise(self) -> str:
         """Return how a question gets the numbers in the amounts of this column."""
+        if self.writing.has_unclear_times:
+            return self.writing.describe_times(show_name(self.name))
         if len(units := self.writing.known_units) > 1:
             use = describe_conversion(show_name(self.name), units)
             others = f"all but texts such as {self.writing.other[:_MOST_CHARS_SHOWN]!r}"
             return use.replace("all of them", others) if self.writing.others else use
-        if self.writing.mixes_clocks:
-            return describe_clock(show_name(self.name), self.writing.open_clock)
         if not self.amount:
             return f"to_number({show_name(self.name)})"
         is_unclear = self.writing.is_unclear and self.decimal is None
@@ -471,12 +471,21 @@ def _measure(table: Table) -> bool:
     else:
         _count_row(table, head)
     names = _name_columns(head if table.heading else [], len(table.columns))
+    _look_at_times(table)
     for place in find_pointed_clocks(names, [column.clocks for column in table.columns]):
         table.columns[place].has_pointed_clocks = True
     signs = {sign for column in table.columns for sign in column.signs}
     for column, name in zip(table.columns, names, strict=True):
         column.finish(name, table.separator, signs)
     return len(table.columns) <= _MOST_COLUMNS
+
+
+def _look_at_times(table: Table) -> None:
+    for place, column in enumerate(table.columns):
+        if column.numbers and column.writing.has_times:
+            cells = [row.cells[place].strip() for row in table.rows()]
+            numbers = [cell for cell in cells if NUMBER.fullmatch(cell)]
+            column.writing.unlike = find_unlike_number(cells, numbers)
 
 
 def _find_lines_above(table: Table) -> list[str]:
