@@ -349,6 +349,7 @@ final class VisionDesktopSession {
     private var warmStream: WarmWindowStream?
     private var warmStreamScope: CaptureScope = .window
     private var warmStreamDisplayID: CGDirectDisplayID?
+    private var warmStreamDisplay: SCDisplay?
     private var warmStreamScale: Double = 0
     private var warmStreamMaxDim: Int?
     private var frameGeneration: UInt64 = 0
@@ -394,6 +395,8 @@ final class VisionDesktopSession {
         if let stream = warmStream {
             await stream.stop()
             warmStream = nil
+            warmStreamDisplay = nil
+            warmStreamDisplayID = nil
             warmStreamScale = 0
             warmStreamMaxDim = nil
         }
@@ -514,6 +517,7 @@ final class VisionDesktopSession {
         warmStream = stream
         warmStreamScope = .window
         warmStreamDisplayID = nil
+        warmStreamDisplay = nil
         warmStreamScale = scale
         warmStreamMaxDim = maxDimension
         return stream
@@ -524,15 +528,16 @@ final class VisionDesktopSession {
         scale: Double,
         maxDimension: Int?
     ) async throws -> (WarmWindowStream, SCDisplay) {
-        let (display, filter) = try await makeDisplayFilter(displayID: displayID)
         if let existing = warmStream,
+           let cachedDisplay = warmStreamDisplay,
            warmStreamScope == .display,
-           warmStreamDisplayID == display.displayID,
+           warmStreamDisplayID == displayID,
            abs(warmStreamScale - scale) < 0.001,
            warmStreamMaxDim == maxDimension
         {
-            return (existing, display)
+            return (existing, cachedDisplay)
         }
+        let (display, filter) = try await makeDisplayFilter(displayID: displayID)
         if let old = warmStream {
             await old.stop()
             warmStream = nil
@@ -548,6 +553,7 @@ final class VisionDesktopSession {
         warmStream = stream
         warmStreamScope = .display
         warmStreamDisplayID = display.displayID
+        warmStreamDisplay = display
         warmStreamScale = scale
         warmStreamMaxDim = maxDimension
         return (stream, display)
@@ -731,6 +737,98 @@ final class VisionDesktopSession {
             captureMs: frame.captureDurationMs,
             encodeMs: encoded.encodeMs,
             imagePath: imageURL.path
+        )
+        activeObservation = record
+        return record
+    }
+
+    /// Re-arms a fresh one-use observation token directly from the warm capture stream
+    /// without encoding a JPEG or writing to disk (used between steps in action batches).
+    func rearmObservation(
+        scope: CaptureScope = .window,
+        displayID: CGDirectDisplayID? = nil,
+        captureScale: Double? = nil,
+        maxDimension: Int? = nil
+    ) async throws -> VisionObservationRecord {
+        try ensureCapturePermission()
+        if physicalMonitor.isInterrupted {
+            activeObservation = nil
+            executor.releaseAll()
+            throw VisionRefusal.userInterrupted
+        }
+        let id = UUID()
+        if scope == .display {
+            let targetID = displayID ?? warmStreamDisplayID ?? CGMainDisplayID()
+            let displays = listActiveDisplays()
+            let summary = displays.first(where: { $0.displayId == targetID }) ?? displays.first
+            let backingScale = summary?.backingScale ?? Double(NSScreen.main?.backingScaleFactor ?? 2.0)
+            let scale = captureScale ?? (warmStreamScope == .display && warmStreamScale > 0 ? warmStreamScale : min(backingScale, 1.5))
+            let resolvedMax = maxDimension ?? (warmStreamScope == .display ? warmStreamMaxDim : 1440)
+            let (stream, display) = try await ensureWarmDisplayStream(
+                displayID: targetID,
+                scale: scale,
+                maxDimension: resolvedMax
+            )
+            let frame = try stream.latestFrame()
+            let bounds = summary?.bounds ?? WindowRect(cgRect: display.frame)
+            frameGeneration &+= 1
+            physicalMonitor.arm()
+            let record = VisionObservationRecord(
+                id: id,
+                frameGeneration: frameGeneration,
+                scope: .display,
+                displayID: display.displayID,
+                mode: .warmStream,
+                imageFormat: .jpeg,
+                image: frame.image,
+                imageWidth: frame.image.width,
+                imageHeight: frame.image.height,
+                imageBytes: 0,
+                windowBounds: bounds,
+                fenceBounds: bounds,
+                isCropped: false,
+                backingScale: backingScale,
+                captureScale: scale,
+                maxDimension: resolvedMax,
+                observedAtNs: DispatchTime.now().uptimeNanoseconds,
+                captureMs: frame.captureDurationMs,
+                encodeMs: 0.0,
+                imagePath: ""
+            )
+            activeObservation = record
+            return record
+        }
+
+        try ensureFrontmost()
+        let bounds = try ensureWindowBounds()
+        let backingScale = currentBackingScale()
+        let scale = captureScale ?? (warmStreamScope == .window && warmStreamScale > 0 ? warmStreamScale : backingScale)
+        let resolvedMax = maxDimension ?? (warmStreamScope == .window ? warmStreamMaxDim : 1280)
+        let stream = try await ensureWarmStream(scale: scale, maxDimension: resolvedMax)
+        let frame = try stream.latestFrame()
+        frameGeneration &+= 1
+        physicalMonitor.arm()
+        let record = VisionObservationRecord(
+            id: id,
+            frameGeneration: frameGeneration,
+            scope: .window,
+            displayID: nil,
+            mode: .warmStream,
+            imageFormat: .jpeg,
+            image: frame.image,
+            imageWidth: frame.image.width,
+            imageHeight: frame.image.height,
+            imageBytes: 0,
+            windowBounds: bounds,
+            fenceBounds: bounds,
+            isCropped: false,
+            backingScale: backingScale,
+            captureScale: scale,
+            maxDimension: resolvedMax,
+            observedAtNs: DispatchTime.now().uptimeNanoseconds,
+            captureMs: frame.captureDurationMs,
+            encodeMs: 0.0,
+            imagePath: ""
         )
         activeObservation = record
         return record

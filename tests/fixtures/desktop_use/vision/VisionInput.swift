@@ -235,7 +235,7 @@ final class StatefulQuartzExecutor {
             throw VisionRefusal.nativeError
         }
         move.post(tap: .cghidEventTap)
-        usleep(6_000)
+        usleep(3_000)
     }
 
     func click(at point: CGPoint, kind: MouseButtonKind = .left) throws {
@@ -256,12 +256,12 @@ final class StatefulQuartzExecutor {
             heldButton = button
             heldPosition = point
             down.post(tap: .cghidEventTap)
-            usleep(10_000)
+            usleep(6_000)
             up.post(tap: .cghidEventTap)
             heldButton = nil
             heldPosition = nil
             if clickNum < count {
-                usleep(25_000)
+                usleep(20_000)
             }
         }
     }
@@ -422,10 +422,10 @@ final class StatefulQuartzExecutor {
         guard pb.setString(text, forType: .string) else {
             throw VisionRefusal.nativeError
         }
-        usleep(12_000)
+        usleep(4_000)
         try hotkey("cmd+v", isSecureInput: isSecureInput, isInterrupted: isInterrupted)
         // Give the target app time to read NSPasteboard before restoring the user's clipboard.
-        usleep(65_000)
+        usleep(35_000)
     }
 
     func hotkey(
@@ -455,9 +455,9 @@ final class StatefulQuartzExecutor {
         stamp(up)
         heldModifiers = parsed.modifiers
         down.post(tap: .cghidEventTap)
-        usleep(12_000)
+        usleep(6_000)
         up.post(tap: .cghidEventTap)
-        usleep(12_000)
+        usleep(6_000)
     }
 
     private func makeMouseEvent(type: CGEventType, at point: CGPoint, button: CGMouseButton) -> CGEvent? {

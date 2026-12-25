@@ -36,6 +36,7 @@ private struct PipeRequest: Decodable {
     let state: String?
     let caption: String?
     let micLevel: Double?
+    let scope: String?
 }
 
 private struct PipeErrorReply: Encodable {
@@ -696,8 +697,26 @@ struct VisionPeer {
             "Aurora Orb + NSStatusItem stole focus from the target fixture window."
         )
 
+        // 19. Verify zero-encode rearmObservation produces a fresh one-use token and dispatches clicks.
+        state = try await sendMutation(.reset, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
+        let rearmed = try await session.rearmObservation(scope: .window)
+        try require(
+            rearmed.imageBytes == 0 && rearmed.encodeMs == 0.0 && rearmed.imagePath.isEmpty,
+            "rearmObservation unexpectedly encoded an image (\(rearmed.imageBytes) bytes)."
+        )
+        let armRearmed = armCenterInPicturePixels(state: state, obs: rearmed)
+        _ = try await session.click(
+            observationID: rearmed.id,
+            pixelX: armRearmed.x,
+            pixelY: armRearmed.y,
+            verifyVisualChange: false
+        )
+        try await Task.sleep(nanoseconds: 50_000_000)
+        state = try requireState(stateURL)
+        try require(state.armPresses == 1, "rearmObservation click expected arm=1, got \(state.armPresses).")
+
         await session.close()
-        print("Eighteen native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, clipboard-preserving pasteText, full-display capture, Retina inspectRegion crop click, waitForSettle, Swabble UtteranceController wake/echo gating, and non-activating Aurora Orb + NSStatusItem.")
+        print("Nineteen native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, clipboard-preserving pasteText, full-display capture, Retina inspectRegion crop click, waitForSettle, Swabble UtteranceController wake/echo gating, non-activating Aurora Orb + NSStatusItem, and zero-encode rearmObservation.")
     }
 
     private static func serveSpeechPipe(
@@ -937,6 +956,29 @@ struct VisionPeer {
                         captureScale: req.captureScale
                     )
                     writeJSONLine(PipeBenchmarkReply(benchmark: report))
+                case "rearm":
+                    let scope = CaptureScope(rawValue: req.scope ?? "window") ?? .window
+                    let obs = try await session.rearmObservation(
+                        scope: scope,
+                        displayID: req.displayId,
+                        captureScale: req.captureScale,
+                        maxDimension: req.maxDimension
+                    )
+                    writeJSONLine(PipeObserveReply(
+                        observation: obs.id.uuidString.lowercased(),
+                        frameGeneration: obs.frameGeneration,
+                        mode: obs.mode.rawValue,
+                        imageFormat: obs.imageFormat.rawValue,
+                        imagePath: obs.imagePath,
+                        imageWidth: obs.imageWidth,
+                        imageHeight: obs.imageHeight,
+                        imageBytes: obs.imageBytes,
+                        windowFrame: obs.windowBounds,
+                        backingScale: obs.backingScale,
+                        captureScale: obs.captureScale,
+                        captureMs: obs.captureMs,
+                        encodeMs: obs.encodeMs
+                    ))
                 case "observe":
                     let mode = CaptureMode(rawValue: req.mode ?? "on_demand") ?? .onDemand
                     let fmt = ImageFormat(rawValue: req.imageFormat ?? "png") ?? .png

@@ -55,7 +55,11 @@ enum CaptureError: Error, Equatable {
     case pngEncodeFailed
 }
 
-private func cgImage(from sampleBuffer: CMSampleBuffer) -> CGImage? {
+private struct SendablePixelBuffer: @unchecked Sendable {
+    let value: CVPixelBuffer
+}
+
+private func extractCompletePixelBuffer(from sampleBuffer: CMSampleBuffer) -> SendablePixelBuffer? {
     guard let attachments = CMSampleBufferGetSampleAttachmentsArray(
         sampleBuffer,
         createIfNecessary: false
@@ -66,9 +70,11 @@ private func cgImage(from sampleBuffer: CMSampleBuffer) -> CGImage? {
     else {
         return nil
     }
-    guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-        return nil
-    }
+    guard let buf = CMSampleBufferGetImageBuffer(sampleBuffer) else { return nil }
+    return SendablePixelBuffer(value: buf)
+}
+
+private func cgImage(from pixelBuffer: CVPixelBuffer) -> CGImage? {
     CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
 
@@ -214,13 +220,23 @@ func captureOnDemand(
     )
 }
 
-/// Maintains a single warm SCStream (window or full display) and retains only the latest frame in memory.
+/// Maintains a single warm SCStream (window or full display), retaining only a
+/// zero-copy CVPixelBuffer reference until a caller requests a materialized CGImage.
 final class WarmWindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private struct Waiter {
+        let id: UUID
+        let afterSequence: UInt64
+        let continuation: CheckedContinuation<CapturedFrame, Error>
+    }
+
     private struct Slot {
-        var image: CGImage?
+        var pixelBuffer: SendablePixelBuffer?
+        var cachedImage: CGImage?
+        var cachedImageSequence: UInt64 = 0
         var sequence: UInt64 = 0
         var capturedAtNs: UInt64 = 0
         var stopped: Bool = false
+        var waiters: [Waiter] = []
     }
 
     private let queue = DispatchQueue(label: "org.opengigantic.hachi.vision.stream", qos: .userInteractive)
@@ -273,13 +289,29 @@ final class WarmWindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unche
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        slot.withLock { state in
+        let pending = slot.withLock { state -> [Waiter] in
             state.stopped = true
-            state.image = nil
+            state.pixelBuffer = nil
+            state.cachedImage = nil
+            let out = state.waiters
+            state.waiters.removeAll()
+            return out
+        }
+        for waiter in pending {
+            waiter.continuation.resume(throwing: CaptureError.streamTimeout)
         }
     }
 
     func stop() async {
+        let pending = slot.withLock { state -> [Waiter] in
+            state.stopped = true
+            let out = state.waiters
+            state.waiters.removeAll()
+            return out
+        }
+        for waiter in pending {
+            waiter.continuation.resume(throwing: CaptureError.streamTimeout)
+        }
         guard let active = stream else { return }
         stream = nil
         try? await active.stopCapture()
@@ -290,47 +322,170 @@ final class WarmWindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unche
         didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
         of outputType: SCStreamOutputType
     ) {
-        guard outputType == .screen, let image = cgImage(from: sampleBuffer) else { return }
+        guard outputType == .screen,
+              let pixelBuffer = extractCompletePixelBuffer(from: sampleBuffer)
+        else { return }
         let now = DispatchTime.now().uptimeNanoseconds
-        slot.withLock { state in
-            state.image = image
+        let (seq, readyWaiters) = slot.withLock { state -> (UInt64, [Waiter]) in
+            state.pixelBuffer = pixelBuffer
+            state.cachedImage = nil
             state.sequence &+= 1
             state.capturedAtNs = now
+            var ready: [Waiter] = []
+            var remaining: [Waiter] = []
+            for waiter in state.waiters {
+                if state.sequence > waiter.afterSequence {
+                    ready.append(waiter)
+                } else {
+                    remaining.append(waiter)
+                }
+            }
+            state.waiters = remaining
+            return (state.sequence, ready)
         }
+        guard !readyWaiters.isEmpty else { return }
+        guard let image = materializeImage(forSequence: seq, fallbackBuffer: pixelBuffer) else {
+            for waiter in readyWaiters {
+                waiter.continuation.resume(throwing: CaptureError.imageConversionFailed)
+            }
+            return
+        }
+        let finished = DispatchTime.now().uptimeNanoseconds
+        let frame = CapturedFrame(
+            image: image,
+            sequence: seq,
+            captureDurationMs: Double(finished - now) / 1_000_000.0,
+            capturedAtNs: now
+        )
+        for waiter in readyWaiters {
+            waiter.continuation.resume(returning: frame)
+        }
+    }
+
+    private func materializeImage(forSequence seq: UInt64, fallbackBuffer: SendablePixelBuffer) -> CGImage? {
+        if let existing = slot.withLock({ state -> CGImage? in
+            state.cachedImageSequence == seq ? state.cachedImage : nil
+        }) {
+            return existing
+        }
+        guard let built = cgImage(from: fallbackBuffer.value) else { return nil }
+        slot.withLock { state in
+            if state.sequence == seq {
+                state.cachedImage = built
+                state.cachedImageSequence = seq
+            }
+        }
+        return built
     }
 
     func latestFrame() throws -> CapturedFrame {
         let started = DispatchTime.now().uptimeNanoseconds
-        let snapshot = slot.withLock { $0 }
-        guard !snapshot.stopped, let image = snapshot.image else {
+        let snapshot = slot.withLock { state -> (Bool, SendablePixelBuffer?, CGImage?, UInt64, UInt64) in
+            let cached = state.cachedImageSequence == state.sequence ? state.cachedImage : nil
+            return (state.stopped, state.pixelBuffer, cached, state.sequence, state.capturedAtNs)
+        }
+        guard !snapshot.0, let pixelBuffer = snapshot.1 else {
             throw CaptureError.streamTimeout
+        }
+        let image: CGImage
+        if let cached = snapshot.2 {
+            image = cached
+        } else {
+            guard let built = materializeImage(forSequence: snapshot.3, fallbackBuffer: pixelBuffer) else {
+                throw CaptureError.imageConversionFailed
+            }
+            image = built
         }
         let finished = DispatchTime.now().uptimeNanoseconds
         return CapturedFrame(
             image: image,
-            sequence: snapshot.sequence,
+            sequence: snapshot.3,
             captureDurationMs: Double(finished - started) / 1_000_000.0,
-            capturedAtNs: snapshot.capturedAtNs
+            capturedAtNs: snapshot.4
         )
     }
 
     func waitForFrame(afterSequence: UInt64, timeoutMs: UInt64 = 500) async throws -> CapturedFrame {
         let started = DispatchTime.now().uptimeNanoseconds
-        let deadline = started + timeoutMs * 1_000_000
-        while DispatchTime.now().uptimeNanoseconds < deadline {
-            let snapshot = slot.withLock { $0 }
-            if let image = snapshot.image, snapshot.sequence > afterSequence {
-                let finished = DispatchTime.now().uptimeNanoseconds
-                return CapturedFrame(
-                    image: image,
-                    sequence: snapshot.sequence,
-                    captureDurationMs: Double(finished - started) / 1_000_000.0,
-                    capturedAtNs: snapshot.capturedAtNs
-                )
+        let immediate = slot.withLock { state -> (Bool, SendablePixelBuffer?, CGImage?, UInt64, UInt64)? in
+            if state.stopped {
+                return (true, nil, nil, state.sequence, state.capturedAtNs)
             }
-            try await Task.sleep(nanoseconds: 5_000_000)
+            if let buf = state.pixelBuffer, state.sequence > afterSequence {
+                let cached = state.cachedImageSequence == state.sequence ? state.cachedImage : nil
+                return (false, buf, cached, state.sequence, state.capturedAtNs)
+            }
+            return nil
         }
-        throw CaptureError.streamTimeout
+        if let snap = immediate {
+            if snap.0 { throw CaptureError.streamTimeout }
+            guard let buf = snap.1 else { throw CaptureError.streamTimeout }
+            let image: CGImage
+            if let cached = snap.2 {
+                image = cached
+            } else if let built = materializeImage(forSequence: snap.3, fallbackBuffer: buf) {
+                image = built
+            } else {
+                throw CaptureError.imageConversionFailed
+            }
+            let finished = DispatchTime.now().uptimeNanoseconds
+            return CapturedFrame(
+                image: image,
+                sequence: snap.3,
+                captureDurationMs: Double(finished - started) / 1_000_000.0,
+                capturedAtNs: snap.4
+            )
+        }
+
+        let waiterID = UUID()
+        return try await withCheckedThrowingContinuation { continuation in
+            let alreadyReady = slot.withLock { state -> (Bool, SendablePixelBuffer?, UInt64, UInt64)? in
+                if state.stopped {
+                    return (true, nil, state.sequence, state.capturedAtNs)
+                }
+                if let buf = state.pixelBuffer, state.sequence > afterSequence {
+                    return (false, buf, state.sequence, state.capturedAtNs)
+                }
+                state.waiters.append(
+                    Waiter(id: waiterID, afterSequence: afterSequence, continuation: continuation)
+                )
+                return nil
+            }
+            if let snap = alreadyReady {
+                if snap.0 {
+                    continuation.resume(throwing: CaptureError.streamTimeout)
+                    return
+                }
+                guard let buf = snap.1,
+                      let image = materializeImage(forSequence: snap.2, fallbackBuffer: buf)
+                else {
+                    continuation.resume(throwing: CaptureError.imageConversionFailed)
+                    return
+                }
+                let finished = DispatchTime.now().uptimeNanoseconds
+                continuation.resume(
+                    returning: CapturedFrame(
+                        image: image,
+                        sequence: snap.2,
+                        captureDurationMs: Double(finished - started) / 1_000_000.0,
+                        capturedAtNs: snap.3
+                    )
+                )
+                return
+            }
+
+            let delayNs = timeoutMs * 1_000_000
+            queue.asyncAfter(deadline: .now() + .nanoseconds(Int(delayNs))) { [weak self] in
+                guard let self else { return }
+                let timedOut = self.slot.withLock { state -> Waiter? in
+                    guard let idx = state.waiters.firstIndex(where: { $0.id == waiterID }) else {
+                        return nil
+                    }
+                    return state.waiters.remove(at: idx)
+                }
+                timedOut?.continuation.resume(throwing: CaptureError.streamTimeout)
+            }
+        }
     }
 }
 
