@@ -9883,3 +9883,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `query_file` tries each modifier once, and refuses one that gives no value.
 - Avoid: Where a function answers a mistake with a missing value, look for the mistake before the question runs.
 - Locked by: `test_a_form_is_no_modifier` and `test_modifiers_are_no_mistake` in `tests/unit/tools/test_unknown_modifiers.py`.
+
+### BB-937: The orders of a month were those from the third of each month
+
+- Symptom: "How many orders are from March 2026?" was answered with 5 instead of 20.
+  The model sarvam-105b had asked for `date LIKE '03/%' AND date LIKE '%2026'`, and in this file the day comes first.
+  In the same way, `split_part(datum, '-', 2)` left out the dates in another form.
+- Root cause: `query_file` compared whole dates in two ways, but took each question for a part of a date as one for texts.
+- Fix: What a question cuts out of a column of dates has to be the same part of each date, and a pattern has to find all dates of a day, a month, or a year.
+  Otherwise the question is sent back with a date for which that isn't so.
+  If it cuts nothing but the day, it's sent back, too, because it mostly wants the month.
+- Avoid: Check what a part means in each row, not how the question is written.
+  In 7,300 recorded calls, 20 are refused now: 14 of them were wrong, and the other 6 sorted out each form by hand.
+- Locked by: `test_a_part_that_is_no_month_is_not_taken_for_one` and `test_a_part_that_is_the_same_in_each_date_can_be_cut_out` in `tests/unit/tools/test_cut_dates.py`.

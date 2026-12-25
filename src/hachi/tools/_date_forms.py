@@ -111,6 +111,11 @@ def _list_months() -> dict[str, int]:
 _MONTHS = _list_months()
 
 
+def find_month(name: str) -> int:
+    """Return the number of a month for its name, such as ``Mar`` and ``März``, or 0."""
+    return _MONTHS.get(_simplify(name).lower(), 0)
+
+
 class Reading(NamedTuple):
     """The two ways to read a date. One of them is empty if there is no such day.
 

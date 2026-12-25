@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from hachi.core.errors import HachiError
 from hachi.tools._amounts import AmountReader
 from hachi.tools._compound_questions import find_compounds
+from hachi.tools._cut_dates import find_cut_dates
 from hachi.tools._date_questions import find_misread_dates
 from hachi.tools._dates import DateReader
 from hachi.tools._empty_cells_first import find_empty_cells_first
@@ -425,6 +426,7 @@ class _Desk:
         checks = (
             find_lost_values,
             find_misread_dates,
+            find_cut_dates,
             find_words_among_dates,
             find_empty_cells_first,
             find_words_for_no_value,
