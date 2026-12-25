@@ -96,6 +96,7 @@ class _RuntimeBase:
         self._pending_proposals: dict[str, str] = {}
         self._revert_snapshots: dict[str, str] = {}
         self._authoring_lock = threading.Lock()
+        self._on_rehydrate: Callable[[str], None] | None = None
 
     def _retire_agent_after_turn(
         self,
@@ -170,6 +171,9 @@ class _RuntimeBase:
             resume_session_id=resume_session_id,
             session_id=session_id,
         )
+        lock_runner = getattr(self, "run_with_session_lock", None)
+        if callable(lock_runner) and hasattr(agent, "__dict__"):
+            agent._schedule_lock_runner = lock_runner  # type: ignore[attr-defined]
         # Expose the resident worker to the module-level readiness probe so it
         # can check worker liveness without coupling probe ↔ runtime instance.
         global _GATEWAY_RESIDENT_WORKER  # noqa: PLW0603
@@ -339,6 +343,8 @@ class _RuntimeBase:
                     session_lock,
                     "rehydration replacement",
                 )
+            if self._on_rehydrate is not None:
+                self._on_rehydrate(session_id)
             return agent
 
         _shutdown_agent(agent, session_id, "stale session rehydration")

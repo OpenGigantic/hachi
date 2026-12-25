@@ -446,6 +446,32 @@ def _bind_runtime_wake_queue(cp: GatewayControlPlane) -> None:
     cp.set_wake_queue_provider(_get_queue, _cleanup)
 
 
+def _boot_gateway_durable_runs(cp: GatewayControlPlane) -> None:
+    """Recover WAITING/RUNNING durable runs at gateway boot when durable_handlers is enabled."""
+    try:
+        cfg = load_effective_config()
+        jobs_cfg = getattr(cfg, "jobs", None)
+        if not getattr(jobs_cfg, "durable_handlers", False):
+            return
+    except Exception:
+        return
+
+    queue = cp.resolve_wake_queue()
+    if queue is None:
+        return
+    from hachi.core.runtime.waits import get_wait_registry
+    from hachi.gateway.orchestrator import _boot_recover_runs, _start_timeout_sweep
+    from hachi.gateway.shared_services import ProcessSharedServices
+    from hachi.jobs.queue import JobRegistry
+
+    wait_registry = get_wait_registry()
+    shared = ProcessSharedServices.instance()
+    if shared is not None:
+        shared.wait_registry = wait_registry
+    _boot_recover_runs(queue, JobRegistry(), wait_registry, lambda *_a, **_k: None)
+    _start_timeout_sweep(queue, None, lambda *_a, **_k: None, shared=shared)
+
+
 def _build_gateway_control_plane(
     runtime: _InProcessGatewayRuntime | None,
     support: _InProcessGatewayRuntime,
@@ -551,4 +577,6 @@ def _build_gateway_control_plane(
             )
         )
         _bind_runtime_wake_queue(cp)
+        runtime.set_on_rehydrate(cp.register_rehydrated_session)
+        _boot_gateway_durable_runs(cp)
     return cp

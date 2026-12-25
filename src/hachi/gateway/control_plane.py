@@ -269,6 +269,17 @@ class GatewayControlPlane:
         """Configure idle session eviction TTL in seconds (0 disables TTL eviction)."""
         self._lifecycle.idle_ttl_seconds = max(0.0, float(seconds))
 
+    def register_rehydrated_session(self, session_id: str) -> None:
+        """Record a cold-start rehydrated session in active connections (BB-369)."""
+        owner_hash = self._owners.read(session_id, None)
+        with self._connections_lock:
+            self._lifecycle.ensure_rehydrated(
+                self._connections,
+                session_id,
+                connected_at=_now_iso(),
+                owner_token_hash=owner_hash,
+            )
+
     def set_wake_queue_provider(
         self, provider: Callable[[], JobQueue | None], cleanup: Callable[[], None]
     ) -> None:

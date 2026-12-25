@@ -60,22 +60,34 @@ def resume_run(run_id: str, result: dict[str, Any]) -> str:
         else contextlib.nullcontext(RunStateStore())
     )
     with store_cm as store:
-        run = store.get(run_id)
-        if run is None:
-            raise KeyError(f"No RunState found for run_id={run_id!r}")
-
-        # Idempotency guard: only WAITING→RUNNING is allowed.
-        if run.status != RunStatus.WAITING:
-            logger.info(
-                "resume_run: run %r is %r (not WAITING); skipping (idempotent)",
-                run_id,
-                run.status.value,
-            )
-            return f"no-op: status is {run.status.value}"
-
-        # Transition to RUNNING
-        run = run.model_copy(update={"status": RunStatus.RUNNING, "updated_at": now_iso()})
-        store.upsert(run)
+        # Atomically claim WAITING -> RUNNING so concurrent wakes never double-execute (BB-369).
+        claim_fn = getattr(store, "claim_waiting", None)
+        if callable(claim_fn):
+            claimed = claim_fn(run_id, now_iso())
+            if claimed is None:
+                existing = store.get(run_id)
+                if existing is None:
+                    raise KeyError(f"No RunState found for run_id={run_id!r}")
+                logger.info(
+                    "resume_run: run %r is %r (not WAITING); skipping (idempotent)",
+                    run_id,
+                    existing.status.value,
+                )
+                return f"no-op: status is {existing.status.value}"
+            run = claimed
+        else:
+            existing = store.get(run_id)
+            if existing is None:
+                raise KeyError(f"No RunState found for run_id={run_id!r}")
+            if existing.status != RunStatus.WAITING:
+                logger.info(
+                    "resume_run: run %r is %r (not WAITING); skipping (idempotent)",
+                    run_id,
+                    existing.status.value,
+                )
+                return f"no-op: status is {existing.status.value}"
+            run = existing.model_copy(update={"status": RunStatus.RUNNING, "updated_at": now_iso()})
+            store.upsert(run)
 
         # Inject wait result into payload for the resumed turn
         resume_context = dict(run.payload)
@@ -147,11 +159,11 @@ def _do_resume(session_id: str, context: dict[str, Any], cursor: int) -> str:
 
     # --- Hot path: session is already live ---
     with runtime._agents_lock:
-        agent_session = runtime._agents.get(session_id)
+        is_live = session_id in runtime._agents
 
-    if agent_session is not None:
+    if is_live:
         logger.info("_do_resume: hot path; session %r is live, injecting turn", session_id)
-        response: str = agent_session.chat(inject_text)
+        response: str = runtime.chat(session_id, inject_text)
         return response
 
     # --- Cold path: session not live (gateway restarted) → rehydrate ---
@@ -171,7 +183,7 @@ def _do_resume(session_id: str, context: dict[str, Any], cursor: int) -> str:
         "_do_resume: rehydration succeeded for session %r; injecting resumed turn",
         session_id,
     )
-    response = rehydrated.chat(inject_text)
+    response = runtime.chat(session_id, inject_text)
     return response
 
 

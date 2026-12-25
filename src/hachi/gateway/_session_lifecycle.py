@@ -126,6 +126,25 @@ class SessionLifecycleState:
                 on_disconnect(stale_sid)
             evict_owner(stale_sid)
 
+    def ensure_rehydrated(
+        self,
+        connections: dict[str, dict[str, Any]],
+        session_id: str,
+        *,
+        connected_at: str,
+        owner_token_hash: str | None,
+    ) -> None:
+        """Insert a cold-start rehydrated session into *connections* if absent (BB-369)."""
+        if session_id not in connections:
+            connections[session_id] = {
+                "client_id": f"rehydrated:{session_id}",
+                "surface": "resume",
+                "capabilities": [],
+                "connected_at": connected_at,
+                "owner_token_hash": owner_token_hash,
+            }
+        self.touch(session_id)
+
 
 class _InFlightSlot:
     """Synchronization slot for one in-flight idempotent request."""
