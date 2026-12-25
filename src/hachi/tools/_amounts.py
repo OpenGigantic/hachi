@@ -51,6 +51,10 @@ _THREE_DIGITS = re.compile(r"[.,][0-9]{3}(?![0-9])")
 _NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
 _WORD = re.compile(r"\s*[^\W\d_]+\.?$")  # A unit that only its column knows.
 _SIGNS = (".", ",")
+# Beside other currencies, a $ is a US dollar. Alone, it can be any of these.
+_DOLLARS = frozenset({"AUD", "CAD", "NZD", "HKD", "SGD", "MXN", "TWD", "ARS", "CLP", "COP"})
+_YEN = "\u00a5"
+_CODES_OF_YEN = frozenset({"JPY", "CNY"})
 _WRONG_SIGN = (
     "The second value of to_number is the sign before the decimals, '.' or ',', or a unit "
     "such as 'kg'. For both, write to_number(price, 'kg', '.'). Without them, to_number(price) is "
@@ -369,8 +373,10 @@ class AmountReader:
         unit = self._meant.get(unit, unit) if unit else None
         if unit is None or unit in known:
             return unit.name if unit else ""
-        signs = (each.name for each in known if each.is_money)
-        return next((sign for sign in signs if find_currency(sign + text) == unit), "")
+        signs = [each.name for each in known if each.is_money]
+        if unit.name in _DOLLARS:
+            return "$" if signs == ["$"] else ""
+        return _YEN if unit.name in _CODES_OF_YEN and _YEN in signs else ""
 
     def _note_unit(self, text: str, sign: Sign | None) -> None:
         """Note the unit of an amount that becomes a number, and whether another one did before."""

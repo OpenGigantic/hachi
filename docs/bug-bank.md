@@ -10174,3 +10174,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   The message also says that capital letters can have a meaning, as in `mW` and `MW`.
 - Avoid: What is known about one column says nothing about another one.
 - Locked by: `test_two_columns_can_have_their_own_spelling`, `test_two_columns_that_are_compared_have_the_same_one`, and `test_units_with_capital_letters_have_a_way_to_stay_apart` in `tests/unit/tools/test_signs_in_texts.py`.
+
+### BB-965: A unit could not have two names in one question
+
+- Symptom: `unit_of(fare) IN ('$', 'USD')` and `unit_of(weight) IN ('kg', 'KG')` were refused, because one of the names is no value of `unit_of`.
+  For `unit_of(fee) = 'CHF'` in a file with pounds, the advice was to write `£`.
+- Root cause: Each name was checked alone.
+  A sign and a code counted as one currency if both could stand at one amount, and a pound sign can stand beside any code there.
+- Fix: A name does no harm if the question also has the one that `unit_of` gives.
+  A dollar sign can only be another dollar if it is the only currency of the file, and a yen sign only a yen or a yuan.
+- Avoid: Before a check calls a part of a question wrong, look at what stands beside it.
+- Locked by: `test_a_second_name_of_a_currency_does_no_harm`, `test_a_unit_in_two_ways_does_no_harm`, and `test_a_sign_alone_can_be_another_dollar` in `tests/unit/tools/test_units_in_questions.py`.

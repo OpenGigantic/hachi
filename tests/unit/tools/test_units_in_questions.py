@@ -135,3 +135,32 @@ def test_a_price_can_have_a_sign_and_a_code(ask: Ask) -> None:
 )
 def test_the_code_says_which_dollar_it_is(ask: Ask, amount: str, unit: str) -> None:
     assert ask(f"id,price\n1,{amount}\n", "SELECT unit_of(price) FROM data").strip() == unit
+
+
+@pytest.mark.parametrize(
+    ("condition", "count"),
+    [
+        ("unit_of(fare) IN ('$', 'USD')", "2"),
+        ("unit_of(fare) IN ('EUR', '€')", "2"),
+        ("unit_of(fare) = '€' OR unit_of(fare) = 'EUR'", "2"),
+        ("unit_of(fare) <> 'CHF'", "4"),
+        ("unit_of(fare) = 'CHF'", "0"),
+        ("unit_of(fare) = 'CAD'", "0"),
+    ],
+)
+def test_a_second_name_of_a_currency_does_no_harm(ask: Ask, condition: str, count: str) -> None:
+    """BB-965: both names in one list were refused, and for CHF the advice was to write $."""
+    assert ask(_FARES, f"SELECT COUNT(*) FROM data WHERE {condition}") == count
+
+
+def test_a_unit_in_two_ways_does_no_harm(ask: Ask) -> None:
+    count = "SELECT COUNT(*) FROM data WHERE unit_of(weight) IN ('kg', 'KG')"
+
+    assert ask(_STOCK, count) == "2"
+
+
+def test_a_sign_alone_can_be_another_dollar(ask: Ask) -> None:
+    table = _FARES.replace("EUR", "$").replace("USD", "$")
+
+    refused = ask(table, "SELECT COUNT(*) FROM data WHERE unit_of(fare) = 'CAD'")
+    assert "gives '$' for these amounts" in refused

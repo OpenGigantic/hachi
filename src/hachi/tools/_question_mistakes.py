@@ -115,9 +115,11 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
 
 def _find_other_unit(finding: Finding) -> str:
     """Return what to change if a unit is compared with a name that ``unit_of`` doesn't give."""
-    for each in read_quoted_texts(finding.sql):
-        name = finding.amounts.find_name(each.text) if each.function == "unit_of" else ""
-        if name and name != each.text:
+    texts = [each for each in read_quoted_texts(finding.sql) if each.function == "unit_of"]
+    asked = {(each.name, each.text) for each in texts}
+    for each in texts:
+        name = finding.amounts.find_name(each.text)
+        if name and (each.name, name) not in asked:  # Beside 'kg', a 'KG' does no harm.
             return _OTHER_NAME.format(name=name, text=each.text)
     return ""
 
