@@ -116,3 +116,42 @@ def test_an_age_needs_a_date_that_begins_with_its_year(ask: Ask) -> None:
 
     assert "strftime('%Y', to_date(opened)) is its year" in refused
     assert ask(_GERMAN, "SELECT 2030 - strftime('%Y', to_date(opened)) FROM data") == "4 / 4"
+
+
+_WINDOWS = "id,start,end,offset,rows\n1,2026-01-05,2026-01-26,3,2\n2,2026-02-10,2026-03-02,4,1\n"
+
+
+@pytest.mark.parametrize(
+    ("sql", "advice"),
+    [
+        ("SELECT end - start FROM data", "use julianday(end) - julianday(start)"),
+        ("SELECT start - end FROM data", "use julianday(start) - julianday(end)"),
+        ("SELECT end + 14 FROM data", "use date(end, '+14 days')"),
+        ("SELECT start - offset FROM data", "use date(start, -(offset) || ' days')"),
+        ("SELECT end - rows FROM data", "use date(end, -(rows) || ' days')"),
+        (
+            "SELECT CASE WHEN id > 1 THEN end ELSE start END - start FROM data",
+            "use julianday(CASE WHEN id > 1 THEN end ELSE start END) - julianday(start)",
+        ),
+        ("SELECT id FROM data WHERE -start < 0", "julianday(start) a number of days"),
+        ("SELECT id, -start FROM data ORDER BY id", "julianday(start) a number of days"),
+        ("SELECT id FROM data ORDER BY id, -start", "use ORDER BY start DESC"),
+        ("SELECT date('now') - due FROM (SELECT end AS due FROM data)", "julianday(date('now'))"),
+    ],
+)
+def test_words_of_the_language_can_be_columns(ask: Ask, sql: str, advice: str) -> None:
+    assert advice in ask(_WINDOWS, sql)
+
+
+@pytest.mark.parametrize(
+    ("sql", "rows"),
+    [
+        ("SELECT id FROM data ORDER BY start LIMIT 1 OFFSET 1", "2"),
+        ("SELECT CASE WHEN id > 1 THEN offset ELSE rows END - 1 FROM data", "1 / 3"),
+        ("SELECT offset - rows FROM data WHERE start < end", "1 / 3"),
+        ("SELECT SUM(offset) OVER (ORDER BY id ROWS 1 PRECEDING) - 1 FROM data", "2 / 6"),
+        ("SELECT SUM(offset) FILTER (WHERE id > 1) - 1 AS end FROM data", "3"),
+    ],
+)
+def test_other_uses_of_these_words_are_answered(ask: Ask, sql: str, rows: str) -> None:
+    assert ask(_WINDOWS, sql) == rows

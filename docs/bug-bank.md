@@ -11347,4 +11347,20 @@ The agent pays far more attention to a comment beside the function than to a doc
   `2026 - born` stays, because the year is meant there.
 - Avoid: Don't guess from the wording what a calculation gets.
   Look at the values that arrive.
+- Symptom: `date(Start, '+' || Days || ' days')` was refused, because `'+'` isn't a modifier.
+- Root cause: The check for unknown modifiers took the first part of a longer text for all of it.
+- Fix: It only looks at a text that is the whole value.
+- Avoid: Before a text in a question is judged, look at what stands behind it, too.
+- Locked by: `tests/unit/tools/test_days_from_a_column.py`.
+
+
+### BB-1031: The days between two dates in a column named end
+
+- Symptom: `start - end` was 0 for two dates, and `end - start` got the advice to sort by `start DESC`.
+  A question that joins many rows could pass the limit of 20 seconds, because the check for such calculations had no limit of its own.
+- Root cause: `end`, `offset`, `rows`, and a few others are words of the language and also allowed as names, and the reader of calculations took them for words only.
+  It also took each minus without a value in front of it for one behind `ORDER BY`.
+- Fix: Where a value has to begin, such a word is a name.
+  The advice to sort the other way is only for a term of an `ORDER BY`, and the check runs with the time limit of the others.
+- Avoid: Read a word of the language by its place, as SQLite does.
 - Locked by: `tests/unit/tools/test_calculations_with_dates.py`.

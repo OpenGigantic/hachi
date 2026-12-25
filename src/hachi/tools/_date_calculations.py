@@ -18,7 +18,7 @@ from hachi.tools._operands import find_operations, put_around
 from hachi.tools._select_items import WORD, unquote
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Callable, Collection, Mapping
 
     from hachi.tools._amounts import Value
     from hachi.tools._file_table import Column
@@ -122,6 +122,7 @@ class _Calculation:
     sign: str
     left: _Operand | None
     right: _Operand | None
+    is_sorted: bool
 
 
 @dataclass(slots=True)
@@ -149,12 +150,18 @@ class _Look:
         return self.are_dates[place] and read_date(text.strip()) is not None
 
 
-def find_date_in_a_calculation(db: sqlite3.Connection, finding: Finding) -> str:
+def find_date_in_a_calculation(
+    db: sqlite3.Connection,
+    _other: sqlite3.Connection,
+    finding: Finding,
+    limit: Callable[[], object],
+) -> str:
     """Return what to change if a question calculates with dates or times, or an empty text.
 
     Args:
         db: The database with the tables.
         finding: The question.
+        limit: Limits how long this can take.
 
     Raises:
         sqlite3.Error: If that takes too long.
@@ -180,6 +187,7 @@ def find_date_in_a_calculation(db: sqlite3.Connection, finding: Finding) -> str:
         return ""
     look = _Look(_find_dates(finding, dates, asked))
     db.create_function("look_at_date", 2, look.note, deterministic=True)
+    limit()
     try:
         for _row in db.execute(put_around(sql, asked, "look_at_date")):
             pass
@@ -196,7 +204,10 @@ def find_date_in_a_calculation(db: sqlite3.Connection, finding: Finding) -> str:
         reads_a_date = look.are_dates.get(place) and _READS_A_DATE.fullmatch(text)
         return _Operand(text, value, place in look.dates, bool(reads_a_date and value is None))
 
-    found = (_Calculation(each.sign, read(each.left), read(each.right)) for each in operations)
+    found = (
+        _Calculation(each.sign, read(each.left), read(each.right), each.is_sorted)
+        for each in operations
+    )
     return next(filter(None, map(_explain, found)), "")
 
 
@@ -250,7 +261,7 @@ def _advise(operation: _Calculation, date: _Operand) -> str:
     sign, name = operation.sign, date.name
     if _MONTH.fullmatch(str(date.value)):
         return _MONTHS
-    if sign == "-" and not operation.left:
+    if operation.is_sorted:
         return _BACKWARDS.format(date=name)
     if advice := _advise_for_two(operation, date):
         return advice

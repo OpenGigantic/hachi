@@ -33,9 +33,18 @@ def stop_the_clock(sql: str, now: datetime) -> str:
     return "".join([*parts, sql[done:]])
 
 
+def name_the_clock(text: str, now: datetime) -> str:
+    """Return a text about such a question, with ``'now'`` for the time that it took."""
+    return text.replace(_write_moment(now), "'now'")
+
+
+def _write_moment(now: datetime) -> str:
+    return f"'{now:%Y-%m-%d %H:%M:%S.%f}'"
+
+
 def _find_clocks(sql: str, now: datetime) -> Iterator[tuple[int, int, str]]:
     """Yield where a question asks for the time, and what to write there."""
-    moment = f"'{now:%Y-%m-%d %H:%M:%S.%f}'"
+    moment = _write_moment(now)
     for each in read_quoted_texts(sql):
         reads_a_time = each.inside in _READS_A_TIME or each.inside in ("strftime", "timediff")
         if reads_a_time and each.text.lower() == "now":

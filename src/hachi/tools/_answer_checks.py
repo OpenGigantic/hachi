@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from hachi.tools._clock_questions import find_misread_clocks, find_misread_lengths
 from hachi.tools._cut_dates import find_cut_dates
+from hachi.tools._date_calculations import find_date_in_a_calculation
 from hachi.tools._date_questions import find_misread_dates
 from hachi.tools._dates_for_sqlite import find_unread_dates
 from hachi.tools._dropped_rests import find_dropped_rests
@@ -23,6 +24,7 @@ from hachi.tools._words_among_dates import find_words_among_dates
 from hachi.tools._words_for_no_value import find_words_for_no_value
 
 CHECKS = (
+    find_date_in_a_calculation,
     find_misread_clocks,
     find_misread_lengths,
     find_lost_orders,

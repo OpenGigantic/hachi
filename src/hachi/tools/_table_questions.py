@@ -32,7 +32,7 @@ from hachi.tools._misread_amounts import keeps_units_apart
 from hachi.tools._pointed_clocks import find_times_in_numbers
 from hachi.tools._question_mistakes import ASK_FOR_LESS, LINES, find_mistake
 from hachi.tools._select_items import write_backticks
-from hachi.tools._stopped_clock import stop_the_clock
+from hachi.tools._stopped_clock import name_the_clock, stop_the_clock
 from hachi.tools._text_functions import add_text_functions
 from hachi.tools._unit_sums import only_adds_up
 
@@ -424,8 +424,10 @@ class _Desk:
 
     def compare_answers(self, finding: Finding) -> str:
         """Return what to change if SQLite compares amounts or dates letter by letter."""
-        finding = replace(finding, sql=stop_the_clock(finding.sql, datetime.now(UTC)))
-        return next(filter(None, (self._compare(finding, find) for find in CHECKS)), "")
+        now = datetime.now(UTC)
+        finding = replace(finding, sql=stop_the_clock(finding.sql, now))
+        found = next(filter(None, (self._compare(finding, find) for find in CHECKS)), "")
+        return name_the_clock(found, now)
 
     def _compare(self, finding: Finding, find: Check) -> str:
         """Return what one of the checks finds, or nothing if it takes too long.

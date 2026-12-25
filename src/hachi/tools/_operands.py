@@ -21,6 +21,10 @@ _NO_VALUE = frozenset(
 )
 
 
+_ALSO_NAMES = frozenset({"end", "offset", "filter", "over", "rows", "range", "groups", "partition"})
+_ENDS_AN_ORDER = _NO_VALUE - {"case", "when", "then", "else", "end", "null"}
+
+
 @dataclass(frozen=True, slots=True)
 class Operation:
     """A calculation in a question.
@@ -29,11 +33,13 @@ class Operation:
         sign: The sign, or the function that adds up the rows, in lower case.
         left: Where the value in front of the sign is, or the one in the function.
         right: Where the value behind the sign is.
+        is_sorted: Whether it is what ``ORDER BY`` sorts by, as in ``ORDER BY -age``.
     """
 
     sign: str
     left: tuple[int, int] | None
     right: tuple[int, int] | None
+    is_sorted: bool = False
 
 
 def find_operations(sql: str) -> Iterator[Operation]:
@@ -42,7 +48,7 @@ def find_operations(sql: str) -> Iterator[Operation]:
     In ``a - b * c``, these are a and b, and b and c.
     """
     found = [word for word in WORD.finditer(sql) if not word[0].startswith(("--", "/*"))]
-    words = ["", *(word[0].lower() for word in found), "", ""]
+    words = _mark_names(["", *(word[0].lower() for word in found), "", ""])
 
     def show(first: int | None, last: int | None) -> tuple[int, int] | None:
         return (found[first - 1].start(), found[last - 1].end()) if first and last else None
@@ -51,7 +57,8 @@ def find_operations(sql: str) -> Iterator[Operation]:
         if word in _SIGNS and words[place + 1] != ">":  # -> takes a value out of JSON.
             first, last = _find_start(words, place - 1), _find_end(words, place + 1)
             if last and (first or word == "-"):  # +x is x, also for a text.
-                yield Operation(word, show(first, place - 1), show(place + 1, last))
+                is_sorted = not first and _is_sorted(words, place)
+                yield Operation(word, show(first, place - 1), show(place + 1, last), is_sorted)
         elif word in _ADDS_ROWS and words[place + 1] == "(":
             first = place + 2 + (words[place + 2] == "distinct")
             last = _find_partner(words, place + 1, 1) - 1
@@ -77,6 +84,30 @@ def put_around(sql: str, spans: Mapping[tuple[int, int], int], function: str) ->
         parts += [sql[done:at], text]
         done = at
     return "".join([*parts, sql[done:]])
+
+
+def _mark_names(words: list[str]) -> list[str]:
+    """Return the words of a question, with quotes around names such as ``end`` in ``end - 5``.
+
+    SQLite takes such a word for a name where a value has to begin. ``CASE ... END``,
+    ``LIMIT 5 OFFSET 2``, and ``SUM(x) OVER w`` have it behind a value.
+    """
+    for place, word in enumerate(words):
+        before = words[place - 1] if place else ""
+        if word in _ALSO_NAMES and before != ")" and not _is_a_value(before) and before != "end":
+            words[place] = word if words[place + 1] == "by" else f'"{word}"'
+    return words
+
+
+def _is_sorted(words: Sequence[str], place: int) -> bool:
+    """Return whether the term of an ``ORDER BY`` begins at *place*."""
+    depth, last = 0, place - 1
+    if words[last] not in {"by", ","}:
+        return False
+    while last > 1 and depth >= 0 and (depth or words[last] not in _ENDS_AN_ORDER):
+        depth += (words[last] == ")") - (words[last] == "(")
+        last -= 1
+    return words[last - 1 : last + 1] == ["order", "by"]
 
 
 def _is_a_value(word: str) -> bool:
