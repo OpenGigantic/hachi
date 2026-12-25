@@ -3815,6 +3815,14 @@ for (const logo of logos) {
 - Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
 - Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
+### BB-370: Gateway SSE streams busy-polled every 50 ms and passive tab disconnects interrupted running turns
+
+- Symptom: `session_event_stream` and `stream_chat_turn` spawned background 50 ms `asyncio.sleep(0.05)` loops even when idle, `session_event_stream` slept for the full `poll_interval` without waking on `EventBus` publishes, `GET /sessions/{session_id}/stream` cancelled the active agent turn whenever a browser tab closed or reconnected, and `session_event_stream` called synchronous `control_plane.interrupt` directly on the event loop thread.
+- Root cause: `_poll_trigger` in `src/hachi/gateway/session_stream.py` and `_sse_trigger` in `src/hachi/gateway/openai_chat.py` signaled an `asyncio.Event` on a 50 ms timer instead of subscribing to `ProcessSharedServices.event_bus`, and `session_event_stream` coupled disconnect handling to unconditional synchronous `control_plane.interrupt(session_id)`.
+- Fix: added `EventBusWakeSignal` in `src/hachi/gateway/_stream_wake.py` to bridge `EventBus.publish` into `asyncio.Event` with automatic unsubscribe on stream exit; replaced the 50 ms timer tasks in `src/hachi/gateway/session_stream.py` and `src/hachi/gateway/openai_chat.py` with `EventBusWakeSignal` (plus immediate `turn_done` wakeup in `stream_chat_turn`); added `StreamWindow.interrupt_on_disconnect` (default `True`, set to `False` in `src/hachi/gateway/routes/sessions.py`); and offloaded `control_plane.interrupt` via `anyio.to_thread.run_sync`.
+- Avoid: don't drive SSE streams with fixed 50 ms sleep loops when `ProcessSharedServices.event_bus` is available, don't cancel active session turns on passive `GET /sessions/{id}/stream` tab disconnects (use `POST /sessions/{id}/interrupt`), and don't call `control_plane.interrupt` directly on the asyncio event loop.
+- Locked by: `tests/test_sse_eventbus_push_and_disconnect.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

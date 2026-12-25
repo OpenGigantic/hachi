@@ -17,9 +17,13 @@ from typing import Any
 import anyio
 from fastapi import Request
 
+from hachi.gateway._stream_wake import EventBusWakeSignal
 from hachi.gateway.control_plane import GatewayControlPlane, GatewayProtocolError
 
 _logger = logging.getLogger(__name__)
+_PUSH_FALLBACK_INTERVAL = 0.5
+_NO_BUS_FALLBACK_INTERVAL = 0.05
+_EVENT_BATCH_LIMIT = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,8 +106,10 @@ async def stream_chat_turn(
     # OpenAI streaming: role chunk first, then content deltas.
     yield _chunk(turn, {"role": "assistant"}, None)
 
-    # Run the full agent turn in a background task.
+    # Run the full agent turn in a background task and wake via EventBus push
+    # (BB-370) plus an immediate signal when the turn finishes.
     turn_done: asyncio.Event = asyncio.Event()
+    wake = EventBusWakeSignal(session_id=session_id, name=f"sse-openai-{session_id}")
 
     async def _run_turn() -> None:
         try:
@@ -112,35 +118,26 @@ async def stream_chat_turn(
             )
         finally:
             turn_done.set()
+            wake.signal()
 
     turn_task: asyncio.Task[None] = asyncio.create_task(_run_turn())
-    # Event-driven wake instead of a fixed 0.05 s busy-poll.
-    _sse_wake = asyncio.Event()
-    _sse_wake.set()  # fire immediately on first iteration
-
-    async def _sse_trigger() -> None:
-        while True:
-            await asyncio.sleep(0.05)
-            _sse_wake.set()
-
-    _sse_trigger_task: asyncio.Task[None] = asyncio.create_task(_sse_trigger())
+    fallback_interval = _PUSH_FALLBACK_INTERVAL if wake.subscribed else _NO_BUS_FALLBACK_INTERVAL
     try:
         while True:
-            await _sse_wake.wait()
-            _sse_wake.clear()
-
             if await request.is_disconnected():
                 turn_task.cancel()
                 # Cancel the worker thread as well as the coroutine.
                 await anyio.to_thread.run_sync(control_plane.interrupt, session_id)
                 return
 
+            wake.reset()
+            done_before_read = turn_done.is_set()
             batch = await anyio.to_thread.run_sync(
                 functools.partial(
                     control_plane.read_session_events,
                     session_id=session_id,
                     after=cursor,
-                    limit=200,
+                    limit=_EVENT_BATCH_LIMIT,
                 )
             )
             events = batch.get("events", [])
@@ -151,10 +148,13 @@ async def stream_chat_turn(
                 if chunk is not None:
                     yield chunk
 
-            if turn_done.is_set() and not events:
+            if done_before_read and not events:
                 break
+
+            if len(events) < _EVENT_BATCH_LIMIT and not turn_done.is_set():
+                await wake.wait(fallback_interval)
     finally:
-        await _cancel_and_wait(_sse_trigger_task)
+        wake.close()
         if not turn_task.done():
             await _cancel_and_wait(turn_task)
         await _close_ephemeral_session(control_plane, session_id)
