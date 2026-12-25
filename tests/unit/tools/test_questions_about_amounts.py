@@ -609,6 +609,9 @@ def test_the_advice_for_a_column_named_like_an_sql_word_works(ask: Ask, name: st
         "SELECT SUM(price) FROM data",
         "SELECT SUM(to_number(price)) FROM data",
         "SELECT SUM(REPLACE(REPLACE(REPLACE(price, '$', ''), ' €', ''), ',', '')) FROM data",
+        "SELECT SUM(to_number(REPLACE(REPLACE(REPLACE(price, '$', ''), '€', ''), ',', ''))) "
+        'AS total FROM "data.csv"',
+        "SELECT SUM(to_number(REPLACE(REPLACE(price, '$', ''), '€', ''))) AS total FROM data.csv",
     ],
 )
 def test_a_total_of_two_currencies_is_answered_with_a_question_that_works(
