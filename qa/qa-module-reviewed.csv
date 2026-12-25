@@ -687,3 +687,4 @@ tests/unit/tools/test_dates_without_a_name.py,Files & Workspace
 tests/unit/tools/test_words_among_dates.py,Files & Workspace
 tests/unit/tools/test_empty_cells_first.py,Files & Workspace
 tests/unit/tools/test_words_for_no_value.py,Files & Workspace
+tests/unit/tools/test_units_of_many_languages.py,Files & Workspace

@@ -29,16 +29,27 @@ class Unit(NamedTuple):
 
 # The first spelling is the name. The sizes are those of the smallest unit of the kind.
 _MEASURES: dict[str, dict[str, float]] = {
-    "mass": {"mg": 1, "g gram grams": 1e3, "kg kilo kilos": 1e6, "t": 1e9}
-    | {"oz": 28_349.523125, "lb lbs": 453_592.37},
-    "length": {"mm": 1, "cm": 10, "m": 1e3, "km": 1e6}
-    | {"ft": 304.8, "yd": 914.4, "mi mile miles": 1_609_344},
-    "area": {"cm²": 1, "m² sqm": 1e4, "ha": 1e8, "km²": 1e10},
-    "volume": {"ml": 1, "cl": 10, "l L": 1e3},
-    "time": {"ms": 1, "s sec secs second seconds": 1e3, "min mins minute minutes Minuten": 6e4}
-    | {"h hr hrs hour hours Std Stunde Stunden": 3.6e6, "days day Tage Tag": 8.64e7}
-    | {"weeks week Wochen Woche": 6.048e8},
-    "calendar": {"months month Monate Monat": 1, "years year yrs yr Jahre Jahr": 12},
+    "mass": {"mg": 1, "g gram grams gr grs gms Gramm": 1e3, "kg kgs kilo kilos": 1e6}
+    | {"t Tonne Tonnen tonne tonnes": 1e9, "oz": 28_349.523125, "lb lbs": 453_592.37},
+    "length": {"mm": 1, "cm": 10, "m mtr mts": 1e3, "km kms": 1e6}
+    | {"in inch inches": 25.4, "ft": 304.8, "yd": 914.4, "mi mile miles": 1_609_344},
+    "area": {"cm²": 1, "m² sqm qm mq kvm": 1e4, "ha": 1e8, "km²": 1e10},
+    "volume": {"ml": 1, "cl": 10, "dl": 100, "l L ltr ltrs lt lts Liter": 1e3}
+    | {"liter liters litre litres litro litros litri": 1e3, "m³ cbm": 1e6},
+    "time": {"ms": 1}
+    | {"s sec secs second seconds sek Sekunden seg segundos secondi secondes sn": 1e3}
+    | {"min mins minute minutes Minuten minut minuter minuti minuto minutos minuty": 6e4}
+    | {"dk dakika menit perc": 6e4, "h hr hrs hour hours Std Stunde Stunden hs hora horas": 3.6e6}
+    | {"heure heures ora ore uur uren tim timme timmar timer tunti tuntia hod hodin": 3.6e6}
+    | {"godz godziny godzin óra saat sa jam": 3.6e6, "days day Tage Tag jour jours": 8.64e7}
+    | {"día días dia dias gg giorno giorni dag dagen dagar dage dager": 8.64e7}
+    | {"dni dní gün hari zile": 8.64e7, "weeks week wk wks Wochen Woche weken": 6.048e8}
+    | {"semana semanas semaine semaines settimana settimane vecka veckor uke uker": 6.048e8}
+    | {"tydz tygodnie hafta minggu": 6.048e8},
+    "calendar": {"months month mo mos mth mths Monate Monat mois mes meses mese mesi": 1.0}
+    | {"maand maanden mnd månad månader måned måneder mies ay bulan": 1}
+    | {"years year yrs yr Jahre Jahr ans an año años ano anos anno anni jaar": 12}
+    | {"år lat rok y\u0131l tahun": 12},
     "speed": {"km/h kmh kph": 1, "mph": 1.609344, "m/s": 3.6},
     "energy": {"Wh": 1, "kWh": 1e3, "MWh": 1e6},
     "food": {"kJ": 1, "kcal": 4.184},
@@ -46,12 +57,40 @@ _MEASURES: dict[str, dict[str, float]] = {
     "data": {"B": 1, "bytes byte Byte Bytes": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12},
 }
 # None of these can be converted into another one.
-_OTHERS = ("°C", "°F", "%", "pcs pc piece pieces", "Stück Stk", "items item", "units unit")
-_COUNTS = ("people person persons", "points point pts", "pages page")
+_OTHERS = (
+    *("°C", "°F", "%", "x", "ton tons", "people person persons", "points point pts"),
+    *("pages page", "items item", "units unit", "pcs pc pce pces piece pieces", "Stück Stk Stck"),
+    *("st stuks stks styck", "szt sztuk sztuki", "ks kus kusy", "kom", "db darab", "buc bucăți"),
+    *("adet tane", "uds ud unidades unidad unids", "pzas pza pzs pieza piezas", "pz pezzi pezzo"),
+    *("un unités unité", "pièces pièce", "kpl", "buah pcs", "boxes box bx", "ctn ctns cartons"),
+    *("Kartons Karton Ktn", "Kisten Kiste", "cajas caja", "caixas caixa", "scatole scatola"),
+    *("koli", "kutu", "bottles bottle btl btls", "Flaschen Flasche Fl", "bouteilles bouteille"),
+    *("botellas botella", "garrafas garrafa", "bottiglie bottiglia", "flessen fles"),
+    *("flaskor flaska flasker flaske", "butelki butelka butelek", "packs pack pkt pkts pk"),
+    *("Packungen Packung Pck", "paquets paquet", "paquetes paquete", "rolls roll"),
+    *("Rollen Rolle", "bags bag", "Säcke Sack", "sacs sac", "pairs pair prs", "Paar", "sets set"),
+    *("cans can", "Dosen Dose", "pallets pallet", "Paletten Palette Pal", "dozen doz"),
+    *("Personen Person Pers", "personnes personne", "personas persona", "pessoas pessoa"),
+    *("persone", "pers personen personer", "os osób osoby", "kişi", "pax", "seats seat"),
+    *("Plätze Platz", "places place", "plazas plaza", "lugares lugar", "posti posto"),
+    *("platser plats pladser", "plaatsen", "nights night", "Nächte Nacht", "nuits nuit"),
+    *("noches noche", "noites noite", "notti notte", "nachten nacht", "nätter natt", "nætter"),
+    *("tickets ticket", "sessions session", "copies copy", "guests guest"),
+)
+_OTHER_SCRIPTS: dict[str, dict[str, float]] = {
+    "time": {"分 분 мин": 6e4, "時間 小时 시간 час": 3.6e6, "日 天 일 дн дней": 8.64e7}
+    | {"週間 周 주 нед": 6.048e8},
+    "calendar": {"ヶ月 か月 个月 個月 개월 мес": 1, "年 년 год лет": 12},
+    "mass": {"克": 1e3, "кг 公斤 千克": 1e6, "т 吨 トン": 1e9},
+    "volume": {"мл 毫升": 1, "л 升": 1e3},
+    "length": {"см 厘米": 10, "м 米": 1e3, "км 公里": 1e6},
+}
+_COUNTS = ("шт", *"個个本枚件台箱瓶袋人名泊席개명박병")
 _CURRENCIES = (
     *("€ EUR EURO EUROS", "$ USD US$", "₹ INR RS", "£ GBP", "CHF FR SFR", "¥", "JPY 円", "KR"),
     *("CNY 元 RMB", "CZK KČ", "PLN ZŁ", "BRL R$", "AUD A$ AU$", "CAD C$ CA$", "NZD NZ$", "HKD HK$"),
-    *("SGD S$", "MXN MX$", "MYR RM", "IDR RP", "RON LEI"),
+    *("SGD S$", "MXN MX$", "MYR RM", "IDR RP", "RON LEI", "TRY TL ₺", "R ZAR", "KRW ₩ 원"),
+    *("RUB ₽ РУБ", "UAH ₴ ГРН", "BGN ЛВ", "VND ₫", "XOF FCFA CFA", "PESOS", "REAIS"),
 )
 # Some of these are words too, so they only count in capitals.
 _CODES = frozenset(
@@ -59,15 +98,19 @@ _CODES = frozenset(
     | {"SAR", "QAR", "KWD", "EGP", "ZAR", "NGN", "KES", "GHS", "MAD", "ARS", "CLP"}
     | {"COP", "PEN", "KRW", "TWD", "THB", "PHP", "VND", "PKR", "BDT", "LKR", "NPR"}
     | {"AUD", "CAD", "NZD", "HKD", "SGD", "MXN", "MYR", "IDR", "RON", "BRL", "PLN"}
-    | {"CZK"}
+    | {"CZK", "TL", "R", "XOF"}
 )
-_NEEDS_ITS_CASE = frozenset({"mg", "ms", "mw"})  # An M is a million, and an m a thousandth.
+# An M is a million, and an m a thousandth. The others are words or names, too.
+_NEEDS_ITS_CASE = frozenset(
+    {"mg", "ms", "mw", "an", "ay", "bag", "box", "can", "dia", "in", "lat", "mes", "ora", "ore"}
+    | {"os", "set", "tim", "un"}
+)
 _LONGEST_IN_ANY_CASE = 3
 
 
 def _list_units() -> dict[str, Unit]:
     units = {}
-    for kind, names in _MEASURES.items():
+    for kind, names in (*_MEASURES.items(), *_OTHER_SCRIPTS.items()):
         for spellings, size in names.items():
             unit = Unit(spellings.split()[0], kind, size)
             units.update(dict.fromkeys(spellings.split(), unit))
@@ -104,9 +147,10 @@ def find_currency(text: str) -> Unit | None:
 @lru_cache(maxsize=1_000)
 def find_unit(text: str) -> Unit | None:
     """Return the unit or the currency that a text names, or None if it isn't a known one."""
+    text = text.removesuffix(".")
     if text in _UNITS:
         return _UNITS[text]
     # KG and Kg are kg, but "48 Hours" is a title.
     is_plain = len(text) > 1 and (len(text) <= _LONGEST_IN_ANY_CASE or text.isupper())
-    folded = _IN_ANY_CASE.get(text.lower()) if is_plain else None
+    folded = _IN_ANY_CASE.get(text.lower()) if is_plain and text not in _CODES else None
     return folded or find_currency(text)

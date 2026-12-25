@@ -9820,3 +9820,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Test with files and questions that somebody else wrote, and with a model that answers in words.
   My own questions never asked for what is missing.
 - Locked by: `test_a_word_for_no_value_is_not_overlooked` and `test_the_words_among_sizes_are_values` in `tests/unit/tools/test_words_for_no_value.py`.
+
+### BB-931: The average of invoices in TL was 12.56 instead of 12,559
+
+- Symptom: In 27 of 160 columns of numbers that a model invented, `query_file` didn't know the unit: TL, R, 1.200:-, Fl., pzas, uds, gg, dk.
+  SQLite read `12.450,00 TL` as 12.45, and nothing in the answer said so.
+- Root cause: The list of units was English and German, with a few currencies.
+- Fix: The list has the units of time, weight, and volume and the words for pieces, boxes, bottles, people, and nights in the most frequent languages, as people write them.
+  `R1`, `R2`, and `R12` stay names, but `R 500,00` and `R1200` are amounts in rand.
+- Avoid: Collect such a list from texts that others write, and count what is missing.
+  Look at each short spelling for a second meaning: SEK is no second, and Box can be a name.
+- Locked by: `test_the_amounts_of_many_languages_are_read` and `test_names_with_a_number_stay_texts` in `tests/unit/tools/test_units_of_many_languages.py`.

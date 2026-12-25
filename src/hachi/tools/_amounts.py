@@ -36,16 +36,17 @@ NUMBER = re.compile(
 _SIDES = frozenset({"CR", "DR"})  # They say whether the amount was received or paid.
 # People also write the apostrophe of 1'200 as U+2019, and a minus as U+2212.
 _AMOUNT_SIGNS = re.compile(r"[0-9.,'\u2019%+()\-\u2212\s]")
-_MEASURED = re.compile(
-    r"[-+\u2212]?\s?[0-9][0-9.,'\u2019\s]*(?P<unit>[^0-9\s.,()'\u2019+-][^0-9\s()]*)"
+_MEASURED = re.compile(  # 21st is a place.
+    r"(?![0-9]*1st$)[-+\u2212]?\s?[0-9][0-9.,'\u2019\s]*(?P<unit>[^0-9\s.,()'\u2019+-][^0-9\s()]*)"
 )
 _PARTS = re.compile(r"(?P<before>[^0-9]*)(?P<number>[0-9][0-9.,'\u2019\s]*)(?P<after>[^0-9]*)")
 _IN_BRACKETS = re.compile(r"([^0-9()]*)\(([^()]*[0-9][^()]*)\)([^0-9()]*)")  # $ (300.00)
 _WITHOUT_CENTS = re.compile(r"(?<=[.,])[-\u2212\u2013]{1,2}(?=[^0-9]*$)")
-_END_IN_INDIA = re.compile(r"(?<=[0-9])\s?/-+$")
+_WITHOUT_CENTS_AT_ALL = re.compile(r"(?<=[0-9])\s?(?:/-+|:-)$")  # In India and in Sweden.
 _TWO_DECIMALS = re.compile(r"[.,][0-9]{1,2}$")
 _MOST_DIGITS = 15  # Of more, a number loses the last ones, so two ids would be the same.
 _CODE = re.compile(r"\+?0[0-9]|[0-9]+-$|.*\+$")  # A phone number, 2- as a grade, and 18+.
+_ROOM = re.compile(r"R[0-9]{1,3}")  # Or a route or a result, but R1200 is an amount in rand.
 _THREE_DIGITS = re.compile(r"[.,][0-9]{3}(?![0-9])")
 _NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
 _WRONG_SIGN = (
@@ -78,7 +79,7 @@ def is_amount(cell: str) -> bool:
 
 def _write_cents(cell: str) -> str:
     """Return ``1.200,00`` for ``1.200,-``, 1,200 for ``1,200/-``, and other texts as they are."""
-    return _END_IN_INDIA.sub("", _WITHOUT_CENTS.sub("00", cell))
+    return _WITHOUT_CENTS_AT_ALL.sub("", _WITHOUT_CENTS.sub("00", cell))
 
 
 def find_unit_of(amount: str) -> Unit | None:
@@ -189,6 +190,7 @@ class AmountFinder:
         has_codes: Whether some are a name, such as ``0170 12345`` and ``18+``, or a list. ``1,2``
             and ``1,20`` are different lists, but the same amount.
         example: The first one that can be read in two ways.
+        rooms: How many are like ``R12``, which can be a name.
         below_zero: The first one that is below zero without a minus before it, such as ``(300)``.
         smallest_share: The one of those with ``%`` that is nearest to 0, but not 0.
     """
@@ -206,6 +208,7 @@ class AmountFinder:
     shortened: dict[str, str] = field(default_factory=dict)
     has_codes: bool = False
     example: str = ""
+    rooms: int = 0
     below_zero: str = ""
     smallest_share: str = ""
     _smallest: float = math.inf
@@ -223,6 +226,7 @@ class AmountFinder:
             self.open_clock = self.open_clock or (cell if whole.is_open else "")
         unit = find_unit_of(cell)
         self.units[unit] += 1
+        self.rooms += bool(_ROOM.fullmatch(cell))
         self.has_codes = self.has_codes or (":" not in cell and bool(_CODE.match(cell)))
         if unit is None and len(self.shortened) < _MOST_KEPT and _TWO_DECIMALS.search(cell):
             self.has_codes |= self.shortened.setdefault(cell.removesuffix("0"), cell) != cell
@@ -264,7 +268,8 @@ class AmountFinder:
     def is_named_only(self) -> bool:
         """Whether its amounts are names, such as the room 12 B, or a ratio, such as 21:15."""
         # Beside 3 MB, a B is a byte.
-        return self.has_ratios or [unit.name for unit in self.known_units] == ["B"]
+        are_rooms = 0 < self.rooms == sum(self.units.values()) - self.units[None]
+        return self.has_ratios or are_rooms or [each.name for each in self.known_units] == ["B"]
 
     @property
     def mixes_measures(self) -> bool:

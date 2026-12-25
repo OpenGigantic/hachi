@@ -337,7 +337,7 @@ def test_an_amount_that_can_be_read_in_two_ways_is_not_guessed(ask: Ask) -> None
     assert ask(table, "SELECT SUM(to_number(price, ',')) FROM data") == "2150"
     assert ask(table, "SELECT SUM(to_number(price, '.')) FROM data") == "951.2"
     assert "before the decimals, '.' or ','" in ask(
-        table, "SELECT SUM(to_number(price, 'x')) FROM data"
+        table, "SELECT SUM(to_number(price, 'q')) FROM data"
     )
 
 
