@@ -10660,3 +10660,10 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A bracket that begins with `SELECT` is no list.
 - Avoid: A check that fails is a bug of its own, so a test of a check looks at the log, too.
 - Locked by: `tests/unit/tools/test_spellings_in_inner_questions.py`.
+### BB-1007: The advice about spellings was refused itself
+
+- Symptom: If a file had a city in eight spellings, the advice listed six of them, and the question with these six was refused again.
+- Root cause: The advice was cut to the same length as the list that shows what was found.
+- Fix: The advice has every spelling, and the list in front of it says how many more there are.
+- Avoid: Follow every advice literally in a test, also with more cases than it shows.
+- Locked by: `test_advice_has_every_spelling` in `tests/unit/tools/test_advice_for_spellings.py`.

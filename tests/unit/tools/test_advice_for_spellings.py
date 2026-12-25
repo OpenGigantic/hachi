@@ -68,3 +68,27 @@ def test_a_spelling_that_changes_nothing_is_not_mentioned(ask: Ask) -> None:
     others = "SELECT COUNT(*) FROM data WHERE city IS NOT 'Paris' AND id <> 2"
 
     assert ask(_CITIES, others) == "3"
+
+
+_YORKS = ["NEW YORK", "NEw York", "NeW York", "New York", "New york", "nEW YORK", "new York"]
+
+
+@pytest.mark.parametrize(
+    ("condition", "advice", "better", "rows"),
+    [
+        ("= 'new york'", "use city IN ('new york', {})", "IN ('new york', {})", "8"),
+        ("<> 'new york'", "use city NOT IN ('new york', {})", "NOT IN ('new york', {})", "1"),
+        ("IN ('new york')", "add {} to the list", "IN ('new york', {})", "8"),
+        ("= 'NEW york'", "Use city IN ({}, 'new york')", "IN ({}, 'new york')", "8"),
+    ],
+)
+def test_advice_has_every_spelling(
+    ask: Ask, condition: str, advice: str, better: str, rows: str
+) -> None:
+    """BB-1007: it had six of them, so the question was refused again for the others."""
+    table = "city,n\n" + "".join(f"{city},1\n" for city in [*_YORKS, "new york", "Rome"])
+    sql = "SELECT COUNT(*) FROM data WHERE city "
+    listed = ", ".join(f"'{city}'" for city in _YORKS)
+
+    assert advice.format(listed) in ask(table, sql + condition)
+    assert ask(table, sql + better.format(listed)) == rows

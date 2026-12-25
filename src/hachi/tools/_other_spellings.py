@@ -194,17 +194,19 @@ def _find_others(db: sqlite3.Connection, sql: str, each: QuotedText, cells: _Cel
     if not others or not _changes_the_answer(db, sql, each, others, is_there=is_there):
         return ""
     name, text = cells.name, _write(each.text)
-    shown = ", ".join(map(_write, others[:_MOST_SHOWN]))
+    listed = ", ".join(map(_write, others))
+    more = f", and {len(others) - _MOST_SHOWN} more" if len(others) > _MOST_SHOWN else ""
+    shown = ", ".join(map(_write, others[:_MOST_SHOWN])) + more
     write = partial(_write_condition, name, _read_sign(sql, each))
     if is_there:
         advice, only = f"use {write([each.text, *others])}", f"use {write([each.text])}"
         if each.inside == "in":
-            advice, only = f"add {shown} to the list", "write it there as " + text
+            advice, only = f"add {listed} to the list", "write it there as " + text
         only += " COLLATE BINARY"
         return _ARE_MORE.format(name=name, text=text, others=shown, advice=advice, only=only)
     advice = f"Use {write(others)}"
     if each.inside == "in":
-        advice = f"Write {shown} in the list in place of it"
+        advice = f"Write {listed} in the list in place of it"
     return _IS_ANOTHER.format(name=name, text=text, others=shown, advice=advice)
 
 
@@ -218,7 +220,7 @@ def _read_sign(sql: str, each: QuotedText) -> str:
 
 def _write_condition(name: str, sign: str, texts: list[str]) -> str:
     """Return a condition for several texts that treats empty cells as the question does."""
-    shown = [_write(text) for text in texts[:_MOST_SHOWN]]
+    shown = [_write(text) for text in texts]
     if len(shown) == 1:
         return f"{name} {sign} {shown[0]}"
     if sign == "IS NOT":
