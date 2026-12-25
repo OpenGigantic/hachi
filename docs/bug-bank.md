@@ -10964,3 +10964,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: That only holds for other comparisons of the same two columns, such as `winner <> home`, and not for `CASE` with a value.
 - Avoid: What one part of a question says about a column needn't hold for the next one.
 - Locked by: `test_a_case_with_a_value_still_compares_the_letters`.
+
+
+### BB-1047: A wage of 11.30 became 11.5 under a new name
+
+- Symptom: With `Lohn AS rate`, `rate >= 11.30` was refused with the advice to write 11.5, which leaves out a wage of 11.30.
+- Root cause: The check for numbers beside hours knows the columns without times by their names, and `rate` isn't one.
+- Fix: A new name counts as one of them if no column of times is in it.
+- Avoid: What a check knows about a column has to hold for its new names, too.
+- Locked by: `test_a_wage_under_a_new_name_is_no_time`.

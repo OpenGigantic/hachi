@@ -291,7 +291,7 @@ class _Times:
         examples: A cell of each column, by its name.
         hours: What ``to_number(..., 'h:mm')`` gives for the times, with their columns.
         mistake: What to change in a time that the question compares with them.
-        others: The columns without times.
+        others: The columns without times, and the new names for them.
     """
 
     clocks: list[Column]
@@ -309,7 +309,10 @@ class _Times:
         columns = [each for table in self.finding.used_tables for each in table.columns]
         times = {clock.name.lower() for clock in self.clocks}
         names = {column.name.lower() for column in columns}
-        self.others = names - times - read_new_names(self.finding.sql).keys()
+        new_names = read_new_names(self.finding.sql).keys()
+        meanings = find_meanings(self.finding, self.clocks)
+        self.others = {name for name in new_names if not meanings.get(name)}
+        self.others |= names - times - new_names
 
     def find_change(self, column: Column) -> Change | None:
         """Return how to write the cells of a column, or None if it stays as it is."""

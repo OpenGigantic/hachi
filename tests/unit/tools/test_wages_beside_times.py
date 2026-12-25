@@ -45,3 +45,16 @@ def test_a_wage_is_no_time(ask: Ask, sql: str, rows: str) -> None:
 )
 def test_a_time_beside_wages_is_still_one(ask: Ask, sql: str) -> None:
     assert "to_number gives hours for the times in Beginn" in ask(_SHIFTS, sql)
+
+
+@pytest.mark.parametrize("wage", ["Lohn", "to_number(Lohn)"])
+def test_a_wage_under_a_new_name_is_no_time(ask: Ask, wage: str) -> None:
+    """BB-1047: the advice for 11.30 was to write 11.5, which leaves out a wage of 11.30."""
+    table = _SHIFTS.replace("13.25", "11.30")
+    sql = (
+        f"WITH t AS (SELECT Name, to_number(Beginn) AS s, {wage} AS rate FROM data) "
+        "SELECT Name FROM t WHERE {}"
+    )
+
+    assert ask(table, sql.format("s < 11 AND rate >= 11.30")) == "Ben / Cem / Dora"
+    assert "Write 7.5" in ask(table, sql.format("s = 7.30 AND rate > 11"))
