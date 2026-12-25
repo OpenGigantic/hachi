@@ -204,19 +204,18 @@ class AmountFinder:
         kinds = {unit.kind for unit in self.known_units}
         return len(kinds) > 1 and not all(unit.is_money for unit in self.known_units)
 
-    def find_decimal(self, separator: str) -> Sign | None:
+    def find_decimal(self, usual: Sign | None) -> Sign | None:
         """Return the sign before the decimals, or None if the amounts don't tell.
 
         Args:
-            separator: What is between two cells. A file with semicolons comes from a country
-                that writes 1,5 and 1.200.
+            usual: The one that such a file mostly has, or None if that isn't known.
         """
         if self.only_point or self.only_comma:
             both = self.only_point and self.only_comma
             return None if both else "." if self.only_point else ","
-        if self.with_comma and not self.with_point and separator != ";":
+        if self.with_comma and not self.with_point and usual == ".":
             return "."
-        return "," if self.with_point and not self.with_comma and separator == ";" else None
+        return "," if self.with_point and not self.with_comma and usual == "," else None
 
     @property
     def is_unclear(self) -> bool:

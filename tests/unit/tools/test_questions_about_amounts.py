@@ -532,3 +532,26 @@ def test_a_comparison_does_not_hide_the_amounts_behind_it(ask: Ask) -> None:
     table = 'price,fee\n900 €,"1,200.00"\n950 €,"2,400.00"\n'
 
     assert "'1,200.00' as a number" in ask(table, "SELECT SUM(fee) FROM data WHERE price < 990")
+
+
+@pytest.mark.parametrize("others", ["20.5 21.5", "0.7 0.25"])
+def test_another_column_shows_that_a_point_is_before_decimals(ask: Ask, others: str) -> None:
+    """BB-880: the file has semicolons, so 1.250 kg were taken for 1250."""
+    first, second = others.split()
+    table = f"sample;kilos;temp\na;1.250;{first}\nb;2.500;{second}\n"
+
+    assert ask(table, "SELECT SUM(kilos) FROM data") == "3.75"
+    assert ask(table, "SELECT sample FROM data WHERE kilos > 2") == "b"
+
+
+@pytest.mark.parametrize("unit", ["", " kg"])
+def test_three_digits_in_each_row_can_be_decimals(ask: Ask, unit: str) -> None:
+    table = f"place;value\na;52.520{unit}\nb;50.735{unit}\n"
+
+    refused = ask(table, "SELECT place FROM data WHERE value > 51")
+
+    assert "to_number(value, ',') if '52.520" in refused
+    assert "to_number(value, '.') if it is 52.52" in refused
+    assert ask(table, "SELECT place FROM data WHERE to_number(value, '.') > 51") == "a"
+    # One without a point shows that it divides the thousands.
+    assert ask(f"{table}c;950{unit}\n", "SELECT MAX(to_number(value)) FROM data") == "52520"

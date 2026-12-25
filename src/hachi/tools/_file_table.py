@@ -23,6 +23,7 @@ from hachi.tools._amounts import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Set as AbstractSet
 
     from hachi.tools._amounts import Sign
 
@@ -110,23 +111,41 @@ class Column:
         first = min(self.values, _CELLS_TO_LOOK_AT)
         return bool(self.amount) and self.amounts + self.numbers >= first * _MOSTLY
 
-    def finish(self, name: str, separator: str) -> None:
+    @property
+    def signs(self) -> set[Sign]:
+        """The signs that are certainly before decimals in it."""
+        found: set[Sign] = {"."} if self.points > self.groups or self.writing.only_point else set()
+        return found | {","} if self.writing.only_comma else found
+
+    def finish(self, name: str, separator: str, signs: AbstractSet[Sign]) -> None:
         """Name the column, and look again at what seems to be a number.
 
         A file with semicolons comes from a country that writes 1,5 and 1.200.
+
+        Args:
+            name: Its name.
+            separator: What is between two cells.
+            signs: The signs that are certainly before decimals in the file.
         """
         self.name = name
         self.is_code = self.points > 0 and bool(_VERSION.search(name))
-        if separator == ";" and 0 < self.points == self.groups:
+        if separator == ";" and 0 < self.points == self.groups and signs != {"."}:
             self.amount, self.amounts, self.numbers = self.grouped, self.numbers, 0
         self.writing.only_point += self.points - self.groups
         self.writing.with_point += self.groups
         self.writing.example = self.writing.example or self.grouped
-        self.decimal = self.writing.find_decimal(separator)
+        usual: Sign = "," if separator == ";" else "."
+        is_known = signs == {usual} or not (signs or self._can_have_three_decimals(usual))
+        self.decimal = self.writing.find_decimal(usual if is_known else None)
         if self.numbers:
             self.writing.units[None] += self.numbers
         if self.writing.mixes_measures:
             self.amount, self.amounts = "", 0
+
+    def _can_have_three_decimals(self, usual: Sign) -> bool:
+        """Return whether each cell is like 52.520, which can be a latitude or a weight."""
+        is_money = any(unit.is_money for unit in self.writing.known_units)
+        return usual == "," and not is_money and self.writing.with_point == self.values
 
     def describe(self) -> str:
         name = show_name(self.name)
@@ -276,8 +295,9 @@ def _measure(table: Table) -> bool:
     else:
         _count_row(table, head)
     names = _name_columns(head if table.heading else [], len(table.columns))
+    signs = {sign for column in table.columns for sign in column.signs}
     for column, name in zip(table.columns, names, strict=True):
-        column.finish(name, table.separator)
+        column.finish(name, table.separator, signs)
     return len(table.columns) <= _MOST_COLUMNS
 
 

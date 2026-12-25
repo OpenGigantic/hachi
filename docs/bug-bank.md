@@ -9248,3 +9248,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   A column whose text the question looks at, for example with `LIKE`, is left out of that.
 - Avoid: Don't list the ways in which something goes wrong if a second way to the same answer shows whether it did.
 - Locked by: `test_an_order_that_got_lost_is_noticed`, `test_numbers_are_the_same_as_amounts_in_another_file`, `test_what_keeps_the_order_is_still_answered`, and `test_an_unusual_name_hides_no_amount`.
+
+### BB-880: Weights in kilos became a thousand times too large
+
+- Symptom: In a file with semicolons, `1.250` and `2.500` in the column `weight_kg` counted as 1250 and 2500, although another column had `20.5`.
+  The refusal of `SUM(weight_kg)` named `to_number(weight_kg)`, "which is 1250".
+- Root cause: A file with semicolons comes from a country that writes `1.200` for 1200, and Hachi only looked at the amounts of the same column.
+- Fix: The other columns of the file count too: a point before one, two, or four digits shows that it is before decimals everywhere.
+  If all cells of a column are like `52.520`, and nothing else in the file tells, the refusal names both readings.
+- Avoid: A rule about what is usual in a country is a guess, so look for something in the file that speaks against it first.
+- Locked by: `test_another_column_shows_that_a_point_is_before_decimals` and `test_three_digits_in_each_row_can_be_decimals`.
