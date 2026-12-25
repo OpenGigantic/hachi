@@ -57,7 +57,8 @@ jobs:
   # test of tracing, presentations, and document parsing skips there, and so does the test
   # that drives a real browser.
   optional-extras:
-    runs-on: ubuntu-latest
+    # The pinned Playwright can't install a browser on Ubuntu 26.04, which is ubuntu-latest.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       # The tests replace HOME, where Playwright looks for its browsers by default.

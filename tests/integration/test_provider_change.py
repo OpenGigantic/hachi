@@ -6,6 +6,7 @@ fixed when it starts. The new agent used to start with an empty conversation of 
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -27,6 +28,11 @@ from tests.integration.gateway_restarts import (
 def _change_provider(gateway: Gateway, world: World, model: str = "gpt-4o-mini") -> None:
     provider = {"kind": "openai-compatible", "model": model, "base_url": world.base_url}
     gateway.http.put("/config/provider", json={"provider": provider}).raise_for_status()
+
+
+def _change_the_tier(gateway: Gateway, _world: World) -> None:
+    tier = {"permissions": {"tier": "guided"}}
+    gateway.http.put("/config/permissions", json=tier).raise_for_status()
 
 
 def test_a_live_session_keeps_its_history_and_its_row(world: World) -> None:
@@ -138,3 +144,20 @@ def test_a_channel_sender_and_an_app_keep_their_conversations(world: World) -> N
     assert len(texts) == 2
     assert "from the form" in texts[0]
     assert "me again" in texts[1]
+
+
+@pytest.mark.parametrize("change", [_change_provider, _change_the_tier])
+def test_an_edited_message_is_gone_also_after_a_change(
+    world: World, change: Callable[[Gateway, World], None]
+) -> None:
+    """BB-1060."""
+    with run_gateway() as gateway:
+        session_id = gateway.open_session()
+        gateway.say(session_id, "first")
+        turn = gateway.post(session_id, "It is called Lantern.").json()["turn_id"]
+        change(gateway, world)
+        message = {"prompt": "It is called Beacon.", "rewind_to_turn_id": turn}
+        gateway.http.post(f"/sessions/{session_id}/messages", json=message).raise_for_status()
+    assert world.model.user_texts() == ["first", "It is called Beacon."]
+    assert world.model.reply_texts() == ["RESULT first"]
+    assert sql("SELECT count(*) FROM messages") == [(4,)]

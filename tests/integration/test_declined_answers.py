@@ -18,7 +18,7 @@ from hachi.core.agent import TurnOutcome, read_ending
 from hachi.core.llm import ToolCall
 from hachi.core.runtime.forgetting import open_stores
 from hachi.gateway.orchestrator import AgentSession
-from tests.integration.gateway_restarts import set_tier
+from tests.integration.gateway_restarts import run_gateway, set_tier
 from tests.integration.model_server import FILTERED, ModelServer, configure
 
 Boot = Callable[..., AgentSession]
@@ -85,6 +85,22 @@ def test_a_reopened_conversation_leaves_the_declined_message_out(
     assert "How do padlocks open?" in str(again.resumed_transcript)
     [*_, last] = [request["body"] for request in picky.requests if request["stream"]]
     assert "My name is Ada." in last
+
+
+def test_an_edited_message_does_not_bring_a_declined_one_back(picky: ModelServer) -> None:
+    """BB-1060: after a change of the settings, an edit builds the history again."""
+    with run_gateway() as gateway:
+        chat = gateway.open_session()
+        gateway.post(chat, "How do padlocks open?")
+        turn = gateway.post(chat, "My name is Ada.").json()["turn_id"]
+        tier = {"permissions": {"tier": "guided"}}
+        gateway.http.put("/config/permissions", json=tier).raise_for_status()
+        edited = {"prompt": "My name is Eve.", "rewind_to_turn_id": turn}
+        answer = gateway.http.post(f"/sessions/{chat}/messages", json=edited).json()
+
+    assert answer["outcome"] == TurnOutcome.FINISHED.value
+    [*_, last] = [request["body"] for request in picky.requests if request["stream"]]
+    assert "Ada" not in last
 
 
 def test_no_tool_runs_that_came_with_a_declined_answer(chosen: ModelServer, boot: Boot) -> None:

@@ -21,9 +21,11 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent import without_declined
 from hachi.core.errors import RewindError
 from hachi.core.events import SESSION_REWOUND, now_iso
 from hachi.core.llm import Message
+from hachi.core.memory import separate_questions
 from hachi.core.runtime.state import RunStatus
 from hachi.core.runtime.store import RunStateStore
 from hachi.core.runtime.waits import get_wait_registry
@@ -110,6 +112,7 @@ class TurnRewindMixin:
     _prefetch_results: dict[str, Any]
     _last_prefetch_turn_id: str | None
     _resumed_transcript: list[tuple[str, str]]
+    _resumed_from: str | None
 
     if TYPE_CHECKING:
 
@@ -192,14 +195,20 @@ class TurnRewindMixin:
     def _earlier_turns(
         self, store: SessionStore, store_session_id: str, target: TurnMark
     ) -> list[Message]:
-        """Return the conversation before *target*, to rebuild a compacted history from."""
+        """Return the conversation before *target*, to rebuild the history from.
+
+        An agent that carries on in the row it resumed from has the resumed messages in that
+        row, so they count once (BB-1060).
+        """
         before = store.messages_before(store_session_id, target.first_row_id, _REBUILD_MESSAGES)
-        pairs = [*self._resumed_transcript, *before]
-        return [
+        same_row = self._resumed_from == store_session_id
+        pairs = before if same_row else [*self._resumed_transcript, *before]
+        earlier = [
             Message(role=role, content=content)
             for role, content in pairs
             if role in {"user", "assistant"} and content
-        ][-_REBUILD_MESSAGES:]
+        ]
+        return separate_questions(without_declined(earlier))[-_REBUILD_MESSAGES:]
 
     def _forget_prefetch(self) -> None:
         """Drop recall prefetched from a removed turn's message, so no turn uses it."""

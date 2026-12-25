@@ -533,6 +533,7 @@ class AgentSession(TurnRewindMixin):
         # Resume support: prior-session turns replayed for TUI transcript rendering.
         # (role, content) pairs, oldest first; empty unless booted with resume.
         self._resumed_transcript: list[tuple[str, str]] = []
+        self._resumed_from: str | None = None
 
         # Scheduler reference, set by boot_agent.
         self._scheduler: Any = None
@@ -650,7 +651,7 @@ class AgentSession(TurnRewindMixin):
             seeded.append(Message(role=role, content=content))
             transcript.append((role, content))
 
-        self._resumed_transcript = transcript
+        self._resumed_transcript, self._resumed_from = transcript, source_session_id
         return self.memory.restore_conversation(separate_questions(without_declined(seeded)))
 
     # ==========================================

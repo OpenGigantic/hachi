@@ -11269,3 +11269,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The check keeps the order of a comparison around the place that it tests.
 - Avoid: After you change one place of a question, look at whether another one changes with it.
 - Locked by: `test_a_dash_is_compared_as_before_beside_the_highest_version` in `tests/unit/tools/test_order_of_codes.py`.
+
+### BB-1060: An edited message came back after a change of the settings
+
+- Symptom: After a new provider or permission tier was saved, editing an earlier message sent the old one to the model too, together with everything before it a second time.
+  A message that the model had declined also came back, so the model declined the edited one as well.
+- Root cause: The new agent carries on in the same saved conversation, and an edit builds the history from what the agent had resumed and from the saved messages.
+  Both held the same messages.
+  The rebuild also skipped the step that leaves out declined messages.
+- Fix: What the agent resumed counts only if it came from another saved conversation, and the rebuild prepares the messages as a resume does.
+- Avoid: When you join two sources of a history, check whether one already contains the other.
+- Locked by: `test_an_edited_message_is_gone_also_after_a_change` in `tests/integration/test_provider_change.py` and `test_an_edited_message_does_not_bring_a_declined_one_back` in `tests/integration/test_declined_answers.py`.
