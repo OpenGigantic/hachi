@@ -11074,3 +11074,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The question runs once more with the right name in both places, and the second name is only accepted if the answer is the same.
 - Avoid: Don't read from the wording what a second run can tell.
 - Locked by: `test_a_second_name_with_its_own_condition_loses_rows` in `tests/unit/tools/test_units_in_questions.py`.
+
+### BB-1058: Nobody had paid, and the advice was to count those who had not
+
+- Symptom: In a column `paid` with only `No`, `COUNT(*) FILTER (WHERE paid)` was 0, which is right.
+  Then it was refused with the advice `paid = 'No'`.
+- Root cause: BB-996 checks each condition for texts, and the advice names the first text if there is no word for yes.
+- Fix: If a column has only words for no, a condition takes them for false, as the question means it.
+  A comparison such as `paid = 0` is still refused.
+- Avoid: Before a check refuses a question, look at whether its answer is wrong.
+- Locked by: `test_a_column_with_only_no_is_false` in `tests/unit/tools/test_other_meanings.py`.

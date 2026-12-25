@@ -34,6 +34,9 @@ _CASES = re.compile(
 )
 _DIGIT = re.compile(r"[0-9]")
 _YES = frozenset({"true", "yes", "y", "t", "x", "ja", "oui", "si", "s\u00ed", "sim", "да", "tak"})
+_NO = frozenset(
+    {"false", "no", "n", "f", "nein", "non", "nee", "nej", "n\u00e3o", "nie", "\u043d\u0435\u0442"}
+)
 _CHOOSES = frozenset({"case", "iif"})
 _SELECTS = re.compile(r"\bselect\b", re.IGNORECASE)
 _MOST_VALUES = 3  # Yes, no, and unknown.
@@ -73,6 +76,8 @@ def find_truth_value(db: sqlite3.Connection, finding: Finding) -> str:
             texts = _read_texts(db, table, column)
             if not texts or (not is_true and len(texts) > _MOST_VALUES):
                 continue
+            if _are_false(texts, name, code):
+                continue
             # A calculation can have a new number with that name, or a table: d.amount * d.id.
             if is_named or _see(look, find_places(column.name, code, _IS_A_FACTOR)):
                 return _advise(show_name(column.name), texts)
@@ -109,10 +114,21 @@ def find_hidden_truth_value(
             known = _read_texts(db, table, column) if uses else []
             if not 0 < len(known) <= _MOST_VALUES:
                 continue
+            if all(_are_false(known, name, code) for name in names):
+                continue
             for found in uses:
                 if texts := _see(look, found):
                     return _advise(finding.sql[slice(*found[0])], texts, known)
     return ""
+
+
+def _are_false(texts: Collection[str], name: str, code: str) -> bool:
+    """Return whether each text is a no, which a condition takes for false, as SQLite does.
+
+    A comparison such as ``paid = 0`` finds none of them.
+    """
+    is_compared = _search(f"{_IS_TRUE}|{_IS_ONE}", name, code)
+    return not is_compared and all(text.lower() in _NO for text in texts)
 
 
 def _see(look: Look, places: Collection[tuple[int, int]]) -> list[str]:
