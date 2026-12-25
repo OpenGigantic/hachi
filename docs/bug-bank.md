@@ -9600,3 +9600,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A text that looks like a value of another kind is sorted as a text.
   Compare the answer with that on sorted dates before you give it, and never guess what 3/4/2026 is.
 - Locked by: `test_a_wrong_answer_by_letters_is_refused`, `test_the_advice_gives_the_right_answer`, `test_a_question_that_the_letters_do_not_change_is_answered`, `test_nobody_knows_which_day_3_4_2026_is`, `test_a_form_that_the_column_contradicts_is_refused`, `test_a_word_among_the_dates_does_not_come_last`, and `test_what_is_no_column_of_other_dates_is_sorted_as_text` in `tests/unit/tools/test_dates_in_files.py`.
+
+### BB-913: TBD in most cells switched the check of numbers off
+
+- Symptom: In a column with 950, 1200, and four times TBD, `MAX(price)` gave TBD, and `price > 1000` listed all rows with TBD.
+  With two times TBD, both were refused with the right form.
+- Root cause: A column with more words than numbers counted as one of texts, however often the same word was repeated.
+- Fix: What counts is the number of different words.
+  A column is one of texts if it has as many different words as numbers, or more than 20.
+  The same holds for dates.
+- Avoid: One placeholder in a hundred cells says as little about a column as in one cell.
+  Count different texts, not cells.
+- Locked by: `test_the_same_word_in_most_cells_does_not_hide_the_numbers` and `test_many_different_texts_beside_a_few_numbers_stay_texts` in `tests/unit/tools/test_unknown_units.py`, and `test_the_same_word_in_most_cells_is_no_reason_to_compare_letters` in `tests/unit/tools/test_dates_in_files.py`.

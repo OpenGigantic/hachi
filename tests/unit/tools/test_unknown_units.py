@@ -74,3 +74,28 @@ def test_the_way_out_works_and_names_what_it_leaves_out(ask: Ask) -> None:
 
     assert answer.startswith("1")
     assert "to_number found no number in '3 stone'" in answer
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT id FROM data ORDER BY price DESC LIMIT 1",
+        "SELECT MAX(price) FROM data",
+        "SELECT id FROM data WHERE price > 1000",
+    ],
+)
+def test_the_same_word_in_most_cells_does_not_hide_the_numbers(ask: Ask, sql: str) -> None:
+    """BB-913: The highest price was TBD, and without it 950 was above 1200."""
+    table = "id,price\n1,TBD\n2,TBD\n3,950\n4,TBD\n5,1200\n6,TBD\n"
+    assert "Use to_number(price)" in ask(table, sql)
+    right = {"MAX(price)": "MAX(to_number(price))", " price ": " to_number(price) "}
+    for old, new in right.items():
+        sql = sql.replace(old, new)
+    assert ask(table, sql.replace("DESC", "DESC NULLS LAST")).split(" / ")[0] in ("5", "1200")
+
+
+def test_many_different_texts_beside_a_few_numbers_stay_texts(ask: Ask) -> None:
+    """A column of names in which two people wrote a number is no column of numbers."""
+    names = ("Ada", "Bo", "Cy", "Di", "10", "9")
+    table = "id,name\n" + "".join(f"{n},{name}\n" for n, name in enumerate(names))
+    assert ask(table, "SELECT MAX(name) FROM data") == "Di"

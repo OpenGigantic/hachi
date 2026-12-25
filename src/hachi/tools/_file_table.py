@@ -34,6 +34,7 @@ _MOST_CHARS_SHOWN = 30
 _ROWS_TO_COMPARE = 20
 _CHARS_TO_COMPARE = 65_536
 _CELLS_TO_LOOK_AT = 1_000
+_MOST_WORDS = 20  # Different ones among amounts, such as TBD, free, and on request.
 
 _SHEET = "# Sheet: "
 _SEPARATORS = "\t;|,"  # The first one wins if several fit, because 1,5 can be a number.
@@ -137,6 +138,7 @@ class Column:
     decimal: Sign | None = None  # The sign before the decimals, if the amounts tell.
     gaps: set[str] = field(default_factory=set)  # The texts in its cells without a value.
     words: int = 0  # How many cells have no digit, such as TBD.
+    different_words: set[str] = field(default_factory=set)
     has_mixed_cells: bool = False  # Whether some have digits, but are no amount, such as 12a.
     dates: DateFinder = field(default_factory=DateFinder)
 
@@ -158,6 +160,8 @@ class Column:
         if not self.has_mixed_cells:
             is_word = not any(map(str.isdigit, cell))
             self.words += is_word
+            if is_word and len(self.different_words) < _MOST_WORDS:
+                self.different_words.add(cell)
             self.has_mixed_cells = not is_word and not is_amount(cell)
         if self.values <= _CELLS_TO_LOOK_AT:
             self._look_at(cell)
@@ -215,10 +219,10 @@ class Column:
 
     @property
     def has_words(self) -> bool:
-        """Whether it holds numbers or amounts, and up to as many words, such as TBD."""
-        return (
-            self.seems_a_number and not self.has_mixed_cells and 0 < self.words * 2 <= self.values
-        )
+        """Whether it holds numbers or amounts, and fewer words, such as TBD in most cells."""
+        amounts = self.values - self.words
+        has_few = self.words <= amounts or len(self.different_words) < min(amounts, _MOST_WORDS)
+        return self.seems_a_number and not self.has_mixed_cells and self.words > 0 and has_few
 
     @property
     def signs(self) -> set[Sign]:
