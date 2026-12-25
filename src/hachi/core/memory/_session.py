@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.config import read_env
 from hachi.core.llm import Message
+from hachi.core.memory._context_budget import ContextBudgetMixin
 from hachi.core.memory._rewind import HistoryRewindMixin
 
 if TYPE_CHECKING:
@@ -397,7 +398,7 @@ class TaskRecord:
         return f"[{self.skill_name}] {self.user_query} → {self.summary}"
 
 
-class MemoryManager(HistoryRewindMixin):
+class MemoryManager(ContextBudgetMixin, HistoryRewindMixin):
     """Production-grade session memory for the Hachi agent.
 
     Responsibilities:
@@ -455,9 +456,11 @@ class MemoryManager(HistoryRewindMixin):
         #   3. Module-level _MAX_ACTIVE_TOKENS constant
         if max_active_tokens is not None:
             self._max_active_tokens: int = max_active_tokens
+            self._has_explicit_token_budget: bool = True
         else:
             env_val = read_env("HACHI_MAX_ACTIVE_TOKENS")
             self._max_active_tokens = int(env_val) if env_val else _MAX_ACTIVE_TOKENS
+            self._has_explicit_token_budget = bool(env_val)
         self._last_user_query: str = ""
         self.job_queue = job_queue
         self.strict_errors: bool = True

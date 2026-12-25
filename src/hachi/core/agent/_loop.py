@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from hachi.core.agent import _safety_guards, _schema_validation
+from hachi.core.agent import _retry_policy, _safety_guards, _schema_validation
 from hachi.core.agent._tool_results import ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.events import (
@@ -701,11 +701,13 @@ class ExecutionLoop:
         caught immediately in ``run()``) when interrupted mid-stream so the caller
         can commit partial text and return a clean result without touching LLMResponse.
         """
-        delay = _LLM_RETRY_BASE_DELAY
-        for attempt in range(1, _MAX_LLM_RETRIES + 1):
+        max_attempts = _retry_policy.max_stream_attempts(self._turn_client, _MAX_LLM_RETRIES)
+        for attempt in range(1, max_attempts + 1):
             chunks_yielded = 0
             streamed_parts: list[str] = []
             try:
+                if self._cancel_event.is_set():
+                    raise _StreamCancelled("")
                 gen = self._turn_client.generate_stream(**kwargs)
                 while True:
                     try:
@@ -715,32 +717,26 @@ class ExecutionLoop:
                     chunks_yielded += 1
                     streamed_parts.append(chunk)
                     on_delta(chunk)
-                    # Cooperative mid-stream cancel: check after each chunk so an
-                    # in-flight generation stops as soon as the next chunk arrives.
                     if self._cancel_event.is_set():
                         raise _StreamCancelled("".join(streamed_parts))
-                    # Wall-clock deadline check inside the stream loop.
                     if self._wall_deadline is not None and time.monotonic() >= self._wall_deadline:
                         raise _StreamTimedOut("".join(streamed_parts))
             except (_StreamCancelled, _StreamTimedOut):
-                raise  # propagate to run() without retry
+                raise
             except Exception as exc:
                 if (
                     chunks_yielded > 0
-                    or attempt >= _MAX_LLM_RETRIES
+                    or attempt >= max_attempts
                     or not _is_retryable_llm_error(exc)
                 ):
                     raise
-                logger.warning(
-                    "LLM stream failed pre-output (attempt %d/%d): %s; retrying in %.1fs",
-                    attempt,
-                    _MAX_LLM_RETRIES,
-                    exc,
-                    delay,
-                )
                 self.on_event(LLM_RETRY, {"attempt": attempt, "error": str(exc)})
-                time.sleep(delay)
-                delay *= 2
+                _retry_policy.sleep_before_retry(
+                    exc,
+                    attempt=attempt,
+                    max_attempts=max_attempts,
+                    base_delay=_LLM_RETRY_BASE_DELAY,
+                )
         return LLMResponse()  # unreachable; satisfies type checker
 
     def _budget_exceeded(self) -> str | None:
@@ -950,6 +946,7 @@ class ExecutionLoop:
                 # tool_use blocks in history.
                 if self._cancel_event.is_set():
                     partial = "".join(self._partial_text)
+                    _retry_policy.rollback_orphan_user_turn(self.memory, partial_text=partial)
                     self.on_event(
                         "session_cancelled",
                         {"partial_text": partial, "status": "user_cancel"},
@@ -1065,7 +1062,13 @@ class ExecutionLoop:
                 try:
                     _llm_model = getattr(self._turn_client, "model", "unknown")
                     with span("llm.generate", model=_llm_model):
-                        response = self._stream_generate(on_delta=_on_delta, **gen_kwargs)
+                        response = _retry_policy.generate_with_overflow_recovery(
+                            lambda kw: self._stream_generate(on_delta=_on_delta, **kw),
+                            memory=self.memory,
+                            client=self._turn_client,
+                            gen_kwargs=gen_kwargs,
+                            on_event=self.on_event,
+                        )
                         if response is None:
                             # Defense in depth: a resilient/streaming provider path can
                             # complete with a None value instead of raising when the
@@ -1093,9 +1096,8 @@ class ExecutionLoop:
                                 llm_model=_llm_model,
                             )
                 except _StreamCancelled as exc:
-                    # Mid-stream cancel: partial text is in exc.partial_text plus whatever
-                    # was already flushed into _partial_text from prior iterations.
                     partial = "".join(self._partial_text) + exc.partial_text
+                    _retry_policy.rollback_orphan_user_turn(self.memory, partial_text=partial)
                     self.on_event(
                         "session_cancelled",
                         {"partial_text": partial, "status": "user_cancel"},
