@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from hachi.core.runtime._same_facts import has_same_words, is_copy
+from hachi.core.runtime._same_facts import is_copy
+from hachi.core.storage import has_same_words
 
 
 @pytest.mark.parametrize(

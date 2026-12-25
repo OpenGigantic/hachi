@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from hachi.core.storage._full_text import is_unspaced, split_words
+from hachi.core.storage._full_text import is_unspaced, read_words, split_words
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator
@@ -20,6 +20,12 @@ _LEAST_LETTERS_INSIDE = 6  # Those of a word that is also looked for inside othe
 _LEAST_LETTERS_BEFORE = 3  # In front of the last part of a compound.
 _LEAST_DIGITS = 4  # Of a number that can also be written in groups.
 
+# In a fact, which is about the user now. The "s" is that of "user's".
+_SAY_NOTHING = frozenset({"user", "s", "now", "currently"})
+_NOT_NAMES = frozenset({"dr", "mr", "mrs", "ms", "s", "user"})
+_WORD = re.compile(r"[\w@.+'\u2019-]*\w")
+_SENTENCE_START = re.compile(r"(?:^|[.:;!?(])\s*$")
+_ORDINAL = re.compile(r"\b(\d+)(?:st|nd|rd|th)\b", re.IGNORECASE)
 _LETTERS_OR_DIGITS = re.compile(r"\d+|\D+")
 _NUMBER = re.compile(r"\d+(?:[ .,'/()-]{1,2}\d+)*")
 _SHORT_ENDING = re.compile(r"e?s|ing|ed")
@@ -60,6 +66,32 @@ def find_words(text: str, words: Iterable[str]) -> list[str]:
 def holds_most(text: str, words: Collection[str]) -> bool:
     """Return whether *text* has at least three of five of *words*, also in another form."""
     return bool(words) and len(find_words(text, words)) >= _LEAST_SHARE * len(words)
+
+
+def read_content(text: str) -> list[str]:
+    """Return the words of a fact about the user that say something, in order, each once."""
+    return [word for word in read_words(text) if word not in _SAY_NOTHING]
+
+
+def has_same_words(one: str, other: str) -> bool:
+    """Return whether two facts have the same words in any order, also in another form."""
+    words, others = read_content(one), read_content(other)
+    return bool(words) and find_words(other, words) == words and find_words(one, others) == others
+
+
+def read_names(text: str) -> list[str]:
+    """Return the words of the numbers in a text, and of what has a capital in a sentence.
+
+    In German, that's every noun. A name at the start of a sentence isn't one of them, because
+    any word has a capital there.
+    """
+    names: dict[str, None] = {}
+    text = _ORDINAL.sub(r"\1", text)  # "March 3rd" is "March 3".
+    for word in _WORD.finditer(text):
+        is_first = _SENTENCE_START.search(text, 0, word.start()) is not None
+        if any(map(str.isdigit, word[0])) or (word[0][0].isupper() and not is_first):
+            names |= dict.fromkeys(read_words(word[0]))
+    return [name for name in names if name not in _NOT_NAMES]
 
 
 def _read_parts(text: str) -> Iterator[str]:

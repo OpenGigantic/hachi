@@ -9626,3 +9626,18 @@ The agent pays far more attention to a comment beside the function than to a doc
   `delete_fact` lists up to six others that may say it, with their IDs, so that the model can judge them.
 - Avoid: Test a rule about wording with many wordings that somebody else wrote, and count what it takes by mistake too.
 - Locked by: `test_an_answer_with_another_word_for_phone_number_is_taken_back`, `test_a_question_and_its_answer_together_repeat_a_fact`, `test_a_message_with_one_name_of_a_fact_is_still_used`, `test_messages_that_may_repeat_a_fact_are_listed_with_their_answers`.
+
+### BB-916: A fact was saved twice, in two wordings
+
+- Symptom: After "I live in Pune", the memory page showed "User lives in Pune" and "The user lives in Pune.".
+  Both were in the text that every chat begins with, and forgetting one left the other.
+  Of 299 recorded messages with facts from both sources, 219 had at least one of them twice.
+- Root cause: The model that answers saves a fact with a tool, and the search for facts reads the same message afterwards.
+  Nothing compared the two.
+- Fix: `leave_out_known` in `_known_facts.py` drops a found fact if one that the message has already taught has the same words, or if the model says that it covers all of it.
+  A found fact with another name or number always stays.
+  The saved fact gets the keywords and the mark of the found one, so it is as easy to find and as present in new chats.
+- Avoid: Don't tell the search for facts what is saved already.
+  With that, one model left out 16 of 229 facts, and important ones lost their mark.
+  Compare afterwards, and count lost facts as well as double ones.
+- Locked by: `tests/unit/core/memory/test_known_facts.py` and `test_a_fact_that_a_tool_saved_is_not_learned_again`.

@@ -9,7 +9,6 @@ fewer of the words are only possible repeats, which somebody has to judge.
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -18,6 +17,7 @@ from hachi.core.storage import (
     find_words,
     holds_most,
     match_any_word,
+    read_names,
     read_words,
 )
 
@@ -35,9 +35,6 @@ _LEAST_POSSIBLE = 0.25
 _PASSAGE = 300  # A long answer holds many words that have nothing to do with each other.
 _MOST_READ = 50
 _IGNORED = {"user", "s"}  # What a fact calls the person, who never says it: "User's".
-_TITLES = {"dr", "mr", "mrs", "ms"}
-_WORD = re.compile(r"[\w@.+'\u2019-]*\w")
-_SENTENCE_START = re.compile(r"(?:^|[.:;!?(])\s*$")
 
 # Text without spaces is in a table of its own.
 _BEST_MATCHES = """
@@ -89,7 +86,7 @@ def find_repeats(conn: sqlite3.Connection, fact: str) -> list[Repeat]:
     total = sum(weights.values())
     if not total:
         return []
-    names = _read_names(fact)
+    names = read_names(fact)
     turns: dict[tuple[str, int], dict[int, str]] = {}
     for session_id, asked, message_id, passage in _read_passages(conn, fact):
         turns.setdefault((session_id, asked), {})[message_id] = passage
@@ -109,16 +106,6 @@ def _says_enough(share: float, held: int, names: int) -> bool:
     if names and held == names:
         return share >= (_LEAST_WITH_NAMES if names > 1 else _LEAST_WITH_ONE_NAME)
     return share >= _LEAST_SHARE and 2 * held >= names
-
-
-def _read_names(fact: str) -> list[str]:
-    """Return the words of the numbers in a fact, and of what has a capital in a sentence."""
-    names: dict[str, None] = {}
-    for word in _WORD.finditer(fact):
-        is_first = _SENTENCE_START.search(fact, 0, word.start()) is not None
-        if any(map(str.isdigit, word[0])) or (word[0][0].isupper() and not is_first):
-            names |= dict.fromkeys(read_words(word[0]))
-    return [name for name in names if name not in _IGNORED | _TITLES]
 
 
 def find_mentions(conn: sqlite3.Connection, words: Sequence[str]) -> set[int]:

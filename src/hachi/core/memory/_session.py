@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from functools import partial
 from typing import TYPE_CHECKING, Any, Unpack
 
 import httpx
@@ -46,6 +47,7 @@ from hachi.core.memory._open_questions import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from hachi.core.llm import BaseLLMClient, ToolCall
     from hachi.core.memory._conversation import IterationState
     from hachi.core.memory._fact_prompt import MessageDetails
 
@@ -194,6 +196,19 @@ def _record_extraction_spend(llm_client: Any, response: Any) -> None:
         logger.debug("extract_facts: failed to record extraction spend", exc_info=True)
 
 
+def _call_tool(
+    llm_client: BaseLLMClient, text: str, instructions: str, tool: dict[str, Any]
+) -> ToolCall | None:
+    """Send a text to the model, and return its call of the only tool, if it made one."""
+    response = llm_client.generate(
+        messages=[Message(role="user", content=text)],
+        system_prompt=instructions,
+        tools=[tool],
+    )
+    _record_extraction_spend(llm_client, response)
+    return next((c for c in response.tool_calls or [] if c.name == tool["name"]), None)
+
+
 def extract_facts(
     text: str,
     *,
@@ -220,8 +235,6 @@ def extract_facts(
         A short status string suitable for use as a job output, e.g.
         ``"extracted_typed:2"`` or ``"skipped:no_writer"``.
     """
-    from hachi.core.llm import Message as _LLMMessage
-
     if not text or len(text.strip().encode()) < 10:
         return "skipped:too_short"
 
@@ -239,6 +252,7 @@ def extract_facts(
         read_list,
         read_nodes,
     )
+    from hachi.core.memory._known_facts import leave_out_known
     from hachi.core.memory._tool_support import refuses_tools, report_no_tool_call
     from hachi.core.memory._writer import MemoryNode, _slugify
 
@@ -247,18 +261,11 @@ def extract_facts(
     message = describe_message(snippet, details.get("said_on", ""))
     more = REMINDER_INSTRUCTIONS if details.get("has_reminder") else ""
     try:
-        response = llm_client.generate(
-            messages=[_LLMMessage(role="user", content=message)],
-            system_prompt=FACT_INSTRUCTIONS + more,
-            tools=[FACT_TOOL],
-        )
+        call = _call_tool(llm_client, message, FACT_INSTRUCTIONS + more, FACT_TOOL)
     except httpx.HTTPStatusError as exc:
         if refuses_tools(exc):
             return report_no_tool_call(model)
         raise
-    _record_extraction_spend(llm_client, response)
-
-    call = next((c for c in response.tool_calls or [] if c.name == "extract_memory_nodes"), None)
     if call is None:
         return report_no_tool_call(model)
 
@@ -291,6 +298,9 @@ def extract_facts(
                 edges=read_list(raw.get("edges")),
             )
         )
+
+    known, ask = details.get("known", {}), partial(_call_tool, llm_client)
+    nodes = leave_out_known(nodes, known, memory_writer, ask)
 
     written = memory_writer.write_nodes(nodes, session_id=session_id)
     logger.debug("extract_facts (typed): wrote %d nodes", written)

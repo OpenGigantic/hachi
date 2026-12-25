@@ -302,7 +302,7 @@ class MemoryWriter:
 
     def add_source(self, node_id: str, source: FactSource) -> bool:
         """Name a message that a saved fact comes from, and return whether that was new."""
-        return self._edit_node(node_id, partial(with_source, source=source))
+        return self.edit_node(node_id, partial(with_source, source=source))
 
     def close_node(self, node_id: str, valid_until: str) -> bool:
         """Keep a fact in its file as history, because it stopped being true.
@@ -314,7 +314,7 @@ class MemoryWriter:
         Returns:
             Whether the fact was found and changed.
         """
-        return self._edit_node(node_id, partial(_with_edge, key="valid_until", value=valid_until))
+        return self.edit_node(node_id, partial(_with_edge, key="valid_until", value=valid_until))
 
     def confirm_node(self, node_id: str, said_at: str) -> bool:
         """Give a fact the time when the user said it again.
@@ -326,7 +326,7 @@ class MemoryWriter:
         Returns:
             Whether the fact was found and changed.
         """
-        return self._edit_node(node_id, partial(_with_edge, key="updated", value=said_at))
+        return self.edit_node(node_id, partial(_with_edge, key="updated", value=said_at))
 
     def replace_node(self, node_id: str, node: MemoryNode, valid_until: str) -> bool:
         """Write the fact that is true now, and then close the one that it replaces.
@@ -377,7 +377,7 @@ class MemoryWriter:
         is_ours = path.is_relative_to(self._memory_dir.resolve()) and path.is_file()
         return (path if relative and name and is_ours else None), name
 
-    def _edit_node(self, node_id: str, change: Callable[[str, str], str]) -> bool:
+    def edit_node(self, node_id: str, change: Callable[[str, str], str]) -> bool:
         """Apply *change* to the text of a node's file, given the text and the node's name."""
         path, name = self._find_node(node_id)
         if path is None:

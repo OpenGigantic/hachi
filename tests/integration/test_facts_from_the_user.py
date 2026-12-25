@@ -167,13 +167,18 @@ def test_a_reminder_that_was_refused_is_not_called_set(session: AgentSession) ->
 
 
 def test_a_fact_that_was_saved_twice_is_forgotten_at_once(session: AgentSession) -> None:
-    """BB-836: a tool saved it, then the background, and the person thought it was gone."""
+    """BB-836: a tool saved it, then the background, and the person thought it was gone.
+
+    Two messages say it, because one message's fact is saved once now (BB-916).
+    """
     fact = {"content": "User lives in Pune now.", "category": "preference"}
     session.loop.llm_client = _Scripted(
-        ToolCall(id="t1", name="core_save_memory", input={"facts": [fact]}), "Saved."
+        ToolCall(id="t1", name="core_save_memory", input={"facts": [fact]}), "Saved.", "I know."
     )
     session.chat("I live in Pune, and I like tea.")
-    [job] = _fact_jobs()
+    session.chat("As I said, I live in Pune.")
+    job = max(_fact_jobs(), key=lambda each: each["message_id"])
+    assert job["text"] == "As I said, I live in Pune."
     handle_extract_fact(**job, _llm_client_factory=_FactModel)
     search = ToolCall(id="t2", name="core_search_memory", input={"query": "Pune"})
     found = str(session.loop.registry.execute(search))
@@ -187,6 +192,22 @@ def test_a_fact_that_was_saved_twice_is_forgotten_at_once(session: AgentSession)
     assert "Pune" not in "".join(
         path.read_text(encoding="utf-8") for path in get_hachi_paths().memory_dir.rglob("*.og")
     )
+
+
+def test_a_fact_that_a_tool_saved_is_not_learned_again(session: AgentSession) -> None:
+    """BB-916: the memory page showed it twice, in two wordings."""
+    fact = {"content": "User lives in Pune", "category": "preference"}
+    session.loop.llm_client = _Scripted(
+        ToolCall(id="t1", name="core_save_memory", input={"facts": [fact]}), "Saved."
+    )
+    session.chat("I live in Pune, and I like tea.")
+    [job] = _fact_jobs()
+
+    handle_extract_fact(**job, _llm_client_factory=_FactModel)
+    handle_extract_fact(**job, _llm_client_factory=_FactModel)  # The queue may repeat a job.
+
+    search = ToolCall(id="t2", name="core_search_memory", input={"query": "Pune"})
+    assert str(session.loop.registry.execute(search)).count("Pune") == 1
 
 
 def test_the_rest_of_a_forgotten_fact_can_be_saved_again(session: AgentSession) -> None:

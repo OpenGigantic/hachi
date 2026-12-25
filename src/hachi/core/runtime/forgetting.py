@@ -21,9 +21,9 @@ from hachi.core.memory import (
     build_episode_summary,
     save_session_episode,
 )
-from hachi.core.runtime._same_facts import has_same_words, is_copy, read_content
+from hachi.core.runtime._same_facts import is_copy
 from hachi.core.runtime.store import RunStateStore
-from hachi.core.storage import find_words, holds_most
+from hachi.core.storage import find_words, has_same_words, holds_most, read_content
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Mapping

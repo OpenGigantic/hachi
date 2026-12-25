@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING, Any
 from hachi.core.errors import HachiError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hachi.core.events import EventBus
     from hachi.core.memory import FactSource, MemoryNode, MemoryWriter
     from hachi.core.storage import FileMeta
@@ -226,8 +228,19 @@ def _extract_unless_forgotten(
         session_id=session_id,
         said_on=said_on,
         has_reminder=has_reminder,
+        known=_read_known(ctx.memory_writer, source) if source else {},
     )
     return "skipped:forgotten" if source and _is_taken_back(source) else result
+
+
+def _read_known(writer: MemoryWriter, message: FactSource) -> dict[str, str]:
+    """Return the facts that a message has already taught through a tool, by their ids."""
+    known = {}
+    for fact_id, text in writer.read_facts_of([message.session_id]).items():
+        fact = writer.read_fact(fact_id)
+        if fact is not None and message in fact.sources:
+            known[fact_id] = text
+    return known
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,6 +269,10 @@ class _CarefulWriter:
                 if fact is not None and set(fact.sources) == {self.message}:
                     self.writer.forget_fact(fact_id)
         return written
+
+    def edit_node(self, node_id: str, change: Callable[[str, str], str]) -> bool:
+        """Change a saved fact, unless it is gone, and return whether that changed anything."""
+        return bool(self.writer.edit_node(node_id, change))
 
 
 def _is_taken_back(message: FactSource) -> bool:

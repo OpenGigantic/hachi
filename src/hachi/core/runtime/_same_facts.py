@@ -1,25 +1,15 @@
-"""Tell whether two saved facts say the same.
+"""Tell whether a saved fact is a copy of another, which is deleted together with it.
 
-Two rules, because they lead to different things: a copy is deleted together with its fact, so
-nothing may differ. A fact with the same words is only named, and the user decides.
+So nothing may differ. A fact that only has the same words is named, and the user decides.
 """
 
 from __future__ import annotations
 
 import re
 
-from hachi.core.storage import find_words, read_words
-
-# In a fact, which is about the user now. The "s" is that of "user's".
-_SAY_NOTHING = frozenset({"user", "s", "now", "currently"})
 _HARMLESS = frozenset({"a", "an", "currently", "now", "the", "user", "user's"})
 _AROUND_A_WORD = ".,;:!?()[]\"'\u201c\u201d\u3002"
 _IS = re.compile(r"\b(is|are|was|were)\b", re.IGNORECASE)
-
-
-def read_content(text: str) -> list[str]:
-    """Return the words of a fact that say something, in order, each once."""
-    return [word for word in read_words(text) if word not in _SAY_NOTHING]
 
 
 def is_copy(one: str, other: str) -> bool:
@@ -30,12 +20,6 @@ def is_copy(one: str, other: str) -> bool:
     """
     (left, verb, right), others = _read_sides(one), _read_sides(other)
     return bool(left or right) and others in ((left, verb, right), (right, verb, left))
-
-
-def has_same_words(one: str, other: str) -> bool:
-    """Return whether two facts have the same words in any order, also in another form."""
-    words, others = read_content(one), read_content(other)
-    return bool(words) and find_words(other, words) == words and find_words(one, others) == others
 
 
 def _read_sides(text: str) -> tuple[list[str], str, list[str]]:

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from typing import Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 # prose: off
 FACT_INSTRUCTIONS = (
@@ -130,11 +133,13 @@ class MessageDetails(TypedDict, total=False):
             as a date.
         has_reminder: Whether Hachi changed a schedule because of it. The memory leaves the
             reminder out, because a later chat would take the fact for it (BB-834).
+        known: The facts that it has already taught, by their ids.
     """
 
     session_id: str
     said_on: str
     has_reminder: bool
+    known: Mapping[str, str]
 
 
 def describe_message(text: str, said_on: str) -> str:
