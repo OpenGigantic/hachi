@@ -10974,3 +10974,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A new name counts as one of them if no column of times is in it.
 - Avoid: What a check knows about a column has to hold for its new names, too.
 - Locked by: `test_a_wage_under_a_new_name_is_no_time`.
+
+
+### BB-1048: to_number(Start, 'h:mm') was refused beside a column of wages
+
+- Symptom: In a column with 5.45 and 9:30, `SELECT to_number(Start, 'h:mm') FROM data` was refused with the advice to use `to_number(Start)`, if the file also has a column of plain numbers.
+- Root cause: The second answer comes from a copy with a number for each amount, and there `to_number(..., 'h:mm')` read 9.5 hours as ten to ten.
+- Fix: With the form of a time, it reads the cell that the number stands for.
+- Avoid: In a copy with other values, each function has to know which value it gets.
+- Locked by: `test_the_form_of_a_time_can_be_named`.

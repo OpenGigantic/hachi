@@ -85,6 +85,7 @@ def find_lost_values(
     copy_the_rest(db, other, finding)
     other.create_function(_READ, 1, partial(_find_number, amounts=finding.amounts))
     other.create_function("to_number", 1, copy.to_number)
+    other.create_function("to_number", 2, copy.convert)
     limit()
     # Without an order by the amounts, rows that tie can change places, also at the limit.
     whole = finding.sql if uses.is_sorted_by_them else finding.sql[: uses.limit]
@@ -259,6 +260,15 @@ class _Copy:
         self.is_unclear = self.is_unclear or len(numbers) > 1
         number = numbers.pop()
         return value if number is None else number
+
+    def convert(self, value: Value, way: Value) -> Value:
+        """Return what ``to_number`` gives with a unit, a sign, or the form of a time.
+
+        For a form such as ``'h:mm'``, 9.5 is ten to ten. Here, it stands for ``9:30``.
+        """
+        is_a_form = isinstance(way, str) and ":" in way
+        cell = self.cells.get(value, value) if is_a_form and value not in self.sizes else value
+        return self.amounts.to_number(cell, way)
 
     def find_change(self, column: Column) -> Change | None:
         """Return what to write for the cells of a column, or None if it stays as it is."""
