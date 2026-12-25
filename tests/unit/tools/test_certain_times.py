@@ -168,6 +168,16 @@ def test_odd_minutes_are_certain_times_too(ask: Ask, table: str) -> None:
     assert "Error" not in ask(table, hours) and "'h:mm'" not in ask(table, hours)
 
 
+def test_a_name_with_a_function_in_it_is_a_name(ask: Ask, caplog: pytest.LogCaptureFixture) -> None:
+    """The check read time(days) in "Lead time (days)", so it couldn't check the question."""
+    table = "Name;Beginn;Ende;Lead time (days);days\n"
+    table += "A;7.30;16.15;3;1\nB;8.15;17.00;2;1\nC;9.45;18.30;4;1\nD;6.00;14.45;1;1\n"
+    sql = 'SELECT Name FROM data WHERE Beginn > 7 ORDER BY "Lead time (days)"'
+
+    assert ask(table, sql) == "B / A / C"
+    assert not caplog.records
+
+
 def test_the_hour_of_a_number_is_asked_for(ask: Ask) -> None:
     """strftime('%H', 8.45) reads a day, so no row had the hour 08."""
     table = "Name;From;To\nA;1.45;4.45\nB;8.45;15.30\nC;11.30;19.15\nD;0.00;8.15\n"

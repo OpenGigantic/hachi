@@ -27,6 +27,18 @@ _VERSION = re.compile(
 _PRODUCT = re.compile(
     r"(?<![a-z])(?:kernel|sdk|python|node(?:js)?|php|android|ios|macos)(?![a-z])", re.IGNORECASE
 )
+# The first and the last major version of each, and the highest number behind its point. The other
+# products have one digit there, so their versions have the same order as numbers.
+_VERSIONS = {
+    "python": (2, 4, 20),
+    "php": (4, 9, 15),
+    "node": (4, 30, 25),
+    "nodejs": (4, 30, 25),
+    "kernel": (2, 8, 20),
+    "macos": (10, 30, 16),
+}
+_PHP, _SDK = "php", "sdk"  # The first one is also a currency.
+_PLACE_IN_GERMAN = re.compile(r"(?<![^\W\d_])OZ(?![^\W\d_])")  # Not oz, as ounces are written.
 # An OZ is a place in a German bill of quantities, or it is ounces.
 _PLACE_OR_MEASURE = re.compile(r"(?<![^\W\d_])(?:oz|step)(?![^\W\d_])", re.IGNORECASE)
 # The price of an item is no item, and a position in metres is no place in a list.
@@ -44,6 +56,7 @@ _CELLS_TO_LOOK_AT = 2_000
 _LEAST_IN_A_LIST = 5  # Three numbers can rise from place to place by chance.
 _DECIMALS_OF_A_PRICE = 2
 _HIGHEST_PART = 30  # Of two decimals, seven in ten are above it.
+_LEAST_FILLED = 0.4  # In a list that isn't sorted, 1.12 is there with most from 1.1 to 1.11.
 
 
 class DottedFinder:
@@ -61,7 +74,7 @@ class DottedFinder:
         self._deep_ones = 0  # Such as 1.10.2.
         self._pointed_ones = 0
         self._priced_ones = 0  # Those with two decimals, such as 3.50.
-        self._first_parts: set[str] = set()  # In front of the point.
+        self._second_parts: dict[int, set[int]] = {}  # What is behind each number and its point.
         self._has_parts_of_one = False  # Whether there is one like 0.25.
         self._has_tens = False  # Whether there is one like 1.10, and one like 1.9.
         self._has_ones = False
@@ -72,6 +85,7 @@ class DottedFinder:
         self._are_low = True  # Whether each second part is one of a version, and not .05 or .75.
         self._has_others = False
         self._has_twins = False  # Whether there are 1.1 and 1.10.
+        self._has_pointed_twins = False  # The same, but not 2 and 2.0.
         self._falls = False  # Whether 1.10 follows on 1.9.
         self._rises = True
         self._goes_by_steps = True
@@ -98,10 +112,10 @@ class DottedFinder:
         points = cell.count(".")
         self._deep_ones += points > 1 and not _GROUPED.fullmatch(cell)
         self._pointed_ones += points > 0
-        self._first_parts.add(cell.partition(".")[0])
+        first, *others = _read_parts(cell)
+        self._second_parts.setdefault(first, set()).update(others[:1])
         if points:
-            is_low = _read_parts(cell)[1] <= _HIGHEST_PART and not _HAS_A_ZERO.search(cell)
-            self._are_low &= is_low
+            self._are_low &= others[0] <= _HIGHEST_PART and not _HAS_A_ZERO.search(cell)
         self._has_parts_of_one |= points == 1 and cell.startswith("0.")
         if points == 1:
             decimals = len(cell) - cell.index(".") - 1
@@ -110,7 +124,9 @@ class DottedFinder:
             self._has_tens |= decimals > 1 and cell.endswith("0")
             self._has_two_digits |= decimals > 1
         if points <= 1:
-            self._has_twins |= self._texts.setdefault(float(cell), cell) != cell
+            first_text = self._texts.setdefault(float(cell), cell)
+            self._has_twins |= first_text != cell
+            self._has_pointed_twins |= first_text != cell and "." in first_text and points > 0
         if self._last and self._rises:
             last, parts = _read_parts(self._last), _read_parts(cell)
             self._rises = parts >= last and not _HAS_A_ZERO.search(cell)
@@ -128,7 +144,7 @@ class DottedFinder:
             has_points: Whether some of its cells are numbers with a point.
         """
         if is_version and not _names(_VERSION, name):
-            is_version = self._has_candidates or self._is_dense
+            is_version = self._has_candidates or self._are_versions_of(name)
         if self._has_others or not self._cells:
             return is_version and has_points
         if is_version:
@@ -141,22 +157,44 @@ class DottedFinder:
         can_be_a_place = not self._has_parts_of_one or (is_a_list and has_tens)
         is_place = _names(_PLACE, name) and can_be_a_place and (is_a_list or self._has_twins)
         is_numbered = is_a_list and (self._goes_by_steps or has_tens) and not _is_a_measure(name)
-        is_either = _names(_PLACE_OR_MEASURE, name) and not self._has_parts_of_one
-        is_place |= is_either and (is_a_list or (self._is_dense and self._has_ones))
+        if _names(_PLACE_OR_MEASURE, name):
+            is_filled = self._are_low and self._has_two_digits and self._is_filled
+            is_place |= is_a_list and not self._has_parts_of_one
+            is_place |= self._has_ones and is_filled and not self._has_parts_of_one
+            is_numeral = _names(_PLACE_IN_GERMAN, name)
+            is_place |= is_numeral and self._has_pointed_twins and self._are_low
         return self._are_deep(name) or is_place or is_numbered
 
+    def _are_versions_of(self, name: str) -> bool:
+        """Return whether the cells are like the versions of a product, such as 3.9 and 3.10."""
+        found = _PRODUCT.search(name)
+        product = found[0].lower() if found else ""
+        if not (self._has_two_digits and self._are_low) or product not in {_SDK, *_VERSIONS}:
+            return False
+        has_few_first_ones = len(self._second_parts) * 3 <= len(self._texts) * 2
+        if product == _SDK:
+            return has_few_first_ones
+        if product != _PHP and has_few_first_ones and len(self._second_parts) > 1:
+            return True  # Its library can have versions such as 1.9 and 2.10.
+        least, most, highest = _VERSIONS[product]
+        return all(
+            least <= first <= most and max(others, default=0) <= highest
+            for first, others in self._second_parts.items()
+        )
+
     @property
-    def _is_dense(self) -> bool:
-        """Whether the cells are close to each other, as 3.9, 3.10, and 3.12 are."""
-        has_few_first_ones = len(self._first_parts) * 3 <= len(self._texts) * 2
-        return self._has_two_digits and self._are_low and has_few_first_ones
+    def _is_filled(self) -> bool:
+        """Whether there are most of the places before each last one, such as 1.12."""
+        found = sum(map(len, self._second_parts.values()))
+        last_ones = sum(max(others, default=0) for others in self._second_parts.values())
+        return found >= last_ones * _LEAST_FILLED
 
     def _are_deep(self, name: str) -> bool:
         """Return whether enough cells are like 1.10.2. Among prices, 12.7.5 is a mistake."""
         if not self._deep_ones:
             return False
         flat_ones = self._pointed_ones - self._deep_ones
-        are_prices = 0 < flat_ones == self._priced_ones and len(self._first_parts) > 1
+        are_prices = 0 < flat_ones == self._priced_ones and len(self._second_parts) > 1
         are_numbers = are_prices or _is_a_measure(name)
         is_most = self._deep_ones * 2 >= self._pointed_ones
         return is_most or self._rises or _names(_PLACE, name) or not are_numbers

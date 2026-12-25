@@ -10604,3 +10604,19 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't treat what is certain like what is unclear, only because both look alike in some files.
   Look at what a change takes away before you extend it.
 - Locked by: `tests/unit/tools/test_certain_times.py`, `test_a_certain_time_is_read`.
+### BB-1002: Rates in pesos were taken for versions of PHP
+
+- Symptom: In a column `PHP` with 55.12, 55.3, and 55.27, `MAX(PHP)` was 55.27, and `PHP > 55.2` was refused.
+  Shares in a column `iOS` and ounces in a column `Oz` were ordered in the same way.
+  Among versions with the word unknown, `MAX(python)` was unknown, and `python >= '3.10'` found the rows without a version.
+  Under a new name, `v = 3.10` found nothing, because it is the number 3.1.
+- Root cause: Numbers that are close to each other, with two digits behind the point, counted as versions if the column had the name of a product.
+  Rates are just as close to each other.
+  Words are above all versions, because letters are above digits.
+- Fix: Each product has a range of versions that exist, and a list that isn't sorted has to have most of its places.
+  A dash and n/a are gaps among versions, as they are among numbers.
+  A question whose answer changes without the other words is asked about, except for a word such as latest.
+  The check for versions without quotes follows new names.
+  The check for times no longer reads a function in a name such as `"Lead time (days)"`.
+- Avoid: If a name can stand for two things, try the cells of both, also on short lists.
+- Locked by: `tests/unit/tools/test_versions_or_measures.py`, `test_a_name_with_a_function_in_it_is_a_name`.

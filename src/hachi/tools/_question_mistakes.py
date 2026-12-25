@@ -11,6 +11,7 @@ from hachi.tools._amount_conditions import (
     write_pattern,
 )
 from hachi.tools._amount_questions import find_wrong_amounts
+from hachi.tools._column_uses import find_meanings
 from hachi.tools._file_table import quote, show_name
 from hachi.tools._line_questions import find_split_table
 from hachi.tools._parts_of_amounts import find_cut_clock
@@ -207,7 +208,9 @@ def _find_code_without_quotes(finding: Finding) -> str:
         for column in table.columns:
             if not column.is_code:
                 continue
-            name, number = write_pattern(column.name), r"(?P<number>[0-9]+\.[0-9]+)(?![\w.])"
+            names = [name for name, inside in find_meanings(finding, [column]).items() if inside]
+            name = f"(?:{'|'.join(map(write_pattern, names))})"
+            number = r"(?P<number>[0-9]+\.[0-9]+)(?![\w.])"
             uses = (
                 rf"{name}\s*(?:[<>=!]+|between|(?:not\s+)?in\s*\((?:[^()]*,)?)\s*{number}",
                 rf"\bcase\s+{name}\s+(?:(?!\bend\b).)*?\bwhen\s+{number}",

@@ -143,8 +143,8 @@ def _negates_twice(sql: str, name: str) -> bool:
 
 def _find_empty_text(sql: str, column: Column) -> str | None:
     """Return the text of an empty cell that a question looks for."""
-    is_number = column.is_number or column.is_amount
-    gaps = column.gaps if is_number else column.gaps & {""}  # In a name, n/a is a text.
+    has_gaps = column.is_number or column.is_amount or column.is_code
+    gaps = column.gaps if has_gaps else column.gaps & {""}  # In a name, n/a is a text.
     if not gaps or _asks_for_null(sql, column.name):
         return None
     texts = _find_texts_beside(sql, column.name)

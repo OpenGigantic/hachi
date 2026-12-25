@@ -1,7 +1,8 @@
-"""Find words such as TBD that a question takes for a late date.
+"""Find words such as TBD that a question takes for a late date, or for a high version.
 
 In a column with 2026-02-28 and TBD, SQLite puts TBD after each date, because letters are above
-digits. So the question also runs on tables that don't have these words.
+digits. Among versions, unknown is above 3.11 in the same way. So the question also runs on tables
+that don't have these words.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from hachi.tools._column_uses import find_meanings, find_uses
-from hachi.tools._file_table import show_name
+from hachi.tools._file_table import choose_kind, show_name
 from hachi.tools._quoted_texts import read_quoted_texts
 from hachi.tools._second_answer import IS_RANDOM, are_same, copy_table, copy_the_rest
 
@@ -30,6 +31,11 @@ _NO_DATE = (
     "{word!r} in {name} is no date, but SQLite puts it {place} each date, and that changes the "
     "answer here. Use to_date({name}), which has no value there."
 )
+_NO_VERSION = (
+    "{word!r} in {name} is no version, but it is above all of them, and that changes the answer "
+    "here. Add {name} GLOB '*[0-9]*' to the conditions to leave such words out, or name the word "
+    "in one, as in {name} = {word!r}."
+)
 # These give nothing for a word, so what a question does with the result can't be wrong.
 _READS_A_DATE = re.compile(
     r"\b(?:to_date|strftime|date|time|datetime|julianday|unixepoch)\s*"
@@ -38,6 +44,7 @@ _READS_A_DATE = re.compile(
 )
 _IS_ABOVE_OR_BELOW = re.compile(r"(?:(?<!<)>=?|<=?|\bbetween)\s*$", re.IGNORECASE)
 _TAKES_THE_LAST = re.compile(r"\border\s+by\b.*\bdesc\b.*\blimit\b", re.IGNORECASE | re.DOTALL)
+_ARE_THE_LAST = frozenset({"latest", "Latest", "newest", "current"})  # Among versions.
 _AFTER_ALL = "\U0010ffff"
 
 
@@ -59,7 +66,7 @@ def find_words_among_dates(
         column
         for table in finding.used_tables
         for column in table.columns
-        if column.has_words_among_dates
+        if column.has_words_among_dates or (column.is_code and column.words)
     ]
     if not columns or IS_RANDOM.search(finding.sql):
         return ""
@@ -74,7 +81,7 @@ def find_words_among_dates(
         return ""
     instead = None if compared else "" if _TAKES_THE_LAST.search(rest.sql) else _AFTER_ALL
     # A question such as due = 'TBD' OR due > '2026-03-01' sees to this word itself.
-    named = {text.text for text in texts if meanings.get(text.name)}
+    named = _ARE_THE_LAST | {text.text for text in texts if meanings.get(text.name)}
     copy = CopyWithoutWords(columns, instead, named)
     for table in finding.tables:
         copy_table(db, other, table, copy.find_change)
@@ -87,6 +94,8 @@ def find_words_among_dates(
             return ""
     name, words = min(copy.words.items())
     word = min(words) if instead == _AFTER_ALL else max(words)
+    if any(column.name == name and column.is_code for column in columns):
+        return _NO_VERSION.format(word=word, name=show_name(name))
     place = "before" if word < "0" else "after"
     return _NO_DATE.format(word=word, name=show_name(name), place=place)
 
@@ -135,7 +144,7 @@ class CopyWithoutWords:
             self._missing.add(cell)
             return self._instead
 
-        return "TEXT", _write
+        return choose_kind(column) if column.is_code else "TEXT", _write
 
     def show(self, row: tuple[Value, ...]) -> tuple[str, ...]:
         """Return a row of an answer, in which each word is written in the same way."""

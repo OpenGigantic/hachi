@@ -111,6 +111,7 @@ _READS_A_DAY = re.compile(
 _MAKES_A_NUMBER = re.compile(  # Of a text such as REPLACE(x, ' Uhr', '').
     r"\b(?:cast|to_number)\s*\(\s*\w+\s*\(|\breplace\s*\([^()]*\)\s*[-+*/]", re.IGNORECASE
 )
+_QUOTED_NAME = re.compile(r'"[^"]*"')
 _HAS_A_POINT = re.compile(r"(?<![0-9.])[0-9]{1,2}\.[0-5][0-9](?![0-9.])")
 _ADDS = re.compile(r"[-+]")
 _A_CLOCK = re.compile(r"\s*[0-2]?[0-9]:[0-5][0-9](?::00)?\s*(?:uhr)?\s*", re.IGNORECASE)
@@ -449,12 +450,12 @@ def _write_question(sql: str) -> str:
     code = _ENDS_A_CASE.sub(r"\1###", _NOT_NAMES.sub(_leave_out, sql))
     changes = dict[tuple[int, int], str]()
     for use in _SHOWS_ITS_TEXT:
-        for found in use.finditer(code):
+        for found in _find_all(use, code):
             changes[found.span("name")] = f"{_TEXT}({sql[slice(*found.span('name'))]})"
-    for found in _READS_A_DAY.finditer(code):
+    for found in _find_all(_READS_A_DAY, code):
         changes[found.span("name")] = f"{_WITH_COLON}({sql[slice(*found.span('name'))]})"
     if not _MAKES_A_NUMBER.search(code):
-        for found in _TAKES_A_TEXT.finditer(code):
+        for found in _find_all(_TAKES_A_TEXT, code):
             changes[found.span("name")] = f"{_TEXT_ONLY}({sql[slice(*found.span('name'))]})"
     for value, (start, end) in _find_times(code):
         time = sql[start:end]
@@ -463,6 +464,14 @@ def _write_question(sql: str) -> str:
     for (start, end), change in sorted(changes.items(), reverse=True):
         sql = f"{sql[:start]}{change}{sql[end:]}"
     return sql
+
+
+def _find_all(use: re.Pattern[str], code: str) -> Iterator[re.Match[str]]:
+    """Yield each match, but none in a name such as ``"Lead time (days)"``."""
+    names = [found.span() for found in _QUOTED_NAME.finditer(code)]
+    for found in use.finditer(code):
+        if not any(start < found.start() < end for start, end in names):
+            yield found
 
 
 def _find_times(code: str) -> Iterator[tuple[tuple[int, int], tuple[int, int]]]:
