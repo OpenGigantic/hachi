@@ -9468,3 +9468,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_repeats.py` leaves the "s" out, like "user".
 - Avoid: Try a rule about rare words with four messages, not only with thousands.
 - Locked by: `test_an_answer_that_repeats_a_fact_is_taken_back_in_the_second_chat`.
+
+### BB-902: The second answer refused right questions
+
+- Symptom: `ORDER BY RANDOM() LIMIT 3` beside a column of amounts was refused, with an advice that the question already followed.
+  So were `GROUP BY 1` on places with DNF among them, `CASE grade WHEN '2,0'`, `ROW_NUMBER()` in a column with sizes, and a count per status in which two rows tied.
+  A join that takes 0.1 seconds was refused after 20.
+- Root cause: Any difference between the answer from the texts and the one from the numbers counted as a mistake.
+  They also differ if a question gives something else each time, if rows tie, and if a word such as TBD is a value and no missing number.
+- Fix: `_column_uses.py` tells what a question does with a column.
+  Words are kept in the second answer unless the question is about sizes, ties and the last `LIMIT` don't count, and a check that takes over 3 seconds is left out.
+  Because of that, `price = 1200` in a column with TBD is now noticed too, which had found nothing.
+  Of 2,000 questions about columns with one word, 82 are answered in another way than numbers would be (137 before), and no generated question about amounts is.
+- Avoid: Before a check refuses something, ask for which other reasons it can fire, and measure needless refusals as well as wrong answers.
+- Locked by: `tests/unit/tools/test_needless_refusals.py`.

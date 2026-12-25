@@ -4,28 +4,31 @@ A column of amounts is compared by its numbers. SQLite forgets that where a valu
 calculation or another SELECT, or is on the right of a comparison, and then it goes letter by
 letter. No list of such places is complete. So the question also runs on tables that hold the
 numbers themselves. If both answers are the same, SQLite has compared the numbers.
+
+They can also differ for other reasons: rows that tie, words such as TBD, ``RANDOM()``. Such a
+question is answered, because a needless refusal leads a model to a worse question.
 """
 
 from __future__ import annotations
 
-import math
 import re
 import sqlite3
 from collections import Counter
-from functools import partial
+from dataclasses import dataclass, field
 from itertools import zip_longest
 from typing import TYPE_CHECKING
 
 from hachi.tools._amount_conditions import asks_for_words, write_pattern
 from hachi.tools._amounts import is_amount
-from hachi.tools._file_table import quote
-from hachi.tools._select_items import WORD, read_new_names
+from hachi.tools._column_uses import find_meanings, find_uses
+from hachi.tools._file_table import choose_kind, quote, show_name
+from hachi.tools._select_items import WORD, unquote
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
-    from collections.abc import Set as AbstractSet
 
     from hachi.tools._amounts import AmountReader, Value
+    from hachi.tools._column_uses import Meanings, Uses
     from hachi.tools._file_table import Column, Table
     from hachi.tools._table_questions import Finding
 
@@ -40,22 +43,12 @@ _COMPARES_ALL = re.compile(
     r"\b(?:natural|using|distinct|union|except|intersect)\b|\(\s*select\s+(?:\w+\s*\.\s*)?\*",
     re.IGNORECASE,
 )
-_IS_ORDERED = re.compile(r"\border\s+by\b", re.IGNORECASE)
-# What these give for an amount is the same for its number. Any other function gets the text.
-_KEEPS_THE_VALUE = frozenset(
-    {"", "sum", "avg", "total", "min", "max", "count", "abs", "round", "to_number", "cast"}
-    | {"ceil", "ceiling", "floor", "trunc", "mod", "sign", "sqrt", "pow", "power"}
-    | {"coalesce", "ifnull", "nullif", "iif", "lag", "lead", "nth_value"}
-    | {"first_value", "last_value"}
+_CHANGES_EACH_TIME = re.compile(
+    r"\brandom(?:blob)?\s*\(|'now'|\bcurrent_(?:date|time|timestamp)\b"
+    r"|\b(?:date|time|datetime|julianday|unixepoch)\s*\(\s*\)",
+    re.IGNORECASE,
 )
-_KEYWORDS_BEFORE_A_BRACKET = frozenset(
-    {"select", "by", "where", "and", "or", "on", "having", "when", "then", "else", "case", "in"}
-    | {"between", "not", "from", "join", "as", "over", "with", "distinct", "all", "using"}
-    | {"filter", "values", "exists", "union", "except", "intersect", "limit", "offset", "is"}
-)
-_LOOKS_AT_THE_TEXT = frozenset({"like", "glob", "regexp", "match", "|"})
 _BETWEEN_VALUES = frozenset({"not", "in", "between", "and", "is", "distinct", "from"})
-_TO_A_TEXT = frozenset({"text", "varchar", "char", "nvarchar", "clob", "blob"})
 _NAMES_A_UNIT = re.compile(r"\bunit_of\s*\(|\bto_number\s*\([^()]*,\s*'[^.,']", re.IGNORECASE)
 _MOST_COLUMNS_NAMED = 3
 
@@ -75,13 +68,35 @@ def find_lost_values(
         sqlite3.Error: If one of the answers takes too long.
     """
     columns = _find_number_columns(finding)
-    if not columns:
+    if not columns or _CHANGES_EACH_TIME.search(finding.sql):
         return ""
-    words: set[str] = set()
+    meanings = find_meanings(finding, columns)
+    uses = find_uses(finding.sql, meanings)
+    # In a question about sizes, TBD is no number. In others, it is a value like each other one.
+    sizes = [column for column in columns if column.name.lower() in uses.by_size]
+    keeps_words = not sizes or any(asks_for_words(finding.sql, column.name) for column in columns)
+    numbers = [*columns, *_find_texts_with_numbers(finding, uses)] if keeps_words else columns
+    copy = _Copy(numbers, finding.amounts, keeps_words=keeps_words)
     for table in finding.tables:
-        words |= _copy(db, other, table, columns, finding.amounts)
-    if len(words) > 1 and _keeps_words_apart(finding.sql, columns):
+        copy.add(db, other, table)
+    if not keeps_words and len(copy.words) > 1 and _lists_words(finding.sql, columns, meanings):
         return ""
+    _copy_the_rest(db, other, finding)
+    limit()
+    # Without an order by the amounts, rows that tie can change places, also at the limit.
+    whole = finding.sql if uses.is_sorted_by_them else finding.sql[: uses.limit]
+    for asked in dict.fromkeys((finding.sql, whole)):
+        rows = db.execute(asked)
+        others = other.execute(_write_numbers(asked, meanings, finding.amounts))
+        shown = map(copy.show, rows), map(copy.show, others)
+        if _are_same(*shown, is_ordered=uses.is_sorted_by_them):
+            return ""
+    advice = " and ".join(dict.fromkeys(copy.advise(column) for column in columns))
+    return _LOST.format(advice=advice) + (_NO_NAMES if _JOINS_BY_NAME.search(finding.sql) else "")
+
+
+def _copy_the_rest(db: sqlite3.Connection, other: sqlite3.Connection, finding: Finding) -> None:
+    """Copy the lines of the files, and the other names of the tables."""
     for name in finding.line_tables:
         other.execute(f"CREATE TABLE {quote(name)} (number INTEGER PRIMARY KEY, text TEXT)")
     for name in finding.used_line_tables:
@@ -89,16 +104,6 @@ def find_lost_values(
         other.executemany(f"INSERT INTO {quote(name)} VALUES (?, ?)", rows)  # noqa: S608 (quoted)
     for (view,) in db.execute("SELECT sql FROM sqlite_master WHERE type = 'view'").fetchall():
         other.execute(view)
-    limit()
-    names = {column.name.lower() for column in columns}
-    sql = _write_numbers(finding.sql, _find_meanings(finding.sql, names), finding.amounts)
-    rows, others = db.execute(finding.sql), other.execute(sql)
-    is_ordered = bool(_IS_ORDERED.search(sql))
-    show = partial(_show_row, amounts=finding.amounts, words=words)
-    if _are_same(map(show, rows), map(show, others), is_ordered=is_ordered):
-        return ""
-    advice = " and ".join(dict.fromkeys(column.advise() for column in columns))
-    return _LOST.format(advice=advice) + (_NO_NAMES if _JOINS_BY_NAME.search(sql) else "")
 
 
 def _find_number_columns(finding: Finding) -> list[Column]:
@@ -106,136 +111,135 @@ def _find_number_columns(finding: Finding) -> list[Column]:
     is_open = bool(_COMPARES_ALL.search(finding.sql))
     tables = finding.tables if is_open else finding.used_tables  # NATURAL JOIN isn't noted there.
     amounts = [column for table in tables for column in table.columns]
-    amounts = [
-        column
-        for column in amounts
-        if column.is_amount or (column.has_words and not asks_for_words(finding.sql, column.name))
-    ]
+    amounts = [column for column in amounts if column.is_amount or column.has_words]
     if _NAMES_A_UNIT.search(finding.sql):
         amounts = [column for column in amounts if not column.writing.known_units]
     amounts = [column for column in amounts if len(column.writing.known_units) < 2]  # noqa: PLR2004
-    meanings = _find_meanings(finding.sql, {column.name.lower() for column in amounts})
-    read, as_texts = _find_uses(finding.sql, meanings)
+    meanings = find_meanings(finding, amounts)
+    uses = find_uses(finding.sql, meanings)
     return [
         column
         for column in amounts
-        if (is_open or column.name.lower() in read) and column.name.lower() not in as_texts
+        if (is_open or column.name.lower() in uses.read)
+        and column.name.lower() not in uses.as_texts
     ]
 
 
-def _find_meanings(sql: str, names: AbstractSet[str]) -> dict[str, frozenset[str]]:
-    """Return which columns of *names* are in each name of a question, in lower case."""
-    meanings = {name: frozenset({name}) for name in names}
-    for name, meaning in read_new_names(sql).items():
-        inside = {meaning.column} if meaning.column else meaning.inside
-        found = frozenset().union(*(meanings.get(word, frozenset()) for word in inside))
-        if found:
-            meanings[name] = meanings.get(name, frozenset()) | found
-    return meanings
+def _find_texts_with_numbers(finding: Finding, uses: Uses) -> list[Column]:
+    """Return the columns of texts with some numbers, so that a 38 is the same in each column."""
+    return [
+        column
+        for table in finding.tables
+        for column in table.columns
+        if column.seems_a_number and not column.writing.known_units
+        if column.name.lower() not in uses.as_texts
+    ]
 
 
-def _find_uses(
-    sql: str, meanings: dict[str, frozenset[str]]
-) -> tuple[AbstractSet[str], AbstractSet[str]]:
-    """Return the columns that a question names, and those whose text it looks at."""
-    read: set[str] = set()
-    as_texts: set[str] = set()
-    words = ["", *_read_words(sql), "", ""]
-    functions = [""]
-    for number, word in enumerate(words[1:-2], 1):
-        before, after = words[number - 1], words[number + 1]
-        if word == "(":
-            is_name = before[:1].isalnum() and before not in _KEYWORDS_BEFORE_A_BRACKET
-            functions.append("" if before in ("select", "from") else before if is_name else "")
-        elif word == ")" and len(functions) > 1:
-            functions.pop()
-        elif columns := meanings.get(word.strip('"`[]'), frozenset()) if after != "(" else None:
-            read |= columns
-            is_text = not _KEEPS_THE_VALUE.issuperset(functions)
-            is_text = is_text or not _LOOKS_AT_THE_TEXT.isdisjoint((before, after))
-            is_text = is_text or (after == "not" and words[number + 2] in _LOOKS_AT_THE_TEXT)
-            is_text = is_text or (after == "as" and words[number + 2] in _TO_A_TEXT)
-            as_texts |= columns if is_text else set()
-    return read, as_texts
-
-
-def _read_words(sql: str) -> Iterator[str]:
-    return (word.lower() for word in WORD.findall(sql) if not word.startswith(("--", "/*")))
-
-
-def _write_numbers(sql: str, meanings: dict[str, frozenset[str]], amounts: AmountReader) -> str:
+def _write_numbers(sql: str, meanings: Meanings, amounts: AmountReader) -> str:
     """Return the question with numbers for the texts that it compares with an amount.
 
-    That is ``'1200'`` for ``'1,200.00'``, and what is below all numbers for the empty text.
+    That is 1200 for ``'1,200.00'``, and what is below all numbers for the empty text.
     """
     parts, done, last, before = [], 0, "", ""
+    cases: list[str] = []  # What each open CASE compares with the texts behind WHEN.
     for found in WORD.finditer(sql):
         word = found[0].lower()
-        if word[0] == "'" and last in meanings:
-            text = word.strip("'")
-            number = amounts.find_number(text) if is_amount(text) else None
-            number = -math.inf if not text and before in ("<", ">", "=") else number
-            if number is not None:
-                shown = "-9e999" if math.isinf(number) else f"'{number:.15g}'"
-                parts += [sql[done : found.start()], shown]
-                done = found.end()
-        before = word
         if word[0] == "'":
-            continue
-        if (word[0].isalpha() or word[0] in '"`[_') and word not in _BETWEEN_VALUES:
-            last = word.strip('"`[]')
+            if meanings.get(last):
+                number = _find_limit(word[1:-1].replace("''", "'"), before, amounts)
+                if number:
+                    parts += [sql[done : found.start()], number]
+                    done = found.end()
+        elif before == "case":
+            cases.append("" if word == "when" else unquote(word))
+        elif word == "end" and cases:
+            cases.pop()
+        elif word == "when" and cases:
+            last = cases[-1]
+        elif (word[0].isalpha() or word[0] in '"`[_') and word not in _BETWEEN_VALUES:
+            last = unquote(word)
+        before = word
     return "".join([*parts, sql[done:]])
 
 
-def _keeps_words_apart(sql: str, columns: Sequence[Column]) -> bool:
+def _find_limit(text: str, before: str, amounts: AmountReader) -> str:
+    """Return the number for a text beside a column of amounts, or an empty text."""
+    number = amounts.find_number(text) if is_amount(text) else None
+    if not text and before in ("<", ">", "="):
+        return "-9e999"
+    return "" if number is None else f"{number:.15g}"
+
+
+def _lists_words(sql: str, columns: Sequence[Column], meanings: Meanings) -> bool:
     """Return whether a question lists different words, such as TBD and free, one by one."""
-    names = "|".join(write_pattern(column.name) for column in columns if column.has_words)
-    lists = rf"\b(?:group|partition)\s+by\b[^()]*(?:{names})"
+    with_words = {column.name.lower() for column in columns if column.has_words}
+    names = [name for name, inside in meanings.items() if not with_words.isdisjoint(inside)]
+    listed = "|".join([*map(write_pattern, names), r"(?<![\w.])[0-9]+(?![\w.])"])
+    lists = rf"\b(?:group|partition)\s+by\b[^()]*(?:{listed})"
     return bool(names) and bool(_COMPARES_ALL.search(sql) or re.search(lists, sql, re.IGNORECASE))
 
 
-def _copy(
-    db: sqlite3.Connection,
-    other: sqlite3.Connection,
-    table: Table,
-    numbers: Sequence[Column],
-    amounts: AmountReader,
-) -> set[str]:
-    """Copy a table to the other database, with numbers in some columns.
+@dataclass(slots=True)
+class _Copy:
+    """The tables with numbers in some columns.
 
-    Returns:
-        The words in these columns that are no number. They are missing in the copy.
+    Attributes:
+        numbers: These columns.
+        amounts: What reads the amounts in them.
+        keeps_words: Whether their words, such as TBD, are in the copy. Otherwise, they are
+            missing there.
+        words: The words that were found.
     """
-    words: set[str] = set()
 
-    def _read(cell: Value) -> Value:
-        number = _find_number(cell, amounts)
+    numbers: Sequence[Column]
+    amounts: AmountReader
+    keeps_words: bool
+    words: set[str] = field(default_factory=set)
+
+    def add(self, db: sqlite3.Connection, other: sqlite3.Connection, table: Table) -> None:
+        """Copy a table from *db* to *other*."""
+        are_numbers = [any(column is each for each in self.numbers) for column in table.columns]
+        kinds = ", ".join(
+            f"{quote(column.name)} {'REAL' if is_number else choose_kind(column)}"
+            for column, is_number in zip(table.columns, are_numbers, strict=True)
+        )
+        other.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
+        rows = db.execute(f"SELECT * FROM {quote(table.name)}")  # noqa: S608 (quoted)
+        places = ", ".join("?" * len(table.columns))
+        other.executemany(
+            f"INSERT INTO {quote(table.name)} VALUES ({places})",  # noqa: S608 (quoted)
+            (
+                [
+                    self._read(cell) if is_number else cell
+                    for cell, is_number in zip(row, are_numbers, strict=True)
+                ]
+                for row in rows
+            ),
+        )
+
+    def _read(self, cell: Value) -> Value:
+        number = _find_number(cell, self.amounts)
         if isinstance(number, str) and not any(map(str.isdigit, number)):
-            words.add(number)
-            return None
+            self.words.add(number)
+            return number if self.keeps_words else None
         return number
 
-    are_numbers = [any(column is number for number in numbers) for column in table.columns]
-    kinds = ", ".join(
-        f"{quote(column.name)} "
-        + ("REAL" if is_number else "NUMERIC" if column.is_number else "TEXT")
-        + (" COLLATE amount" if column.is_amount and not is_number else "")
-        for column, is_number in zip(table.columns, are_numbers, strict=True)
-    )
-    other.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
-    rows = db.execute(f"SELECT * FROM {quote(table.name)}")  # noqa: S608 (quoted)
-    places = ", ".join("?" * len(table.columns))
-    other.executemany(
-        f"INSERT INTO {quote(table.name)} VALUES ({places})",  # noqa: S608 (quoted)
-        (
-            [
-                _read(cell) if is_number else cell
-                for cell, is_number in zip(row, are_numbers, strict=True)
-            ]
-            for row in rows
-        ),
-    )
-    return words
+    def show(self, row: tuple[Value, ...]) -> tuple[str, ...]:
+        """Return a row in which ``1,200.00`` and 1200 are written in the same way."""
+        missing = () if self.keeps_words else self.words
+        cells = (None if cell in missing else _find_number(cell, self.amounts) for cell in row)
+        return tuple(
+            f"{cell:.12g}" if isinstance(cell, (int, float)) else str(cell) for cell in cells
+        )
+
+    def advise(self, column: Column) -> str:
+        """Return how a question gets the numbers of a column, and keeps its words if it can."""
+        if not (self.keeps_words and self.words and column.has_words):
+            return column.advise()
+        name = show_name(column.name)
+        word = min(self.words)
+        return f"COALESCE(to_number({name}), {name}), which keeps words such as {word!r}"
 
 
 def _find_number(cell: Value, amounts: AmountReader) -> Value:
@@ -255,11 +259,3 @@ def _are_same(
             left[one] += 1
             left[two] -= 1
     return not any(left.values())
-
-
-def _show_row(
-    row: tuple[Value, ...], amounts: AmountReader, words: AbstractSet[str]
-) -> tuple[str, ...]:
-    """Return a row in which ``1,200.00`` and 1200 are written in the same way."""
-    cells = (None if cell in words else _find_number(cell, amounts) for cell in row)
-    return tuple(f"{cell:.12g}" if isinstance(cell, (int, float)) else str(cell) for cell in cells)

@@ -229,5 +229,12 @@ def _find_meaning(value: Sequence[str], text: str) -> NewName:
     return NewName(keeps_values=chooses, is_number=is_number, inside=inside)
 
 
+def unquote(name: str) -> str:
+    """Return a name without the quotes or brackets around it, which can be a part of it too."""
+    if name[:1] in ('"', "`") and name[-1:] == name[:1] and len(name) > 1:
+        return name[1:-1].replace(name[0] * 2, name[0])
+    return name[1:-1] if name[:1] == "[" and name[-1:] == "]" else name
+
+
 def _read_name(name: str) -> str:
-    return name.strip('"`[]').replace('""', '"').lower()
+    return unquote(name).lower()

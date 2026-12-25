@@ -123,8 +123,10 @@ def asks_for_words(sql: str, name: str) -> bool:
     sees_to_them = (
         rf"{column}\s+(?:is\s+(?:not\s+)?|not)null\b|\bcount\s*\(\s*(?:distinct\s+)?{column}"
     )
-    # M is the same size as M, but a missing number is the same as nothing.
-    is_equal = rf"{column}\s*(?:=|<>|!=|(?:not\s+)?in\b)|(?:[^<>\s]\s*=|<>|!=)\s*{column}"
+    # M is the same size as M, but a missing number is the same as nothing. A 38 is no word.
+    is_a_number = r"(?!\s*\(?\s*[-+]?\.?[0-9])"
+    is_equal = rf"{column}\s*(?:==?|<>|!=|(?:not\s+)?in\b){is_a_number}"
+    is_equal += rf"|(?:[^<>\s]\s*=|<>|!=)\s*{column}"
     is_among = r"\b(?:natural|using|union|except|intersect|distinct)\b"
     replaces_them = rf"\b(?:coalesce|ifnull)\s*\(\s*{column}\s*,\s*'"
     ways = rf"{sees_to_them}|{is_equal}|{is_among}|{replaces_them}"

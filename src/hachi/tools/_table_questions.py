@@ -16,6 +16,7 @@ from hachi.tools._amount_questions import find_wrong_amounts
 from hachi.tools._amounts import AmountReader
 from hachi.tools._compound_questions import find_compounds
 from hachi.tools._file_table import (
+    choose_kind,
     find_tables,
     quote,
     read_cells,
@@ -33,11 +34,12 @@ if TYPE_CHECKING:
     from collections.abc import Set as AbstractSet
 
     from hachi.tools._compound_questions import Compound
-    from hachi.tools._file_table import Column, Table
+    from hachi.tools._file_table import Table
 
     FindOther = Callable[[str], "Source | None"]
 
 MOST_SECONDS = 20.0
+_SECONDS_FOR_A_CHECK = 3.0
 _MOST_ROWS = 200
 _MOST_CHARS = 7_000  # With the label, that is below what the execution loop passes on.
 _MOST_CELL_CHARS = 500
@@ -61,6 +63,7 @@ _PART_IS_TEXT = (
 )
 _IN_QUOTES = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\""
 _SORTS_UP = re.compile(r"\border\s+by\s+to_number\([^()]*\)(?!\s*(?:desc|nulls)\b)", re.IGNORECASE)
+_KEEPS_WORDS = re.compile(r"\b(?:coalesce|ifnull)\s*\(\s*to_number\b", re.IGNORECASE)
 _QUOTED = re.compile(r"'([^']*)'")
 _NOT_CODE = re.compile(rf"{_IN_QUOTES}|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
@@ -198,7 +201,7 @@ class Finding:
 
         Only after its rows were read, it is known which texts have no number.
         """
-        if self.amounts.unread:
+        if self.amounts.unread and not _KEEPS_WORDS.search(self.sql):
             is_first = _SORTS_UP.search(self.sql)
             hint = " ORDER BY puts them first. Write NULLS LAST behind it." if is_first else ""
             shown = _show_some(self.amounts.unread)
@@ -449,7 +452,19 @@ class _Desk:
         """Return what to change if SQLite doesn't compare the amounts by their numbers."""
         with closing(sqlite3.connect(":memory:", isolation_level=None)) as other:
             desk = _Desk(other, amounts=self.amounts)
-            return find_lost_values(self.db, other, finding, lambda: _limit(desk.db, self.size))
+
+            def _begin() -> None:
+                _limit(desk.db, self.size)
+                _stop_after(_SECONDS_FOR_A_CHECK, desk.db, self.db)
+
+            try:
+                return find_lost_values(self.db, other, finding, _begin)
+            except sqlite3.OperationalError as exc:
+                if "interrupted" not in str(exc):
+                    raise
+                return ""  # Too much work for a check. The question itself can be a quick one.
+            finally:
+                _stop_after(MOST_SECONDS, self.db)
 
     def describe(self) -> str:
         others = (f"{show_name(name)} (number, text)" for name in self.line_tables)
@@ -467,19 +482,13 @@ def _put_in_quotes(sql: str, name: str) -> str:
 
 
 def _fill(db: sqlite3.Connection, table: Table, amounts: AmountReader) -> None:
-    kinds = ", ".join(f"{quote(column.name)} {_choose_kind(column)}" for column in table.columns)
+    kinds = ", ".join(f"{quote(column.name)} {choose_kind(column)}" for column in table.columns)
     db.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
     for column in table.columns:
         amounts.learn_units(show_name(column.name), column.writing.known_units)
     places = ", ".join("?" * len(table.columns))
     sql = f"INSERT INTO {quote(table.name)} VALUES ({places})"  # noqa: S608 (quoted)
     db.executemany(sql, _note_amounts(table, amounts))
-
-
-def _choose_kind(column: Column) -> str:
-    if column.is_number:
-        return "NUMERIC"
-    return "TEXT COLLATE amount" if column.is_amount else "TEXT"
 
 
 def _note_amounts(table: Table, amounts: AmountReader) -> Iterator[list[str | None]]:
@@ -509,8 +518,7 @@ def _limit(db: sqlite3.Connection, size: int) -> set[str]:
     if sys.version_info >= (3, 12):
         # Otherwise a mistyped name in double quotes is a text, and its sum is 0.
         db.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)
-    end = monotonic() + MOST_SECONDS
-    db.set_progress_handler(lambda: monotonic() > end, _STEPS_BETWEEN_CHECKS)
+    _stop_after(MOST_SECONDS, db)
 
     def _authorize(action: int, table: str | None, name: str | None, *_where: object) -> int:
         if action == sqlite3.SQLITE_READ and table:
@@ -521,6 +529,13 @@ def _limit(db: sqlite3.Connection, size: int) -> set[str]:
 
     db.set_authorizer(_authorize)
     return used
+
+
+def _stop_after(seconds: float, *databases: sqlite3.Connection) -> None:
+    """Interrupt what the databases do some time from now."""
+    end = monotonic() + seconds
+    for db in databases:
+        db.set_progress_handler(lambda: monotonic() > end, _STEPS_BETWEEN_CHECKS)
 
 
 def _lift_limits(db: sqlite3.Connection) -> None:

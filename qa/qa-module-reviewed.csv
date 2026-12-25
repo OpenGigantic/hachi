@@ -671,3 +671,4 @@ tests/unit/tools/test_refused_file_commands.py,Files & Workspace
 tests/unit/tools/test_forgetting_messages.py,Files & Workspace
 tests/unit/core/storage/test_word_forms.py,Memory & Context
 tests/unit/core/runtime/test_same_facts.py,Memory & Context
+tests/unit/tools/test_needless_refusals.py,Files & Workspace

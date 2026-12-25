@@ -264,6 +264,13 @@ class Column:
         return describe_reading(show_name(self.name), example, self.decimal, is_unclear=is_unclear)
 
 
+def choose_kind(column: Column) -> str:
+    """Return what SQLite is told about a column when its table is made."""
+    if column.is_number:
+        return "NUMERIC"
+    return "TEXT COLLATE amount" if column.is_amount else "TEXT"
+
+
 class Row(NamedTuple):
     """A row as it is in the file."""
 

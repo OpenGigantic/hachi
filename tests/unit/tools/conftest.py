@@ -14,7 +14,7 @@ from hachi.core.security import PermissionGate, generate_permissions_og
 from hachi.core.storage import CheckpointManager
 from hachi.tools.file_query import register_file_query
 
-_COUNT = re.compile(r"\([0-9]+ rows?\) ?")
+_COUNT = re.compile(r"\([0-9]+ rows?\) ?|Only the first ")
 
 
 @pytest.fixture
