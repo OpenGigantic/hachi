@@ -11,6 +11,7 @@ Covers:
 from __future__ import annotations
 
 import subprocess
+import threading
 import time
 from pathlib import Path
 from unittest import mock
@@ -398,26 +399,27 @@ def test_run_shell_script_denied_at_guided_tier(tmp_path: Path) -> None:
 
 
 def test_notifier_windows_dispatch_is_non_blocking() -> None:
-    """Windows toast must return quickly (daemon thread), not block ~8s."""
-    calls: list[float] = []
+    """Windows toast must return before the PowerShell call ends (daemon thread)."""
+    release = threading.Event()
+    finished = threading.Event()
 
     def _slow_runner(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:  # type: ignore[override]
-        # Simulate the ~4.5s PowerShell balloon wait.
-        start = time.monotonic()
-        time.sleep(0.1)  # Use a shorter sleep to keep tests fast.
-        calls.append(time.monotonic() - start)
+        # Hold the call like the ~4.5s PowerShell balloon wait, until the test releases it.
+        release.wait(timeout=5)
+        finished.set()
         return subprocess.CompletedProcess(cmd, 0)
 
     notifier = DesktopNotifier(runner=_slow_runner)
 
-    with mock.patch("hachi.core.devices._notifier._platform", return_value="windows"):
-        t0 = time.monotonic()
-        result = notifier.send("Test", "Body")
-        elapsed = time.monotonic() - t0
+    try:
+        with mock.patch("hachi.core.devices._notifier._platform", return_value="windows"):
+            result = notifier.send("Test", "Body")
 
-    # The call must return well before the simulated subprocess finishes.
-    assert elapsed < 0.05, f"send() blocked for {elapsed:.3f}s; expected near-zero (non-blocking)"
-    assert "queued" in result.lower()
+        # The call must return while the simulated subprocess is still running.
+        assert not finished.is_set(), "send() waited for the PowerShell call to end"
+        assert "queued" in result.lower()
+    finally:
+        release.set()
 
 
 def test_notifier_windows_user_content_via_env_vars_not_interpolated() -> None:
@@ -459,18 +461,26 @@ def test_notifier_windows_user_content_via_env_vars_not_interpolated() -> None:
 
 
 def test_notifier_prewarm_does_not_block(tmp_path: Path) -> None:
-    """DesktopNotifier constructor must return immediately even on Windows (prewarm is async)."""
-    runner = _RecordingRunner()
+    """DesktopNotifier constructor must return before the prewarm call ends on Windows."""
+    release = threading.Event()
+    finished = threading.Event()
 
-    with mock.patch("sys.platform", "win32"):
-        t0 = time.monotonic()
-        # prewarm=True is the default; patch platform so the branch is taken.
-        notifier = DesktopNotifier(runner=runner, prewarm=True)
-        elapsed = time.monotonic() - t0
+    def _slow_runner(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:  # type: ignore[override]
+        release.wait(timeout=5)
+        finished.set()
+        return subprocess.CompletedProcess(cmd, 0)
 
-    assert elapsed < 0.1, f"Constructor blocked {elapsed:.3f}s; prewarm must be async"
-    # Runner may or may not have fired yet (it's in a daemon thread); that's fine.
-    _ = notifier  # silence unused warning
+    # Prewarm only runs with the default runner, so replace that one.
+    try:
+        with (
+            mock.patch("sys.platform", "win32"),
+            mock.patch("hachi.core.devices._notifier._default_runner", _slow_runner),
+        ):
+            DesktopNotifier(prewarm=True)
+
+        assert not finished.is_set(), "the constructor waited for the prewarm call to end"
+    finally:
+        release.set()
 
 
 def test_notifier_prewarm_skipped_when_runner_injected() -> None:

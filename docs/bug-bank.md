@@ -3815,6 +3815,16 @@ for (const logo of logos) {
 - Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
 - Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
+### BB-369: Tests that a call doesn't wait compared the time with limits of 0.05 to 0.25 seconds
+
+- Symptom: on a busy computer, `tests/test_gateway_runtime_lifecycle.py`, `tests/test_cockpit_chat_live.py`, `tests/test_g3_compaction.py`, and `tests/test_os_tools_hardening.py` failed now and then and passed on a second run.
+  `test_notifier_prewarm_does_not_block` also passed when the prewarm ran on the caller's thread, because the injected runner turns the prewarm off.
+- Root cause: each test proved that a call doesn't wait for something slow by measuring the call against a limit below half a second, so any pause of the test process failed it.
+- Fix: the slow part waits on a `threading.Event` that the test releases at the end, and the test checks that the call returned while the slow part was still running.
+  The compaction test counts the calls to the slow LLM client instead of timing them, and the prewarm test patches `_default_runner` so the prewarm really runs.
+- Avoid: to prove that a call doesn't wait for something, hold that thing on a `threading.Event` and check that it hasn't finished when the call returns; don't compare the time with a short limit.
+- Locked by: `tests/test_gateway_runtime_lifecycle.py` (`test_close_connection_returns_promptly_and_defers_shutdown_until_active_chat_finishes`, `test_reload_agents_returns_promptly_and_defers_old_agent_shutdown`), `tests/test_cockpit_chat_live.py::TestChatViewOffline::test_submit_does_not_block_the_ui_while_sending`, `tests/test_g3_compaction.py::test_prepare_for_turn_does_not_block_on_llm`, and `tests/test_os_tools_hardening.py` (`test_notifier_windows_dispatch_is_non_blocking`, `test_notifier_prewarm_does_not_block`).
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

@@ -82,32 +82,24 @@ def _fill_to_trigger(mm: MemoryManager, extra: int = 1) -> None:
 
 
 def test_prepare_for_turn_does_not_block_on_llm(tmp_path):
-    """prepare_for_turn() must return in <100 ms even when the LLM call sleeps 2 s.
+    """prepare_for_turn() must not call the LLM, even when compaction is due.
 
-    Sliding-window compaction is triggered inside add_message() when history exceeds
-    max_active_messages, so we fill the history via add_message() to trigger it, then
-    measure the time of a subsequent prepare_for_turn() to confirm it's still fast.
-    We also directly time _sliding_window_compact() to confirm the hot path.
+    The compaction summary goes on the job queue instead of the hot path, so neither
+    _sliding_window_compact() nor prepare_for_turn() may call the slow LLM client.
+    Counting the calls proves that without comparing the time with a short limit.
     """
     slow_client = _SlowLLMClient(sleep_seconds=2.0)
     queue = InMemoryJobQueue()
     mm = MemoryManager(max_active_messages=8, job_queue=queue, llm_client=slow_client)
 
-    # Fill history directly (bypassing the sliding window check) so we can time
+    # Fill history directly (bypassing the sliding window check) so we can call
     # _sliding_window_compact() itself, the actual gated function.
     msgs = _make_messages(12)
     for m in msgs:
         mm._history.append(m)
 
-    # Time _sliding_window_compact() directly; this is the function that was blocking
-    start = time.monotonic()
+    # Call _sliding_window_compact() directly; this is the function that was blocking
     mm._sliding_window_compact()
-    elapsed = time.monotonic() - start
-
-    # Must return fast (well under 100 ms when LLM is mocked to sleep 2 s)
-    assert elapsed < 0.1, (
-        f"_sliding_window_compact blocked for {elapsed:.3f}s; is the LLM on the hot path?"
-    )
 
     # The slow LLM must NOT have been called yet
     assert slow_client.call_count == 0, (
@@ -119,11 +111,9 @@ def test_prepare_for_turn_does_not_block_on_llm(tmp_path):
     summary_jobs = [j for j in pending if j.name == "generate_structured_summary"]
     assert summary_jobs, "No generate_structured_summary job was enqueued"
 
-    # prepare_for_turn() must also be fast
-    start2 = time.monotonic()
+    # prepare_for_turn() must not call the LLM either
     mm.prepare_for_turn()
-    elapsed2 = time.monotonic() - start2
-    assert elapsed2 < 0.1, f"prepare_for_turn blocked for {elapsed2:.3f}s"
+    assert slow_client.call_count == 0, "LLM was called synchronously inside prepare_for_turn"
 
 
 # ---------------------------------------------------------------------------
