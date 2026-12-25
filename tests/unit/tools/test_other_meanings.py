@@ -256,3 +256,9 @@ def test_the_advice_names_the_texts_that_are_there(ask: Ask) -> None:
 
     assert "use SUM(Done = 'Y')" in ask(_PAID_OR_NOT, f"SELECT SUM(Done) FROM ({inner})")
     assert ask(_PAID_OR_NOT, f"SELECT SUM(Done = 'Y') FROM ({inner})") == "2"
+
+
+def test_the_advice_asks_for_yes_if_there_are_only_other_texts(ask: Ask) -> None:
+    only_no = "SELECT SUM(paid) FROM (SELECT paid FROM data WHERE paid = 'No')"
+
+    assert "use SUM(paid = 'Yes')" in ask(_PAID_OR_NOT, only_no)

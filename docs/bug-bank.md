@@ -10310,4 +10310,4 @@ The agent pays far more attention to a comment beside the function than to a doc
   Only a text is refused, and the advice names the texts that arrive there.
 - Avoid: What a name stands for in a question with several parts is for SQLite to say.
   Look at the values in the place in question instead of reading the wording.
-- Locked by: `test_a_text_that_is_passed_on_is_no_truth_value`, `test_a_new_name_can_be_a_truth_value`, and `test_the_advice_names_the_texts_that_are_there` in `tests/unit/tools/test_other_meanings.py`.
+- Locked by: `test_a_text_that_is_passed_on_is_no_truth_value`, `test_a_new_name_can_be_a_truth_value`, `test_the_advice_names_the_texts_that_are_there`, and `test_the_advice_asks_for_yes_if_there_are_only_other_texts` in `tests/unit/tools/test_other_meanings.py`.

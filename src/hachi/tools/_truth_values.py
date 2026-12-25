@@ -16,7 +16,7 @@ from hachi.tools._select_items import read_new_names
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from hachi.tools._amounts import Value
     from hachi.tools._file_table import Column, Table
@@ -87,14 +87,12 @@ def find_hidden_truth_value(
                 continue
             names = [name for name, inside in find_meanings(finding, [column]).items() if inside]
             uses = {name: _find_uses(name, code) for name in names}
-            if (
-                not any(uses.values())
-                or not 0 < len(_read_texts(db, table, column)) <= _MOST_VALUES
-            ):
+            known = _read_texts(db, table, column) if any(uses.values()) else []
+            if not 0 < len(known) <= _MOST_VALUES:
                 continue
             for places in filter(None, uses.values()):
                 if texts := _see_texts(db, finding.sql, places, limit):
-                    return _advise(finding.sql[slice(*places[0])], texts)
+                    return _advise(finding.sql[slice(*places[0])], texts, known)
     return ""
 
 
@@ -130,8 +128,9 @@ def _see_texts(
     return list(texts)
 
 
-def _advise(name: str, texts: list[str]) -> str:
-    yes = next((text for text in texts if text.lower() in _YES), texts[0])
+def _advise(name: str, texts: list[str], known: Iterable[str] = ()) -> str:
+    """Return the advice to compare the text for yes, also if these rows only have a no."""
+    yes = next((text for text in (*texts, *known) if text.lower() in _YES), texts[0])
     shown = " and ".join(map(repr, texts[:_MOST_VALUES]))
     return _IS_A_TEXT.format(name=name, texts=shown, yes=repr(yes))
 
