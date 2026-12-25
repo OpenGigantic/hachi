@@ -10,10 +10,10 @@ from dataclasses import dataclass, field
 from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 
+from hachi.tools._amount_writing import AmountFinder
 from hachi.tools._amounts import (
     DATE,
     NUMBER,
-    AmountFinder,
     describe_reading,
     is_amount,
     is_missing,
