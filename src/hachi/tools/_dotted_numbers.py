@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
+from hachi.tools._amounts import is_missing
+
 _DOTTED = re.compile(
     r"v?[0-9]+(?:\.[0-9]+)*(?P<letters>[-_. ]?[a-z]+[-_. ]?[0-9]*)?", re.IGNORECASE
 )
@@ -235,7 +237,12 @@ def compare_parts(first: str, second: str) -> int:
 
 @lru_cache(maxsize=50_000)
 def split_code(code: str) -> tuple[tuple[int, int, str], ...]:
-    """Return the parts of a code. The end of it is above a ``-rc1`` and below another part."""
+    """Return the parts of a code. The end of it is above a ``-rc1`` and below another part.
+
+    A cell such as ``n/a`` is below all codes, as SQLite puts a missing value below all others.
+    """
+    if is_missing(code):
+        return ((-1, 0, code),)
     parts = re.findall(r"[0-9]+|[^0-9.]+", re.sub(r"^v(?=[0-9])", "", code.lower().strip()))
     found = []
     for place, part in enumerate(parts):

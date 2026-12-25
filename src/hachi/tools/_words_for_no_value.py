@@ -25,9 +25,14 @@ if TYPE_CHECKING:
 
 _IS_NO_VALUE = (
     "{word!r} in {name} is no {kind}, but SQLite doesn't count it as missing, and that changes "
-    "the answer here. Use {read}({name}), which has no value there, or CAST({name} AS TEXT) if "
-    "such a word is a value."
+    "the answer here. Use {read}, which has no value there, or CAST({name} AS TEXT) if such a word "
+    "is a value."
 )
+_WAYS_TO_READ = {
+    "date": "to_date({name})",
+    "number": "to_number({name})",
+    "version": "CASE WHEN {name} GLOB '*[0-9]*' THEN {name} END",
+}
 _RARELY = 5  # One of so many cells.
 _BETWEEN_TEXTS = re.compile(r"\s*[,;|\n]\s*")  # In what GROUP_CONCAT gives.
 
@@ -62,7 +67,10 @@ def find_words_for_no_value(
     if not columns:
         return ""
     texts = read_quoted_texts(finding.sql)
-    copy = CopyWithoutWords(columns, None, {text.text for text in texts if meanings.get(text.name)})
+    named = {text.text for text in texts if meanings.get(text.name)}
+    # Among versions, n/a is no value, but latest is one.
+    values = (column.different_words for column in columns if column.is_code)
+    copy = CopyWithoutWords(columns, None, named.union(*values))
     for table in finding.tables:
         copy_table(db, other, table, copy.find_change)
     copy_the_rest(db, other, finding)
@@ -72,13 +80,11 @@ def find_words_for_no_value(
     if are_same(*shown, is_ordered=False) or _show_a_word(rows, copy.words.values()):
         return ""
     name = min(copy.words)
-    is_date = any(column.name == name and column.is_date for column in columns)
-    return _IS_NO_VALUE.format(
-        word=min(copy.words[name]),
-        name=show_name(name),
-        kind="date" if is_date else "number",
-        read="to_date" if is_date else "to_number",
-    )
+    column = next(column for column in columns if column.name == name)
+    kind = "date" if column.is_date else "version" if column.is_code else "number"
+    read = _WAYS_TO_READ[kind].format(name=show_name(name))
+    word = min(copy.words[name])
+    return _IS_NO_VALUE.format(word=word, name=show_name(name), kind=kind, read=read)
 
 
 def _has_words_for_no_value(column: Column) -> bool:
@@ -87,7 +93,7 @@ def _has_words_for_no_value(column: Column) -> bool:
     Among sizes, such as 38 and M, a word is a value like each other one. So among whole numbers,
     it has to be rare.
     """
-    if column.has_words_among_dates:
+    if column.has_words_among_dates or (column.is_code and any(column.gaps)):
         return True
     has_measures = bool(column.amount or column.points)
     is_rare = column.words * _RARELY <= column.values and len(column.different_words) < _RARELY

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from hachi.tools._column_uses import find_meanings, find_uses
@@ -32,9 +33,9 @@ _NO_DATE = (
     "answer here. Use to_date({name}), which has no value there."
 )
 _NO_VERSION = (
-    "{word!r} in {name} is no version, but it is above all of them, and that changes the answer "
-    "here. Add {name} GLOB '*[0-9]*' to the conditions to leave such words out, or name the word "
-    "in one, as in {name} = {word!r}."
+    "{words} in {name} {is_no}, but SQLite compares {them} with the versions, and that changes the "
+    "answer here. Add {name} GLOB '*[0-9]*' to the conditions to leave such words out, or name the "
+    "word in one, as in {name} = {word!r}."
 )
 # These give nothing for a word, so what a question does with the result can't be wrong.
 _READS_A_DATE = re.compile(
@@ -43,8 +44,18 @@ _READS_A_DATE = re.compile(
     re.IGNORECASE,
 )
 _IS_ABOVE_OR_BELOW = re.compile(r"(?:(?<!<)>=?|<=?|\bbetween)\s*$", re.IGNORECASE)
-_TAKES_THE_LAST = re.compile(r"\border\s+by\b.*\bdesc\b.*\blimit\b", re.IGNORECASE | re.DOTALL)
+_TAKES_THE_LAST = re.compile(
+    r"\border\s+by\b.*\bdesc\b.*\blimit\b|\bfirst_value\s*\(.*\border\s+by\b[^)]*\bdesc\b",
+    re.IGNORECASE | re.DOTALL,
+)
+_RANKS_THE_LAST = re.compile(  # Such as the first row of each group.
+    r"\bover\s*\([^()]*\border\s+by\b[^()]*\bdesc\b[^()]*\)\s*(?:as\s+)?(?P<name>\w+)\b"
+    r"(?=.*\b(?P=name)\s*(?:=|<|between\b|in\b))",
+    re.IGNORECASE | re.DOTALL,
+)
+_AT_AN_END = " ,;|/\n"  # In a list, around a word that was left out.
 _ARE_THE_LAST = frozenset({"latest", "Latest", "newest", "current"})  # Among versions.
+_MOST_SHOWN = 3
 _AFTER_ALL = "\U0010ffff"
 
 
@@ -66,7 +77,7 @@ def find_words_among_dates(
         column
         for table in finding.used_tables
         for column in table.columns
-        if column.has_words_among_dates or (column.is_code and column.words)
+        if column.has_words_among_dates or (column.is_code and (column.words or any(column.gaps)))
     ]
     if not columns or IS_RANDOM.search(finding.sql):
         return ""
@@ -79,7 +90,7 @@ def find_words_among_dates(
     columns = [column for column in columns if column.name.lower() in names]
     if not columns:
         return ""
-    instead = None if compared else "" if _TAKES_THE_LAST.search(rest.sql) else _AFTER_ALL
+    instead = None if compared else "" if _takes_the_last(rest.sql) else _AFTER_ALL
     # A question such as due = 'TBD' OR due > '2026-03-01' sees to this word itself.
     named = _ARE_THE_LAST | {text.text for text in texts if meanings.get(text.name)}
     copy = CopyWithoutWords(columns, instead, named)
@@ -87,17 +98,31 @@ def find_words_among_dates(
         copy_table(db, other, table, copy.find_change)
     copy_the_rest(db, other, finding)
     limit()
-    is_ordered = uses.is_sorted_by_them
-    for asked in dict.fromkeys((finding.sql, finding.sql[: None if is_ordered else uses.limit])):
+    # A version is in its place, whether a word is before or behind all of them.
+    is_ordered = uses.is_sorted_by_them and not all(column.is_code for column in columns)
+    end = None if uses.is_sorted_by_them else uses.limit
+    for asked in dict.fromkeys((finding.sql, finding.sql[:end])):
         shown = map(copy.show, db.execute(asked)), map(copy.show, other.execute(asked))
         if are_same(*shown, is_ordered=is_ordered):
             return ""
     name, words = min(copy.words.items())
     word = min(words) if instead == _AFTER_ALL else max(words)
     if any(column.name == name and column.is_code for column in columns):
-        return _NO_VERSION.format(word=word, name=show_name(name))
+        is_one = len(words) == 1
+        return _NO_VERSION.format(
+            words=" and ".join(map(repr, sorted(words)[:_MOST_SHOWN])),
+            is_no="is no version" if is_one else "are no versions",
+            them="it" if is_one else "them",
+            name=show_name(name),
+            word=word,
+        )
     place = "before" if word < "0" else "after"
     return _NO_DATE.format(word=word, name=show_name(name), place=place)
+
+
+def _takes_the_last(sql: str) -> bool:
+    """Return whether a question shows only the last ones, such as the highest version."""
+    return bool(_TAKES_THE_LAST.search(sql) or _RANKS_THE_LAST.search(sql))
 
 
 def _write_nothing(call: re.Match[str]) -> str:
@@ -147,5 +172,12 @@ class CopyWithoutWords:
         return choose_kind(column) if column.is_code else "TEXT", _write
 
     def show(self, row: tuple[Value, ...]) -> tuple[str, ...]:
-        """Return a row of an answer, in which each word is written in the same way."""
-        return tuple("" if cell in self._missing else str(cell) for cell in row)
+        """Return a row of an answer without the words, also inside a longer text."""
+        texts = ("" if cell is None else str(cell) for cell in row)
+        return tuple(self._any_word.sub("", text).strip(_AT_AN_END) for text in texts)
+
+    @cached_property
+    def _any_word(self) -> re.Pattern[str]:
+        """Finds the words that were left out. The tables have to be written before."""
+        words = sorted(filter(None, map(str, self._missing)), key=len, reverse=True)
+        return re.compile("|".join(map(re.escape, words)) or "(?!)")

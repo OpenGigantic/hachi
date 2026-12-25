@@ -80,18 +80,90 @@ def test_a_word_is_no_high_version(ask: Ask, name: str, question: str, rows: str
 @pytest.mark.parametrize(
     ("sql", "rows"),
     [
-        ("SELECT MIN(Version) FROM data", "3.9"),
-        ("SELECT env FROM data WHERE Version < '3.10'", "a"),
         ("SELECT env FROM data WHERE Version = 'unknown'", "d"),
         ("SELECT env FROM data WHERE Version = 'unknown' OR Version >= '3.10'", "b / d / e"),
-        ("SELECT COUNT(Version) FROM data", "4"),
-        ("SELECT env FROM data WHERE Version IS NULL", "c / f"),
-        ("SELECT env FROM data WHERE Version IS NOT NULL ORDER BY Version", "a / b / e / d"),
+        ("SELECT env FROM data WHERE Version = 'n/a'", "c"),
+        ("SELECT env FROM data WHERE Version LIKE '%n/a%'", "c"),
+        ("SELECT env FROM (SELECT env, Version AS v FROM data) WHERE v = 'n/a'", "c"),
+        ("SELECT COUNT(*) FROM data WHERE Version <> '3.9'", "5"),
+        ("SELECT env || ' ' || Version FROM data LIMIT 3", "a 3.9 / b 3.10 / c n/a"),
+        (
+            "SELECT GROUP_CONCAT(Version, ' ' ORDER BY Version) FROM data",
+            "- n/a 3.9 3.10 3.11 unknown",
+        ),
+        (
+            "SELECT env || Version FROM data ORDER BY Version LIMIT 9",
+            "f- / cn/a / a3.9 / b3.10 / e3.11 / dunknown",
+        ),
     ],
 )
 def test_a_word_that_changes_nothing_is_no_problem(ask: Ask, sql: str, rows: str) -> None:
-    """A dash and n/a are gaps, as they are among numbers."""
+    """BB-1021: a dash and n/a were empty, and nothing told that they are there."""
     assert ask(_WORDS.format("Version"), sql) == rows
+
+
+@pytest.mark.parametrize(
+    ("sql", "rows"),
+    [
+        ("SELECT MAX(Version) FROM data", "3.11"),
+        ("SELECT env FROM data ORDER BY Version DESC LIMIT 1", "e"),
+        ("SELECT env FROM data WHERE Version > '3.9'", "b / e"),
+        ("SELECT env FROM data ORDER BY Version DESC", "e / b / a / c / f"),
+    ],
+)
+def test_a_missing_version_is_below_all_others(ask: Ask, sql: str, rows: str) -> None:
+    table = _WORDS.replace("d,unknown\n", "").format("Version")
+
+    assert ask(table, sql) == rows
+
+
+@pytest.mark.parametrize(
+    ("question", "rows"),
+    [
+        ("SELECT MIN(Version) FROM data {where}", "3.9"),
+        ("SELECT env FROM data {where} {and_} Version < '3.10'", "a"),
+    ],
+)
+def test_a_missing_version_is_no_low_one(ask: Ask, question: str, rows: str) -> None:
+    refused = ask(_WORDS.format("Version"), question.format(where="", and_="WHERE"))
+    condition = "WHERE Version GLOB '*[0-9]*'"
+
+    assert "Add Version GLOB '*[0-9]*' to the conditions" in refused
+    assert ask(_WORDS.format("Version"), question.format(where=condition, and_="AND")) == rows
+
+
+@pytest.mark.parametrize(
+    ("question", "rows"),
+    [
+        ("SELECT COUNT({}) FROM data", "3"),
+        ("SELECT env FROM data WHERE {} IS NULL", "c / d / f"),
+        ("SELECT env FROM data WHERE {} IS NOT NULL", "a / b / e"),
+    ],
+)
+def test_a_count_asks_about_missing_versions(ask: Ask, question: str, rows: str) -> None:
+    table, read = _WORDS.format("Version"), "CASE WHEN Version GLOB '*[0-9]*' THEN Version END"
+
+    assert f"Use {read}, which has no value there" in ask(table, question.format("Version"))
+    assert ask(table, question.format(read)) == rows
+
+
+@pytest.mark.parametrize(
+    "ranked",
+    [
+        "SELECT v FROM (SELECT python AS v, ROW_NUMBER() OVER (PARTITION BY env ORDER BY python "
+        "DESC) AS k FROM data {}) WHERE k = 1",
+        "SELECT v FROM (SELECT python AS v, RANK() OVER (PARTITION BY env ORDER BY python DESC) k "
+        "FROM data {}) WHERE k <= 1",
+        "SELECT DISTINCT FIRST_VALUE(python) OVER (PARTITION BY env ORDER BY python DESC) "
+        "FROM data {}",
+    ],
+)
+def test_the_first_of_each_group_is_no_word(ask: Ask, ranked: str) -> None:
+    table = "env,python\nprod,3.9\nprod,3.10\nprod,not installed\ntest,3.11\ntest,3.8\n"
+
+    assert "'not installed' in python is no version" in ask(table, ranked.format(""))
+    without = ask(table, ranked.format("WHERE python GLOB '*[0-9]*'"))
+    assert sorted(without.split(" / ")) == ["3.10", "3.11"]
 
 
 def test_the_latest_version_is_above_the_others(ask: Ask) -> None:

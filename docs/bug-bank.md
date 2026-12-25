@@ -10810,3 +10810,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: If a question also compares two columns with `LOWER`, `UPPER`, or `COLLATE NOCASE`, the check leaves this pair out.
 - Avoid: Don't explain a difference to a question that asks for it.
 - Locked by: `tests/unit/tools/test_differences_in_letters.py`.
+
+
+### BB-1021: Cells with n/a disappeared among versions
+
+- Symptom: In a column of versions, `Version LIKE '%n/a%'` found nothing, `env || Version` was empty for such a row, and `Version <> '3.9'` left it out, all without a word.
+  The highest version of each group, found with `ROW_NUMBER`, was "not installed".
+- Root cause: Since BB-1002, a dash and n/a were empty cells among versions, as they are among numbers, but the text of a version is used in many more ways than a number.
+  The check for words saw only `LIMIT` as a way to take the last one.
+- Fix: These cells keep their text, and the order of versions puts them below all others, as SQLite does with a missing value.
+  A question that counts them or takes one for the lowest version is asked about.
+  The check for words also looks at ranks and `FIRST_VALUE`, and no longer minds a full list.
+- Avoid: Don't make a cell empty if its text can be asked for.
+- Locked by: `tests/unit/tools/test_versions_or_measures.py`.
