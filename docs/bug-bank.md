@@ -10567,3 +10567,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The `WHEN` of such a `CASE` is left out before the search, and one inside another counts by itself.
 - Avoid: `CASE` has two forms, so test each rule about it with both of them.
 - Locked by: `tests/unit/tools/test_case_with_a_value.py`.
+
+### BB-999: The hours of all finished tasks were 0
+
+- Symptom: `SUM(hours * done)` and `SUM(CAST(done AS INTEGER))` gave 0 without a word, if `done` has the texts TRUE and FALSE.
+- Root cause: Hachi only looked at conditions and at `SUM(done)`.
+  SQLite counts a text without a number as 0 in each calculation.
+- Fix: A column with two or three such texts is found as a part of a calculation and in a `CAST`, also under a new name.
+- Avoid: If a text has no value as a condition, it has none as a number either, so look for both.
+- Locked by: `tests/unit/tools/test_texts_as_factors.py`.

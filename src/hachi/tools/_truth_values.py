@@ -48,6 +48,13 @@ _IS_BARE = (
     r"|\b(?:where|and|or|not|on|having)\s+{name}\s*\)"  # An inner question ends there.
 )
 
+_IS_A_FACTOR = (  # Also in 1 - paid. COUNT(*) paid is a name, and SELECT +paid is no sum.
+    r"(?:\b(?!(?:select|all|distinct|by|then|else|when|and|or|not|where|on|having)\b)\w+"
+    r"|[\"`\]]|(?<!\*)\))\s*[-+*/]\s*{name}(?!\s*(?:\|\||[<>=!]))"
+    r"|{name}\s*(?:[*/+]|-(?!-))\s*[\w\"`(\[]"
+    r"|\bcast\s*\(\s*{name}\s+as\s+(?:int|real|num|dec|float|double)"
+)
+
 
 def find_truth_value(db: sqlite3.Connection, finding: Finding) -> str:
     """Return what to change if a question takes a column of texts for truth values."""
@@ -60,7 +67,7 @@ def find_truth_value(db: sqlite3.Connection, finding: Finding) -> str:
                 continue
             name = write_pattern(column.name)
             is_true = _search(_IS_TRUE, name, code)
-            if not is_true and not _search(f"{_IS_ONE}|{_IS_BARE}", name, code):
+            if not is_true and not _search(f"{_IS_ONE}|{_IS_BARE}|{_IS_A_FACTOR}", name, code):
                 continue
             texts = _read_texts(db, table, column)
             if texts and (is_true or len(texts) <= _MOST_VALUES):
@@ -105,7 +112,8 @@ def find_hidden_truth_value(
 def _find_uses(name: str, code: str) -> list[tuple[int, int]]:
     """Return where a name stands for a truth value, with the name of its table before it."""
     pattern = write_pattern(name)
-    uses = f"(?=({'|'.join((_IS_TRUE, _IS_ONE, _IS_BARE)).replace('{name}', pattern)}))"
+    places = "|".join((_IS_TRUE, _IS_ONE, _IS_BARE, _IS_A_FACTOR))
+    uses = f"(?=({places.replace('{name}', pattern)}))"
     found = {
         each.span()
         for use in re.finditer(uses, code, re.IGNORECASE)
