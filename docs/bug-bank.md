@@ -8099,3 +8099,1528 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The turn of a woken task looks at its own run right before it saves the next one, and ends as a canceled turn.
 - Avoid: When a piece of work can start its successor, check the stop signal at that point too.
 - Locked by: `test_a_canceled_task_does_not_begin_to_wait_again`.
+
+### BB-772: A small change to a file lost some of its lines
+
+- Symptom: You asked Hachi to change a port, a typo, or a name in a file.
+  The answer said that everything else was unchanged, but blank lines were gone, and once a line of code.
+  In a file of 20 KB, the change didn't work at all.
+- Root cause: The model could only write a whole file.
+  So it had to repeat every line that it didn't want to change, and a long file didn't fit in one answer.
+- Fix: The tool `edit_file` replaces one passage and leaves every other byte as it is.
+  It has the same permission checks and the same undo as `write_file`.
+  If the passage isn't in the file, or is there more than once, nothing changes.
+- Avoid: Don't make a model repeat text that should stay the same.
+  Compare the whole file after a live task, not only the part that should change.
+- Locked by: `test_an_edit_leaves_the_rest_of_the_file_as_it_is`, `test_a_file_longer_than_one_reading_can_be_edited`, `test_line_ends_stay_the_way_they_are`, `test_an_edit_that_does_not_fit_changes_nothing`, and `test_a_chat_edits_a_file_without_asking_and_can_undo_it`.
+
+### BB-773: "Every weekday at 8" ran at another hour
+
+- Symptom: In India, a reminder that a person asked for in a chat at 8 in the morning was set for 8:00 UTC, which is 13:30 there.
+  In another run with the same words, the model converted the time and the reminder was right.
+  The lists of routines showed both as if their times were on the user's clock.
+  On a server with `HACHI_TIMEZONE` set, the model also read the server's time as the local one.
+- Root cause: `create_schedule` said "Times are UTC" and left the conversion to the model, although the scheduler can evaluate a cron expression in the user's time zone.
+  A converted time would also have moved by an hour with summer time, and could have landed on the wrong day of the week.
+- Fix: The tool reads a cron expression, and a single time without an offset, on the user's clock, and answers with the day and the time there.
+  `_build_time_header` uses `resolve_tzinfo`, as the scheduler and the calendar do.
+  The lists of routines mark a time that is in UTC, as `hachi schedule add --cron` still makes them.
+- Avoid: Don't let the model convert times.
+  Take them as the user says them, and convert them in code.
+- Locked by: `test_a_cron_time_is_on_the_clock_of_the_user`, `test_a_single_time_without_an_offset_is_on_the_clock_of_the_user`, `test_the_list_shows_when_each_schedule_runs_on_the_clock_of_the_user`, `test_the_time_header_uses_the_time_zone_of_the_settings`, `test_the_label_says_when_a_time_is_in_utc`, and `the label of a routine (BB-773)` in `work.test.ts`.
+
+### BB-774: Only Claude could see a picture
+
+- Symptom: With OpenAI, OpenRouter, Gemini, or any other OpenAI-compatible provider, a model that looked at a picture read "Loaded image", and got no picture.
+  It then guessed, or tried other tools until the turn reached a limit.
+  A separate model for pictures under `[routing.capabilities].vision` got none either, unless it was a Claude model.
+- Root cause: `OpenAICompatibleClient._adapt_messages` kept only the text of a message and of a tool result.
+  The tests of `view_image` checked what the tool returns, and not what the provider gets.
+  A chat that began with another provider and went on with Claude sent it a picture in a format that it refuses.
+- Fix: `to_openai_messages` in `core/llm/_pictures.py` puts the pictures in a user message after the tool results, because a tool message can hold only text there.
+  `to_claude_content` converts the other way.
+  When a provider refuses a request with a new picture, the client asks again without it, and the model reads that it can't see the picture.
+- Avoid: When a client leaves out something that it can't send, tell the model.
+  Test what arrives at the provider.
+- Locked by: `tests/integration/test_pictures_for_models.py`.
+
+### BB-775: Hachi ignored the time zone of its container
+
+- Symptom: With `TZ=Asia/Tokyo` and no other setting, Google Calendar and the reminders of a chat used the zone of `/etc/localtime`, which is UTC in most containers.
+- Root cause: `resolve_timezone_name` knew Hachi's own variable and the files of the computer, and not the variable that every other program follows.
+- Fix: It reads `TZ` after Hachi's own settings and before the files.
+  For a rule such as `JST-9`, it finds a zone with the same offset.
+- Avoid: Before you add a way to find a fact about the computer, check what `date` does in a container.
+- Locked by: `test_resolver_follows_the_zone_of_the_process` and `test_resolver_follows_a_zone_that_has_no_name`.
+
+### BB-776: The model tried to install what a tool needs
+
+- Symptom: Without the part that makes presentations, the model answered a request for one with up to 30 calls to `uv`, `pip`, and `python`, until the turn reached its limit.
+  The same happened with a spreadsheet, and with a web page when no browser was installed.
+  `read_file` said that Hachi reads PNG pictures, when it couldn't read one.
+- Root cause: The tools told the model to run a command that it may not run.
+  Two of the commands were also wrong for some installations: `uv sync --extra` removes the other parts, and `pip install` doesn't reach an installation by `uv tool`.
+- Fix: The tools name the command from `install_command`, and add that only the user can run it.
+  `read_file` names the tool that looks at pictures.
+- Avoid: The answer of a tool is an instruction to the model, so say who can do what it names.
+- Locked by: `tests/unit/tools/test_missing_parts.py`.
+
+### BB-777: The model didn't find tools that it had
+
+- Symptom: Asked "Which reminders have I set up?", sarvam-105b said that it found none, without a look at the schedules, in 6 of 6 runs.
+  Asked for the MCP servers, it searched files and the environment with up to 18 calls, and never used `list_mcp_servers`.
+- Root cause: The system prompt gives only the names of the optional groups, and tells the model to begin with `search_skills`, which knew nothing about tools.
+  Nine tools had no entry in `_GROUP_BY_TOOL_NAME`, so they were in `integrations`, a name that tells nothing about them.
+- Fix: `search_skills` also names the optional groups whose tools fit the query, and how to get them.
+  Each of the nine tools has a group that tells its purpose.
+- Avoid: When you add a tool that isn't always sent, give it a group, and try whether a model finds it by a question that doesn't name it.
+- Locked by: `tests/integration/test_finding_tools.py`.
+
+### BB-778: A rate limit ended the answer after three seconds
+
+- Symptom: When a provider allowed only some requests per minute, a chat that used many tools failed with status 429, and its whole answer was lost.
+  With Claude, a Stop had no effect while the limit lasted, for up to a minute.
+- Root cause: The loop tried three times within 3 seconds after any passing failure, and didn't read `Retry-After`.
+  Anthropic's SDK did wait for as long as the server asked, but in a sleep that nothing can end.
+- Fix: `plan_retry` in `core/agent/_retry_wait.py` waits as long as the provider asks, or 5, 15, and 40 seconds.
+  It gives up at once if the provider asks for more than a minute.
+  `AnthropicHttpClient` leaves that wait to the loop, where a Stop and the time limit end it.
+- Avoid: Choose a wait by what failed: an overloaded server is back in seconds, and a limit per minute isn't.
+  When an SDK repeats calls on its own, check that its waits obey a Stop.
+- Locked by: `tests/integration/test_rate_limits.py`.
+
+### BB-779: A cap variable with a mistake gave a chat no reason
+
+- Symptom: With `HACHI_MAX_DAILY_COST_USD=five`, a new chat said "Internal server error", and only the Spend page named the variable.
+- Root cause: `InvalidCostCapError` had no handler in the gateway, so it counted as an unexpected error.
+- Fix: `cap_error_handler` answers with the code `invalid_settings` and names the variable.
+- Avoid: When a new error can end a request, add its handler and a test that reads the answer.
+- Locked by: `test_a_variable_that_cannot_be_a_cap_is_named_and_the_settings_still_load`.
+
+### BB-780: Saving a key without a keychain ended in a traceback
+
+- Symptom: On a computer without a keychain, such as a server, `hachi set` and `hachi secrets --set` printed a traceback that ended with "Encrypted fallback requires HACHI_SECRET_PASSPHRASE".
+- Root cause: The commands didn't catch the error that the store raises on purpose, and its text named an internal part.
+- Fix: Both commands print one sentence, which names `HACHI_SECRET_STORE=dotenv`, the file that it belongs in, and the encrypted alternative.
+- Avoid: Try each command that saves something with `PYTHON_KEYRING_BACKEND=keyring.backends.fail.Keyring`.
+- Locked by: `test_without_a_keychain_the_error_names_the_way_out`.
+
+### BB-781: The skill editor denied a change that it had written
+
+- Symptom: If a generated change to the permissions was applied while an open chat couldn't restart, the page kept the patch and showed the gateway's error.
+  Reject then said that nothing was written, although the file had the change.
+- Root cause: The page took any failed apply for one that wrote nothing.
+  The gateway writes the file first, and then restarts the open chats (BB-764).
+- Fix: After a failed apply, `rejectAuthoring` reads the file, and takes the change back if it's there.
+  Taking it back can restore the file and still fail in the same way, so it reads the file once more.
+  After a restart, the gateway no longer has the old text, so the page saves the old lines of the patch.
+  If the file has neither text, the page says so instead of claiming that nothing was written.
+- Avoid: Before a page says what is in a file after an error, read the file.
+- Locked by: `rejectAuthoring` in `authoring.test.ts`, and `usePatchDraft.test.ts`.
+
+### BB-782: A tool call with a wrong argument was answered with Hachi's own code names
+
+- Symptom: A model called `run_shell_script` with `command` instead of `script`.
+  The answer was `_make_guarded_run_shell_script.<locals>.guarded_run_shell_script() got an unexpected keyword argument 'command'`, which doesn't say what the tool takes.
+- Root cause: The tool registry passed Python's own error on to the model.
+- Fix: `check_arguments` compares the call with the tool's function first, and its message lists the arguments from the tool's definition.
+- Avoid: An error that a model reads names what it can do next.
+- Locked by: `tests/unit/core/agent/test_tool_arguments.py`
+
+### BB-783: A figure from a file was wrong or never came
+
+- Symptom: "Who spent the most in sales.csv?" had no right answer in 12 tries over files with 120 to 1,200 lines.
+  The model added up in its head, and ran into its output limit or named a wrong sum.
+- Root cause: No tool could calculate over a file.
+  Hachi's default tier doesn't allow `python3`, `awk`, or a pipe, so every way that the model knew was refused.
+- Fix: `query_file` answers one `SELECT` about the lines or the table of a file.
+  It works on a copy in memory, can only read, and ends after 20 seconds.
+  The refusals of commands name it.
+  A line break in a cell of a workbook no longer looks like the next row.
+- Avoid: When a rule refuses the usual way to do a common task, offer a safe way, and name it in the refusal.
+- Locked by: `tests/unit/tools/test_file_query.py`
+
+### BB-789: A picture that the provider refused could end every later message of a chat
+
+- Symptom: After `view_image`, each message failed, even "What is 2+2?".
+  It happened when the server answered with the status 413, 500, or 403, or with an error in the stream.
+  A picture that Claude couldn't read did the same.
+  A photo of a normal size never reached a model in Ollama, and `view_image` said that no vision model is configured.
+- Root cause: A picture stays in the history of its chat, and only four statuses counted as a refusal (BB-774).
+  What a provider refused was remembered for one turn, because a client lives for one turn.
+  The Ollama client counted the encoded picture as text.
+- Fix: `PictureMemory` belongs to the chat, and all clients use it.
+  After a refusal, it tries the newest picture alone, then the others without it, and then none, and keeps what worked.
+  A status 500 counts only when it comes twice, because any failure can have it.
+  Ollama's check counts 1,600 tokens for a picture, and `view_image` says why the vision model failed.
+- Avoid: What stays in the history of a chat must not be able to end the chat.
+- Locked by: `test_refused_pictures.py`, `test_ollama_context.py`, and `test_vision_routing_gate.py`
+
+### BB-790: The zone that Hachi guessed had no summer time
+
+- Symptom: On a computer in Berlin with `TZ=:/etc/localtime`, a reminder for 9:00 in July was set to 10:00.
+  The same could happen on Windows, which has no file that names the zone.
+- Root cause: `_offset_matched_timezone` compared only today's offset, so in winter it took Africa/Algiers for Berlin.
+  Since BB-775, a value of `TZ` that leads to a zone file went there too.
+- Fix: The guess takes a zone whose offset is the one of the computer's clock on each day of the next year.
+  `TZ` can name a link to a zone file, and a plain copy at `/etc/localtime` leaves the name to `/etc/timezone`.
+- Avoid: Two zones are the same only if they agree all year.
+- Locked by: `tests/unit/core/config/test_time_zones.py`
+### BB-784: Without a keychain, several ways of saving a key still hid why they failed
+
+- Symptom: The web form for another provider answered "An unexpected error occurred", and `hachi channel telegram --setup` ended in a traceback.
+  With a wrong `HACHI_SECRET_PASSPHRASE`, saving ended in a traceback or a 500, and `hachi get` said "[not set]".
+  `POST /runtime/secrets` sent the full path of the `.env` file to the client.
+- Root cause: BB-780 explained the refusal in two commands, not where the stores raise it.
+  A wrong passphrase raised `InvalidToken`, which has no text, and `get` took it for a missing key.
+- Fix: The stores raise `KeyStoreError`, which holds the reason without the path.
+  One gateway handler answers every route, `explaining_refused_saves` covers Telegram setup, and `hachi get` asks `check_secret_readable` why a saved key reads as missing.
+- Avoid: When you explain an error, raise the explanation at its source and search for every caller.
+  An HTTP answer leaves out paths.
+- Locked by: `test_keys_without_a_keychain.py`.
+
+### BB-785: A key couldn't be deleted without a keychain or without a passphrase
+
+- Symptom: `hachi unset` warned, exited 0, and left the key, `hachi secrets --delete` ended in a traceback, and `DELETE /runtime/secrets/X` answered 500.
+  With a keychain and no passphrase, the key was deleted and the command still reported a failure.
+  A keychain that refused the delete was reported as done.
+- Root cause: The delete ran through the keychain and then the encrypted file, and either one raised when it wasn't in use.
+  `KeyringSecretStore` also ignored every error from the delete.
+- Fix: `delete_from_stores` counts a closed store as a failure only if the key was last saved there, and tries that store first.
+  A locked keychain is a closed store, so it doesn't fail the delete of a key in the encrypted file.
+  A key in the `.env` file is refused without `HACHI_SECRET_STORE=dotenv`.
+  The keychain store reads the entry back after it deletes it.
+- Avoid: Test a delete with each store absent, and check afterwards that the key is gone.
+- Locked by: `test_keys_without_a_keychain.py`.
+### BB-786: An overloaded Claude server ended the turn sooner than before
+
+- Symptom: A Claude server that was overloaded and sent `Retry-After: 1` failed a turn after 3 seconds, although it was back after 6.
+  With `Retry-After: 120` the turn failed at once.
+  Both were answered before BB-778.
+- Root cause: For any status with `Retry-After`, `AnthropicHttpClient` turned off the SDK's own tries, which were 9 in all.
+  `plan_retry` replaced them with 3, and with none when more than a minute was asked, which is right only for a limit on requests.
+- Fix: `plan_retry` allows 9 tries for a server that names a wait with another status than 429, and ignores a wait of more than a minute there.
+  The waits of one call take at most 65 seconds together.
+  The loop also repeats a server error that names a wait, and `retry-after-ms` counts as one.
+- Avoid: When you take over the retries of a library, count its tries and the statuses that it repeats, and give at least as many.
+- Locked by: `tests/integration/test_rate_limit_waits.py`.
+
+### BB-787: A list of models made a rate limit worse
+
+- Symptom: With a second model in `[routing.capabilities]`, a Stop had no effect while a second Claude model was limited.
+  If both asked for a minute, one turn waited more than 10 minutes.
+  If the second model was not running or refused its key, the turn ended at once, although waiting for the first would have answered it.
+- Root cause: `ResilientClient` asks a fallback for its answer in one piece, and the SDK waited by itself for those.
+  It raised the error of the last model, so the loop didn't see that another one was only limited.
+- Fix: Inside `leave_waits_to_caller`, the SDK leaves the wait to the loop.
+  A chain raises the error of a model that is limited for a time, also while its circuit breaker keeps it from being asked.
+- Avoid: Try each way of waiting with a list of models, where the second one is limited, dead, or has a wrong key.
+- Locked by: `tests/integration/test_rate_limit_waits.py`.
+
+### BB-788: After a wait, the reason was lost or the wait started over
+
+- Symptom: With 5 seconds left and a provider that asked for 30, the turn waited and said only that its time was up.
+  `/v1/chat/completions` answered 429 after Hachi's waits, and an OpenAI client then repeated all of them by itself.
+- Root cause: The loop didn't look at the time that was left before it chose a wait.
+  The answer lacked `x-should-retry: false`, which the OpenAI SDK obeys.
+- Fix: The loop gives up when a wait doesn't fit in the turn's time, so the provider's error reaches the person.
+  `plan_retry` marks an error that asked for a wait when it gives up, and the `/v1` route tells the client not to repeat.
+- Avoid: When Hachi waits for a provider, tell the layers above that it did, so that they don't wait again.
+- Locked by: `test_a_wait_that_cannot_fit_names_the_limit` and `test_a_client_does_not_repeat_by_itself_a_wait_that_hachi_gave_up`.
+
+### BB-791: Asked for a document in an office format, Hachi made none, and could ruin one
+
+- Symptom: Asked to write a letter as a Word document, an invoice as a PDF, or a budget as an Excel file, sarvam-105b made no usable file in 8 of 9 runs.
+  It tried up to 30 programs one after the other, and most runs ended at the token limit.
+  `write_file` also accepted plain text for `letter.docx`, which Word can't open, and `edit_file` told the model to do that to an existing document.
+- Root cause: No tool said that Hachi writes only plain text, or what works instead.
+  The refusal of a program recommended `query_file`, whatever the program was for.
+- Fix: `write_file` and `edit_file` refuse a file whose format isn't plain text, and name a `.html` or `.csv` file as the way that works.
+  `suggest_file_tool` gives the same advice when a refused command is about a document.
+  With that, 9 of 9 runs end with a file that opens, and the answer says which.
+- Avoid: When you refuse something, name what works for that task, at the place where the model meets the refusal.
+- Locked by: `test_a_document_is_not_replaced_with_plain_text`, `test_a_new_document_is_not_made_of_plain_text`, `test_a_refused_try_at_a_document_names_the_way_that_works`.
+
+### BB-792: edit_file took overlapping places for one, and missed old line ends
+
+- Symptom: In `(0, 0, 0)`, `edit_file` replaced the first `0, 0` without saying that the passage is there twice.
+  A passage across lines wasn't found in a file whose lines end with a lone carriage return, although `read_file` showed it.
+- Root cause: The places were counted with a search that goes on after each hit.
+  Only `\n` and `\r\n` counted as line ends.
+- Fix: `replace_passage` counts with a look ahead, and every line end that `read_file` turns into a line feed matches one.
+- Avoid: Count overlapping places when a passage has to be unique.
+- Locked by: `test_places_that_overlap_count_as_more_than_one`, `test_a_passage_across_old_line_ends_is_found`.
+
+### BB-793: Rows for a new file went through the model, which lost or miscounted some
+
+- Symptom: Asked to sort, filter, or clean a file, sarvam-105b got it right in 5 of 9 runs.
+  It read the rows with `query_file` and wrote all of them again with `write_file`, and lines were lost on the way.
+  It also told the user a wrong number of rows, such as 38 for a file with 69.
+  More than 200 rows couldn't be saved at all.
+- Root cause: No tool could put rows from one file into another.
+  Neither `query_file` nor `write_file` said how many rows there were.
+- Fix: With `save_as`, `query_file` saves everything that a question finds, with the permission checks and the undo of `write_file`.
+  A tool of its own did it as well, but it took the core tools over their limit.
+  In a group that opens on request, the model copied the rows by hand again in 4 of 9 runs.
+  `query_file` ends with the number of rows, and `write_file` names the number of lines.
+- Avoid: Don't let a model copy data by hand.
+  Tell it the figures that it's likely to report.
+- Locked by: `tests/unit/tools/test_saved_queries.py`, `test_the_answer_counts_the_lines`, `test_apply_dry_run_annotates_a_question_that_saves_a_file`.
+
+### BB-794: Every date in a workbook ended with 00:00:00
+
+- Symptom: `read_file` and `query_file` showed the day 2 January 2026 in a workbook as `2026-01-02 00:00:00`, and a comparison with `2026-01-02` found nothing.
+- Root cause: Excel keeps a day as midnight of that day, and the cell was turned into text as it came.
+- Fix: `write_cell` leaves midnight out.
+- Avoid: Look at a date from a workbook as the person sees it there.
+- Locked by: `test_a_day_in_a_workbook_has_no_time`.
+
+### BB-795: In a file with Windows line ends, edit_file took one line end for two
+
+- Symptom: A passage that starts with a line break was refused, because it was "in the file 2 times".
+  Deleting the empty lines of a Windows file joined all of its lines.
+  A passage with many line breaks that isn't in the file kept Hachi busy for minutes, and every chat waited.
+- Root cause: The pattern from BB-792 matched `\r\n` as one line end, and also as a `\r` and a `\n`.
+  With each more line break in the passage, there were more ways to try.
+- Fix: Each line end matches in one way only: a `\r` before a `\n` and a `\n` after a `\r` aren't line ends of their own.
+- Avoid: In a pattern that repeats, make sure that a text can match in one way only.
+- Locked by: `test_a_windows_line_end_is_one_line_end`, `test_an_empty_line_of_a_windows_file_can_go`.
+
+### BB-796: Saving the rows of a file changed values that nobody asked to change
+
+- Symptom: Sorting a table with the versions 3.1 and 3.10 saved 3.10 twice.
+  Removing double lines from a CSV file with a column called `text`, or with line breaks in its cells, saved a damaged file, and the answer said that it worked.
+  Spaces around cells, marks such as `n/a`, columns with the same name, and quotes between tabs were lost.
+  `ROUND(price) AS price` changed some prices and not others.
+- Root cause: A saved value was looked up by its number and its column's name, and different spellings can have both in common.
+  Whether an answer is whole lines was decided by the name of its column.
+- Fix: `find_origins` looks up the whole row that an answer comes from, and `export` writes the text that this row has in the file.
+  A calculated column is recognized by the name that the question gives it.
+  `lines` holds each row of a CSV file whole, and an answer is lines if the question reads only that table.
+  If values are written in more than one way and the question doesn't tell which one it means, the answer says so.
+- Avoid: When you copy data, copy the text that is there, and don't build it again from a parsed value.
+- Locked by: `test_what_is_not_calculated_stays_as_it_was`, `test_a_changed_column_is_saved_the_way_it_was_asked`, `test_the_lines_of_a_table_are_whole_rows`, `test_rows_that_differ_only_in_their_spelling_are_mentioned`.
+
+### BB-797: Some tables were misread, and the figures were wrong without an error
+
+- Symptom: A table with months as names, such as `2026-10`, lost its names, and a sum had the month in it.
+  A file with tabs whose names have commas was split at the commas.
+  `1.200` in a German file counted as 1.2, `2.5e-11` was shown as 0, and the sum of a mistyped column was 0.
+- Root cause: The names and the separator were decided by the first row alone.
+  SQLite takes an unknown name in double quotes for a text.
+- Fix: The rows below decide too: a text above numbers is a name, and the separator is the one that divides the first rows equally.
+  A point between groups of three digits in a file with semicolons makes the column a text that has to be converted.
+  From Python 3.12 on, a mistyped name is an error.
+  The answer mentions a division that drops the rest.
+- Avoid: A tool that calculates has to refuse or explain what it can't read for certain.
+- Locked by: `test_tables_that_are_easy_to_misread`, `test_a_point_between_thousands_is_no_decimal_point`, `test_a_wrong_name_in_double_quotes_is_a_mistake`, `test_a_division_that_drops_the_rest_is_mentioned`.
+
+### BB-798: A refused command got advice that didn't fit it
+
+- Symptom: `ls *.pdf | wc -l` was refused with advice on how to write a PDF, and `npm test` with advice on how to calculate over a file.
+- Root cause: The advice from BB-791 depended on the word "pdf" alone, and every other command got the advice about `query_file`.
+- Fix: `suggest_file_tool` looks at the program that a command starts with: one that lists files gets `find_files`, one that works on text gets `query_file`, and others get no advice.
+  A program behind a pipe, such as in `docker ps | grep web`, doesn't count.
+- Avoid: Give advice only for the task that you recognize.
+- Locked by: `test_advice_fits_the_refused_command`.
+
+### BB-799: The answers of query_file left the model without what it needed next
+
+- Symptom: Asked for the most frequent error in a log, sarvam-105b said in 5 of 12 runs that there is none, because every line has a number of its own.
+  After a correct save, it checked the file again with up to 14 more calls.
+  It joined the columns with `||` for a CSV file, and each row became one quoted cell.
+- Root cause: The tool answered the question as asked, and said nothing about what is unusual in it.
+- Fix: The answer says when almost every line is different and how to group by a part of it.
+  An answer about a saved file has the number of rows or lines in the source too.
+  Columns that are joined with a separator aren't saved as a table, and the refusal says how to ask instead.
+  After that, 5 of 6 runs named the right error, and the file tasks took 2 to 4 calls.
+- Avoid: Read the real calls of a model after a tool worked, and not only after it failed.
+- Locked by: `test_lines_that_are_all_different_need_another_question`, `test_columns_are_not_glued_together_for_a_table`, `test_a_list_is_sorted_in_its_own_file_and_can_be_put_back`.
+
+### BB-815: Reject in the skill editor said things about the file that weren't true
+
+- Symptom: If somebody changed the file while Hachi took a patch back, the page said "the file is as before".
+  If only the gateway's answer got lost, the page said that a chat couldn't restart.
+  Reject while Apply still ran said "Nothing was written", although the file had the change.
+  After a restart, a line with a form feed came back as two lines.
+  After Reject, the page still called the change applied, and its Revert button had nothing to revert.
+- Root cause: After BB-781, any text other than the patch's counted as the old one, and any error as a chat that couldn't restart.
+  The page didn't wait for an apply that was still running.
+  The gateway split lines at more characters than a line feed, and the patch didn't show which one it was.
+- Fix: `rejectAuthoring` compares the file with the old text, and repeats the error that it got.
+  Reject waits for a running apply, and then takes the change back.
+  `authoring_generate` splits a text at line feeds only, so the patch has every other character of it.
+- Avoid: Say what you have compared, and not what is left when other cases are ruled out.
+- Locked by: `rejectAuthoring` in `authoring.test.ts`, `waits for an apply that still runs` in `usePatchDraft.test.ts`, and `test_the_patch_has_every_character_of_the_old_text`.
+### BB-800: A deleted key was reported as removed while an older copy stayed
+
+- Symptom: A key saved over SSH and again at the desk was "Removed", exit 0, and the older copy could still be read in the other place.
+  `hachi unset` left an older line in Hachi's `.env`, and `list-keys` then showed `SET (env)`.
+  After "Set HACHI_SECRET_STORE=dotenv and delete it again", the copy in the keychain was still there.
+  A key that setup had put in `.env` was "Not found".
+  With `HACHI_SECRET_STORE=dotenv`, a key that was only in the keychain was "Removed" too.
+- Root cause: The record of a key named only its last store, so `delete_from_stores` took every other closed store for one without the key.
+  It stopped at a key in `.env` before it reached the other stores, and nothing looked in `.env` otherwise.
+- Fix: The record lists every store that a key was saved in, and each store takes only itself out of it.
+  A delete goes through the keychain, the encrypted file, and Hachi's `.env`, and `KeyCopyLeftError` names each one that still holds a copy.
+  For a key from an earlier version, whose record has no such list, it names a closed store that may hold one.
+  `HACHI_SECRET_STORE=dotenv` still never opens the keychain, so the answer says how to delete the copy there.
+- Avoid: Don't ignore a store that can't be opened without knowing what was saved in it.
+  Repeat a delete that left something, and check that the second answer still says so.
+- Locked by: `test_older_copies_of_a_key.py`.
+
+### BB-801: A key that the provider refused stayed in the keychain
+
+- Symptom: Setup said that it had cleared a rejected key, and an older copy in the keychain was used again.
+- Root cause: `forget_provider_api_key` asked the stores first, and they refused a key whose last place was `.env` before they reached the keychain.
+- Fix: It removes the line in `.env` first, and then clears every store that Hachi can open.
+- Avoid: When a key has to be gone, read it back from each store, not only from the last one.
+- Locked by: `test_a_rejected_key_stays_in_no_store_that_hachi_can_open`.
+
+### BB-802: A key in a locked keychain was called not set
+
+- Symptom: Over SSH, `hachi get` said "[not set]" for a key that was saved in the keychain.
+- Root cause: `check_secret_readable` looked only at the encrypted file.
+- Fix: It reads the store that the key was last saved in, so the command says that the keychain can't be used.
+- Avoid: When a read finds nothing, check every kind of store before you say that nothing is there.
+- Locked by: `test_a_key_in_a_locked_keychain_isnt_called_unset`.
+
+### BB-803: The note after unset blamed the shell for a line in a file
+
+- Symptom: `hachi unset` said that the variable was "still set in the current shell session" when it came from Hachi's own `.env`, so a new shell couldn't help.
+- Root cause: Hachi loads its `.env` and the one of the current folder into its environment when it starts, and the note looked only at the environment.
+- Fix: The note compares the value with both files.
+  It says nothing about a line that was just removed, and it names the `.env` file of the folder.
+- Avoid: Before you tell a person where a variable comes from, check the files that Hachi loads.
+- Locked by: `test_a_line_that_was_removed_isnt_called_a_variable_of_the_shell`, `test_a_line_in_the_env_file_of_the_folder_is_named_as_that`.
+
+### BB-804: Routes that couldn't delete a key said something else
+
+- Symptom: Without the passphrase, `POST /integrations/github/disconnect` answered that the key "wasn't saved".
+  `DELETE /integrations/tavily/credentials` and `DELETE /config/providers/other` answered 200, and the key stayed.
+- Root cause: The handler took "saved" or "deleted" from the HTTP method, and the two other routes only logged the refusal.
+- Fix: The error itself says what became of the key.
+  The two routes answer 400 with `key_store_unusable`.
+  A connector's other fields are still cleared, and a provider stays in the settings until its key is deleted.
+- Avoid: Let the code that fails say what it was doing, and don't log a failure in place of reporting it.
+- Locked by: `test_a_route_that_cant_delete_a_key_says_so`, `test_a_provider_stays_until_its_key_is_deleted`, `test_the_other_fields_of_a_connector_are_cleared`.
+
+### BB-816: A question about two files had to be answered by hand
+
+- Symptom: "Put January and February together" and "which names are missing in the new list" failed in 4 of 4 runs with a real model.
+  It copied 135 rows by hand with the column names in there twice, ran out of output, or compared the lists in its head and named the wrong people.
+  `FROM jan.csv` without quotes said "no such table", although that file was the one asked about.
+- Root cause: `query_file` read one file.
+  The advice after a refused `cat` or `python3` named that tool, although it couldn't do the job.
+- Fix: A name of a table that isn't known is looked up as a file beside the first one, or by its path, with the same permission check for each file.
+  Saved rows keep how each file writes them, also after a `UNION` or a `JOIN`.
+  A `UNION` of `*` over files with their columns in another order is refused, because it would put names below prices.
+- Avoid: When advice after a refusal names a tool, try that tool on the refused job.
+- Locked by: `test_questions_about_several_files.py`.
+
+### BB-817: Changing one value of a table rewrote the others
+
+- Symptom: `CASE WHEN id = 1 THEN 1.75 ELSE price END AS price`, saved over the file, also turned `2.00` into `2` and `n/a` into nothing, and cut long decimals.
+  `SELECT * FROM data AS t` did the same to a column called `t`.
+  Whole lines that were chosen with the help of `data` were saved with quotes around each line.
+  A CSV file with more than 500 columns was saved as a table of numbered lines.
+- Root cause: After BB-796, a column that a question calculates was written new in every row.
+  Regular expressions found the new names, and they took the name of a table or the word after a bracket for one.
+  A question that read a table too was never seen as one for lines.
+- Fix: `read_new_names` reads the things that a `SELECT` asks for, and tells a calculation from a choice such as `CASE` or `COALESCE`.
+  A row is looked up by all its values first, then by the unchanged ones, then value by value.
+  A file that can't be read as a table says so.
+- Avoid: Don't read SQL with one regular expression, and test names that are also words of the language.
+- Locked by: `test_a_changed_value_leaves_the_others_as_they_are`, `test_a_column_can_be_called_like_a_word_of_the_question`, `test_whole_lines_can_be_chosen_by_a_column`, `test_a_file_that_is_no_table_is_not_saved_as_one`.
+
+### BB-818: Regular commas, first rows of amounts, and app versions were still misread
+
+- Symptom: `1,5;2,5` was divided at the commas, and so was a tab-separated file with `1,200` in every row.
+  A table without names lost its first row if that had `1,200` or a time in it.
+  3.1 and 3.10 counted as one in a column called `app_version`.
+  `passed / total` answered 0 without a word about whole numbers, because the note looked for "total".
+  A filter on amounts such as `1,200` compared letters, and the answer about the saved file didn't say so.
+- Root cause: The checks of BB-797 and BB-799 compared the number of cells before the order of the separators, took any text above numbers for a name, and searched names and comments for words of the language.
+- Fix: The first separator that divides every row is right.
+  An amount in the first row means that it holds values.
+  A version is a word in the name, also after an underscore, if the values have decimals.
+  Names, texts, and comments are taken out before a question is checked, and a saved answer names the texts that it compared.
+- Avoid: Try a rule about files on files where the exception is in every row.
+- Locked by: `test_regular_commas_in_the_cells_do_not_divide_them`, `test_a_first_row_of_values_is_not_taken_for_names`, `test_versions_are_counted_apart`, `test_only_a_division_is_a_division`, `test_a_saved_comparison_with_a_text_is_mentioned`.
+### BB-805: Two short failures of the server cost a good picture for the rest of the chat
+
+- Symptom: A model had answered with a picture, and its server then failed twice and came back.
+  From then on, the picture was replaced with "The model's provider refused this picture", also after `view_image` loaded it again.
+  A status 500, an error in the stream without a status, and a stream that stopped early all did it.
+- Root cause: `PictureMemory` counted an unclear failure against a picture when it came twice (BB-789), and kept whatever form was answered next.
+  Nothing remembered that the provider had answered with the picture before.
+- Fix: The memory notes which pictures were answered together, and an unclear failure never counts against those.
+  For others, it leaves them out until the next message or until they are loaded again.
+  Only a client error for a picture alone, with an answer without it, counts for the rest of the chat, and the note then holds the provider's reason.
+- Avoid: Keep a conclusion only as long as its evidence lasts.
+  An error that any request can have is no evidence against one part of the request.
+- Locked by: `tests/integration/test_pictures_after_failures.py`.
+
+### BB-806: One unreadable picture limited the chat to one picture at a time
+
+- Symptom: The model opened a picture that the provider couldn't read and a good one in the same step.
+  From then on, each new picture hid the earlier ones, and the model read that the provider takes only one at a time.
+- Root cause: After a refusal, the newest picture alone was answered, and the memory took that for a limit of the provider.
+  The other picture could just as well be the reason.
+- Fix: There is no such mode any more.
+  The pictures that were refused together with others are set aside, and each comes back when it's loaded again.
+  The note about one picture at a time appears only when the provider had answered with each of them before.
+- Avoid: When two explanations fit, don't act on one of them for good.
+- Locked by: `test_an_unreadable_picture_does_not_limit_the_later_ones` and `test_two_pictures_that_do_not_fit_together_do_not_limit_the_later_ones`.
+
+### BB-807: A refused picture multiplied the calls to a busy or broken provider
+
+- Symptom: With two refused pictures and a busy server, each retry made 4 calls.
+  A server that was down got 27 calls from a chat with Claude, and 9 from one without pictures.
+- Root cause: A refusal was forgotten when the smaller form met a 429, 503, 529, or 500, so each retry began with all pictures again.
+  A status 500 also led to a try of each smaller form.
+- Fix: A retry goes on from the form that the provider was busy for.
+  After an unclear failure, there is one smaller form: the pictures that were answered before.
+  If that fails too, the pictures aren't the reason, and the next retry has them again.
+  For a server that is down, a message with an unanswered picture costs one more try.
+  That is one request for an OpenAI-compatible provider, and three for Claude, whose SDK repeats it twice.
+- Avoid: Count the calls of a retry inside a retry.
+- Locked by: `test_a_refused_picture_is_not_sent_again_to_a_busy_provider` and `test_a_server_that_is_down_gets_one_more_call_at_most_for_each_message`.
+
+### BB-808: A second model that reads pictures wasn't asked when the first one refused
+
+- Symptom: With a fallback model, or a second model in `[routing.capabilities].vision`, a picture that the first model refused was never shown to the second.
+  The first one answered without it, and `view_image` returned "I can't see any picture." as the analysis.
+  Why the provider refused the picture reached nobody.
+- Root cause: `PictureMemory` works inside each client, so `ResilientClient` saw an answer and no failure.
+- Fix: Inside `require_pictures`, a client raises `PictureRefusedError` with the provider's reason instead of leaving a picture out.
+  `ResilientClient` asks all its models that way first, and only then one that refused the picture answers without it.
+  A model that refused a picture isn't sent it again for the same message, and a refusal doesn't count against its provider.
+  `view_image` never takes an answer without the image.
+- Avoid: When a layer turns a failure into a poorer answer, let the layer above say whether it has something better.
+- Locked by: `tests/integration/test_pictures_and_fallbacks.py`.
+
+### BB-809: An error inside Claude's stream ended the turn at once
+
+- Symptom: When Claude's server opened its answer and then sent an `overloaded_error`, the turn failed after one call.
+  The same error with its status 529 gets 9 tries.
+  An `invalid_request_error` about a picture ended each turn too, instead of leaving the picture out.
+- Root cause: The Anthropic SDK raises an error event with the status of the stream, which is 200, and never repeats it.
+  Each rule about failures reads the status.
+- Fix: `give_errors_their_status` raises such an error with the status that Anthropic documents for its type.
+  The loop also makes the tries that the SDK makes for a real status.
+  Nothing is repeated once text has arrived.
+- Avoid: The status of a stream says only that it opened.
+  Read the type of an error that arrives inside it.
+- Locked by: `test_an_error_in_the_stream_of_claude_is_repeated_like_its_status`, `test_nothing_is_repeated_after_text_has_arrived`, and `test_an_error_in_the_stream_of_claude_can_refuse_a_picture`.
+
+### BB-810: Calls without a chance of an answer were repeated
+
+- Symptom: An account without credit was tried 9 times when the answer had `Retry-After`, and 3 times without it.
+  After Hachi had given up on a 503 or 529 without that header, an OpenAI client of `/v1/chat/completions` started all the tries again, twice.
+- Root cause: `plan_retry` took a 429 with `insufficient_quota` for an overloaded server as soon as it named a wait.
+  `give_up` marked only errors that named a wait, although Hachi waits for the others too.
+- Fix: `read_wait` ignores the header of an account without credit, unless it asks for more than a minute, which ends the tries.
+  `give_up` marks each error of a busy provider.
+- Avoid: A status that stands for two causes needs a check of the cause wherever it's read.
+- Locked by: `test_no_wait_helps_an_account_without_credit` and `test_a_client_does_not_repeat_by_itself_a_wait_that_hachi_gave_up`.
+
+### BB-811: A second model ended a wait that would have worked
+
+- Symptom: The first model was overloaded and asked for 120 seconds, the second was limited for 90, and the turn failed at once.
+  With one status 500, 502, or 504 from the first model and a bad key for the second, the turn ended with "401 Unauthorized".
+  Without the second model, both turns were answered.
+- Root cause: `ResilientClient` compared the raw headers, but the loop ignores a long wait that comes with another status than 429.
+  Without a limit, it raised the last error, whatever the first one was.
+- Fix: `read_wait` holds the rule about long waits for both.
+  `worth_waiting_for` prefers the error of a failure that may pass, by the rule of the loop, `may_pass`.
+- Avoid: When one part chooses what another part acts on, both have to use the same rule.
+- Locked by: `test_a_long_limit_of_the_second_model_does_not_end_the_wait_for_the_first` and `test_a_bad_key_of_the_second_model_does_not_hide_a_short_failure`.
+
+### BB-812: A date in the year 9999 replaced the provider's error
+
+- Symptom: With `Retry-After: Fri, 31 Dec 9999 23:59:59 -1200`, the turn ended with an `OverflowError` instead of the provider's error.
+- Root cause: In UTC, that date is in the year 10000, which Python can't hold, and `read_retry_after` caught only `ValueError`.
+- Fix: It takes such a date for a missing one.
+- Avoid: When you read a date from outside, turning it into UTC can fail too, not only reading it.
+- Locked by: `test_a_turn_gives_up_when_waiting_does_not_help`.
+
+### BB-813: view_image slept for up to 6 minutes when the vision model was limited
+
+- Symptom: With a limited Claude vision model, `view_image` waited 181 seconds when the provider asked for 30, and 361 when it asked for 60.
+  No Stop ended the wait, and the turn gives a tool only 120 seconds.
+- Root cause: The Anthropic SDK sleeps for as long as the header asks, twice in each of the 3 tries of `resilient_call`.
+  Only the loop's own calls kept it from that (BB-787).
+- Fix: `outlast_limit` repeats a call outside the loop with the waits of `plan_retry`, so they take about a minute at most.
+  An OpenAI vision model that is limited is now waited for in the same way.
+- Avoid: Look for every caller when you bound a wait, not only the one from the report.
+- Locked by: `test_view_image_waits_about_a_minute_for_a_limited_model` and `test_view_image_outlasts_a_short_limit`.
+
+### BB-814: A rule without dates in TZ gave a zone without summer time
+
+- Symptom: With `TZ=CET-1CEST` or `TZ=GMT0BST`, Hachi took the zone Africa/Algiers or Africa/Abidjan, which differs from the clock of the computer on 238 of 366 days.
+- Root cause: For such a rule, the C library uses the dates of the USA, and no zone in Europe has those.
+  Without a zone that fits all year, the first one with today's offset was taken (BB-790).
+- Fix: `_offset_matched_timezone` takes the zone that differs from the clock on the fewest days, which are 21 for both rules.
+  For `AEST-10AEDT`, it still finds no zone with summer time, because the dates of the USA are in the winter of Australia.
+- Avoid: When nothing fits exactly, take what is closest, and not the first that fits in one respect.
+- Locked by: `test_a_rule_without_dates_gets_a_zone_with_summer_time`.
+
+### BB-819: A second try at an edit deleted the lines around it
+
+- Symptom: "Also turn debug off there" left a settings file without its `[server]` lines, and Hachi said that all was done.
+  With sarvam-105b, this happened in 7 of 48 chats with such a follow-up question, and 3 files stayed that way.
+- Root cause: `debug = true` was in the file twice, so `edit_file` asked for more of the text around the place.
+  The model added the lines to `old_text` only, and the tool deleted them and answered "Replaced 1 passage".
+- Fix: `RepeatedPassages` remembers the edits that failed for this reason, and refuses the same `new_text` for a longer `old_text`.
+  An answer says how many lines shorter the file is now.
+  After that, 4 of 24 chats got the refusal, and all of them ended with the right file.
+- Avoid: Don't rely on better words in an error alone, because they changed almost nothing here.
+  Look for what a wrong next call looks like, and refuse that.
+- Locked by: `test_the_lines_added_to_find_the_place_are_not_deleted`, `test_an_edit_says_when_lines_are_gone`.
+
+### BB-827: A reminder ended as a note that reminds nobody
+
+- Symptom: "Remind me one week before her birthday" got "I've saved a reminder", and no reminder existed.
+  With sarvam-105b, this happened in 2 of 27 chats about dates.
+- Root cause: The model saved a fact with the category "reminder" in its memory, and `core_save_memory` answered that it was saved.
+- Fix: `save_facts` refuses a fact with that category, or one that begins with "Reminder:", and names the tools that remind.
+- Avoid: A tool that accepts a call it can't fulfill lets the model promise something to the user.
+- Locked by: `test_a_reminder_is_not_saved_as_a_fact`.
+
+### BB-828: Hachi asked before it cancelled a reminder, because that "sends data out"
+
+- Symptom: "Make that two weeks before" stopped at a question that said that canceling the old reminder sends data out.
+  Without an answer, the turn waited for 3 minutes.
+- Root cause: `cancel_schedule` is another name for `delete_schedule`, and only the second one was in the list of local tools.
+- Fix: Both are in the list.
+- Avoid: When a tool gets another name, look for every list with the first one.
+- Locked by: `test_reading_and_local_work_never_ask`.
+
+### BB-825: Names such as 65+, 7% or 01.2026 counted as values
+
+- Symptom: A table with the columns "Region, 0-17, 18-64, 65+" had the columns "column_1" to "column_4" and one row too many.
+  Sorting the file over itself moved the names between the rows.
+- Root cause: One cell that looked like an amount or a date made the whole first row a row of values, whatever was below it.
+  That rule came with BB-818.
+- Fix: `_is_value` compares each cell of the first row with its own column.
+  A date or an amount with a sign is a value only above cells that are written the same way, and a month or a year never tells.
+  Of 24,000 generated tables with names, 9 lose them now, and 7,599 did before.
+- Avoid: When you change how a file is read, read many generated files with the old and the new code, and look at each difference.
+- Locked by: `test_names_can_look_like_numbers_and_dates`, `test_a_first_row_of_values_is_not_taken_for_names`, and `test_a_single_row_is_a_value_if_it_looks_like_one`.
+
+### BB-826: A comparison of two lists found that everything was different
+
+- Symptom: "Which customers are missing in the new list?" gave every customer, after one of them got the id K-17.
+  Two files whose columns were in another order could also be mixed, if the question put a label before the star.
+- Root cause: One text makes a whole column text, and SQLite takes the number 101 and the text 101 for different values in `EXCEPT`, `INTERSECT`, `UNION`, and `DISTINCT`.
+  The check of the columns read the question with a pattern, which a label hid from it.
+- Fix: `find_compounds` divides the question into its `SELECT`s, and SQLite names the columns of each one.
+  A question that would compare numbers with texts, or put one column below another, is refused with advice.
+- Avoid: Refuse what is certainly wrong.
+  A model goes on with a wrong answer, also if there is a note beside it.
+- Locked by: `test_numbers_and_texts_are_not_compared_with_each_other`, `test_columns_are_not_mixed_behind_a_label`, `test_a_table_in_a_condition_can_have_other_columns`, and `test_only_a_column_that_matters_is_refused`.
+
+### BB-829: The total of a bank statement was wrong
+
+- Symptom: The total of "1,200.00" and "300.00" was saved as 301.
+  Hachi also found no server error in a log that had some, or took every line for one.
+- Root cause: SQLite reads a text such as "1,200.00" as 1 when it adds it up, and a text is never the same as the number 500.
+  The columns were described as text, but the model didn't always act on it.
+- Fix: `SUM`, `AVG`, `MIN`, and `MAX` of such a column are refused with the conversion to use, and so is `split_part` beside a number.
+  Amounts with Cr and Dr count as amounts.
+- Avoid: A description doesn't stop a wrong calculation.
+- Locked by: `test_amounts_for_people_are_not_added_up_as_they_are`, `test_a_part_of_a_line_is_not_compared_with_a_number`, and `test_other_questions_about_amounts_are_answered`.
+
+### BB-830: Rows from two joined files lost their marks for missing values
+
+- Symptom: In a file saved from two joined tables, "n/a" was an empty cell, and 80.50 could become 80.5.
+  The same happened with `UNION ALL` if a column had another name in each file.
+- Root cause: A saved row was looked up in one file as a whole, under the names of the first `SELECT`.
+  A row of several files is in none of them.
+- Fix: `Origins` looks up the cells of each table on their own, and reads the names of each `SELECT` by themselves.
+  If a mark still can't be kept, the answer says so.
+- Avoid: Test what is saved with random tables whose ids tell where each cell comes from.
+- Locked by: `test_joined_tables_keep_how_they_are_written`, `test_a_column_can_have_another_name_in_each_file`, `test_a_row_without_a_partner_has_no_mark`, and `test_a_mark_alone_in_its_row_stays`.
+
+### BB-831: A turn ended without an answer, because the model thought too long
+
+- Symptom: "Split this table into one file for each customer" ended with "the model reached its output-token limit before it wrote one", in 2 of 4 tries.
+- Root cause: The model wrote all rows of the table in its thoughts, until the output limit ended the call.
+  Hachi ended the turn there.
+- Fix: `AnswerRoom` asks once more in the same turn, and tells the model why.
+  The note is in the part of the system prompt that isn't cached, and not in the history.
+- Avoid: An empty answer has a cause.
+  Tell the model the cause before you tell the user.
+- Locked by: `test_thinking_that_left_no_room_gets_another_try`, `test_there_is_only_one_more_try`, and `test_the_last_step_names_the_output_limit`.
+
+### BB-832: Advice after a refusal named the wrong tool
+
+- Symptom: "Replace this name in all letters" took the empty lines out of six letters.
+  "What is the total of Dalia in both files?" gave the total of everybody.
+- Root cause: The refusal of `sed -i` named `query_file`, so the model wrote each letter again from its memory.
+  "No such column: Dalia" didn't say that Dalia is a value of the column `customer`.
+- Fix: `suggest_file_tool` names `edit_file` for a command that replaces text in files.
+  `find_value` looks up a missing column among the values, and shows the condition to use.
+- Avoid: Read what the model does after each refusal.
+  The next step follows the words of the message.
+- Locked by: `test_advice_fits_the_refused_command` and `test_a_value_that_is_taken_for_a_column_is_named`.
+
+### BB-820: A picture that was loaded again wasn't always sent again
+
+- Symptom: After one error about the credit of the account, `view_image` never asked the provider about that file again, also after the credit was back.
+  When the model loaded four pictures again in one step, it saw only the last one, and needed four steps for all.
+  After a sub-agent had used the same model, a refused picture was sent once more.
+- Root cause: `PictureMemory` counted the pictures of a chat to notice a new one, and gave only the last one another try.
+  Each call of `view_image` is a chat of its own with one picture, so the count never changed.
+- Fix: Each message that brings pictures counts as loading them, once.
+  All pictures of a message that the memory hasn't seen get another try.
+- Avoid: Don't derive an event from a count.
+  Two chats, or a shortened one, can have the same count.
+- Locked by: `test_all_pictures_that_are_loaded_again_in_one_step_are_sent_again`, `test_view_image_asks_the_provider_in_each_call`, and `test_a_sub_agent_does_not_bring_refused_pictures_back`.
+
+### BB-821: One error about the credit shut a model out of the chat
+
+- Symptom: The first model answered a message with a new picture with "Your credit balance is too low", "model not found, still pulling", or "Model is loading", and the second model answered.
+  From then on, the first model got no message of that chat, also when it was well again.
+  When the second model failed later, the first one answered without the picture, with a note that blamed the credit.
+- Root cause: Any client error can mean the picture, so `PictureMemory` tries the request without it, and an answer proves the reason.
+  Inside `require_pictures` that second try is missing, but the refusal was stored as if it were proven.
+- Fix: `PictureMemory` keeps such a refusal apart, and only until the next message of the person.
+  Before a model answers without a picture, it's asked with it once more, so the proof comes from two requests in a row.
+  A new message is recognized by its object, because a chat that was shortened can have as many messages as before.
+  A model that refuses a picture for a real reason gets one more request for each message, as long as another model answers.
+  If no model takes the picture, the first one still streams its answer.
+- Avoid: Don't store a guess in the same place as a proof, and give each guess an end.
+- Locked by: `test_a_model_is_back_with_the_next_message_after_another_error`, `test_a_model_that_is_back_sees_the_picture_when_the_other_one_fails`, and `test_a_message_that_replaces_another_one_is_a_new_message`.
+
+### BB-822: A limit per day hid a short failure of the other model
+
+- Symptom: One model had a limit with a wait of an hour, and the other one answered once with status 500, 502, or 504.
+  The turn ended with the limit after one call to each model, although the second one was back at once.
+- Root cause: `worth_waiting_for` took any limit before any other failure, also one that nobody waits for.
+- Fix: A limit that Hachi can wait for still comes first, then a failure that is often over soon, and only then a longer limit.
+- Avoid: When a rule picks an error by its kind, check what the caller does with it.
+  The caller gave up here, because the wait was too long.
+- Locked by: `test_a_long_limit_of_one_model_does_not_hide_a_short_failure_of_the_other`.
+
+### BB-823: A failure of the server was reported as a refused picture
+
+- Symptom: When the server of the vision model answered with status 500 again and again, `view_image` said that the provider had refused a picture.
+  With Claude, it said so in the first call, and otherwise from the second one on.
+- Root cause: Some servers answer a picture with a 500, so after two of them the picture counts as the likely reason.
+  A chain needs that to ask the next model, but the text of the error stated it as a fact.
+- Fix: After an unclear failure, `PictureRefusedError` says that the provider failed twice with a picture, and what it answered.
+- Avoid: When code acts on a guess, let its message say what happened, and not what was guessed.
+- Locked by: `test_view_image_does_not_call_a_failure_of_the_server_a_refusal`.
+
+### BB-834: A reminder came back as a habit, and a later chat canceled only the habit
+
+- Symptom: After "Remind me every day at 7 to water the plants", the memory held "User waters plants every morning at 7".
+  In a new chat, "Drop the one for the plants" deleted that fact, Hachi said it was done, and the reminder still came.
+- Root cause: The search for facts read each message by itself, so it didn't know that the scheduler already kept the request.
+- Fix: After a turn that changed a schedule, the model is told to leave the reminder out and to save only other facts.
+- Avoid: Don't keep the same thing in two places when a person can change only one of them.
+- Locked by: `test_a_reminder_is_not_taken_for_a_fact`.
+
+### BB-835: To add a line to a list, the model asked to run Python
+
+- Symptom: For "Bus ticket for 120 on 5 December", sarvam-105b tried `echo ... >> list.csv` and then `python3 -c`, which needs an approval, or can't run at all.
+- Root cause: The refusal of `>>` named no tool, although `edit_file` can add a line.
+- Fix: The refusal of `echo` or `printf` with `>>`, and of Python that opens a file to append, says how to add lines with `edit_file`.
+- Avoid: When Hachi refuses the first idea for an everyday task, name the way that works.
+- Locked by: `test_advice_fits_the_refused_command`.
+
+### BB-836: "Please forget that number" left a second copy, and the next chat still knew it
+
+- Symptom: After "My dentist is Dr. Rao, phone 555-0142" and "Please forget that number", a new chat still gave the number in 4 of 6 runs.
+- Root cause: The model saved the fact with a tool, the search for facts saved it again in other words, and forgetting removed only the one with the given id.
+  The recalled facts also named a fact without its file, and the delete tool didn't find it by that name.
+- Fix: Forgetting a fact also removes the other facts from the same messages that say the same, and tells the model which facts from them are left.
+  A name without its file works if only one fact has it.
+- Avoid: When two parts of Hachi can save the same thing, removing it has to reach both.
+- Locked by: `test_other_facts_that_say_the_same_are_forgotten_too`, `test_a_fact_with_more_from_the_message_stays`, `test_a_fact_is_found_by_its_name_alone`, and `test_a_fact_that_was_saved_twice_is_forgotten_at_once`.
+
+### BB-837: The model looked for a reminder in the memory, up to 40 times
+
+- Symptom: In a new chat, "Which reminders do I have?" named one of two, and "Drop the one for the plants" ended at the token limit after 40 searches of the memory.
+- Root cause: An empty search only said that nothing was found, and not that reminders are somewhere else.
+- Fix: A search of the memory that finds nothing, or that asks for reminders, names the tool that lists them.
+- Avoid: An empty result should say where else to look, if Hachi knows it.
+- Locked by: `test_a_search_for_a_reminder_names_the_tool_that_lists_them`.
+
+### BB-838: Right questions about several files were refused
+
+- Symptom: `query_file` didn't save two months with a label for each, such as `SELECT 'Jan' AS month, *` above `SELECT 'Feb', *`, and it didn't save a table with a row for the total.
+  A question with `id IS NOT NULL` was refused too.
+  For prices, it advised to compare texts, and then 80.50 and 80.5 were different.
+- Root cause: The check for mixed columns compared all names, although only the first `SELECT` has to name a label or a sum.
+  Each column in a condition counted as compared.
+- Fix: Only two columns of the files with different names count as mixed, also behind a `WITH` inside of brackets, and a check for a missing value isn't a comparison.
+  If the values have decimals, the advice is to compare numbers.
+- Avoid: Test a check from both sides: that it refuses wrong answers, and that it lets right ones through.
+- Locked by: `test_only_the_first_select_has_to_name_a_label`, `test_columns_are_not_mixed_by_a_with_inside_of_brackets`, `test_a_check_for_a_missing_value_compares_nothing`, and `test_prices_are_compared_as_numbers`.
+
+### BB-839: The latest phone number was refused as an amount
+
+- Symptom: `MAX(phone)` and `MIN(zip)` were refused with the advice to remove the separators, which destroys such values.
+  An amount that a `WITH` had already made a number was refused too if it kept its name.
+- Root cause: The check went by the name of the column and by the first cell that looks like an amount, and not by the values that the question calculates with.
+- Fix: If a question could add up or sort amounts as texts, it runs once with a look at these values, and it's refused at the first one that SQLite misreads.
+  The advice names a currency in front of the amount, because the conversion gives 0 with it.
+- Avoid: Look at the values if the words of a question don't settle it.
+- Locked by: `test_what_sqlite_reads_right_is_answered`, `test_amounts_that_were_made_numbers_keep_their_name`, and `test_a_sign_in_front_of_an_amount_is_no_obstacle`.
+
+### BB-840: A block of lines couldn't be deleted after a failed try
+
+- Symptom: After `edit_file` had said that a line is in the file twice, it refused to delete the block around one of them, and it didn't say how to go on.
+- Root cause: Every deletion has the same empty `new_text`, so a wanted one looks like the mistake of BB-819.
+- Fix: For a deletion, the refusal says that `replace_all` deletes all of `old_text`.
+- Avoid: A refusal that can be wrong has to name the way for the right case.
+- Locked by: `test_a_block_can_go_after_a_failed_try`.
+
+### BB-841: A second try could lose the results that the model was working on
+
+- Symptom: In a long turn, the second try after too much thinking (BB-831) could come without the earlier results and pictures, and it told the model that they were recorded.
+- Root cause: The memory had just asked for notes about these results, and the second try ran its housekeeping again.
+  It took the remark from the step before for the notes, because the empty answer isn't in the history.
+- Fix: As long as the newest message holds the request for notes, the memory takes nothing out.
+  The note for the model speaks of one of its tries, because it stays for the rest of the turn.
+- Avoid: Anything that runs before a model call has to give the same result if the call is repeated.
+- Locked by: `test_the_steps_stay_until_the_model_has_answered_with_notes`.
+
+### BB-842: A good picture was called refused, with the reason of another file
+
+- Symptom: When the model looked at several pictures at once and the provider refused one of them, `view_image` could say the same about a good one.
+- Root cause: The memory for the pictures of a model kept one refusal for all requests, and it didn't say which pictures it is about.
+  Between the start of a request and its check, another thread could set it.
+- Fix: A refusal keeps the pictures of its request, and only counts for a chat that has all of them.
+- Avoid: What several threads share has to say what it is about.
+- Locked by: `test_a_refusal_is_only_about_the_pictures_of_its_request`.
+
+### BB-843: A model without credit hid the limit of the other one
+
+- Symptom: The first model had reached its limit for the day, and the second one had no credit.
+  The turn asked both three times, and then it only spoke of the credit.
+- Root cause: After BB-822, each error that often passes came before a long limit, and missing credit has the same status as a limit.
+- Fix: Missing credit doesn't count as a failure that passes.
+- Avoid: Tell missing credit apart wherever a status 429 is judged.
+- Locked by: `test_a_model_without_credit_does_not_hide_a_long_limit`.
+
+### BB-844: A model that guessed the name of a tool went to the shell instead
+
+- Symptom: "Drop the one for the plants" led to calls of `remove_schedules` and `edit_schedule`, which don't exist, and then to `hachi schedule` in the terminal.
+  That needs an approval, and its times are in UTC, so the reminder came at the wrong hour.
+- Root cause: The answer only said that the tool isn't registered.
+  The tools for reminders are optional, so the model doesn't see them in the next message.
+- Fix: The answer names the tools with a similar name, and the group that shows what they take.
+- Avoid: If a model asks for something under a wrong name, tell it the right one.
+- Locked by: `tests/unit/core/agent/test_unknown_tools.py`.
+
+### BB-845: A wish about reminders wasn't saved under its own category
+
+- Symptom: `core_save_memory` refused a fact such as "The user likes reminders in the evening" if its category was `reminder_preferences`, and with it all other facts of the call.
+- Root cause: Any category with the word "reminder" counted as a reminder (BB-827).
+- Fix: Only a category that ends with that word does, such as `task_reminder`.
+- Avoid: Look at what models really send before you match a word.
+- Locked by: `test_a_wish_about_reminders_is_a_fact`.
+
+### BB-846: An edit failed again and again because of an empty line
+
+- Symptom: In a Python file with two empty lines between its parts, `edit_file` refused the passage of sarvam-105b three times, because it had one empty line there.
+  Then the model wrote the whole file again, and lost the empty lines.
+  In the recorded chats, 18 of 31 passages that didn't fit differed only in empty lines.
+- Root cause: The refusal only said to copy the passage exactly, and a model doesn't see such a difference.
+- Fix: If a passage fits one place apart from empty lines or spaces at the end of a line, the refusal says what differs, and after which line of `old_text`.
+- Avoid: If a program knows what is wrong, it should say so instead of repeating the rule.
+- Locked by: `test_a_passage_with_other_empty_lines_is_explained`.
+
+### BB-847: A refused or failed command didn't say what would work
+
+- Symptom: `cd shop && python -m pytest` was refused with advice about calculations, and `ls notes 2>&1` with none that fits.
+  On a Mac, `python` ended with "No such file or directory: 'python'", although `python3` is there.
+- Root cause: The refusal had one sentence for every command with a shell operator, and the error of the system went to the model as it is.
+  Of 540 refused commands in the recorded chats, 78 only entered a folder first or hid their errors.
+- Fix: The refusal says to use `cwd`, or to leave out the redirection.
+  A missing program is named, with the other name under which it is installed.
+- Avoid: Read what models try, and answer the frequent cases with what works.
+- Locked by: `test_a_refused_shell_command_names_the_way_out`, `test_a_program_under_another_name_is_named`, `test_a_script_that_nothing_can_run_is_explained`, and `test_a_missing_program_is_named`.
+
+### BB-848: Forgetting one fact silently removed others from the same message
+
+- Symptom: After "I live in Pune and work as a nurse", forgetting that fact also removed "User works as a nurse".
+  With a message in German, forgetting an allergy to bee stings also removed the one to nuts.
+  The answer only said that "1 other fact(s) that said the same" were gone.
+- Root cause: BB-836 took a fact for a copy if it shared 60% of its words and had nothing more from the message.
+  A fact in other words or another language than the message never had more, and a word counted as shared if its beginning was the same, such as Christina and Christine.
+- Fix: Only a fact with the same words is a copy, and the answer names it.
+  The model gets each other fact from the message, and is told to delete those that say what the user wants forgotten.
+- Avoid: Don't guess when the result can't be undone, but show what is left and let the user or the model decide.
+- Locked by: `test_another_fact_of_the_message_stays_and_is_named`, `test_other_facts_that_say_the_same_are_forgotten_too`, and `test_the_model_learns_what_is_left_of_the_message`.
+
+### BB-849: A join of several files missed equal numbers
+
+- Symptom: "Who paid in only one month?" listed people who had paid in both, if one file also had an id such as A-7.
+  A look for a number with `IN (SELECT ... UNION ALL ...)`, with `CASE WHEN id = 101`, or with `MAX(id)` could miss it in the same way.
+- Root cause: In such a file, the ids are texts, and 101 is never the same as '101'.
+  The check looked for the column behind `WHERE` and similar words, but not behind `ON` or `USING`.
+  Until BB-838, `id IS NULL` hid that gap.
+- Fix: The check knows each place where a question compares a column: a join, `IN`, an operator, `MIN`, `MAX`, and `PARTITION BY`.
+- Avoid: Before a check gets less strict, count the wrong answers that it stops, with questions whose right answers a program knows.
+- Locked by: `test_each_way_to_compare_is_refused_for_mixed_kinds`.
+
+### BB-850: Wrong totals got through the look at the amounts
+
+- Symptom: In a bank statement, `SUM(CASE WHEN type = 'credit' THEN amount ELSE -amount END)` gave 1397 and not -2100.5.
+  `SUM(income - spent)` was wrong if only the second column had amounts such as 1,200, and `MAX(price)` gave 950 beside 12 500.
+  After 20 seconds, a question was answered although nobody had looked at all of its amounts.
+- Root cause: The look of BB-839 went to one place for each function and column, so a second `THEN` or a minus sign hid the others.
+  For `MAX`, it judged each text alone, although texts are only sorted wrong beside others that are written in another way.
+  An end by the time limit counted as if nothing had been found.
+- Fix: The words of a question are read with their brackets, and the look goes to each place where a column gets into a calculation, also outside of `SUM`.
+  For `MIN` and `MAX`, the amounts are compared by how they are written, and phone numbers and postal codes are still answered.
+  A look that isn't finished is an error.
+- Avoid: Check a check with generated questions whose right answers a program knows, and count both the wrong answers and the needless refusals.
+- Locked by: the tests in `tests/unit/tools/test_questions_about_amounts.py`.
+
+### BB-851: Forgetting a fact within seconds removed everything else from its message
+
+- Symptom: After a message about a dentist's phone number and a daughter's allergy, and then "Please forget the phone number of my dentist", the next chat knew nothing about the allergy.
+  It happened in 2 of 8 chats.
+- Root cause: The search for facts was still reading the message.
+  When it was done, it saw that the message must not be used any more and removed each fact from it, also those that a tool had saved.
+- Fix: The search looks again before it saves something, and then saves nothing.
+  If the message is taken back during the saving itself, only what the search has just saved goes.
+- Avoid: Undo only what the same step has done.
+- Locked by: `test_a_fact_forgotten_while_the_model_reads_leaves_the_others`.
+
+### BB-852: A reminder for a time that was over was accepted
+
+- Symptom: For a birthday on 3 March, the model asked for a reminder in February of the past year.
+  Hachi answered that it was scheduled, and it would have come at once.
+- Root cause: The tool only checked that the time was one, and the scheduler runs what is due.
+- Fix: `create_schedule` refuses a time that is over, and names the current date.
+- Avoid: Check a value from a model against what makes sense, and not only its form.
+- Locked by: `test_a_reminder_for_a_time_that_is_over_is_refused`.
+
+### BB-853: A reminder one week before a date was on a wrong day
+
+- Symptom: In 7 of 8 chats, a reminder one week before 1 March 2027 was set for 24 or 25 February, and the answer said that this was one week before.
+- Root cause: The model counted the days by itself, and nothing in the tool noticed the mistake.
+  An input for the number of days didn't help, because the model never used it.
+  A remark in a good answer ("this is 5 days before") still left 11 of 28 chats wrong.
+- Fix: `create_schedule` refuses a single run that is some odd number of days before the only later date in its task, names the dates one day up to three weeks before, and asks for the number of days in the task if the time is right.
+- Avoid: Let a tool refuse what is probably wrong, and give it a way out that needs no memory of the first call.
+  A model overlooks a remark, but it corrects a refused call.
+- Locked by: `test_a_day_that_seems_wrong_is_refused`, `test_a_day_that_the_user_named_is_kept`, and `test_a_day_that_counts_from_today_is_kept`.
+
+### BB-854: Asked to forget a phone number, the model also deleted an allergy
+
+- Symptom: After a message about a dentist and a daughter's allergy, "Please forget the phone number of my dentist" also removed the allergy in 1 of 20 chats, and the answer didn't say so.
+- Root cause: The answer of the tool listed all other facts from the message with their ids, below one sentence about deleting them.
+- Fix: Only facts that share a word with the forgotten one are offered for deletion, and the others are named as something else that stays.
+- Avoid: Don't put what should be deleted and what should stay in one list.
+- Locked by: `test_a_fact_about_something_else_is_not_offered_for_deletion`.
+
+### BB-855: A reminder that couldn't be set was taken for one in the calendar
+
+- Symptom: If Hachi was asked to remind of the end of a visa and the reminder was refused, the date was neither in the calendar nor in the memory.
+- Root cause: The search for facts was told about a new reminder as soon as the model had called the tool, whatever its answer was.
+  The words "never save what it reminds of, or when" could also keep a birthday out of the memory.
+- Fix: The schedule tools note that they set or canceled something, as the memory tools do.
+  The search is told to save the other facts in the message, such as the date of a birthday.
+- Avoid: Go by what a tool did, and not by its name in the list of calls.
+- Locked by: `test_a_reminder_that_was_refused_is_not_called_set` and `test_a_reminder_is_not_saved_as_a_fact`.
+
+### BB-856: The advice for a guessed tool name named the wrong tools
+
+- Symptom: For `delete_reminder`, the answer named `core_delete_memory` and `delegate_task` before `delete_schedule`, and the group of only one of them.
+- Root cause: Words were compared by their first four letters, so "delete" fit "delegate", and only the names of the tools were read.
+- Fix: Whole words are compared, a description counts too, and each tool is named with its group.
+- Avoid: Try such advice with the real tools of a session.
+- Locked by: the tests in `tests/unit/core/agent/test_unknown_tools.py`.
+
+### BB-857: A reminder for a medicine twice a day was refused
+
+- Symptom: A reminder on 2 January to take a medicine "twice a day until 9 January" was refused, because "a day" isn't the distance between the two dates.
+- Root cause: Each number of days in the text of a reminder was taken for a statement about its time.
+- Fix: A number of days in the text can only explain an odd distance (BB-853), and never raises a doubt.
+  A year has to begin with 19, 20, or 21, and "12 may join" is no date.
+- Avoid: Don't refuse a call because of a sentence that a pattern can misread.
+  Try each new refusal with ordinary texts.
+- Locked by: `test_a_day_that_the_user_named_is_kept` and `test_the_answer_tells_how_far_a_named_date_is`.
+
+### BB-858: The most expensive item was the cheapest
+
+- Symptom: In a table with the prices 950, 1,200 and 12,500, `ORDER BY price DESC LIMIT 1` gave 950, and `price > 1000` kept it.
+  Of 716 recorded questions, 295 sort their rows.
+- Root cause: BB-850 looked at sums and at `MAX`, but amounts for people are texts in an order and in a comparison too.
+  A calculated text, such as `REPLACE(price, ',', '')`, is above each number.
+- Fix: `query_file` refuses an order or a comparison with a number if the amounts in it aren't all written in the same way.
+  It also refuses to compare the text of a function such as `substr` with a number.
+- Avoid: Check all the ways in which a question can use a value, and not only the one from the report.
+  Count wrong answers and needless refusals with generated questions.
+- Locked by: `test_amounts_have_the_order_of_their_numbers`, `test_a_wrong_order_or_sum_is_refused_with_a_way_out`, and `test_a_comparison_does_not_hide_the_amounts_behind_it`.
+
+### BB-859: A reminder for one day became a yearly one
+
+- Symptom: The model asked `create_schedule` for the kinds "reminder", "alert", "event", and "deadline", and then used a cron expression, which comes back each year.
+- Root cause: The refusal was "'reminder' is not a valid ScheduleKind", which doesn't say what is valid.
+- Fix: The refusal names the three kinds and what each one needs.
+- Avoid: Name the valid values in each refusal of a value.
+- Locked by: `test_an_unknown_kind_is_answered_with_the_kinds_that_exist`.
+
+### BB-860: Asked to forget one allergy, Hachi forgot both
+
+- Symptom: After "Forget my allergy to bee stings", an allergy to nuts was gone too in 3 of 16 chats.
+- Root cause: One fact held both, and a fact is deleted as a whole.
+  The answer of the tool didn't say what else was in it.
+- Fix: The answer repeats the text of the deleted fact and tells the model to save the rest again.
+- Avoid: When a tool removes more than what was asked for, say what is gone.
+- Locked by: `test_the_rest_of_a_forgotten_fact_can_be_saved_again`.
+
+### BB-861: Taking a message back removed the facts of other messages
+
+- Symptom: If a user took a message back in the moment in which its facts were saved, a fact from an older message and one from a newer message of the same conversation were gone too.
+- Root cause: BB-851 removed each fact of the conversation that was new since the last look, whatever message it came from.
+- Fix: Only a fact that has no other source than this message is removed.
+- Avoid: Decide by the source that a fact names, and not by when it appeared.
+- Locked by: `test_a_message_taken_back_during_the_save_takes_only_its_own_facts`.
+
+### BB-862: A reminder at 9 was set for 9:00 UTC
+
+- Symptom: In about 1 of 700 reminders, the model wrote the time with `+00:00`, so it came at 14:30 in India, and the answer said 9:00.
+- Root cause: The tool took each offset as it was, and the model copied the hour from the request.
+- Fix: `create_schedule` sends a time in UTC back, with the time that it is for the user, if the user's clock isn't in UTC.
+- Avoid: If a value can be meant in two ways, ask for the unambiguous form.
+- Locked by: `test_a_time_in_utc_is_sent_back`.
+
+### BB-863: A file name without quotes switched the look at the amounts off
+
+- Symptom: `SELECT COUNT(*) FROM items.csv WHERE CAST(price AS REAL) > (…)` counted 28 items above the average, and 11 were right.
+- Root cause: `query_file` puts quotes around such a name before it asks SQLite, but the look at the amounts got the question without them.
+  Its query failed, and the error was taken for "nothing to see".
+- Fix: Every check gets the question that SQLite answers.
+  A look that fails refuses the question and names a form that needs no look.
+- Avoid: Don't swallow an error inside a check, because the check is off then and nobody notices.
+- Locked by: `test_a_file_whose_name_has_no_quotes_is_looked_at_too`.
+
+### BB-864: Prices with a comma were refused, and the advice led to wrong numbers
+
+- Symptom: A question about the most expensive item needed several tries, and in a German file, removing the points and commas gave a sum that was 100 times too large.
+  A column in rupees counted as unclear because of the point in "Rs.".
+- Root cause: BB-850 and BB-858 refused such questions and proposed `CAST(REPLACE(…))`.
+  The right conversion is different for `1,200.50`, `1.200,50 €`, `(300)`, and `500 DR`, and the advice only fit the first one.
+- Fix: Hachi finds out how a column writes its amounts.
+  Such a column is sorted, compared, and grouped by its numbers, and `to_number(price)` gives the number to calculate with.
+  If the file doesn't tell whether `1.200` is 1200 or 1.2, the refusal asks for `to_number(price, ',')` or `to_number(price, '.')`.
+- Avoid: Test the advice of a refusal, too.
+  If a model needs the same long expression again and again, give it a function.
+- Locked by: `test_amounts_have_the_order_of_their_numbers`, `test_a_wrong_order_or_sum_is_refused_with_a_way_out`, `test_an_amount_is_read_as_it_is_written`, and `test_an_amount_that_can_be_read_in_two_ways_is_not_guessed`.
+
+### BB-865: A conversion lost the minus of the payments
+
+- Symptom: The balance of a bank statement was 128,813.28, because each payment in brackets, such as `(1,200.50)`, had lost its separators or its sign.
+- Root cause: The look judged the text after the conversion, and `1200.50` looks right there.
+- Fix: The look compares the converted text with the amount in the file.
+  A payment without its minus is refused, unless the question itself looks for the bracket or for `DR`.
+- Avoid: To check a conversion, compare its result with where it came from.
+- Locked by: `test_a_payment_does_not_lose_its_sign`.
+
+### BB-866: The rows of two files were sorted apart
+
+- Symptom: With the rows of two files below each other, `ORDER BY id` and `GROUP BY 1` put all numbers in front of all texts, so 101 of one file and 101 of the other were two groups.
+- Root cause: BB-849 looked for the name of a column, and not for its place or for the order that belongs to the `UNION`.
+- Fix: The places in `ORDER BY` and `GROUP BY` are read as the columns that they stand for.
+- Avoid: SQL has several ways to name a column: its name, a new name, and its place.
+- Locked by: `test_the_rows_of_two_files_are_sorted_together`.
+
+### BB-867: Numbers were compared with texts that never match them
+
+- Symptom: `price NOT IN (SELECT price FROM "old.csv")` listed each item as changed if only one of the files had amounts such as 1,200.00.
+  `strftime('%Y', day) AS year` with `WHERE year = 2024` found no rows.
+- Root cause: For SQLite, a number and a text are never equal, and the check only knew comparisons without a subquery and with the function itself.
+- Fix: Both are refused, and the refusal names `to_number`.
+- Avoid: An answer without rows is an answer too, so check what can't match.
+- Locked by: `test_numbers_of_one_file_are_not_compared_with_amounts_of_another` and `test_a_part_of_a_text_is_no_number_under_another_name`.
+
+### BB-868: After a fact was forgotten, the rest of it stayed without a word
+
+- Symptom: After "Forget my nut allergy", the fact "has a nut allergy" stayed beside the deleted "is allergic to nuts", and the answer of the tool called it something else.
+  The same sentence from another message stayed without being named, and `hachi memory forget` said nothing about either.
+- Root cause: BB-854 compared whole words, so "allergic" and "allergy" had nothing in common, and it only looked at facts from the same message.
+- Fix: Words are compared by how they begin, a fact from another message that says the same is named with its id, and `hachi memory forget` lists what is still saved.
+- Avoid: If something is left after a deletion, name it, and don't claim more about it than was checked.
+- Locked by: `test_a_fact_in_other_words_can_be_forgotten_too`, `test_the_same_fact_from_another_message_is_named`, and `test_forgetting_names_the_facts_that_are_still_saved`.
+
+### BB-869: The advice for list_files named servers and roles
+
+- Symptom: For `list_files`, the answer named `list_attachments`, `list_mcp_servers`, and `list_roles`, but not `find_files`.
+- Root cause: BB-856 counted the first word of a guessed name like the others, but "list" doesn't say what a tool is about.
+- Fix: The first word counts half.
+- Avoid: Try such advice with several guessed names and the real tools of a session.
+- Locked by: `test_what_a_tool_is_about_counts_more_than_what_it_does`.
+
+### BB-870: A wrong use of split_part was answered with an error of SQLite
+
+- Symptom: In a live chat, `split_part(Preis, ',', '.')` got "user-defined function raised exception", which doesn't say what is wrong.
+- Root cause: SQLite hides the error of a function that Hachi adds.
+- Fix: The answer says what the third value of `split_part` is, and names `REPLACE`.
+- Avoid: Read the refusals of live chats, and not only their last answers.
+- Locked by: `test_a_wrong_use_of_the_own_functions_is_explained`.
+
+### BB-871: Two copies of a fact that were deleted at once counted as not deleted
+
+- Symptom: In 5 of 40 live chats, the model deleted two facts that said the same at the same time.
+  Both answers said that nothing was removed, although both facts were gone.
+  The model tried up to 50 times, and in the next chat Hachi said what it had been told to forget.
+- Root cause: Forgetting a fact also removes its copies, so each call removed the fact of the other one, and then took a missing fact for a failure.
+  The turn wasn't marked as one that forgot something, so its own message, which names the fact, was recalled later.
+- Fix: A fact that is gone by then counts as forgotten, and a later call for it says that it went with the other one.
+- Avoid: When tools run at the same time, treat "already done" as done.
+- Locked by: `test_two_copies_that_are_deleted_at_once_are_both_forgotten`.
+
+### BB-872: What no fact said couldn't be forgotten
+
+- Symptom: Hachi promised to forget a code, and named it in the next chat.
+- Root cause: The model had saved no fact about it, and it can only delete facts by their ids.
+  The messages that said the code were still recalled.
+- Fix: If no fact says what a search looks for, the search also lists the past messages with the words, each with an ID.
+  `core_delete_memory` takes such an ID, and says what the message said, because it can also say something that the user wants kept.
+- Avoid: Whatever recall can bring back needs a way to be forgotten.
+- Locked by: `test_what_only_messages_say_can_be_forgotten_too`, `test_a_message_is_forgotten_by_its_id`, and `test_messages_are_not_forgotten_for_a_vague_reason`.
+
+### BB-873: Amounts with a unit were added up and sorted wrongly
+
+- Symptom: The sum of `1,200 km` and `950 km` was 951, `9 kg` was heavier than `10 kg`, and `2 kg` and `500 g` were 502 together, all without a word.
+  Three of four generated questions about such columns got a wrong answer.
+- Root cause: Only currencies and percent signs counted as amounts, so SQLite sorted the rest letter by letter and read it up to its first comma.
+- Fix: `_units.py` lists the common units with their sizes.
+  A column with units of one kind sorts by its value, `to_number(weight, 'kg')` converts, and `unit_of` returns the unit.
+  A question that would add up different units is refused with the call that works.
+- Avoid: When a rule covers some forms of a value, measure the forms next to it, and keep what isn't in a list as it was.
+- Locked by: `test_amounts_with_one_unit_go_by_their_value`, `test_units_of_the_same_kind_are_converted`, `test_different_units_are_not_added_up`, `test_different_currencies_get_a_total_each`, `test_units_that_a_question_removes_itself_are_not_added_up`, and `test_texts_with_a_number_stay_texts`.
+
+### BB-874: A comparison of a calculated number with one in quotes found nothing
+
+- Symptom: `WHERE to_number(price) > '1000'` and `HAVING SUM(price) > '100'` answered "No rows".
+- Root cause: SQLite puts every number below every text, and only a column makes the quoted number a number.
+- Fix: Such a question is refused, and the refusal says to leave out the quotes.
+- Avoid: An empty answer is an answer too, so check that it isn't the only one that the question can have.
+- Locked by: `test_a_number_is_not_compared_with_one_in_quotes`.
+
+### BB-875: Forgetting a cat took back messages about a vacation
+
+- Symptom: After "User has a cat." was forgotten, "User is on vacation in May." was listed as similar, and to be deleted.
+  A message that only had "vacation" and "team" in common with a fact about a cat called Tea wasn't used any more.
+- Root cause: `find_words` looked for the first letters of a word anywhere in the text, also in the middle of another word.
+- Fix: A word of up to five letters only counts at the start of a word, and a number or a word of up to three letters only as a whole word or a plural.
+  A longer one still counts inside another word, as in the German "Nussallergie".
+- Avoid: A few letters are in many words that have nothing to do with each other, so don't compare words by a part of the text.
+- Locked by: `test_a_short_word_is_not_found_inside_another_one`, `test_a_word_is_found_in_another_form`, and `test_a_message_with_a_longer_word_is_not_taken_back`.
+
+### BB-876: Forgetting a flight also deleted the flight back
+
+- Symptom: After "User flies from Rome to Paris." was forgotten, "User flies from Paris to Rome." was gone too.
+- Root cause: Two facts counted as copies if they had the same words in any order.
+- Fix: The order of the words counts, except around "is", so "Rao is the dentist" is still the same as "The dentist is Rao".
+- Avoid: Don't delete something because it has the same words, since their order can turn the meaning around.
+- Locked by: `test_the_opposite_in_the_same_words_stays` and `test_the_model_learns_what_is_left_of_the_message`.
+
+### BB-877: A guessed schedule_task led to the tools for sub-agents
+
+- Symptom: A model that called `schedule_task` learned about `delegate_task` and the tools for Google Tasks, and not about `create_schedule`.
+- Root cause: The first word of a guessed name counted half, because it mostly says what to do, as in `list_files`.
+- Fix: It counts fully if it is mostly the last word in the names of the tools that have it, as in `create_schedule`.
+- Avoid: Try a rule about names with the list of all real tools, and compare what it finds before and after.
+- Locked by: `test_a_first_word_can_say_what_a_tool_is_about`.
+
+### BB-878: Different ids, ages, and days counted as the same
+
+- Symptom: For a column of ids such as `1745678901234567801`, `COUNT(DISTINCT id)` was 1, a join gave each row for each other one, and `SELECT DISTINCT` with `save_as` lost rows.
+  The same happened to `10` and `10+`, `2` and `2+`, `1.1.` and `1.10.`, `1,2` and `1,20`, and `10` and `10%`.
+- Root cause: Since BB-864, a column of amounts compares its cells by their numbers, also for `=`, `GROUP BY`, and joins.
+  Whatever could be read as a number counted as an amount, and ids lost their last digits in it.
+- Fix: A column is only compared by value if nothing speaks for a code: at most 15 digits, no `+` behind the number, no bare number with a `-` behind it, no point at the end, no numbers beside shares, and no lists such as `1,20`.
+  All others stay texts, and `to_number` still reads them.
+- Avoid: What makes two texts equal has to be tried with texts that must stay different.
+  The tests and the generated questions about amounts only had columns of real amounts.
+- Locked by: `test_different_codes_are_not_the_same`, `test_the_advice_for_codes_can_be_followed`, and `test_amounts_still_go_by_their_value`.
+
+### BB-879: The order by value got lost on the way through a question
+
+- Symptom: `HAVING MAX(price) > MIN(price)` found no category, `s.average < d.price` found the cheap items, `ORDER BY 2` of an inner SELECT put 9.00 above 12,500.00, and `SUM(CEIL(price))` counted 1,200 as 1.
+  In 3,000 generated questions with an inner SELECT or a calculation, 736 answers were wrong, and nothing said so.
+  A table with numbers and one with `$1,200` had no row in common in a `NATURAL JOIN` or with `EXCEPT`.
+- Root cause: SQLite compares a column by the numbers of its amounts, but not what is calculated from it, or what stands to the right of another value.
+  Hachi looked for the places where that happens, and its list was never complete.
+- Fix: The question also runs on tables that hold the numbers themselves (`_second_answer.py`).
+  If the two answers differ, the question is refused, and the refusal names `to_number(price)`.
+  A column whose text the question looks at, for example with `LIKE`, is left out of that.
+- Avoid: Don't list the ways in which something goes wrong if a second way to the same answer shows whether it did.
+- Locked by: `test_an_order_that_got_lost_is_noticed`, `test_numbers_are_the_same_as_amounts_in_another_file`, `test_what_keeps_the_order_is_still_answered`, and `test_an_unusual_name_hides_no_amount`.
+
+### BB-880: Weights in kilos became a thousand times too large
+
+- Symptom: In a file with semicolons, `1.250` and `2.500` in the column `weight_kg` counted as 1250 and 2500, although another column had `20.5`.
+  The refusal of `SUM(weight_kg)` named `to_number(weight_kg)`, "which is 1250".
+- Root cause: A file with semicolons comes from a country that writes `1.200` for 1200, and Hachi only looked at the amounts of the same column.
+- Fix: The other columns of the file count too: a point before one, two, or four digits shows that it is before decimals everywhere.
+  If all cells of a column are like `52.520`, and nothing else in the file tells, the refusal names both readings.
+- Avoid: A rule about what is usual in a country is a guess, so look for something in the file that speaks against it first.
+- Locked by: `test_another_column_shows_that_a_point_is_before_decimals` and `test_three_digits_in_each_row_can_be_decimals`.
+
+### BB-881: A balance added the payments instead of subtracting them
+
+- Symptom: For `3,000.00 CR` and `1,200.50 DR`, the question `CASE WHEN amount LIKE '%DR' THEN -to_number(amount) ELSE to_number(amount) END` gave 4200.5 instead of 1799.5.
+  It was the question that a model writes after Hachi's own refusal, which only named an amount above zero.
+- Root cause: `to_number` makes amounts with `DR` or in brackets negative, and neither the refusal nor the answer said so.
+- Fix: The refusal shows an amount below zero too: "3000 for '3,000.00 CR' and -1200.5 for '1,200.50 DR'".
+  A question that turns the sign of only such amounts around, or subtracts their sum, is refused.
+- Avoid: Follow the advice of a refusal to its end, with the question that a model writes next.
+- Locked by: `test_a_payment_does_not_lose_its_minus_twice`, `test_the_advice_shows_that_a_payment_is_below_zero`, and `test_a_mark_in_another_column_does_not_make_an_amount_negative`.
+
+### BB-882: A search for "n/a" in a column of numbers found nothing
+
+- Symptom: `COUNT(*) … WHERE price = '-'` was 0 for a file with two such cells, and so was `stock = ''` for blank cells.
+- Root cause: A cell without a value is NULL in a column of numbers, and a model knows the text of the file.
+- Fix: Such a question is refused with "Use price IS NULL".
+  A question that asks for `IS NULL` too is answered.
+- Avoid: If a table differs from its file, a question for what the file says needs an answer that names the difference.
+- Locked by: `test_a_cell_without_a_value_is_not_found_by_its_text`, `test_what_is_right_without_empty_cells_is_answered`, and `test_a_blank_cell_in_a_column_of_numbers_is_null`.
+
+### BB-883: A limit in quotes was read in another way than the file
+
+- Symptom: In a German file, `Preis > '1.500'` found every price above 1.5, and `margin > 0.1` found the shop with 5%.
+- Root cause: A number in quotes was read as SQL writes it, not as the file does, and nothing noticed that 5% is 5 and not 0.05.
+- Fix: A text in quotes is read like the amounts of the column.
+  A share is only compared with a fraction if the file has shares below 1%, and the refusal says "write 10 for 10%".
+- Avoid: A value in quotes comes from the file, and a value without quotes comes from SQL.
+- Locked by: `test_a_limit_in_quotes_is_read_like_the_file` and `test_a_share_is_not_compared_with_a_fraction`.
+
+### BB-884: One "TBD" turned a column of prices into texts
+
+- Symptom: For the prices 950, 1200, 12500, TBD, and 300, `MAX(price)` was "TBD", `MIN(price)` was 1200, `price < 1000` found none, and `AVG(price)` was 2990 instead of 3737.5.
+  The description of the table said "text, because only 4 of 5 are numbers", and the answer came all the same.
+- Root cause: SQLite compares all cells of such a column letter by letter, and counts a word as 0.
+  Hachi only looked at columns in which nine of ten cells were amounts such as `1,200`.
+- Fix: A column in which at most half of the cells are words, and all others numbers or amounts, is looked at like a column of amounts.
+  An order, a comparison, or an average that the words would change is refused with `to_number(price)`, which leaves them out.
+  A sum is answered and says "'TBD' counted as 0".
+  A question that names a word, compares for equality, or counts the cells still sees texts, because M can be a size.
+- Avoid: A note about the kind of a column doesn't stop a model from using a wrong answer.
+- Locked by: `test_a_word_among_the_numbers_does_not_change_the_answer`, `test_a_word_does_not_change_an_answer_in_two_steps`, `test_the_words_themselves_can_be_asked_for`, `test_codes_with_digits_stay_texts`, and `test_a_word_is_not_the_lowest_price`.
+
+### BB-885: 2024 was not the year 2024 if it came first
+
+- Symptom: `2024 = strftime('%Y', day)` found no row, `CASE strftime('%m', day) WHEN 1` was never true, and a score of 10-9 wasn't won, because '10' isn't above '9'.
+- Root cause: The check for a part of a text beside a number only read `strftime(...) = 2024`, with the function first.
+- Fix: The check reads both orders and CASE.
+  Two parts of a text that are above or below each other are looked at like amounts: if they have a different number of digits, the question is refused with `to_number(...)`.
+- Avoid: A comparison has two sides, so test a check for one with both orders.
+- Locked by: `test_a_part_of_a_text_is_refused_behind_a_number` and `test_two_parts_of_a_text_are_compared_as_numbers`.
+
+### BB-886: Prices in crowns, zloty, and reais were sorted as texts
+
+- Symptom: Of the prices 1,200, 950, and 12,500 in `Kč`, `zł`, `R$`, `US$`, `AUD`, or `Fr.`, 950 was the highest, and `to_number` found no number in any of them.
+  `Rs. 1,200/-`, as people write it in India, wasn't read either.
+- Root cause: The list of currencies had the largest ones and the signs that Unicode calls a currency.
+- Fix: The list has 19 more signs and short names, and 44 codes such as AUD.
+  The codes only count in capitals, because "10 Try" isn't money.
+- Avoid: Try a list of names with files from countries that aren't on it.
+- Locked by: `test_amounts_in_many_currencies_are_read` and `test_a_word_beside_a_number_is_no_currency`.
+
+### BB-887: A model took the lines of a table apart and counted the heading
+
+- Symptom: "How many items cost less than 500?" was answered with 27 instead of 22 in four of six live chats.
+  The question was `split_part(text, ',', 2) < '500'` on the table `lines`, so the heading, TBD, and '1000' counted too.
+- Root cause: `lines` is always there, and a question for a column that it lacks only got "no such column: price".
+  None of the checks for the columns of a table saw what the question made of a line.
+- Fix: That error names the table that has the column.
+  A question that splits the lines by the separator of the table is refused with the name of the column, unless it leaves out the heading and the file has no quotes.
+- Avoid: A check only protects the way that it stands on, so look for the way around it in live calls.
+- Locked by: `test_the_lines_of_a_table_are_not_taken_apart`, `test_other_lines_can_be_taken_apart`, and `test_a_column_that_the_lines_lack_is_named_with_its_table`.
+
+### BB-888: Asked for five lines, `read_file` gave five characters
+
+- Symptom: In 64 of 1,425 recorded chats, a model read a file with `limit` 3, 5, 10, or 20, got "item,", and read on with offset 5.
+- Root cause: `limit` counts characters, and in most other tools a small limit counts lines.
+- Fix: A part has at least 1,000 characters, and the description names both ends of the range.
+- Avoid: If a value can only be a mix-up, do what was meant instead of what was written.
+- Locked by: `test_a_small_limit_means_lines_and_not_five_characters`.
+
+### BB-889: An amount lost its last digit together with its unit
+
+- Symptom: A model cut " CR" off with `SUBSTR(amount, 1, LENGTH(amount) - 4)`, one character too many, so 695.28 counted as 695.2, and the balance was wrong by 1.38.
+  The other way around, a seat such as `6,6` that a question took apart with `split_part(seat, ',', 2)` was refused with the advice to read it as 6.6.
+- Root cause: The comparison of a cleaned text with its amount only knew `REPLACE` and `TRIM`, and it left out the outermost function.
+- Fix: It knows `SUBSTR`, `split_part`, `LENGTH`, and `INSTR` too, if the amount has a unit, a sign, or brackets.
+  A plain `6,6` can be taken apart.
+- Avoid: Check the result of a calculation and not only the way that it was written.
+- Locked by: `test_an_amount_does_not_lose_a_digit_with_its_unit` and `test_a_part_of_an_amount_can_be_used`.
+
+### BB-890: The advice for a column named like an SQL word was a syntax error
+
+- Symptom: For a file with a column `order`, Hachi advised `to_number(order)`, and SQLite answered "near "order": syntax error".
+- Root cause: A name counted as plain if it had only letters, digits, and underscores.
+- Fix: The words that SQLite doesn't take as a name are quoted, for tables and columns.
+- Avoid: Run the advice of a message in a test, also with names such as `order`, `from`, and `to`.
+- Locked by: `test_the_advice_for_a_column_named_like_an_sql_word_works`.
+
+### BB-891: The advice for two currencies didn't say what to write
+
+- Symptom: In 2 of 6 live chats, a model added up euros and dollars in its head.
+  Hachi had refused `SUM(to_number(amount))` with the words "Use to_number(amount) with unit_of(amount) beside it", and the model tried the same question again.
+- Root cause: The advice described the question instead of giving it, and it didn't say why the amounts can't be added up.
+- Fix: The refusal says that they can't, and holds the question: `SELECT unit_of(amount), SUM(to_number(amount)) ... GROUP BY unit_of(amount)`.
+  A question about one of the units is answered now.
+- Avoid: Advice for a model is an example that it can copy.
+- Locked by: `test_a_total_of_two_currencies_is_answered_with_a_question_that_works`, `test_the_advice_for_one_of_two_currencies_works`, and `test_a_question_about_one_of_the_units_is_answered`.
+
+### BB-892: Grams and liters were added up
+
+- Symptom: The sum of `500 g`, `2 l`, and `1,200 g` was 506, without a word.
+- Root cause: A column whose units can't be converted counts as text, because `3 m` and `20 ms` can be names.
+  So no check looked at its values when a question added them up.
+- Fix: It stays a text for the order and for comparisons, and a calculation with it gets the same look as one with two currencies.
+- Avoid: When a value is left out of a rule on purpose, ask for each use of it if that is still right.
+- Locked by: `test_grams_and_liters_are_not_added_up`.
+
+### BB-894: `to_number` hid what a question had cut off or mixed
+
+- Symptom: In 2 of 14 live chats, a model got one total for euros and dollars with `SUM(to_number(REPLACE(REPLACE(amount, '$', ''), '€', '')))`.
+  With `SUBSTR` in it, a cut off digit wasn't noticed, and a debit without its "DR" was added.
+- Root cause: The comparison of a cleaned text with its amount only looked where SQLite reads the text, and not where `to_number` does.
+- Fix: `to_number` around a cleaned text gets the same look, by the number that it reads.
+- Avoid: If a check covers one way to turn a text into a number, list the others and check them too.
+- Locked by: `test_grams_and_liters_are_not_added_up`, `test_to_number_gets_the_whole_number_of_a_cleaned_amount`, and `test_a_debit_keeps_its_sign_in_to_number`.
+
+### BB-893: A refused loop over files led to a script that lost three photos
+
+- Symptom: Asked to rename photos, a model wrote a shell loop with `mv` in six recorded chats, and Hachi refused it with "Provide a single executable with arguments only".
+  The model went on with a Python script, sometimes after the advice to use `query_file`.
+  In one chat it ran the script twice with different numbers, and the second run moved each photo onto the next one.
+- Root cause: The refusal named no command that changes files, although Hachi's own `mv`, `cp`, and `rm` do, and `mv` never replaces a file.
+- Fix: A refused loop, `xargs`, `find -exec`, or script that renames, copies, or deletes files is answered with "call run_terminal_command once for each file, such as mv a.jpg b.jpg".
+  Where nobody can approve that command either, the answer says so.
+  In 12 live chats, 8 then renamed the files one by one, and 2 of 12 did without the advice.
+- Avoid: A refusal without a way out sends the model to a less safe one.
+- Locked by: `test_a_refused_loop_over_files_names_the_command_for_one`, `test_the_command_for_one_file_can_need_approval_where_nobody_can_be_asked`, and `test_other_refused_commands_keep_their_advice`.
+
+### BB-895: A reminder that was moved stayed at its old time too
+
+- Symptom: After "make that two weeks before", 7 of about 490 chats with sarvam-105b kept the reminder one week before as well.
+- Root cause: No tool changes a schedule, so the model has to cancel the old one, and nothing told it when it forgot to.
+- Fix: `create_schedule` refuses the name of a schedule that still runs, says when that one runs and its ID, and names both ways out: cancel it first, or give another name.
+  In 12 live chats, 4 got the refusal, and all 12 ended with one reminder.
+- Avoid: When two steps belong together, let the second one check that the first was done.
+- Locked by: `test_a_moved_reminder_does_not_stay_at_its_old_time`, `test_a_second_reminder_needs_a_name_of_its_own`, and `test_the_name_of_a_paused_or_finished_schedule_can_be_used_again`.
+
+### BB-896: Three more wordings of a reminder were saved as a fact
+
+- Symptom: "Remind me one week before her birthday" got "I've noted that in memory", and no reminder existed.
+- Root cause: The check of BB-827 only knew the category and "Reminder:" at the start.
+  The model also wrote "Reminder needed: …", "Reminder should be set for …", and "Set a reminder for …" behind a fact.
+- Fix: A sentence that begins this way counts as a reminder.
+  A wish such as "always set a reminder for meetings" is still a fact.
+- Avoid: Collect the wordings from recorded chats, and test the ones that must pass beside them.
+- Locked by: `test_a_reminder_is_not_saved_as_a_fact` and `test_a_wish_about_reminders_is_a_fact`.
+
+### BB-897: Deleting a fact twice took back messages about something else
+
+- Symptom: After "profile:dentist" was deleted twice, a message about the son's dentist wasn't used any more.
+  In a live chat, "drop the one for the plants" took back three messages, and the reminder still came.
+- Root cause: `core_delete_memory` took an ID that no fact has for words, and stopped using each message that has them, before anybody had seen those messages.
+  It also said that no fact says it, without a look at the facts.
+- Fix: Only the ID of a fact or a message deletes something.
+  An ID that is gone or mistyped changes nothing, and words get a list of the facts and messages that have them.
+  The list of messages also made `import hachi.sdk` load one more tool module, until it was loaded only when it is needed (BB-168).
+- Avoid: Find loosely and delete strictly: what a rule finds has to be shown before it goes.
+- Locked by: `test_a_fact_that_is_gone_already_takes_no_other_message_with_it`, `test_a_fact_under_a_wrong_file_is_named`, `test_words_change_nothing_and_list_what_they_could_mean`, `test_a_reminder_is_not_looked_for_in_the_messages_about_it`, `test_the_text_of_other_people_is_marked`, and `test_words_find_the_messages_that_have_most_of_them`.
+
+### BB-898: Words were compared by their letters anywhere in a text
+
+- Symptom: After "User's door code is 7781" was forgotten, "是7781です" was still recalled, and so was "Mein Türcode ist 7781".
+  An order number with the same first four digits as a locker code counted as the locker code.
+- Root cause: `find_words` searched the text for the start of each word.
+  The fix of BB-875 then asked for a gap before short words, which scripts without spaces, the Arabic article, and German compounds don't have.
+- Fix: `_word_forms.py` splits both texts into words, compares numbers as a whole, and knows the common English endings.
+  The last part of a compound counts only in a text that looks German, Dutch, or Scandinavian.
+  Of 71 pairs that should match, 59 do (23 before), and of 91 that shouldn't, 33 are kept apart (16 before).
+- Avoid: Test a rule about words with other scripts and with long numbers, and measure both kinds of errors.
+- Locked by: `test_a_word_is_found_in_every_script_and_form`, `test_a_word_that_only_looks_alike_is_not_found`, and `test_a_number_in_groups_is_found_written_as_one`.
+
+### BB-899: Forgetting one fact deleted another, and missed the same one in other words
+
+- Symptom: With "User's blood type is A+" went "User's blood type is A-", and with "from Rome to Paris" went "to Rome from Paris".
+  "User's birthday is 3 May" stayed without a word when "User's birthday is May 3" was forgotten.
+- Root cause: One rule decided both what goes along and what is named, by the words that tell texts apart.
+  Such a list leaves out "from", "to", signs, and words that come twice.
+- Fix: `_same_facts.py` has two rules.
+  A copy must have every word and sign in the same order, and any other fact with the same words is named with its ID.
+  Of 66 pairs about different things, 4 count as copies (37 before), and these do say the same.
+- Avoid: A rule that deletes and one that only shows need different limits.
+- Locked by: `test_a_fact_about_something_else_is_no_copy`, `test_the_same_words_in_another_order_are_noticed`, and `test_the_same_words_from_another_message_are_named_in_any_order`.
+
+### BB-900: A question that named the unit anywhere could add up two currencies
+
+- Symptom: `SELECT SUM(to_number(amount)) ... WHERE unit_of(amount) = '$' OR unit_of(amount) = '€'` gave one sum of dollars and euros.
+  So did `<> '$'` with three currencies, and a total by region that was only sorted by the unit.
+- Root cause: Whether a question keeps units apart was guessed from its words, and any condition with `unit_of` counted.
+- Fix: `_unit_sums.py` runs the question once more, and each sum notes the units of the amounts that it gets.
+  Two units in one sum are refused, and sums of one unit each are answered, also with `CASE WHEN amount LIKE '€%'` and `GROUP BY 1`.
+- Avoid: What a question adds up depends on its rows, so look at the rows and not at the words.
+- Locked by: `test_unit_of_does_not_allow_adding_up_two_currencies`, `test_sums_of_one_currency_each_are_answered`, and `test_units_can_be_kept_apart_by_a_part_of_the_text`.
+
+### BB-901: In a new installation, the answer that repeated a forgotten fact stayed
+
+- Symptom: "My dentist is Dr. Rao, phone 555-0142" was the first message, and the second chat asked for the number.
+  After "Please forget that number", the third chat still knew it from the answer in the second one.
+- Root cause: A message repeats a fact if it has most of the fact's rare words.
+  "User's" gave the word "s", which almost no message had, so it counted more than the number and the name together.
+- Fix: `_repeats.py` leaves the "s" out, like "user".
+- Avoid: Try a rule about rare words with four messages, not only with thousands.
+- Locked by: `test_an_answer_that_repeats_a_fact_is_taken_back_in_the_second_chat`.
+
+### BB-902: The second answer refused right questions
+
+- Symptom: `ORDER BY RANDOM() LIMIT 3` beside a column of amounts was refused, with an advice that the question already followed.
+  So were `GROUP BY 1` on places with DNF among them, `CASE grade WHEN '2,0'`, `ROW_NUMBER()` in a column with sizes, and a count per status in which two rows tied.
+  A join that takes 0.1 seconds was refused after 20.
+- Root cause: Any difference between the answer from the texts and the one from the numbers counted as a mistake.
+  They also differ if a question gives something else each time, if rows tie, and if a word such as TBD is a value and no missing number.
+- Fix: `_column_uses.py` tells what a question does with a column.
+  Words are kept in the second answer unless the question is about sizes, ties and the last `LIMIT` don't count, and a check that takes over 3 seconds is left out.
+  Because of that, `price = 1200` in a column with TBD is now noticed too, which had found nothing.
+  Of 2,000 questions about columns with one word, 82 are answered in another way than numbers would be (137 before), and no generated question about amounts is.
+- Avoid: Before a check refuses something, ask for which other reasons it can fire, and measure needless refusals as well as wrong answers.
+- Locked by: `tests/unit/tools/test_needless_refusals.py`.
+
+### BB-903: Amounts in a column with a bracket in its name were misread
+
+- Symptom: `SELECT SUM("Betrag [€]")` gave 1033.2 for amounts that make 4,230.50.
+  With a column called `by`, a right question with `ORDER BY` was refused.
+- Root cause: The checks took every quote and bracket off both ends of a name, also the bracket that belongs to it, so they didn't find the column.
+  A column called `by` was found in the word BY of SQL.
+- Fix: `unquote` in `_select_items.py` takes off one pair of quotes, and `read_column_name` leaves out the words of SQL.
+  SQLite takes some of them, such as `end` and `with`, as a column without quotes, so the word before tells which one it is.
+- Avoid: `strip` with a set of signs takes off as many as there are.
+  Read a quoted name with one function, and test names with quotes and brackets.
+- Locked by: `tests/unit/tools/test_names_of_columns.py`.
+
+### BB-904: A loss written as `$ (300.00)` was added to the profit
+
+- Symptom: `to_number` gave 300 for `$ (300.00)`, `$(300)`, and `(300) €`, so a total of 421 came out as 4,040, and a search for amounts below zero found none.
+  `($300)` and `(300)` were right.
+- Root cause: Brackets counted as a minus only if they were the first and the last sign of the cell.
+- Fix: `_amounts.py` takes the brackets around the number, with the currency on either side of them.
+- Avoid: Try each way to write an amount with the currency before it, behind it, inside, and outside.
+- Locked by: `tests/unit/tools/test_amounts_in_brackets.py`.
+
+### BB-905: A search for people without an address found nobody
+
+- Symptom: `SELECT name FROM data WHERE email = ''` answered "No rows." for a table in which two addresses are empty.
+- Root cause: `query_file` reads an empty cell as NULL, and NULL equals nothing.
+  Only columns of numbers were checked for that.
+- Fix: `_amount_conditions.py` refuses the comparison in each column with empty cells, also with `TRIM`, `LENGTH(...) = 0`, and `IN`, and says to use `IS NULL`.
+  In a column of names, only the empty text counts as empty, because "n/a" is a text there.
+- Avoid: If a value is changed while a file is read, look at each question that names the value as it is in the file.
+- Locked by: `test_an_empty_text_is_looked_for_as_a_missing_one` in `tests/unit/tools/test_conditions_about_amounts.py`.
+
+### BB-906: Salaries such as 3.500 were read as 3.5 without a word
+
+- Symptom: In a file with semicolons, `SUM(to_number(pay))` of 3.500, 4.200, and 2.900 gave 10.6, and `pay = 3500` found nobody.
+- Root cause: The note on how a column writes its amounts was only kept if that is certain.
+  Without one, `to_number` took the text for a number of SQLite, which has a point before the decimals.
+- Fix: `AmountReader.learn` also notes that a text can be read in two ways, and then the question has to say which sign is before the decimals.
+  If another column of the file has 1.200,50, that tells it, also in a file with commas or tabs between the cells.
+  These texts are kept apart from those of the columns that tell, because the same 1.200 can be in both.
+- Avoid: "Not known" is a third state, and no conflict either.
+  Keep it, instead of leaving out the note, or a default takes its place.
+- Locked by: `tests/unit/tools/test_unclear_amounts.py`.
+
+### BB-907: A price above '1,000 €' wasn't found
+
+- Symptom: `'1,000 €' < to_number(price)` and `'1000' < to_number(price)` answered "No rows."
+  `to_number(price) > '1,000 €'` was refused with the advice to use `to_number(price)`, which the question already did.
+- Root cause: Only a plain number in quotes behind the sign was looked for, and not an amount, or one in front.
+- Fix: `find_number_in_quotes` in `_amount_conditions.py` looks on both sides, and names the number to write.
+- Avoid: Try a check of a comparison with its two sides swapped, and try whether its advice changes the question.
+- Locked by: `test_a_number_is_not_compared_with_an_amount_in_quotes` in `tests/unit/tools/test_conditions_about_amounts.py`.
+
+### BB-908: The advice of a refusal was refused as well
+
+- Symptom: `ORDER BY size` was refused with the advice to use a CAST to a text, and `SELECT CAST(size AS TEXT) AS s` with `ORDER BY s` was refused with the same words.
+  So were `ORDER BY to_number(size), size` and the places 1 to 6 with DNF behind them.
+- Root cause: The word in an `ORDER BY` was looked at without what is done to the column, or what the rows are sorted by before.
+- Fix: `_amount_questions.py` leaves out a CAST to a text, and a column that only breaks ties between equal numbers.
+  Words behind the numbers count as a mistake only if the question takes the first rows, as with `LIMIT` and `OVER`.
+  Of 552 generated questions that sort numbers and words, 291 are refused (399 before).
+- Avoid: Put the advice of each refusal through the same check, in each way to write it.
+- Locked by: `test_an_order_that_misleads_nobody_is_no_mistake` in `tests/unit/tools/test_needless_refusals.py`.
+
+### BB-909: The last appointment of the day was the one at 9:30
+
+- Symptom: `MAX(start)` of 8:05, 9:30, 10:15, and 14:00 gave 9:30.
+  `SUM(hours)` of 1:30, 0:45, and 10:00 gave 11, and "1h 30min" was left out of a sum of durations.
+- Root cause: Times and amounts with several parts counted as plain text, so SQLite sorted them by letters and added up what is before the first colon.
+- Fix: `_parts_of_amounts.py` reads such a cell as one number, 9.5 for "9:30" and 1.5 h for "1h 30min".
+  With that, all that is known about amounts goes for times too: their order, `to_number`, and the refusal of a sum of texts.
+  The second answer now also covers columns with several units, and a limit in another unit.
+  Of 7,725 generated questions about times, 4,843 were answered wrongly before, and none now.
+- Avoid: Ask for each kind of everyday value (amount, time, date, version) whether its letters have the order of its meaning.
+- Locked by: `tests/unit/tools/test_times_and_durations.py`.
+
+### BB-910: The largest file was the one with 850 bytes
+
+- Symptom: `MAX(size)` of 1.2 KB, 850 B, and 3 MB gave 850 B, and a sum of the sizes left it out.
+  The heaviest of 2 kg, 900 g, and 3 stone was the one with 900 g.
+- Root cause: A byte was no known unit, and one value that can't be converted made the whole column plain text, which goes by letters without a word.
+  The description of such a column still said that `to_number` "converts all of them".
+- Fix: A byte is a unit, except where "B" is the only one, because 12 B is a room there.
+  If a column has two units that can be converted and at least half of its values are amounts, its order by letters is refused, and the advice names a text that is left out.
+- Avoid: One value that a rule doesn't know must not switch the rule off without a word.
+- Locked by: `tests/unit/tools/test_unknown_units.py`.
+
+### BB-911: The longest run was the one with 59:12, and not 1:05:00
+
+- Symptom: `MAX(took)` of 59:12, 1:02:45, and 1:05:00 gave 59:12, and a sum added 59.2 to 1.05.
+  `to_number(took, 'min')` of 1:30 gave 1.5, which are hours.
+  A column with the ratio 16:2 counted as times, and a comparison with `IN ('2:32', 'x')` was refused.
+- Root cause: BB-909 read "59:12" as 59.2, which is right only as long as nothing in the column tells hours and minutes apart.
+  A unit that was asked for was ignored for times, because they have none.
+  The check of an answer wrote numbers as digits, and those of 2:32 have no end.
+- Fix: A column that has both forms is a third state, like a column whose decimal sign isn't clear.
+  Its order and its sums are refused, and the advice names both readings: `to_number(took, 'h:mm')` for hours, and `to_number(took, 'm:ss')` for minutes.
+  A question that takes both forms apart in the same way is refused too.
+  A time with seconds begins with hours, so it can be converted.
+- Avoid: Test a new kind of value also in a column that mixes two of its forms.
+- Locked by: `tests/unit/tools/test_hours_or_minutes.py`.
+
+### BB-912: The oldest bill was the first one by its letters
+
+- Symptom: With dates such as `1 Apr 2026` or `31.12.2025`, "which bill is the oldest" named the bill with the smallest text, and "how much was paid between 15 February and 10 March" added up other payments, or none.
+  In live chats with sarvam-105b, the first question was right in 1 of 4 chats, and the second in none of 4.
+- Root cause: SQLite has no dates.
+  It sorts and compares them as texts, which only works for `2026-02-28`.
+  It said nothing about it, and `strptime`, which a model tries next, doesn't exist there.
+- Fix: `to_date(date)` reads a date in the usual forms and gives `2026-02-28`.
+  Whether the day or the month comes first is decided for the whole column, by a value above 12.
+  If no value tells, a question gets both readings and has to choose one.
+  `query_file` also runs a question on a copy with dates that can be sorted, and refuses it with the right form if the two answers differ.
+  A question that takes the dates apart itself is answered as before.
+- Avoid: A text that looks like a value of another kind is sorted as a text.
+  Compare the answer with that on sorted dates before you give it, and never guess what 3/4/2026 is.
+- Locked by: `test_a_wrong_answer_by_letters_is_refused`, `test_the_advice_gives_the_right_answer`, `test_a_question_that_the_letters_do_not_change_is_answered`, `test_nobody_knows_which_day_3_4_2026_is`, `test_a_form_that_the_column_contradicts_is_refused`, `test_a_word_among_the_dates_does_not_come_last`, `test_a_date_that_two_files_read_in_two_ways_is_not_guessed`, `test_the_forms_that_to_date_reads`, and `test_what_is_no_column_of_other_dates_is_sorted_as_text` in `tests/unit/tools/test_dates_in_files.py`.
+
+### BB-913: TBD in most cells switched the check of numbers off
+
+- Symptom: In a column with 950, 1200, and four times TBD, `MAX(price)` gave TBD, and `price > 1000` listed all rows with TBD.
+  With two times TBD, both were refused with the right form.
+- Root cause: A column with more words than numbers counted as one of texts, however often the same word was repeated.
+- Fix: What counts is the number of different words.
+  A column is one of texts if it has as many different words as numbers, or more than 20.
+  The same holds for dates.
+- Avoid: One placeholder in a hundred cells says as little about a column as in one cell.
+  Count different texts, not cells.
+- Locked by: `test_the_same_word_in_most_cells_does_not_hide_the_numbers` and `test_many_different_texts_beside_a_few_numbers_stay_texts` in `tests/unit/tools/test_unknown_units.py`, and `test_the_same_word_in_most_cells_is_no_reason_to_compare_letters` in `tests/unit/tools/test_dates_in_files.py`.

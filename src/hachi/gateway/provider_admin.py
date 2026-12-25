@@ -219,6 +219,8 @@ def remove_provider(name: str) -> dict[str, Any]:
 
     Raises:
         ValueError: If name is ``__primary__`` or not found.
+        KeyStoreError: The key wasn't deleted, or a copy is left. The provider stays, so that
+            removing it again deletes the rest.
     """
     name = name.strip()
     if name == "__primary__":
@@ -233,14 +235,9 @@ def remove_provider(name: str) -> dict[str, Any]:
         ps = config.providers.pop(name)
         forget_models_of(ps, config)
 
-        # Best-effort vault cleanup
         vault_key = f"provider.{name}.api_key"
-        try:
-            vault = CredentialVault(secret_store=create_default_secret_store())
-            if ps.api_key_ref == vault_key:
-                vault.delete_token(vault_key)
-        except Exception:
-            pass
+        if ps.api_key_ref == vault_key:
+            CredentialVault(secret_store=create_default_secret_store()).delete_token(vault_key)
 
     return {"ok": True, "name": name}
 

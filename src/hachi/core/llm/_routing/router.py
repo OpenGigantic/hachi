@@ -21,6 +21,7 @@ Algorithm:
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 if TYPE_CHECKING:
@@ -30,6 +31,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict
 
 from hachi.core.llm._client import BaseLLMClient
+from hachi.core.llm._pictures import PictureMemory
 from hachi.core.llm._routing.capability import Capability
 from hachi.core.llm._routing.descriptor import ModelDescriptor
 from hachi.core.llm._routing.policy import RoutingPolicy
@@ -148,6 +150,8 @@ class ModelRouter:
         self._sticky: dict[tuple[Capability, str], ResolvedModel] = {}
         # Health recorders keyed by provider name.
         self._recorders: dict[str, HealthRecorder] = {}
+        # A client lives for one turn, but the pictures stay in the chat.
+        self._pictures: defaultdict[str, PictureMemory] = defaultdict(PictureMemory)
 
     # ------------------------------------------------------------------
     # Turn lifecycle
@@ -342,6 +346,7 @@ class ModelRouter:
             provider = self._providers.get_by_name(desc.provider)
             if provider is not None:
                 client: BaseLLMClient = provider.build_llm_client(desc.id, **opts)
+                client.pictures = self._pictures[f"{desc.provider}/{desc.id}"]
                 return client
 
         # Only a router without any provider gets here, because _place drops the rest.

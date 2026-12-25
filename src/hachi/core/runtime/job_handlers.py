@@ -18,6 +18,7 @@ from hachi.core.errors import HachiError
 
 if TYPE_CHECKING:
     from hachi.core.events import EventBus
+    from hachi.core.memory import FactSource, MemoryNode, MemoryWriter
     from hachi.core.storage import FileMeta
 
 logger = logging.getLogger(__name__)
@@ -128,7 +129,7 @@ def handle_extract_fact(
     provider_id: str = "",
     said_on: str = "",
     message_id: int = 0,
-    **_kwargs: Any,
+    **more: Any,
 ) -> str:
     """Durable handler for background fact extraction into the memory files.
 
@@ -181,7 +182,10 @@ def handle_extract_fact(
     from hachi.core.agent import SpendCapReachedError
 
     try:
-        result = _extract_unless_forgotten(ctx, text, message_id, said_on)
+        has_reminder = more.get("has_reminder") is True  # Older jobs in the queue don't say.
+        result = _extract_unless_forgotten(
+            ctx, text, message_id, said_on=said_on, has_reminder=has_reminder
+        )
         logger.debug("handle_extract_fact: completed session=%r result=%r", session_id, result)
         return result
     except SpendCapReachedError:
@@ -203,35 +207,64 @@ def handle_extract_fact(
             close()
 
 
-def _extract_unless_forgotten(ctx: JobContext, text: str, message_id: int, said_on: str) -> str:
+def _extract_unless_forgotten(
+    ctx: JobContext, text: str, message_id: int, *, said_on: str, has_reminder: bool
+) -> str:
     """Save the facts in a message, but none when the user takes it back before or meanwhile."""
     from hachi.core.memory import FactSource, extract_facts
 
     session_id = ctx.session_id or ""
     source = FactSource(session_id, message_id) if message_id else None
-    if source and _is_taken_back(session_id, message_id):
+    if source and _is_taken_back(source):
         return "skipped:forgotten"
     ctx.memory_writer.source = source
+    writer = _CarefulWriter(ctx.memory_writer, source) if source else ctx.memory_writer
     result: str = extract_facts(
         text,
         llm_client=ctx.llm_client,
-        memory_writer=ctx.memory_writer,
+        memory_writer=writer,
         session_id=session_id,
         said_on=said_on,
+        has_reminder=has_reminder,
     )
-    if source and _is_taken_back(session_id, message_id):
-        ctx.memory_writer.forget_message(source)
-        return "skipped:forgotten"
-    return result
+    return "skipped:forgotten" if source and _is_taken_back(source) else result
 
 
-def _is_taken_back(session_id: str, message_id: int) -> bool:
+@dataclass(frozen=True, slots=True)
+class _CarefulWriter:
+    """Saves the facts that a model found in a message, unless the user takes it back.
+
+    What a tool saved from the same message stays, because only the user knows whether that
+    should go too (BB-851). So does what another message says too (BB-861).
+    """
+
+    writer: MemoryWriter
+    message: FactSource
+
+    def write_nodes(self, nodes: list[MemoryNode], session_id: str = "") -> int:
+        """Save *nodes*, and return how many there are."""
+        if _is_taken_back(self.message):
+            return 0
+        sessions = [self.message.session_id]
+        before = self.writer.read_facts_of(sessions)
+        written: int = self.writer.write_nodes(nodes, session_id=session_id)
+        if _is_taken_back(self.message):  # Between the two lines above.
+            names = {node.name for node in nodes}
+            for fact_id in self.writer.read_facts_of(sessions):
+                is_new = fact_id not in before or fact_id.rpartition(":")[2] in names
+                fact = self.writer.read_fact(fact_id) if is_new else None
+                if fact is not None and set(fact.sources) == {self.message}:
+                    self.writer.forget_fact(fact_id)
+        return written
+
+
+def _is_taken_back(message: FactSource) -> bool:
     """Return whether the user deleted a message or made Hachi forget it."""
     from hachi.core.sessions import SessionStore
 
     store = SessionStore()
     try:
-        turn = store.turns.find(session_id, message_id)
+        turn = store.turns.find(message.session_id, message.message_id)
     finally:
         store.shutdown()
     return turn is None or turn.is_forgotten

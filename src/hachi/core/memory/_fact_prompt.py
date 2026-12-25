@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from typing import Any
+from typing import Any, TypedDict
 
 # prose: off
 FACT_INSTRUCTIONS = (
@@ -16,6 +16,13 @@ FACT_INSTRUCTIONS = (
     "passwords, PINs, or keys. "
     "Use the extract_memory_nodes tool. Most messages hold nothing to save: "
     "return an empty nodes list then."
+)
+
+# Added after a message that made Hachi change a schedule, which would come back as a habit.
+REMINDER_INSTRUCTIONS = (
+    " The assistant has just set, changed, or canceled a reminder because of this message, "
+    "and the calendar keeps it: never save that there is one, what to do then, or when it "
+    "comes. Save the other facts in the message, such as the date of a birthday."
 )
 
 FACT_TOOL: dict[str, Any] = {
@@ -112,6 +119,22 @@ FACT_TOOL: dict[str, Any] = {
     },
 }
 # prose: on
+
+
+class MessageDetails(TypedDict, total=False):
+    """What is known about a message that is read for facts.
+
+    Attributes:
+        session_id: The conversation, which each fact names as its source.
+        said_on: The day the user typed it, as ``YYYY-MM-DD``, so "last month" can be saved
+            as a date.
+        has_reminder: Whether Hachi changed a schedule because of it. The memory leaves the
+            reminder out, because a later chat would take the fact for it (BB-834).
+    """
+
+    session_id: str
+    said_on: str
+    has_reminder: bool
 
 
 def describe_message(text: str, said_on: str) -> str:

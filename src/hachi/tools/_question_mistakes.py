@@ -1,0 +1,67 @@
+"""Find the mistakes in a question that make its answer certainly wrong."""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+from hachi.tools._amount_conditions import find_misleading_condition, find_number_in_quotes
+from hachi.tools._amount_questions import find_wrong_amounts
+from hachi.tools._file_table import quote
+from hachi.tools._line_questions import find_split_table
+from hachi.tools._parts_of_amounts import find_cut_clock
+from hachi.tools._unit_sums import find_mixed_sum
+
+if TYPE_CHECKING:
+    import sqlite3
+
+    from hachi.tools._table_questions import Finding
+
+LINES = "lines"
+_MIXED_KINDS = (
+    "{column} has numbers in one SELECT and texts in another, and 101 is never the same as '101'. "
+    "Use {conversion} for this column in each SELECT."
+)
+_PART_IS_TEXT = (
+    "{function} gives a text, and a text is never the same as a number. Compare "
+    "CAST({function}(...) AS INTEGER) instead, or AS REAL for decimals."
+)
+_NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
+_PART = (
+    r"\b(split_part|substr|substring|strftime|to_date|date|time|datetime|l?trim|rtrim|replace|lower|upper)"
+    r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*"
+)
+_COMPARES_A_PART = re.compile(
+    rf"(?<![-+*/%])(?<![-+*/%] ){_PART}(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]"
+    rf"|(?<![\w.])[0-9]+(?:\.[0-9]+)?\s*[<>=!]+\s*{_PART}(?![-+*/%])"
+    rf"|\bcase\s+{_PART}when\s*[-+]?[0-9]",
+    re.IGNORECASE,
+)
+
+
+def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
+    """Return why the answer would certainly be wrong, or an empty text.
+
+    A note beside a wrong answer isn't enough, because a model goes on with the answer.
+    """
+    columns = [column for table in finding.used_tables for column in table.columns]
+    reads_lines = LINES in finding.used_line_tables and finding.tables
+    mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
+    mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
+    mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
+    mistake = mistake or find_cut_clock(finding.sql, columns)
+    if mistake := mistake or find_wrong_amounts(db, finding.sql, columns, finding.amounts):
+        return mistake
+    code = _NOT_NAMES.sub("''", finding.sql)
+    if part := _COMPARES_A_PART.search(code):
+        return _PART_IS_TEXT.replace("{function}", part[1] or part[2] or part[3])
+    if mistake := find_number_in_quotes(finding.sql, finding.amounts):
+        return mistake
+    for compound in finding.compounds:
+        if mixed := compound.find_mixed_kinds(db):
+            conversion = "to_number(...)"
+            if not mixed.has_decimals:
+                conversion += " for numbers and amounts, or CAST(... AS TEXT) for codes,"
+            message = _MIXED_KINDS.replace("{conversion}", conversion)
+            return message.replace("{column}", quote(mixed.column))
+    return ""

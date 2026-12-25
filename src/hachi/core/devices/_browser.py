@@ -34,17 +34,16 @@ setting is always current.
 from __future__ import annotations
 
 import queue
+import shlex
+import sys
 import threading
 from dataclasses import dataclass, field
 from typing import Any
 
+from hachi.core.config import ONLY_THE_USER_INSTALLS, install_command
 from hachi.core.security import validate_outbound_url as _net_guard_validate
 
-INSTALL_HINT = (
-    "Browser automation needs Playwright. Install it once with:\n"
-    "  pip install 'hachi-og[browser]'\n"
-    "  playwright install chromium"
-)
+_INSTALL_CHROMIUM = f"{shlex.quote(sys.executable)} -m playwright install chromium"
 
 # Sane caps so a single page read can't flood the agent's context window. The cap
 # is deliberately tight (the model is told when text is truncated and can re-read a
@@ -183,11 +182,14 @@ class BrowserController:
             page = context.new_page()
             page.set_default_timeout(self._nav_timeout)
         except ImportError:
-            launch_error = BrowserUnavailable(INSTALL_HINT)
+            launch_error = BrowserUnavailable(
+                f"The browser needs Playwright. It takes `{install_command('browser')}`, then "
+                f"`{_INSTALL_CHROMIUM}`, and a restart of Hachi. {ONLY_THE_USER_INSTALLS}"
+            )
         except Exception as exc:  # browser binary missing, sandbox denied launch, etc.
             launch_error = BrowserUnavailable(
-                f"Could not launch a browser: {exc}\nIf this is the first run: playwright install "
-                "chromium"
+                f"Could not launch a browser: {exc}\nBefore its first run, it needs "
+                f"`{_INSTALL_CHROMIUM}`. {ONLY_THE_USER_INSTALLS}"
             )
 
         while True:

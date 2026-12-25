@@ -31,9 +31,20 @@ from urllib.parse import urlparse
 
 import httpx
 
-from hachi.core.agent import DirectSpending, SpendCapReachedError, ToolResultBlocks
+from hachi.core.agent import (
+    DirectSpending,
+    SpendCapReachedError,
+    ToolResultBlocks,
+    outlast_limit,
+)
 from hachi.core.config import read_env
-from hachi.core.llm import Capability, Message, RouteConstraints
+from hachi.core.llm import (
+    Capability,
+    Message,
+    NoRouteError,
+    RouteConstraints,
+    require_pictures,
+)
 from hachi.core.security import validate_outbound_url
 from hachi.tools._file_labels import label_file_text
 from hachi.tools.os_tools import UnusableNameError, _normalize_user_path
@@ -333,9 +344,16 @@ def _build_image_blocks(
         ]
 
 
+_NO_VISION_MODEL = (
+    "was loaded, but no vision-capable model is available. Configure a vision model (e.g. "
+    "claude-opus-5-6 or gpt-6-luna) under [routing.capabilities].vision in settings.toml, and "
+    "set up its provider under [providers], to enable image analysis."
+)
+
+
 def _ask_vision_model(
     router: ModelRouter, spending: DirectSpending, loaded: tuple[bytes, str, str], focus: str
-) -> str | None:
+) -> tuple[str | None, str]:
     """Return what a vision-capable model says about an image.
 
     Args:
@@ -345,7 +363,8 @@ def _ask_vision_model(
         focus: What the model should look for.
 
     Returns:
-        The analysis, or why a spending cap refused it. None when no model could answer.
+        The analysis, or why a spending cap refused it, and then an empty text. When no model
+        could answer, None and what went wrong with the model, if one was asked.
     """
     raw, media_type, label = loaded
     try:
@@ -363,23 +382,28 @@ def _ask_vision_model(
             "You are a vision analysis assistant. "
             "Describe the image and answer the user's question concisely."
         )
-        vision_resp = spending.generate(
-            resolved.client,
-            vision_messages,
-            _vision_sys,
-            purpose="an image analysis",
-            feature="vision",
-        )
+        with require_pictures():  # An answer without the image is no analysis (BB-808).
+            vision_resp = outlast_limit(
+                lambda: spending.generate(
+                    resolved.client,
+                    vision_messages,
+                    _vision_sys,
+                    purpose="an image analysis",
+                    feature="vision",
+                )
+            )
         analysis = (vision_resp.content or "").strip() or "(no analysis returned)"
         return (
             f"[Vision analysis of '{label}' via {vision_provider}]\n"
             f"{label_file_text(analysis, Path(label).name)}"
-        )
+        ), ""
     except SpendCapReachedError as exc:
-        return f"Image '{label}' was not analyzed: {exc}"
-    except Exception:
-        # No route, or a routing error: fall through to the graceful fallback (Step 3).
-        return None
+        return f"Image '{label}' was not analyzed: {exc}", ""
+    except NoRouteError:
+        return None, ""
+    except Exception as exc:
+        # The model failed, so fall through to the graceful fallback (Step 3).
+        return None, str(exc)
 
 
 def _make_view_image(
@@ -453,8 +477,9 @@ def _make_view_image(
             )
 
         # Step 2: try to route to a vision-capable model.
+        failure = ""
         if router is not None:
-            analysis = _ask_vision_model(router, spending, loaded, focus)
+            analysis, failure = _ask_vision_model(router, spending, loaded, focus)
             if analysis is not None:
                 return analysis
 
@@ -472,12 +497,11 @@ def _make_view_image(
                 blocks=blocks, summary=f"Loaded image {label} ({media_type}, {size_kb} KB)"
             )
 
-        return (
-            f"Image '{label}' ({size_kb} KB, {media_type}) was loaded, but no vision-capable "
-            f"model is available. Configure a vision model (e.g. claude-opus-5-6 or gpt-6-luna) "
-            f"under [routing.capabilities].vision in settings.toml, and set up its provider "
-            f"under [providers], to enable image analysis."
-        )
+        if failure:
+            problem = f"was not analyzed, because the vision model failed: {failure}"
+        else:
+            problem = _NO_VISION_MODEL
+        return f"Image '{label}' ({size_kb} KB, {media_type}) {problem}"
 
     return view_image
 

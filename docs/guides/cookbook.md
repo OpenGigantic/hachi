@@ -8,6 +8,7 @@ Each recipe shows the exact commands to run and what you will see.
 - [First-time setup](#first-time-setup)
 - [Chat with the agent (TUI)](#chat-with-the-agent-tui)
 - [Run a one-shot task from the CLI](#run-a-one-shot-task-from-the-cli)
+- [Work with files and tables](#work-with-files-and-tables)
 - [Switch model providers](#switch-model-providers)
 - [Google Workspace integration](#google-workspace-integration)
 - [Generate a PowerPoint presentation](#generate-a-powerpoint-presentation)
@@ -117,6 +118,39 @@ if ! hachi run --once "Update the changelog" > reply.txt; then
 fi
 ```
 
+## Work with files and tables
+
+Ask in your own words, in a chat or with `hachi run --once`, and name the file or its folder:
+
+```text
+Which files in ~/Documents mention the insurance?
+In ~/notes/plan.md, change the meeting from Tuesday to Wednesday.
+What did each customer spend in total? The orders are in ~/sales/2026.csv.
+Which names in ~/lists/old.txt are missing in ~/lists/new.txt?
+Sort ~/shop/items.csv by price and save it as ~/shop/sorted.csv.
+```
+
+Hachi calculates over CSV, TSV, Excel, and text files with SQL, and not in the model's head, so long files work too.
+A saved table keeps every value that you didn't ask to change as it was.
+
+Amounts can be written as people write them, such as `1,200.50 €`, `1.200,50`, `Rs.12,500`, or `(300)` for money that was paid.
+Hachi sorts, compares, and adds them up by their value.
+
+- Weights, distances, file sizes, and durations such as `1:30` and `1h 30min` work too.
+  Hachi converts them where a column has several, such as `2 kg` and `500 g`.
+  It doesn't convert cups, stone, or degrees.
+- Dates can be written as `28.02.2026`, `2/28/2026`, or `28 Feb 2026`.
+  If all days in a file are below 13, say whether `3/4/2026` is in March or in April.
+- If a file doesn't tell whether `1.200` is 1200 or 1.2, say which one it is.
+- If a column has several currencies, ask for one total for each of them, because Hachi doesn't convert them there.
+
+Word, Excel, and PDF files can be read with the [`files` extra](configuration.md#optional-features-extras).
+Hachi doesn't write them: it saves a web page that Word opens, or a CSV file that Excel opens.
+
+Hachi keeps a copy of each file before its file tools change it, so you can ask it to undo the change.
+A terminal command that changes a file, such as `cp` or `sed -i`, leaves no copy.
+What it may read and change depends on your [permission tier](#permissions--security-tiers).
+
 ## Switch model providers
 
 Edit `~/.config/hachi/settings.toml`:
@@ -221,7 +255,7 @@ The agent can build `.pptx` files directly; no PowerPoint is required.
 ```bash
 uv tool install "hachi-og[presentations]"
 # or inside the dev repo:
-uv sync --extra presentations
+uv sync --inexact --extra presentations
 ```
 
 ### Example prompts
@@ -418,6 +452,7 @@ hachi schedule remove briefing
 
 A schedule goes by its name, its id, or the start of its id.
 `--cron` times are in UTC, and `add` also shows the next run in your time zone.
+A time that you give in a chat is in your time zone.
 
 ## Run the agent as an always-on background daemon
 
@@ -595,7 +630,7 @@ Common issues:
 |---------|-----|
 | `ANTHROPIC_API_KEY not set` | Export the key or run `hachi setup` |
 | `hachi doctor` shows `memory_backend` as `fts5_only` | `uv sync --extra memory` |
-| `python-pptx not found` | `uv sync --extra presentations` |
+| `python-pptx not found` | `uv sync --inexact --extra presentations` |
 | `Google OAuth failed` | Check `client_id`/`client_secret` in settings.toml |
 | TUI won't start on Windows | Ensure Windows Terminal or a VT100-capable console |
 | Tests fail with `OSError: [Errno 4551]` | Use `uv run python -m pytest` (not bare `pytest`) |

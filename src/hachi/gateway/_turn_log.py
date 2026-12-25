@@ -38,7 +38,7 @@ class FinishedTurn:
         surface: Where the message was sent, such as ``cli`` or ``web``.
         model: The model that answered.
         tools: The tools it used, or None if unknown.
-        changes: What the tools changed in the memory.
+        changes: What the tools changed in the memory and in the calendar.
     """
 
     turn_id: str
@@ -88,7 +88,12 @@ def log_turn(
     if provider is not None:
         for fact_id in turn.changes.saved:
             provider.add_fact_source(fact_id, FactSource(session_id, typed_id))
-    memory.queue_fact_extraction(turn.message, session_id=session_id, message_id=typed_id)
+    memory.queue_fact_extraction(
+        turn.message,
+        session_id=session_id,
+        message_id=typed_id,
+        has_reminder=turn.changes.has_reminder,
+    )
 
 
 def note_unsaved(turn_surface: str, answer: str, error: Exception) -> str:

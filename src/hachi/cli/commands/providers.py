@@ -11,8 +11,13 @@ from rich.panel import Panel
 from rich.text import Text
 
 from hachi.cli.commands._provider_key_names import print_other_keys
+from hachi.cli.commands._refused_saves import (
+    delete_key,
+    explaining_refused_saves,
+    print_closed_stores,
+)
 from hachi.core.config import load_effective_config, read_env
-from hachi.core.security import create_default_secret_store
+from hachi.core.security import create_default_secret_store, read_own_env_file
 
 if TYPE_CHECKING:
     from hachi.core.config import ProviderSettings
@@ -203,11 +208,13 @@ def models(
 def _delete_secret(store: SecretStore, name: str) -> None:
     """Delete a secret, or say that there is none with this name and exit."""
     is_recorded = any(row.get("name") == name for row in store.list_metadata())
-    if not is_recorded and store.get(name) is None:
+    if not is_recorded and store.get(name) is None and read_own_env_file(name) is None:
         console.print(f"[yellow]Not found:[/yellow] {name!r}")
+        print_closed_stores(console, name)
         raise typer.Exit(1)
-    store.delete(name)
-    console.print(f"Deleted secret metadata and value for: [cyan]{name}[/cyan]")
+    done = f"Deleted secret metadata and value for: [cyan]{name}[/cyan]"
+    if not delete_key(console, name, store.delete, done):
+        raise typer.Exit(1)
 
 
 def _refuse_several_actions(*options: object) -> None:
@@ -268,7 +275,8 @@ def secrets(
             if not value:
                 console.print("[red]No value provided. The secret was not saved.[/red]")
                 raise typer.Exit(1)
-        store.set(name, value, metadata={"name": name, "labels": {"source": "cli"}})
+        with explaining_refused_saves(console):
+            store.set(name, value, metadata={"name": name, "labels": {"source": "cli"}})
         console.print(f"[green]Saved[/green] secret: [cyan]{name}[/cyan]")
         print_other_keys(console, name)
         return

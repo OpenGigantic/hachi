@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Unpack
 
 import httpx
 
@@ -36,6 +36,7 @@ from hachi.core.config import read_env
 from hachi.core.llm import Message
 from hachi.core.memory import _checkpoint, _history_window
 from hachi.core.memory._fact_jobs import queue_fact_job
+from hachi.core.memory._fact_sources import FactSource
 from hachi.core.memory._open_questions import (
     note_before,
     place_checkpoint,
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from hachi.core.memory._conversation import IterationState
+    from hachi.core.memory._fact_prompt import MessageDetails
 
 logger = logging.getLogger(__name__)
 
@@ -197,8 +199,7 @@ def extract_facts(
     *,
     llm_client: Any,
     memory_writer: Any = None,
-    session_id: str = "",
-    said_on: str = "",
+    **details: Unpack[MessageDetails],
 ) -> str:
     """Extract lasting facts from what the user typed and write them to the memory files.
 
@@ -213,9 +214,7 @@ def extract_facts(
         llm_client:    A BaseLLMClient with a ``.generate()`` method.
         memory_writer: The MemoryWriter for the memory files; without one, nothing is
                        extracted.
-        session_id:    The conversation, which each fact names as its source.
-        said_on:       The day the user typed it, as ``YYYY-MM-DD``, so "last month" can be
-                       saved as a date.
+        details:       What is known about the message.
 
     Returns:
         A short status string suitable for use as a job output, e.g.
@@ -235,6 +234,7 @@ def extract_facts(
     from hachi.core.memory._fact_prompt import (
         FACT_INSTRUCTIONS,
         FACT_TOOL,
+        REMINDER_INSTRUCTIONS,
         describe_message,
         read_list,
         read_nodes,
@@ -243,10 +243,13 @@ def extract_facts(
     from hachi.core.memory._writer import MemoryNode, _slugify
 
     model = str(getattr(llm_client, "model", "unknown"))
+    session_id = details.get("session_id", "")
+    message = describe_message(snippet, details.get("said_on", ""))
+    more = REMINDER_INSTRUCTIONS if details.get("has_reminder") else ""
     try:
         response = llm_client.generate(
-            messages=[_LLMMessage(role="user", content=describe_message(snippet, said_on))],
-            system_prompt=FACT_INSTRUCTIONS,
+            messages=[_LLMMessage(role="user", content=message)],
+            system_prompt=FACT_INSTRUCTIONS + more,
             tools=[FACT_TOOL],
         )
     except httpx.HTTPStatusError as exc:
@@ -445,7 +448,7 @@ class MemoryManager:
         self.queue_fact_extraction(user_content)
 
     def queue_fact_extraction(
-        self, typed: str, *, session_id: str = "", message_id: int = 0
+        self, typed: str, *, session_id: str = "", message_id: int = 0, has_reminder: bool = False
     ) -> None:
         """Look for facts in what the user typed, in a durable background job.
 
@@ -455,6 +458,7 @@ class MemoryManager:
             typed: A message that the user typed. The text of attached files is left out.
             session_id: The conversation it belongs to, which each fact names as its source.
             message_id: The message, which each fact names too, or 0 if it isn't known.
+            has_reminder: Whether Hachi changed a schedule because of it.
         """
         # Typed extraction writes the .og memory files through the MemoryWriter (BB-138).
         if self._memory_writer is None:
@@ -470,9 +474,9 @@ class MemoryManager:
         queue_fact_job(
             self.job_queue,
             typed,
-            session_id=session_id,
-            message_id=message_id,
+            source=FactSource(session_id, message_id),
             provider_id=self.provider_id,
+            has_reminder=has_reminder,
         )
 
     def write_episode(
@@ -774,6 +778,8 @@ class MemoryManager:
             The number of results that were removed or shortened.
         """
         newest = self._history[-1]
+        if _checkpoint.asks_for_notes(newest):
+            return 0  # The model gets another try, and hasn't written them yet (BB-841).
         is_in_task = _checkpoint.has_tool_result(newest)
         if self._notes_asked and is_in_task and _checkpoint.has_text(self._history[-2]):
             before = len(self._history)

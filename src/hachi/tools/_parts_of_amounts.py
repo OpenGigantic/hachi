@@ -1,0 +1,142 @@
+"""Read amounts that have more than one number: ``9:30``, ``2:15 PM``, and ``1h 30min``."""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from itertools import pairwise
+from typing import TYPE_CHECKING, NamedTuple
+
+from hachi.tools._units import find_unit
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from hachi.tools._file_table import Column
+    from hachi.tools._units import Unit
+
+_CLOCK = re.compile(
+    r"(?P<minus>[-\u2212]?)(?P<whole>[0-9]{1,3}):(?P<minutes>[0-5][0-9])"
+    r"(?::(?P<seconds>[0-5][0-9](?:\.[0-9]{1,6})?))?(?:\s?(?P<half>[AaPp])\.?[Mm]\.?)?"
+)
+_PART = re.compile(r"([0-9]{1,9}(?:\.[0-9]{1,6})?)\s?([^\W\d_]+)")
+_PARTS = re.compile(rf"(?P<minus>[-\u2212]?)(?P<parts>{_PART.pattern}(?:,?\s?{_PART.pattern})+)")
+_RATIO = re.compile(r"[0-9]+:[0-9]+")
+_HOURS_OF_HALF_A_DAY = 12
+HOURS_FIRST = "h:mm"
+MINUTES_FIRST = "m:ss"
+_TAKES_PARTS = re.compile(r"\bsplit_part\s*\(\s*([^(),]+?)\s*,\s*':'", re.IGNORECASE)
+# What a question that sees to the third part has, such as CASE WHEN d LIKE '%:%:%'.
+_LOOKS_AT_THE_FORM = re.compile(
+    r"\b(?:case|iif|like|glob|length|instr|replace)\b|':'\s*,\s*-?3", re.IGNORECASE
+)
+_OTHER_PARTS = (
+    "Some times in {name} have three parts, and the first part of 1:02:45 isn't the same as that "
+    "of {cell!r}. Use {advice}."
+)
+
+
+class Whole(NamedTuple):
+    """An amount as one number.
+
+    Attributes:
+        number: The number, such as 1.5 for ``1h 30min``.
+        unit: The unit of the first part, or None for a time with a colon.
+        is_open: Whether it is one such as ``9:30``, which can be hours or minutes. 9.5 is right
+            for both, as long as nothing in the column tells them apart.
+    """
+
+    number: float
+    unit: Unit | None = None
+    is_open: bool = False
+
+
+def is_ratio(cell: str) -> bool:
+    """Return whether a cell is like ``16:9``, which is no time."""
+    return bool(_RATIO.fullmatch(cell)) and read_whole(cell) is None
+
+
+def convert_clock(cell: str, form: str) -> float | None:
+    """Return the number in a time with a colon, or None if the cell is something else.
+
+    Args:
+        cell: The text.
+        form: ``h:mm`` for the hours in it, or ``m:ss`` for the minutes. It only says what a time
+            with two parts means, because ``1:02:45`` always begins with the hours.
+    """
+    whole = read_whole(cell.strip())
+    if whole is None or whole.unit:
+        return None
+    return whole.number * (1 if whole.is_open or form == HOURS_FIRST else 60)
+
+
+def describe_clock(name: str, cell: str) -> str:
+    """Return how a question gets the numbers of times with a colon.
+
+    Args:
+        name: The column, as a question has to write it.
+        cell: One of its times, such as ``59:12``.
+    """
+    return (
+        f"to_number({name}, '{HOURS_FIRST}') to get hours if {cell!r} begins with hours, "
+        f"or to_number({name}, '{MINUTES_FIRST}') to get minutes if it begins with minutes"
+    )
+
+
+def find_cut_clock(sql: str, columns: Iterable[Column]) -> str:
+    """Return what to change if a question takes ``59:12`` and ``1:02:45`` apart in the same way.
+
+    Args:
+        sql: The question.
+        columns: The columns of the tables that it reads.
+    """
+    if _LOOKS_AT_THE_FORM.search(sql):
+        return ""
+    writings = {column.name.lower(): column.writing for column in columns}
+    open_clocks = {name: each.open_clock for name, each in writings.items() if each.mixes_clocks}
+    for found in _TAKES_PARTS.finditer(sql):
+        name = found[1].rpartition(".")[2].strip('"`[]').lower()
+        if cell := open_clocks.get(name):
+            advice = describe_clock(found[1], cell)
+            return _OTHER_PARTS.format(name=found[1], cell=cell, advice=advice)
+    return ""
+
+
+@lru_cache(maxsize=10_000)
+def read_whole(cell: str) -> Whole | None:
+    """Return the number in an amount with several parts, or None if the cell is something else.
+
+    Args:
+        cell: The text, without spaces around it.
+    """
+    if ":" in cell:
+        return _read_clock(cell)
+    found = _PARTS.fullmatch(cell)
+    if not found:
+        return None
+    names = [name for _, name in _PART.findall(found["parts"])]
+    units = [find_unit(name) for name in names]
+    if any(unit and unit.kind == "time" for unit in units):  # In 1h 30m, an m is no metre.
+        units = [find_unit("min") if name == "m" else find_unit(name) for name in names]
+    known = [unit for unit in units if unit]
+    is_right = len(known) == len(units) and len({unit.kind for unit in known}) == 1
+    if not is_right or not all(one.size > two.size for one, two in pairwise(known)):
+        return None
+    numbers = [float(number) for number, _ in _PART.findall(found["parts"])]
+    total = sum(number * unit.size for number, unit in zip(numbers, known, strict=True))
+    return Whole((-total if found["minus"] else total) / known[0].size, known[0])
+
+
+def _read_clock(cell: str) -> Whole | None:
+    found = _CLOCK.fullmatch(cell)
+    if not found:
+        return None
+    whole = int(found["whole"])
+    if found["half"]:
+        if not 0 < whole <= _HOURS_OF_HALF_A_DAY:
+            return None
+        whole %= _HOURS_OF_HALF_A_DAY
+        whole += _HOURS_OF_HALF_A_DAY if found["half"] in "Pp" else 0
+    number = whole + int(found["minutes"]) / 60 + float(found["seconds"] or 0) / 3600
+    is_open = not found["seconds"] and not found["half"]
+    return Whole(-number if found["minus"] else number, is_open=is_open)

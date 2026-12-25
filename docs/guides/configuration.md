@@ -679,13 +679,14 @@ One resolver, `hachi.core.config.resolve_timezone_name`, feeds both, with this p
 
 1. `HACHI_TIMEZONE` environment variable
 2. `[locale] timezone` in `settings.toml`
-3. the `/etc/localtime` symlink target (Linux, macOS)
-4. the `/etc/timezone` file (Debian / Ubuntu)
-5. a zone whose current UTC offset matches the host's offset
-6. `UTC`, the last resort
+3. `TZ` environment variable, the usual way to set the zone of a container
+4. the `/etc/localtime` symlink target (Linux, macOS)
+5. the `/etc/timezone` file (Debian / Ubuntu)
+6. a zone whose current UTC offset matches the host's offset
+7. `UTC`, the last resort
 
 Every candidate is validated with `zoneinfo.ZoneInfo` and dropped on failure, so an invalid or unset value falls through to the next step instead of being sent to Google as a bogus `timeZone`.
-`"local"` and an empty value both mean "ask the host" (steps 3-6).
+`"local"` and an empty value both mean "ask the host" (steps 3-7).
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
@@ -693,6 +694,7 @@ Every candidate is validated with `zoneinfo.ZoneInfo` and dropped on failure, so
 
 Calendar tools accept naive datetimes (`2026-03-02T10:00:00`, no offset).
 They are interpreted in the resolved zone and sent with that offset attached, so a meeting is never quietly resolved in UTC and placed hours away from where the user meant.
+A schedule that you ask for in a chat follows the same zone, also when summer time starts or ends.
 
 ## Safety, budgets & rate limits
 
@@ -796,7 +798,7 @@ They authenticate over `httpx` (a base dependency) via OAuth (Google) or pasted 
 |----------|---------|---------|
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | unset | OAuth client for Google Workspace integration. |
 | `HACHI_SECRET_PASSPHRASE` | unset | Passphrase for the encrypted secret-store fallback (when no OS keyring). |
-| `HACHI_SECRET_STORE` | `keyring` | Where provider keys are kept: `keyring` uses the OS keychain, and `dotenv` uses the `0600` `.env` file in `config_dir` and never touches the keychain. Set `dotenv` when the keychain is locked, prompts for access, or is missing. Setup also falls back to that `.env` file when a keychain write does not answer within 5 seconds. |
+| `HACHI_SECRET_STORE` | `keyring` | Where provider keys are kept: `keyring` uses the OS keychain, and `dotenv` uses the `0600` `.env` file in `config_dir` and never touches the keychain. Set `dotenv` when the keychain is locked, prompts for access, or is missing. A key that you saved in the keychain before stays there until you delete it with `HACHI_SECRET_STORE=keyring`. Setup also falls back to that `.env` file when a keychain write does not answer within 5 seconds. |
 
 ## Install script overrides
 

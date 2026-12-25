@@ -80,6 +80,7 @@ class Routine:
                 d.get("kind") or "",
                 d.get("cron"),
                 d.get("interval_seconds"),
+                d.get("timezone"),
             ),
             next=_humanize_next_run(d.get("next_run")),
             cost=0.0,

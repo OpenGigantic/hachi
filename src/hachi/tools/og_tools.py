@@ -1,5 +1,4 @@
-"""
-ObjectGraph Skill Tools
+"""ObjectGraph skill tools.
 
 This module exposes the SkillEngine to the LLM as callable tools.
 Instead of putting every skill into the system prompt, the agent uses these tools to
@@ -25,27 +24,39 @@ future sessions. Calling save_skill again for the same skill refines it (self-im
 """
 
 import json
+from collections.abc import Callable
+from typing import Any
 
 from hachi.core.agent import ToolRegistry
 from hachi.core.skills import evaluate_assertions
 from hachi.og_engine.engine import SkillEngine
+from hachi.tools._tool_groups import describe_fitting_groups
 
 
-def _make_search_skills(engine: SkillEngine):
-    """Factory: creates the search_skills tool closure bound to the engine instance."""
+def _make_search_skills(
+    engine: SkillEngine, registry: ToolRegistry | None = None
+) -> Callable[..., str]:
+    """Factory: creates the search_skills tool closure bound to the engine instance.
+
+    Args:
+        engine: The skills to search.
+        registry: The session's tools, if the model has to ask for some of them.
+    """
 
     def search_skills(query: str) -> str:
         results = engine.search(query)
-        if not results:
-            return (
-                "No matching skills found. The user may need to add a .og file to ~/.hachi/skills/"
-            )
-        return json.dumps(results, indent=2)
+        skills = {node.name for node in engine.get_all_nodes()}
+        tools = describe_fitting_groups(registry, query, skills) if registry else ""
+        if results:
+            return "\n\n".join(filter(None, [json.dumps(results, indent=2), tools]))
+        if tools:
+            return f"No matching skills found. {tools}"
+        return "No matching skills found. The user may need to add a .og file to ~/.hachi/skills/"
 
     return search_skills
 
 
-def _make_list_skills(engine: SkillEngine):
+def _make_list_skills(engine: SkillEngine) -> Callable[..., str]:
     """Factory: creates the list_skills tool closure bound to the engine instance."""
 
     def list_skills() -> str:
@@ -57,7 +68,7 @@ def _make_list_skills(engine: SkillEngine):
     return list_skills
 
 
-def _make_peek_skill(engine: SkillEngine):
+def _make_peek_skill(engine: SkillEngine) -> Callable[..., str]:
     """Factory: creates the peek_skill tool closure bound to the engine instance."""
 
     def peek_skill(names: list[str]) -> str:
@@ -67,20 +78,20 @@ def _make_peek_skill(engine: SkillEngine):
     return peek_skill
 
 
-def _make_load_skill(engine: SkillEngine):
+def _make_load_skill(engine: SkillEngine) -> Callable[..., str]:
     """Factory: creates the load_skill tool closure bound to the engine instance."""
 
     def load_skill(name: str, blocks: list[str] | None = None) -> str:
-        context = engine.resolve_node(name, blocks)
+        context: str = engine.resolve_node(name, blocks)
         return context
 
     return load_skill
 
 
-def _make_check_skill_assertions(engine: SkillEngine):
+def _make_check_skill_assertions(engine: SkillEngine) -> Callable[..., str]:
     """Factory: creates the check_skill_assertions tool closure bound to the engine."""
 
-    def check_skill_assertions(name: str, params: dict | None = None) -> str:
+    def check_skill_assertions(name: str, params: dict[str, Any] | None = None) -> str:
         node = engine.get_node(name)
         if node is None:
             return f"Skill '{name}' not found. Load it with load_skill first."
@@ -106,7 +117,7 @@ def _make_check_skill_assertions(engine: SkillEngine):
     return check_skill_assertions
 
 
-def _make_skill_dependencies(engine: SkillEngine):
+def _make_skill_dependencies(engine: SkillEngine) -> Callable[..., str]:
     """Factory: creates the skill_dependencies tool closure bound to the engine."""
 
     def skill_dependencies(name: str) -> str:
@@ -118,7 +129,7 @@ def _make_skill_dependencies(engine: SkillEngine):
     return skill_dependencies
 
 
-def _make_skill_changelog(engine: SkillEngine):
+def _make_skill_changelog(engine: SkillEngine) -> Callable[..., str]:
     """Factory: creates the skill_changelog tool closure bound to the engine instance."""
 
     def skill_changelog(name: str) -> str:
@@ -130,7 +141,7 @@ def _make_skill_changelog(engine: SkillEngine):
     return skill_changelog
 
 
-def _make_skill_traverse_hints(engine: SkillEngine):
+def _make_skill_traverse_hints(engine: SkillEngine) -> Callable[..., str]:
     """Factory: creates the skill_traverse_hints tool closure bound to the engine instance."""
 
     def skill_traverse_hints(name: str) -> str:
@@ -142,7 +153,7 @@ def _make_skill_traverse_hints(engine: SkillEngine):
     return skill_traverse_hints
 
 
-def _make_save_skill(engine: SkillEngine):
+def _make_save_skill(engine: SkillEngine) -> Callable[..., str]:
     """Factory: creates the save_skill tool closure bound to the engine instance."""
 
     def save_skill(
@@ -460,9 +471,12 @@ USE_TOOLS_SCHEMA = {
 # prose: on
 
 
-def _make_use_tools(registry: ToolRegistry):
-    """Build the use_tools handler. It only confirms; the ExecutionLoop performs the
-    actual per-turn activation by intercepting the call (mirrors load_skill)."""
+def _make_use_tools(registry: ToolRegistry) -> Callable[..., str]:
+    """Build the use_tools handler.
+
+    It only confirms; the ExecutionLoop performs the actual per-turn activation by
+    intercepting the call (mirrors load_skill).
+    """
 
     def use_tools(group: str) -> str:
         groups = registry.available_groups() - {"core"}
@@ -478,15 +492,14 @@ def _make_use_tools(registry: ToolRegistry):
 # ==========================================
 
 
-def register_og_tools(registry: ToolRegistry, engine: SkillEngine):
-    """
-    Mount all ObjectGraph skill tools onto the provided ToolRegistry.
+def register_og_tools(registry: ToolRegistry, engine: SkillEngine) -> None:
+    """Mount all ObjectGraph skill tools onto the provided ToolRegistry.
 
     Args:
         registry: The tool registry to register into.
         engine: The initialized SkillEngine with skills already loaded.
     """
-    registry.register(SEARCH_SKILLS_SCHEMA, _make_search_skills(engine))
+    registry.register(SEARCH_SKILLS_SCHEMA, _make_search_skills(engine, registry))
     registry.register(LIST_SKILLS_SCHEMA, _make_list_skills(engine))
     registry.register(PEEK_SKILL_SCHEMA, _make_peek_skill(engine))
     registry.register(LOAD_SKILL_SCHEMA, _make_load_skill(engine))

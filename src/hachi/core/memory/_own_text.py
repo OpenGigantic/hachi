@@ -27,6 +27,7 @@ _TOOLS_WITHOUT_OUTSIDE_TEXT = frozenset(
         "core_save_user_profile_structured",
         "create_schedule",
         "delete_schedule",
+        "edit_file",
         "evaluate_math",
         "get_agent_config",
         "list_schedules",

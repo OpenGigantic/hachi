@@ -642,3 +642,40 @@ tests/integration/test_scheduled_waits.py,Jobs & Scheduling
 tests/unit/core/sessions/test_store_closes.py,Persistence & Data Integrity
 tests/integration/test_replaced_database.py,Persistence & Data Integrity
 tests/unit/core/sessions/test_failed_writes.py,Persistence & Data Integrity
+tests/unit/tools/test_file_editing.py,Files & Workspace
+tests/integration/test_edits_in_a_chat.py,Files & Workspace
+tests/integration/test_pictures_for_models.py,LLM & Providers
+tests/unit/tools/test_missing_parts.py,Tools & Integrations
+tests/integration/test_finding_tools.py,Tools & Integrations
+tests/integration/test_rate_limits.py,LLM & Providers
+tests/unit/core/agent/test_tool_arguments.py,Agent Orchestration
+tests/unit/tools/test_file_query.py,Files & Workspace
+tests/integration/test_refused_pictures.py,LLM & Providers
+tests/unit/core/config/test_time_zones.py,Configuration & Onboarding
+tests/integration/test_keys_without_a_keychain.py,Security & Trust
+tests/integration/test_rate_limit_waits.py,LLM & Providers
+tests/unit/tools/test_saved_queries.py,Files & Workspace
+tests/integration/test_older_copies_of_a_key.py,Security & Trust
+tests/unit/tools/test_questions_about_several_files.py,Files & Workspace
+tests/integration/test_pictures_after_failures.py,LLM & Providers
+tests/integration/test_pictures_and_fallbacks.py,LLM & Providers
+tests/unit/core/agent/test_unknown_tools.py,Agent Orchestration
+tests/unit/tools/test_questions_about_amounts.py,Files & Workspace
+tests/unit/tools/test_amounts_with_units.py,Files & Workspace
+tests/unit/tools/test_codes_like_amounts.py,Files & Workspace
+tests/unit/tools/test_second_answers.py,Files & Workspace
+tests/unit/tools/test_conditions_about_amounts.py,Files & Workspace
+tests/unit/tools/test_words_among_numbers.py,Files & Workspace
+tests/unit/tools/test_questions_about_lines.py,Files & Workspace
+tests/unit/tools/test_refused_file_commands.py,Files & Workspace
+tests/unit/tools/test_forgetting_messages.py,Files & Workspace
+tests/unit/core/storage/test_word_forms.py,Memory & Context
+tests/unit/core/runtime/test_same_facts.py,Memory & Context
+tests/unit/tools/test_needless_refusals.py,Files & Workspace
+tests/unit/tools/test_names_of_columns.py,Files & Workspace
+tests/unit/tools/test_amounts_in_brackets.py,Files & Workspace
+tests/unit/tools/test_unclear_amounts.py,Files & Workspace
+tests/unit/tools/test_times_and_durations.py,Files & Workspace
+tests/unit/tools/test_unknown_units.py,Files & Workspace
+tests/unit/tools/test_hours_or_minutes.py,Files & Workspace
+tests/unit/tools/test_dates_in_files.py,Files & Workspace

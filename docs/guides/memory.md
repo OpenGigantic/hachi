@@ -120,8 +120,12 @@ What you make Hachi forget is overwritten in Hachi's own files on this computer,
 - Forget a fact: ask Hachi to, use the Memory screen, or run `hachi memory forget <id>`.
   Ids look like `profile:pref-1a2b3c` or `core_memory:fact-1a2b3c`.
   The fact goes with its older versions, and so do the jobs that hold it.
+  A fact from the same messages that says the same in the same words goes too.
+  Every other fact stays, and the answer lists those from the same messages and those from other messages that have the same words.
   Hachi also stops using the messages that taught it, and other messages and answers that say the same: no recall or search finds them, and the digests of their conversations are written again without them.
   You can still read them in the conversation.
+  If no fact says what you want forgotten, Hachi lists the messages that say it, and stops using those that you mean.
+  It deletes only by an ID, so words that also fit something else change nothing.
   `core/sessions/_repeats.py` finds the ones that say the same by the fact's rare words, so it can miss one or take one too many.
 - Erase those messages: turn on the option when you delete the fact on the Memory screen, run `hachi memory erase-forgotten`, which lists them and asks first, or use `GET` and `DELETE /memory/forgotten`.
   This replaces their text, and that of the answers to them, with a note that it was erased.

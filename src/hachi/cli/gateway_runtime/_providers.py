@@ -12,7 +12,6 @@ from hachi.core.config import ResolvedConfig, load_effective_config
 from hachi.core.llm import today_utc_str
 from hachi.core.providers.registry import ProviderRegistry
 from hachi.core.sessions import SessionStore
-from hachi.gateway.control_plane import GatewayProtocolError
 from hachi.gateway.spend_caps import find_caps_in_force
 
 if TYPE_CHECKING:
@@ -272,17 +271,14 @@ class _ProvidersMixin(_RuntimeBase):
         from hachi.core.security import create_default_secret_store
 
         store = create_default_secret_store()
-        try:
-            store.set(
-                f"{self._CRED_PREFIX}{name}",
-                value,
-                metadata={
-                    "name": f"{self._CRED_PREFIX}{name}",
-                    "labels": {"source": "cred-manager"},
-                },
-            )
-        except RuntimeError as exc:
-            raise GatewayProtocolError(f"secret backend unavailable: {exc}") from exc
+        store.set(
+            f"{self._CRED_PREFIX}{name}",
+            value,
+            metadata={
+                "name": f"{self._CRED_PREFIX}{name}",
+                "labels": {"source": "cred-manager"},
+            },
+        )
         return {"ok": True, "name": name}
 
     def list_secret_names(self) -> dict[str, Any]:

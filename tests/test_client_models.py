@@ -474,6 +474,14 @@ class TestRoutineFromApi:
         assert r.paused is False
         assert "08:00" in r.schedule
 
+    @pytest.mark.parametrize(
+        ("timezone", "label"), [("local", "every day at 08:00"), ("utc", "every day at 08:00 UTC")]
+    )
+    def test_the_label_says_when_a_time_is_in_utc(self, timezone: str, label: str) -> None:
+        """BB-773: a schedule in UTC looked as if it ran on the user's clock."""
+        raw = {"schedule_id": "s1", "kind": "cron", "cron": "0 8 * * *", "timezone": timezone}
+        assert Routine.from_api(raw).schedule == label
+
     def test_interval(self) -> None:
         r = Routine.from_api(
             {

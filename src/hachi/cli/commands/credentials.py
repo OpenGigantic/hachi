@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import typer
 from rich.console import Console
 from rich.markup import escape
@@ -10,8 +12,20 @@ from hachi.cli.commands._provider_key_names import (
     is_named_by_a_provider,
     print_other_keys,
 )
+from hachi.cli.commands._refused_saves import (
+    delete_key,
+    end_with_reason,
+    explaining_refused_saves,
+    print_closed_stores,
+)
 from hachi.core.config import read_env
-from hachi.core.security import CredentialVault
+from hachi.core.security import (
+    CredentialVault,
+    KeyStoreError,
+    check_secret_readable,
+    read_dotenv_value,
+    read_own_env_file,
+)
 
 console = Console()
 
@@ -62,8 +76,10 @@ def _get_vault() -> CredentialVault:
 
 
 def _is_stored(vault: CredentialVault, key: str) -> bool:
-    """Return whether the vault has a value for *key*, or a record of one that is gone."""
+    """Return whether a store has a value for *key*, or a record of one that is gone."""
     if any(entry["name"] == key for entry in vault.list_token_metadata()):
+        return True
+    if read_own_env_file(key) is not None:
         return True
     try:
         return vault.get_token(key) is not None
@@ -123,7 +139,8 @@ def cred_set(
     for key, value in given:
         if key not in KNOWN_CREDENTIAL_KEYS and not is_named_by_a_provider(key):
             console.print(f"[yellow]Warning:[/yellow] unknown key {key!r}. Storing it anyway.")
-        vault.set_token(key, value)
+        with explaining_refused_saves(console):
+            vault.set_token(key, value)
         table.add_row("[green]Saved:[/green]", f"[cyan]{key}[/cyan]")
         saved.append(key)
 
@@ -151,6 +168,10 @@ def cred_get(
         value = None
 
     if value is None:
+        try:
+            check_secret_readable(key)
+        except KeyStoreError as exc:
+            end_with_reason(console, f"Hachi can't read {key}.", exc)
         console.print(f"[yellow]{key}[/yellow]: [dim]\\[not set][/dim]")
     else:
         console.print(f"[cyan]{key}[/cyan]: {_mask_secret(value)}")
@@ -209,36 +230,57 @@ def cred_list_keys() -> None:
 # -- hachi unset KEY ----------------------------------------------------------
 
 
-def cred_unset(
-    key: str = typer.Argument(..., metavar="KEY", help="Credential key to remove."),
-) -> None:
-    """Remove a credential from the vault.
+def _note_remaining_variable(key: str, removed_line: str | None) -> None:
+    """Say what still sets the environment variable *key*, if anything does.
 
-    If an environment variable of the same name is still set in the current
-    shell session, a warning is printed because the env var will continue to
-    shadow any future vault writes until the shell is restarted.
+    Args:
+        key: The name of the key.
+        removed_line: The value that Hachi's own ``.env`` file had before the delete. Hachi loads
+            that file when it starts, so the variable of this process may come from it.
     """
-    vault = _get_vault()
-    is_stored = True
-    try:
-        is_stored = _is_stored(vault, key)
-        if is_stored:
-            vault.delete_token(key)
-            console.print(f"[green]Removed:[/green] [cyan]{key}[/cyan]")
-        else:
-            console.print(
-                f"[yellow]Not found:[/yellow] {key!r}. `hachi list-keys` shows what is stored."
-            )
-    except Exception as exc:
-        console.print(f"[yellow]Warning:[/yellow] could not remove {key!r} from vault: {exc}")
-
-    if read_env(key) is not None:
+    value = read_env(key)
+    if value is None:
+        return
+    folder_file = Path.cwd() / ".env"
+    if value == read_dotenv_value(folder_file, key):
+        note = f"Note: {folder_file} still sets {key} for Hachi when you start it in this folder."
+        console.print(note, style="yellow", markup=False, soft_wrap=True)
+    elif value != removed_line:
         console.print(
             f"[yellow]Note:[/yellow] environment variable [cyan]{key}[/cyan] is still set "
             "in the current shell session and will continue to shadow the vault entry "
             "until you restart your shell or unset it manually."
         )
-    if not is_stored:
+
+
+def cred_unset(
+    key: str = typer.Argument(..., metavar="KEY", help="Credential key to remove."),
+) -> None:
+    """Remove a credential from the vault.
+
+    If the current shell session or the .env file of this folder still sets a
+    variable of the same name, a note says so, because the variable shadows any
+    key that you save in the vault.
+    """
+    vault = _get_vault()
+    is_gone = False
+    try:
+        own_line = read_own_env_file(key)
+        if _is_stored(vault, key):
+            done = f"[green]Removed:[/green] [cyan]{key}[/cyan]"
+            is_gone = delete_key(console, key, vault.delete_token, done)
+        else:
+            console.print(
+                f"[yellow]Not found:[/yellow] {key!r}. `hachi list-keys` shows what is stored."
+            )
+            print_closed_stores(console, key)
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        end_with_reason(console, f"{key} wasn't deleted.", exc)
+
+    _note_remaining_variable(key, own_line)
+    if not is_gone:
         raise typer.Exit(1)
 
 

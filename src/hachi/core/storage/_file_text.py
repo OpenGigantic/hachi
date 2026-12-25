@@ -9,6 +9,7 @@ from __future__ import annotations
 import codecs
 import io
 import logging
+from datetime import datetime, time
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -104,6 +105,10 @@ class UnreadableFileError(HachiError):
 
 class DamagedFileError(UnreadableFileError):
     """A document is of a kind that Hachi reads, but its parser couldn't open it."""
+
+
+class MissingReaderError(UnreadableFileError):
+    """The part of Hachi that reads such documents isn't installed."""
 
 
 def resolve_media_type(name: str, claimed: str = "") -> str:
@@ -210,6 +215,19 @@ def read_lines(data: IO[bytes], media_type: str) -> Iterator[str]:
             end = "" if part.endswith("\n") else part[-_OVERLAP_CHARS:]
 
 
+def write_cell(value: object) -> str:
+    """Return a cell of a workbook as text on one line.
+
+    Excel keeps a day as midnight of that day, so midnight is left out. A line break must not
+    look like the next row.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, datetime) and value.time() == time.min:
+        return value.date().isoformat()
+    return " ".join(str(value).split())
+
+
 def read_word_text(document: Document) -> str:
     """Return the text of a Word document, with each row of a table on its own line."""
     return "\n".join(_read_blocks(document))
@@ -240,7 +258,7 @@ def _read_document(data: IO[bytes], media_type: str, head: bytes) -> str:
         )
     extractor = find_extractor(_build_extractor_chain(), media_type)
     if extractor is None:
-        raise UnreadableFileError(
+        raise MissingReaderError(
             f"Hachi can't read {kind} files yet. "
             f"Run `{install_command('files')}` and restart Hachi."
         )

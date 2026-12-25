@@ -12,7 +12,7 @@ month / day-of-week. Day-of-week uses cron numbering (0 or 7 = Sunday).
 Timezone handling
 -----------------
 Cron schedules are evaluated in the timezone specified by a schedule's ``timezone``
-field (default ``"local"`` which means the system local timezone).  ``next_run`` and
+field: ``"local"`` for the user's clock, or ``"utc"``, the default.  ``next_run`` and
 ``last_run`` are always stored as UTC ISO-8601 strings; the timezone is only used
 when computing the next cron match.  Interval and once schedules remain UTC-only
 (they are duration-based, not "fire at 09:00 local time" semantics).

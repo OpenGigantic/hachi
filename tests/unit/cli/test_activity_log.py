@@ -130,3 +130,16 @@ def test_a_key_in_an_error_is_not_printed() -> None:
 
     assert "Rejected" in buf.getvalue()
     assert key not in buf.getvalue()
+
+
+def test_a_wait_for_a_rate_limit_says_how_long() -> None:
+    buf = StringIO()
+    log = ActivityLog(Console(file=buf, width=100))
+
+    log.on_event("llm.retry", {"attempt": 1, "rate_limited": False, "wait_seconds": 1.0})
+    log.on_event("llm.retry", {"attempt": 1, "rate_limited": True, "wait_seconds": 15.0})
+
+    assert _lines(buf) == [
+        "! The model did not answer, trying again",
+        "! The model provider gets too many requests from you, trying again in 15 seconds",
+    ]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -14,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from hachi.core.config import get_hachi_paths
+from hachi.core.llm import BaseLLMClient, LLMResponse, ToolCall
 from hachi.core.memory import (
     Delegation,
     FactSource,
@@ -22,6 +24,7 @@ from hachi.core.memory import (
     MemoryWriter,
     build_episode_summary,
     delegation_fact,
+    watch_memory,
 )
 from hachi.core.runtime.forgetting import (
     Stores,
@@ -31,9 +34,11 @@ from hachi.core.runtime.forgetting import (
     forget_fact,
     open_stores,
 )
+from hachi.core.runtime.job_handlers import handle_extract_fact
 from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
 from hachi.core.runtime.store import RunStateStore
 from hachi.jobs import Job, JobStatus
+from hachi.tools.keyword_memory_tools import delete_fact, search_facts
 
 SECRET = "quixobalt"
 
@@ -326,6 +331,285 @@ def test_text_without_spaces_is_forgotten_and_erased_too(stores: Stores) -> None
     assert all(piece.encode() not in stored for piece in ("安娜", "女儿"))
 
 
+def test_other_facts_that_say_the_same_are_forgotten_too(stores: Stores) -> None:
+    """BB-836: a tool and the background had both saved it, and the next chat still knew it."""
+    said = _say(stores, "My dentist is Dr. Rao, phone 555-0142. I live in Pune, and I love Pune.")
+    _learn(said, "dentist", "User's dentist is Dr. Rao, phone number 555-0142.")
+    _learn(said, "dr-rao", "The user's dentist now is Dr. Rao (phone number: 555-0142).")
+    _learn(said, "home", "The user lives in Pune.")
+    _learn(said, "likes", "The user loves Pune.")
+
+    first = forget_fact(stores, "profile:dentist")
+    second = forget_fact(stores, "profile:home")
+
+    assert first is not None
+    assert first.copies == ("The user's dentist now is Dr. Rao (phone number: 555-0142).",)
+    assert first.left == {
+        "profile:home": "The user lives in Pune.",
+        "profile:likes": "The user loves Pune.",
+    }
+    assert second is not None
+    assert second.copies == ()
+    assert "dentist" not in _profile()
+    assert "loves Pune" in _profile()
+
+
+def test_the_model_learns_what_is_left_of_the_message(stores: Stores) -> None:
+    said = _say(stores, "My dentist is Dr. Rao, phone 555-0142. I live in Pune.")
+    _learn(said, "dentist", "The user's dentist is Dr. Rao.")
+    _learn(said, "dr-rao", "Dr. Rao is the user's dentist.")
+    _learn(said, "phone", "Dr. Rao's phone number is 555-0142.")
+
+    answer = delete_fact(stores.memory, "dentist")
+
+    assert "This fact said the same and is gone too: Dr. Rao is the user's dentist." in answer
+    assert "(ID: profile:phone) Dr. Rao's phone number is 555-0142." in answer
+
+
+def test_a_fact_with_more_from_the_message_stays(stores: Stores) -> None:
+    said = _say(stores, "My daughter Anna goes to school in Goa, and my son Ben in Pune.")
+    also = _say(stores, "I like tea.")
+    _learn(said, "anna", "The user's daughter Anna goes to school in Goa.")
+    _learn(said, "ben", "The user's son Ben goes to school in Pune.")
+    _learn(said, "both", "The user's daughter Anna goes to school in Goa, her brother in Pune.")
+    _learn(also, "tea", "The user's daughter Anna goes to school in Goa.")
+
+    forgotten = forget_fact(stores, "profile:anna")
+
+    assert forgotten is not None
+    assert forgotten.copies == ()
+    assert list(forgotten.left) == ["profile:ben", "profile:both"]
+
+
+@pytest.mark.parametrize(
+    ("message", "forgotten", "other"),
+    [
+        (
+            "Ich habe eine Allergie gegen Nüsse und eine Allergie gegen Bienenstiche.",
+            "User has a severe allergy to bee stings",
+            "User has a severe allergy to nuts",
+        ),
+        (
+            "I can't have dairy at all, and shellfish makes me sick.",
+            "User has a food allergy to shellfish",
+            "User has a food allergy to milk",
+        ),
+        (
+            "My daughters are Christina and Christine.",
+            "User has a daughter named Christina",
+            "User has a daughter named Christine",
+        ),
+        (
+            "My lockers are 1204512 and 1204599.",
+            "User has locker 1204512",
+            "User has locker 1204599",
+        ),
+        (
+            "I live in Pune and work as a nurse.",
+            "User lives in Pune and works as a nurse",
+            "User works as a nurse",
+        ),
+        (
+            "My dentist is Dr. Rao, phone 555-0142",
+            "User's dentist Dr. Rao has the phone number 555-0142",
+            "User's dentist is Dr. Rao",
+        ),
+    ],
+)
+def test_another_fact_of_the_message_stays_and_is_named(
+    stores: Stores, message: str, forgotten: str, other: str
+) -> None:
+    """BB-848: such a fact went too, and the answer didn't say which one."""
+    said = _say(stores, message)
+    _learn(said, "gone", forgotten)
+    _learn(said, "kept", other)
+
+    answer = delete_fact(stores.memory, "gone")
+
+    assert other in _profile()
+    assert forgotten not in _profile()
+    assert f"(ID: profile:kept) {other}" in answer
+    assert "said the same" not in answer
+
+
+def test_a_fact_about_something_else_is_not_offered_for_deletion(stores: Stores) -> None:
+    """BB-854: a model deleted the allergy too when only a phone number was to be forgotten."""
+    said = _say(stores, "My dentist is Dr. Rao, phone 555-0142. My daughter is allergic to nuts.")
+    _learn(said, "dentist", "User's dentist is Dr. Rao, phone 555-0142.")
+    _learn(said, "rao", "User can reach Dr. Rao at 555-0142.")
+    _learn(said, "nuts", "User's daughter is allergic to nuts.")
+
+    similar, _, others = delete_fact(stores.memory, "dentist").partition("something else. Keep")
+
+    assert "- (ID: profile:rao) User can reach Dr. Rao at 555-0142." in similar
+    assert "allergic" not in similar
+    assert "- User's daughter is allergic to nuts." in others
+    assert "profile:nuts" not in others
+
+
+@pytest.mark.parametrize(
+    ("forgotten", "other"),
+    [
+        ("User is allergic to nuts.", "User has a nut allergy."),
+        ("User has a nut allergy.", "User is allergic to nuts."),
+        ("User works as a teacher.", "User teaches chemistry."),
+    ],
+)
+def test_a_fact_in_other_words_can_be_forgotten_too(
+    stores: Stores, forgotten: str, other: str
+) -> None:
+    """BB-868: the answer called it something else and didn't give its id."""
+    said = _say(stores, "I'm allergic to nuts, and I teach chemistry.")
+    _learn(said, "gone", forgotten)
+    _learn(said, "kept", other)
+
+    answer = delete_fact(stores.memory, "gone")
+
+    assert f"- (ID: profile:kept) {other}" in answer
+    assert "something else" not in answer
+
+
+@pytest.mark.parametrize(
+    ("forgotten", "other"),
+    [
+        ("User flies from Rome to Paris.", "User flies from Paris to Rome."),
+        ("Ann is the boss of Ben.", "Ben is the boss of Ann."),
+        ("Ann owes Ben money.", "Ben owes Ann money."),
+    ],
+)
+def test_the_opposite_in_the_same_words_stays(stores: Stores, forgotten: str, other: str) -> None:
+    """BB-876: it counted as the same fact, and went with the forgotten one."""
+    said = _say(stores, "Rome to Paris, and Paris to Rome. Ann, Ben, and money.")
+    _learn(said, "gone", forgotten)
+    _learn(said, "kept", other)
+
+    gone = forget_fact(stores, "profile:gone")
+
+    assert gone is not None
+    assert gone.copies == ()
+    assert gone.left == {"profile:kept": other}
+
+
+def test_a_message_with_a_longer_word_is_not_taken_back(stores: Stores) -> None:
+    """BB-875: "cat" is in "vacation", so the message about it was forgotten too."""
+    said = _say(stores, "My cat is called Tea.")
+    _learn(said, "cat", "User's cat is called Tea.")
+    _say(stores, "On vacation, someone called the team.")
+    for number in range(8):
+        _say(stores, f"Note number {number} about the garden.")
+
+    gone = forget_fact(stores, "profile:cat")
+
+    assert gone is not None
+    assert gone.repeats == ()
+
+
+def test_the_same_fact_from_another_message_is_named(stores: Stores) -> None:
+    """BB-868: it stayed, and nobody was told."""
+    first = _say(stores, "My locker code is 7781.")
+    second = _say(stores, "I opened it again, thanks.")
+    _learn(first, "locker", "User's locker code is 7781.")
+    _learn(second, "code", "The user's locker code is 7781.")
+
+    forgotten = forget_fact(stores, "profile:locker")
+
+    assert forgotten is not None
+    assert forgotten.same == {"profile:code": "The user's locker code is 7781."}
+    assert forgotten.left == {}
+    _learn(first, "locker", "User's locker code is 7781.")
+    answer = delete_fact(stores.memory, "locker")
+    assert "another message: - (ID: profile:code)" in answer.replace("\n", " ")
+
+
+def test_the_same_words_from_another_message_are_named_in_any_order(stores: Stores) -> None:
+    """BB-899: it stayed, and nobody was told. The opposite is only named, never deleted."""
+    first, second = _say(stores, "Ann and Bo, side by side."), _say(stores, "They stood there.")
+    _learn(first, "taller", "Ann is taller than Bo.")
+    _learn(second, "opposite", "Bo is taller than Ann.")
+
+    answer = delete_fact(stores.memory, "profile:taller")
+
+    assert "same words are still saved from another message" in answer
+    assert "(ID: profile:opposite) Bo is taller than Ann." in answer
+    assert "Delete each one that says what the user wants forgotten." in answer
+    assert "opposite" in _profile()
+
+
+def test_two_copies_that_are_deleted_at_once_are_both_forgotten(
+    stores: Stores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-871: each call removed the other's fact first, and both said that nothing was removed."""
+    said = _say(stores, f"I am allergic to {SECRET}.")
+    _learn(said, "allergy", f"The user is allergic to {SECRET}.")
+    _learn(said, "health", f"User is allergic to {SECRET}.")
+    forget, answers = stores.memory.forget_fact, []
+
+    def _forget(fact_id: str) -> object:
+        monkeypatch.setattr(stores.memory, "forget_fact", forget)
+        answers.append(delete_fact(stores.memory, "profile:health"))
+        return forget(fact_id)
+
+    monkeypatch.setattr(stores.memory, "forget_fact", _forget)
+    with watch_memory() as changes:
+        answers.append(delete_fact(stores.memory, "profile:allergy"))
+
+    assert ["has been removed" in answer for answer in answers] == [True, True]
+    assert changes.has_forgotten
+    assert SECRET not in _profile()
+    late = delete_fact(stores.memory, "profile:health")
+    assert "If you have just deleted one that said the same, this one went with it" in late
+
+
+def test_what_only_messages_say_can_be_forgotten_too(stores: Stores) -> None:
+    """BB-872: no fact held the code, so nothing could be deleted, and the next chat named it."""
+    _say(stores, "My locker code is 7781.", "I'll remember the locker code 7781.")
+    _say(stores, "The code of my locker is 7781. I also bought a red bike.")
+    _say(stores, "The code review is on Monday.")
+    searched = search_facts(stores.memory, "locker code")
+
+    ids = re.findall(r"\(ID: (message:\d+)\)", searched)
+    with watch_memory() as changes:
+        answers = "\n".join(delete_fact(stores.memory, message_id) for message_id in ids)
+
+    assert len(ids) == 2
+    assert "core_delete_memory can make Hachi forget these by their IDs" in searched
+    assert "It said: My locker code is 7781." in answers
+    assert "If it also says something that the user wants kept, save that" in answers
+    assert "hachi memory erase-forgotten" in answers
+    assert changes.has_forgotten
+    left = stores.sessions.turns.search("locker code 7781", limit=9)
+    assert [turn.text for turn in left] == ["The code review is on Monday."]
+    assert "message:" not in search_facts(stores.memory, "locker code")
+
+
+def test_messages_are_not_forgotten_for_a_vague_reason(stores: Stores) -> None:
+    for number in range(11):
+        _say(stores, f"The code review number {number} is done.")
+
+    one_word = delete_fact(stores.memory, "code")
+    too_many = delete_fact(stores.memory, "code review")
+
+    assert "Nothing was changed" in one_word
+    assert "Nothing was changed" in too_many
+    assert "The newest 10 of 11 past messages" in too_many
+    assert len(stores.sessions.turns.search("code review", limit=20)) == 11
+
+
+def test_a_fact_is_found_by_its_name_alone(stores: Stores) -> None:
+    """BB-836: the recalled facts name it without its file, so the model does too."""
+    said = _say(stores, "I like tea.")
+    _learn(said, "tea", "The user likes tea.")
+    _learn(said, "double", "The user has two of these.")
+    twin = get_hachi_paths().memory_dir / "people" / "twin.og"
+    twin.parent.mkdir(parents=True, exist_ok=True)
+    twin.write_text(_profile(), encoding="utf-8")
+
+    assert forget_fact(stores, "double") is None
+    twin.unlink()
+    assert forget_fact(stores, "double") is not None
+    assert forget_fact(stores, "nothing") is None
+
+
 def test_a_fact_keeps_each_message_that_taught_it(stores: Stores) -> None:
     first, second = _say(stores, "I like tea."), _say(stores, "Tea again, please.")
     _learn(first, "drink", "The user likes tea.")
@@ -587,3 +871,56 @@ def test_only_the_jobs_about_a_forgotten_message_are_dropped(
     forget_fact(stores, "profile:drink")
 
     assert (stores.jobs.get_job("waiting") is None) == about_the_message
+
+
+class _TwoFacts(BaseLLMClient):
+    """A model that finds a new fact in a message, and one that is known already."""
+
+    model = "facts"
+
+    def generate(self, *_args: object, **_kwargs: object) -> LLMResponse:
+        nodes = [
+            {"name": "code", "role": "preference", "dense": f"The user's code is {SECRET}."},
+            {"name": "tea", "role": "preference", "dense": "The user loves tea."},
+        ]
+        call = ToolCall(id="c1", name="extract_memory_nodes", input={"nodes": nodes})
+        return LLMResponse(content="", stop_reason="tool_use", tool_calls=[call])
+
+
+def test_a_message_taken_back_during_the_save_takes_only_its_own_facts(stores: Stores) -> None:
+    """BB-861: the facts of the other messages in the conversation went too."""
+    first = _say(stores, "I love tea.")
+    _learn(first, "tea", "The user loves tea.")
+    session_id = first.session_id
+    ids = []
+    for text in (f"My code is {SECRET}, and I love tea.", "My sister plays chess."):
+        stores.sessions.log_message(session_id, "user", text)
+        stores.sessions.log_message(session_id, "assistant", "Noted.")
+        ids.append(stores.sessions.turns.record_origin(session_id, surface="web", tools=[]))
+    second, third = ids
+
+    class _Writer(MemoryWriter):
+        """The third message is read, and the second taken back, right after the save."""
+
+        def write_nodes(self, nodes: list[MemoryNode], session_id: str = "") -> int:
+            written = super().write_nodes(nodes, session_id=session_id)
+            _learn(FactSource(session_id, third), "chess", "The user's sister plays chess.")
+            stores.sessions.turns.forget(session_id, second)
+            return written
+
+    done = handle_extract_fact(
+        text=f"My code is {SECRET}, and I love tea.",
+        session_id=session_id,
+        message_id=second,
+        _llm_client_factory=_TwoFacts,
+        _memory_writer_factory=lambda: _Writer(get_hachi_paths().memory_dir),
+    )
+
+    assert done == "skipped:forgotten"
+    assert SECRET not in _profile()
+    assert "loves tea" in _profile()
+    assert "plays chess" in _profile()
+    forgotten = forget_fact(stores, "profile:tea")  # It has the message as a source too.
+    assert forgotten is not None
+    assert "loves tea" not in _profile()
+    assert "plays chess" in _profile()

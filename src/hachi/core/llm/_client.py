@@ -9,6 +9,7 @@ model-agnostic, allowing swapping between Anthropic, OpenAI, or local execution
 import abc
 import logging
 from collections.abc import Generator, Mapping
+from functools import cached_property
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -22,7 +23,7 @@ from hachi.core.config import (
     read_env,
     sendable_key_variable,
 )
-from hachi.core.llm import _provider_reply
+from hachi.core.llm import _pictures, _provider_reply
 from hachi.core.llm import _tool_call_metadata as _tc_meta
 from hachi.core.llm._answer_end import OUT_OF_ROOM
 from hachi.core.llm._answer_wait import CONNECT_SECONDS, AnthropicHttpClient, ModelHttpClient
@@ -209,6 +210,11 @@ class BaseLLMClient(abc.ABC):
             yield response.content
         return response
 
+    @cached_property
+    def pictures(self) -> _pictures.PictureMemory:
+        """How the model's provider takes pictures. The router keeps it from turn to turn."""
+        return _pictures.PictureMemory()
+
     def list_models(self) -> list[str]:
         """Return the model ids the provider currently exposes.
 
@@ -393,9 +399,12 @@ class AnthropicClient(BaseLLMClient):
         dynamic_system: str | None = None,
     ) -> LLMResponse:
         """Generate a response from Anthropic Claude using prompt caching."""
-        kwargs = self._build_kwargs(messages, system_prompt, tools, dynamic_system)
-        response = self.client.messages.create(**kwargs)
-        return self._parse_message(response)
+
+        def _send(shown: list[Message]) -> LLMResponse:
+            kwargs = self._build_kwargs(shown, system_prompt, tools, dynamic_system)
+            return self._parse_message(self.client.messages.create(**kwargs))
+
+        return self.pictures.generate(messages, _send)
 
     def generate_stream(
         self,
@@ -410,12 +419,16 @@ class AnthropicClient(BaseLLMClient):
         connection is held open across ``yield`` points; the caller drives iteration
         with ``next()`` or by using ``drain_stream()``.
         """
-        kwargs = self._build_kwargs(messages, system_prompt, tools, dynamic_system)
-        final_msg: Any = None
-        with self.client.messages.stream(**kwargs) as stream:
-            yield from stream.text_stream
-            final_msg = _provider_reply.read_whole_message(stream, self.client.base_url)
-        return self._parse_message(final_msg)
+
+        def _send(shown: list[Message]) -> Generator[str, None, LLMResponse]:
+            kwargs = self._build_kwargs(shown, system_prompt, tools, dynamic_system)
+            reported = _provider_reply.give_errors_their_status()
+            with reported, self.client.messages.stream(**kwargs) as stream:
+                yield from stream.text_stream
+                final_msg = _provider_reply.read_whole_message(stream, self.client.base_url)
+            return self._parse_message(final_msg)
+
+        return (yield from self.pictures.stream(messages, _send))
 
     def list_models(self) -> list[str]:
         """List Claude models via the Anthropic models API (sorted; [] on error)."""
@@ -498,25 +511,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                     out["tool_calls"] = tool_calls
                 adapted.append(out)
             elif msg.role == "user":
-                # tool_result blocks → individual role="tool" messages
-                other_text: list[str] = []
-                for block in content:
-                    btype = block.get("type", "")
-                    if btype == "tool_result":
-                        rc = block.get("content", "")
-                        if isinstance(rc, list):
-                            rc = "\n".join(b.get("text", "") for b in rc if b.get("type") == "text")
-                        adapted.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": block["tool_use_id"],
-                                "content": str(rc),
-                            }
-                        )
-                    elif btype == "text":
-                        other_text.append(block.get("text", ""))
-                if other_text:
-                    adapted.append({"role": "user", "content": " ".join(other_text)})
+                adapted.extend(_pictures.to_openai_messages(content))
             else:
                 # Unexpected role: best-effort pass-through
                 adapted.append(
@@ -642,12 +637,21 @@ class OpenAICompatibleClient(BaseLLMClient):
         dynamic_system: str | None = None,
     ) -> LLMResponse:
         """Single-shot completion via the OpenAI-compatible /chat/completions endpoint."""
-        headers, payload = self._build_request(messages, system_prompt, tools, dynamic_system)
-        response = self._http.post(
-            f"{self.base_url}/chat/completions", headers=headers, json=payload
-        )
-        if blocked := _provider_reply.read_filter_reason(response):
-            return LLMResponse(stop_reason="content_filter", refusal=blocked)
+
+        def _send(shown: list[Message]) -> LLMResponse:
+            headers, payload = self._build_request(shown, system_prompt, tools, dynamic_system)
+            url = f"{self.base_url}/chat/completions"
+            return self._parse_reply(self._http.post(url, headers=headers, json=payload))
+
+        try:
+            return self.pictures.generate(messages, _send)
+        except httpx.HTTPStatusError as exc:
+            if blocked := _provider_reply.read_filter_reason(exc.response):
+                return LLMResponse(stop_reason="content_filter", refusal=blocked)
+            raise
+
+    def _parse_reply(self, response: httpx.Response) -> LLMResponse:
+        _provider_reply.raise_for_status(response)
         data = response.json()
 
         choices = data.get("choices", [])
@@ -680,14 +684,23 @@ class OpenAICompatibleClient(BaseLLMClient):
         span many SSE events. Usage metrics are included when the provider sends them
         in the final ``[DONE]`` chunk.
         """
-        headers, payload = self._build_request(messages, system_prompt, tools, dynamic_system)
-        payload["stream"] = True
-        # Request usage in the final SSE chunk so token accounting and the daily spend cap
-        # work correctly.  Omitted only when the operator explicitly sets stream_usage=False
-        # for a strict local server that rejects unknown fields.
-        if self._stream_usage:
-            payload["stream_options"] = {"include_usage": True}
 
+        def _send(shown: list[Message]) -> Generator[str, None, LLMResponse]:
+            return self._stream_reply(
+                *self._build_request(shown, system_prompt, tools, dynamic_system)
+            )
+
+        try:
+            return (yield from self.pictures.stream(messages, _send))
+        except httpx.HTTPStatusError as exc:
+            if blocked := _provider_reply.read_filter_reason(exc.response):
+                return LLMResponse(stop_reason="content_filter", refusal=blocked)
+            raise
+
+    def _stream_reply(
+        self, headers: dict[str, str], payload: dict[str, Any]
+    ) -> Generator[str, None, LLMResponse]:
+        """Send a request, yield its text as it arrives, and return the whole answer."""
         text_parts: list[str] = []
         # Accumulate streaming tool-call fragments: {index: {id, name, args_parts}}
         tc_acc: dict[int, dict[str, Any]] = {}
@@ -695,11 +708,14 @@ class OpenAICompatibleClient(BaseLLMClient):
         final_stop_reason: str | None = None
         reply = _provider_reply.StreamedReply(self.base_url)
 
-        with self._http.stream(
-            "POST", f"{self.base_url}/chat/completions", headers=headers, json=payload
-        ) as resp:
-            if blocked := _provider_reply.read_filter_reason(resp):
-                return LLMResponse(stop_reason="content_filter", refusal=blocked)
+        # Request usage in the final SSE chunk so token accounting and the daily spend cap
+        # work correctly.  Omitted only when the operator explicitly sets stream_usage=False
+        # for a strict local server that rejects unknown fields.
+        usage = {"stream_options": {"include_usage": True}} if self._stream_usage else {}
+        payload |= {"stream": True, **usage}
+        url = f"{self.base_url}/chat/completions"
+        with self._http.stream("POST", url, headers=headers, json=payload) as resp:
+            _provider_reply.raise_for_status(resp)
             for data in reply.read_parts(resp.iter_lines()):
                 # Token usage sometimes arrives in the final chunk
                 if "usage" in data and data["usage"]:

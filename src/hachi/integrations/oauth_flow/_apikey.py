@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from hachi.core.config import read_env
-from hachi.core.security import CredentialVault
+from hachi.core.security import CredentialVault, delete_each
 from hachi.integrations.connector_registry import (
     get_connector,
 )
@@ -90,23 +90,16 @@ def clear_apikey_credentials(connector_id: str) -> None:
 
     Args:
         connector_id: Connector slug.
+
+    Raises:
+        KeyStoreError: A field wasn't deleted, or a copy is left. The others are gone.
     """
     connector = get_connector(connector_id)
     if connector is None:
         return
 
-    vault = CredentialVault()
-    for field in connector.credential_fields:
-        vault_key = _apikey_vault_key(connector_id, field["key"])
-        try:
-            vault.delete_token(vault_key)
-        except Exception:  # noqa: BLE001 - logged; the other fields must still be cleared
-            _log.warning(
-                "Could not clear credential field %s for connector=%s",
-                field["key"],
-                connector_id,
-                exc_info=True,
-            )
+    names = [_apikey_vault_key(connector_id, f["key"]) for f in connector.credential_fields]
+    delete_each(names, CredentialVault().delete_token)
     _log.info("Cleared apikey credentials for connector=%s", connector_id)
 
 

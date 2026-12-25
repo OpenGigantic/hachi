@@ -8,12 +8,14 @@ empty answer (BB-354).
 from __future__ import annotations
 
 import json
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
+import anthropic
 import httpx
 
 from hachi.core.errors import HachiError
+from hachi.core.llm._provider_limits import leave_tries_to_caller
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
@@ -26,6 +28,19 @@ _CHECK_ADDRESS = "Check provider.base_url and provider.kind in settings.toml"
 _KEPT_LINES = 200
 # How the lines of an event stream begin. The last one begins a comment.
 EVENT_FIELDS = ("data:", "event:", "id:", "retry:", ":")
+# The status that Anthropic documents for each type of an error.
+_CLAUDE_STATUSES = {
+    "invalid_request_error": 400,
+    "authentication_error": 401,
+    "billing_error": 402,
+    "permission_error": 403,
+    "not_found_error": 404,
+    "request_too_large": 413,
+    "rate_limit_error": 429,
+    "api_error": 500,
+    "timeout_error": 504,
+    "overloaded_error": 529,
+}
 
 
 class ProviderReplyError(HachiError):
@@ -96,6 +111,18 @@ def raise_reported_failure(data: Mapping[str, Any], base_url: str) -> None:
     )
 
 
+def read_reason(exc: Exception) -> str:
+    """Return what the provider itself said about a call that failed, or "" if it said nothing."""
+    if isinstance(exc, ProviderReplyError):
+        return exc.detail
+    body = getattr(exc, "body", None)  # The Anthropic SDK has read it already.
+    response = getattr(exc, "response", None)
+    if body is None and isinstance(response, httpx.Response):
+        with suppress(ValueError, httpx.StreamError):
+            body = json.loads(response.text)
+    return _reported_failure(body) or ""
+
+
 def holds_failure(text: bytes) -> bool:
     """Return whether a body, or a line of a stream, describes a failure or isn't JSON at all.
 
@@ -108,14 +135,22 @@ def holds_failure(text: bytes) -> bool:
     return _reported_failure(data) is not None
 
 
+def raise_for_status(response: httpx.Response) -> None:
+    """Raise if the answer has an error status, with its body read, which holds the reason.
+
+    Raises:
+        httpx.HTTPStatusError: The answer has an error status.
+    """
+    if response.is_error:
+        response.read()
+    response.raise_for_status()
+
+
 def read_filter_reason(response: httpx.Response) -> str:
     """Say why a filter in front of the model stopped the request, or return "" if none did.
 
     Azure answers such a request with the status 400 and the code ``content_filter``. That is
     an answer like the one of a model that declines, and not a failure (BB-701).
-
-    Raises:
-        httpx.HTTPStatusError: The answer has another error status.
     """
     if response.status_code == httpx.codes.BAD_REQUEST:
         with suppress(ValueError):
@@ -123,9 +158,6 @@ def read_filter_reason(response: httpx.Response) -> str:
             error = body.get("error") if isinstance(body, dict) else None
             if isinstance(error, dict) and error.get("code") == "content_filter":
                 return str(error.get("message") or "Its content filter stopped the message.")
-    elif response.is_error:
-        response.read()
-    response.raise_for_status()
     return ""
 
 
@@ -219,6 +251,33 @@ def read_whole_message(stream: MessageStream[None], base_url: httpx.URL) -> Mess
     if message.stop_reason is None:
         raise closed_early(base_url)
     return message
+
+
+@contextmanager
+def give_errors_their_status() -> Iterator[None]:
+    """Raise an error from inside Claude's stream like one that came instead of the stream.
+
+    The SDK raises it with the status 200, with which the stream has opened (BB-809).
+
+    Raises:
+        anthropic.APIStatusError: The same error, with the status that its type stands for.
+    """
+    try:
+        yield
+    except anthropic.APIStatusError as exc:
+        error = exc.body.get("error") if isinstance(exc.body, dict) else None
+        status = _CLAUDE_STATUSES.get(error.get("type", "")) if isinstance(error, dict) else None
+        if status is None or not exc.response.is_success:
+            raise
+        response = httpx.Response(status, json=exc.body, request=exc.request)
+        error_type = anthropic.APIStatusError
+        if status == httpx.codes.TOO_MANY_REQUESTS:
+            error_type = anthropic.RateLimitError
+        elif httpx.codes.is_server_error(status):
+            error_type = anthropic.InternalServerError
+        own = error_type(exc.message, response=response, body=exc.body)
+        leave_tries_to_caller(own)  # The SDK repeats only a request that got no stream.
+        raise own from exc
 
 
 def explain_refusal(message: Message) -> str:

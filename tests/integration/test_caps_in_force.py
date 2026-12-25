@@ -74,6 +74,12 @@ def test_a_variable_that_cannot_be_a_cap_is_named_and_the_settings_still_load(
     assert (config.status_code, today.status_code) == (200, 200)
     assert DAILY in today.json()["caps_notice"]
     assert chat.status_code >= 400, "a conversation starts without the cap"
+    # BB-779: the chat said only "Internal server error".
+    assert chat.json()["code"] == "invalid_settings"
+    assert chat.json()["message"] == (
+        f"The environment variable {DAILY} must be a finite number, 0 or more (0 means no cap). "
+        "No conversation can start until you correct it and restart Hachi."
+    )
 
 
 @pytest.fixture

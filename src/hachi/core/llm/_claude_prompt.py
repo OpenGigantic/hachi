@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.llm._pictures import to_claude_content
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -35,7 +37,7 @@ def claude_prompt(
     """
     sent = [message for message in messages if message.role != "system"]
     questions = _questions(sent)
-    contents = [message.content for message in sent]
+    contents = [to_claude_content(message.content) for message in sent]
     marked = {len(sent) - 2, len(sent) - 1}
     if dynamic_system:
         # A new turn finds the conversation up to the last question. Claude looks only 20

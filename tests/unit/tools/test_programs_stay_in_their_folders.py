@@ -690,6 +690,64 @@ def test_a_denial_says_what_works_without_a_person(computer: _Computer, command:
     assert "without approval" not in computer.run("cat ../.keys/id")
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 -c 'import reportlab'",
+        "python3 make_invoice_pdf.py",
+        "which pandoc || which libreoffice",
+        "pandoc letter.md -o letter.docx",
+    ],
+)
+def test_a_refused_try_at_a_document_names_the_way_that_works(
+    computer: _Computer, command: str
+) -> None:
+    """BB-791: sarvam-105b tried up to 30 programs, and ended at its token limit without a file."""
+    for answer in (computer.run(command), computer.call("run_shell_script", script=command)):
+        assert "save a .html file" in answer
+        assert "query_file" not in answer
+
+
+def test_another_refused_command_names_the_tool_that_calculates(computer: _Computer) -> None:
+    assert "query_file counts" in computer.run("sort note.txt | uniq -c")
+    assert "query_file counts" in computer.run("python3 -c 'print(1)'")
+    assert "save_as" in computer.run("awk -F, '$2 == 7' a.csv > b.csv")
+    assert "query_file counts" in computer.run("cd sub && LC_ALL=C sort a.txt | uniq -c")
+    assert "query_file counts" in computer.run("for f in *.txt; do wc -l $f; done")
+    assert "query_file counts" in computer.run("sed -n '1,3p' note.txt | sort -i")
+    assert "query_file counts" in computer.run("sort a.txt >> b.txt")
+    assert "query_file counts" in computer.run("perl -MList::Util=sum -lane 'print sum @F' a.txt")
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("ls *.pdf | wc -l", "find_files finds files by name"),
+        # BB-832: without this, the model wrote the files again, and lost their empty lines.
+        ("sed -i 's/a/b/g' note.txt", "edit_file replaces"),
+        ("find . -type f -exec sed -i 's/a/b/g' {} +", "edit_file replaces"),
+        ("for f in *.txt; do sed -i '' 's/a/b/' $f; done", "edit_file replaces"),
+        ("perl -pi -e 's/a/b/' note.txt", "edit_file replaces"),
+        ("echo '2026-12-05,bus,120' >> list.csv", "edit_file with its last line"),
+        ("printf 'milk\\n' >> list.txt", "edit_file with its last line"),
+        ("python3 -c \"open('list.csv', 'a').write('x')\"", "edit_file with its last line"),
+        ("find . -name '*.docx' | head", "find_files finds files by name"),
+        ("npm install && npm test", ""),
+        ("docker ps | grep web", ""),
+        ("git log --oneline | head -5", ""),
+        ("node server.js &", ""),
+        ("rm a.pdf && rm b.pdf", ""),
+    ],
+)
+def test_advice_fits_the_refused_command(computer: _Computer, command: str, expected: str) -> None:
+    """BB-798: every command that named a PDF was told how to write one."""
+    answer = computer.run(command)
+
+    assert expected in answer
+    assert "save a .html file" not in answer
+    assert "query_file" not in answer
+
+
 def test_a_person_who_says_no_has_the_last_word(computer: _Computer) -> None:
     computer.decision = "deny"
 

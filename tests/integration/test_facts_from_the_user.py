@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from hachi.channels.runner import GatewaySessionRunner
-from hachi.core.config import get_hachi_paths
+from hachi.core.config import get_hachi_paths, save_permission_tier
 from hachi.core.llm import BaseLLMClient, LLMResponse, Message, ToolCall
 from hachi.core.memory import MemoryWriter
 from hachi.core.runtime.job_handlers import handle_extract_fact
@@ -31,15 +31,17 @@ class _Scripted(BaseLLMClient):
     def __init__(self, *answers: str | ToolCall) -> None:
         self._answers = list(answers)
         self.memory: list[str] = []
+        self.last_messages: list[str] = []
 
     def generate(
         self,
-        messages: list[Message],  # noqa: ARG002 (the interface's signature)
-        system_prompt: str | None = None,  # noqa: ARG002
+        messages: list[Message],
+        system_prompt: str | None = None,  # noqa: ARG002 (the interface's signature)
         tools: list[dict[str, Any]] | None = None,  # noqa: ARG002
         dynamic_system: str | None = None,
     ) -> LLMResponse:
         self.memory.append(dynamic_system or "")
+        self.last_messages.append(str(messages[-1].content))
         answer = self._answers.pop(0) if self._answers else "Done."
         if isinstance(answer, ToolCall):
             return LLMResponse(content="", stop_reason="tool_use", tool_calls=[answer])
@@ -55,6 +57,17 @@ class _FactModel(BaseLLMClient):
         node = {"name": "home", "role": "preference", "dense": "The user lives in Pune."}
         call = ToolCall(id="c1", name="extract_memory_nodes", input={"nodes": [node]})
         return LLMResponse(content="", stop_reason="tool_use", tool_calls=[call])
+
+
+class _Reader(_FactModel):
+    """The same model, which keeps what it was told."""
+
+    def __init__(self) -> None:
+        self.told = ""
+
+    def generate(self, *args: Any, **kwargs: Any) -> LLMResponse:
+        self.told = kwargs["system_prompt"]
+        return super().generate(*args, **kwargs)
 
 
 def _fact_jobs() -> list[dict[str, Any]]:
@@ -108,6 +121,99 @@ def test_text_that_the_user_did_not_type_is_not_read_for_facts(
     session.chat(message, surface=surface)
 
     assert _fact_jobs() == []
+
+
+def test_a_reminder_is_not_taken_for_a_fact(isolated_hachi_home: Path, boot: BootSession) -> None:
+    """BB-834: a later chat deleted the fact, and the reminder still came."""
+    save_permission_tier("guided", [str(isolated_hachi_home)])
+    session = boot()
+    plants = {"name": "Plants", "task": "Water them.", "kind": "cron", "cron": "0 7 * * *"}
+    session.loop.llm_client = _Scripted(
+        ToolCall(id="t1", name="use_tools", input={"group": "schedule"}),
+        ToolCall(id="t2", name="create_schedule", input=plants),
+        "I'll remind you.",
+        "Good morning.",
+    )
+    told = {}
+
+    session.chat("Remind me every day at 7 to water the plants.")
+    session.chat("Hello, I live in Pune.")
+    for job in _fact_jobs():
+        reader = _Reader()
+        handle_extract_fact(**job, _llm_client_factory=lambda reader=reader: reader)
+        told[job["text"]] = "reminder" in reader.told
+
+    assert told == {
+        "Remind me every day at 7 to water the plants.": True,
+        "Hello, I live in Pune.": False,
+    }
+
+
+def test_a_reminder_that_was_refused_is_not_called_set(session: AgentSession) -> None:
+    """BB-855: the date was then neither in the calendar nor in the memory."""
+    visa = {"name": "Visa", "task": "Renew it.", "kind": "once", "run_at": "2020-03-01T09:00:00"}
+    session.loop.llm_client = _Scripted(
+        ToolCall(id="t1", name="use_tools", input={"group": "schedule"}),
+        ToolCall(id="t2", name="create_schedule", input=visa),
+        "I couldn't set it.",
+    )
+
+    session.chat("My visa ends on 1 March 2027. Remind me.")
+    [job] = _fact_jobs()
+    reader = _Reader()
+    handle_extract_fact(**job, _llm_client_factory=lambda: reader)
+
+    assert "reminder" not in reader.told
+
+
+def test_a_fact_that_was_saved_twice_is_forgotten_at_once(session: AgentSession) -> None:
+    """BB-836: a tool saved it, then the background, and the person thought it was gone."""
+    fact = {"content": "User lives in Pune now.", "category": "preference"}
+    session.loop.llm_client = _Scripted(
+        ToolCall(id="t1", name="core_save_memory", input={"facts": [fact]}), "Saved."
+    )
+    session.chat("I live in Pune, and I like tea.")
+    [job] = _fact_jobs()
+    handle_extract_fact(**job, _llm_client_factory=_FactModel)
+    search = ToolCall(id="t2", name="core_search_memory", input={"query": "Pune"})
+    found = str(session.loop.registry.execute(search))
+    fact_id = found.split("core_memory:")[1].split(")")[0]
+    assert found.count("Pune") == 2
+
+    forget = ToolCall(id="t3", name="core_delete_memory", input={"fact_id": fact_id})
+    session.loop.llm_client = _Scripted(forget)
+    session.chat("Please forget that.")
+
+    assert "Pune" not in "".join(
+        path.read_text(encoding="utf-8") for path in get_hachi_paths().memory_dir.rglob("*.og")
+    )
+
+
+def test_the_rest_of_a_forgotten_fact_can_be_saved_again(session: AgentSession) -> None:
+    """BB-860: "allergic to nuts and bees" went as a whole when only the bees should go."""
+    both = {"content": "User is allergic to nuts and to bee stings.", "category": "health"}
+    session.loop.llm_client = _Scripted(
+        ToolCall(id="t1", name="core_save_memory", input={"facts": [both]}), "Saved."
+    )
+    session.chat("I am allergic to nuts and to bee stings.")
+    search = ToolCall(id="t2", name="core_search_memory", input={"query": "allergic"})
+    fact_id = str(session.loop.registry.execute(search)).split("(ID: ")[1].split(")")[0]
+
+    rest = {"content": "User is allergic to nuts.", "category": "health"}
+    model = _Scripted(
+        ToolCall(id="t3", name="core_delete_memory", input={"fact_id": fact_id}),
+        ToolCall(id="t4", name="core_save_memory", input={"facts": [rest]}),
+        "Done.",
+    )
+    session.loop.llm_client = model
+    session.chat("Please forget that I am allergic to bee stings.")
+
+    [answer] = [text for text in model.last_messages if "has been removed" in text]
+    assert "It said: User is allergic to nuts and to bee stings." in answer
+    assert "save the rest again" in answer
+    found = str(session.loop.registry.execute(search))
+    assert "allergic to nuts" in found
+    assert "bee" not in found
 
 
 def test_a_fact_names_the_conversation_it_came_from(session: AgentSession) -> None:

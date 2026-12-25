@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from hachi.core.storage._file_spool import FileTooLargeError
     from hachi.core.storage._file_text import (
         DamagedFileError,
+        MissingReaderError,
         UnreadableFileError,
         decode_text,
         describe_readable_files,
@@ -57,7 +58,6 @@ if TYPE_CHECKING:
     from hachi.core.storage._full_text import (
         FTS_TOKENIZER,
         find_excerpt,
-        find_words,
         match_any_word,
         read_words,
         split_unspaced,
@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.storage._live_marks import LiveMarks
     from hachi.core.storage._migrations import apply_migrations
+    from hachi.core.storage._word_forms import find_words, holds_most
 
 _EXPORTS = {
     "ChecksumError": "_atomic_io",
@@ -87,6 +88,7 @@ _EXPORTS = {
     "describe_readable_files": "_file_text",
     "extract_text": "_file_text",
     "is_document": "_file_text",
+    "MissingReaderError": "_file_text",
     "is_picture": "_file_text",
     "read_lines": "_file_text",
     "resolve_media_type": "_file_text",
@@ -103,7 +105,8 @@ _EXPORTS = {
     "find_extractor": "_files",
     "FTS_TOKENIZER": "_full_text",
     "find_excerpt": "_full_text",
-    "find_words": "_full_text",
+    "find_words": "_word_forms",
+    "holds_most": "_word_forms",
     "match_any_word": "_full_text",
     "read_words": "_full_text",
     "split_unspaced": "_full_text",
@@ -124,6 +127,7 @@ __all__ = [
     "FileTooLargeError",
     "LiveMarks",
     "LocalStorageProvider",
+    "MissingReaderError",
     "NoOpScanner",
     "NotWritableError",
     "ScanResult",
@@ -143,6 +147,7 @@ __all__ = [
     "find_excerpt",
     "find_extractor",
     "find_words",
+    "holds_most",
     "is_damage",
     "is_damaged_database",
     "is_document",

@@ -6,6 +6,12 @@ import shlex
 import sys
 from pathlib import Path
 
+# What a tool adds for the model, which otherwise tries to install the part (BB-776).
+ONLY_THE_USER_INSTALLS = (
+    "Only the user can install it, and not with your tools. Tell them how, or offer something "
+    "that works without it."
+)
+
 
 def install_command(extra: str, environment: Path | None = None) -> str:
     """Return the command that adds one of Hachi's extras to this installation.

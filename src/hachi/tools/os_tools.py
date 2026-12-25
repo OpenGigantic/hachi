@@ -20,10 +20,23 @@ from typing import Any
 from hachi.core.agent import ToolRegistry, take_time
 from hachi.core.errors import HachiError
 from hachi.core.llm import repair_text
-from hachi.core.security import command_words, run_contained
+from hachi.core.security import (
+    InteractivePermissionGate,
+    PermissionGate,
+    command_words,
+    run_contained,
+)
+from hachi.core.storage import CheckpointManager
+from hachi.tools._file_editing import (
+    EDIT_FILE_SCHEMA,
+    EditError,
+    RepeatedPassages,
+    describe_edit,
+)
 from hachi.tools._file_labels import label_terminal_output
 from hachi.tools._file_reading import (
     READ_FILE_SCHEMA,
+    find_refusal,
     is_utf_8,
     read_labeled_file,
     read_text,
@@ -32,14 +45,20 @@ from hachi.tools._file_reading import (
 from hachi.tools._folder_commands import format_listing, run_native
 from hachi.tools._native_commands import (
     NativeCommandError,
+    explain_missing_program,
     find_mistake,
     is_native,
     program_name,
     resolve_operand,
 )
+from hachi.tools._text_formats import find_format_problem
 
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
 _SHOWN_NAME_CHARS = 80
+_TOO_LARGE_TO_WRITE = (
+    "Permission Denied: Content exceeds configured max_file_size_mb. "
+    "Split the file or increase the limit in device-permissions.og."
+)
 
 
 class UnusableNameError(HachiError):
@@ -120,13 +139,17 @@ def _raw_write_file(path: str, content: str) -> str:
         target = _normalize_user_path(path)
         if target.exists() and not target.is_file():
             return f"Error: '{target}' is not a regular file."
+        if problem := find_format_problem(target):
+            return f"Error: {problem}"
         target.parent.mkdir(parents=True, exist_ok=True)
         is_converted = target.is_file() and not is_utf_8(target)
 
         with open(target, "w", encoding="utf-8") as f:
             f.write(content)
         note = " It had another encoding before, and is saved as UTF-8 now." if is_converted else ""
-        return f"Successfully wrote {len(content)} characters to '{target}'.{note}"
+        count = content.count("\n") + (content[-1:] not in {"", "\n"})
+        size = f"{len(content)} characters in {count} {'line' if count == 1 else 'lines'}"
+        return f"Successfully wrote {size} to '{target}'.{note}"
     except Exception as e:
         return f"Error writing file: {str(e)}"
 
@@ -185,6 +208,8 @@ def _raw_run_terminal_command(
 
     except NativeCommandError as e:
         return f"Error: {e}"
+    except FileNotFoundError as e:
+        return f"Error: {explain_missing_program(str(e.filename), target_cwd)}"
     except Exception as e:
         return f"Error executing command: {str(e)}"
 
@@ -255,35 +280,10 @@ def _make_guarded_read_file(gate: Any) -> Callable[..., str]:
             normalized = _normalize_user_path(path)
         except UnusableNameError as exc:
             return f"Error: {exc}"
-        result = gate.check_path(str(normalized), "read")
-        if not result.allowed:
-            return f"Permission Denied: {result.reason}"
-
-        # Fail CLOSED on the size check. If we cannot determine the
-        # file size (e.g. a broken stat), refuse the read rather than swallowing the
-        # error and proceeding with an unbounded read.
-        #
-        # `exists()` and `is_file()` are themselves stat() calls, so they belong INSIDE
-        # the try: with the guard clause outside it, a broken stat raised OSError out of
-        # the tool instead of refusing, and the fail-closed path was unreachable. The
-        # tool must never propagate an exception for an unverifiable file.
-        target = normalized
-        try:
-            if target.exists() and target.is_file():
-                file_size = target.stat().st_size
-                if file_size > gate.max_file_size_bytes:
-                    return (
-                        "Permission Denied: File exceeds configured max_file_size_mb. "
-                        "Update device-permissions.og to raise the limit."
-                    )
-        except Exception as exc:
-            return (
-                f"Permission Denied: Cannot determine file size for '{target}': {exc}. "
-                "Read refused to avoid loading an unverified file."
-            )
-
-        if target.is_file():
-            return read_labeled_file(target, offset, limit)
+        if (refusal := find_refusal(gate, normalized)) is not None:
+            return refusal
+        if normalized.is_file():
+            return read_labeled_file(normalized, offset, limit)
         return _raw_read_file(str(normalized))
 
     return guarded_read_file
@@ -298,33 +298,85 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[...
         except UnusableNameError as exc:
             return f"Error: {exc}"
         content = repair_text(content)
-        result = gate.check_path(str(normalized), "write")
-        if not result.allowed:
-            return f"Permission Denied: {result.reason}"
+        if (refusal := find_write_refusal(gate, normalized)) is not None:
+            return refusal
         content_bytes = len(content.encode("utf-8"))
         if content_bytes > gate.max_file_size_bytes:
-            return (
-                "Permission Denied: Content exceeds configured max_file_size_mb. "
-                "Split the file or increase the limit in device-permissions.og."
-            )
-        if normalized.exists() and not normalized.is_file():
-            return f"Error: '{normalized}' is not a regular file."
-        # Snapshot the pre-write state so the user can rollback this change.
-        # A failed checkpoint must NOT be silently ignored. If we cannot
-        # take a snapshot, we refuse the destructive write so that rollback remains
-        # possible.  Only skip the snapshot when checkpoints is None (not registered).
-        if checkpoints is not None:
-            try:
-                checkpoints.snapshot(normalized, label="write_file")
-            except Exception as exc:
-                return (
-                    f"Write aborted: Could not create a rollback checkpoint for '{normalized}': "
-                    f"{exc}. The file has NOT been modified. "
-                    "Resolve the checkpoint storage issue and retry."
-                )
-        return _raw_write_file(str(normalized), content)
+            return _TOO_LARGE_TO_WRITE
+        failure = take_snapshot(checkpoints, normalized, "write_file")
+        return failure or _raw_write_file(str(normalized), content)
 
     return guarded_write_file
+
+
+def find_write_refusal(
+    gate: PermissionGate | InteractivePermissionGate, target: Path
+) -> str | None:
+    """Return why no text may be written to *target*, or None if it may."""
+    result = gate.check_path(str(target), "write")
+    if not result.allowed:
+        return f"Permission Denied: {result.reason}"
+    if target.exists() and not target.is_file():
+        return f"Error: '{target}' is not a regular file."
+    problem = find_format_problem(target)
+    return f"Error: {problem}" if problem else None
+
+
+def take_snapshot(checkpoints: CheckpointManager | None, path: Path, label: str) -> str | None:
+    """Keep the file as it is before a tool changes it, or return why that failed.
+
+    A failed checkpoint must NOT be silently ignored. If we cannot take a snapshot, we refuse
+    the destructive write so that rollback remains possible. Only skip the snapshot when
+    checkpoints is None (not registered).
+    """
+    if checkpoints is None:
+        return None
+    try:
+        checkpoints.snapshot(path, label=label)
+    except Exception as exc:
+        return (
+            f"Write aborted: Could not create a rollback checkpoint for '{path}': "
+            f"{exc}. The file has NOT been modified. "
+            "Resolve the checkpoint storage issue and retry."
+        )
+    return None
+
+
+def _make_edit_file(
+    gate: PermissionGate | InteractivePermissionGate | None, checkpoints: CheckpointManager | None
+) -> Callable[..., str]:
+    """Create an edit_file tool with the checks of write_file, or without them if no gate is given.
+
+    Its answers never quote the file, because they don't count as text from outside.
+    """
+    repeated = RepeatedPassages()
+
+    def edit_file(path: str, old_text: str, new_text: str, *, replace_all: object = False) -> str:
+        try:
+            target = _normalize_user_path(path)
+            verdict = gate.check_path(str(target), "write") if gate else None
+            if verdict is not None and not verdict.allowed:
+                return f"Permission Denied: {verdict.reason}"
+            if not target.is_file():
+                what = "is not a regular file" if target.exists() else "does not exist"
+                return f"Error: '{target}' {what}."
+            everywhere = str(replace_all).lower() == "true"  # A model may send it as text.
+            text, places = repeated.replace(
+                target, repair_text(old_text), repair_text(new_text), everywhere=everywhere
+            )
+            data = text.encode("utf-8")
+            if gate and len(data) > gate.max_file_size_bytes:
+                return _TOO_LARGE_TO_WRITE
+            failure = take_snapshot(checkpoints, target, "edit_file")
+            if failure is None:
+                target.write_bytes(data)
+        except (UnusableNameError, EditError) as exc:
+            return f"Error: {exc}"
+        except OSError as exc:
+            return f"Error editing file: {exc}"
+        return failure or f"{describe_edit(old_text, new_text, places)} in '{target}'."
+
+    return edit_file
 
 
 def _make_rollback_changes(checkpoints: Any) -> Callable[..., str]:
@@ -439,7 +491,8 @@ def _make_guarded_run_shell_script(gate: Any) -> Callable[..., str]:
 WRITE_FILE_SCHEMA = {
     "name": "write_file",
     "description": "Write string content to a local file. Will overwrite the file if it already "
-    "exists, and will create parent directories if needed.",
+    "exists, and will create parent directories if needed. It can't make .docx, .pdf, or .xlsx "
+    "files, so write .html or .csv instead.",
     "input_schema": {
         "type": "object",
         "properties": {
@@ -523,8 +576,8 @@ def register_os_tools(
     Args:
         registry: The tool registry to register into.
         gate: Optional PermissionGate loaded from device-permissions.og.
-        checkpoints: Optional checkpoint store. If given, write_file snapshots files
-            before changing them and the rollback_changes tool is registered.
+        checkpoints: Optional checkpoint store. If given, write_file and edit_file snapshot
+            files before changing them and the rollback_changes tool is registered.
     """
     if gate:
         registry.register(READ_FILE_SCHEMA, _make_guarded_read_file(gate))
@@ -537,5 +590,6 @@ def register_os_tools(
         registry.register(RUN_TERMINAL_COMMAND_SCHEMA, _raw_run_terminal_command)
         registry.register(RUN_SHELL_SCRIPT_SCHEMA, _raw_run_shell_script)
 
+    registry.register(EDIT_FILE_SCHEMA, _make_edit_file(gate, checkpoints))
     if checkpoints is not None:
         registry.register(ROLLBACK_CHANGES_SCHEMA, _make_rollback_changes(checkpoints))

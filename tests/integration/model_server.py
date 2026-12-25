@@ -19,6 +19,7 @@ DECLINED = {"type": "refusal", "category": "cyber", "explanation": "It could ena
 # What a filter in front of the model says when it stops a request.
 FILTERED = {"message": "The prompt was filtered.", "code": "content_filter", "param": "prompt"}
 NO_TOOLS = "registry.ollama.ai/library/gemma:2b does not support tools"
+NO_PICTURES = "body.messages.2.user.content : Input should be a valid string"
 
 # Every variable that could point a model call at another provider.
 DECOY_KEYS = (
@@ -32,6 +33,9 @@ DECOY_KEYS = (
 )
 
 
+Raw = tuple[int, dict[str, str], str | list[bytes]]
+
+
 class ModelServer(ThreadingHTTPServer):
     """Speaks both model protocols, and keeps each request that reaches it."""
 
@@ -40,6 +44,11 @@ class ModelServer(ThreadingHTTPServer):
         self.requests: list[dict[str, Any]] = []
         self.supports_tools = True
         self.refuses_tools = False
+        # A text whose requests it refuses, as a provider does with a picture.
+        self.refuses = ""
+        # How many of them a request may have, and how it answers one with more.
+        self.takes = 0
+        self.refusal = (400, json.dumps({"error": {"message": NO_PICTURES}}))
         self.fails_extraction = False
         self.missing_models: set[str] = set()
         # A text whose requests get only the first half of an answer.
@@ -53,7 +62,9 @@ class ModelServer(ThreadingHTTPServer):
         self.answer = "Noted."
         # The status, headers, and body that it sends instead of any answer. The parts of a
         # body in several parts arrive one by one.
-        self.raw: tuple[int, dict[str, str], str | list[bytes]] | None = None
+        self.raw: Raw | None = None
+        # Returns the same for one request, or None to answer it as usual.
+        self.scripted: Callable[[dict[str, Any]], Raw | None] = lambda request: None
         self.title = "A short text"
         self.facts = NODES
         # The tool calls it makes, one in each of its next replies to a chat.
@@ -105,17 +116,16 @@ class ModelHandler(BaseHTTPRequestHandler):
             return
         extracts = "extract_memory_nodes" in body
         key = self.headers.get("x-api-key") or self.headers.get("Authorization", "")
-        self.server.keep(
-            {
-                "model": request["model"],
-                "key": key.removeprefix("Bearer "),
-                "tenant": self.headers.get("X-Tenant"),
-                "stream": bool(request.get("stream")),
-                "body": body,
-            }
-        )
-        if self.server.raw:
-            self._send_raw(*self.server.raw)
+        kept = {
+            "model": request["model"],
+            "key": key.removeprefix("Bearer "),
+            "tenant": self.headers.get("X-Tenant"),
+            "stream": bool(request.get("stream")),
+            "body": body,
+        }
+        self.server.keep(kept)
+        if raw := self.server.raw or self.server.scripted(kept):
+            self._send_raw(*raw)
         elif self.server.cuts_off and self.server.cuts_off in body:
             answer = self._openai_reply(request, extracts).encode()
             self.send_response(200)
@@ -128,6 +138,8 @@ class ModelHandler(BaseHTTPRequestHandler):
             self._send(404, json.dumps({"error": {"message": "There is no such model."}}))
         elif extracts and self.server.refuses_tools:
             self._send(400, json.dumps({"error": {"message": NO_TOOLS}}))
+        elif self.server.refuses and body.count(self.server.refuses) > self.server.takes:
+            self._send(*self.server.refusal)
         elif self.server.has_filter and self._declines(request):
             self._send(400, json.dumps({"error": FILTERED}))
         elif self.path.endswith("/messages"):

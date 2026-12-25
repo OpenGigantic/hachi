@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 
+from hachi.cli.commands._refused_saves import end_with_reason
 from hachi.cli.commands.gateway import (
     _SERVE_DEFAULT_HOST,
     _SERVE_DEFAULT_NO_FRONTEND,
@@ -35,6 +36,7 @@ from hachi.core.config import (
 from hachi.core.security import (
     CredentialVault,
     GrantError,
+    KeyStoreError,
     add_folder,
     lock_permissions,
     require_one_item,
@@ -349,7 +351,10 @@ def _add_to_field(permissions_file: Path, field: str, resolved: str, console: Co
 def reauth() -> None:
     """Clear stored API credentials (like Slack/Notion tokens) so you can update them."""
     vault = CredentialVault()
-    deleted = vault.clear_all()
+    try:
+        deleted = vault.clear_all()
+    except KeyStoreError as exc:
+        end_with_reason(console, "Hachi couldn't clear every store.", exc)
     if deleted > 0:
         console.print(
             Panel(

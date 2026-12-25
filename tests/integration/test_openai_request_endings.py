@@ -43,6 +43,7 @@ class _Step:
     finish: str = "stop"
     status: int = 200
     holds: bool = False  # Send the text, and then nothing until the test ends.
+    retry_after: str = ""
 
 
 @dataclass
@@ -62,6 +63,8 @@ def _server(script: _Script) -> ThreadingHTTPServer:
             step = script.steps[min(script.asked, len(script.steps) - 1)]
             script.asked += 1
             self.send_response(step.status)
+            if step.retry_after:
+                self.send_header("Retry-After", step.retry_after)
             self.end_headers()
             if step.status != 200:
                 self.wfile.write(b'{"error": {"message": "credit balance is too low"}}')
@@ -90,7 +93,9 @@ def _server(script: _Script) -> ThreadingHTTPServer:
 
 
 @pytest.fixture
-def script(isolated_hachi_home: Path) -> Iterator[_Script]:
+def script(isolated_hachi_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Script]:
+    # A hundredth of the usual waits, or a refused call is repeated for a minute (BB-778).
+    monkeypatch.setattr("hachi.core.agent._loop._LLM_RETRY_BASE_DELAY", 0.01)
     script = _Script()
     server = _server(script)
     thread = threading.Thread(target=server.serve_forever)
@@ -168,6 +173,26 @@ def test_a_client_does_not_repeat_by_itself_what_used_a_tool(
 
     assert (tmp_path / "a.txt").exists()
     assert response.status_code == 429
+    assert response.headers["x-should-retry"] == "false"
+
+
+@pytest.mark.parametrize(("status", "retry_after"), [(429, ""), (503, "0.01"), (503, "")])
+@_BOTH_MODES
+def test_a_client_does_not_repeat_by_itself_a_wait_that_hachi_gave_up(
+    script: _Script,
+    gateway: Gateway,
+    monkeypatch: pytest.MonkeyPatch,
+    stream: bool,
+    status: int,
+    retry_after: str,
+) -> None:
+    """BB-788: an OpenAI client waited for the provider all over again, twice."""
+    monkeypatch.setattr("hachi.core.agent._loop._LLM_RETRY_BASE_DELAY", 0.001)
+    script.steps = [_Step(status=status, retry_after=retry_after) for _ in range(12)]
+
+    response = _post(gateway, stream)
+
+    assert response.status_code == status
     assert response.headers["x-should-retry"] == "false"
 
 

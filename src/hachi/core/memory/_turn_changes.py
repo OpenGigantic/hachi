@@ -17,17 +17,19 @@ if TYPE_CHECKING:
 
 @dataclass(slots=True)
 class MemoryChanges:
-    """The facts that one turn saved and forgot.
+    """The facts that one turn saved and forgot, and what it left to the calendar.
 
     Attributes:
         saved: The ids of the facts that a tool saved.
         added: Those of them that the memory didn't have before.
         has_forgotten: Whether a tool made Hachi forget something.
+        has_reminder: Whether a tool set or canceled a reminder.
     """
 
     saved: list[str] = field(default_factory=list)
     added: list[str] = field(default_factory=list)
     has_forgotten: bool = False
+    has_reminder: bool = False
 
 
 _current: ContextVar[MemoryChanges | None] = ContextVar("hachi.memory_changes", default=None)
@@ -73,3 +75,10 @@ def note_forgotten_fact() -> None:
     changes = _current.get()
     if changes is not None:
         changes.has_forgotten = True
+
+
+def note_reminder() -> None:
+    """Note that this turn set or canceled a reminder, which then is no fact to save."""
+    changes = _current.get()
+    if changes is not None:
+        changes.has_reminder = True

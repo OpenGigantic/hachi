@@ -203,8 +203,11 @@ def memory_forget(
             forgotten = forget_fact(stores, fact_id, erase=erase)
 
     if as_json:
-        ok = forgotten is not None
-        print(json.dumps({"deleted": ok, "id": fact_id, "collection": from_}))
+        found: dict[str, object] = {"deleted": forgotten is not None}
+        found |= {"id": fact_id, "collection": from_}
+        if forgotten and (still_saved := {**forgotten.same, **forgotten.left}):
+            found["still_saved"] = still_saved
+        print(json.dumps(found))
         return
 
     if forgotten is None:
@@ -213,6 +216,12 @@ def memory_forget(
     console.print(
         f"[green]Deleted[/green] {escape(fact_id)} from [dim]{from_}[/dim]", soft_wrap=True
     )
+    for text in forgotten.copies:
+        console.print(f"This fact said the same and is gone too: {escape(text)}", soft_wrap=True)
+    if still_saved := {**forgotten.same, **forgotten.left}:
+        console.print("These facts are still saved. Forget each one that also says it:")
+        for name, text in still_saved.items():
+            console.print(f"  {escape(f'{name}: {text}')}", soft_wrap=True)
     if forgotten.kept:
         console.print(
             f"Hachi no longer uses the {forgotten.kept} message(s) that say it, but you can"

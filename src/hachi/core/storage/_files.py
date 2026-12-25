@@ -342,6 +342,8 @@ def _build_extractor_chain() -> list[ContentExtractor]:
     try:
         import openpyxl  # noqa: PLC0415
 
+        from hachi.core.storage._file_text import write_cell
+
         class _XlsxExtractor:
             def supports(self, media_type: str) -> bool:
                 base = media_type.split(";")[0].strip().lower()
@@ -356,7 +358,7 @@ def _build_extractor_chain() -> list[ContentExtractor]:
                 for ws in wb.worksheets:
                     lines.append(f"# Sheet: {ws.title}")
                     for row in ws.iter_rows(values_only=True):
-                        lines.append("\t".join("" if v is None else str(v) for v in row))
+                        lines.append("\t".join(write_cell(value) for value in row))
                 return "\n".join(lines)
 
         chain.append(_XlsxExtractor())

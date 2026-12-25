@@ -482,3 +482,60 @@ def test_a_file_that_can_only_be_written_is_written(desk: Path) -> None:
     (desk / "a.txt").chmod(0o600)
     assert "Successfully" in str(answer)
     assert (desk / "a.txt").read_text(encoding="utf-8") == "new"
+
+
+@pytest.mark.parametrize(
+    ("command", "way_out", "is_calculation"),
+    [
+        ("cd old && python3 -m unittest", "Give the folder as cwd", False),
+        ("cd 'my notes'; sort a.txt", "Give the folder as cwd", True),
+        ("make test 2>&1", "Leave out 2>&1", False),
+        ("make test 2> /dev/null", "Leave out 2>", False),
+        ("sort a.txt 2>/dev/null | head", "query_file", True),
+        ("cd old && make && make test", "single executable", False),
+    ],
+)
+def test_a_refused_shell_command_names_the_way_out(
+    desk: Path, command: str, way_out: str, is_calculation: bool
+) -> None:
+    """BB-847: such a command was refused with advice about calculations, or with none."""
+    answer = _run(desk, command)
+
+    assert "Shell operators are not allowed" in answer
+    assert way_out in answer
+    assert ("query_file" in answer) is is_calculation
+
+
+@pytest.mark.skipif(os.name == "nt", reason="A program has another form on Windows.")
+@pytest.mark.parametrize(("name", "other"), [("python", "python3"), ("pip3", "pip")])
+def test_a_program_under_another_name_is_named(
+    desk: Path, monkeypatch: pytest.MonkeyPatch, name: str, other: str
+) -> None:
+    """BB-847: a Mac has python3 and no python, and each coding chat ran into that."""
+    programs = desk.parent / "bin"
+    programs.mkdir()
+    (programs / other).write_text("#!/bin/sh\n", "utf-8")
+    (programs / other).chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs))
+
+    answer = _run(desk, f"{name} --version")
+
+    assert f"There is no program '{name}' on this computer" in answer
+    assert f"Use {other}." in answer
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows reads no first line.")
+def test_a_script_that_nothing_can_run_is_explained(desk: Path) -> None:
+    script = desk / "check"
+    script.write_text("#!/nowhere/python\n", "utf-8")
+    script.chmod(0o755)
+
+    assert "The program in the first line of './check'" in _run(desk, "./check")
+
+
+def test_a_missing_program_is_named(desk: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(desk))
+
+    answer = _run(desk, "pandoc a.md")
+
+    assert answer.startswith("Error: There is no program 'pandoc' on this computer.")
