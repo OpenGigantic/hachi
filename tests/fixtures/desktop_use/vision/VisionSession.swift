@@ -26,6 +26,13 @@ struct WindowRect: Codable, Equatable {
     let width: Double
     let height: Double
 
+    init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
     init(cgRect: CGRect) {
         self.x = Double(cgRect.origin.x)
         self.y = Double(cgRect.origin.y)
@@ -128,6 +135,8 @@ struct VisionObservationRecord {
     let imageHeight: Int
     let imageBytes: Int
     let windowBounds: WindowRect
+    let fenceBounds: WindowRect
+    let isCropped: Bool
     let backingScale: Double
     let captureScale: Double
     let maxDimension: Int?
@@ -570,6 +579,8 @@ final class VisionDesktopSession {
             imageHeight: frame.image.height,
             imageBytes: encoded.byteCount,
             windowBounds: bounds,
+            fenceBounds: bounds,
+            isCropped: false,
             backingScale: backingScale,
             captureScale: scale,
             maxDimension: maxDimension,
@@ -678,6 +689,8 @@ final class VisionDesktopSession {
             imageHeight: frame.image.height,
             imageBytes: encoded.byteCount,
             windowBounds: bounds,
+            fenceBounds: bounds,
+            isCropped: false,
             backingScale: backingScale,
             captureScale: scale,
             maxDimension: maxDimension,
@@ -711,7 +724,7 @@ final class VisionDesktopSession {
         if obs.scope == .display {
             let targetID = obs.displayID ?? CGMainDisplayID()
             guard let liveDisplay = listActiveDisplays().first(where: { $0.displayId == targetID }),
-                  liveDisplay.bounds == obs.windowBounds,
+                  liveDisplay.bounds == obs.fenceBounds,
                   abs(liveDisplay.backingScale - obs.backingScale) <= 0.001
             else {
                 frameGeneration &+= 1
@@ -725,7 +738,7 @@ final class VisionDesktopSession {
             throw VisionRefusal.wrongWindow
         }
         let liveBounds = WindowRect(cgRect: liveRect)
-        if liveBounds != obs.windowBounds || abs(currentBackingScale() - obs.backingScale) > 0.001 {
+        if liveBounds != obs.fenceBounds || abs(currentBackingScale() - obs.backingScale) > 0.001 {
             frameGeneration &+= 1
             throw VisionRefusal.staleObservation
         }
@@ -793,7 +806,8 @@ final class VisionDesktopSession {
         let (preDispatchFrame, activeWarmStream) = try await grabPreDispatchFrame(for: obs)
         let cx = Int(pixelX.rounded())
         let cy = Int(pixelY.rounded())
-        if let beforePatch = extractPatch(from: obs.image, centerX: cx, centerY: cy, radius: 18),
+        if !obs.isCropped,
+           let beforePatch = extractPatch(from: obs.image, centerX: cx, centerY: cy, radius: 18),
            let livePatch = extractPatch(from: preDispatchFrame.image, centerX: cx, centerY: cy, radius: 18)
         {
             let diff = normalizedMeanAbsDiff(beforePatch, livePatch)
@@ -973,10 +987,237 @@ final class VisionDesktopSession {
         return Double(finished - started) / 1_000_000.0
     }
 
+    /// Launches or activates an approved macOS app by display name or bundle ID and switches target.
+    func launchApp(appNameOrBundleID: String) async throws -> WindowSummary {
+        let query = appNameOrBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            throw VisionRefusal.invalidRequest
+        }
+        // Check if already running with a visible layer-0 window first.
+        let existing = listVisibleAppWindows(ownerContains: query)
+        if let first = existing.first {
+            try await switchTarget(pid: first.pid, windowID: CGWindowID(first.windowId))
+            return first
+        }
+        let appURL = try resolveApplicationURL(query: query)
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        config.addsToRecentItems = false
+        let running = try await NSWorkspace.shared.openApplication(at: appURL, configuration: config)
+        let launchedPID = running.processIdentifier
+        let deadline = DispatchTime.now().uptimeNanoseconds + 6_000_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline {
+            if let win = listVisibleAppWindows(ownerContains: nil).first(where: { $0.pid == launchedPID }) {
+                try await switchTarget(pid: win.pid, windowID: CGWindowID(win.windowId))
+                return win
+            }
+            try await Task.sleep(nanoseconds: 40_000_000)
+        }
+        throw VisionRefusal.wrongWindow
+    }
+
+    /// Captures a high-resolution native Retina crop of a sub-region in the active observation.
+    /// Returns a fresh one-use observation whose `windowBounds` equals the cropped desktop rect
+    /// so clicking `(px, py)` inside the crop maps directly to exact Quartz desktop points.
+    func inspectRegion(
+        observationID: UUID?,
+        x: Double,
+        y: Double,
+        width: Double,
+        height: Double,
+        imageFormat: ImageFormat = .jpeg,
+        jpegQuality: Double = 0.85
+    ) async throws -> VisionObservationRecord {
+        try ensureCapturePermission()
+        guard width >= 16, height >= 16 else {
+            throw VisionRefusal.invalidRequest
+        }
+        guard let base = activeObservation else {
+            throw VisionRefusal.staleObservation
+        }
+        if let expectedID = observationID, base.id != expectedID {
+            throw VisionRefusal.staleObservation
+        }
+        let clampedX = max(0.0, min(x, Double(base.imageWidth - 1)))
+        let clampedY = max(0.0, min(y, Double(base.imageHeight - 1)))
+        let clampedW = max(16.0, min(width, Double(base.imageWidth) - clampedX))
+        let clampedH = max(16.0, min(height, Double(base.imageHeight) - clampedY))
+
+        let normX = clampedX / Double(base.imageWidth)
+        let normY = clampedY / Double(base.imageHeight)
+        let normW = clampedW / Double(base.imageWidth)
+        let normH = clampedH / Double(base.imageHeight)
+
+        let fullFrame: CapturedFrame
+        if base.scope == .display {
+            let targetID = base.displayID ?? CGMainDisplayID()
+            let (display, filter) = try await makeDisplayFilter(displayID: targetID)
+            captureSequence &+= 1
+            fullFrame = try await captureOnDemand(
+                filter: filter,
+                logicalSize: display.frame.size,
+                captureScale: base.backingScale,
+                sequence: captureSequence,
+                maxDimension: nil,
+                ignoreWindowShadows: false
+            )
+        } else {
+            try ensureFrontmost()
+            let win = try await resolveSCWindow()
+            captureSequence &+= 1
+            fullFrame = try await captureOnDemand(
+                window: win,
+                captureScale: base.backingScale,
+                sequence: captureSequence,
+                maxDimension: nil
+            )
+        }
+
+        let cropRect = CGRect(
+            x: (normX * Double(fullFrame.image.width)).rounded(.down),
+            y: (normY * Double(fullFrame.image.height)).rounded(.down),
+            width: max(16.0, (normW * Double(fullFrame.image.width)).rounded()),
+            height: max(16.0, (normH * Double(fullFrame.image.height)).rounded())
+        ).intersection(CGRect(x: 0, y: 0, width: fullFrame.image.width, height: fullFrame.image.height))
+        guard !cropRect.isEmpty, let cropped = fullFrame.image.cropping(to: cropRect) else {
+            throw VisionRefusal.invalidRequest
+        }
+
+        let cropDesktopBounds = WindowRect(
+            x: base.windowBounds.x + (cropRect.origin.x / Double(fullFrame.image.width)) * base.windowBounds.width,
+            y: base.windowBounds.y + (cropRect.origin.y / Double(fullFrame.image.height)) * base.windowBounds.height,
+            width: (cropRect.width / Double(fullFrame.image.width)) * base.windowBounds.width,
+            height: (cropRect.height / Double(fullFrame.image.height)) * base.windowBounds.height
+        )
+
+        let id = UUID()
+        let imageURL = scratchDir.appendingPathComponent("inspect_\(id.uuidString).\(imageFormat.fileExtension)")
+        let encoded = try writeImage(cropped, to: imageURL, format: imageFormat, jpegQuality: jpegQuality)
+        frameGeneration &+= 1
+        physicalMonitor.arm()
+
+        let record = VisionObservationRecord(
+            id: id,
+            frameGeneration: frameGeneration,
+            scope: base.scope,
+            displayID: base.displayID,
+            mode: .onDemand,
+            imageFormat: imageFormat,
+            image: cropped,
+            imageWidth: cropped.width,
+            imageHeight: cropped.height,
+            imageBytes: encoded.byteCount,
+            windowBounds: cropDesktopBounds,
+            fenceBounds: base.fenceBounds,
+            isCropped: true,
+            backingScale: base.backingScale,
+            captureScale: base.backingScale,
+            maxDimension: nil,
+            observedAtNs: DispatchTime.now().uptimeNanoseconds,
+            captureMs: fullFrame.captureDurationMs,
+            encodeMs: encoded.encodeMs,
+            imagePath: imageURL.path
+        )
+        activeObservation = record
+        return record
+    }
+
+    /// Waits for a warm-stream repaint (for short <=400 ms settles) or sleeps the requested
+    /// duration (for explicit >=500 ms waits on animated/loading UIs) while checking preemption.
+    func waitForSettle(timeoutMs: Int) async throws -> (changed: Bool, elapsedMs: Double) {
+        let clampedMs = min(max(timeoutMs, 50), 5_000)
+        let started = DispatchTime.now().uptimeNanoseconds
+        if physicalMonitor.isInterrupted {
+            activeObservation = nil
+            executor.releaseAll()
+            throw VisionRefusal.userInterrupted
+        }
+        if clampedMs < 500, let stream = warmStream, let current = try? stream.latestFrame() {
+            if (try? await stream.waitForFrame(afterSequence: current.sequence, timeoutMs: UInt64(clampedMs))) != nil {
+                if physicalMonitor.isInterrupted {
+                    activeObservation = nil
+                    executor.releaseAll()
+                    throw VisionRefusal.userInterrupted
+                }
+                let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000.0
+                return (true, elapsed)
+            }
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000.0
+            return (false, elapsed)
+        }
+        let beforeSeq = (try? warmStream?.latestFrame())?.sequence
+        let deadline = started + UInt64(clampedMs) * 1_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline {
+            if physicalMonitor.isInterrupted {
+                activeObservation = nil
+                executor.releaseAll()
+                throw VisionRefusal.userInterrupted
+            }
+            try await Task.sleep(nanoseconds: 40_000_000)
+        }
+        let afterSeq = (try? warmStream?.latestFrame())?.sequence
+        let changed = beforeSeq != nil && afterSeq != nil && afterSeq != beforeSeq
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000.0
+        return (changed, elapsed)
+    }
+
+    /// Dispatches a semantic macOS navigation shortcut mapped locally to physical keys.
+    func symbolicHotkey(observationID: UUID, name: String) async throws -> Double {
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let combo: String
+        switch key {
+        case "spotlight": combo = "cmd+space"
+        case "mission_control": combo = "ctrl+up"
+        case "app_windows": combo = "ctrl+down"
+        case "space_left": combo = "ctrl+left"
+        case "space_right": combo = "ctrl+right"
+        case "app_switcher": combo = "cmd+tab"
+        default: throw VisionRefusal.invalidRequest
+        }
+        return try await hotkey(observationID: observationID, combo: combo)
+    }
+
     func releaseInput() {
         executor.releaseAll()
         physicalMonitor.clearInterrupt()
     }
+}
+
+private func resolveApplicationURL(query: String) throws -> URL {
+    if query.hasPrefix("/") {
+        let direct = URL(fileURLWithPath: query)
+        if FileManager.default.fileExists(atPath: direct.path) {
+            return direct
+        }
+    }
+    if let byBundle = NSWorkspace.shared.urlForApplication(withBundleIdentifier: query) {
+        return byBundle
+    }
+    let cleanName = query.hasSuffix(".app") ? query : "\(query).app"
+    let searchRoots = [
+        "/System/Applications",
+        "/Applications",
+        "/System/Applications/Utilities",
+        (NSHomeDirectory() as NSString).appendingPathComponent("Applications"),
+    ]
+    for root in searchRoots {
+        let candidate = URL(fileURLWithPath: root).appendingPathComponent(cleanName)
+        if FileManager.default.fileExists(atPath: candidate.path) {
+            return candidate
+        }
+    }
+    // Case-insensitive scan of standard app roots for friendly names like "chrome" or "calculator".
+    let lower = query.lowercased()
+    for root in searchRoots {
+        if let entries = try? FileManager.default.contentsOfDirectory(atPath: root) {
+            if let match = entries.first(where: {
+                $0.hasSuffix(".app") && $0.dropLast(4).lowercased() == lower
+            }) {
+                return URL(fileURLWithPath: root).appendingPathComponent(match)
+            }
+        }
+    }
+    throw VisionRefusal.invalidRequest
 }
 
 private func makeStats(mode: String, capture: [Double], encode: [Double]) -> CapturePathStats {

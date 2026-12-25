@@ -28,6 +28,11 @@ private struct PipeRequest: Decodable {
     let windowId: UInt32?
     let displayId: UInt32?
     let ownerContains: String?
+    let width: Double?
+    let height: Double?
+    let app: String?
+    let timeoutMs: Int?
+    let name: String?
 }
 
 private struct PipeErrorReply: Encodable {
@@ -93,6 +98,17 @@ private struct WindowListReply: Encodable {
 private struct DisplayListReply: Encodable {
     let v = 1
     let displays: [DisplaySummary]
+}
+
+private struct PipeLaunchReply: Encodable {
+    let v = 1
+    let window: WindowSummary
+}
+
+private struct PipeWaitReply: Encodable {
+    let v = 1
+    let changed: Bool
+    let elapsedMs: Double
 }
 
 @main
@@ -558,8 +574,47 @@ struct VisionPeer {
         )
         try? FileManager.default.removeItem(atPath: dispObs.imagePath)
 
+        // 15. Verify high-res Retina inspectRegion crop + direct click inside crop coordinates.
+        state = try await sendMutation(.reset, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
+        let lowResObs = try await session.observe(mode: .onDemand, captureScale: 1.0, imageFormat: .jpeg)
+        let armLow = armCenterInPicturePixels(state: state, obs: lowResObs)
+        let cropX = max(0.0, armLow.x - 90.0)
+        let cropY = max(0.0, armLow.y - 45.0)
+        let cropObs = try await session.inspectRegion(
+            observationID: lowResObs.id,
+            x: cropX,
+            y: cropY,
+            width: 180.0,
+            height: 90.0,
+            imageFormat: .jpeg
+        )
+        try require(
+            cropObs.imageWidth > 180 && cropObs.imageHeight > 90,
+            "inspectRegion expected Retina >1x crop dimensions, got \(cropObs.imageWidth)x\(cropObs.imageHeight)."
+        )
+        let armInCropX = ((armLow.x - cropX) / 180.0) * Double(cropObs.imageWidth)
+        let armInCropY = ((armLow.y - cropY) / 90.0) * Double(cropObs.imageHeight)
+        _ = try await session.click(
+            observationID: cropObs.id,
+            pixelX: armInCropX,
+            pixelY: armInCropY,
+            verifyVisualChange: false
+        )
+        try await Task.sleep(nanoseconds: 50_000_000)
+        state = try requireState(stateURL)
+        try require(state.armPresses == 1, "inspectRegion crop click expected arm=1, got \(state.armPresses).")
+        try? FileManager.default.removeItem(atPath: lowResObs.imagePath)
+        try? FileManager.default.removeItem(atPath: cropObs.imagePath)
+
+        // 16. Verify waitForSettle returns cleanly either on live repaint or after timeout.
+        let (waitChanged, waitMs) = try await session.waitForSettle(timeoutMs: 120)
+        try require(
+            waitMs >= 0.0 && waitMs < 1500.0 && (waitChanged || waitMs >= 40.0),
+            "waitForSettle elapsed out of range: changed=\(waitChanged) ms=\(waitMs)."
+        )
+
         await session.close()
-        print("Fourteen native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, clipboard-preserving pasteText, and full-display capture.")
+        print("Sixteen native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, clipboard-preserving pasteText, full-display capture, Retina inspectRegion crop click, and waitForSettle.")
     }
 
     private static func servePipe(
@@ -635,6 +690,54 @@ struct VisionPeer {
                     }
                     try await session.switchTarget(pid: newPID, windowID: CGWindowID(newWID))
                     writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: 0))
+                case "launch_app":
+                    guard let appQuery = req.app, !appQuery.isEmpty else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let summary = try await session.launchApp(appNameOrBundleID: appQuery)
+                    writeJSONLine(PipeLaunchReply(window: summary))
+                case "inspect_region":
+                    guard let x = req.x, let y = req.y, let width = req.width, let height = req.height else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let obsID = req.observation.flatMap { UUID(uuidString: $0) }
+                    let fmt = ImageFormat(rawValue: req.imageFormat ?? "jpeg") ?? .jpeg
+                    let obs = try await session.inspectRegion(
+                        observationID: obsID,
+                        x: x,
+                        y: y,
+                        width: width,
+                        height: height,
+                        imageFormat: fmt,
+                        jpegQuality: req.jpegQuality ?? 0.85
+                    )
+                    writeJSONLine(PipeObserveReply(
+                        observation: obs.id.uuidString.lowercased(),
+                        frameGeneration: obs.frameGeneration,
+                        mode: obs.mode.rawValue,
+                        imageFormat: obs.imageFormat.rawValue,
+                        imagePath: obs.imagePath,
+                        imageWidth: obs.imageWidth,
+                        imageHeight: obs.imageHeight,
+                        imageBytes: obs.imageBytes,
+                        windowFrame: obs.windowBounds,
+                        backingScale: obs.backingScale,
+                        captureScale: obs.captureScale,
+                        captureMs: obs.captureMs,
+                        encodeMs: obs.encodeMs
+                    ))
+                case "wait":
+                    let (changed, elapsed) = try await session.waitForSettle(timeoutMs: req.timeoutMs ?? 500)
+                    writeJSONLine(PipeWaitReply(changed: changed, elapsedMs: elapsed))
+                case "symbolic_hotkey":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let symName = req.name
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.symbolicHotkey(observationID: obsID, name: symName)
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
                 case "benchmark_capture":
                     let report = try await session.benchmarkCapturePaths(
                         samples: req.samples ?? 30,
