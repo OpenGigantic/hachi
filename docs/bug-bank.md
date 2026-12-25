@@ -15,7 +15,6 @@ When an agent starts a session, the `SessionStart` hook (`.claude/hooks/session_
 Copy the template, give it the next `BB-N` number, and keep it short:
 
 ```markdown
-
 ### BB-N: Short sentence-case title
 
 - Symptom: what you observe (the failure, not the cause).
@@ -1900,7 +1899,6 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: the vault passes every search result through `_redact_results`, but the file providers in `src/hachi/core/memory/_file_providers.py` returned the index's rows and the logged delegations as stored.
 - Avoid: a memory search returns text through the vault's redaction, whatever the backend; the file providers apply `_redact_results` to keyword, vector, and profile results and `_redact_text` to logged delegations.
 - Locked by: `tests/unit/core/test_memory_redaction.py`.
-
 ### BB-148: Fact extraction wrote to the memory files without the memory guard
 
 - Symptom: typed fact extraction saved whatever the model extracted from a conversation to the `.og` memory files, so an instruction in the exchange, such as one the assistant quoted from a web page, could become a rule in `agent.og` or a fact that recall returns.
@@ -10709,3 +10707,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A column that is only used in `LOWER` or `UPPER` is left out, unless the question compares two columns.
 - Avoid: Advice has to change the question, so test it on a question that already follows a part of it.
 - Locked by: `test_a_column_in_small_letters_is_not_blamed` in `tests/unit/tools/test_advice_for_spellings.py`.
+
+### BB-1010: A question with >= and a text left a failed check in the log
+
+- Symptom: For `departure >= '08.05'`, the log had the line that a check failed with a syntax error.
+  The answer was right.
+- Root cause: The check for other spellings looks for an equals sign in front of a text, and `>=` ends with one.
+- Fix: A text behind `>=` or `<=` is a limit, and no other spelling of it is looked for.
+- Avoid: When a pattern looks for a sign, think of the longer signs that contain it.
+- Locked by: `test_a_text_as_a_limit_has_no_other_spellings` in `tests/unit/tools/test_spellings.py`.

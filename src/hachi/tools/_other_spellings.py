@@ -39,6 +39,7 @@ _IS_MIXED = (
 _NO_TEXT = "\1"  # Is at the end of no cell.
 _LETTERS = {"lower": "capital", "upper": "small"}
 _IS_EQUAL = re.compile(r"(?:(?P<is_not><>|!=|\bis\s+not)|==?|\bis)\s*$", re.IGNORECASE)
+_IS_A_LIMIT = re.compile(r"[<>]=\s*$")
 _IS_EXACT = re.compile(r"\s*collate\b", re.IGNORECASE)
 _MOST_SHOWN = 6
 _MANY_DIGITS = 7
@@ -84,7 +85,11 @@ def find_other_spellings(
             for column in table.columns
             if column.name.lower() == each.name and _holds_texts(column)
         ]
-        if not columns or each.function:
+        if (
+            not columns
+            or each.function
+            or _IS_A_LIMIT.search(each.found.string[: each.found.start()])
+        ):
             continue
         cells = known.get(each.name) or known.setdefault(each.name, _Cells(db, columns))
         if found := _find_others(db, finding.sql, each, cells):

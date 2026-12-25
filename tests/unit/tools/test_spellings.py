@@ -144,3 +144,23 @@ def test_a_join_finds_a_name_in_another_spelling(ask: Ask) -> None:
     assert "such as 'Ann' and 'ann'" in refused
     rows = ask(_VANS, join.format("LOWER(driver)", "LOWER(keeper)"), keepers=_KEEPERS)
     assert rows == "Ann | Rome / Bo | Lima"
+
+
+@pytest.mark.parametrize(
+    ("condition", "rows"),
+    [("city >= 'paris'", "2"), ("city <= 'PARIS'", "1 / 3"), ("NOT city >= 'paris'", "1 / 3")],
+)
+def test_a_text_as_a_limit_has_no_other_spellings(
+    ask: Ask, caplog: pytest.LogCaptureFixture, condition: str, rows: str
+) -> None:
+    """BB-1010: the check read >= as =, so SQLite couldn't read what it asked."""
+    table = "id,city\n1,PARIS\n2,paris\n3,Berlin\n"
+
+    assert ask(table, f"SELECT id FROM data WHERE {condition}") == rows
+    assert not caplog.records
+
+
+def test_a_capital_letter_as_a_limit_for_small_ones_is_found(ask: Ask) -> None:
+    sql = "SELECT id FROM data WHERE LOWER(city) >= 'M'"
+
+    assert "Write 'm'" in ask("id,city\n1,PARIS\n2,paris\n3,Berlin\n", sql)
