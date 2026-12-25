@@ -260,3 +260,19 @@ class TestJarvisOptionalBundle:
         res = runner.invoke(app, ["desktop", "listen", "--help"])
         assert res.exit_code == 0
         assert "Right-Option Push-to-Command" in res.stdout
+
+    def test_full_display_scope_with_empty_allowlist_approves_all_windows(self) -> None:
+        from hachi.core.devices import DesktopApprovalScope
+
+        unrestricted = DesktopApprovalScope(allow_full_display=True)
+        assert unrestricted.is_window_approved(owner="Codex", window_id=42) is True
+
+        scoped = DesktopApprovalScope(
+            approved_owners=frozenset({"Safari"}),
+            allow_full_display=True,
+        )
+        assert scoped.is_window_approved(owner="Codex", window_id=42) is False
+        assert scoped.is_window_approved(owner="Safari", window_id=42) is True
+
+        window_only = DesktopApprovalScope(allow_full_display=False)
+        assert window_only.is_window_approved(owner="Codex", window_id=42) is False

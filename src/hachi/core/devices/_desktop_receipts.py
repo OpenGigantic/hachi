@@ -51,6 +51,8 @@ class DesktopApprovalScope:
 
     def is_window_approved(self, *, owner: str, window_id: int) -> bool:
         """Return whether the given application window falls inside this scope."""
+        if self.allow_full_display and not self.approved_owners and not self.approved_window_ids:
+            return True
         if window_id in self.approved_window_ids:
             return True
         normalized = owner.strip().lower()
