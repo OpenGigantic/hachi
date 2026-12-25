@@ -28,6 +28,7 @@ class QuotedText:
         name: What it is compared with: a column, or the last name in front of it.
         function: The function around that name, such as ``strftime``, or empty.
         form: The first text in quotes in that function, such as ``%d.%m.%Y``, or empty.
+        is_joined: Whether ``||`` puts what that function gives together with another text.
         inside: The function that gets the text itself, or empty.
     """
 
@@ -37,6 +38,7 @@ class QuotedText:
     name: str
     function: str
     form: str
+    is_joined: bool
     inside: str
 
     @property
@@ -49,6 +51,7 @@ class QuotedText:
 class _Bracket:
     function: str = ""
     form: str = ""
+    is_joined: bool = False
 
 
 def read_quoted_texts(sql: str) -> Iterator[QuotedText]:
@@ -67,16 +70,19 @@ def read_quoted_texts(sql: str) -> Iterator[QuotedText]:
             if after in _COMPARES and before not in _COMPARES:
                 name, function = _find_next(words[place + 1 :]) or (last, closed)
             inside = open_ones[-1]
-            yield QuotedText(
-                found, before, after, name, function.function, function.form, inside.function
-            )
+            of_function = function.function, function.form, function.is_joined
+            yield QuotedText(found, before, after, name, *of_function, inside.function)
             inside.form = inside.form or found[0][1:-1]
         elif word == "(":
             is_call = before[:1].isalpha() and words[place - 1].end() == found.start()
             is_call = is_call or before == "in"
-            open_ones.append(_Bracket(before if is_call else ""))
+            is_joined = is_call and [each[0] for each in words[max(place - 2, 0) : place - 1]] == [
+                "|"
+            ]
+            open_ones.append(_Bracket(before if is_call else "", is_joined=is_joined))
         elif word == ")" and len(open_ones) > 1:
             closed = open_ones.pop()
+            closed.is_joined |= [each[0] for each in words[place + 1 : place + 2]] == ["|"]
         elif before == "case":
             value = None if word == "when" else _find_next(words[place:])
             cases.append(value or ("", _Bracket()))
@@ -97,7 +103,7 @@ def _find_next(words: Sequence[re.Match[str]]) -> tuple[str, _Bracket] | None:
         first += 2
     function = _Bracket()
     while names[first + 1 : first + 2] == ["("]:
-        function = function if function.function else _Bracket(names[first])
+        function = function if function.function else _Bracket(names[first], is_joined="|" in names)
         first += 2
         if names[first : first + 1] and names[first][0] == "'" and names[first + 1 :][:1] == [","]:
             function.form = function.form or names[first][1:-1]  # The form for strftime.

@@ -45,6 +45,12 @@ def test_a_sign_is_not_left_out_of_a_text(ask: Ask, name: str, cells: str, asked
         ("030 1234567|0171 5551234", "0301234567", "030 1234567"),
         ("DE44 5001 0517|DE12 5001 0000", "DE4450010517", "DE44 5001 0517"),
         ("B-12|A-1", "B12", "B-12"),
+        ("18–24|25–34", "18-24", "18–24"),
+        ("2023/24|2024/25", "2023-24", "2023/24"),
+        ("Köln - Bonn|Bern", "Köln-Bonn", "Köln - Bonn"),
+        ("Kabel 2.5 mm|Kabel 1.5 mm", "Kabel 2,5 mm", "Kabel 2.5 mm"),
+        ("Team #1|Team #2", "Team 1", "Team #1"),
+        ("O−|O+|A−", "O-", "O−"),
     ],
 )
 def test_a_text_without_its_hyphen_is_found(ask: Ask, cells: str, asked: str, meant: str) -> None:
@@ -54,6 +60,58 @@ def test_a_text_without_its_hyphen_is_found(ask: Ask, cells: str, asked: str, me
     assert f"Use name = '{meant}'" in ask(table, count)
     assert ask(table, count.replace(asked, meant)) == "1"
     assert ask(table, f"{count} COLLATE BINARY") == "0"
+
+
+def test_all_dashes_are_named(ask: Ask) -> None:
+    """Of two spellings, the advice named one, and the other was left out of the count."""
+    table = _write("route", "Berlin - Hamburg|Berlin \u2013 Hamburg|Berlin - Hamburg|Bern")
+    refused = ask(table, "SELECT COUNT(*) FROM data WHERE route = 'Berlin-Hamburg'")
+
+    assert "Use route IN ('Berlin - Hamburg', 'Berlin \u2013 Hamburg')" in refused
+
+
+@pytest.mark.parametrize(
+    ("condition", "better", "count"),
+    [
+        (
+            "status NOT IN ('done', 'in progress')",
+            "status NOT IN ('done', 'In Progress', 'in-progress')",
+            "1",
+        ),
+        ("status IN ('done', 'OPEN')", "status IN ('done', 'open')", "2"),
+    ],
+)
+def test_the_advice_keeps_the_rest_of_a_list(
+    ask: Ask, condition: str, better: str, count: str
+) -> None:
+    """For NOT IN, it was to use IN, and without 'done'."""
+    table = _write("status", "done|In Progress|in-progress|open")
+    refused = ask(table, f"SELECT COUNT(*) FROM data WHERE {condition}")
+    asked, meant = (set(text.split("(")[1][:-1].split(", ")) for text in (condition, better))
+
+    assert f"Write {', '.join(sorted(meant - asked))} in the list" in refused
+    assert ask(table, f"SELECT COUNT(*) FROM data WHERE {better}") == count
+
+
+@pytest.mark.parametrize(
+    ("condition", "advice", "all_of_them", "only"),
+    [
+        ("<> 'Rome'", "use city NOT IN ('Rome', 'ROME')", "1", "3"),
+        ("= 'Rome'", "use city IN ('Rome', 'ROME')", "3", "1"),
+        ("NOT IN ('Rome', 'Oslo')", "add 'ROME' to the list", "1", "3"),
+    ],
+)
+def test_the_advice_for_a_second_spelling_fits_the_question(
+    ask: Ask, condition: str, advice: str, all_of_them: str, only: str
+) -> None:
+    """For all cities but Rome, it was to use city IN ('Rome', 'ROME')."""
+    table, count = _write("city", "Rome|ROME|ROME|Bern"), "SELECT COUNT(*) FROM data WHERE city "
+    refused = ask(table, count + condition)
+    better = advice.partition(" city ")[2] or "NOT IN ('Rome', 'Oslo', 'ROME')"
+
+    assert f"For all of them, {advice}." in refused
+    assert ask(table, count + better) == all_of_them
+    assert ask(table, count + condition.replace("'Rome'", "'Rome' COLLATE BINARY")) == only
 
 
 def test_the_advice_for_all_but_one_says_so(ask: Ask) -> None:
@@ -76,6 +134,15 @@ def test_a_text_that_is_put_together_has_both_sizes(ask: Ask, condition: str, co
     table = _write("name", "open|OPEN|Open|done")
 
     assert ask(table, f"SELECT COUNT(*) FROM data WHERE {condition}") == count
+
+
+@pytest.mark.parametrize("shown", ["name || LOWER(dept)", "UPPER(name) || dept", "dept"])
+def test_lower_alone_never_gives_a_capital_letter(ask: Ask, shown: str) -> None:
+    """With a text put together at another place, the question found nothing without a word."""
+    table = "name;dept;status\nAnn;IT;Open\nBo;HR;open\n"
+    refused = ask(table, f"SELECT {shown} FROM data WHERE LOWER(status) = 'Open'")
+
+    assert "Write 'open'" in refused
 
 
 @pytest.mark.parametrize(

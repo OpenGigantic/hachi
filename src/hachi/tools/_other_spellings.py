@@ -25,24 +25,26 @@ if TYPE_CHECKING:
 
 _IS_ANOTHER = (
     "No cell of {name} is {text}, but there is {others}, and SQLite only finds the same letters. "
-    "Use {name} {listed}. If none of them is meant, keep {text} and write COLLATE BINARY behind it."
+    "{advice}. If none of them is meant, keep {text} and write COLLATE BINARY behind it."
 )
 _ARE_MORE = (
     "{name} also has {others}, which SQLite doesn't count as {text}, and that changes the answer "
-    "here. For all of them, use {name} {listed}. For {text} only, use {name} = {text} COLLATE "
-    "BINARY."
+    "here. For all of them, {advice}. For {text} only, {only}."
 )
 _NEVER = "{function}(...) never gives {text}, because of its {letters} letters. Write {better}."
 _LETTERS = {"lower": "capital", "upper": "small"}
 _IS_EQUAL = re.compile(r"(?:(?P<is_not><>|!=|\bis\s+not)|==?|\bis)\s*$", re.IGNORECASE)
-_IN_A_LONGER_TEXT = re.compile(
-    r"\|\|\s*(?:lower|upper)\s*\(|\b(?:lower|upper)\s*\((?:[^()]|\([^()]*\))*\)\s*\|\|",
-    re.IGNORECASE,
-)
 _IS_EXACT = re.compile(r"\s*collate\b", re.IGNORECASE)
 _MOST_SHOWN = 6
-_HAS_A_MEANING = "+#*"  # In O+, C#, and C++.
 _MANY_DIGITS = 7
+_DASHES = re.compile(r"[\u2010-\u2015\u2212]")
+_SEPARATOR, _MINUS = "\0", "\1"
+_BETWEEN_DIGITS = re.compile(r"(?<=[0-9])[^\w+#*]+(?=[0-9])")
+_BELOW_ZERO = re.compile(r"(?<!\w)-(?=[0-9])")
+_HAVE_A_MEANING = frozenset("+#*-" + _SEPARATOR + _MINUS)  # In O+, O-, C#, and C++.
+_HAS_NO_MEANING = re.compile(  # In Team #1 and Köln-Bonn.
+    r"^[+#*]+|#(?=[0-9])|(?<=[^\s(+#*\-])-(?=[^\s()+#*\-,;/])"
+)
 _WITH_ACCENTS = ("LATIN", "GREEK", "CYRILLIC", "ARABIC", "HEBREW")  # Others have vowels there.
 
 
@@ -65,7 +67,7 @@ def find_other_spellings(
     limit()
     known: dict[str, _Cells] = {}
     for each in texts:
-        is_whole = each.function in _LETTERS and not _IN_A_LONGER_TEXT.search(finding.sql)
+        is_whole = each.function in _LETTERS and not each.is_joined
         if is_whole and (mistake := _find_never(each)):
             return mistake
         columns = [
@@ -144,18 +146,21 @@ def _find_others(db: sqlite3.Connection, sql: str, each: QuotedText, cells: _Cel
     others, is_there = cells.find_others(each.text), each.text in cells.texts
     if not others or not _changes_the_answer(db, sql, each, others, is_there=is_there):
         return ""
+    name, text = cells.name, _write(each.text)
     shown = ", ".join(map(_write, others[:_MOST_SHOWN]))
-    if not is_there:
-        sign = _IS_EQUAL.search(sql[: each.found.start()])
-        is_not = bool(sign and sign["is_not"]) or each.after == "!"
-        one, several = ("<>", "NOT IN") if is_not else ("=", "IN")
-        listed = f"{one} {shown}" if len(others) == 1 else f"{several} ({shown})"
-        return _IS_ANOTHER.format(
-            name=cells.name, text=_write(each.text), others=shown, listed=listed
-        )
-    listed = f"IN ({', '.join(map(_write, [each.text, *others[:_MOST_SHOWN]]))})"
-    text = _write(each.text)
-    return _ARE_MORE.format(name=cells.name, text=text, others=shown, listed=listed)
+    sign = _IS_EQUAL.search(sql[: each.found.start()])
+    is_not = bool(sign and sign["is_not"]) or each.after == "!"
+    one, several = ("<>", "NOT IN") if is_not else ("=", "IN")
+    if is_there:
+        advice, only = f"use {name} {several} ({text}, {shown})", f"use {name} {one} {text}"
+        if each.inside == "in":
+            advice, only = f"add {shown} to the list", "write it there as " + text
+        only += " COLLATE BINARY"
+        return _ARE_MORE.format(name=name, text=text, others=shown, advice=advice, only=only)
+    advice = f"Use {name} {one} {shown}" if len(others) == 1 else f"Use {name} {several} ({shown})"
+    if each.inside == "in":
+        advice = f"Write {shown} in the list in place of it"
+    return _IS_ANOTHER.format(name=name, text=text, others=shown, advice=advice)
 
 
 def _changes_the_answer(
@@ -186,26 +191,33 @@ def _fold_loosely(text: str) -> str:
     """Return a text without accents, and without signs that don't change what it means.
 
     So ``Kredit-Karte`` is ``Kreditkarte``, but ``O-`` isn't ``O+``, and ``1.12`` isn't ``112``.
-    In long numbers, such as those of phones, spaces and hyphens only help to read them.
+    All dashes are the same, and so are all separators in short numbers. In long numbers, such as
+    those of phones, spaces and hyphens only help to read them.
     """
-    is_long = sum(letter.isdigit() for letter in text) >= _MANY_DIGITS
-    letters = unicodedata.normalize("NFKD", text.strip()).casefold()
-    kept, base = [], ""
-    for place, letter in enumerate(letters):
-        before, after = letters[place - 1 : place], letters[place + 1 : place + 2]
-        if letter.isalnum():
-            base = letter
-            kept.append(letter)
-        elif unicodedata.category(letter).startswith("M"):
-            if not unicodedata.name(base or "a", "").startswith(_WITH_ACCENTS):
-                kept.append(letter)
-        elif (
-            letter in _HAS_A_MEANING
-            or (letter == "-" and not (before.isalnum() and after.isalnum()))
-            or (before.isdigit() and after.isdigit() and not is_long)
-        ):
-            kept.append(letter)
+    letters = _DASHES.sub("-", unicodedata.normalize("NFKD", text.strip()).casefold())
+    if sum(letter.isdigit() for letter in text) < _MANY_DIGITS:
+        letters = _BETWEEN_DIGITS.sub(_SEPARATOR, letters)
+    letters = "".join(_leave_out_accents(_BELOW_ZERO.sub(_MINUS, letters)).split())
+    return "".join(
+        letter
+        for letter in _HAS_NO_MEANING.sub("", letters)
+        if letter.isalnum() or letter in _HAVE_A_MEANING or _is_a_mark(letter)
+    )
+
+
+def _leave_out_accents(text: str) -> str:
+    kept, base = [], "a"
+    for letter in text:
+        if not _is_a_mark(letter):
+            base = letter if letter.isalnum() else base
+        elif unicodedata.name(base, "").startswith(_WITH_ACCENTS):
+            continue
+        kept.append(letter)
     return "".join(kept)
+
+
+def _is_a_mark(letter: str) -> bool:
+    return unicodedata.category(letter).startswith("M")
 
 
 def _write(text: str) -> str:

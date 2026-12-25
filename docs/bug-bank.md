@@ -10285,3 +10285,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Before you tighten a rule, count on random columns of both kinds how often it is right.
   See each new test fail for the reason that its name gives.
 - Locked by: `test_one_odd_cell_makes_no_versions` and `test_a_list_with_deeper_places_keeps_its_order` in `tests/unit/tools/test_dotted_numbers.py`.
+
+### BB-975: Nobody was between 18-24, because the file has a longer dash
+
+- Symptom: `age = '18-24'` counted 0 without a word where the cells have `18–24`, and `age <> '18-24'` counted everybody.
+  The same happened with `2023-24` for `2023/24`, `Köln-Bonn` for `Köln - Bonn`, `2,5 mm` for `2.5 mm`, and `Team 1` for `Team #1`.
+  For `status NOT IN ('done', 'in progress')`, the advice was `status IN ('In Progress', 'in-progress')`, which asks for the opposite and leaves out `'done'`.
+- Root cause: The fix of BB-962 kept each sign that can have a meaning, also between two letters or two digits, where it only separates them.
+  It also looked for a text that is put together in the whole question, so one such text anywhere allowed `LOWER(status) = 'Open'`, which is never true.
+- Fix: All dashes are the same sign, and so are all separators between digits.
+  A hyphen only has a meaning at the beginning or the end.
+  In a list, the advice is what to write there, and for a second spelling it names `NOT IN` where the question has a negation.
+- Avoid: When you make a check quieter, run the questions that it refused rightly before, too.
+  Ask about the place in question, and not whether the question has such a thing somewhere.
+- Locked by: `test_a_text_without_its_hyphen_is_found`, `test_all_dashes_are_named`, `test_the_advice_keeps_the_rest_of_a_list`, `test_the_advice_for_a_second_spelling_fits_the_question`, and `test_lower_alone_never_gives_a_capital_letter` in `tests/unit/tools/test_signs_in_texts.py`.
