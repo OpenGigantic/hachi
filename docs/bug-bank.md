@@ -9493,3 +9493,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: `strip` with a set of signs takes off as many as there are.
   Read a quoted name with one function, and test names with quotes and brackets.
 - Locked by: `tests/unit/tools/test_names_of_columns.py`.
+
+### BB-904: A loss written as `$ (300.00)` was added to the profit
+
+- Symptom: `to_number` gave 300 for `$ (300.00)`, `$(300)`, and `(300) €`, so a total of 421 came out as 4,040, and a search for amounts below zero found none.
+  `($300)` and `(300)` were right.
+- Root cause: Brackets counted as a minus only if they were the first and the last sign of the cell.
+- Fix: `_amounts.py` takes the brackets around the number, with the currency on either side of them.
+- Avoid: Try each way to write an amount with the currency before it, behind it, inside, and outside.
+- Locked by: `tests/unit/tools/test_amounts_in_brackets.py`.

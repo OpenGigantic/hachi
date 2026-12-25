@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 _READ_AS_IT_IS = re.compile(r"[-+]?(?P<number>[0-9]+(?:\.[0-9]+)?)\s*[^-0-9.,'()]*")
 _FIRST_NUMBER = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 _DECIMALS = re.compile(r"[.,](?![0-9]{3}(?![0-9]))[0-9]+(?=[^0-9]*$)")
+_IS_BELOW_ZERO = re.compile(r"[-\u2212(][^0-9]*[0-9]|[0-9]\s?[-\u2212]$")
 _TELLS_APART = re.compile(
     r"\b(?:case|iif|like|glob|instr|substr|substring)\b|-\s*\(?(?:cast|replace)\b", re.IGNORECASE
 )
@@ -67,7 +68,7 @@ def read_shape(cell: str) -> str:
 
     Below zero, that is the other way round, so each of those has a shape of its own.
     """
-    return cell if cell[0] in "-(" else re.sub("[0-9]", "0", _DECIMALS.sub("", cell))
+    return cell if _IS_BELOW_ZERO.search(cell) else re.sub("[0-9]", "0", _DECIMALS.sub("", cell))
 
 
 def minds_the_sign(sql: str, amount: str) -> bool:
@@ -76,7 +77,8 @@ def minds_the_sign(sql: str, amount: str) -> bool:
     For ``(300)``, it looks for the bracket and makes the number a negative one there. Without
     that, a payment without its brackets counts as money that came in.
     """
-    mark = "dr" if read_unit(amount).upper() == "DR" else amount[0]
+    marks = [mark for mark in ("(", "-") if mark in amount]
+    mark = "dr" if read_unit(amount).upper() == "DR" else (*marks, amount[0])[0]
     is_named = any(mark in text.lower() for text in re.findall("'[^']*'", sql))
     return "abs(" in sql.lower() or (is_named and bool(_TELLS_APART.search(sql)))
 

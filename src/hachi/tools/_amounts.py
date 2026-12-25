@@ -32,6 +32,7 @@ _MEASURED = re.compile(
     r"[-+\u2212]?\s?[0-9][0-9.,'\u2019\s]*(?P<unit>[^0-9\s.,()'\u2019+-][^0-9\s()]*)"
 )
 _PARTS = re.compile(r"(?P<before>[^0-9]*)(?P<number>[0-9][0-9.,'\u2019\s]*)(?P<after>[^0-9]*)")
+_IN_BRACKETS = re.compile(r"([^0-9()]*)\(([^()]*[0-9][^()]*)\)([^0-9()]*)")  # $ (300.00)
 _WITHOUT_CENTS = re.compile(r"(?<=[.,])[-\u2212\u2013]{1,2}(?=[^0-9]*$)")
 _END_IN_INDIA = re.compile(r"(?<=[0-9])\s?/-+$")
 _TWO_DECIMALS = re.compile(r"[.,][0-9]{1,2}$")
@@ -104,13 +105,15 @@ def read_amount(cell: str, decimal: Sign) -> float | None:
 def _split(cell: str) -> tuple[str, bool] | None:
     """Return the digits of an amount with the signs between them, and whether it is below zero."""
     text = _write_cents(cell.strip())
-    is_in_brackets = text.startswith("(") and text.endswith(")")
-    found = _PARTS.fullmatch(text[1:-1] if is_in_brackets else text)
+    in_brackets = _IN_BRACKETS.fullmatch(text)
+    found = _PARTS.fullmatch("".join(in_brackets.groups()) if in_brackets else text)
     if not found or not is_amount(text) or found["before"].strip() in (".", ","):
         return None
     number = found["number"].rstrip(" '\u2019\u00a0\u202f")
     beside = found["before"] + found["after"]
-    minuses = beside.count("-") + beside.count("\u2212") + is_in_brackets
+    minuses = beside.count("-") + beside.count("\u2212")
+    if in_brackets and text[0] not in "-\u2212":  # For people, -(300) is the same as (300).
+        minuses += 1
     if number[-1] in ".," or minuses > 1:
         return None
     return number, bool(minuses) or read_unit(text).upper().endswith("DR")
