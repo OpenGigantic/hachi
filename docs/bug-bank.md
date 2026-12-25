@@ -9436,3 +9436,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   Of 71 pairs that should match, 59 do (23 before), and of 91 that shouldn't, 33 are kept apart (16 before).
 - Avoid: Test a rule about words with other scripts and with long numbers, and measure both kinds of errors.
 - Locked by: `test_a_word_is_found_in_every_script_and_form`, `test_a_word_that_only_looks_alike_is_not_found`, and `test_a_number_in_groups_is_found_written_as_one`.
+
+### BB-899: Forgetting one fact deleted another, and missed the same one in other words
+
+- Symptom: With "User's blood type is A+" went "User's blood type is A-", and with "from Rome to Paris" went "to Rome from Paris".
+  "User's birthday is 3 May" stayed without a word when "User's birthday is May 3" was forgotten.
+- Root cause: One rule decided both what goes along and what is named, by the words that tell texts apart.
+  Such a list leaves out "from", "to", signs, and words that come twice.
+- Fix: `_same_facts.py` has two rules.
+  A copy must have every word and sign in the same order, and any other fact with the same words is named with its ID.
+  Of 66 pairs about different things, 4 count as copies (37 before), and these do say the same.
+- Avoid: A rule that deletes and one that only shows need different limits.
+- Locked by: `test_a_fact_about_something_else_is_no_copy`, `test_the_same_words_in_another_order_are_noticed`, and `test_the_same_words_from_another_message_are_named_in_any_order`.

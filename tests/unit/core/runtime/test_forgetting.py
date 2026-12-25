@@ -521,6 +521,20 @@ def test_the_same_fact_from_another_message_is_named(stores: Stores) -> None:
     assert "another message: - (ID: profile:code)" in answer.replace("\n", " ")
 
 
+def test_the_same_words_from_another_message_are_named_in_any_order(stores: Stores) -> None:
+    """BB-899: it stayed, and nobody was told. The opposite is only named, never deleted."""
+    first, second = _say(stores, "Ann and Bo, side by side."), _say(stores, "They stood there.")
+    _learn(first, "taller", "Ann is taller than Bo.")
+    _learn(second, "opposite", "Bo is taller than Ann.")
+
+    answer = delete_fact(stores.memory, "profile:taller")
+
+    assert "same words are still saved from another message" in answer
+    assert "(ID: profile:opposite) Bo is taller than Ann." in answer
+    assert "Delete each one that says what the user wants forgotten." in answer
+    assert "opposite" in _profile()
+
+
 def test_two_copies_that_are_deleted_at_once_are_both_forgotten(
     stores: Stores, monkeypatch: pytest.MonkeyPatch
 ) -> None:

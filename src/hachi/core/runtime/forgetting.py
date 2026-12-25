@@ -11,7 +11,6 @@ received, are out of reach.
 
 from __future__ import annotations
 
-import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -22,8 +21,9 @@ from hachi.core.memory import (
     build_episode_summary,
     save_session_episode,
 )
+from hachi.core.runtime._same_facts import has_same_words, is_copy, read_content
 from hachi.core.runtime.store import RunStateStore
-from hachi.core.storage import find_words, holds_most, read_words
+from hachi.core.storage import find_words, holds_most
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
@@ -33,9 +33,6 @@ if TYPE_CHECKING:
     from hachi.core.sessions import SessionStore, Turn
     from hachi.jobs.queue import JobQueue
 
-# In a fact, which is about the user now. The "s" is that of "user's".
-_SAY_NOTHING = frozenset({"user", "s", "now", "currently"})
-_IS = re.compile(r"\b(?:is|are|was|were)\b", re.IGNORECASE)
 _MOST_SAME = 10
 
 
@@ -103,7 +100,7 @@ class Forgotten:
         copies: Other facts from these messages that said the same, which are gone too.
         left: The other facts that only these messages taught, by their ids.
         similar: The ids of those that have a word of the forgotten one, also in another form.
-        same: Facts that say the same but come from other messages, by their ids. They stay,
+        same: Facts from other messages that have the same words, by their ids. They stay,
             because only the user knows whether they mean the same.
     """
 
@@ -141,7 +138,9 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
     learned = _forget_notes(stores, messages) if erase else []
     _take_back(stores, [*messages, *repeats], erased=taught if erase else ())
     others = _find_others(stores, fact_id, [*messages, *repeats])
-    copies = [other_id for other_id, other in others.items() if _is_copy(other, fact)]
+    copies = [
+        other_id for other_id, other in others.items() if is_copy(other.texts[0], fact.texts[0])
+    ]
     copied = [text for other_id in copies for text in others[other_id].texts]
     for each in [*copies, fact_id]:
         stores.memory.forget_fact(each)  # Another call can have removed a copy meanwhile.
@@ -162,12 +161,12 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
 
 def is_about(text: str, words: str) -> bool:
     """Return whether a text has most of the words that somebody looks for."""
-    return holds_most(text, _read_content(words))
+    return holds_most(text, read_content(words))
 
 
 def find_messages_about(stores: Stores, words: str) -> list[Turn]:
     """Return the past messages that have most of some words, or whose answers do, newest first."""
-    return stores.sessions.turns.find_mentions(_read_content(words))
+    return stores.sessions.turns.find_mentions(read_content(words))
 
 
 def forget_message(stores: Stores, message_id: int) -> Forgotten | None:
@@ -224,11 +223,11 @@ def _find_others(stores: Stores, fact_id: str, said: Collection[Turn]) -> dict[s
 
 
 def _find_same(stores: Stores, fact: FactHistory) -> dict[str, str]:
-    """Return the facts in the memory files that say the same as one that is gone."""
+    """Return the facts in the memory files that have the same words as one that is gone."""
     found = {}
     for result in stores.memory.search(fact.texts[0], top_k=_MOST_SAME):
         other = stores.memory.read_fact(result["id"])
-        if other is not None and _is_copy(other, fact):
+        if other and other.texts and has_same_words(other.texts[0], fact.texts[0]):
             found[result["id"]] = other.texts[0]
     return found
 
@@ -236,28 +235,7 @@ def _find_same(stores: Stores, fact: FactHistory) -> dict[str, str]:
 def _shares_a_word(text: str, fact: FactHistory) -> bool:
     """Return whether two facts have a word in common, such as "allergic" and "allergy"."""
     said = fact.texts[0]
-    return bool(find_words(said, _read_content(text)) or find_words(text, _read_content(said)))
-
-
-def _read_content(text: str) -> list[str]:
-    return [word for word in read_words(text) if word not in _SAY_NOTHING]
-
-
-def _is_copy(other: FactHistory, fact: FactHistory) -> bool:
-    """Return whether two facts say the same in the same words.
-
-    A tool and the search for facts can both save what a message says. If their words differ,
-    only the user knows whether the other fact should go too (BB-848). Their order counts, as in
-    "from Rome to Paris", but "Dr. Rao is the dentist" is "The dentist is Dr. Rao".
-    """
-    said, others = _read_sides(fact.texts[0]), _read_sides(other.texts[0])
-    return any(said) and said in (others, others[::-1])
-
-
-def _read_sides(text: str) -> tuple[list[str], ...]:
-    """Return the words before the first "is" of a fact, and those behind it."""
-    sides = _IS.split(text, maxsplit=1)
-    return tuple(_read_content(side) for side in sides)
+    return bool(find_words(said, read_content(text)) or find_words(text, read_content(said)))
 
 
 def read_forgotten(stores: Stores) -> list[SourceMessage]:

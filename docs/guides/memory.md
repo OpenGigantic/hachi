@@ -121,7 +121,7 @@ What you make Hachi forget is overwritten in Hachi's own files on this computer,
   Ids look like `profile:pref-1a2b3c` or `core_memory:fact-1a2b3c`.
   The fact goes with its older versions, and so do the jobs that hold it.
   A fact from the same messages that says the same in the same words goes too.
-  Every other fact stays, and the answer lists those from the same messages and those from other messages that say the same.
+  Every other fact stays, and the answer lists those from the same messages and those from other messages that have the same words.
   Hachi also stops using the messages that taught it, and other messages and answers that say the same: no recall or search finds them, and the digests of their conversations are written again without them.
   You can still read them in the conversation.
   If no fact says what you want forgotten, Hachi lists the messages that say it, and stops using those that you mean.

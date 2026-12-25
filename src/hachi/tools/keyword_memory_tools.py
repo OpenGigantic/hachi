@@ -55,6 +55,7 @@ _REMINDERS_ELSEWHERE = (
 
 
 _MOST_MESSAGES = 10
+_MOST_LISTED = 40  # A long message can teach hundreds of facts.
 _CHARS_SHOWN = 200
 _MESSAGE_ID = re.compile(r"message:(\d{1,18})")
 _LOOKS_LIKE_AN_ID = re.compile(r"\S*[:_-]\S*")
@@ -357,17 +358,23 @@ def _list_what_is_left(forgotten: Forgotten) -> str:
         else:
             others.append(f"- {redact_text(text)}")
     listed = ""
+    if forgotten.same:
+        same = [f"- (ID: {name}) {redact_text(text)}" for name, text in forgotten.same.items()]
+        listed += "\nThe same words are still saved from another message:\n" + "\n".join(same)
+        listed += "\nDelete each one that says what the user wants forgotten."
     if similar:
-        listed += "\nSimilar facts from the same message are still saved:\n" + "\n".join(similar)
+        listed += "\nSimilar facts from the same message are still saved:\n"
+        listed += "\n".join(_shorten(similar))
         listed += "\nDelete each one that also says what the user wants forgotten."
     if others:
         listed += "\nThese seem to be about something else. Keep them unless the user wants them"
-        listed += " forgotten too:\n" + "\n".join(others)
-    if forgotten.same:
-        same = [f"- (ID: {name}) {redact_text(text)}" for name, text in forgotten.same.items()]
-        listed += "\nThe same is still saved from another message:\n" + "\n".join(same)
-        listed += "\nDelete that one too."
+        listed += " forgotten too:\n" + "\n".join(_shorten(others))
     return listed
+
+
+def _shorten(lines: list[str]) -> list[str]:
+    left = len(lines) - _MOST_LISTED
+    return [*lines[:_MOST_LISTED], f"... and {left} more"] if left > 0 else lines
 
 
 def search_facts(provider: MemoryProvider, query: str, top_k: int = 5) -> str:
