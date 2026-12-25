@@ -6,7 +6,11 @@ mod hachi_native {
     use hachi_og_parser::{
         parse_og_str as parse_og_core, OGChangelogEntry, OGFile, OGFileMeta, OGIndexEntry, OGNode,
     };
-    use hachi_turn_decision::{choose_model_response_action as choose, ModelResponseAction};
+    use hachi_turn_decision::{
+        choose_model_response_action as choose, IterationAction, ModelResponseAction,
+        PostModelBudgetAction, PreModelBudgetAction, TurnBoundaryConfig,
+        TurnBoundaryState as CoreTurnBoundaryState,
+    };
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::{PyDict, PyList, PyString};
@@ -26,6 +30,112 @@ mod hachi_native {
             ModelResponseAction::Finish => "finish",
             ModelResponseAction::FinishTruncated => "finish_truncated",
             ModelResponseAction::DispatchTools => "dispatch_tools",
+        }
+    }
+
+    /// Owned per-turn iteration and budget boundary state (no shared Rust state).
+    #[pyclass(name = "TurnBoundaryState")]
+    struct PyTurnBoundaryState {
+        inner: CoreTurnBoundaryState,
+    }
+
+    #[pymethods]
+    impl PyTurnBoundaryState {
+        #[new]
+        #[pyo3(signature = (
+            *,
+            max_iterations,
+            max_tokens = 0,
+            max_cost_usd = 0.0,
+            token_safety_ceiling = 2_000_000,
+            max_tokens_per_turn = 0,
+            max_cost_per_turn = 0.0,
+            turn_tokens_start = 0,
+            turn_cost_start = 0.0,
+        ))]
+        #[allow(clippy::too_many_arguments)]
+        fn new(
+            max_iterations: i64,
+            max_tokens: i64,
+            max_cost_usd: f64,
+            token_safety_ceiling: i64,
+            max_tokens_per_turn: i64,
+            max_cost_per_turn: f64,
+            turn_tokens_start: i64,
+            turn_cost_start: f64,
+        ) -> Self {
+            Self {
+                inner: CoreTurnBoundaryState::new(TurnBoundaryConfig {
+                    max_iterations,
+                    max_tokens,
+                    max_cost_usd,
+                    token_safety_ceiling,
+                    max_tokens_per_turn,
+                    max_cost_per_turn,
+                    turn_tokens_start,
+                    turn_cost_start,
+                }),
+            }
+        }
+
+        #[getter]
+        fn iterations(&self) -> i64 {
+            self.inner.iterations()
+        }
+
+        fn begin_iteration(&mut self) -> &'static str {
+            match self.inner.begin_iteration() {
+                IterationAction::Continue => "continue",
+                IterationAction::StopIterationLimit => "stop_iteration_limit",
+            }
+        }
+
+        #[pyo3(signature = (
+            *,
+            has_cost_tracker,
+            total_tokens,
+            cache_read_tokens,
+            estimated_cost_usd,
+            next_call_max_tokens,
+        ))]
+        fn check_pre_model_budget(
+            &self,
+            has_cost_tracker: bool,
+            total_tokens: i64,
+            cache_read_tokens: i64,
+            estimated_cost_usd: f64,
+            next_call_max_tokens: i64,
+        ) -> &'static str {
+            match self.inner.check_pre_model_budget(
+                has_cost_tracker,
+                total_tokens,
+                cache_read_tokens,
+                estimated_cost_usd,
+                next_call_max_tokens,
+            ) {
+                PreModelBudgetAction::Continue => "continue",
+                PreModelBudgetAction::StopSessionTokens => "stop_session_tokens",
+                PreModelBudgetAction::StopSessionCost => "stop_session_cost",
+                PreModelBudgetAction::StopSafetyCeiling => "stop_safety_ceiling",
+            }
+        }
+
+        #[pyo3(signature = (*, has_cost_tracker, total_tokens, estimated_cost_usd))]
+        fn check_post_model_budget(
+            &self,
+            has_cost_tracker: bool,
+            total_tokens: i64,
+            estimated_cost_usd: f64,
+        ) -> &'static str {
+            match self.inner.check_post_model_budget(
+                has_cost_tracker,
+                total_tokens,
+                estimated_cost_usd,
+            ) {
+                PostModelBudgetAction::Continue => "continue",
+                PostModelBudgetAction::StopTurnTokens => "stop_turn_tokens",
+                PostModelBudgetAction::ConfirmTurnCost => "confirm_turn_cost",
+            }
         }
     }
 

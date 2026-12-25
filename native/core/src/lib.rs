@@ -1,5 +1,12 @@
-//! The next turn action after a model response, separate from executing it.
+//! Turn-kernel decisions separate from executing their host effects.
 #![forbid(unsafe_code)]
+
+mod boundaries;
+
+pub use boundaries::{
+    IterationAction, PostModelBudgetAction, PreModelBudgetAction, TurnBoundaryConfig,
+    TurnBoundaryState,
+};
 
 /// A decision for the host, not permission to execute a tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
