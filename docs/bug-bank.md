@@ -9223,3 +9223,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: It counts fully if it is mostly the last word in the names of the tools that have it, as in `create_schedule`.
 - Avoid: Try a rule about names with the list of all real tools, and compare what it finds before and after.
 - Locked by: `test_a_first_word_can_say_what_a_tool_is_about`.
+
+### BB-878: Different ids, ages, and days counted as the same
+
+- Symptom: For a column of ids such as `1745678901234567801`, `COUNT(DISTINCT id)` was 1, a join gave each row for each other one, and `SELECT DISTINCT` with `save_as` lost rows.
+  The same happened to `10` and `10+`, `2` and `2+`, `1.1.` and `1.10.`, `1,2` and `1,20`, and `10` and `10%`.
+- Root cause: Since BB-864, a column of amounts compares its cells by their numbers, also for `=`, `GROUP BY`, and joins.
+  Whatever could be read as a number counted as an amount, and ids lost their last digits in it.
+- Fix: A column is only compared by value if nothing speaks for a code: at most 15 digits, no `+` behind the number, no bare number with a `-` behind it, no point at the end, no numbers beside shares, and no lists such as `1,20`.
+  All others stay texts, and `to_number` still reads them.
+- Avoid: What makes two texts equal has to be tried with texts that must stay different.
+  The tests and the generated questions about amounts only had columns of real amounts.
+- Locked by: `test_different_codes_are_not_the_same`, `test_the_advice_for_codes_can_be_followed`, and `test_amounts_still_go_by_their_value`.

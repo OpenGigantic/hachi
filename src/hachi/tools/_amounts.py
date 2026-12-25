@@ -31,13 +31,17 @@ _MEASURED = re.compile(
     r"[-+\u2212]?\s?[0-9][0-9.,'\u2019\s]*(?P<unit>[^0-9\s.,()'\u2019+-][^0-9\s()]*)"
 )
 _PARTS = re.compile(r"(?P<before>[^0-9]*)(?P<number>[0-9][0-9.,'\u2019\s]*)(?P<after>[^0-9]*)")
-_CODE = re.compile(r"\+?0[0-9]")
+_WITHOUT_CENTS = re.compile(r"(?<=[.,])[-\u2212\u2013]{1,2}(?=[^0-9]*$)")
+_DECIMALS = re.compile(r"[.,](?P<decimals>[0-9]+)(?=[^0-9]*$)")
+_MOST_DIGITS = 15  # Of more, a number loses the last ones, so two ids would be the same.
+_CODE = re.compile(r"\+?0[0-9]|[0-9]+-$|.*\+$")  # A phone number, 2- as a grade, and 18+.
 _THREE_DIGITS = re.compile(r"[.,][0-9]{3}(?![0-9])")
 _NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
 _WRONG_SIGN = (
     "The second value of to_number is the sign before the decimals, '.' or ',', or a unit "
     "such as 'kg'. Without it, to_number(price) is mostly enough."
 )
+_GROUP = 3  # The digits of a group of thousands.
 _DIGITS_KEPT = 6  # Behind the point. 1.1 * 1000 is 1100.0000000000002.
 _MOST_KEPT = 100_000
 _MOST_CHARS_SHOWN = 30
@@ -50,13 +54,19 @@ def is_missing(cell: str) -> bool:
 
 def is_amount(cell: str) -> bool:
     """Return whether the cell is an amount in a form for people, such as ``1.200,50 €``."""
-    if not any(sign.isdigit() for sign in cell) or DATE.search(cell):
+    if not 0 < sum(map(str.isdigit, cell)) <= _MOST_DIGITS or DATE.search(cell):
         return False
+    cell = _write_cents(cell)
     rest = _AMOUNT_SIGNS.sub("", cell)
     if not rest or rest.upper() in _SIDES or find_currency(rest):
         return True
     measured = _MEASURED.fullmatch(cell.strip())  # Of the others, none is before the number.
     return bool(measured and find_unit(measured["unit"]))
+
+
+def _write_cents(cell: str) -> str:
+    """Return ``1.200,00`` for ``1.200,-``, and other texts as they are."""
+    return _WITHOUT_CENTS.sub("00", cell)
 
 
 def find_unit_of(amount: str) -> Unit | None:
@@ -72,21 +82,22 @@ def read_unit(amount: str) -> str:
 def read_amount(cell: str, decimal: Sign) -> float | None:
     """Return the number in an amount, or None if it isn't one that is written with *decimal*.
 
-    An amount in brackets, with a minus on either side, or with ``DR`` is below zero.
+    An amount in brackets, with a minus on either side, or with ``DR`` is below zero. ``1.10.`` is
+    none, because it is mostly a day or a chapter (BB-878).
 
     Args:
         cell: The amount.
         decimal: The sign before the decimals. The other one, a space, and an apostrophe divide
             the thousands.
     """
-    text = cell.strip()
+    text = _write_cents(cell.strip())
     is_in_brackets = text.startswith("(") and text.endswith(")")
     found = _PARTS.fullmatch(text[1:-1] if is_in_brackets else text)
     if not found or not is_amount(text) or found["before"].strip() in (".", ","):
         return None
     number, after = found["number"].rstrip(" '\u2019\u00a0\u202f"), found["after"]
-    if number[-1] in ".,":  # Such as 1.200,- and 12.
-        number, after = number[:-1], after.lstrip("-\u2212")
+    if number[-1] in ".,":
+        return None
     value = _read_digits(number, decimal)
     beside = found["before"] + after
     minuses = beside.count("-") + beside.count("\u2212") + is_in_brackets
@@ -129,7 +140,9 @@ class AmountFinder:
         with_comma: How many are like ``1,200``, which could be 1200 or 1.2.
         with_point: How many are like ``1.200``.
         units: What is beside the numbers, such as ``€``, and how often.
-        has_codes: Whether some digits are a name, such as ``0170 12345``.
+        lengths: How many decimals they have, where that isn't three.
+        has_zeros: Whether some have a zero at the end of their decimals, such as ``1,20``.
+        has_names: Whether some digits are a name, such as ``0170 12345``.
         example: The first one that can be read in two ways.
     """
 
@@ -139,7 +152,9 @@ class AmountFinder:
     with_comma: int = 0
     with_point: int = 0
     units: Counter[Unit | None] = field(default_factory=Counter)
-    has_codes: bool = False
+    lengths: set[int] = field(default_factory=set)
+    has_zeros: bool = False
+    has_names: bool = False
     example: str = ""
 
     def add(self, cell: str) -> None:
@@ -148,8 +163,11 @@ class AmountFinder:
         if as_point is None and as_comma is None:
             self.others += 1
             return
-        self.has_codes = self.has_codes or bool(_CODE.match(cell))
+        self.has_names = self.has_names or bool(_CODE.match(cell))
         self.units[find_unit_of(cell)] += 1
+        if (found := _DECIMALS.search(cell)) and len(found["decimals"]) != _GROUP:
+            self.lengths.add(len(found["decimals"]))
+            self.has_zeros = self.has_zeros or bool(re.fullmatch("[0-9]+0", found["decimals"]))
         if as_comma is None:
             self.only_point += 1
         elif as_point is None:
@@ -162,10 +180,21 @@ class AmountFinder:
     def is_readable(self) -> bool:
         """Return whether all texts are amounts that can be compared with each other."""
         is_clear = not (self.only_point and self.only_comma)
-        # Beside 2 kg and 500 g, nobody knows what 3 is.
-        is_known = len(self.known_units) < 2 or not self.units[None]
+        # Beside 2 kg and 500 g, nobody knows what 3 is, and beside 10%, 10 isn't the same.
+        has_shares = any(unit.name == "%" for unit in self.known_units)
+        is_known = not self.units[None] or (len(self.known_units) < 2 and not has_shares)
         can_compare = len({unit.kind for unit in self.known_units}) < 2 and is_known
         return not self.others and not self.has_codes and can_compare and is_clear
+
+    @property
+    def has_codes(self) -> bool:
+        """Whether the texts are names, such as ``0170 12345`` and ``18+``, or lists of numbers.
+
+        ``1,2`` and ``1,20`` are different lists. Amounts without a unit have the same number of
+        decimals in each row, or no zero at their end.
+        """
+        has_lists = self.has_zeros and len(self.lengths) > 1 and not self.known_units
+        return self.has_names or has_lists
 
     @property
     def known_units(self) -> list[Unit]:
