@@ -23,6 +23,7 @@ from hachi.tools._file_table import (
     show_name,
     write_value,
 )
+from hachi.tools._line_questions import find_split_table, find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
 from hachi.tools._second_answer import find_lost_values
 
@@ -249,9 +250,10 @@ def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     A note beside a wrong answer isn't enough, because a model goes on with the answer.
     """
     columns = [column for table in finding.used_tables for column in table.columns]
-    if mistake := find_misleading_condition(finding.sql, columns, finding.amounts):
-        return mistake
-    if mistake := find_wrong_amounts(db, finding.sql, columns, finding.amounts):
+    reads_lines = _LINES in finding.used_line_tables and finding.tables
+    mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
+    mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
+    if mistake := mistake or find_wrong_amounts(db, finding.sql, columns, finding.amounts):
         return mistake
     code = _NOT_NAMES.sub("''", finding.sql)
     if part := _COMPARES_A_PART.search(code):
@@ -322,7 +324,7 @@ def open_question(
             yield finding
         # Before Python 3.12, a second statement is a warning.
         except (sqlite3.Error, sqlite3.Warning, OverflowError, ValueError) as exc:
-            detail = desk.amounts.mistake or _explain(exc)
+            detail = desk.amounts.mistake or _explain(exc) + desk.find_table(exc, sql)
             raise QueryError(detail, desk.describe() + desk.find_value(exc)) from exc
 
 
@@ -370,6 +372,12 @@ class _Desk:
             self._add_lines(name, read_lines(text, None))
             self.line_tables.append(name)
         self._add_names(name, source.names)
+
+    def find_table(self, mistake: Exception, sql: str) -> str:
+        """Return which table has the column that a question looks for in the lines."""
+        found = _MISSING_COLUMN.match(str(mistake))
+        reads_lines = _is_word_in(_LINES, sql) and not _is_word_in("data", sql)
+        return find_table_with(found[1], self.tables) if found and reads_lines else ""
 
     def find_value(self, mistake: Exception) -> str:
         """Return where a value is that the question takes for the name of a column."""

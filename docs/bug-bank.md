@@ -9318,3 +9318,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   The codes only count in capitals, because "10 Try" isn't money.
 - Avoid: Try a list of names with files from countries that aren't on it.
 - Locked by: `test_amounts_in_many_currencies_are_read` and `test_a_word_beside_a_number_is_no_currency`.
+
+### BB-887: A model took the lines of a table apart and counted the heading
+
+- Symptom: "How many items cost less than 500?" was answered with 27 instead of 22 in four of six live chats.
+  The question was `split_part(text, ',', 2) < '500'` on the table `lines`, so the heading, TBD, and '1000' counted too.
+- Root cause: `lines` is always there, and a question for a column that it lacks only got "no such column: price".
+  None of the checks for the columns of a table saw what the question made of a line.
+- Fix: That error names the table that has the column.
+  A question that splits the lines by the separator of the table is refused with the name of the column, unless it leaves out the heading and the file has no quotes.
+- Avoid: A check only protects the way that it stands on, so look for the way around it in live calls.
+- Locked by: `test_the_lines_of_a_table_are_not_taken_apart`, `test_other_lines_can_be_taken_apart`, and `test_a_column_that_the_lines_lack_is_named_with_its_table`.

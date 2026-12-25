@@ -666,3 +666,4 @@ tests/unit/tools/test_codes_like_amounts.py,Files & Workspace
 tests/unit/tools/test_second_answers.py,Files & Workspace
 tests/unit/tools/test_conditions_about_amounts.py,Files & Workspace
 tests/unit/tools/test_words_among_numbers.py,Files & Workspace
+tests/unit/tools/test_questions_about_lines.py,Files & Workspace
