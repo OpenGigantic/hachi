@@ -29,6 +29,7 @@ from hachi.tools._file_table import (
 from hachi.tools._line_questions import find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
 from hachi.tools._question_mistakes import ASK_FOR_LESS, LINES, find_mistake
+from hachi.tools._select_items import write_backticks
 from hachi.tools._stopped_clock import stop_the_clock
 from hachi.tools._text_functions import add_text_functions
 from hachi.tools._unit_sums import only_adds_up
@@ -397,6 +398,8 @@ class _Desk:
         while True:
             used = _limit(self.db, self.size, is_ascii=self.is_ascii and sql.isascii())
             try:
+                if sys.version_info < (3, 12):  # See _limit.
+                    self.db.execute(f"EXPLAIN {write_backticks(sql)}")
                 return self.db.execute(sql), sql, used
             except sqlite3.OperationalError as exc:
                 _, is_missing, name = str(exc).partition(_MISSING_TABLE)
@@ -504,7 +507,7 @@ def _limit(db: sqlite3.Connection, size: int, *, is_ascii: bool) -> set[str]:
     db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, max(_LEAST_VALUE_BYTES, 4 * size))
     db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
     if sys.version_info >= (3, 12):
-        # Otherwise a mistyped name in double quotes is a text, and its sum is 0.
+        # Otherwise a mistyped name in double quotes is a text, and its sum is 0 (BB-983).
         db.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)
     _stop_after(MOST_SECONDS, db)
 

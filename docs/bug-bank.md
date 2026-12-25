@@ -10384,3 +10384,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A deadline limits how long to wait for something, and doesn't say that nothing has arrived.
   Look first, then give up.
 - Locked by: `test_a_key_that_is_there_is_read_after_a_wait` in `tests/unit/cli/test_menu_keys.py`.
+
+### BB-983: With Python 3.11, a mistyped column was a text
+
+- Symptom: With Python 3.11, `SUM("dalia")` was 0, `ORDER BY "amout"` sorted nothing, and `WHERE "custommer" = 'Ann'` found no row, all without a word.
+  With newer versions, the answer names the missing column.
+- Root cause: SQLite takes an unknown name in double quotes for a text.
+  Hachi switches that off, but Python can only do so from version 3.12 on.
+- Fix: With Python 3.11, `query_file` first lets SQLite explain the question with its names in backticks, which are never texts.
+- Avoid: If a line of code only runs from some version of Python on, find out what users of the older ones get.
+  Run the full suite with the oldest version, too.
+- Locked by: `test_a_mistyped_name_in_double_quotes_is_no_text`, `test_names_in_double_quotes_are_found`, and `test_a_value_that_is_taken_for_a_column_is_named` in `tests/unit/tools/test_file_query.py`.

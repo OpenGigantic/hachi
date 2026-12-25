@@ -243,6 +243,15 @@ def _find_meaning(value: Sequence[str], text: str) -> NewName:
     return NewName(keeps_values=chooses, is_number=is_number, inside=inside)
 
 
+def write_backticks(sql: str) -> str:
+    """Return a question with its names in backticks, which SQLite never takes for texts."""
+
+    def _replace(word: re.Match[str]) -> str:
+        return f"`{unquote(word[0]).replace('`', '``')}`" if word[0][0] == '"' else word[0]
+
+    return WORD.sub(_replace, sql)
+
+
 def unquote(name: str) -> str:
     """Return a name without the quotes or brackets around it, which can be a part of it too."""
     if name[:1] in ('"', "`") and name[-1:] == name[:1] and len(name) > 1:

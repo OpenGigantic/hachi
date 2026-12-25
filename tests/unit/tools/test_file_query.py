@@ -606,6 +606,37 @@ def test_other_questions_about_amounts_are_answered(files: _Files, sql: str, tot
     assert _rows(files.ask("bank.csv", content, sql))[1] == total
 
 
+@pytest.mark.parametrize(
+    ("sql", "missing"),
+    [
+        ('SELECT customer FROM data ORDER BY "amout" DESC', "amout"),
+        ("SELECT customer FROM data WHERE \"custommer\" = 'Ann'", "custommer"),
+        ('SELECT customer FROM data WHERE customer = "Ann"', "Ann"),
+    ],
+)
+def test_a_mistyped_name_in_double_quotes_is_no_text(files: _Files, sql: str, missing: str) -> None:
+    """BB-983: with Python 3.11, the rows weren't sorted, or there were none."""
+    answer = files.ask("a.csv", "customer,amount\nAnn,5\nBob,7\n", sql)
+
+    assert answer.startswith("Error: no such column")
+    assert missing in answer.splitlines()[0]
+
+
+@pytest.mark.parametrize(
+    ("sql", "row"),
+    [
+        ('SELECT "customer name" FROM data ORDER BY "to pay" DESC LIMIT 1', "Bob"),
+        ('SELECT SUM("to pay") AS "a ""b"" `c`" FROM data ORDER BY "a ""b"" `c`"', "12"),
+        ('SELECT \'"x"\' FROM data LIMIT 1 -- the "x"', '"x"'),
+        ('SELECT d."to pay" FROM "data" AS "d" LIMIT 1', "5"),
+    ],
+)
+def test_names_in_double_quotes_are_found(files: _Files, sql: str, row: str) -> None:
+    content = "customer name,to pay\nAnn,5\nBob,7\n"
+
+    assert _rows(files.ask("a.csv", content, sql))[1] == row
+
+
 @pytest.mark.parametrize("sql", ["SUM(Dalia)", 'SUM("dalia")', "SUM(data.Dalia)"])
 def test_a_value_that_is_taken_for_a_column_is_named(files: _Files, sql: str) -> None:
     """BB-832: the model asked for the column Dalia, and then gave the total of everybody."""
