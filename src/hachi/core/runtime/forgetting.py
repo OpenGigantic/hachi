@@ -11,6 +11,7 @@ received, are out of reach.
 
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
 
 # In a fact, which is about the user now. The "s" is that of "user's".
 _SAY_NOTHING = frozenset({"user", "s", "now", "currently"})
+_IS = re.compile(r"\b(?:is|are|was|were)\b", re.IGNORECASE)
 _MOST_SAME = 10
 
 
@@ -244,10 +246,17 @@ def _is_copy(other: FactHistory, fact: FactHistory) -> bool:
     """Return whether two facts say the same in the same words.
 
     A tool and the search for facts can both save what a message says. If their words differ,
-    only the user knows whether the other fact should go too (BB-848).
+    only the user knows whether the other fact should go too (BB-848). Their order counts, as in
+    "from Rome to Paris", but "Dr. Rao is the dentist" is "The dentist is Dr. Rao".
     """
-    words = _read_content(fact)
-    return bool(words) and words == _read_content(other)
+    said, others = _read_sides(fact.texts[0]), _read_sides(other.texts[0])
+    return any(said) and said in (others, others[::-1])
+
+
+def _read_sides(text: str) -> tuple[list[str], ...]:
+    """Return the words before the first "is" of a fact, and those behind it."""
+    sides = _IS.split(text, maxsplit=1)
+    return tuple([word for word in read_words(side) if word not in _SAY_NOTHING] for side in sides)
 
 
 def read_forgotten(stores: Stores) -> list[SourceMessage]:

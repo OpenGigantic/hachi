@@ -9207,3 +9207,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   A longer one still counts inside another word, as in the German "Nussallergie".
 - Avoid: A few letters are in many words that have nothing to do with each other, so don't compare words by a part of the text.
 - Locked by: `test_a_short_word_is_not_found_inside_another_one`, `test_a_word_is_found_in_another_form`, and `test_a_message_with_a_longer_word_is_not_taken_back`.
+
+### BB-876: Forgetting a flight also deleted the flight back
+
+- Symptom: After "User flies from Rome to Paris." was forgotten, "User flies from Paris to Rome." was gone too.
+- Root cause: Two facts counted as copies if they had the same words in any order.
+- Fix: The order of the words counts, except around "is", so "Rao is the dentist" is still the same as "The dentist is Rao".
+- Avoid: Don't delete something because it has the same words, since their order can turn the meaning around.
+- Locked by: `test_the_opposite_in_the_same_words_stays` and `test_the_model_learns_what_is_left_of_the_message`.
