@@ -1,4 +1,11 @@
-"""Opt-in macOS pure-vision desktop automation CLI (`hachi desktop`)."""
+"""Opt-in macOS pure-vision desktop automation CLI (`hachi desktop`).
+
+Jarvis is Hachi's optional macOS Computer Use companion package: install the
+signed helper bundle (and optional Piper Jarvis voice) with
+``hachi desktop install``, inspect readiness with ``hachi desktop status``,
+and run pure-vision Liquid Glass desktop automation with inline narration and
+live ``"Jarvis, ..."`` wake-word steering via ``hachi desktop run``.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +15,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import typer
 from rich.console import Console
@@ -17,19 +24,29 @@ from rich.panel import Panel
 from hachi.core.agent import ExecutionLoop, ToolRegistry
 from hachi.core.config import ResolvedConfig, get_hachi_paths, load_effective_config
 from hachi.core.devices import (
+    AppleOrbState,
+    AppleSpeechConfig,
+    AppleSpeechError,
+    AppleSpeechListener,
     DesktopApprovalScope,
     DesktopSessionConfig,
     DesktopVisionError,
     DesktopVisionPipeTransport,
     DesktopVisionSession,
     InMemoryReceiptSink,
+    JarvisBundleError,
+    JarvisInstallOptions,
+    JarvisSteeringCoordinator,
     JarvisVoiceCompanion,
     PiperSpeechConfig,
     PiperSpeechSynthesizer,
+    install_jarvis_bundle,
     probe_desktop_environment,
+    read_jarvis_bundle_manifest,
     recommend_reasoning_effort,
     resolve_desktop_helper_path,
     set_desktop_overlay_state,
+    uninstall_jarvis_bundle,
 )
 from hachi.core.llm import BaseLLMClient, CostTracker, Message, create_llm_client
 from hachi.core.memory import MemoryManager
@@ -41,17 +58,22 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 desktop_app = typer.Typer(
-    help="Opt-in native macOS pure-vision desktop automation and Jarvis companion.",
+    help=(
+        "Opt-in macOS pure-vision desktop automation powered by Jarvis "
+        "(Hachi's Computer Use companion package)."
+    ),
     no_args_is_help=True,
 )
 console = Console()
 
 _DESKTOP_SYSTEM_PROMPT = (
-    "You are Hachi operating a real macOS desktop using only the registered desktop tools "
-    "and attached screenshots (zero Accessibility tree). Coordinates are in the attached "
-    "image pixel space with origin (0, 0) at top-left. Scroll delta_y is negative to scroll "
-    "down and positive to scroll up. Batch related clicks and keystrokes into a single "
-    "desktop_act actions array whenever safe, and use desktop_inspect for small text."
+    "You are Hachi partnered with Jarvis, your macOS Computer Use companion, operating a "
+    "real macOS desktop using only the registered desktop tools and attached screenshots "
+    "(zero Accessibility tree). Coordinates are in the attached image pixel space with "
+    "origin (0, 0) at top-left. Scroll delta_y is negative to scroll down and positive to "
+    "scroll up. Batch related clicks and keystrokes into a single desktop_act actions array "
+    "whenever safe, use desktop_inspect for small text, and adapt immediately whenever a "
+    "live voice guidance message arrives mid-task."
 )
 
 
@@ -63,6 +85,7 @@ class _DesktopRunRequest:
     approved_owners: frozenset[str]
     allow_full_display: bool
     use_jarvis: bool
+    use_listening: bool
     max_turns: int
 
 
@@ -92,43 +115,82 @@ def _build_helper_command(helper: Path, scratch_dir: Path, cfg: ResolvedConfig) 
     return cmd
 
 
-def _narration_from_tool_call(tool_input: object) -> str:
+def _milestone_from_tool_call(tool_input: object) -> tuple[str, bool]:
     if not isinstance(tool_input, dict):
-        return ""
-    actions = tool_input.get("actions")
-    if isinstance(actions, list) and actions:
-        return f"Running {len(actions)} desktop actions."
+        return "", False
     action = tool_input.get("action")
     if action == "launch_app":
-        return f"Opening {tool_input.get('app', 'the app')}."
+        return f"Opening {tool_input.get('app', 'the app')} now.", True
     if action == "switch_window":
-        return "Switching windows."
+        return "Switching windows.", False
+    actions = tool_input.get("actions")
+    if isinstance(actions, list) and len(actions) >= 3:
+        return f"Running {len(actions)} steps on screen.", False
     reason = tool_input.get("reason")
-    return str(reason)[:120] if isinstance(reason, str) and reason.strip() else ""
+    if isinstance(reason, str) and reason.strip():
+        return reason.strip()[:120], False
+    return "", False
 
 
-def _build_optional_companion(
+def _build_steering_coordinator(
     req: _DesktopRunRequest,
     session: DesktopVisionSession,
-) -> tuple[PiperSpeechSynthesizer | None, JarvisVoiceCompanion | None]:
-    if not req.use_jarvis:
-        return None, None
-    synth = PiperSpeechSynthesizer(_resolve_piper_config(req.cfg.voice))
-    if not synth.is_configured():
-        return synth, None
-    companion = JarvisVoiceCompanion(
-        synth,
-        on_state_change=lambda st, cap: set_desktop_overlay_state(session, state=st, caption=cap),
-        idle_state="acting",
+) -> tuple[PiperSpeechSynthesizer | None, JarvisSteeringCoordinator]:
+    synth: PiperSpeechSynthesizer | None = None
+    companion: JarvisVoiceCompanion | None = None
+    listener: AppleSpeechListener | None = None
+
+    def _overlay(state: AppleOrbState, caption: str) -> None:
+        set_desktop_overlay_state(session, state=state, caption=caption)
+
+    if req.use_listening:
+        wake = getattr(req.cfg.voice, "apple_wake_word", None) or "jarvis"
+        locale = getattr(req.cfg.voice, "apple_locale", None) or "en_US"
+        try:
+            listener = AppleSpeechListener(
+                AppleSpeechConfig(
+                    helper_path=str(req.helper),
+                    wake_word=str(wake),
+                    wake_enabled=True,
+                    steering=True,
+                    locale=str(locale),
+                    show_orb=False,
+                )
+            )
+        except AppleSpeechError:
+            listener = None
+
+    coord_holder: list[JarvisSteeringCoordinator] = []
+
+    def _on_voice_state(state: AppleOrbState, caption: str) -> None:
+        if coord_holder:
+            coord_holder[0].handle_companion_state(state, caption)
+        else:
+            _overlay(state, caption)
+
+    if req.use_jarvis:
+        synth = PiperSpeechSynthesizer(_resolve_piper_config(req.cfg.voice))
+        if synth.is_configured():
+            companion = JarvisVoiceCompanion(
+                synth,
+                on_state_change=_on_voice_state,
+                idle_state="acting",
+            )
+
+    coordinator = JarvisSteeringCoordinator(
+        companion=companion,
+        listener=listener,
+        on_overlay_state=_overlay,
     )
-    return synth, companion
+    coord_holder.append(coordinator)
+    return synth, coordinator
 
 
 def _execute_desktop_goal(
     req: _DesktopRunRequest,
     session: DesktopVisionSession,
     client: BaseLLMClient,
-    companion: JarvisVoiceCompanion | None,
+    coordinator: JarvisSteeringCoordinator,
     sink: InMemoryReceiptSink,
 ) -> None:
     registry = ToolRegistry()
@@ -138,11 +200,19 @@ def _execute_desktop_goal(
         gate=PermissionGate(get_permissions_file()),
         inline_images=req.cfg.desktop.inline_images,
     )
+    memory = MemoryManager()
+    memory.add_message(Message(role="user", content=req.goal))
     turns = 0
     failures = 0
 
+    def _inject_steering() -> None:
+        directive = coordinator.poll_steering()
+        if directive:
+            memory.add_message(Message(role="user", content=directive))
+
     def _on_event(ev: str, data: dict[str, Any]) -> None:
         nonlocal turns, failures
+        _inject_steering()
         if ev == "thinking":
             turns += 1
             if hasattr(client, "configure_reasoning"):
@@ -151,15 +221,18 @@ def _execute_desktop_goal(
                 )
             set_desktop_overlay_state(session, state="thinking", caption=f"Turn {turns}")
         elif ev == "tool_call":
-            note = _narration_from_tool_call(data.get("input"))
-            if companion is not None and note:
-                companion.speak_inline(note, caption=note[:72])
+            note, priority = _milestone_from_tool_call(data.get("input"))
+            if note:
+                coordinator.narrate_milestone(note, priority=priority)
             set_desktop_overlay_state(session, state="acting", caption=str(data.get("name", "")))
         elif ev == "tool_result":
             failures = failures + 1 if '"ok":false' in str(data.get("result", "")) else 0
 
-    memory = MemoryManager()
-    memory.add_message(Message(role="user", content=req.goal))
+    coordinator.narrate_milestone(
+        "Jarvis online alongside Hachi. Starting on your screen now.",
+        caption="Jarvis online",
+        priority=True,
+    )
     loop = ExecutionLoop(
         llm_client=client,
         registry=registry,
@@ -171,14 +244,16 @@ def _execute_desktop_goal(
     started = time.perf_counter()
     reply = loop.run(max_iterations=req.max_turns)
     elapsed = time.perf_counter() - started
+    coordinator.narrate_milestone("Task complete, sir.", caption="Done", priority=True)
     set_desktop_overlay_state(session, state="idle", caption="Done")
     loop.shutdown()
     failed = sum(1 for r in sink.receipts if r.effect_status != "succeeded")
     console.print(
         Panel(
             f"{reply}\n\n[dim]Turns: {turns} | Receipts: {len(sink.receipts)} "
-            f"(failed={failed}) | Elapsed: {elapsed:.2f} s[/dim]",
-            title="Hachi Desktop Result",
+            f"(failed={failed}) | Steered: {coordinator.steering_count} | "
+            f"Elapsed: {elapsed:.2f} s[/dim]",
+            title="Jarvis + Hachi Desktop Result",
         )
     )
 
@@ -208,12 +283,11 @@ def _run_desktop_session(req: _DesktopRunRequest) -> None:
             ),
             receipt_sink=sink,
         )
-        synth, companion = _build_optional_companion(req, session)
+        synth, coordinator = _build_steering_coordinator(req, session)
         try:
-            _execute_desktop_goal(req, session, client, companion, sink)
+            _execute_desktop_goal(req, session, client, coordinator, sink)
         finally:
-            if companion is not None:
-                companion.close(drain=True)
+            coordinator.close(drain=True)
             if synth is not None:
                 synth.close()
             session.close()
@@ -222,12 +296,12 @@ def _run_desktop_session(req: _DesktopRunRequest) -> None:
 
 
 def _validate_desktop_prerequisites(
+    goal: str,
     app_names: Sequence[str],
     *,
     full_display: bool | None,
-    jarvis: bool | None,
+    jarvis_mode: tuple[bool | None, bool],
     max_turns: int,
-    goal: str,
 ) -> _DesktopRunRequest:
     if sys.platform != "darwin":
         console.print(
@@ -241,12 +315,15 @@ def _validate_desktop_prerequisites(
     helper = resolve_desktop_helper_path(cfg.desktop.helper_path)
     if helper is None:
         console.print(
-            "[bold red]Error:[/] Native desktop vision helper not found. "
-            "Set [desktop].helper_path or HACHI_DESKTOP_HELPER (see ADR-0013)."
+            "[bold red]Error:[/] Jarvis optional macOS companion bundle is not installed. "
+            "Run `hachi desktop install --with-voice` (see ADR-0013)."
         )
         raise typer.Exit(2)
+    jarvis_flag, listen_flag = jarvis_mode
     use_jarvis = (
-        bool(getattr(cfg.voice, "jarvis_inline_narration", False)) if jarvis is None else jarvis
+        bool(getattr(cfg.voice, "jarvis_inline_narration", False))
+        if jarvis_flag is None
+        else jarvis_flag
     )
     return _DesktopRunRequest(
         goal=goal,
@@ -257,6 +334,7 @@ def _validate_desktop_prerequisites(
             cfg.desktop.allow_full_display if full_display is None else full_display
         ),
         use_jarvis=use_jarvis,
+        use_listening=listen_flag,
         max_turns=max_turns,
     )
 
@@ -265,24 +343,76 @@ def _validate_desktop_prerequisites(
 def desktop_status(
     json_output: bool = typer.Option(False, "--json", help="Print machine-readable JSON."),
 ) -> None:
-    """Check macOS desktop vision helper, TCC Screen Recording, and local voice readiness."""
+    """Check Jarvis optional macOS package, TCC Screen Recording, and voice readiness."""
     cfg = load_effective_config()
     check = probe_desktop_environment(
         helper_path=cfg.desktop.helper_path,
         piper_config=_resolve_piper_config(cfg.voice),
     )
+    manifest = read_jarvis_bundle_manifest()
     payload: dict[str, object] = {
         "enabled": cfg.desktop.enabled,
         "permissions_tier": cfg.permissions.tier,
         "allow_full_display": cfg.desktop.allow_full_display,
         "approved_owners": list(cfg.desktop.approved_owners),
         "require_confirm_for_risky": cfg.desktop.require_confirm_for_risky,
+        "jarvis_bundle_installed": manifest is not None,
+        "jarvis_bundle_version": manifest.version if manifest is not None else None,
+        "jarvis_voice_model": manifest.voice_model_name if manifest is not None else None,
         **check.to_dict(),
     }
     if json_output:
         print(json.dumps(payload, indent=2))
         return
-    console.print(Panel(json.dumps(payload, indent=2), title="Hachi Desktop Status"))
+    console.print(Panel(json.dumps(payload, indent=2), title="Jarvis + Hachi Desktop Status"))
+
+
+@desktop_app.command("install")
+def desktop_install(
+    with_voice: bool = typer.Option(
+        False,
+        "--with-voice",
+        help="Also download Jarvis's local Piper voice model (jgkawell/jarvis).",
+    ),
+    voice_quality: Literal["medium", "high"] = typer.Option(
+        "medium",
+        "--voice-quality",
+        help="Voice model quality: 'medium' (37 ms warm, jarvis-rs default) or 'high'.",
+    ),
+) -> None:
+    """Install Hachi's optional macOS Jarvis Computer Use companion package."""
+    try:
+        manifest = install_jarvis_bundle(
+            JarvisInstallOptions(with_voice=with_voice, voice_quality=voice_quality)
+        )
+    except JarvisBundleError as exc:
+        console.print(f"[bold red]Install failed ({exc.code}):[/] {exc.detail}")
+        raise typer.Exit(1) from exc
+    console.print(
+        Panel(
+            f"Installed optional package [bold]{manifest.package_name}[/bold] "
+            f"v{manifest.version} ({manifest.arch})\n"
+            f"Helper: {manifest.helper_path}\n"
+            f"Voice:  {manifest.voice_model_path or 'not downloaded (pass --with-voice)'}",
+            title="Jarvis Companion Installed",
+        )
+    )
+
+
+@desktop_app.command("uninstall")
+def desktop_uninstall(
+    remove_voice: bool = typer.Option(
+        False,
+        "--remove-voice",
+        help="Also delete downloaded local Jarvis Piper voice models.",
+    ),
+) -> None:
+    """Remove Hachi's optional macOS Jarvis Computer Use companion package."""
+    removed = uninstall_jarvis_bundle(remove_voice=remove_voice)
+    if removed:
+        console.print("Removed the optional macOS Jarvis Computer Use companion bundle.")
+    else:
+        console.print("Optional Jarvis bundle was not installed.")
 
 
 @desktop_app.command("run")
@@ -298,18 +428,25 @@ def desktop_run(
         "--full-display/--window-only",
         help="Allow full-display capture including Menu Bar and Dock.",
     ),
-    jarvis: bool | None = typer.Option(
-        None, "--jarvis/--no-jarvis", help="Speak inline status updates with local Piper TTS."
+    jarvis: Literal["auto", "off", "narrate", "steer"] = typer.Option(
+        "auto",
+        "--jarvis",
+        help=(
+            "Jarvis voice mode: 'auto' (config), 'off', 'narrate' (occasional Piper speech), "
+            "or 'steer' (Piper narration + live 'Jarvis, ...' wake-word steering)."
+        ),
     ),
     max_turns: int = typer.Option(14, "--max-turns", min=1, max=40, help="Maximum loop turns."),
 ) -> None:
-    """Run one opt-in pure-vision macOS desktop automation goal through ExecutionLoop."""
+    """Run one opt-in pure-vision macOS desktop automation goal with Jarvis."""
+    jarvis_flag: bool | None = None if jarvis == "auto" else (jarvis != "off")
+    listen_flag = jarvis == "steer"
     req = _validate_desktop_prerequisites(
+        goal,
         app,
         full_display=full_display,
-        jarvis=jarvis,
+        jarvis_mode=(jarvis_flag, listen_flag),
         max_turns=max_turns,
-        goal=goal,
     )
     try:
         _run_desktop_session(req)
