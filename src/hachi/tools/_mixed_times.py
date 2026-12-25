@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from hachi.tools._file_table import Table
 
 _PAST = re.compile(r"\.[0-5][0-9]$")  # In 7.45, but not in 7.5 and 7.75.
+_IN_HOURS = re.compile(r"[0-9]+\.[0-9]+")  # Of 0.75 h.
 _TIMES_AS_LARGE = 6  # Between 1, for 8 beside 7:30, and 60, for 45 beside 0:45.
 
 
@@ -65,6 +66,12 @@ def look_at_numbers(table: Table) -> None:
             numbers = [cell for cell in cells if NUMBER.fullmatch(cell)]
             column.writing.unlike = _find_unlike_number(cells, numbers)
             column.writing.has_decimal_hours = _have_decimal_hours(numbers)
+        if column.writing.units[HOUR] and not column.writing.has_decimal_hours:
+            cells = [row.cells[place].strip() for row in table.rows()]
+            hours = [_IN_HOURS.match(cell) for cell in cells if find_unit_of(cell) == HOUR]
+            column.writing.has_decimal_hours = _have_decimal_hours(
+                each[0] for each in hours if each
+            )
 
 
 def _find_unlike_number(cells: Iterable[str], numbers: Iterable[str]) -> UnlikeNumber | None:

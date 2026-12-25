@@ -11002,3 +11002,22 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The name must have no other words than those for a time.
 - Avoid: One known word in a name says nothing about the other words.
 - Locked by: `tests/unit/tools/test_prices_beside_times.py`.
+
+### BB-1051: The team that began at 10:30 had begun before 9:00
+
+- Symptom: With `8:15 AM` below `Start` and `45 min` below `Break`, `HAVING MIN(Start) < '09:00'` gave the wrong team, and `WHERE Start < '09:00'` was refused with advice that led nowhere.
+- Root cause: BB-972 gave each time with a colon the unit hour, so that `0:45` can be added to `45 min`.
+  It did so in the whole file, and also for times of day.
+- Fix: A time with a colon has that unit only in a column that also has another unit of time, or if the question asks for no column with times of day.
+- Avoid: What a cell means in one column says nothing about the same cell in another one.
+- Locked by: `tests/unit/tools/test_times_beside_lengths.py`.
+
+### BB-1052: 1.25 h counted as 1 hour and 25 minutes
+
+- Symptom: `to_number(Dauer, 'h:mm')` gave 1.4167 for `1.25 h` beside `0.75 h`, or beside `0.5 h` and `80 min`.
+- Root cause: BB-972 made `to_number` read amounts with a unit in the form of a time.
+  Before, it found no number in them, and said so.
+- Fix: If one cell of the column can't be a time, such as `0.75 h` and `0.5 h`, its hours are decimal.
+  Beside `45 min`, and if no cell tells, it finds no number again.
+- Avoid: If nothing tells what a cell means, say that instead of choosing.
+- Locked by: `test_decimal_hours_are_no_minutes` and `test_hours_that_can_be_both_are_named` in `tests/unit/tools/test_times_beside_lengths.py`.
