@@ -126,11 +126,14 @@ class MemoryRecords:
         self._db_path = db_path
         db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
             conn.executescript(_SCHEMA)
 
     @contextmanager
     def _connect(self) -> Generator[sqlite3.Connection, None, None]:
         conn = sqlite3.connect(str(self._db_path), timeout=10)
+        conn.execute("PRAGMA busy_timeout=5000")
         try:
             with conn:
                 yield conn
