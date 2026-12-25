@@ -8,6 +8,7 @@ provider.
 
 from __future__ import annotations
 
+import re
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +39,12 @@ _NO_REMINDERS = (
     "with the group 'schedule', and then create_schedule with the time."
 )
 
+# How models begin a sentence that asks for a reminder, which isn't a fact.
+_ASKS_FOR_A_REMINDER = re.compile(
+    r"(?:^|[.;!]\s+)(?:reminder(?: needed| request)?:|reminder should\b|set a reminder for\b)",
+    re.IGNORECASE,
+)
+
 _REMINDERS_ELSEWHERE = (
     "Reminders aren't in the memory. To see them, call use_tools with the group 'schedule', and "
     "then list_schedules."
@@ -52,7 +59,7 @@ def _is_reminder(fact: Mapping[str, object]) -> bool:
     category = str(fact.get("category", "")).lower()
     # The category reminder_preferences is for a wish.
     is_tagged = "reminder" in category and not category.endswith(("preference", "preferences"))
-    return is_tagged or str(fact.get("content", "")).lower().startswith("reminder:")
+    return is_tagged or bool(_ASKS_FOR_A_REMINDER.search(str(fact.get("content", ""))))
 
 
 def save_facts(provider: MemoryProvider, facts: list[dict[str, Any]]) -> str:

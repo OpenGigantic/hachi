@@ -9404,3 +9404,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   In 12 live chats, 4 got the refusal, and all 12 ended with one reminder.
 - Avoid: When two steps belong together, let the second one check that the first was done.
 - Locked by: `test_a_moved_reminder_does_not_stay_at_its_old_time`, `test_a_second_reminder_needs_a_name_of_its_own`, and `test_the_name_of_a_paused_or_finished_schedule_can_be_used_again`.
+
+### BB-896: Three more wordings of a reminder were saved as a fact
+
+- Symptom: "Remind me one week before her birthday" got "I've noted that in memory", and no reminder existed.
+- Root cause: The check of BB-827 only knew the category and "Reminder:" at the start.
+  The model also wrote "Reminder needed: …", "Reminder should be set for …", and "Set a reminder for …" behind a fact.
+- Fix: A sentence that begins this way counts as a reminder.
+  A wish such as "always set a reminder for meetings" is still a fact.
+- Avoid: Collect the wordings from recorded chats, and test the ones that must pass beside them.
+- Locked by: `test_a_reminder_is_not_saved_as_a_fact` and `test_a_wish_about_reminders_is_a_fact`.

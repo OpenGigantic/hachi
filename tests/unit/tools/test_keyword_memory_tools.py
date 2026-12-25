@@ -75,6 +75,20 @@ def test_save_memory_says_when_the_guard_rejects_a_fact(tmp_path: Path) -> None:
         {"content": "On 2027-04-01, remind the user to give notice.", "category": "Reminders"},
         {"content": "Give notice on 1 April 2027.", "category": "lease_reminder"},
         {"content": "Give notice on 1 April 2027.", "category": "reminder_task"},
+        {
+            "content": "Reminder needed: Buy a present for daughter Tara on 7 March 2027.",
+            "category": "personal",
+        },
+        {
+            "content": "User's daughter's birthday is on 3 March each year. "
+            "Reminder should be set for two weeks prior, i.e., 17 February.",
+            "category": "personal",
+        },
+        {
+            "content": "User's daughter's birthday is on 3 March. "
+            "Set a reminder for two weeks before (19 February).",
+            "category": "personal",
+        },
     ],
 )
 def test_a_reminder_is_not_saved_as_a_fact(tmp_path: Path, fact: dict[str, str]) -> None:
@@ -91,7 +105,12 @@ def test_a_reminder_is_not_saved_as_a_fact(tmp_path: Path, fact: dict[str, str])
 @pytest.mark.parametrize("category", ["preference", "reminder_preferences"])
 @pytest.mark.parametrize(
     "content",
-    ["The user likes reminders in the evening.", "Always remind the user to commit."],
+    [
+        "The user likes reminders in the evening.",
+        "Always remind the user to commit.",
+        "The user wants Hachi to always set a reminder for meetings.",
+        "Reminder times: the user likes the evening best.",
+    ],
 )
 def test_a_wish_about_reminders_is_a_fact(tmp_path: Path, content: str, category: str) -> None:
     fact = {"content": content, "category": category}
