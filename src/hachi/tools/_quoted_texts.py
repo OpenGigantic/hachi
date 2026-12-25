@@ -75,7 +75,8 @@ def read_quoted_texts(sql: str) -> Iterator[QuotedText]:
             inside.form = inside.form or found[0][1:-1]
         elif word == "(":
             is_call = before[:1].isalpha() and words[place - 1].end() == found.start()
-            is_call = is_call or before == "in"
+            is_query = [each[0].lower() for each in words[place + 1 : place + 2]] == ["select"]
+            is_call = not is_query and (is_call or before == "in")
             is_joined = is_call and [each[0] for each in words[max(place - 2, 0) : place - 1]] == [
                 "|"
             ]

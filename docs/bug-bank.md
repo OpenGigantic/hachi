@@ -10651,3 +10651,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   If only a part goes through `LOWER`, the advice is `COLLATE NOCASE`.
 - Avoid: Whether a condition can be true is something to try, and not to read from its form.
 - Locked by: `test_names_that_are_put_together_in_small_letters` in `tests/unit/tools/test_codes_without_separators.py`.
+### BB-1006: A city in an inner question was not checked for other spellings
+
+- Symptom: `customer IN (SELECT customer FROM data WHERE city = 'berlin')` left out the customers from `Berlin` and said nothing.
+  Only the log had a line that the check failed.
+- Root cause: The bracket behind `IN` counted as a list of texts, also if a question was in it.
+  So the check put a second text beside the first one, which SQLite can't read.
+- Fix: A bracket that begins with `SELECT` is no list.
+- Avoid: A check that fails is a bug of its own, so a test of a check looks at the log, too.
+- Locked by: `tests/unit/tools/test_spellings_in_inner_questions.py`.
