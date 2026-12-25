@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hachi-og"
-version = "0.4.0"
+version = "0.4.1"
 description = "Hachi - The Autonomous Agent Engine powered by ObjectGraph (.og)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -177,7 +177,9 @@ testpaths = ["tests"]
 pythonpath = ["src", "."]
 norecursedirs = ["tokoboros", "*.egg", ".git", ".venv", "node_modules", "build", "dist"]
 # --dist=loadfile keeps all tests from the same file on the same worker, preventing
-# module-level singleton / patch.dict conflicts. Pass -n <N> or -n auto on the CLI.
+# module-level singleton / patch.dict conflicts. Pass -n auto --maxprocesses=6 on the
+# CLI (as CI and scripts/preflight.py do) for full-suite parallel runs without slowing
+# down single-file runs (BB-368).
 # --import-mode=importlib lets test files in different folders share a name, which the
 # tests/unit layout mirroring src/hachi needs (docs/engineering/testing.md).
 addopts = "--dist=loadfile --import-mode=importlib"

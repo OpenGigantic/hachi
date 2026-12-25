@@ -288,6 +288,8 @@ class ModelRouter:
         # BB-117: providers default max_tokens to 4096 when no option is passed, so
         # forward the configured cap (clamped to the model's own output limit).
         opts: dict[str, Any] = {}
+        if self._resilience.timeout_s != RetryPolicy().timeout_s:
+            opts["timeout"] = self._resilience.timeout_s
         if self._max_tokens is not None:
             opts["max_tokens"] = (
                 min(self._max_tokens, desc.max_output) if desc.max_output else self._max_tokens
@@ -310,7 +312,12 @@ class ModelRouter:
         # Fallback: use create_llm_client directly.
         from hachi.core.llm._client import create_llm_client
 
-        return create_llm_client({"kind": desc.provider, "model": desc.id}, **opts)
+        fallback_opts = dict(opts)
+        timeout_opt = fallback_opts.pop("timeout", None)
+        provider_cfg: dict[str, Any] = {"kind": desc.provider, "model": desc.id}
+        if timeout_opt is not None:
+            provider_cfg["timeout"] = timeout_opt
+        return create_llm_client(provider_cfg, **fallback_opts)
 
     def _primary_provider_name(self) -> str | None:
         """Return the first configured LLM provider's registry name, if any."""

@@ -14,6 +14,7 @@ resume_run raises HonestResumeError so callers get a clear, explicit failure.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Any
 
@@ -53,56 +54,59 @@ def resume_run(run_id: str, result: dict[str, Any]) -> str:
     from hachi.core.runtime.state import RunStatus
     from hachi.core.runtime.store import RunStateStore
 
-    store = RunStateStore()
-    run = store.get(run_id)
-    if run is None:
-        raise KeyError(f"No RunState found for run_id={run_id!r}")
+    store_cm = (
+        contextlib.closing(RunStateStore())
+        if isinstance(RunStateStore, type)
+        else contextlib.nullcontext(RunStateStore())
+    )
+    with store_cm as store:
+        run = store.get(run_id)
+        if run is None:
+            raise KeyError(f"No RunState found for run_id={run_id!r}")
 
-    # Idempotency guard: only WAITING→RUNNING is allowed.
-    if run.status != RunStatus.WAITING:
-        logger.info(
-            "resume_run: run %r is %r (not WAITING); skipping (idempotent)",
-            run_id,
-            run.status.value,
-        )
-        return f"no-op: status is {run.status.value}"
+        # Idempotency guard: only WAITING→RUNNING is allowed.
+        if run.status != RunStatus.WAITING:
+            logger.info(
+                "resume_run: run %r is %r (not WAITING); skipping (idempotent)",
+                run_id,
+                run.status.value,
+            )
+            return f"no-op: status is {run.status.value}"
 
-    # Transition to RUNNING
-    run = run.model_copy(update={"status": RunStatus.RUNNING, "updated_at": now_iso()})
-    store.upsert(run)
-
-    # Inject wait result into payload for the resumed turn
-    resume_context = dict(run.payload)
-    resume_context["wait_result"] = result
-
-    try:
-        response = _do_resume(run.session_id, resume_context, run.resume_cursor)
-        # Transition to COMPLETED
-        run = run.model_copy(update={"status": RunStatus.COMPLETED, "updated_at": now_iso()})
+        # Transition to RUNNING
+        run = run.model_copy(update={"status": RunStatus.RUNNING, "updated_at": now_iso()})
         store.upsert(run)
 
-        # Emit run.resumed via event bus if available
-        _try_emit(RUN_RESUMED, {"run_id": run_id, "session_id": run.session_id})
+        # Inject wait result into payload for the resumed turn
+        resume_context = dict(run.payload)
+        resume_context["wait_result"] = result
 
-        return response
-    except HonestResumeError:
-        # Re-raise without marking FAILED: the run is still WAITING conceptually
-        run = run.model_copy(update={"status": RunStatus.WAITING, "updated_at": now_iso()})
-        store.upsert(run)
-        raise
-    except Exception as exc:
-        logger.error("resume_run: failed for run %r: %s", run_id, exc)
-        from hachi.core.runtime.state import RunStatus
+        try:
+            response = _do_resume(run.session_id, resume_context, run.resume_cursor)
+            # Transition to COMPLETED
+            run = run.model_copy(update={"status": RunStatus.COMPLETED, "updated_at": now_iso()})
+            store.upsert(run)
 
-        run = run.model_copy(
-            update={
-                "status": RunStatus.FAILED,
-                "payload": {**resume_context, "error": str(exc)},
-                "updated_at": now_iso(),
-            }
-        )
-        store.upsert(run)
-        raise
+            # Emit run.resumed via event bus if available
+            _try_emit(RUN_RESUMED, {"run_id": run_id, "session_id": run.session_id})
+
+            return response
+        except HonestResumeError:
+            # Re-raise without marking FAILED: the run is still WAITING conceptually
+            run = run.model_copy(update={"status": RunStatus.WAITING, "updated_at": now_iso()})
+            store.upsert(run)
+            raise
+        except Exception as exc:
+            logger.error("resume_run: failed for run %r: %s", run_id, exc)
+            run = run.model_copy(
+                update={
+                    "status": RunStatus.FAILED,
+                    "payload": {**resume_context, "error": str(exc)},
+                    "updated_at": now_iso(),
+                }
+            )
+            store.upsert(run)
+            raise
 
 
 def _do_resume(session_id: str, context: dict[str, Any], cursor: int) -> str:

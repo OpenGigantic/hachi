@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from hachi.core.security._memory_guard import scan
     from hachi.core.security._net_guard import (
         ValidationResult,
+        fetch_pinned_bytes,
         ip_is_public,
         pin_url_candidates,
         pin_url_to_resolved_ip,
@@ -87,6 +88,7 @@ _EXPORTS = {
     "write_dotenv_value": "_dotenv_store",
     "scan": "_memory_guard",
     "ValidationResult": "_net_guard",
+    "fetch_pinned_bytes": "_net_guard",
     "ip_is_public": "_net_guard",
     "pin_url_candidates": "_net_guard",
     "pin_url_to_resolved_ip": "_net_guard",
@@ -153,6 +155,7 @@ __all__ = [
     "container_backend_available",
     "create_default_secret_store",
     "create_sandbox_backend",
+    "fetch_pinned_bytes",
     "generate_permissions_og",
     "get_approval_registry",
     "guard_untrusted",

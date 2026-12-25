@@ -11,6 +11,7 @@ import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, params
 from fastapi.responses import StreamingResponse
 
+from hachi.gateway._session_lifecycle import InFlightIdempotencyGate
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.schemas.sessions import (
     AlwaysAllowRequest,
@@ -185,6 +186,7 @@ def _add_message_routes(
     _check_session_ownership: Callable[[str, str | None], None],
 ) -> None:
     """Add the route that sends a message, or answers a slash command, in a session."""
+    inflight_gate = InFlightIdempotencyGate()
 
     @sessions.post(
         "/{session_id}/messages",
@@ -194,32 +196,24 @@ def _add_message_routes(
     def post_message(session_id: str, payload: SessionMessageRequest, request: Request) -> Any:
         caller_hash = _require_auth(request)
         _check_session_ownership(session_id, caller_hash)
-        # Ingress idempotency: a duplicate POST (client retry, reconnect, or
-        # double-click) carrying the same key replays the prior turn's
-        # response instead of re-running the whole turn (no double spend, no duplicate
-        # side effects). The header wins over the body field; an absent key disables it.
         idem_key = (request.headers.get("Idempotency-Key") or payload.idempotency_key or "").strip()
         store = resolve_session_store() if idem_key else None
-        if store is not None:
-            prior = store.get_idempotent_response(session_id, idem_key)
-            if prior is not None:
-                return prior
-        # Intercept slash commands before the LLM.
-        slash_result = handle_slash_command(control_plane, payload.prompt)
-        if slash_result is not None:
-            return slash_result
-        augmented = _build_augmented_prompt(
-            payload.prompt,
-            payload.attachment_ids,
-            caller_hash=caller_hash,
-        )
-        turn = TurnRequest(turn_id=new_turn_id(), rewind_to=payload.rewind_to_turn_id)
-        result = control_plane.send_message(session_id=session_id, prompt=augmented, turn=turn)
-        result["turn_id"] = turn.turn_id
-        # Persist only on success (send_message raises on failure → left retryable).
-        if store is not None:
-            store.save_idempotent_response(session_id, idem_key, result)
-        return result
+
+        def _execute_turn() -> dict[str, Any]:
+            slash_result = handle_slash_command(control_plane, payload.prompt)
+            if slash_result is not None:
+                return slash_result
+            augmented = _build_augmented_prompt(
+                payload.prompt,
+                payload.attachment_ids,
+                caller_hash=caller_hash,
+            )
+            turn = TurnRequest(turn_id=new_turn_id(), rewind_to=payload.rewind_to_turn_id)
+            result = control_plane.send_message(session_id=session_id, prompt=augmented, turn=turn)
+            result["turn_id"] = turn.turn_id
+            return result
+
+        return inflight_gate.run_once(session_id, idem_key, store, _execute_turn)
 
 
 def _add_control_routes(

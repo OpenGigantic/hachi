@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.config import get_hachi_paths
+from hachi.core.security import redact_secrets
 from hachi.core.sessions import _modality_spend, _open
 from hachi.core.sessions._rewind import TranscriptRewindMixin
 from hachi.core.storage import apply_migrations
@@ -503,6 +504,9 @@ class SessionStore(TranscriptRewindMixin):
         """
         row_id = str(uuid.uuid4())
         ts = datetime.datetime.now(datetime.UTC).isoformat()
+        safe_user = redact_secrets(user_input)[0] if user_input else ""
+        safe_agent = redact_secrets(agent_output)[0] if agent_output else ""
+        safe_notes = redact_secrets(notes)[0] if notes is not None else None
         with self._lock:
             self._conn.execute(
                 "INSERT INTO interaction_log (id, session_id, turn_id, ts, user_input, "
@@ -513,15 +517,15 @@ class SessionStore(TranscriptRewindMixin):
                     session_id,
                     turn_id,
                     ts,
-                    user_input,
-                    agent_output,
+                    safe_user,
+                    safe_agent,
                     json.dumps(tool_calls or []),
                     json.dumps(memory_hits or []),
                     model_used,
                     token_cost,
                     tokens,
                     rating,
-                    notes,
+                    safe_notes,
                 ),
             )
             self._conn.commit()
@@ -686,8 +690,8 @@ class SessionStore(TranscriptRewindMixin):
             reports none.
         """
         now = datetime.datetime.now(datetime.UTC).isoformat()
-        # Truncate very large tool outputs to prevent DB bloat.
-        content = content[:50_000] if content else ""
+        # Redact secrets before truncating so a secret cannot cross the 50K boundary (BB-367).
+        content = redact_secrets(content)[0][:50_000] if content else ""
 
         with self._lock:
             # Synchronous INSERT: an unknown session_id raises immediately (foreign-key

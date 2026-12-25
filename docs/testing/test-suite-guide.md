@@ -52,18 +52,19 @@ uv run pytest -q tests/integration
 
 Replace the example path with the test module for your change.
 Pytest uses `--dist=loadfile` and `--import-mode=importlib` from `pyproject.toml`.
-When you opt into parallel execution, tests from one file stay on the same worker.
+CI and `scripts/preflight.py` run the full suite with `-n auto --maxprocesses=6`, so tests from one file stay on the same worker.
+Plain `uv run pytest -q` stays sequential and skips the xdist startup cost for single-file runs; pass the same flags when you want parallel workers.
 
 ## 4. Run the full Python suite with coverage
 
 Run every Python test and enforce the configured coverage floor:
 
 ```bash
-uv run pytest -q --cov --cov-report=term:skip-covered
+uv run pytest -q -n auto --maxprocesses=6 --cov --cov-report=term:skip-covered
 ```
 
 The coverage floor is set in `pyproject.toml`.
-CI runs this command in the `test` job.
+CI runs this command in the `test` job, and `scripts/preflight.py` runs the same flags without the report option.
 The suite can take several minutes, so let it finish and record the actual pass, fail, skip, and coverage counts.
 
 ## 5. Run frontend checks

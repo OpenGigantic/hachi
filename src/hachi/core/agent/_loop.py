@@ -179,22 +179,31 @@ class ToolRegistry:
         # tool fails safe (visible/callable) rather than silently hidden.
         self._groups: dict[str, str] = {}
 
-    def register(self, schema: dict[str, Any], func: Callable[..., Any], group: str = "core"):
-        """Register a new tool.
+    def register(
+        self, schema: dict[str, Any], func: Callable[..., Any], group: str = "core"
+    ) -> bool:
+        """Register a new tool; refuses to overwrite an existing tool name (BB-366).
 
         Args:
             schema: The JSON Schema definition of the tool (Anthropic/OpenAI format).
             func: The actual Python callable that executes the tool.
             group: Lazy-loading group; "core" tools are always sent to the model,
                    others are sent only when their group is active for the turn.
+
+        Returns:
+            ``True`` if the tool was registered, ``False`` if *tool_name* already exists.
         """
         tool_name = schema.get("name")
         if not tool_name:
             raise ValueError("Tool schema must contain a 'name' field.")
+        if tool_name in self._tools:
+            logger.warning("ToolRegistry: refusing to overwrite existing tool %r", tool_name)
+            return False
 
         self._tools[tool_name] = func
         self._schemas.append(schema)
         self._groups[tool_name] = group
+        return True
 
     def update_handler(self, tool_name: str, func: Callable[..., Any]) -> bool:
         """Replace the callable for an already-registered tool without touching its schema.

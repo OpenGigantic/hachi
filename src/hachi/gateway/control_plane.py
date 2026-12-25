@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.gateway._session_lifecycle import SessionLifecycleState
 from hachi.gateway._session_ownership import OwnerAccess
 from hachi.gateway._startup import GatewayStartup, startup_timeout_seconds
 from hachi.gateway.turns import ChatHandler, TurnRequest
@@ -257,11 +258,16 @@ class GatewayControlPlane:
         self._connections: dict[str, dict[str, Any]] = {}
         self._api_sessions: dict[str, str] = {}  # session_key -> session_id (facade sessions)
         self._connections_lock = threading.Lock()
+        self._lifecycle = SessionLifecycleState()
         self._max_active_sessions = max(1, max_active_sessions)
         self._max_prompt_chars = max(1, max_prompt_chars)
         self.job_queue: JobQueue | None = None
         self._wake_queue_provider: Callable[[], JobQueue | None] | None = None
         self._wake_cleanup: Callable[[], None] | None = None
+
+    def set_idle_session_ttl(self, seconds: float) -> None:
+        """Configure idle session eviction TTL in seconds (0 disables TTL eviction)."""
+        self._lifecycle.idle_ttl_seconds = max(0.0, float(seconds))
 
     def set_wake_queue_provider(
         self, provider: Callable[[], JobQueue | None], cleanup: Callable[[], None]
@@ -343,6 +349,9 @@ class GatewayControlPlane:
         )
 
         with self._connections_lock:
+            evicted = self._lifecycle.pop_expired_idle_sessions(
+                self._connections, self._api_sessions
+            )
             if len(self._connections) >= self._max_active_sessions:
                 raise GatewayProtocolError(
                     f"Maximum active sessions reached ({self._max_active_sessions})."
@@ -356,6 +365,8 @@ class GatewayControlPlane:
                 # Store owner hash at creation time; None means no-auth / legacy.
                 "owner_token_hash": None,
             }
+            self._lifecycle.touch(session_id)
+        self._lifecycle.finish_eviction(evicted, self._on_disconnect, self._owners.evict)
 
         if self._on_connect is not None:
             try:
@@ -451,23 +462,16 @@ class GatewayControlPlane:
         if not normalized_session_id:
             raise GatewayProtocolError("session_id is required")
         with self._connections_lock:
-            if normalized_session_id not in self._connections:
-                # Distinguish a known-but-expired session (has history in SQLite)
-                # from a garbage id so the frontend can recover gracefully.
-                # TODO: full session re-boot-on-resume. For now surface a typed
-                # SessionExpiredError so the caller can create a new session and optionally
-                # replay history via GET /sessions/{id}/events before continuing.
-                _known_in_db = self._is_session_in_store(normalized_session_id)
-                raise (
-                    SessionExpiredError(normalized_session_id)
-                    if _known_in_db
-                    else (
-                        GatewayProtocolError(
-                            f"Unknown session_id '{normalized_session_id}'",
-                            code="unknown_session",
-                        )
-                    )
+            known_live = normalized_session_id in self._connections
+        if not known_live:
+            _known_in_db = self._is_session_in_store(normalized_session_id)
+            raise (
+                SessionExpiredError(normalized_session_id)
+                if _known_in_db
+                else GatewayProtocolError(
+                    f"Unknown session_id '{normalized_session_id}'", code="unknown_session"
                 )
+            )
         if not normalized_prompt:
             raise GatewayProtocolError("prompt is required")
         if len(prompt) > self._max_prompt_chars:
@@ -476,7 +480,8 @@ class GatewayControlPlane:
             )
 
         req = ChatRequest(session_id=normalized_session_id, prompt=normalized_prompt)
-        result = self._on_chat(req.session_id, req.prompt, turn=turn)
+        with self._lifecycle.track_turn(normalized_session_id):
+            result = self._on_chat(req.session_id, req.prompt, turn=turn)
         response = ChatResponse(
             session_id=req.session_id,
             response=result,
@@ -506,23 +511,22 @@ class GatewayControlPlane:
                 caller context) leaves the session ownerless, matching legacy
                 behavior.
         """
-        with self._connections_lock:
-            session_id = self._api_sessions.get(session_key)
-            known = bool(session_id and session_id in self._connections)
-        if not known:
-            created = self.create_session(
-                client_id=f"api:{session_key}",
-                surface="api",
-                protocol_version=PROTOCOL_VERSION,
-                capabilities=[],
-            )
-            session_id = created["session_id"]
+        with self._lifecycle.key_lock(session_key):
             with self._connections_lock:
-                self._api_sessions[session_key] = session_id
-            # Stamp ownership immediately, mirroring the /sessions create route;
-            # facade sessions (OpenAI-compat, channel-inbound) must not be ownerless.
-            if owner_token_hash is not None:
-                self.set_session_owner(session_id, owner_token_hash)
+                session_id = self._api_sessions.get(session_key)
+                known = bool(session_id and session_id in self._connections)
+            if not known:
+                created = self.create_session(
+                    client_id=f"api:{session_key}",
+                    surface="api",
+                    protocol_version=PROTOCOL_VERSION,
+                    capabilities=[],
+                )
+                session_id = created["session_id"]
+                with self._connections_lock:
+                    self._api_sessions[session_key] = session_id
+                if owner_token_hash is not None:
+                    self.set_session_owner(session_id, owner_token_hash)
         assert session_id is not None, "session_id must be set after get_or_create_session"
         return session_id
 
@@ -567,6 +571,7 @@ class GatewayControlPlane:
                     del self._api_sessions[k]
         if was_live and self._on_disconnect is not None:
             self._on_disconnect(normalized_session_id)
+        self._lifecycle.forget(normalized_session_id)
         self._owners.evict(normalized_session_id)
 
         # Also remove the persisted record so the conversation disappears from the

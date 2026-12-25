@@ -118,7 +118,7 @@ def _add_models_route(openai_compat: APIRouter, control_plane: GatewayControlPla
     async def openai_models() -> Any:
         data: list[dict[str, Any]] = []
         try:
-            models = control_plane.models()
+            models = await anyio.to_thread.run_sync(control_plane.models)
             for item in models if isinstance(models, list) else []:
                 model_id = item.get("id") if isinstance(item, dict) else str(item)
                 if model_id:

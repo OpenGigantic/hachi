@@ -2633,3 +2633,20 @@ The maintainer chose this layout from mockups, along with the panel's minimal se
 Why.
 Starting work and watching it happen belong on one screen.
 A card that floats and folds away keeps the chat clean, and the panel's sections share one shape, so a new kind of activity is one more section, not another page.
+
+## Run the full pytest suite with bounded xdist workers (2026-12-25)
+
+Found.
+The 2026-06-27 decision ran pytest one test at a time because parallel workers starved wall-clock timing tests, so the full suite took about 4 minutes locally and 4m29s to 6m09s in CI even though `pytest-xdist` was installed and `--dist=loadfile` was configured.
+Sequential runs also hid a Linux test bug: `test_runaway_output_does_not_exhaust_parent_memory` read `RUSAGE_SELF.ru_maxrss` in a forked child, which inherits the worker's pre-fork peak (BB-368).
+
+Decided.
+This reverses the 2026-06-27 sequential-pytest decision for full-suite runs.
+The `test` job in `.github/workflows/ci.yml` and the full-suite step in `scripts/preflight.py` pass `-n auto --maxprocesses=6` alongside `--dist=loadfile`.
+The cap keeps a hyperthreaded or many-core host from starving subprocess and timing tests, and leaves 4-vCPU CI runners at one worker per vCPU.
+Plain `uv run pytest -q` and single-file runs stay sequential because the flags live on those commands, not in `addopts`.
+The Linux memory test reads `/proc/self/status` `VmHWM` instead of `ru_maxrss` (BB-368).
+
+Why.
+Bounded parallelism cuts the local full suite from about 4 minutes to 53s-65s and CI from about 4m29s-6m09s to 2m04s-3m02s, with coverage unchanged at 83.1%.
+Keeping the cap at 6 preserves headroom for the timing tests while making the gate fast enough to run on every change.

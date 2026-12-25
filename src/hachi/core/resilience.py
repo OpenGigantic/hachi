@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import math
+import random
 import threading
 import time
 from collections.abc import Callable, Generator
@@ -31,7 +32,7 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 # HTTP status codes / exception patterns that indicate a transient error worth retrying.
-_TRANSIENT_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
+_TRANSIENT_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504, 529})
 
 # Exception type names that are transient (matched by class name substring).
 _TRANSIENT_EXCEPTION_NAMES: tuple[str, ...] = (
@@ -298,7 +299,8 @@ def resilient_call(
             recorder.record_failure()
             if not _is_transient(exc) or attempt >= policy.max_attempts:
                 raise
-            wait = policy.backoff_base_s * (2 ** (attempt - 1))
+            base_wait = policy.backoff_base_s * (2 ** (attempt - 1))
+            wait = base_wait * random.uniform(0.5, 1.5) if base_wait > 0.0 else 0.0  # noqa: S311 - retry jitter, not crypto
             logger.debug(
                 "resilient_call: attempt %d/%d failed (%s); retrying in %.2fs",
                 attempt,
@@ -350,6 +352,7 @@ class ResilientClient(BaseLLMClient):
         self._fallbacks: list[tuple[BaseLLMClient, HealthRecorder]] = fallbacks or []
         # Expose `model` attribute from inner for cost tracking / introspection.
         self.model: str = getattr(inner, "model", "unknown")
+        self._active_client: BaseLLMClient = inner
 
     def _call_with_chain(
         self,
@@ -382,7 +385,10 @@ class ResilientClient(BaseLLMClient):
 
             fn = fn_builder(client)
             try:
-                return resilient_call(fn, self._policy, recorder)
+                response = resilient_call(fn, self._policy, recorder)
+                self._active_client = client
+                self.model = getattr(client, "model", self.model)
+                return response
             except Exception as exc:
                 last_exc = exc
                 logger.error(
@@ -420,6 +426,29 @@ class ResilientClient(BaseLLMClient):
 
         return self._call_with_chain(_build)
 
+    def _fallback_stream_generate(
+        self,
+        messages: list[Message],
+        system_prompt: str | None,
+        tools: list[dict[str, Any]] | None,
+        dynamic_system: str | None,
+    ) -> Generator[str, None, LLMResponse]:
+        """Run non-streaming generate across fallbacks and yield its text once."""
+        response = self._call_with_chain(
+            lambda c: (
+                lambda: c.generate(  # noqa: E731
+                    messages=messages,
+                    system_prompt=system_prompt,
+                    tools=tools,
+                    dynamic_system=dynamic_system,
+                )
+            ),
+            include_primary=False,
+        )
+        if response.content:
+            yield response.content
+        return response
+
     def generate_stream(
         self,
         messages: list[Message],
@@ -428,6 +457,19 @@ class ResilientClient(BaseLLMClient):
         dynamic_system: str | None = None,
     ) -> Generator[str, None, LLMResponse]:
         """Stream text deltas via the primary client (fallback uses generate)."""
+        if not self._recorder.snapshot().is_usable():
+            if self._fallbacks:
+                logger.warning(
+                    "ResilientClient.generate_stream: primary circuit breaker open; "
+                    "failing over to fallback chain"
+                )
+                return (
+                    yield from self._fallback_stream_generate(
+                        messages, system_prompt, tools, dynamic_system
+                    )
+                )
+            raise RuntimeError(f"Provider {self._recorder._provider} circuit breaker is open")
+
         # Streaming complicates the retry/fallback story; we use the primary directly
         # for streaming and fall back to generate() on failure.
         t0 = time.monotonic()
@@ -462,34 +504,25 @@ class ResilientClient(BaseLLMClient):
                     raise
             latency_ms = (time.monotonic() - t0) * 1000
             self._recorder.record_success(latency_ms)
+            self._active_client = self._inner
+            self.model = getattr(self._inner, "model", self.model)
             return response
         except Exception as exc:
             self._recorder.record_failure()
-            if emitted:
+            if emitted or not self._fallbacks:
                 # BB-118: mid-stream failure; never retry/fail over (matches
                 # ExecutionLoop._stream_generate).
                 raise
-            if self._fallbacks:
-                logger.warning(
-                    "ResilientClient.generate_stream: primary failed (%s); "
-                    "falling back to generate() via chain",
-                    type(exc).__name__,
+            logger.warning(
+                "ResilientClient.generate_stream: primary failed (%s); "
+                "falling back to generate() via chain",
+                type(exc).__name__,
+            )
+            return (
+                yield from self._fallback_stream_generate(
+                    messages, system_prompt, tools, dynamic_system
                 )
-                response = self._call_with_chain(
-                    lambda c: (
-                        lambda: c.generate(  # noqa: E731
-                            messages=messages,
-                            system_prompt=system_prompt,
-                            tools=tools,
-                            dynamic_system=dynamic_system,
-                        )
-                    ),
-                    include_primary=False,
-                )
-                if response.content:
-                    yield response.content
-                return response
-            raise
+            )
 
     def list_models(self) -> list[str]:
         """Delegate to the inner client (no retry needed for model listing)."""
@@ -500,12 +533,12 @@ class ResilientClient(BaseLLMClient):
 
     @property
     def supports_vision(self) -> bool:
-        """Return ``True`` when the primary inner client's model has the VISION capability.
+        """Return ``True`` when the active client's model has the VISION capability.
 
-        Delegates to the inner client's ``supports_vision`` property so callers
-        need not unwrap the resilience layer.
+        Delegates to the active client's ``supports_vision`` property so callers
+        need not unwrap the resilience layer and failover updates the answer.
         """
-        return bool(getattr(self._inner, "supports_vision", False))
+        return bool(getattr(self._active_client, "supports_vision", False))
 
     @property
     def _health(self) -> ProviderHealth:

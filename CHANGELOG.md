@@ -4,6 +4,49 @@ This file records notable changes to Hachi.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 Until 1.0, a minor version can include breaking changes.
 
+## 0.4.1 - 2026-12-25
+
+### Added
+
+- The web UI shows the running Hachi version in the sidebar.
+- You can copy a sent message, edit it, and rewind the conversation to that turn.
+- Home combines the conversation with Hachi's activity panel, and the phone layout adds an activity sheet and recent conversations in the menu.
+- Uploaded files report a `scan_status`, and `files.scan_hook` chooses `noop`, `clamav`, or `reject`.
+- `github.og` covers every native GitHub tool, including the approval flow and handling untrusted text.
+- ADR-0011 defines the schema for durable action receipts, verification, undo tokens, and worker pack v2.
+- The 0.4.0 product baseline records setup, eval, skill, memory, and gate measurements.
+
+### Changed
+
+- The web UI makes Home the single starting page in place of Today and Conversation, and `/conversation` redirects to Home.
+- The message bar has one Send button that becomes Stop while Hachi replies, and the activity panel slides in and out.
+- The full test suite runs in parallel with bounded pytest-xdist workers in CI and `scripts/preflight.py`.
+- CI checks a clean-home first run on Ubuntu, macOS, and Windows.
+- Terminal commands receive an allowlisted environment instead of the full host environment.
+- Windows daemon tasks wrap the command in `cmd.exe /s /c`, and the restart interval is at least one minute.
+- Gateway sessions use `RegistryApprover`, honor `permissions.ask_before`, and sync a changed tier back to `device-permissions.og`.
+- File routes enforce per-caller ownership isolation and use one SQLite connection per file lookup.
+- POSIX menus fall back to numbered prompts when raw terminal mode cannot be enabled.
+
+### Fixed
+
+- Reopening a chat restores file attachment chips instead of showing the file text in the message.
+- Scheduled tasks keep running after the first gateway session closes.
+- Custom OpenAI-compatible endpoints can run without an API key across onboarding, `hachi doctor`, and gateway readiness checks.
+- Tool arguments are checked against each tool's JSON Schema before the tool handler runs.
+- MCP servers complete the SSE endpoint handshake, and colliding MCP tool names no longer replace built-in tools.
+- Gateway sessions share one MCP pool, session store, and job queue, close their SQLite connections, evict idle sessions, coalesce concurrent retries, and offload blocking route work.
+- Streaming retries handle unusable clients, fallback models, custom timeouts, and Anthropic HTTP 529, and vision image blocks survive message adaptation.
+- Memory fact extraction and ObjectGraph hot reload keep restricted metadata out of responses and track the active vision client.
+- The web UI shows a sign-in gate when the gateway token is missing, preserves provider 401 messages, and returns focus after closing the phone menu and activity sheet.
+
+### Security
+
+- Transcripts and JSON logs redact secrets before they are stored.
+- Vision and community pack downloads, and remote MCP endpoints, connect to validated and pinned IPs and refuse redirects.
+- `run_shell_script` checks its working directory and blocked commands, and the guided tier no longer allowlists `npm` and `npx` by default.
+- MCP tool metadata and destructive calls are guarded, and MCP URL checks are offloaded from the event loop.
+
 ## 0.4.0 - 2026-12-23
 
 ### Added

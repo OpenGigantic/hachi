@@ -35,7 +35,7 @@ jobs:
       - name: Run tests with coverage
         env:
           HACHI_QA_METRICS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '0' }}
-        run: uv run pytest -q --cov --cov-report=term:skip-covered
+        run: uv run pytest -q -n auto --maxprocesses=6 --cov --cov-report=term:skip-covered
 
       - name: Upload QA report
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

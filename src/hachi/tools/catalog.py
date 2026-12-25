@@ -143,7 +143,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         name="mcp_tools",
-        register_fn=lambda d: d.mcp_manager.register_tools(d.tool_registry),
+        register_fn=lambda d: d.mcp_manager.register_tools(
+            d.tool_registry, approver=d.action_approver
+        ),
     ),
     ToolSpec(
         # Agent-accessible configuration + MCP management tools.

@@ -3766,6 +3766,55 @@ for (const logo of logos) {
 - Avoid: distinguish the gateway's own `unauthorized` code from a forwarded provider 401 before showing the sign-in guidance.
 - Locked by: `frontend/src/lib/data/domains/chat.test.ts`.
 
+### BB-363: Sessions spawned duplicate MCP pools and leaked SessionStore, JobQueue, and RunStateStore SQLite connections
+
+- Symptom: `boot_agent` ignored `ProcessSharedServices.mcp_manager` and created fresh `MCPManager`, `SessionStore`, and `SQLiteJobQueue` instances per session; `resolve_session_store` looked up a nonexistent `session_store` attribute and opened an unclosed `SessionStore()` on every request; `AgentSession.shutdown` never closed owned `self._job_queue`; and `resume_run`, `_persist_suspended_run_if_any`, `_boot_recover_runs`, and `_sweep_once` opened `RunStateStore()` without closing it.
+- Root cause: `ProcessSharedServices` lacked `ensure_mcp_configured`, `ensure_session_store`, and shared-ownership flags for `AgentSession`, while `RunStateStore` callers constructed stores outside `contextlib.closing`.
+- Fix: added `ensure_mcp_configured`, `ensure_session_store`, `attach_session`, and full shared teardown in `src/hachi/gateway/shared_services.py`, wired `boot_agent` and `AgentSession.shutdown` in `src/hachi/gateway/orchestrator.py` to reuse shared singletons (closing owned resources on standalone shutdown), and wrapped every `RunStateStore()` call in `contextlib.closing` across `src/hachi/core/runtime/resume.py` and `src/hachi/gateway/orchestrator.py`.
+- Avoid: reuse process-shared `MCPManager`, `SessionStore`, and `JobQueue` singletons across sessions, gate per-session teardown on ownership flags so closing one session never kills another, and wrap transient SQLite stores in `contextlib.closing`.
+- Locked by: `tests/test_shared_services_and_fd_leaks.py`.
+
+### BB-364: OpenAI streaming leaked sessions to the 100-session cap, concurrent idempotent POSTs double-ran turns, and async routes blocked the event loop
+
+- Symptom: streaming `POST /v1/chat/completions` minted an ephemeral `openai-<chat_id>` session that was never closed, locking the gateway at `max_active_sessions`; idle sessions never expired; concurrent `get_or_create_session` calls raced to boot duplicate sessions; `send_message` held `_connections_lock` across SQLite lookups; concurrent retries carrying the same `Idempotency-Key` ran duplicate LLM turns; and `async def` routes in `memory.py`, `spend.py`, `system.py`, and `openai.py` invoked synchronous control-plane handlers on the event loop.
+- Root cause: `stream_chat_turn` omitted `close_session` in `finally`, `GatewayControlPlane` lacked idle TTL eviction and per-key creation locking, `post_message` checked durable idempotency without an in-flight reservation gate, and four gateway routers lacked `anyio.to_thread.run_sync`.
+- Fix: added `SessionLifecycleState` and `InFlightIdempotencyGate` in `src/hachi/gateway/_session_lifecycle.py`, wired them into `src/hachi/gateway/control_plane.py` (releasing `_connections_lock` before `_is_session_in_store`) and `src/hachi/gateway/routes/sessions.py`, closed ephemeral sessions and offloaded event reads in `src/hachi/gateway/openai_chat.py`, and offloaded sync control-plane calls in `src/hachi/gateway/routes/memory.py`, `spend.py`, `system.py`, and `openai.py`.
+- Avoid: always close ephemeral facade sessions in `finally`, coalesce concurrent in-flight idempotent requests, never hold `_connections_lock` across SQLite I/O, and offload every synchronous control-plane call from `async def` routes via `anyio.to_thread.run_sync`.
+- Locked by: `tests/test_gateway_session_lifecycle_and_offload.py`.
+
+### BB-365: LLM streaming bypassed the circuit breaker, image blocks dropped, and skill reloads collided
+
+- Symptom: `ResilientClient.generate_stream` called an open-breaker primary without failing over, `ResilientClient.model` kept billing the primary model after failover, Anthropic `529` overloaded errors and `RetryPolicy.timeout_s` were ignored, `OpenAICompatibleClient._adapt_messages` dropped image blocks, `extract_facts` skipped non-Anthropic clients when `ANTHROPIC_API_KEY` was unset, `upsert_skill` and `import_skill_md` hit self-collision errors on hot-reload, and `_GraphMixin` leaked restricted skill metadata across agent roles.
+- Root cause: streaming skipped `is_usable()`, retry delays lacked jitter and status `529`, `timeout_s` stopped at `RetryPolicy`, vision and image-block helpers were not wired into the concrete clients, `extract_facts` checked `ANTHROPIC_API_KEY` instead of client readiness, `load_file` rejected re-indexing the same file path, and `_GraphMixin` omitted `_is_visible` checks.
+- Fix: checked the breaker and updated `self.model` across `ResilientClient`, added `529` and jitter in `resilient_call`, propagated `timeout_s` to `AnthropicClient` and `OpenAICompatibleClient`, added `src/hachi/core/llm/_message_adapt.py` for vision support and OpenAI image blocks, gated `extract_facts` on a configured client, added `replace_existing=True` hot-reload unloading in `_EngineBase.load_file`, and enforced `_is_visible` across `_GraphMixin`.
+- Avoid: enforce circuit breakers, timeout policies, configured-client checks, and `_is_visible` consistently across every streaming, fallback, provider, and graph-query path.
+- Locked by: `tests/test_llm_stream_resilience_and_core_bugs.py`.
+
+### BB-366: MCP SSE endpoint discovery was unreachable, ToolRegistry allowed built-in tool hijacking, and MCP metadata/destructive calls were unguarded
+
+- Symptom: `SseTransport._start_inner` ignored every `event: endpoint` SSE message and stalled for 5 s before falling back to `{base_url}/message`; a second `ToolRegistry.register` call (such as an MCP server named `read` exposing tool `file`) silently overwrote the built-in `read_file` handler behind the built-in schema and could delete it on unregister; untrusted MCP tool `description` and `inputSchema` strings entered the prompt unescaped and uncapped; and destructive MCP tools bypassed `ActionApprover`.
+- Root cause: `SseTransport._start_inner` had an unreachable `elif line.startswith("data:")` after an earlier `if line.startswith("data:")`, `ToolRegistry.register` unconditionally overwrote `self._tools[tool_name]` while `get_schemas` kept the first schema, and `MCPManager._register_server_tools` passed raw metadata directly into `registry.register` without an approver.
+- Fix: added `SseLineParser`, `sanitize_mcp_schema`, `is_destructive_mcp_tool`, `build_mcp_tool_handler`, and `register_mcp_server_tools` in `src/hachi/core/mcp/_tool_guard.py`, made `ToolRegistry.register` refuse duplicate overwrites (returning `False`) in `src/hachi/core/agent/_loop.py`, wired `_tool_guard` and per-server registered-name tracking in `src/hachi/core/mcp/_client.py`, and passed `approver=d.action_approver` from `src/hachi/tools/catalog.py`.
+- Avoid: parse SSE `event:` and `data:` lines through a stateful parser, never overwrite existing tool handlers in `ToolRegistry.register` (use `update_handler` or `unregister` explicitly), track actually registered MCP names per server so unregister never removes built-ins, sanitize untrusted MCP schemas, and gate destructive MCP calls on `ActionApprover`.
+- Locked by: `tests/test_mcp_sse_and_tool_hijack_guard.py`.
+
+### BB-367: Transcripts and JSON logs stored raw secrets, and vision, pack, and remote MCP fetches skipped IP pinning or SSRF checks
+
+- Symptom: secrets pasted in chat or emitted in exceptions landed verbatim in `sessions.db` (`messages`, `interaction_log`) and `HachiJsonFormatter` JSON logs, `vision_tools._fetch_url_image` and community pack downloads discarded `ValidationResult.resolved_ips` (leaving a DNS-rebinding window), and remote MCP `sse`/`http` registration and transports accepted cloud-metadata or RFC 1918 addresses without SSRF validation, IP pinning, or redirect blocking.
+- Root cause: `SessionStore.log_message`, `SessionStore.log_interaction`, and `HachiJsonFormatter.format` wrote raw text without `redact_secrets`, `vision_tools` and `_community_packs` unpacked only `(ok, reason)` from `validate_outbound_url`, and `mcp_registration.remote_url_error`, `SseTransport`, and `HttpTransport` skipped outbound URL validation and IP pinning.
+- Fix: added `redact_secrets` calls in `src/hachi/core/sessions/_store.py` and `src/hachi/core/obs/logging_setup.py`, added `allow_loopback` and `fetch_pinned_bytes` in `src/hachi/core/security/_net_guard.py`, wired `pin_url_candidates` into `src/hachi/tools/vision_tools.py` and `src/hachi/core/skills/_community_packs.py`, added `src/hachi/core/mcp/_remote_guard.py` wired into `SseTransport` and `HttpTransport` with `follow_redirects=False`, and added `validate_gateway_outbound_url(..., allow_loopback=True)` in `src/hachi/gateway/mcp_registration.py`.
+- Avoid: redact secrets before writing transcripts or structured logs, keep and pin `ValidationResult.resolved_ips` via `pin_url_candidates` with `follow_redirects=False` on every outbound fetch, and validate both remote MCP base URLs and SSE message endpoints against SSRF rules.
+- Locked by: `tests/test_secret_redaction_and_ssrf_pinning.py`.
+
+### BB-368: Linux `ru_maxrss` broke parallel pytest runs and unbounded workers starved subprocess tests
+
+- Symptom: `tests/integration/test_command_containment.py::test_runaway_output_does_not_exhaust_parent_memory` failed under `pytest-xdist` (`-n 2`, `-n 4`, `-n 6`) reporting over 300 MB peak memory, and running 8 or more parallel workers with `--cov` on a 4-physical-core / 8-thread host starved subprocess tests and more than doubled wall time.
+- Root cause: on Linux, `fork()` followed by `execve()` copies the parent pytest worker's pre-fork `ru_maxrss` (over 360 MB once heavy modules load earlier in the worker) into the child's `RUSAGE_SELF.ru_maxrss`.
+  Separately, oversubscribing physical cores with unbounded `-n auto` starves child Python processes under coverage tracing.
+- Fix: read the child's post-`execve` `VmHWM` from `/proc/self/status` in `test_runaway_output_does_not_exhaust_parent_memory`, and run full-suite pytest in `.github/workflows/ci.yml` and `scripts/preflight.py` with `-n auto --maxprocesses=6`.
+- Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
+- Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

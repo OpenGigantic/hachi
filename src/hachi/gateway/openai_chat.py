@@ -7,7 +7,9 @@ request, so the handler only parses the request and picks the reply shape.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
+import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -15,7 +17,9 @@ from typing import Any
 import anyio
 from fastapi import Request
 
-from hachi.gateway.control_plane import GatewayControlPlane
+from hachi.gateway.control_plane import GatewayControlPlane, GatewayProtocolError
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,7 +94,9 @@ async def stream_chat_turn(
     )
 
     # Snapshot the event cursor so only events from THIS turn are forwarded.
-    initial = control_plane.read_session_events(session_id=session_id, after=0, limit=10000)
+    initial = await anyio.to_thread.run_sync(
+        lambda: control_plane.read_session_events(session_id=session_id, after=0, limit=10000)
+    )
     cursor = max((e["sequence"] for e in initial.get("events", [])), default=0)
 
     # OpenAI streaming: role chunk first, then content deltas.
@@ -126,11 +132,16 @@ async def stream_chat_turn(
             if await request.is_disconnected():
                 turn_task.cancel()
                 # Cancel the worker thread as well as the coroutine.
-                control_plane.interrupt(session_id)
+                await anyio.to_thread.run_sync(control_plane.interrupt, session_id)
                 return
 
-            batch = control_plane.read_session_events(
-                session_id=session_id, after=cursor, limit=200
+            batch = await anyio.to_thread.run_sync(
+                functools.partial(
+                    control_plane.read_session_events,
+                    session_id=session_id,
+                    after=cursor,
+                    limit=200,
+                )
             )
             events = batch.get("events", [])
 
@@ -146,10 +157,21 @@ async def stream_chat_turn(
         await _cancel_and_wait(_sse_trigger_task)
         if not turn_task.done():
             await _cancel_and_wait(turn_task)
+        await _close_ephemeral_session(control_plane, session_id)
 
     # Finish chunk signals end of stream.
     yield _chunk(turn, {}, "stop")
     yield "data: [DONE]\n\n"
+
+
+async def _close_ephemeral_session(control_plane: GatewayControlPlane, session_id: str) -> None:
+    """Close the ephemeral OpenAI streaming session so it never leaks a slot (BB-364)."""
+    close_fn = getattr(control_plane, "close_session", None)
+    if callable(close_fn):
+        try:
+            await anyio.to_thread.run_sync(close_fn, session_id)
+        except GatewayProtocolError:
+            _logger.debug("Ephemeral OpenAI session %s already closed", session_id)
 
 
 def _chunk(turn: ChatTurn, delta: dict[str, Any], finish_reason: str | None) -> str:

@@ -19,6 +19,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from hachi.core.config import default_api_key_env_for, read_env
+from hachi.core.llm import _message_adapt as _msg_adapt
 from hachi.core.llm import _tool_call_metadata as _tc_meta
 from hachi.core.llm._saved_key import read_saved_key
 from hachi.core.security import SecretStore
@@ -307,7 +308,7 @@ class AnthropicClient(BaseLLMClient):
         api_key: str | None = None,
         model: str = "claude-haiku-4-5",
         max_tokens: int = 4096,
-        timeout: float | None = None,
+        timeout: float | None = 60.0,
     ):
         """Initialize the Anthropic client.
 
@@ -316,7 +317,7 @@ class AnthropicClient(BaseLLMClient):
                 environment variable.
             model: The target Claude model identifier.
             max_tokens: The maximum number of tokens to generate.
-            timeout: Per-request timeout in seconds. None uses the SDK default (600s).
+            timeout: Per-request timeout in seconds. Defaults to 60.0 seconds.
         """
         self.api_key = api_key or read_env("ANTHROPIC_API_KEY")
         if not self.api_key:
@@ -325,6 +326,11 @@ class AnthropicClient(BaseLLMClient):
         self.client = anthropic.Anthropic(api_key=self.api_key, timeout=timeout)
         self.model = model
         self.max_tokens = max_tokens
+
+    @property
+    def supports_vision(self) -> bool:
+        """Return True when this Claude model supports vision."""
+        return _msg_adapt.model_supports_vision(self.model)
 
     @staticmethod
     def _cache_message_indices(count: int) -> list[int]:
@@ -510,6 +516,11 @@ class OpenAICompatibleClient(BaseLLMClient):
         """Close the underlying HTTP client and release its connections."""
         self._http.close()
 
+    @property
+    def supports_vision(self) -> bool:
+        """Return True when this model supports vision in the bundled registry."""
+        return _msg_adapt.model_supports_vision(self.model)
+
     def __del__(self) -> None:
         """Safety-net finalizer: close the HTTP client if not already closed."""
         try:
@@ -550,25 +561,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                     out["tool_calls"] = tool_calls
                 adapted.append(out)
             elif msg.role == "user":
-                # tool_result blocks → individual role="tool" messages
-                other_text: list[str] = []
-                for block in content:
-                    btype = block.get("type", "")
-                    if btype == "tool_result":
-                        rc = block.get("content", "")
-                        if isinstance(rc, list):
-                            rc = "\n".join(b.get("text", "") for b in rc if b.get("type") == "text")
-                        adapted.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": block["tool_use_id"],
-                                "content": str(rc),
-                            }
-                        )
-                    elif btype == "text":
-                        other_text.append(block.get("text", ""))
-                if other_text:
-                    adapted.append({"role": "user", "content": " ".join(other_text)})
+                adapted.extend(_msg_adapt.adapt_user_blocks(content))
             else:
                 # Unexpected role: best-effort pass-through
                 adapted.append(
@@ -937,6 +930,8 @@ def create_llm_client(
     # local servers that reject unknown fields can set it False in provider config.
     stream_usage: bool = bool(provider_config.get("stream_usage", True))
     extra_headers = provider_config.get("headers")
+    raw_timeout = provider_config.get("timeout")
+    timeout_s: float = float(raw_timeout) if raw_timeout is not None else 60.0
 
     api_key: str | None = None
     if api_key_ref and secret_store is not None:
@@ -961,7 +956,9 @@ def create_llm_client(
         # api_key_ref (e.g. the legacy default "OPENAI_API_KEY") doesn't shadow it.
         env_name = "ANTHROPIC_API_KEY"
         kind_key = _resolve_api_key(env_name) or read_saved_key(kind, env_name, secret_store)
-        return AnthropicClient(api_key=kind_key or api_key, model=model, max_tokens=max_tokens)
+        return AnthropicClient(
+            api_key=kind_key or api_key, model=model, max_tokens=max_tokens, timeout=timeout_s
+        )
 
     if kind == "ollama":
         resolved_base = str(base_url or read_env("OLLAMA_HOST") or "http://127.0.0.1:11434/v1")
@@ -971,6 +968,7 @@ def create_llm_client(
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
+            timeout=timeout_s,
             stream_usage=stream_usage,
         )
 
@@ -989,6 +987,7 @@ def create_llm_client(
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
+            timeout=timeout_s,
             stream_usage=stream_usage,
         )
 
@@ -1029,6 +1028,7 @@ def create_llm_client(
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
+            timeout=timeout_s,
             stream_usage=stream_usage,
         )
 
@@ -1044,6 +1044,7 @@ def create_llm_client(
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
+            timeout=timeout_s,
             stream_usage=stream_usage,
         )
 

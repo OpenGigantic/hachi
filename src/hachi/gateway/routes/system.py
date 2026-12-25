@@ -8,6 +8,7 @@ from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Any
 
+import anyio
 from fastapi import APIRouter, Depends, Request, params
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -78,11 +79,11 @@ def _add_status_routes(
 
     @system.get("/health", response_model=HealthResponse)
     async def get_health() -> Any:
-        return control_plane.health()
+        return await anyio.to_thread.run_sync(control_plane.health)
 
     @system.get("/readiness", response_model=ReadinessResponse)
     async def get_readiness() -> JSONResponse:
-        readiness = control_plane.readiness()
+        readiness = await anyio.to_thread.run_sync(control_plane.readiness)
         status = 200 if readiness["ready"] else 503
         return JSONResponse(status_code=status, content=readiness)
 
@@ -97,11 +98,11 @@ def _add_capability_routes(
 
     @system.get("/capabilities", dependencies=protected_dependencies)
     async def get_capabilities() -> Any:
-        return control_plane.capabilities()
+        return await anyio.to_thread.run_sync(control_plane.capabilities)
 
     @system.get("/models", dependencies=protected_dependencies)
     async def get_models() -> Any:
-        return control_plane.models()
+        return await anyio.to_thread.run_sync(control_plane.models)
 
     @system.put("/capabilities/{cap_id}/enabled")
     async def put_capability_enabled(
@@ -110,4 +111,6 @@ def _add_capability_routes(
         _auth: None = Depends(_require_auth),
     ) -> Any:
         """Toggle a capability on/off and persist to global config."""
-        return control_plane.set_capability_enabled(cap_id, payload.enabled)
+        return await anyio.to_thread.run_sync(
+            control_plane.set_capability_enabled, cap_id, payload.enabled
+        )

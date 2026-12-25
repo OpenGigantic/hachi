@@ -31,8 +31,8 @@ For every bug:
 
 # Running tests (Windows-aware)
 
-- Full suite: `uv run pytest -q`.
-  Run it sequentially, and don't use `-n auto`; parallel workers make the wall-clock timing tests flaky.
+- Full suite: `uv run pytest -q -n auto --maxprocesses=6`.
+  The worker cap matches CI and `scripts/preflight.py`; unbounded `-n auto` oversubscribes hosts and starves the wall-clock timing tests (BB-368).
 - BB-1: on Windows the `.exe` shims can fail with OS error 4551.
   If `uv run pytest` won't start, fall back to `python -m pytest` (and `python -m mypy`).
 - Report ACTUAL pass and fail counts.

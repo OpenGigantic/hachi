@@ -179,7 +179,7 @@ The two-tier convention, the copy-me template, and the index are in the [ADR REA
 
 | Job | What it checks |
 |-----|---------------|
-| `test` | `pytest -q --cov`: the full suite on Linux, with the coverage floor from `pyproject.toml` |
+| `test` | `pytest -q -n auto --maxprocesses=6 --cov`: the full suite on Linux, with the coverage floor from `pyproject.toml` |
 | `security` | `hachi security-audit --fail-on-high` (PRs add `--fail-on-medium`); pip-audit; bandit |
 | `lint` | `ruff check src tests` (blocking); full-tree `mypy` (advisory); `mypy-strict-gate.ini` (blocking on PRs); architecture checks: `import-linter` layering (blocking) + `deptry`/`vulture`/complexity totals (advisory); on PRs, the docstring check and the Python part of `scripts/check_standard.py` (blocking); the writing check (blocking) |
 | `skill-lint` | `python scripts/lint_skills.py`: 0 errors across shipped `.og` files |

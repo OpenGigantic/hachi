@@ -34,6 +34,7 @@ import logging
 from typing import Any
 
 from hachi.core.config import read_env
+from hachi.core.security import redact_secrets
 
 
 class HachiJsonFormatter(logging.Formatter):
@@ -49,7 +50,7 @@ class HachiJsonFormatter(logging.Formatter):
             "ts": self.formatTime(record, self.datefmt),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": redact_secrets(record.getMessage())[0],
         }
 
         # Inject TraceContext ids.
@@ -68,18 +69,25 @@ class HachiJsonFormatter(logging.Formatter):
 
         # Extra fields injected by filters or LoggerAdapters.
         for key in getattr(record, "__dict__", {}):
-            if key.startswith("_") or key in _LOGGING_BUILTINS:
+            if key.startswith("_") or key in _LOGGING_BUILTINS or key in out:
                 continue
-            if key in out:
-                continue
-            val = getattr(record, key, None)
-            if isinstance(val, str | bool | int | float):
+            val = _redact_extra_value(getattr(record, key, None))
+            if val is not None:
                 out[key] = val
 
         if record.exc_info:
-            out["exc_info"] = self.formatException(record.exc_info)
+            out["exc_info"] = redact_secrets(self.formatException(record.exc_info))[0]
 
         return json.dumps(out, ensure_ascii=False)
+
+
+def _redact_extra_value(val: object) -> str | bool | int | float | None:
+    """Return a JSON-safe, secret-redacted extra log value, or ``None`` if unsupported."""
+    if isinstance(val, str):
+        return redact_secrets(val)[0]
+    if isinstance(val, bool | int | float):
+        return val
+    return None
 
 
 # Standard LogRecord attributes we never want to re-emit as extra fields.

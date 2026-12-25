@@ -29,6 +29,7 @@ Usage::
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import sqlite3
@@ -40,8 +41,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from contextlib import AbstractContextManager
+
     from hachi.core.config import MemorySettings
+    from hachi.core.mcp import MCPManager
     from hachi.core.memory import MemoryIndex, MemoryProvider, MemoryWriter
+    from hachi.core.runtime.store import RunStateStore
+    from hachi.core.sessions import SessionStore
     from hachi.gateway.control_plane import GatewayControlPlane
     from hachi.jobs.queue import JobQueue
 
@@ -51,6 +58,7 @@ class _ScheduleRunnerLike(Protocol):
 
     def start(self) -> None: ...
     def stop(self) -> None: ...
+
 
 logger = logging.getLogger(__name__)
 
@@ -185,8 +193,39 @@ class ProcessSharedServices:
                 self.scheduler_runner_started = True
                 return candidate
             return None
+
     # Process-level durable JobQueue shared with GatewayControlPlane for /runs/{id}/wake (ADR-0004).
     job_queue: JobQueue | None = field(default=None)
+    # Process-level SessionStore shared across sessions and gateway routes (BB-363).
+    session_store: SessionStore | None = field(default=None)
+    _mcp_configured: bool = field(default=False, repr=False)
+    _mcp_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _store_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _queue_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def ensure_mcp_configured(self, configure_fn: Callable[[MCPManager], None]) -> MCPManager:
+        """Configure the shared ``MCPManager`` once per process singleton (BB-363)."""
+        with self._mcp_lock:
+            if not self._mcp_configured:
+                configure_fn(self.mcp_manager)
+                self._mcp_configured = True
+        mgr: MCPManager = self.mcp_manager
+        return mgr
+
+    def ensure_session_store(self) -> SessionStore:
+        """Return the process-wide ``SessionStore``, creating it lazily once (BB-363)."""
+        with self._store_lock:
+            if self.session_store is None:
+                from hachi.core.sessions import SessionStore
+
+                self.session_store = SessionStore()
+            return self.session_store
+
+    def attach_session(self, session: object) -> None:
+        """Mark *session* as borrowing process-shared MCP, SessionStore, and JobQueue."""
+        session._owns_mcp_manager = False  # type: ignore[attr-defined]
+        session._owns_session_store = False  # type: ignore[attr-defined]
+        session._owns_job_queue = False  # type: ignore[attr-defined]
 
     # ------------------------------------------------------------------
     # Public API
@@ -320,11 +359,12 @@ class ProcessSharedServices:
 
     def ensure_job_queue(self) -> JobQueue:
         """Return the process-level durable JobQueue, creating it lazily once."""
-        if self.job_queue is None:
-            from hachi.jobs.queue import SQLiteJobQueue
+        with self._queue_lock:
+            if self.job_queue is None:
+                from hachi.jobs.queue import SQLiteJobQueue
 
-            self.job_queue = SQLiteJobQueue()
-        return self.job_queue
+                self.job_queue = SQLiteJobQueue()
+            return self.job_queue
 
     def bind_job_queue(self, queue: JobQueue) -> None:
         """Register *queue* as the shared queue if none is bound yet."""
@@ -446,9 +486,8 @@ def resolve_session_store() -> Any:
     """
     try:
         shared = ProcessSharedServices.instance()
-        store = getattr(shared, "session_store", None) if shared is not None else None
-        if store is not None:
-            return store
+        if shared is not None:
+            return shared.ensure_session_store()
         from hachi.core.sessions import SessionStore
 
         return SessionStore()
@@ -456,16 +495,58 @@ def resolve_session_store() -> Any:
         return None
 
 
+def _close_optional(resource: object, method: str, label: str) -> None:
+    """Invoke *method* on *resource* if present, logging best-effort errors."""
+    fn = getattr(resource, method, None)
+    if callable(fn):
+        try:
+            fn()
+        except (sqlite3.Error, OSError, RuntimeError):
+            logger.debug("ProcessSharedServices: %s failed", label, exc_info=True)
+
+
+def open_run_state_store() -> AbstractContextManager[RunStateStore]:
+    """Open a ``RunStateStore`` that auto-closes when owned (not a test mock factory)."""
+    from hachi.core.runtime.store import RunStateStore
+
+    store = RunStateStore()
+    if isinstance(RunStateStore, type):
+        return contextlib.closing(store)
+    return contextlib.nullcontext(store)
+
+
+def shutdown_session_resources(
+    session: object, *, emit_mcp_shutdown: Callable[[int], None]
+) -> None:
+    """Close session-owned SessionStore, JobQueue, and MCPManager (skipping shared ones)."""
+    session_store = getattr(session, "_session_store", None)
+    session_id = getattr(session, "_session_id", None)
+    if session_store is not None and session_id:
+        try:
+            session_store.end_session(session_id)
+            if getattr(session, "_owns_session_store", True):
+                session_store.shutdown()
+        except (sqlite3.Error, OSError, RuntimeError):
+            logger.warning(
+                "shutdown: failed to end/shutdown session store for %s",
+                session_id,
+                exc_info=True,
+            )
+
+    if getattr(session, "_owns_job_queue", True):
+        _close_optional(getattr(session, "_job_queue", None), "shutdown", "session job_queue")
+
+    if getattr(session, "_owns_mcp_manager", True):
+        mcp = getattr(session, "mcp_manager", None)
+        if mcp is not None:
+            emit_mcp_shutdown(int(getattr(mcp, "server_count", 0)))
+            mcp.shutdown()
+
+
 def _shutdown_shared_queues(instances: Iterable[ProcessSharedServices]) -> None:
-    """Close any durable job queues and active schedule runner held by *instances* (best-effort)."""
+    """Close shared job queues, session stores, MCP pools, and schedule runners."""
     for inst in instances:
-        active_runner = getattr(inst, "_active_schedule_runner", None)
-        stop = getattr(active_runner, "stop", None)
-        if callable(stop):
-            try:
-                stop()
-            except (RuntimeError, OSError):
-                logger.debug("ProcessSharedServices: schedule runner stop failed", exc_info=True)
+        _close_optional(getattr(inst, "_active_schedule_runner", None), "stop", "schedule runner")
         if hasattr(inst, "_active_schedule_runner"):
             inst._active_schedule_runner = None
         runners = getattr(inst, "_schedule_runners", None)
@@ -473,13 +554,11 @@ def _shutdown_shared_queues(instances: Iterable[ProcessSharedServices]) -> None:
             runners.clear()
         if hasattr(inst, "scheduler_runner_started"):
             inst.scheduler_runner_started = False
-        queue = getattr(inst, "job_queue", None)
-        shutdown = getattr(queue, "shutdown", None)
-        if callable(shutdown):
-            try:
-                shutdown()
-            except (sqlite3.Error, OSError, RuntimeError):
-                logger.debug("ProcessSharedServices: job_queue shutdown failed", exc_info=True)
+        _close_optional(getattr(inst, "job_queue", None), "shutdown", "job_queue")
+        _close_optional(getattr(inst, "session_store", None), "shutdown", "session_store")
+        _close_optional(getattr(inst, "mcp_manager", None), "shutdown", "mcp_manager")
+        if hasattr(inst, "_mcp_configured"):
+            inst._mcp_configured = False
 
 
 def resolve_wake_job_queue(control_plane: GatewayControlPlane | None = None) -> JobQueue | None:

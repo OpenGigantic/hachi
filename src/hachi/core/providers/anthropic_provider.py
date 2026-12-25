@@ -89,6 +89,8 @@ class AnthropicProvider:
         config["model"] = model_id
         config.setdefault("kind", "anthropic")
         max_tokens: int = int(opts.pop("max_tokens", 4096))
+        if "timeout" in opts and opts["timeout"] is not None:
+            config["timeout"] = float(opts.pop("timeout"))
         return create_llm_client(config, secret_store=self._secret_store, max_tokens=max_tokens)
 
     def health(self) -> ProviderHealth:

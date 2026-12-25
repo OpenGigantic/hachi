@@ -68,15 +68,22 @@ def _add_mcp_routes(runtime_ops: APIRouter, control_plane: GatewayControlPlane) 
         """
         name = payload.name.strip()
         transport = payload.transport.strip().lower()
-        error = (
-            name_or_transport_error(name, transport)
-            or (
-                stdio_error(payload.command.strip(), payload.args.strip())
-                if transport == "stdio"
-                else remote_url_error(payload.url.strip(), transport)
+
+        def _validate() -> str | None:
+            """Run request validation, including DNS resolution, off the event loop."""
+            return (
+                name_or_transport_error(name, transport)
+                or (
+                    stdio_error(payload.command.strip(), payload.args.strip())
+                    if transport == "stdio"
+                    else remote_url_error(payload.url.strip(), transport)
+                )
+                or secret_values_error(
+                    list(payload.env_vars.items()) + list(payload.headers.items())
+                )
             )
-            or secret_values_error(list(payload.env_vars.items()) + list(payload.headers.items()))
-        )
+
+        error = await anyio.to_thread.run_sync(_validate)
         if error is not None:
             raise HTTPException(status_code=422, detail=error)
 

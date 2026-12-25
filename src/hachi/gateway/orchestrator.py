@@ -13,6 +13,7 @@ Runtime correctness:
     - Durable job queue for background work (replaces daemon threads)
 """
 
+import contextlib
 import importlib.util
 import logging
 import os
@@ -97,7 +98,11 @@ from hachi.core.security import (
 )
 from hachi.core.sessions import SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
-from hachi.gateway.shared_services import ProcessSharedServices
+from hachi.gateway.shared_services import (
+    ProcessSharedServices,
+    open_run_state_store,
+    shutdown_session_resources,
+)
 from hachi.gateway.turn_rewind import TurnLog, TurnRewindMixin
 from hachi.gateway.turns import TurnRequest, new_turn_id
 from hachi.gateway.workspace import (
@@ -118,7 +123,6 @@ from hachi.jobs import (
     JobStatus,
     JobWorker,
     ResidentWorkerThread,
-    SQLiteJobQueue,
 )
 from hachi.jobs.scheduler import (
     Schedule,
@@ -875,7 +879,12 @@ class AgentSession(TurnRewindMixin):
         # Register the new server's tools into the live tool registry
         server = self.mcp_manager._servers.get(cfg.name)
         if server is not None:
-            self.mcp_manager._register_server_tools(cfg.name, server, registry)
+            self.mcp_manager._register_server_tools(
+                cfg.name,
+                server,
+                registry,
+                approver=getattr(self, "action_approver", None),
+            )
         # BB-32: reclassify the new server's tools into "mcp" group and ensure
         # the group is always-on for the running loop so the LLM sees them
         # immediately without requiring a use_tools call.
@@ -918,7 +927,11 @@ class AgentSession(TurnRewindMixin):
             server was present and the change was applied in-session).
         """
         if active:
-            live = self.mcp_manager.register_server_tools(name, self.loop.registry)
+            live = self.mcp_manager.register_server_tools(
+                name,
+                self.loop.registry,
+                approver=getattr(self, "action_approver", None),
+            )
         else:
             live = name in self.mcp_manager._servers
             self.mcp_manager.unregister_server_tools(name, self.loop.registry)
@@ -1343,7 +1356,6 @@ class AgentSession(TurnRewindMixin):
 
             from hachi.core.events import RUN_SUSPENDED, now_iso
             from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
-            from hachi.core.runtime.store import RunStateStore
             from hachi.core.runtime.waits import get_wait_registry
 
             now = now_iso()
@@ -1364,7 +1376,8 @@ class AgentSession(TurnRewindMixin):
                 payload={"reason": suspend.reason, "turn_id": turn_id},
                 updated_at=now,
             )
-            RunStateStore().upsert(run)
+            with open_run_state_store() as _run_store:
+                _run_store.upsert(run)
             get_wait_registry().arm(run.run_id, wait)
             self._emit_event(
                 RUN_SUSPENDED,
@@ -1643,18 +1656,11 @@ class AgentSession(TurnRewindMixin):
             except Exception:
                 logger.warning("shutdown: failed to capture episodic summary", exc_info=True)
 
-        # End the persistent session
-        if self._session_store and self._session_id:
-            try:
-                self._session_store.end_session(self._session_id)
-                self._session_store.shutdown()
-            except Exception:
-                # Log session store shutdown errors instead of swallowing them.
-                logger.warning(
-                    "shutdown: failed to end/shutdown session store for %s",
-                    self._session_id,
-                    exc_info=True,
-                )
+        # End persistent session, owned job queue, and owned MCP pool (skipping shared singletons).
+        shutdown_session_resources(
+            self,
+            emit_mcp_shutdown=lambda count: self._emit_event(MCP_SHUTDOWN, {"server_count": count}),
+        )
 
         # Shut down the per-session tool-execution thread pool (ExecutionLoop
         # creates its own ThreadPoolExecutor per session; leaving it running
@@ -1693,8 +1699,6 @@ class AgentSession(TurnRewindMixin):
                 logger.warning("shutdown: failed to close browser controller", exc_info=True)
 
         self.integrations.shutdown()
-        self._emit_event(MCP_SHUTDOWN, {"server_count": self.mcp_manager.server_count})
-        self.mcp_manager.shutdown()
         self._emit_event(
             SESSION_SHUTDOWN,
             {
@@ -1920,69 +1924,67 @@ def _boot_recover_runs(
     try:
         from hachi.core.events import now_iso
         from hachi.core.runtime.state import RunStatus
-        from hachi.core.runtime.store import RunStateStore
         from hachi.jobs import Job, JobStatus
 
-        store = RunStateStore()
-        waiting_runs = store.waiting()
-        for run in waiting_runs:
-            try:
-                if run.wait is not None:
-                    wait_registry.arm(run.run_id, run.wait)
-                    logger.info(
-                        "_boot_recover_runs: re-armed WAITING run %r (kind=%s key=%s)",
-                        run.run_id,
-                        run.wait.kind.value if run.wait else "?",
-                        run.wait.key if run.wait else "?",
+        with open_run_state_store() as store:
+            waiting_runs = store.waiting()
+            for run in waiting_runs:
+                try:
+                    if run.wait is not None:
+                        wait_registry.arm(run.run_id, run.wait)
+                        logger.info(
+                            "_boot_recover_runs: re-armed WAITING run %r (kind=%s key=%s)",
+                            run.run_id,
+                            run.wait.kind.value if run.wait else "?",
+                            run.wait.key if run.wait else "?",
+                        )
+                except Exception:
+                    logger.warning(
+                        "_boot_recover_runs: failed to re-arm run %r", run.run_id, exc_info=True
                     )
-            except Exception:
-                logger.warning(
-                    "_boot_recover_runs: failed to re-arm run %r", run.run_id, exc_info=True
-                )
 
-        # Recover RUNNING runs (crashed mid-turn).
-        all_runs = store.list_all(limit=500)
-        for run in all_runs:
-            if run.status != RunStatus.RUNNING:
-                continue
-            try:
-                if run.resume_cursor and run.resume_cursor > 0:
-                    # Cursor exists → re-enqueue resume so the run can finish.
-                    job = Job(
-                        job_id="",
-                        name="resume_run_recovery",
-                        handler_name="resume_run",
-                        payload={"run_id": run.run_id, "result": {"reason": "crash_recovery"}},
-                        status=JobStatus.PENDING,
-                        session_id=run.session_id,
-                    )
-                    job_queue.enqueue(job)
-                    logger.info(
-                        "_boot_recover_runs: re-enqueued resume for crashed run %r", run.run_id
-                    )
-                else:
-                    # No cursor, so it cannot resume cleanly; mark FAILED.
-                    run = run.model_copy(
-                        update={
-                            "status": RunStatus.FAILED,
-                            "payload": {
-                                **run.payload,
-                                "error": "Process crashed while RUNNING; no resume cursor",
-                            },
-                            "updated_at": now_iso(),
-                        }
-                    )
-                    store.upsert(run)
-                    logger.info(
-                        "_boot_recover_runs: marked crashed run %r as FAILED (no cursor)",
+            # Recover RUNNING runs (crashed mid-turn).
+            all_runs = store.list_all(limit=500)
+            for run in all_runs:
+                if run.status != RunStatus.RUNNING:
+                    continue
+                try:
+                    if run.resume_cursor and run.resume_cursor > 0:
+                        job = Job(
+                            job_id="",
+                            name="resume_run_recovery",
+                            handler_name="resume_run",
+                            payload={"run_id": run.run_id, "result": {"reason": "crash_recovery"}},
+                            status=JobStatus.PENDING,
+                            session_id=run.session_id,
+                        )
+                        job_queue.enqueue(job)
+                        logger.info(
+                            "_boot_recover_runs: re-enqueued resume for crashed run %r",
+                            run.run_id,
+                        )
+                    else:
+                        run = run.model_copy(
+                            update={
+                                "status": RunStatus.FAILED,
+                                "payload": {
+                                    **run.payload,
+                                    "error": "Process crashed while RUNNING; no resume cursor",
+                                },
+                                "updated_at": now_iso(),
+                            }
+                        )
+                        store.upsert(run)
+                        logger.info(
+                            "_boot_recover_runs: marked crashed run %r as FAILED (no cursor)",
+                            run.run_id,
+                        )
+                except Exception:
+                    logger.warning(
+                        "_boot_recover_runs: failed to recover RUNNING run %r",
                         run.run_id,
+                        exc_info=True,
                     )
-            except Exception:
-                logger.warning(
-                    "_boot_recover_runs: failed to recover RUNNING run %r",
-                    run.run_id,
-                    exc_info=True,
-                )
     except Exception:
         logger.warning("_boot_recover_runs: recovery pass failed", exc_info=True)
 
@@ -2104,15 +2106,15 @@ def _sweep_once(
     """
     import datetime
 
-    from hachi.core.runtime.store import RunStateStore
     from hachi.jobs import Job, JobStatus
 
     _now = now or datetime.datetime.now(datetime.UTC)
     swept: list[str] = []
 
     try:
-        store = store or RunStateStore()
-        waiting = store.waiting()
+        with contextlib.ExitStack() as _stack:
+            active_store = store or _stack.enter_context(open_run_state_store())
+            waiting = active_store.waiting()
         for run in waiting:
             if run.wait is None or run.wait.timeout_at is None:
                 continue
@@ -2393,7 +2395,6 @@ def boot_agent(
     configure_from_env()
 
     read_models = RuntimeReadModelStore()
-    job_queue: JobQueue = SQLiteJobQueue()
 
     # ------------------------------------------------------------------
     # EventBus funnel (gated behind [events] bus_funnel=true)
@@ -2508,6 +2509,9 @@ def boot_agent(
     _obs_cfg = _ObsSettings.model_validate(config.get("observability", {}))
     _apply_observability_settings(_obs_cfg, _events_cfg)
 
+    _shared = ProcessSharedServices.get_or_create(config, str(get_hachi_paths().data_dir))
+    job_queue: JobQueue = _shared.ensure_job_queue()
+
     if _events_cfg.bus_funnel:
         from hachi.core.events import EventBus
 
@@ -2568,13 +2572,6 @@ def boot_agent(
         },
     )
 
-    # 2. Initialize the Skill Engine (the .og brain).
-    # Reuse the process-level singleton (shared across sessions) if available,
-    # to avoid re-indexing all .og files on every session boot.
-    from hachi.gateway.shared_services import ProcessSharedServices
-
-    _shared = ProcessSharedServices.get_or_create(config, str(get_hachi_paths().data_dir))
-    _shared.bind_job_queue(job_queue)
     # Publish the EventBus on the shared singleton so resume.py and the
     # observability sink can find it via ProcessSharedServices.instance().
     if _event_bus is not None:
@@ -2621,10 +2618,12 @@ def boot_agent(
         },
     )
 
-    # 4. Initialize MCP Manager (dynamically configured from permissions)
-    # Pass the raw config dict so TOML [mcp_servers] entries are also started.
-    mcp_manager = MCPManager()
-    _configure_mcp_servers(skill_engine, mcp_manager, gate, emit_runtime_event, config=config)
+    # 4. Reuse the process-shared MCP Manager (configured once per process, BB-363).
+    mcp_manager = _shared.ensure_mcp_configured(
+        lambda mgr: _configure_mcp_servers(
+            skill_engine, mgr, gate, emit_runtime_event, config=config
+        )
+    )
     mcp_tool_count = mcp_manager.total_tool_count
 
     emit_runtime_event(
@@ -2788,8 +2787,8 @@ def boot_agent(
     # Proactive scheduling (cron/interval/once), persisted across restarts.
     # Shared across sessions in this process (see _get_or_create_shared_scheduler).
     scheduler = _get_or_create_shared_scheduler(_shared, get_hachi_paths().schedules_file)
-    # Initialize Session Store (cross-session persistence)
-    session_store = SessionStore()
+    # Reuse process-shared Session Store (BB-363).
+    session_store = _shared.ensure_session_store()
 
     # Long-term memory (backend-selectable): backend="sqlite" (default) or "fts5_only"
     # keep it in the .og memory files; backend="in_memory" keeps it in the process.
@@ -3013,6 +3012,7 @@ def boot_agent(
         job_queue=job_queue,
     )
     session.set_session_store(session_store, model=model_name)
+    _shared.attach_session(session)
     session.action_approver = action_approver
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.
     if max_daily_cost_usd:
