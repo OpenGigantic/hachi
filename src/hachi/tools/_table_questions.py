@@ -17,6 +17,7 @@ from hachi.tools._compound_questions import find_compounds
 from hachi.tools._cut_dates import find_cut_dates
 from hachi.tools._date_questions import find_misread_dates
 from hachi.tools._dates import DateReader
+from hachi.tools._dropped_rests import find_dropped_rests
 from hachi.tools._empty_cells_first import find_empty_cells_first
 from hachi.tools._file_table import (
     choose_kind,
@@ -27,6 +28,7 @@ from hachi.tools._file_table import (
     show_name,
     write_value,
 )
+from hachi.tools._last_days import find_early_ends
 from hachi.tools._line_questions import find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
 from hachi.tools._question_mistakes import LINES, find_mistake
@@ -75,9 +77,6 @@ _GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
 _UNION = re.compile(r"\b(?:union|except|intersect)\b", re.IGNORECASE)
 _COUNTS = re.compile(r"\bcount\s*\(", re.IGNORECASE)
 _COMPARES = re.compile(r"\b(?:where|having|order\s+by)\b.*", re.IGNORECASE | re.DOTALL)
-_DECIMALS = re.compile(
-    r"[0-9]\.[0-9]|\b(?:real|float)\b|\b(?:avg|total)\s*\(|[0-9]e[0-9]", re.IGNORECASE
-)
 _MISSING_TABLE = "no such table: "
 _UNKNOWN_DATE_FUNCTION = re.compile(
     r"no such function: \w*(?:date|time|strp|parse|year|month|day|week)", re.IGNORECASE
@@ -192,11 +191,6 @@ class Finding:
         if remark := self._warn_about_words():
             return remark
         code = _NOT_CODE.sub("''", self.sql)
-        if "/" in code and not _DECIMALS.search(code):
-            return (
-                " A division of two whole numbers drops the rest, so 1 / 2 is 0. "
-                "Multiply by 1.0 first to keep the decimals."
-            )
         if self.mixes_columns:
             return f" {MIXED_COLUMNS}"
         if (
@@ -430,6 +424,8 @@ class _Desk:
             find_words_among_dates,
             find_empty_cells_first,
             find_words_for_no_value,
+            find_early_ends,
+            find_dropped_rests,
         )
         finding = replace(finding, sql=stop_the_clock(finding.sql, datetime.now(UTC)))
         return next(filter(None, (self._compare(finding, find) for find in checks)), "")

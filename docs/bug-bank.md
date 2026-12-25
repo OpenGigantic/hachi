@@ -9962,3 +9962,24 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A position belongs to one text.
   Don't use it in another one that was made shorter.
 - Locked by: `test_a_date_function_elsewhere_changes_nothing` in `tests/unit/tools/test_words_among_dates.py`.
+
+### BB-944: A gross price was too low, without a word
+
+- Symptom: `price / pack * 1.19` gave 39.27 for 100.00 and a pack of 3, and the right price is 39.67.
+  The remark that a division of whole numbers drops the rest was missing.
+- Root cause: The remark went by the text of the question, and any number with a point counted as a sign that somebody had seen to the decimals.
+  It also stood below answers that were right, because the values weren't whole numbers.
+- Fix: The question also runs with exact divisions.
+  If that changes the answer, it's sent back.
+  A question that wants whole numbers is answered: one with `CAST(... AS INTEGER)`, with `%`, or with `/ 10 * 10`.
+- Avoid: Compare results instead of guessing from the text of a question.
+- Locked by: `test_a_division_keeps_its_rest` and `test_other_divisions_are_answered` in `tests/unit/tools/test_other_meanings.py`.
+
+### BB-945: The last day of the month was missing
+
+- Symptom: The sum of the payments `BETWEEN '2026-01-01' AND '2026-01-31'` left out one at `2026-01-31 14:30`.
+- Root cause: A date without a time is the beginning of that day, and SQLite compares texts.
+- Fix: The question also runs with the end of the last day.
+  If that changes the answer, it's sent back with two ways to say what is meant: `date(...)` for whole days, or a time.
+- Avoid: Test each comparison of dates with a time in the afternoon of the first and the last day.
+- Locked by: `test_the_last_day_is_a_whole_day`, `test_after_a_day_is_after_its_end`, and `test_other_periods_are_answered` in `tests/unit/tools/test_other_meanings.py`.

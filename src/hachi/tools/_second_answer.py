@@ -271,6 +271,12 @@ def _find_number(cell: Value, amounts: AmountReader) -> Value:
     return cell if number is None else number
 
 
+def show_rows(rows: Iterator[tuple[Value, ...]]) -> Iterator[tuple[str, ...]]:
+    """Yield each row as texts, with numbers that don't differ in their last digits."""
+    for row in rows:
+        yield tuple(f"{cell:.12g}" if isinstance(cell, (int, float)) else str(cell) for cell in row)
+
+
 def are_same(
     rows: Iterator[tuple[str, ...]], others: Iterator[tuple[str, ...]], *, is_ordered: bool
 ) -> bool:
