@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import unicodedata
 from functools import lru_cache
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 
 class Unit(NamedTuple):
@@ -30,7 +33,7 @@ class Unit(NamedTuple):
 # The first spelling is the name. The sizes are those of the smallest unit of the kind.
 _MEASURES: dict[str, dict[str, float]] = {
     "mass": {"mg": 1, "g gram grams gr grs gms Gramm": 1e3, "kg kgs kilo kilos": 1e6}
-    | {"t Tonne Tonnen tonne tonnes": 1e9, "oz": 28_349.523125, "lb lbs": 453_592.37},
+    | {"t Tonne Tonnen tonne tonnes ton tons": 1e9, "oz": 28_349.523125, "lb lbs": 453_592.37},
     "length": {"mm": 1, "cm": 10, "m mtr mts": 1e3, "km kms": 1e6}
     | {"in inch inches": 25.4, "ft": 304.8, "yd": 914.4, "mi mile miles": 1_609_344},
     "area": {"cm²": 1, "m² sqm qm mq kvm": 1e4, "ha": 1e8, "km²": 1e10},
@@ -58,7 +61,7 @@ _MEASURES: dict[str, dict[str, float]] = {
 }
 # None of these can be converted into another one.
 _OTHERS = (
-    *("°C", "°F", "%", "x", "ton tons", "people person persons", "points point pts"),
+    *("°C", "°F", "%", "x", "people person persons", "points point pts"),
     *("pages page", "items item", "units unit", "pcs pc pce pces piece pieces", "Stück Stk Stck"),
     *("st stuks stks styck", "szt sztuk sztuki", "ks kus kusy", "kom", "db darab", "buc bucăți"),
     *("adet tane", "uds ud unidades unidad unids", "pzas pza pzs pieza piezas", "pz pezzi pezzo"),
@@ -87,7 +90,7 @@ _OTHER_SCRIPTS: dict[str, dict[str, float]] = {
 }
 _COUNTS = ("шт", *"個个本枚件台箱瓶袋人名泊席개명박병")
 _CURRENCIES = (
-    *("€ EUR EURO EUROS", "$ USD US$", "₹ INR RS", "£ GBP", "CHF FR SFR", "¥", "JPY 円", "KR"),
+    *("€ EUR EURO EUROS", "$ USD US$", "₹ INR RS", "£ GBP", "CHF FR SFR", "¥", "JPY 円 YEN", "KR"),
     *("CNY 元 RMB", "CZK KČ", "PLN ZŁ", "BRL R$", "AUD A$ AU$", "CAD C$ CA$", "NZD NZ$", "HKD HK$"),
     *("SGD S$", "MXN MX$", "MYR RM", "IDR RP", "RON LEI", "TRY TL ₺", "R ZAR", "KRW ₩ 원"),
     *("RUB ₽ РУБ", "UAH ₴ ГРН", "BGN ЛВ", "VND ₫", "XOF FCFA CFA", "PESOS", "REAIS"),
@@ -142,6 +145,13 @@ def find_currency(text: str) -> Unit | None:
         return Unit(text, text, is_money=True)
     is_sign = len(text) == 1 and unicodedata.category(text) == "Sc"
     return Unit(text, text, is_money=True) if is_sign else None
+
+
+def are_of_one_kind(units: Collection[Unit]) -> bool:
+    """Return whether amounts in these units can be converted and compared."""
+    names = {unit.name for unit in units}
+    is_american = "lb" in names or "oz" in names  # There, a ton has 2,000 lb.
+    return len({unit.kind for unit in units}) < 2 and not (is_american and "t" in names)
 
 
 @lru_cache(maxsize=1_000)

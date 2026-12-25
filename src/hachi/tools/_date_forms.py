@@ -73,6 +73,8 @@ _FORMS = tuple(
         # 26-02-28 is no date here, because the year can be the first part of it.
         rf"{_WEEKDAY}(?P<one>[0-9]{{1,2}})\s?(?P<sign>[./-])\s?(?P<two>[0-9]{{1,2}})\s?(?P=sign)"
         rf"(?:\s(?=[0-9]{{4}}))?(?<!-(?=[0-9]{{2}}(?![0-9]))){_YEAR}{_TIME}",
+        # In Sweden and Denmark, the day is first here.
+        rf"{_WEEKDAY}(?P<one>[0-9]{{1,2}})/(?P<two>[0-9]{{1,2}})[\s-]{_WHOLE_YEAR}{_TIME}",
         rf"{_WHOLE_YEAR}([./:-])\s?(?P<two>[0-9]{{1,2}})\2\s?(?P<one>[0-9]{{1,2}})\.?{_TIME}",
         rf"{_WEEKDAY}(?P<one>[0-9]{{1,2}}){_TH}[\s/-]*{_OF}{_MONTH},?[\s/-]*{_OF}{_YEAR}{_TIME}",
         rf"{_WEEKDAY}{_MONTH}[\s/-]*(?P<one>[0-9]{{1,2}}){_TH},?[\s/-]+{_YEAR}{_TIME}",

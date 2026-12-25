@@ -20,7 +20,7 @@ from hachi.tools._parts_of_amounts import (
     is_ratio,
     read_whole,
 )
-from hachi.tools._units import Unit, find_currency, find_unit
+from hachi.tools._units import Unit, are_of_one_kind, find_currency, find_unit
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -42,7 +42,7 @@ _MEASURED = re.compile(  # 21st is a place.
 _PARTS = re.compile(r"(?P<before>[^0-9]*)(?P<number>[0-9][0-9.,'\u2019\s]*)(?P<after>[^0-9]*)")
 _IN_BRACKETS = re.compile(r"([^0-9()]*)\(([^()]*[0-9][^()]*)\)([^0-9()]*)")  # $ (300.00)
 _WITHOUT_CENTS = re.compile(r"(?<=[.,])[-\u2212\u2013]{1,2}(?=[^0-9]*$)")
-_WITHOUT_CENTS_AT_ALL = re.compile(r"(?<=[0-9])\s?(?:/-+|:-)$")  # In India and in Sweden.
+_WITHOUT_CENTS_AT_ALL = re.compile(r"(?<=[0-9])\s?(?:/-*|:-)$")  # In India and in Sweden.
 _TWO_DECIMALS = re.compile(r"[.,][0-9]{1,2}$")
 _MOST_DIGITS = 15  # Of more, a number loses the last ones, so two ids would be the same.
 _CODE = re.compile(r"\+?0[0-9]|[0-9]+-$|.*\+$")  # A phone number, 2- as a grade, and 18+.
@@ -250,7 +250,7 @@ class AmountFinder:
         # Beside 2 kg and 500 g, nobody knows what 3 is, and beside 10%, 10 isn't the same.
         has_shares = any(unit.name == "%" for unit in self.known_units)
         is_known = not self.units[None] or (len(self.known_units) < 2 and not has_shares)
-        can_compare = len({unit.kind for unit in self.known_units}) < 2 and is_known
+        can_compare = are_of_one_kind(self.known_units) and is_known
         is_clear = is_clear and not self.mixes_clocks
         return not self.others and not self.has_codes and can_compare and is_clear
 
@@ -274,8 +274,9 @@ class AmountFinder:
     @property
     def mixes_measures(self) -> bool:
         """Whether its units have nothing to do with each other, such as those of 3 m and 20 ms."""
-        kinds = {unit.kind for unit in self.known_units}
-        return len(kinds) > 1 and not all(unit.is_money for unit in self.known_units)
+        return not are_of_one_kind(self.known_units) and not all(
+            unit.is_money for unit in self.known_units
+        )
 
     def find_decimal(self, usual: Sign | None) -> Sign | None:
         """Return the sign before the decimals, or None if the amounts don't tell.
@@ -388,7 +389,7 @@ class AmountReader:
         """Give two amounts the same unit. A number without one has that of the other."""
         if one.unit is None or other.unit is None:
             mix = self.find_mix(one.unit or other.unit)
-        elif one.unit.kind == other.unit.kind:
+        elif are_of_one_kind((one.unit, other.unit)):
             return tuple(place._replace(key=_measure(place)) for place in (one, other))  # type: ignore[return-value]
         else:
             mix = self.find_mix(one.unit) or ("...", [one.unit, other.unit])
@@ -492,7 +493,7 @@ class AmountReader:
             return number
         if unit is None:  # The other amounts say what it is, if they agree.
             return None if self.find_mix(wanted) else number
-        if unit.kind != wanted.kind:
+        if not are_of_one_kind((unit, wanted)):
             self.mistake = f"{text[:_MOST_CHARS_SHOWN]!r} can't be converted to {wanted.name}."
             return None
         return round(number * unit.size / wanted.size, _DIGITS_KEPT)
@@ -541,7 +542,7 @@ def describe_mix(name: str, units: Collection[Unit]) -> str:
     """Return why the amounts of a column can't be used as numbers, and what to change."""
     names = " and ".join(sorted(unit.name for unit in units))
     use = describe_conversion(name, list(units))
-    if len({unit.kind for unit in units}) == 1:
+    if are_of_one_kind(units):
         return f"{name} has amounts in {names}. Use {use}."
     return f"{name} has amounts in {names}, which can't be added up or compared. Use {use}."
 
@@ -553,7 +554,7 @@ def describe_conversion(name: str, units: Sequence[Unit]) -> str:
         name: The column, as a question has to write it.
         units: Its units, the most frequent one first.
     """
-    if len({unit.kind for unit in units}) == 1:
+    if are_of_one_kind(units):
         return f"to_number({name}, {units[0].name!r}), which converts all of them"
     return (
         f"SELECT unit_of({name}), SUM(to_number({name})) ... GROUP BY unit_of({name}), "

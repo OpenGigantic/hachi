@@ -9844,3 +9844,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't let one cell decide about a column.
   Real tables have a note in a cell here and there.
 - Locked by: `test_an_odd_cell_does_not_change_the_order` and `test_an_odd_cell_is_a_value` in `tests/unit/tools/test_odd_cells_among_numbers.py`.
+
+### BB-933: The heaviest delivery had 950 kg beside one of 1.2 ton
+
+- Symptom: `MAX(kg)` was 950 for a column with `950` and `1,2 ton`.
+  In the same way, `₹1,200/` and `3,200 yen` were texts, and jobs of 9/3 2026 were missing in March.
+- Root cause: A ton was a unit of its own, because an American one has 2,000 lb.
+  The other forms were unknown.
+- Fix: A ton is a tonne, except beside pounds and ounces, where it can't be converted.
+  Yen, a price that ends with a slash, and the Scandinavian `9/3 2026` and `9/3-2026` are read.
+- Avoid: If a unit has two meanings, look at the units beside it before you give up.
+- Locked by: `test_words_for_the_same_measure_are_converted` and `test_an_american_ton_is_not_converted` in `tests/unit/tools/test_units_of_many_languages.py`, and `test_a_date_is_read_as_people_write_it` in `tests/unit/tools/test_ways_to_write_a_date.py`.

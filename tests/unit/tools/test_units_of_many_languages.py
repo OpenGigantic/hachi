@@ -31,6 +31,8 @@ def _table(*cells: str) -> str:
         (("2x", "10x", "1"), "13", "10x"),
         (("2 nights", "10 nights", "1 night"), "13", "10 nights"),
         (("5 個", "12 個"), "17", "12 個"),
+        (("2,012,400 yen", "3,200 yen", "JPY 9,800", "-1,200"), "2024200", "2,012,400 yen"),
+        (("₹1,01,500", "₹1,200/", "Rs. 300/-", "₹950"), "103950", "₹1,01,500"),
         (("3 \u0448\u0442.", "20 \u0448\u0442."), "23", "20 \u0448\u0442."),
     ],
 )
@@ -48,6 +50,7 @@ def test_the_amounts_of_many_languages_are_read(
         (("30 min", "2 uur", "45 min"), "min", "120"),
         (("2 Wochen", "10 gün", "3 jours"), "day", "14"),
         (("750 gr", "0,9 kg", "2,5 kg"), "kg", "2.5"),
+        (("85,5 kg", "1,2 ton", "950 kg"), "kg", "1200"),
         (("6 mesi", "1 anno", "2 anni"), "mesi", "24"),
     ],
 )
@@ -58,6 +61,13 @@ def test_words_for_the_same_measure_are_converted(
     answer = ask(_table(*cells), f"SELECT MAX(to_number(c, '{unit}')) FROM data")
 
     assert answer == highest
+
+
+def test_an_american_ton_is_not_converted(ask: Ask) -> None:
+    """It has 2,000 lb, and a tonne 2,205."""
+    refused = ask(_table("2 tons", "500 lb"), "SELECT SUM(to_number(c, 'lb')) FROM data")
+
+    assert "can't be converted" in refused
 
 
 @pytest.mark.parametrize(
