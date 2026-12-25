@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from hachi.jobs.queue import JobQueue
 
 _MOST_SAME = 10
+_MOST_POSSIBLE = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +103,8 @@ class Forgotten:
         similar: The ids of those that have a word of the forgotten one, also in another form.
         same: Facts from other messages that have the same words, by their ids. They stay,
             because only the user knows whether they mean the same.
+        possible: Past messages and answers that may say it too and are still used, each with
+            the id of the user's message.
     """
 
     text: str
@@ -112,6 +115,7 @@ class Forgotten:
     left: Mapping[str, str]
     similar: frozenset[str]
     same: Mapping[str, str]
+    possible: tuple[tuple[int, Turn], ...] = ()
 
 
 def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgotten | None:
@@ -156,6 +160,7 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
         left=left,
         similar=frozenset(name for name, text in left.items() if _shares_a_word(text, fact)),
         same=_find_same(stores, fact),
+        possible=tuple(turns.find_possible_repeats(fact.texts[0], _MOST_POSSIBLE)),
     )
 
 

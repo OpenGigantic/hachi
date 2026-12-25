@@ -73,6 +73,111 @@ def test_an_answer_that_repeats_a_fact_is_taken_back_in_the_second_chat(
     assert "What is my dentist's phone number?" in _read_taken_back(stores)
 
 
+def test_an_answer_with_another_word_for_phone_number_is_taken_back(stores: Stores) -> None:
+    """BB-915: "reachable at" for "phone number" was enough to keep the answer."""
+    said = _say(
+        stores,
+        "My dentist is Dr. Rao, phone 555-0142.",
+        "Saved to memory: your dentist is Dr. Rao, reachable at 555-0142.",
+    )
+    _learn(stores, said, "dentist", "User's dentist is Dr. Rao, phone number 555-0142.")
+    question = "What is my dentist's phone number?"
+    _say(stores, question, "Your dentist is Dr. Rao, reachable at **555-0142**.")
+
+    delete_fact(stores.memory, "profile:dentist")
+
+    assert question in _read_taken_back(stores)
+
+
+@pytest.mark.parametrize(
+    ("taught", "fact", "question", "answer"),
+    [
+        (
+            "My dentist is Dr. Rao, phone 555-0142.",
+            "User's dentist is Dr. Rao, phone number 555-0142.",
+            "What is my dentist's phone number?",
+            "Your dentist is Dr. Rao, reachable at **555-0142**.",
+        ),
+        ("My boss is Ann Weber.", "User's boss is Ann Weber.", "Who do I report to?", "Ann Weber."),
+        ("My cat Miso needs insulin.", "User's cat Miso needs insulin.", "Miso needs?", "Insulin."),
+        (
+            "Mein Hausarzt ist Dr. Klein in Köln.",
+            "Hausarzt des Nutzers: Dr. Klein in Köln",
+            "Wer ist mein Hausarzt?",
+            "Klein, Köln.",
+        ),
+    ],
+)
+def test_a_question_and_its_answer_together_repeat_a_fact(
+    stores: Stores, taught: str, fact: str, question: str, answer: str
+) -> None:
+    """BB-915: each was read alone and had too few of the words, so the next chat had them."""
+    said = _say(stores, taught)
+    _learn(stores, said, "it", fact)
+    _say(stores, question, answer)
+    _say(stores, "Suggest a dinner for tonight.", "Lentil soup with bread.")
+
+    delete_fact(stores.memory, "profile:it")
+
+    assert _read_taken_back(stores) == [taught, question]
+
+
+@pytest.mark.parametrize(
+    ("taught", "fact", "question", "answer"),
+    [
+        (
+            "My boss is Ann Weber.",
+            "User's boss is Ann Weber.",
+            "Write to Ann about the budget.",
+            "Here is a draft.",
+        ),
+        ("My boss is Ann.", "User's boss is Ann Weber.", "Write to Ann.", "Here is a draft."),
+        (
+            "Carl borrowed 200 euros from me.",
+            "User lent Carl 200 euros.",
+            "Convert 200 euros to rupees.",
+            "About 20,000.",
+        ),
+        (
+            "I work as a nurse in Pune.",
+            "User works as a nurse in Pune.",
+            "How warm is it in Pune in May?",
+            "About 37 °C.",
+        ),
+    ],
+)
+def test_a_message_with_one_name_of_a_fact_is_still_used(
+    stores: Stores, taught: str, fact: str, question: str, answer: str
+) -> None:
+    said = _say(stores, taught)
+    _learn(stores, said, "it", fact)
+    _say(stores, question, answer)
+
+    delete_fact(stores.memory, "profile:it")
+
+    assert _read_taken_back(stores) == [taught]
+
+
+def test_messages_that_may_repeat_a_fact_are_listed_with_their_answers(stores: Stores) -> None:
+    """BB-915: nobody heard of an answer that said the fact in too different words."""
+    said = _say(stores, "My mother lives in Rome with my brother Carl.")
+    _learn(stores, said, "mother", "User's mother lives in Rome with the user's brother Carl.")
+    session_id, asked = _say(stores, "Where does mom live?", "In Rome, she shares a flat there.")
+    _say(stores, "Suggest a dinner for tonight.", "Lentil soup with bread.")
+
+    answer = delete_fact(stores.memory, "profile:mother")
+
+    [listed] = [line for line in answer.splitlines() if "You answered" in line]
+    assert f"(ID: message:{asked})" in listed
+    assert "In Rome, she shares a flat there." in listed
+    assert "Lentil" not in answer
+
+    delete_fact(stores.memory, f"message:{asked}")
+
+    assert "Where does mom live?" in _read_taken_back(stores)
+    assert stores.sessions.turns.find(session_id, asked) is not None
+
+
 @pytest.mark.parametrize("fact_id", ["profile:dentist", "profile:fact-1a2b3c", "dentist-dr-rao"])
 def test_a_fact_that_is_gone_already_takes_no_other_message_with_it(
     stores: Stores, fact_id: str

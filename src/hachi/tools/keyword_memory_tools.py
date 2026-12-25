@@ -253,7 +253,7 @@ def delete_fact(provider: MemoryProvider, fact_id: str) -> str:
     )
     for text in forgotten.copies:
         result += f"\nThis fact said the same and is gone too: {redact_text(text)}"
-    return result + _list_what_is_left(forgotten)
+    return result + _list_what_is_left(forgotten) + _list_possible_repeats(forgotten)
 
 
 def _forget_message(stores: Stores, message_id: int) -> str:
@@ -373,6 +373,27 @@ def _list_what_is_left(forgotten: Forgotten) -> str:
         listed += "\nThese seem to be about something else. Keep them unless the user wants them"
         listed += " forgotten too:\n" + "\n".join(_shorten(others))
     return listed
+
+
+def _list_possible_repeats(forgotten: Forgotten) -> str:
+    """Return the past messages that may say the forgotten fact in other words (BB-915)."""
+    from hachi.tools._past_messages import write_messages
+
+    if not forgotten.possible:
+        return ""
+    asked = {turn.id: message_id for message_id, turn in forgotten.possible}
+
+    def _introduce(turn: Turn) -> str:
+        speaker = "User" if turn.role == "user" else "You answered"
+        return f"(ID: message:{asked[turn.id]}) {turn.said_at.astimezone():%Y-%m-%d} {speaker}"
+
+    turns = [turn for _, turn in forgotten.possible]
+    listed = write_messages(turns, forgotten.text, _CHARS_SHOWN, _introduce)
+    return (
+        f"\nThese past messages are still used and may say it in other words:\n"
+        f"{redact_text(listed)}\nDelete each one that says what the user wants forgotten, by its "
+        "ID. Keep those that are only about the same subject."
+    )
 
 
 def _shorten(lines: list[str]) -> list[str]:

@@ -347,9 +347,32 @@ class TurnStore:
     def find_repeats(self, fact: str) -> list[Turn]:
         """Find the user's messages that say what a fact says, or whose answers do."""
         with self._lock:
-            repeats = _repeats.find_repeats(self._conn, fact)
-        found = (self.find(session_id, message_id) for session_id, message_id in sorted(repeats))
+            repeats = [each for each in _repeats.find_repeats(self._conn, fact) if each.is_sure]
+        found = (self.find_message(repeat.asked) for repeat in repeats)
         return [turn for turn in found if turn is not None and not turn.is_forgotten]
+
+    def find_possible_repeats(self, fact: str, limit: int) -> list[tuple[int, Turn]]:
+        """Find the messages and answers that may say what a fact says.
+
+        Args:
+            fact: The fact's text.
+            limit: The most turns to return.
+
+        Returns:
+            The id of the user's message, and that message or the answer to it, the likeliest
+            turns first. A turn is there twice if both have words of the fact.
+        """
+        with self._lock:
+            repeats = _repeats.find_repeats(self._conn, fact)
+        found: list[tuple[int, Turn]] = []
+        for repeat in repeats:
+            asked = self.find_message(repeat.asked)
+            if asked is None or asked.is_forgotten or limit <= 0:
+                continue
+            limit -= 1
+            having = (self.find(repeat.session_id, message_id) for message_id in repeat.having)
+            found += [(asked.id, turn) for turn in having if turn is not None]
+        return found
 
     def find_mentions(self, words: Sequence[str]) -> list[Turn]:
         """Find the user's messages that have most of some words, or whose answers do.

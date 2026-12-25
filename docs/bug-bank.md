@@ -9612,3 +9612,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: One placeholder in a hundred cells says as little about a column as in one cell.
   Count different texts, not cells.
 - Locked by: `test_the_same_word_in_most_cells_does_not_hide_the_numbers` and `test_many_different_texts_beside_a_few_numbers_stay_texts` in `tests/unit/tools/test_unknown_units.py`, and `test_the_same_word_in_most_cells_is_no_reason_to_compare_letters` in `tests/unit/tools/test_dates_in_files.py`.
+
+### BB-915: An answer in other words brought a forgotten fact back
+
+- Symptom: "My dentist is Dr. Rao, phone 555-0142" was told in one chat, and the next one asked for the number.
+  After "Please forget that number", a third chat still knew it from the answer "Your dentist is Dr. Rao, reachable at 555-0142".
+- Root cause: `find_repeats` in `_repeats.py` read the question and the answer one by one, and each had to hold most of the fact's words alone.
+  "Phone number" was in one of them and the number in the other.
+  In a test with 100 facts and 500 exchanges that say one of them in other words, it found 71% in a new installation and 43% among hundreds of chats.
+- Fix: The question and its answer count together.
+  Fewer words are enough if all names and numbers of the fact are there, and more are needed if most of them are missing.
+  That finds 84% and 67%, and takes no more of the exchanges that are only about the same subject.
+  `delete_fact` lists up to six others that may say it, with their IDs, so that the model can judge them.
+- Avoid: Test a rule about wording with many wordings that somebody else wrote, and count what it takes by mistake too.
+- Locked by: `test_an_answer_with_another_word_for_phone_number_is_taken_back`, `test_a_question_and_its_answer_together_repeat_a_fact`, `test_a_message_with_one_name_of_a_fact_is_still_used`, `test_messages_that_may_repeat_a_fact_are_listed_with_their_answers`.
