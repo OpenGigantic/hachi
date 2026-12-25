@@ -172,7 +172,7 @@ Zero-hint human workflows ran through Hachi's real `ExecutionLoop` with the Auro
 - Missing navigation keys and fuzzy app launch: `VisionInput.swift` adds `pageup`, `pagedown`, `home`, `end`, and `f1` through `f12`, and `VisionSession.swift` resolves friendly app prefixes across standard application roots and `~/Downloads`.
 - Takeover resume and high-risk confirmation: `VisionOverlay.swift` adds a `Resume Desktop Session` menu bar item, `DesktopApprovalScope.require_confirm_for_risky` enforces opt-in `desktop.confirmation_required` (`needs_approval` ADR-0011 receipts) on delete/send actions, and `recommend_reasoning_effort` escalates from `low` to `medium` on retries or dense repeated targets.
 
-## Phase 9: latency micro-optimizations
+## Phase 9: latency micro-optimizations and voice companion
 
 ### Desktop vision micro-optimizations
 
@@ -197,8 +197,33 @@ Five bottlenecks in the native Swift helper and Python batching layer were elimi
 | Zero-encode intra-batch `rearm` (display scope) | 3.20 | 0.00 | 0.00 | 0 B |
 | Warm window `warm_stream` (`--native-checks`, 956x704, n=30) | 0.00 (p95 0.26) | 0.00 | 10.41 (PNG) | in-memory |
 
+### Decoupled local neural voice companion
+
+Jarvis voice output stays independent of `DesktopVisionSession` and plugs into Hachi's existing `SpeechProvider` interface:
+
+- `src/hachi/core/devices/_piper_speech.py`: provides `PiperSpeechConfig` (resolved via `HACHI_PIPER_BIN`, `HACHI_PIPER_MODEL`, `HACHI_PIPER_CONFIG`, and `HACHI_PIPER_LENGTH_SCALE`), `PiperSpeechSynthesizer` (warm resident `piper -m <model> -d <tempdir>` worker keeping the ONNX model loaded in memory across utterances), `JarvisVoiceCompanion` (owned single-worker non-blocking inline narrator with `barge_in()`, `wait_until_quiet()`, and `on_state_change` callbacks for Aurora orb / Swabble echo-gating), plus `drain_steering_notes` and `format_steering_directive` for injecting live spoken user guidance between `ExecutionLoop` turns.
+- `src/hachi/core/providers/_piper_speech_provider.py`: exposes `PiperSpeechProvider` implementing `SpeechProvider` (`Capability.TEXT_TO_SPEECH`) with `resilient_call` and `HealthRecorder`.
+
+Default cadence matches `jarvis-rs` (`en_GB-jarvis-medium.onnx` from `jgkawell/jarvis` with `length_scale=1.035`, `noise_scale=0.667`, `noise_w_scale=0.8`, `sentence_silence=0.24`).
+Measured on-device synthesis latency with the `jgkawell/jarvis` Piper ONNX models on Apple silicon:
+
+| Voice model (`jgkawell/jarvis`) | Model size | Cold first utterance (ms) | Warm utterance (ms) |
+|:--|:--|--:|--:|
+| `jarvis-medium.onnx` (recommended for inline narration) | 61 MB | 415.0 | 37.6 |
+| `jarvis-high.onnx` (highest vocal fidelity) | 109 MB | 639.8 | 291.5 |
+
+Download the authentic Jarvis voice models from Hugging Face (`jgkawell/jarvis`) and point Hachi at them via environment settings:
+
+```bash
+mkdir -p ~/.hachi/voices/jarvis
+curl -fsSL "https://huggingface.co/jgkawell/jarvis/resolve/main/en/en_GB/jarvis/medium/jarvis-medium.onnx" -o ~/.hachi/voices/jarvis/jarvis-medium.onnx
+curl -fsSL "https://huggingface.co/jgkawell/jarvis/resolve/main/en/en_GB/jarvis/medium/jarvis-medium.onnx.json" -o ~/.hachi/voices/jarvis/jarvis-medium.onnx.json
+export HACHI_PIPER_BIN="$(which piper)"
+export HACHI_PIPER_MODEL="$HOME/.hachi/voices/jarvis/jarvis-medium.onnx"
+```
+
 ## Remaining ship checklist
 
-- Wire `desktop_tools` and `AppleSpeechProvider` registration from `settings.toml` with a CLI/TUI launcher (`hachi desktop`).
+- Wire `desktop_tools`, `AppleSpeechProvider`, and `PiperSpeechProvider` registration from `settings.toml` with a CLI/TUI launcher (`hachi desktop`).
 - Record native Swift helper packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006) and add TCC checks to `hachi doctor`.
 - Evaluate optional `IOHIDPostEvent` relative mouse injection if 3D pointer-locked apps enter scope.

@@ -6,6 +6,7 @@ New vendor SDK imports MUST live only in the adapter modules under this package
 """
 
 from hachi.core.providers._apple_speech_provider import AppleSpeechProvider
+from hachi.core.providers._piper_speech_provider import PiperSpeechProvider
 from hachi.core.providers.base import (
     AIProvider,
     Embedder,
@@ -22,6 +23,7 @@ __all__ = [
     "AppleSpeechProvider",
     "Embedder",
     "ExtractResult",
+    "PiperSpeechProvider",
     "ProviderRegistry",
     "SearchProvider",
     "SearchResult",

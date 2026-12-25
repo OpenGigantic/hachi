@@ -67,6 +67,15 @@ if TYPE_CHECKING:
     )
     from hachi.core.devices._desktop_vision_transport import DesktopVisionPipeTransport
     from hachi.core.devices._notifier import DesktopNotifier, DigestBuffer, EmailNotifier
+    from hachi.core.devices._piper_speech import (
+        JarvisVoiceCompanion,
+        PiperSpeechConfig,
+        PiperSpeechError,
+        PiperSpeechSynthesizer,
+        PiperSynthesisResult,
+        drain_steering_notes,
+        format_steering_directive,
+    )
     from hachi.core.devices._voice import (
         AudioPlayer,
         SpeechToText,
@@ -129,6 +138,13 @@ _EXPORTS = {
     "DesktopNotifier": "_notifier",
     "DigestBuffer": "_notifier",
     "EmailNotifier": "_notifier",
+    "JarvisVoiceCompanion": "_piper_speech",
+    "PiperSpeechConfig": "_piper_speech",
+    "PiperSpeechError": "_piper_speech",
+    "PiperSpeechSynthesizer": "_piper_speech",
+    "PiperSynthesisResult": "_piper_speech",
+    "drain_steering_notes": "_piper_speech",
+    "format_steering_directive": "_piper_speech",
     "AudioPlayer": "_voice",
     "SpeechToText": "_voice",
     "TextToSpeech": "_voice",
@@ -178,10 +194,17 @@ __all__ = [
     "DigestBuffer",
     "EmailNotifier",
     "InMemoryReceiptSink",
+    "JarvisVoiceCompanion",
+    "PiperSpeechConfig",
+    "PiperSpeechError",
+    "PiperSpeechSynthesizer",
+    "PiperSynthesisResult",
     "ReceiptSink",
     "SpeechToText",
     "TextToSpeech",
     "VoiceError",
+    "drain_steering_notes",
+    "format_steering_directive",
     "inspect_desktop_region",
     "is_risky_desktop_action",
     "launch_desktop_app",
