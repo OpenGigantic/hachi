@@ -11,6 +11,7 @@ from hachi.tools._file_table import quote
 from hachi.tools._line_questions import find_split_table
 from hachi.tools._parts_of_amounts import find_cut_clock
 from hachi.tools._quoted_texts import read_quoted_texts
+from hachi.tools._truth_values import find_truth_value
 from hachi.tools._unit_sums import find_mixed_sum
 
 if TYPE_CHECKING:
@@ -48,7 +49,8 @@ _PART = (
 )
 _COMPARES_A_PART = re.compile(
     rf"(?<![-+*/%])(?<![-+*/%] ){_PART}(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]"
-    rf"|(?<![\w.])[0-9]+(?:\.[0-9]+)?\s*[<>=!]+\s*{_PART}(?![-+*/%])"
+    rf"|(?<![\w.])[0-9]+(?:\.[0-9]+)?\s*[<>=!]+\s*{_PART}(?!\s*[-+*/%])"
+    rf"|(?<![-+*/%])(?<![-+*/%] ){_PART}[<>=!]+\s*{_PART}[-+*/%]"
     rf"|\bcase\s+{_PART}when\s*[-+]?[0-9]",
     re.IGNORECASE,
 )
@@ -68,7 +70,7 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     columns = [column for table in finding.used_tables for column in table.columns]
     reads_lines = LINES in finding.used_line_tables and finding.tables
     mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
-    mistake = mistake or _find_other_unit(finding)
+    mistake = mistake or _find_other_unit(finding) or find_truth_value(db, finding)
     mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
     mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
     mistake = mistake or find_cut_clock(finding.sql, columns)
@@ -76,7 +78,8 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
         return mistake
     code = _NOT_NAMES.sub("''", finding.sql)
     if part := _COMPARES_A_PART.search(code):
-        return _PART_IS_TEXT.replace("{function}", part[1] or part[2] or part[3])
+        function = next(filter(None, part.groups()))
+        return _PART_IS_TEXT.replace("{function}", function)
     if cast := _CAST_TO_A_DATE.search(code):
         kind = cast[1].upper()
         better = _IN_PLACE_OF_A_CAST.get(kind, "to_date(...)")

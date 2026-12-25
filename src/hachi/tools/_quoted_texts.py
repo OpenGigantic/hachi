@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from hachi.tools._file_table import quote
 from hachi.tools._select_items import WORD, unquote
 
 if TYPE_CHECKING:
-    import re
     from collections.abc import Iterator, Sequence
 
 _BETWEEN_VALUES = frozenset(
@@ -49,6 +50,12 @@ class QuotedText:
 class _Bracket:
     function: str = ""
     form: str = ""
+
+
+def write_name_pattern(name: str) -> str:
+    """Return a pattern for the name of a column in a question, also with its table in front."""
+    bare = rf"(?<![\w'\"]){re.escape(name)}(?![\w'\"(])"
+    return rf"(?:\w+\s*\.\s*)?(?:{re.escape(quote(name))}|{bare})"
 
 
 def read_quoted_texts(sql: str) -> Iterator[QuotedText]:
@@ -99,6 +106,9 @@ def _find_next(words: Sequence[re.Match[str]]) -> tuple[str, _Bracket] | None:
     while names[first + 1 : first + 2] == ["("]:
         function = function if function.function else _Bracket(names[first])
         first += 2
+        if names[first : first + 1] and names[first][0] == "'" and names[first + 1 :][:1] == [","]:
+            function.form = function.form or names[first][1:-1]  # The form for strftime.
+            first += 2
     if first >= len(names) or not (names[first][0].isalpha() or names[first][0] in '"`[_'):
         return None
     return unquote(names[first]), function

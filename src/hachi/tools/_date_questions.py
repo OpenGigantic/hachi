@@ -8,6 +8,7 @@ harm, and the question is answered.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING, NamedTuple
 
 from hachi.tools._column_uses import KEEPS_THE_VALUE, find_meanings, find_uses
@@ -21,7 +22,7 @@ from hachi.tools._second_answer import (
     copy_table,
     copy_the_rest,
 )
-from hachi.tools._select_items import WORD, asks_for_all_columns
+from hachi.tools._select_items import WORD, asks_for_all_columns, unquote
 
 if TYPE_CHECKING:
     import sqlite3
@@ -43,6 +44,11 @@ _BY_LETTERS = (
 _JOIN_WITH_ON = " Join with ON, because NATURAL and USING compare the texts."
 _OTHER_FORM = (
     "The dates here are compared as texts such as '2026-02-28', so write {day} instead of {text!r}."
+)
+_NAMED_FORM = re.compile(
+    r"\bstrftime\s*\(\s*'([^']*)'\s*,(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s+as\s+"
+    r"(\w+|\"[^\"]+\"|`[^`]+`|\[[^\]]+\])",
+    re.IGNORECASE,
 )
 _OR = " or "
 _READS_DATES = frozenset({"to_date", "strftime", "date", "time", "datetime", "julianday"})
@@ -149,8 +155,11 @@ def _find_other_forms(sql: str, dates: DateReader, meanings: Meanings) -> dict[i
         Each such text, by its place.
     """
     found = {}
+    forms = {unquote(name).lower(): form for form, name in _NAMED_FORM.findall(sql)}
     for each in read_quoted_texts(sql):
         text = each.text
+        if not each.function and each.name in forms:  # m in strftime('%Y-%m', due) AS m
+            each = replace(each, function="strftime", form=forms[each.name])
         orders = (None,) if dates.find_date(text) else (DAY_FIRST, MONTH_FIRST)
         is_month = each.function == "strftime" and each.form.lower() == "%y-%m"
         length = len("2026-02") if is_month else None

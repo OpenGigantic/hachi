@@ -10067,3 +10067,29 @@ The agent pays far more attention to a comment beside the function than to a doc
   This also changed `test_texts_with_a_number_stay_texts`, which counted `iPhone 15` and `IPHONE 15` as two: it has the same numbers, and now says `COLLATE BINARY`.
 - Avoid: Put one row in another spelling into each test about groups.
 - Locked by: `test_two_spellings_are_not_two_cities`, `test_groups_that_say_what_they_mean_are_answered`, and `test_a_join_finds_a_name_in_another_spelling` in `tests/unit/tools/test_spellings.py`.
+
+### BB-955: No task was done, although half of them were
+
+- Symptom: For a check box from a spreadsheet, `WHERE done`, `done = TRUE`, and `SUM(done)` found nothing, and `NOT done` found every row.
+- Root cause: The file has the texts `TRUE` and `FALSE`, and SQLite takes no text for true.
+- Fix: A question that takes such a column for a truth value is sent back with the text to compare it with, such as `done = 'TRUE'` or `paid = 'yes'`.
+  Columns with 1 and 0 are answered as before.
+- Avoid: Try each type that a spreadsheet can export, also those that aren't numbers, texts, or dates.
+- Locked by: `test_a_text_is_no_truth_value` and `test_other_uses_of_such_a_column_are_answered` in `tests/unit/tools/test_other_meanings.py`.
+
+### BB-956: Last year had no sales
+
+- Symptom: `strftime('%Y', day) = strftime('%Y', 'now') - 1` found nothing, and with `>=` it found every year.
+- Root cause: The left side is a text and the right one a number, and for SQLite each text is larger than each number.
+  The check for this only knew numbers that are written out, and it refused `strftime(...) + 0`, which is right.
+- Fix: A calculation counts as a number on both sides.
+- Avoid: For a check on a comparison, test literals, functions, and calculations on each side.
+- Locked by: `test_a_calculated_year_is_no_text` and `test_a_year_that_is_a_number_on_both_sides_is_answered` in `tests/unit/tools/test_other_meanings.py`.
+
+### BB-957: A question by month was refused if the month had a name
+
+- Symptom: `strftime('%Y-%m', day) AS m` with `HAVING m = '2025-04'` was sent back with the advice to write `'2025-04-01'`, which finds nothing.
+- Root cause: BB-935 allowed a month beside `strftime`, but not beside the name that a question gives to it, nor behind `CASE ... WHEN`.
+- Fix: The name stands for its form.
+- Avoid: Test each rule about an expression with its name in an outer question, in `HAVING`, and in `CASE`.
+- Locked by: `test_a_month_can_have_a_name` in `tests/unit/tools/test_other_meanings.py`.

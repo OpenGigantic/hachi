@@ -17,6 +17,9 @@ _TIMES = "day,time\n1,2:21\n2,5:37\n3,0:33\n"
 _PAID = "id,paid,amount\n1,2026-01-03 09:00,5\n2,2026-01-31 14:30,7\n3,2026-02-02 10:00,9\n"
 _PAID_IN_GERMANY = _PAID.replace("2026-01-03", "03.01.2026").replace("2026-01-31", "31.01.2026")
 _BILLS = "id,due,amount\n1,2026-01-03,5\n2,2026-01-31,7\n3,2026-02-02,9\n"
+_TASKS = "task,done,hours\na,TRUE,3\nb,FALSE,5\nc,TRUE,4\nd,,1\n"
+_BILLS_PAID = "bill,paid\n1,yes\n2,no\n3,yes\n"
+_YEARS = "day,n\n2024-03-10,10\n2025-04-05,20\n2025-04-20,30\n2026-05-02,40\n"
 _MINUTES = (
     "CAST(split_part(time, ':', 1) AS INTEGER) * 60 + CAST(split_part(time, ':', 2) AS INTEGER)"
 )
@@ -107,3 +110,99 @@ def test_after_a_day_is_after_its_end(ask: Ask) -> None:
 )
 def test_other_periods_are_answered(ask: Ask, table: str, condition: str, rows: str) -> None:
     assert ask(table, f"SELECT SUM(amount) FROM data WHERE {condition}") == rows
+
+
+@pytest.mark.parametrize(
+    ("table", "sql", "advice"),
+    [
+        (_TASKS, "SELECT SUM(hours) FROM data WHERE done = TRUE", "done = 'TRUE'"),
+        (_TASKS, "SELECT COUNT(*) FROM data WHERE NOT done", "done = 'TRUE'"),
+        (_TASKS, "SELECT COUNT(*) FROM data d WHERE d.done AND hours > 3", "done = 'TRUE'"),
+        (_TASKS, "SELECT SUM(CASE WHEN done THEN hours END) FROM data", "done = 'TRUE'"),
+        (_TASKS, "SELECT COUNT(*) FROM data WHERE done = 1", "done = 'TRUE'"),
+        (_TASKS, "SELECT SUM(done) FROM data", "SUM(done = 'TRUE')"),
+        (_TASKS, "WITH t AS (SELECT * FROM data WHERE (done)) SELECT 1 FROM t", "done = 'TRUE'"),
+        (_TASKS, "SELECT SUM(IIF(done, hours, 0)) FROM data", "done = 'TRUE'"),
+        (_BILLS_PAID, "SELECT COUNT(*) FROM data WHERE paid", "paid = 'yes'"),
+        (_BILLS_PAID, "SELECT COUNT(*) FROM data WHERE paid IS FALSE", "paid = 'yes'"),
+    ],
+)
+def test_a_text_is_no_truth_value(ask: Ask, table: str, sql: str, advice: str) -> None:
+    """BB-955: no task was done, although the file has TRUE in half of the rows."""
+    refused = ask(table, sql)
+
+    assert "SQLite takes no text for true" in refused
+    assert advice in refused
+
+
+@pytest.mark.parametrize(
+    ("table", "sql", "rows"),
+    [
+        (_TASKS, "SELECT SUM(hours) FROM data WHERE done = 'TRUE'", "7"),
+        (_TASKS, "SELECT SUM(done = 'TRUE') FROM data", "2"),
+        (_TASKS, "SELECT COUNT(*) FROM data WHERE done IS NULL", "1"),
+        (_TASKS, "SELECT COUNT(done) FROM data", "3"),
+        (_TASKS, "SELECT COUNT(*) FROM data WHERE (done) = 'TRUE'", "2"),
+        (_TASKS, "SELECT hours FROM data WHERE (done, hours) IN (SELECT 'TRUE', 3)", "3"),
+        (_TASKS, "SELECT hours FROM data WHERE hours > 4 AND done IN ('FALSE')", "5"),
+        (_TASKS, "SELECT done FROM data WHERE hours = 3 AND done <> 'FALSE'", "TRUE"),
+        (_TASKS.replace("TRUE", "1").replace("FALSE", "0"), "SELECT SUM(done) FROM data", "2"),
+        ("room,n\nA,1\n1,2\nB,3\n", "SELECT n FROM data WHERE room = 1", "2"),
+    ],
+)
+def test_other_uses_of_such_a_column_are_answered(
+    ask: Ask, table: str, sql: str, rows: str
+) -> None:
+    assert ask(table, sql) == rows
+
+
+@pytest.mark.parametrize("sign", ["=", ">=", "<"])
+@pytest.mark.parametrize("is_turned", [False, True])
+def test_a_calculated_year_is_no_text(ask: Ask, sign: str, *, is_turned: bool) -> None:
+    """BB-956: last year had no sales, because a text is never the same as a number."""
+    sides = ["strftime('%Y', day)", "strftime('%Y', '2026-06-01') - 1"]
+    if is_turned:
+        sides.reverse()
+    refused = ask(_YEARS, f"SELECT SUM(n) FROM data WHERE {f' {sign} '.join(sides)}")
+
+    assert "Compare CAST(strftime(...) AS INTEGER) instead" in refused
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "CAST(strftime('%Y', day) AS INTEGER) = strftime('%Y', '2026-06-01') - 1",
+        "strftime('%Y', day) + 0 = strftime('%Y', '2026-06-01') - 1",
+        "strftime('%Y', day) = strftime('%Y', '2026-06-01', '-1 year')",
+    ],
+)
+def test_a_year_that_is_a_number_on_both_sides_is_answered(ask: Ask, condition: str) -> None:
+    assert ask(_YEARS, f"SELECT SUM(n) FROM data WHERE {condition}") == "50"
+
+
+@pytest.mark.parametrize(
+    ("sql", "rows"),
+    [
+        (
+            "SELECT strftime('%Y-%m', day) AS m, SUM(n) FROM data GROUP BY m HAVING m = '2025-04'",
+            "2025-04 | 50",
+        ),
+        (
+            "SELECT m FROM (SELECT strftime('%Y-%m', to_date(day)) AS \"m\" FROM data) "
+            "WHERE m >= '2025-05'",
+            "2026-05",
+        ),
+        (
+            "WITH t AS (SELECT strftime('%d.%m.%Y', to_date(day)) AS d, n FROM data) "
+            "SELECT n FROM t WHERE d = '05.04.2025'",
+            "20",
+        ),
+        (
+            "SELECT SUM(CASE strftime('%Y-%m', to_date(day)) WHEN '2025-04' THEN n END) FROM data",
+            "50",
+        ),
+    ],
+)
+def test_a_month_can_have_a_name(ask: Ask, sql: str, rows: str) -> None:
+    """BB-957: a question by month was sent back with the advice to write a day."""
+    assert ask(_YEARS, sql) == rows
