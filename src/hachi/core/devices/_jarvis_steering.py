@@ -73,7 +73,10 @@ def summarize_spoken_reply(
     fallback: str = "Task complete, sir.",
 ) -> str:
     """Convert an agent Markdown reply into a crisp 1-2 sentence spoken Jarvis response."""
-    raw = reply.replace("[INCOMPLETE]", "").strip()
+    stripped_reply = reply.lstrip()
+    if stripped_reply.startswith("[INCOMPLETE]"):
+        return "I ran out of steps, sir. Hold Right Option if you want me to continue."
+    raw = stripped_reply.strip()
     if not raw:
         return fallback
     lines: list[str] = []
@@ -238,18 +241,32 @@ class JarvisSteeringCoordinator:
             )
         return directive
 
+    def drain_pending_events(self, *, max_events: int = 32) -> int:
+        """Discard any queued non-blocking listener events before returning to standby."""
+        if self._listener is None:
+            return 0
+        drained = 0
+        for _ in range(max_events):
+            if self._read_one(0.0) is None:
+                break
+            drained += 1
+        return drained
+
     def close(self, *, drain: bool = False, keep_listener: bool = False) -> None:
         """Cleanly shut down the voice companion and optionally the listener."""
         if self._closed:
             return
         self._closed = True
-        if self._listener is not None and not keep_listener:
-            try:
-                self._listener.close()
-            except (HachiError, OSError):
-                logger.debug("AppleSpeechListener close raised", exc_info=True)
         if self._companion is not None:
             self._companion.close(drain=drain)
+        if self._listener is not None:
+            if keep_listener:
+                self.drain_pending_events()
+            else:
+                try:
+                    self._listener.close()
+                except (HachiError, OSError):
+                    logger.debug("AppleSpeechListener close raised", exc_info=True)
 
     def _read_one(self, timeout: float) -> AppleSpeechEvent | None:
         if self._listener is None:

@@ -169,8 +169,10 @@ class TestJarvisSteeringCoordinator:
         assert coord.await_push_to_command_goal() is None
         assert coord.await_push_to_command_goal() is None
         assert coord.await_push_to_command_goal() == "open YouTube and play music"
+        listener._events.append(AppleSpeechEvent(v=1, event="final", text="stale echo"))
         coord.close(keep_listener=True)
         assert listener.closed is False
+        assert listener._events == []
         assert ("heard", "Listening...") in overlay_events
         assert ("heard", "open YouTube") in overlay_events
         assert ("thinking", "open YouTube and play music") in overlay_events
@@ -188,6 +190,9 @@ class TestJarvisSteeringCoordinator:
         assert "Extra bullet" not in spoken
         assert summarize_spoken_reply("") == "Task complete, sir."
         assert summarize_spoken_reply("What should I look for?") == "What should I look for?"
+        assert summarize_spoken_reply("[INCOMPLETE] Reached 35 iterations.") == (
+            "I ran out of steps, sir. Hold Right Option if you want me to continue."
+        )
 
 
 class TestJarvisOptionalBundle:

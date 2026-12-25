@@ -946,7 +946,7 @@ final class VisionDesktopSession {
            let livePatch = extractPatch(from: preDispatchFrame.image, centerX: cx, centerY: cy, radius: 18)
         {
             let diff = normalizedMeanAbsDiff(beforePatch, livePatch)
-            if diff > 0.06 {
+            if diff > 0.12 {
                 throw VisionRefusal.targetMoved
             }
         }
