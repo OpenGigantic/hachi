@@ -10823,3 +10823,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   The check for words also looks at ranks and `FIRST_VALUE`, and no longer minds a full list.
 - Avoid: Don't make a cell empty if its text can be asked for.
 - Locked by: `tests/unit/tools/test_versions_or_measures.py`.
+
+
+### BB-1022: One sum was in grams, and the one beside it in kilograms
+
+- Symptom: `SUM(CASE WHEN Kind = 'A' THEN to_number(Weight) END)` beside the same sum for B gave 750 and 7, for 750 g and 7 kg, and the difference of two such sums was -743.
+  The same happened with `FILTER`, `UNION ALL`, and an inner `SELECT` that only passes the column on.
+- Root cause: The check of BB-1013 compared the groups of each sum, but not one sum with the next.
+  It also took every other use of the column for one that shows the unit, even a plain `SELECT Kind, Weight` inside a `WITH`.
+- Fix: All sums over one column share their units, and a column that is only passed on shows nothing.
+  If the factors in a question fit the sizes of the units, such as `/ 1000` for the group in grams, it is answered.
+- Avoid: If two numbers stand in one answer, somebody compares them, so check them together.
+- Locked by: `tests/unit/tools/test_sums_side_by_side.py`.

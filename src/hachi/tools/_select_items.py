@@ -155,6 +155,24 @@ def asks_for_all_columns(sql: str) -> bool:
     )
 
 
+def find_passed_on(sql: str) -> dict[tuple[int, int], tuple[str, str]]:
+    """Return the columns that an inner ``SELECT`` in *sql* only passes on to the outer one.
+
+    Returns:
+        For the place of each one its name, and the name that it has from there on, both in lower
+        case.
+    """
+    found = {}
+    for item in (item for level in _read_levels(sql)[:-1] for item in level.items if item):
+        split = _split_item(item)
+        value = [word.text for word in item][: len(split[1]) if split else None]
+        if value and _NAME.fullmatch(value[-1]) and (len(value) == 1 or value[-2] == "."):
+            name = _read_name(value[-1])
+            place = item[0].start, item[-1].end
+            found[place] = name, _read_name(split[0]) if split else name
+    return found
+
+
 def find_ordered_items(sql: str, *, with_groups: bool = False) -> dict[int, tuple[int, int]]:
     """Return what the words in an ``ORDER BY`` stand for that are no column.
 
