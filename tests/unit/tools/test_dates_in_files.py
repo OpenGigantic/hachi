@@ -189,6 +189,17 @@ def test_the_texts_without_a_date_come_first_with_a_remark(ask: Ask) -> None:
     assert last == "3 / to_date found no date in 'TBD'."
 
 
+def test_a_date_that_two_files_read_in_two_ways_is_not_guessed(ask: Ask) -> None:
+    """The day comes first in one file and the month in the other one, so all bills were found."""
+    bills = "nr,due\n1,30/01/2026\n2,07/08/2026\n"
+    sql = "SELECT id FROM data JOIN \"bills.csv\" ON id = nr WHERE paid >= '1/10/2027' ORDER BY id"
+    table = "id,paid\n1,1/16/2026\n2,1/12/2027\n"
+    answer = ask(table, sql, bills=bills)
+    assert "and write '2027-10-01' or '2027-01-10' instead of '1/10/2027'." in answer
+    right = sql.replace("paid >= '1/10/2027'", "to_date(paid) >= '2027-01-10'")
+    assert ask(table, right, bills=bills) == "2"
+
+
 def test_a_function_of_another_database_is_told_apart(ask: Ask) -> None:
     """A chat ran out of tokens after ``no such function: strptime``."""
     sql = "SELECT strftime('%Y-%m-%d', strptime(date, '%d %b %Y')) FROM data"
@@ -234,6 +245,9 @@ def test_what_is_no_column_of_other_dates_is_sorted_as_text(
         ("2/28/2026 2:30 PM", "2026-02-28 14:30"),
         ("28.02.2026 9:05", "2026-02-28 09:05"),
         ("2026-02-28T14:30:00Z", "2026-02-28T14:30:00Z"),
+        ("2026-02-28 14:30:15.123 +05:30", "2026-02-28 14:30:15.123 +05:30"),
+        ("2026-02-28 12:55 AM", "2026-02-28 00:55"),
+        ("2026-02-28 11:05:09 pm", "2026-02-28 23:05:09"),
     ],
 )
 def test_the_forms_that_to_date_reads(ask: Ask, cell: str, day: str) -> None:

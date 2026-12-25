@@ -31,13 +31,13 @@ _BY_LETTERS = (
     "changes the answer here. Use {advice}"
 )
 _OTHER_FORM = (
-    "The dates here are compared as texts such as '2026-02-28', so write '{day}' instead of "
-    "{text!r}."
+    "The dates here are compared as texts such as '2026-02-28', so write {day} instead of {text!r}."
 )
 _NO_DATE_FIRST = (
     "{text!r} in {name} is no date, and DESC puts it first. Use to_date({name}), which has no "
     "value there."
 )
+_OR = " or "
 _READS_DATES = frozenset({"to_date", "strftime", "date", "time", "datetime", "julianday"})
 _TAKES_THE_LAST = re.compile(r"\border\s+by\b.*\bdesc\b.*\blimit\b", re.IGNORECASE | re.DOTALL)
 _CALLS_TO_DATE = re.compile(r"\bto_date\s*\(", re.IGNORECASE)
@@ -73,7 +73,8 @@ def find_misread_dates(
         limit()
         return check.is_same(db, other)
 
-    orders = _find_orders(finding.sql, columns)
+    is_open = any(column.dates.is_open for column in columns) or _OR in " ".join(texts.values())
+    orders = _find_orders(finding.sql) if is_open else (None,)
     if not all(_is_same(_Check(finding, uses, order)) for order in orders):
         return _explain(finding.sql, columns, next(iter(texts.items()), None))
     column = next((each for each in columns if each.dates.other), None)
@@ -107,16 +108,23 @@ def _find_date_columns(finding: Finding, *, is_open: bool) -> tuple[list[Column]
 
 
 def _find_other_forms(sql: str, dates: DateReader) -> dict[str, str]:
-    """Return the dates in the quotes of a question that aren't written like ``2026-02-28``."""
+    """Return the dates in the quotes of a question that aren't written like ``2026-02-28``.
+
+    Returns:
+        What to write instead of each, in quotes. That is one of two if it can be two days.
+    """
     inside = [each[0][1:-1] for each in WORD.finditer(sql) if each[0][0] == "'"]
-    found = {text: dates.find_date(text) for text in inside}
-    return {text: day for text, day in found.items() if day and day != text}
+    found = {}
+    for text in inside:
+        orders = (None,) if dates.find_date(text) else (DAY_FIRST, MONTH_FIRST)
+        days = [dates.find_date(text, order) for order in orders]
+        if days[0] and text not in days:
+            found[text] = _OR.join(f"'{day}'" for day in days)
+    return found
 
 
-def _find_orders(sql: str, columns: Sequence[Column]) -> Sequence[Order | None]:
+def _find_orders(sql: str) -> Sequence[Order]:
     """Return how to read dates that can be two days: as the question says, or in both ways."""
-    if not any(column.dates.is_open for column in columns):
-        return (None,)
     if found := _READ_BY_FORM.search(sql):
         return (DAY_FIRST if found[1].lower().lstrip("%")[:1] == "d" else MONTH_FIRST,)
     return (DAY_FIRST, MONTH_FIRST)
@@ -227,7 +235,7 @@ def _explain(sql: str, columns: Sequence[Column], text: tuple[str, str] | None) 
     advice = " and ".join(
         dict.fromkeys(column.dates.advise(show_name(column.name)) for column in bare)
     )
-    other = f", and write '{text[1]}' instead of {text[0]!r}." if text else "."
+    other = f", and write {text[1]} instead of {text[0]!r}." if text else "."
     return _BY_LETTERS.format(example=bare[0].dates.example, advice=advice) + other
 
 

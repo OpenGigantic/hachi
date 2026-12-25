@@ -9599,7 +9599,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   A question that takes the dates apart itself is answered as before.
 - Avoid: A text that looks like a value of another kind is sorted as a text.
   Compare the answer with that on sorted dates before you give it, and never guess what 3/4/2026 is.
-- Locked by: `test_a_wrong_answer_by_letters_is_refused`, `test_the_advice_gives_the_right_answer`, `test_a_question_that_the_letters_do_not_change_is_answered`, `test_nobody_knows_which_day_3_4_2026_is`, `test_a_form_that_the_column_contradicts_is_refused`, `test_a_word_among_the_dates_does_not_come_last`, and `test_what_is_no_column_of_other_dates_is_sorted_as_text` in `tests/unit/tools/test_dates_in_files.py`.
+- Locked by: `test_a_wrong_answer_by_letters_is_refused`, `test_the_advice_gives_the_right_answer`, `test_a_question_that_the_letters_do_not_change_is_answered`, `test_nobody_knows_which_day_3_4_2026_is`, `test_a_form_that_the_column_contradicts_is_refused`, `test_a_word_among_the_dates_does_not_come_last`, `test_a_date_that_two_files_read_in_two_ways_is_not_guessed`, `test_the_forms_that_to_date_reads`, and `test_what_is_no_column_of_other_dates_is_sorted_as_text` in `tests/unit/tools/test_dates_in_files.py`.
 
 ### BB-913: TBD in most cells switched the check of numbers off
 
