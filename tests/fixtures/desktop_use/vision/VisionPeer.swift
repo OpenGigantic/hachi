@@ -168,11 +168,13 @@ struct VisionPeer {
                 let wakeWord = argValue("--wake-word", in: args) ?? "hachi"
                 let wakeEnabled = !args.contains("--no-wake")
                 let steering = args.contains("--steering")
+                let pushToCommand = args.contains("--push-to-command")
                 let locale = argValue("--locale", in: args) ?? "en_US"
                 try await serveSpeechPipe(
                     wakeWord: wakeWord,
                     wakeEnabled: wakeEnabled,
                     steering: steering,
+                    pushToCommand: pushToCommand,
                     locale: locale,
                     enableOrb: enableOrb
                 )
@@ -774,19 +776,81 @@ struct VisionPeer {
         steerCtrl.flushNow()
         try require(steeredFinals.count == 1, "Steering controller failed to echo-gate while speaking.")
 
+        // 22. Verify Right-Option Push-to-Command standby -> orb show + dictation -> active turn
+        // "Jarvis" wake-word steering -> speaking echo-gate -> return to standby.
+        var pttFinals: [String] = []
+        var pttOrbVisible = false
+        let pttCtrl = HachiUtteranceController(
+            config: SpeechWakeConfig(
+                enabled: true,
+                word: "jarvis",
+                aliases: ["hey jarvis", "jarvus"],
+                silenceMsAfterSpeech: 5000,
+                silenceMsAfterWakeOnly: 5000,
+                echoTailSeconds: 0.9,
+                allowSteeringWhileBusy: true,
+                pushToCommand: true
+            ),
+            onWake: { _ in },
+            onPartial: { _ in },
+            onFinal: { text, _ in pttFinals.append(text) },
+            onStateChange: { st, _ in
+                if st == .idle { pttOrbVisible = false }
+            }
+        )
+        // Ambient speech in standby must be ignored until Right Option is pressed.
+        pttCtrl.handle(SpeechSegment(text: "Jarvis open YouTube", isFinal: true))
+        pttCtrl.flushNow()
+        try require(pttFinals.isEmpty, "Push-to-Command standby should ignore ambient speech.")
+
+        let hotkey = RightOptionHotkeyMonitor(
+            onPress: {
+                Task { @MainActor in
+                    pttOrbVisible = true
+                    pttCtrl.beginPushToCommand()
+                }
+            },
+            onRelease: {
+                Task { @MainActor in
+                    pttCtrl.endPushToCommand(immediate: true)
+                }
+            }
+        )
+        hotkey.simulatePress()
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try require(pttOrbVisible && pttCtrl.isPushToCommandActive, "Right Option press did not activate Jarvis orb.")
+        pttCtrl.handle(SpeechSegment(text: "open YouTube and download Blender", isFinal: true))
+        hotkey.simulateRelease()
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try require(
+            pttFinals == ["open YouTube and download Blender"],
+            "Right Option release did not emit dictated goal: \(pttFinals)."
+        )
+        // During active turn (.acting), "Jarvis" wake word steers live without pressing Right Option.
+        pttCtrl.setExternalState(.acting)
+        pttCtrl.handle(SpeechSegment(text: "Jarvis, actually open ChatGPT first", isFinal: true))
+        pttCtrl.flushNow()
+        try require(
+            pttFinals == ["open YouTube and download Blender", "actually open ChatGPT first"],
+            "Mid-turn Jarvis wake steering after Right Option failed: \(pttFinals)."
+        )
+        pttCtrl.setExternalState(.idle)
+        try require(!pttOrbVisible, "Returning to idle did not hide Push-to-Command orb.")
+
         await session.close()
-        print("Twenty-one native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, clipboard-preserving pasteText, full-display capture, Retina inspectRegion crop click, waitForSettle, Swabble UtteranceController wake/echo gating, non-activating Aurora Orb + NSStatusItem, zero-encode rearmObservation, Liquid Glass frame + Virtual Jarvis Cursor + user cursor preservation, and mid-task Jarvis steering.")
+        print("Twenty-two native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, clipboard-preserving pasteText, full-display capture, Retina inspectRegion crop click, waitForSettle, Swabble UtteranceController wake/echo gating, non-activating Aurora Orb + NSStatusItem, zero-encode rearmObservation, 120Hz GPU Liquid Glass + Virtual Jarvis Cursor + user cursor preservation, mid-task Jarvis steering, and Right-Option Push-to-Command lifecycle.")
     }
 
     private static func serveSpeechPipe(
         wakeWord: String,
         wakeEnabled: Bool,
         steering: Bool,
+        pushToCommand: Bool,
         locale: String,
         enableOrb: Bool
     ) async throws {
         let overlay = VisionOverlayHUD()
-        if enableOrb {
+        if enableOrb && !pushToCommand {
             overlay.enableAuroraOrb(showStatusItem: true)
         }
         let lowerWake = wakeWord.lowercased()
@@ -802,7 +866,8 @@ struct VisionPeer {
             enabled: wakeEnabled,
             word: wakeWord,
             aliases: aliases,
-            allowSteeringWhileBusy: steering
+            allowSteeringWhileBusy: steering || pushToCommand,
+            pushToCommand: pushToCommand
         )
         let controller = HachiUtteranceController(
             config: cfg,
@@ -823,6 +888,13 @@ struct VisionPeer {
             },
             onStateChange: { st, cap in
                 if enableOrb {
+                    if pushToCommand {
+                        if st == .idle {
+                            overlay.hideAuroraOrb()
+                        } else {
+                            overlay.showAuroraOrb(centeredBottom: true, showStatusItem: true)
+                        }
+                    }
                     overlay.setState(st, caption: cap)
                 }
                 writeJSONLine(SpeechPipeEvent(
@@ -831,6 +903,28 @@ struct VisionPeer {
                 ))
             }
         )
+
+        var hotkeyMonitor: RightOptionHotkeyMonitor?
+        if pushToCommand {
+            let monitor = RightOptionHotkeyMonitor(
+                onPress: {
+                    Task { @MainActor in
+                        if enableOrb {
+                            overlay.showAuroraOrb(centeredBottom: true, showStatusItem: true)
+                        }
+                        controller.beginPushToCommand()
+                    }
+                },
+                onRelease: {
+                    Task { @MainActor in
+                        controller.endPushToCommand()
+                    }
+                }
+            )
+            _ = monitor.start()
+            hotkeyMonitor = monitor
+        }
+        defer { hotkeyMonitor?.stop() }
 
         let pipeline = AppleSpeechPipeline()
         let stream: AsyncStream<SpeechSegment>

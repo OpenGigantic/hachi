@@ -25,6 +25,7 @@ final class PhysicalInputMonitor: @unchecked Sendable {
         var lastEscNs: UInt64 = 0
         var lastSyntheticNs: UInt64 = 0
         var lastSyntheticPoint: CGPoint?
+        var previousSyntheticPoint: CGPoint?
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -136,6 +137,11 @@ final class PhysicalInputMonitor: @unchecked Sendable {
         state.withLock { s in
             s.lastSyntheticNs = now
             if let point {
+                if let current = s.lastSyntheticPoint,
+                   hypot(current.x - point.x, current.y - point.y) > 4.0
+                {
+                    s.previousSyntheticPoint = current
+                }
                 s.lastSyntheticPoint = point
             }
         }
@@ -169,14 +175,14 @@ final class PhysicalInputMonitor: @unchecked Sendable {
         let now = DispatchTime.now().uptimeNanoseconds
         state.withLock { s in
             guard s.armed else { return }
-            // Ignore macOS-synthesized follow-up mouseMoved events within 180 ms of our own
-            // posted events or sub-12 pt trackpad micro-jitter around our synthetic pointer.
-            if s.lastSyntheticNs > 0 && (now - s.lastSyntheticNs) < 180_000_000 {
+            // Ignore macOS-synthesized follow-up mouseMoved events within 360 ms of our own
+            // posted events / CGWarpMouseCursorPosition suppression interval, or sub-18 pt
+            // trackpad micro-jitter around either our click target or restored user cursor.
+            if s.lastSyntheticNs > 0 && (now - s.lastSyntheticNs) < 360_000_000 {
                 return
             }
-            if let prev = s.lastSyntheticPoint {
-                let dist = hypot(location.x - prev.x, location.y - prev.y)
-                if dist < 12.0 {
+            for anchor in [s.lastSyntheticPoint, s.previousSyntheticPoint].compactMap({ $0 }) {
+                if hypot(location.x - anchor.x, location.y - anchor.y) < 18.0 {
                     return
                 }
             }
@@ -215,6 +221,7 @@ final class StatefulQuartzExecutor {
         guard let saved else { return }
         onSyntheticEvent?(saved)
         CGWarpMouseCursorPosition(saved)
+        onSyntheticEvent?(saved)
     }
 
     var hasHeldInput: Bool {

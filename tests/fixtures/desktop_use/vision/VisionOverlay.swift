@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import QuartzCore
 
 enum HachiOrbState: String, Codable, Sendable {
     case idle
@@ -282,129 +283,179 @@ private final class AuroraOrbView: NSView {
     }
 }
 
-private struct LiquidGlassRipple {
-    let center: NSPoint
-    var age: CGFloat = 0
-    let duration: CGFloat = 0.48
-    let color: NSColor
-}
-
-private struct LiquidGlassInspectBox {
-    let rect: NSRect
-    var age: CGFloat = 0
-    let duration: CGFloat = 0.75
-}
-
-/// Full-display click-through Liquid Glass toolkit:
-/// 1) Translucent iridescent screen-edge Liquid Glass perimeter with specular sweep.
-/// 2) Virtual Jarvis Cursor with smooth glide, luminous comet trail, and "Jarvis" pill tag.
-/// 3) Expanding Liquid Glass click ripples and Retina inspect scanline frames.
+/// Full-display click-through Liquid Glass toolkit rendered entirely on GPU Core Animation
+/// layers (zero full-screen CPU CoreGraphics redraws) driven by a native CADisplayLink
+/// (60–120 Hz ProMotion) with critically damped spring cursor physics:
+/// 1) Translucent iridescent screen-edge Liquid Glass perimeter with GPU specular sweep.
+/// 2) Virtual Jarvis Cursor with 120 Hz spring glide, tapered comet trail, and "Jarvis" badge.
+/// 3) GPU-animated click ripples and Retina inspect scanline frames.
 @MainActor
 private final class LiquidGlassCanvasView: NSView {
     var orbState: HachiOrbState = .acting {
-        didSet { needsDisplay = true }
+        didSet {
+            if orbState != oldValue {
+                refreshPalette()
+            }
+        }
     }
-    var cursorBadgeText: String = "Jarvis"
+    var cursorBadgeText: String = "Jarvis" {
+        didSet {
+            if cursorBadgeText != oldValue {
+                rebuildCursorSprite()
+            }
+        }
+    }
     private(set) var cursorVisible: Bool = false
     private(set) var cursorPosition: NSPoint = .zero
+    private var cursorVelocity: CGVector = .zero
     private var targetPosition: NSPoint = .zero
     private var cursorTrail: [NSPoint] = []
     private var clickPressPulse: CGFloat = 0
-    private var ripples: [LiquidGlassRipple] = []
-    private var inspectBoxes: [LiquidGlassInspectBox] = []
     private var phase: CGFloat = 0
-    private var timer: Timer?
+    private var lastFrameTimestamp: CFTimeInterval = 0
+    private var displayLinkObj: CADisplayLink?
+
+    private let borderOuterLayer = CAShapeLayer()
+    private let borderMidLayer = CAShapeLayer()
+    private let borderInnerLayer = CAShapeLayer()
+    private let topSheenLayer = CAGradientLayer()
+    private let bottomSheenLayer = CAGradientLayer()
+    private let effectsContainerLayer = CALayer()
+    private let trailLayer = CAShapeLayer()
+    private let cursorSpriteLayer = CALayer()
+    private let cursorSpriteSize = CGSize(width: 116, height: 48)
+    // Pointer tip inside the sprite image in AppKit bottom-left coordinates (x=8, y=40).
+    private let cursorTipOffset = CGPoint(x: 8, y: 40)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        setupLayers()
+        refreshPalette()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
 
-    func startAnimating() {
-        guard timer == nil else { return }
-        let t = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.tick()
-            }
+    private func setupLayers() {
+        guard let root = layer else { return }
+        root.backgroundColor = NSColor.clear.cgColor
+        root.masksToBounds = false
+
+        for shape in [borderOuterLayer, borderMidLayer, borderInnerLayer] {
+            shape.fillColor = NSColor.clear.cgColor
+            shape.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+            root.addSublayer(shape)
         }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        borderOuterLayer.lineWidth = 6.0
+        borderMidLayer.lineWidth = 2.2
+        borderInnerLayer.lineWidth = 1.0
+
+        for sheen in [topSheenLayer, bottomSheenLayer] {
+            sheen.startPoint = CGPoint(x: 0, y: 0.5)
+            sheen.endPoint = CGPoint(x: 1, y: 0.5)
+            sheen.cornerRadius = 2.0
+            root.addSublayer(sheen)
+        }
+
+        root.addSublayer(effectsContainerLayer)
+
+        trailLayer.fillColor = NSColor.clear.cgColor
+        trailLayer.lineCap = .round
+        trailLayer.lineJoin = .round
+        trailLayer.lineWidth = 3.2
+        root.addSublayer(trailLayer)
+
+        cursorSpriteLayer.bounds = CGRect(origin: .zero, size: cursorSpriteSize)
+        cursorSpriteLayer.anchorPoint = CGPoint(
+            x: cursorTipOffset.x / cursorSpriteSize.width,
+            y: cursorTipOffset.y / cursorSpriteSize.height
+        )
+        cursorSpriteLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        cursorSpriteLayer.isHidden = true
+        root.addSublayer(cursorSpriteLayer)
+
+        layoutBorderLayers()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        layoutBorderLayers()
+    }
+
+    private func layoutBorderLayers() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let corner: CGFloat = 18.0
+        borderOuterLayer.path = CGPath(
+            roundedRect: bounds.insetBy(dx: 2.5, dy: 2.5),
+            cornerWidth: corner,
+            cornerHeight: corner,
+            transform: nil
+        )
+        borderMidLayer.path = CGPath(
+            roundedRect: bounds.insetBy(dx: 4.0, dy: 4.0),
+            cornerWidth: corner - 1.5,
+            cornerHeight: corner - 1.5,
+            transform: nil
+        )
+        borderInnerLayer.path = CGPath(
+            roundedRect: bounds.insetBy(dx: 5.5, dy: 5.5),
+            cornerWidth: corner - 3.0,
+            cornerHeight: corner - 3.0,
+            transform: nil
+        )
+        let sheenW = bounds.width * 0.28
+        topSheenLayer.bounds = CGRect(x: 0, y: 0, width: sheenW, height: 4.0)
+        bottomSheenLayer.bounds = CGRect(x: 0, y: 0, width: sheenW, height: 4.0)
+        topSheenLayer.position = CGPoint(x: bounds.midX, y: bounds.maxY - 4.0)
+        bottomSheenLayer.position = CGPoint(x: bounds.midX, y: 4.0)
+        CATransaction.commit()
+    }
+
+    func startAnimating() {
+        guard displayLinkObj == nil else { return }
+        lastFrameTimestamp = 0
+        let link = displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLinkObj = link
     }
 
     func stopAnimating() {
-        timer?.invalidate()
-        timer = nil
+        displayLinkObj?.invalidate()
+        displayLinkObj = nil
+        lastFrameTimestamp = 0
     }
 
     func moveCursor(to point: NSPoint, badge: String? = nil) {
-        if let badge, !badge.isEmpty {
+        if let badge, !badge.isEmpty, badge != cursorBadgeText {
             cursorBadgeText = badge
         }
         if !cursorVisible {
             cursorVisible = true
             cursorPosition = point
             targetPosition = point
+            cursorVelocity = .zero
             cursorTrail = [point]
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            cursorSpriteLayer.isHidden = false
+            cursorSpriteLayer.position = point
+            CATransaction.commit()
         } else {
             targetPosition = point
         }
-        needsDisplay = true
     }
 
     func triggerClickRipple(at point: NSPoint) {
         moveCursor(to: point)
         clickPressPulse = 1.0
-        ripples.append(LiquidGlassRipple(center: point, color: stateColors().0))
-        if ripples.count > 6 {
-            ripples.removeFirst()
-        }
-        needsDisplay = true
+        let (primary, _, _) = stateColors()
+        spawnRippleLayer(at: point, color: primary)
     }
 
     func triggerInspectBox(_ rect: NSRect) {
-        inspectBoxes.append(LiquidGlassInspectBox(rect: rect))
-        if inspectBoxes.count > 3 {
-            inspectBoxes.removeFirst()
-        }
-        needsDisplay = true
-    }
-
-    private func tick() {
-        let dt: CGFloat = 1.0 / 30.0
-        phase += 0.045
-        if cursorVisible {
-            let dx = targetPosition.x - cursorPosition.x
-            let dy = targetPosition.y - cursorPosition.y
-            let dist = hypot(dx, dy)
-            if dist > 0.75 {
-                let lerp: CGFloat = 0.42
-                cursorPosition = NSPoint(
-                    x: cursorPosition.x + dx * lerp,
-                    y: cursorPosition.y + dy * lerp
-                )
-                cursorTrail.append(cursorPosition)
-                if cursorTrail.count > 14 {
-                    cursorTrail.removeFirst()
-                }
-            } else {
-                cursorPosition = targetPosition
-                if cursorTrail.count > 1 {
-                    cursorTrail.removeFirst()
-                }
-            }
-        }
-        clickPressPulse *= 0.82
-        for idx in ripples.indices {
-            ripples[idx].age += dt
-        }
-        ripples.removeAll { $0.age >= $0.duration }
-        for idx in inspectBoxes.indices {
-            inspectBoxes[idx].age += dt
-        }
-        inspectBoxes.removeAll { $0.age >= $0.duration }
-        needsDisplay = true
+        let (primary, secondary, _) = stateColors()
+        spawnInspectLayer(rect: rect, primary: primary, secondary: secondary)
     }
 
     private func stateColors() -> (NSColor, NSColor, NSColor) {
@@ -418,178 +469,83 @@ private final class LiquidGlassCanvasView: NSView {
         }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    private func refreshPalette() {
+        let (primary, secondary, accent) = stateColors()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        borderOuterLayer.strokeColor = primary.withAlphaComponent(0.38).cgColor
+        borderMidLayer.strokeColor = secondary.withAlphaComponent(0.58).cgColor
+        borderInnerLayer.strokeColor = NSColor.white.withAlphaComponent(0.48).cgColor
+        topSheenLayer.colors = [
+            NSColor.clear.cgColor,
+            NSColor.white.withAlphaComponent(0.76).cgColor,
+            accent.withAlphaComponent(0.66).cgColor,
+            NSColor.clear.cgColor,
+        ]
+        bottomSheenLayer.colors = [
+            NSColor.clear.cgColor,
+            accent.withAlphaComponent(0.66).cgColor,
+            NSColor.white.withAlphaComponent(0.76).cgColor,
+            NSColor.clear.cgColor,
+        ]
+        trailLayer.strokeColor = primary.withAlphaComponent(0.42).cgColor
+        CATransaction.commit()
+        rebuildCursorSprite()
+    }
+
+    private func rebuildCursorSprite() {
+        let (primary, secondary, _) = stateColors()
+        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let w = Int(cursorSpriteSize.width * scale)
+        let h = Int(cursorSpriteSize.height * scale)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: w,
+            pixelsHigh: h,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return }
+        rep.size = cursorSpriteSize
+
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
+        guard let gctx = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        NSGraphicsContext.current = gctx
+        let ctx = gctx.cgContext
+        let p = cursorTipOffset
 
-        let (c1, c2, c3) = stateColors()
-        drawLiquidGlassBorder(ctx: ctx, primary: c1, secondary: c2, accent: c3)
-        drawInspectBoxes(ctx: ctx, primary: c1, secondary: c2)
-        drawRipples(ctx: ctx)
-        if cursorVisible {
-            drawJarvisCursor(ctx: ctx, primary: c1, secondary: c2)
-        }
-    }
-
-    private func drawLiquidGlassBorder(
-        ctx: CGContext,
-        primary: NSColor,
-        secondary: NSColor,
-        accent: NSColor
-    ) {
-        let breath = 0.5 + 0.5 * sin(phase * 1.1)
-        let cornerRadius: CGFloat = 18.0
-        let outerRect = bounds.insetBy(dx: 2.5, dy: 2.5)
-        let outerPath = NSBezierPath(roundedRect: outerRect, xRadius: cornerRadius, yRadius: cornerRadius)
-
-        // Soft diffused liquid-glass outer aura along screen perimeter.
-        ctx.saveGState()
-        ctx.setShadow(
-            offset: .zero,
-            blur: 14.0 + breath * 8.0,
-            color: primary.withAlphaComponent(0.55).cgColor
-        )
-        primary.withAlphaComponent(0.32 + 0.14 * breath).setStroke()
-        outerPath.lineWidth = 6.0
-        outerPath.stroke()
-        ctx.restoreGState()
-
-        // Secondary chromatic refraction rim.
-        let midPath = NSBezierPath(
-            roundedRect: bounds.insetBy(dx: 4.0, dy: 4.0),
-            xRadius: cornerRadius - 1.5,
-            yRadius: cornerRadius - 1.5
-        )
-        secondary.withAlphaComponent(0.52 + 0.18 * breath).setStroke()
-        midPath.lineWidth = 2.4
-        midPath.stroke()
-
-        // Crisp translucent white glass specular hairline.
-        let innerPath = NSBezierPath(
-            roundedRect: bounds.insetBy(dx: 5.5, dy: 5.5),
-            xRadius: cornerRadius - 3.0,
-            yRadius: cornerRadius - 3.0
-        )
-        NSColor.white.withAlphaComponent(0.45 + 0.15 * breath).setStroke()
-        innerPath.lineWidth = 1.0
-        innerPath.stroke()
-
-        // Animated iridescent specular sheen sweeping along top and bottom edges.
-        let sweepT = (sin(phase * 0.75) + 1.0) * 0.5
-        let sheenW: CGFloat = bounds.width * 0.28
-        let sheenX = sweepT * (bounds.width - sheenW)
-        let topSheen = NSRect(x: sheenX, y: bounds.maxY - 6.0, width: sheenW, height: 4.0)
-        if let grad = NSGradient(colors: [
-            NSColor.clear,
-            NSColor.white.withAlphaComponent(0.72),
-            accent.withAlphaComponent(0.65),
-            NSColor.clear,
-        ]) {
-            grad.draw(in: NSBezierPath(roundedRect: topSheen, xRadius: 2, yRadius: 2), angle: 0)
-            let botX = (1.0 - sweepT) * (bounds.width - sheenW)
-            let botSheen = NSRect(x: botX, y: 2.0, width: sheenW, height: 4.0)
-            grad.draw(in: NSBezierPath(roundedRect: botSheen, xRadius: 2, yRadius: 2), angle: 180)
-        }
-    }
-
-    private func drawInspectBoxes(ctx: CGContext, primary: NSColor, secondary: NSColor) {
-        for box in inspectBoxes {
-            let progress = min(1.0, box.age / box.duration)
-            let alpha = (1.0 - progress) * 0.92
-            let path = NSBezierPath(roundedRect: box.rect, xRadius: 8, yRadius: 8)
-            ctx.saveGState()
-            ctx.setShadow(offset: .zero, blur: 10, color: primary.withAlphaComponent(alpha * 0.7).cgColor)
-            primary.withAlphaComponent(alpha * 0.12).setFill()
-            path.fill()
-            primary.withAlphaComponent(alpha).setStroke()
-            path.lineWidth = 2.0
-            path.stroke()
-            ctx.restoreGState()
-
-            // Scanning liquid-glass shimmer line traveling down the inspected crop.
-            let scanY = box.rect.maxY - progress * box.rect.height
-            let scanRect = NSRect(x: box.rect.minX + 2, y: scanY - 1.5, width: max(0, box.rect.width - 4), height: 3)
-            secondary.withAlphaComponent(alpha * 0.85).setFill()
-            NSBezierPath(roundedRect: scanRect, xRadius: 1.5, yRadius: 1.5).fill()
-        }
-    }
-
-    private func drawRipples(ctx: CGContext) {
-        for ripple in ripples {
-            let t = min(1.0, ripple.age / ripple.duration)
-            let eased = 1.0 - pow(1.0 - t, 3.0)
-            let alpha = (1.0 - t)
-            let r1 = 8.0 + eased * 32.0
-            let r2 = 4.0 + eased * 20.0
-
-            ctx.saveGState()
-            ctx.setShadow(offset: .zero, blur: 8, color: ripple.color.withAlphaComponent(alpha * 0.7).cgColor)
-            let outer = NSBezierPath(
-                ovalIn: NSRect(x: ripple.center.x - r1, y: ripple.center.y - r1, width: r1 * 2, height: r1 * 2)
-            )
-            ripple.color.withAlphaComponent(alpha * 0.16).setFill()
-            outer.fill()
-            ripple.color.withAlphaComponent(alpha * 0.90).setStroke()
-            outer.lineWidth = 2.2 * (1.0 - 0.5 * t)
-            outer.stroke()
-
-            let inner = NSBezierPath(
-                ovalIn: NSRect(x: ripple.center.x - r2, y: ripple.center.y - r2, width: r2 * 2, height: r2 * 2)
-            )
-            NSColor.white.withAlphaComponent(alpha * 0.85).setStroke()
-            inner.lineWidth = 1.2
-            inner.stroke()
-            ctx.restoreGState()
-        }
-    }
-
-    private func drawJarvisCursor(ctx: CGContext, primary: NSColor, secondary: NSColor) {
-        // Luminous comet trail behind Jarvis's virtual pointer.
-        if cursorTrail.count >= 2 {
-            for idx in 1..<cursorTrail.count {
-                let frac = CGFloat(idx) / CGFloat(cursorTrail.count)
-                let seg = NSBezierPath()
-                seg.move(to: cursorTrail[idx - 1])
-                seg.line(to: cursorTrail[idx])
-                primary.withAlphaComponent(frac * 0.45).setStroke()
-                seg.lineWidth = 1.5 + frac * 3.5
-                seg.lineCapStyle = .round
-                seg.stroke()
-            }
-        }
-
-        // Virtual Liquid Glass pointer tip anchored exactly at cursorPosition.
-        let scale: CGFloat = 1.0 - 0.14 * clickPressPulse
-        let p = cursorPosition
         let arrow = NSBezierPath()
         arrow.move(to: p)
-        arrow.line(to: NSPoint(x: p.x, y: p.y - 21.0 * scale))
-        arrow.line(to: NSPoint(x: p.x + 5.8 * scale, y: p.y - 16.0 * scale))
-        arrow.line(to: NSPoint(x: p.x + 10.2 * scale, y: p.y - 23.0 * scale))
-        arrow.line(to: NSPoint(x: p.x + 13.4 * scale, y: p.y - 21.2 * scale))
-        arrow.line(to: NSPoint(x: p.x + 9.2 * scale, y: p.y - 14.3 * scale))
-        arrow.line(to: NSPoint(x: p.x + 16.2 * scale, y: p.y - 14.0 * scale))
+        arrow.line(to: NSPoint(x: p.x, y: p.y - 21.0))
+        arrow.line(to: NSPoint(x: p.x + 5.8, y: p.y - 16.0))
+        arrow.line(to: NSPoint(x: p.x + 10.2, y: p.y - 23.0))
+        arrow.line(to: NSPoint(x: p.x + 13.4, y: p.y - 21.2))
+        arrow.line(to: NSPoint(x: p.x + 9.2, y: p.y - 14.3))
+        arrow.line(to: NSPoint(x: p.x + 16.2, y: p.y - 14.0))
         arrow.close()
 
         ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 10, color: primary.withAlphaComponent(0.85).cgColor)
+        ctx.setShadow(offset: .zero, blur: 6, color: primary.withAlphaComponent(0.82).cgColor)
         if let grad = NSGradient(colors: [
-            NSColor.white.withAlphaComponent(0.95),
-            primary.withAlphaComponent(0.85),
-            secondary.withAlphaComponent(0.80),
+            NSColor.white.withAlphaComponent(0.96),
+            primary.withAlphaComponent(0.88),
+            secondary.withAlphaComponent(0.82),
         ]) {
             grad.draw(in: arrow, angle: -45)
         } else {
             primary.setFill()
             arrow.fill()
         }
-        NSColor.white.withAlphaComponent(0.95).setStroke()
+        NSColor.white.withAlphaComponent(0.96).setStroke()
         arrow.lineWidth = 1.35
         arrow.stroke()
         ctx.restoreGState()
 
-        // Frosted "Jarvis" micro-badge floating next to the virtual pointer.
         let badgeStr = cursorBadgeText as NSString
         let badgeAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
@@ -599,19 +555,188 @@ private final class LiquidGlassCanvasView: NSView {
         let pillRect = NSRect(
             x: p.x + 15.0,
             y: p.y - 28.0,
-            width: textSize.width + 12.0,
+            width: min(cursorSpriteSize.width - p.x - 18.0, textSize.width + 12.0),
             height: 17.0
         )
         let pill = NSBezierPath(roundedRect: pillRect, xRadius: 8.5, yRadius: 8.5)
-        NSColor(calibratedRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.72).setFill()
+        NSColor(calibratedRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.78).setFill()
         pill.fill()
-        primary.withAlphaComponent(0.80).setStroke()
+        primary.withAlphaComponent(0.82).setStroke()
         pill.lineWidth = 1.0
         pill.stroke()
         badgeStr.draw(
             at: NSPoint(x: pillRect.minX + 6.0, y: pillRect.minY + (pillRect.height - textSize.height) / 2.0),
             withAttributes: badgeAttrs
         )
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cursorSpriteLayer.contents = rep.cgImage
+        cursorSpriteLayer.contentsScale = scale
+        CATransaction.commit()
+    }
+
+    private func spawnRippleLayer(at center: NSPoint, color: NSColor) {
+        let baseRadius: CGFloat = 10.0
+        let ring = CAShapeLayer()
+        ring.bounds = CGRect(x: 0, y: 0, width: baseRadius * 2, height: baseRadius * 2)
+        ring.position = center
+        ring.path = CGPath(ellipseIn: ring.bounds, transform: nil)
+        ring.fillColor = color.withAlphaComponent(0.18).cgColor
+        ring.strokeColor = color.withAlphaComponent(0.92).cgColor
+        ring.lineWidth = 2.0
+        effectsContainerLayer.addSublayer(ring)
+
+        let inner = CAShapeLayer()
+        inner.bounds = ring.bounds.insetBy(dx: 3, dy: 3)
+        inner.position = CGPoint(x: baseRadius, y: baseRadius)
+        inner.path = CGPath(ellipseIn: inner.bounds, transform: nil)
+        inner.fillColor = NSColor.clear.cgColor
+        inner.strokeColor = NSColor.white.withAlphaComponent(0.85).cgColor
+        inner.lineWidth = 1.1
+        ring.addSublayer(inner)
+
+        let dur: CFTimeInterval = 0.42
+        let scaleAnim = CABasicAnimation(keyPath: "transform.scale")
+        scaleAnim.fromValue = 0.7
+        scaleAnim.toValue = 3.8
+        scaleAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+        let fadeAnim = CABasicAnimation(keyPath: "opacity")
+        fadeAnim.fromValue = 1.0
+        fadeAnim.toValue = 0.0
+        fadeAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+        let group = CAAnimationGroup()
+        group.animations = [scaleAnim, fadeAnim]
+        group.duration = dur
+        group.fillMode = .forwards
+        group.isRemovedOnCompletion = false
+        ring.add(group, forKey: "ripple")
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + dur + 0.04) {
+            ring.removeFromSuperlayer()
+        }
+    }
+
+    private func spawnInspectLayer(rect: NSRect, primary: NSColor, secondary: NSColor) {
+        let box = CAShapeLayer()
+        box.frame = rect
+        box.path = CGPath(
+            roundedRect: CGRect(origin: .zero, size: rect.size),
+            cornerWidth: 8,
+            cornerHeight: 8,
+            transform: nil
+        )
+        box.fillColor = primary.withAlphaComponent(0.11).cgColor
+        box.strokeColor = primary.withAlphaComponent(0.92).cgColor
+        box.lineWidth = 2.0
+        effectsContainerLayer.addSublayer(box)
+
+        let scan = CALayer()
+        scan.bounds = CGRect(x: 0, y: 0, width: max(0, rect.width - 4), height: 3.0)
+        scan.position = CGPoint(x: rect.width / 2, y: rect.height - 2)
+        scan.backgroundColor = secondary.withAlphaComponent(0.88).cgColor
+        scan.cornerRadius = 1.5
+        box.addSublayer(scan)
+
+        let dur: CFTimeInterval = 0.68
+        let sweep = CABasicAnimation(keyPath: "position.y")
+        sweep.fromValue = rect.height - 2
+        sweep.toValue = 2
+        sweep.duration = dur
+        sweep.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        scan.add(sweep, forKey: "scan")
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1.0
+        fade.toValue = 0.0
+        fade.duration = dur
+        fade.fillMode = .forwards
+        fade.isRemovedOnCompletion = false
+        box.add(fade, forKey: "fade")
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + dur + 0.05) {
+            box.removeFromSuperlayer()
+        }
+    }
+
+    @objc private func handleDisplayLink(_ link: CADisplayLink) {
+        let now = link.timestamp
+        let rawDt = lastFrameTimestamp > 0 ? (now - lastFrameTimestamp) : (1.0 / 60.0)
+        lastFrameTimestamp = now
+        let dt = CGFloat(min(1.0 / 24.0, max(1.0 / 240.0, rawDt)))
+        stepFrame(dt: dt)
+    }
+
+    private func stepFrame(dt: CGFloat) {
+        phase += dt * 1.65
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        // Subtle GPU specular sheen along top & bottom edges (position-only, zero CPU draw).
+        let sheenW = topSheenLayer.bounds.width
+        let travel = max(1.0, bounds.width - sheenW)
+        let sweepT = (sin(phase * 0.72) + 1.0) * 0.5
+        topSheenLayer.position = CGPoint(x: sheenW * 0.5 + sweepT * travel, y: bounds.maxY - 4.0)
+        bottomSheenLayer.position = CGPoint(x: sheenW * 0.5 + (1.0 - sweepT) * travel, y: 4.0)
+        let breath = Float(0.30 + 0.14 * (0.5 + 0.5 * sin(phase * 1.1)))
+        borderOuterLayer.opacity = 0.72 + breath
+
+        // Critically damped spring Virtual Jarvis Cursor physics (snappy, zero-lag 120 Hz).
+        if cursorVisible {
+            let dx = targetPosition.x - cursorPosition.x
+            let dy = targetPosition.y - cursorPosition.y
+            let dist = hypot(dx, dy)
+            if dist > 0.35 || hypot(cursorVelocity.dx, cursorVelocity.dy) > 4.0 {
+                let stiffness: CGFloat = 460.0
+                let damping: CGFloat = 42.0
+                let ax = dx * stiffness - cursorVelocity.dx * damping
+                let ay = dy * stiffness - cursorVelocity.dy * damping
+                cursorVelocity.dx += ax * dt
+                cursorVelocity.dy += ay * dt
+                cursorPosition.x += cursorVelocity.dx * dt
+                cursorPosition.y += cursorVelocity.dy * dt
+                if hypot(targetPosition.x - cursorPosition.x, targetPosition.y - cursorPosition.y) < 0.45 {
+                    cursorPosition = targetPosition
+                    cursorVelocity = .zero
+                }
+                cursorTrail.append(cursorPosition)
+                if cursorTrail.count > 12 {
+                    cursorTrail.removeFirst()
+                }
+            } else {
+                cursorPosition = targetPosition
+                cursorVelocity = .zero
+                if cursorTrail.count > 1 {
+                    cursorTrail.removeFirst()
+                }
+            }
+
+            if clickPressPulse > 0.005 {
+                clickPressPulse *= pow(0.015, dt)
+            } else {
+                clickPressPulse = 0
+            }
+
+            cursorSpriteLayer.position = cursorPosition
+            let scale = 1.0 - 0.15 * clickPressPulse
+            cursorSpriteLayer.transform = CATransform3DMakeScale(scale, scale, 1.0)
+
+            if cursorTrail.count >= 2 {
+                let trailPath = CGMutablePath()
+                trailPath.move(to: cursorTrail[0])
+                for pt in cursorTrail.dropFirst() {
+                    trailPath.addLine(to: pt)
+                }
+                trailLayer.path = trailPath
+            } else {
+                trailLayer.path = nil
+            }
+        }
+
+        CATransaction.commit()
     }
 }
 
@@ -682,6 +807,10 @@ final class VisionOverlayHUD {
 
     var isVirtualCursorVisible: Bool {
         glassView?.cursorVisible ?? false
+    }
+
+    var isOrbVisible: Bool {
+        orbVisible
     }
 
     func enable(
@@ -803,14 +932,38 @@ final class VisionOverlayHUD {
         }
     }
 
+    func showAuroraOrb(centeredBottom: Bool = false, showStatusItem: Bool = false) {
+        if orbPanel == nil {
+            enableAuroraOrb(showStatusItem: showStatusItem)
+        }
+        if centeredBottom,
+           let panel = orbPanel,
+           let screen = NSScreen.main ?? NSScreen.screens.first
+        {
+            let rect = panel.frame
+            let centered = NSPoint(
+                x: screen.visibleFrame.midX - rect.width / 2,
+                y: screen.visibleFrame.minY + 34
+            )
+            panel.setFrameOrigin(centered)
+        }
+        orbVisible = true
+        orbView?.startAnimating()
+        orbPanel?.alphaValue = 1.0
+        orbPanel?.orderFrontRegardless()
+    }
+
+    func hideAuroraOrb() {
+        orbVisible = false
+        orbView?.stopAnimating()
+        orbPanel?.orderOut(nil)
+    }
+
     func toggleAuroraOrb() {
-        orbVisible.toggle()
         if orbVisible {
-            orbView?.startAnimating()
-            orbPanel?.orderFrontRegardless()
+            hideAuroraOrb()
         } else {
-            orbView?.stopAnimating()
-            orbPanel?.orderOut(nil)
+            showAuroraOrb()
         }
     }
 
