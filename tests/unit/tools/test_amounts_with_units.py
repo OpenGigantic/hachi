@@ -79,6 +79,10 @@ def test_units_that_a_question_removes_itself_are_not_added_up(ask: Ask) -> None
     assert "Use to_number(weight, 'kg'), which converts all of them" in refused
     assert ask(_MIXED, f"SELECT SUM({grams}) FROM data") == "4000"
     assert ask(_MIXED, f"SELECT SUM({bare}) FROM data WHERE weight LIKE '%kg'") == "3.5"
+    # These texts only have the letters of a unit.
+    for word in ("glass%", "%king%"):
+        of_some = f"SELECT SUM({bare}) FROM data WHERE item NOT LIKE '{word}'"
+        assert "to_number(weight, 'kg')" in ask(_MIXED, of_some)
 
 
 def test_the_advice_can_be_followed(ask: Ask) -> None:

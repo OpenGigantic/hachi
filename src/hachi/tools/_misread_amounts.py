@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from hachi.tools._amounts import is_amount, read_amount, read_unit
 from hachi.tools._file_table import THOUSANDS
+from hachi.tools._units import find_unit
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -78,9 +79,8 @@ def minds_the_sign(sql: str, amount: str) -> bool:
 
 def tells_units_apart(sql: str, units: Collection[Unit]) -> bool:
     """Return whether a question looks for one of some units, for example with ``LIKE '%kg'``."""
-    names = [unit.name.lower() for unit in units]
-    texts = [text.lower() for text in _TEXTS_TO_LOOK_FOR.findall(sql)]
-    return keeps_units_apart(sql) or any(name in text for text in texts for name in names)
+    texts = _TEXTS_TO_LOOK_FOR.findall(sql)
+    return keeps_units_apart(sql) or any(find_unit(text.strip("% ")) in units for text in texts)
 
 
 def keeps_units_apart(sql: str) -> bool:
