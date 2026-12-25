@@ -218,7 +218,7 @@ class Finding:
             return f" {_show_some(self.amounts.zeros)} counted as 0, because it isn't a number."
         if self.dates.unread:
             return f" to_date found no date in {_show_some(self.dates.unread)}.{hint}"
-        return ""
+        return self.dates.describe_offsets() if "to_date" in self.sql.lower() else ""
 
     def describe_texts(self) -> str:
         """Return a sentence about each text that a question compares or sorts like numbers."""
@@ -460,6 +460,7 @@ def _fill(db: sqlite3.Connection, table: Table, amounts: AmountReader, dates: Da
         amounts.learn_units(show_name(column.name), column.writing.known_units)
         if column.is_date and column.dates.order:
             dates.learn_order(column.dates.order)
+        dates.offsets |= column.dates.offsets
     places = ", ".join("?" * len(table.columns))
     sql = f"INSERT INTO {quote(table.name)} VALUES ({places})"  # noqa: S608 (quoted)
     db.executemany(sql, _note_cells(table, amounts, dates))

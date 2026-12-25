@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 from hachi.tools._column_uses import find_meanings, find_uses
-from hachi.tools._dates import DAY_FIRST, MONTH_FIRST
+from hachi.tools._date_forms import DAY_FIRST, MONTH_FIRST
 from hachi.tools._file_table import choose_kind, quote, show_name
 from hachi.tools._second_answer import COMPARES_ALL, are_same, copy_the_rest
 from hachi.tools._select_items import WORD
@@ -22,12 +22,13 @@ if TYPE_CHECKING:
 
     from hachi.tools._amounts import Value
     from hachi.tools._column_uses import Uses
-    from hachi.tools._dates import DateReader, Order
+    from hachi.tools._date_forms import Order
+    from hachi.tools._dates import DateReader
     from hachi.tools._file_table import Column, Table
     from hachi.tools._table_questions import Finding
 
 _BY_LETTERS = (
-    "SQLite can't read dates such as {example!r}. It compares them letter by letter, and that "
+    "Dates such as {example!r} are texts for SQLite. It compares them letter by letter, and that "
     "changes the answer here. Use {advice}"
 )
 _OTHER_FORM = (

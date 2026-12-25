@@ -9652,3 +9652,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When you change where facts go, replay the recorded ones.
   The simpler rule would also have moved "Jean-Luc" and "Will", and an existing file must keep getting its person's facts.
 - Locked by: `test_a_fact_about_a_person_without_a_name_goes_to_a_file_that_says_who_it_is`.
+
+### BB-918: Many ways to write a date weren't read, and some gave an empty month
+
+- Symptom: `to_date` found nothing in "28 février 2026", "28/02/2026 14h30", "Feb 2026", or the lines of a web server.
+  For "2026-02-28 09:00:00 UTC" the month was empty, and between '2026-02-28 09:00' and '2026-02-28 12:00' there was no time such as `2026-02-28T10:30:00`.
+- Root cause: The forms were English and German, and a text that began like `2026-02-28` was passed on as it was, although SQLite can't read `UTC` or `+0100`, and a `T` is above a space.
+- Fix: `_date_forms.py` knows the months of 14 languages, further signs, and zones, and `to_date` always gives `2026-02-28 09:00:00`.
+  It leaves out the zone if all times in the files have the same one, so a day is the one in the file.
+- Avoid: Test forms that somebody else wrote.
+  Of 1,802 that a model listed for 24 countries and programs, the list made here had missed a third.
+- Locked by: `tests/unit/tools/test_ways_to_write_a_date.py`.
