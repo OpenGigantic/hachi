@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Sequence
 
     from hachi.core.mcp import MCPManager, MCPServerConfig
+    from hachi.og_engine.parser import OGNode
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ class ServerStart:
     definition: str = ""
 
 
-def node_start(manager: MCPManager, node: Any) -> ServerStart:
+def node_start(manager: MCPManager, node: OGNode) -> ServerStart:
     """Return how to start the server that a skill file declares."""
     config = sorted((node.config or {}).items())
     return ServerStart(node.name, partial(manager.setup_from_node, node), _digest(config))

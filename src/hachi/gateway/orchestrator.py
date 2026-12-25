@@ -178,6 +178,7 @@ from hachi.jobs import (
 )
 from hachi.jobs.scheduler import Scheduler, ScheduleRunner, ScheduleStore
 from hachi.og_engine.engine import SkillEngine
+from hachi.og_engine.parser import OGNode
 from hachi.tools.catalog import TOOL_SPECS
 from hachi.tools.google_tools import GOOGLE_TOOL_NAMES
 from hachi.tools.registration import (
@@ -1766,7 +1767,15 @@ class AgentSession(TurnRewindMixin):
                         exc_info=True,
                     )
 
-        # Shut down the browser worker thread + headless browser if one was started.
+        self._close_browser()
+        self.integrations.shutdown()
+        if has_ended:  # Another agent that carries it on writes to the same event log (BB-580).
+            self._emit_event(
+                SESSION_SHUTDOWN, {"session_id": self._session_id, "timestamp": now_iso()}
+            )
+
+    def _close_browser(self) -> None:
+        """Shut down the browser worker thread and the headless browser if one was started."""
         browser = getattr(self, "_browser_controller", None)
         if browser is not None:
             try:
@@ -1774,12 +1783,6 @@ class AgentSession(TurnRewindMixin):
             except Exception:
                 # Log browser shutdown failures instead of swallowing them.
                 logger.warning("shutdown: failed to close browser controller", exc_info=True)
-
-        self.integrations.shutdown()
-        if has_ended:  # Another agent that carries it on writes to the same event log (BB-580).
-            self._emit_event(
-                SESSION_SHUTDOWN, {"session_id": self._session_id, "timestamp": now_iso()}
-            )
 
 
 # ==========================================
@@ -1902,7 +1905,7 @@ def _find_mcp_servers(
     return starts
 
 
-def _prepare_mcp_node(node: Any, gate: PermissionGate) -> str | None:
+def _prepare_mcp_node(node: OGNode, gate: PermissionGate) -> str | None:
     """Give the filesystem server its folders, and return why a server may not start, if so.
 
     The filesystem MCP server's allowed directories are pulled dynamically from
@@ -2386,6 +2389,15 @@ def _save_missing_episodes(provider: MemoryProvider, store: SessionStore) -> Non
         logger.warning("Could not save the digests of earlier conversations", exc_info=True)
 
 
+def _set_up_integrations(skill_engine: SkillEngine) -> tuple[IntegrationRuntime, int]:
+    """Return the direct integrations that the skill files declare, and how many are ready."""
+    integrations = IntegrationRuntime()
+    for node in skill_engine.get_nodes_by_role("env"):
+        integrations.load_env_node(node)
+    nodes = skill_engine.get_nodes_by_role("integration")
+    return integrations, sum(1 for node in nodes if integrations.setup_integration(node))
+
+
 def boot_agent(
     on_event: Callable[..., None] | None = None,
     on_permission_request: Callable[[PermissionRequest], PermissionDecision] | None = None,
@@ -2609,15 +2621,7 @@ def boot_agent(
     )
 
     # 3. Initialize the Integration Runtime (direct SMTP/HTTP connections)
-    integrations = IntegrationRuntime()
-    integration_count = 0
-
-    for node in skill_engine.get_nodes_by_role("env"):
-        integrations.load_env_node(node)
-
-    for node in skill_engine.get_nodes_by_role("integration"):
-        if integrations.setup_integration(node):
-            integration_count += 1
+    integrations, integration_count = _set_up_integrations(skill_engine)
 
     emit_runtime_event(
         BOOT_PROGRESS,
