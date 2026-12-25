@@ -149,3 +149,17 @@ class RewindError(HachiError):
         self, detail: str, *, code: Literal["turn_not_found", "memory_busy", "daily_cap_reached"]
     ) -> None:
         super().__init__(detail, code=code, http_status=409)
+
+
+# ---------------------------------------------------------------------------
+# Desktop device errors
+# ---------------------------------------------------------------------------
+
+
+class DesktopError(HachiError):
+    """Raised when a local desktop helper or desktop policy blocks an action."""
+
+    def __init__(self, detail: str = "", **kwargs: Any) -> None:
+        kwargs.setdefault("code", "desktop.error")
+        kwargs.setdefault("http_status", 409)
+        super().__init__(detail, **kwargs)
