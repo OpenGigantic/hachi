@@ -2,7 +2,8 @@
 
 Whether a question keeps them apart can't be told from its words: ``unit_of(x) <> '$'`` leaves
 two of three currencies. So the question runs once more, and each sum notes the units of the
-amounts that it gets.
+amounts that it gets. If a sum is in hours for one group and in minutes for another one, nobody
+sees that in the answer, so these groups are compared, too.
 """
 
 from __future__ import annotations
@@ -15,15 +16,18 @@ from functools import partial
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
+from hachi.tools._amount_conditions import write_pattern
 from hachi.tools._amounts import is_amount
-from hachi.tools._select_items import WORD
-from hachi.tools._units import describe_mix, find_unit
+from hachi.tools._select_items import WORD, unquote
+from hachi.tools._units import are_of_one_kind, describe_mix, find_unit
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from hachi.tools._amounts import AmountReader, Value
     from hachi.tools._units import Unit
+
+    _Factors = dict[Unit, tuple[float, float]]  # The smallest and the largest one of each unit.
 
 _SUMS = frozenset({"sum", "avg", "total", "min", "max"})
 _DECIMAL_SIGNS = frozenset({"'.'", "','"})
@@ -34,6 +38,9 @@ _CHOOSES = re.compile(
 )
 _QUOTED = re.compile(r"'([^']*)'")
 _MOST_ROUNDED = 1.01  # ROUND(price * 1.1, 2) isn't exactly 1.1 times as much.
+_HIDES_THE_UNIT = (  # Around a column, or behind it.
+    r"\b(?:to_number|count)\s*\(\s*(?:distinct\s+)?{0}|{0}\s*(?:is\s+(?:not\s+)?null\b|(?:<>|!=)\s*'')"
+)
 _ASKS_IF_MISSING = re.compile(r"(?:is (?:not )?null|isnull|notnull|not null)\b")
 
 
@@ -84,17 +91,20 @@ def find_mixed_sum(db: sqlite3.Connection, sql: str, reader: AmountReader) -> st
     words = _read_words(sql)
     reads = [read for read in _find_reads(words) if not read.is_only_looked_for]
     parts, done = [], 0
+    groups: list[_Factors | None] = []
     for each in _find_sums(words):
         inside = (read.column for read in reads if each.first < read.start < each.last)
         if column := next(inside, ""):
-            parts += [sql[done : each.start], f"sum_of_one_unit('{each.function}', {column}, "]
+            call = f"sum_of_one_unit({len(groups)}, '{each.function}', {column}, "
+            parts += [sql[done : each.start], call]
+            groups.append(None if _shows_units(sql, column) else {})
             done = each.first + 1
     if not parts:
         return ""
     mistakes: list[str] = []
     sign = next((read.sign for read in reads if read.sign), None)
-    make = partial(_Sum, reader, mistakes, sign, _read_conditions(sql))
-    db.create_window_function("sum_of_one_unit", 3, make)  # type: ignore[arg-type]
+    make = partial(_Sum, reader, mistakes, sign, _Question(_read_conditions(sql), groups))
+    db.create_window_function("sum_of_one_unit", 4, make)  # type: ignore[arg-type]
     try:
         for _row in db.execute("".join([*parts, sql[done:]])):
             pass
@@ -103,38 +113,66 @@ def find_mixed_sum(db: sqlite3.Connection, sql: str, reader: AmountReader) -> st
     return ""
 
 
+def _shows_units(sql: str, column: str) -> bool:
+    """Return whether a question also reads the cells themselves, as in ``GROUP BY unit_of(x)``."""
+    name = write_pattern(unquote(column.rpartition(".")[2].strip()))
+    rest = re.sub(_HIDES_THE_UNIT.format(name), " ", sql, flags=re.IGNORECASE)
+    return bool(re.search(name, rest))
+
+
+@dataclass(frozen=True, slots=True)
+class _Question:
+    """What the sums of a question have in common.
+
+    Attributes:
+        conversion: Where the question can give each unit a factor.
+        groups: For each sum, the factors in all groups, or None if the answer shows the units.
+    """
+
+    conversion: str
+    groups: list[_Factors | None]
+
+
 class _Sum:
     """The sum of one group or window, for SQLite."""
 
     def __init__(
-        self, reader: AmountReader, mistakes: list[str], sign: str | None, conversion: str
+        self, reader: AmountReader, mistakes: list[str], sign: str | None, question: _Question
     ) -> None:
         self._reader = reader
         self._sign = sign
-        self._conversion = conversion  # Where the question can give each unit a factor.
+        self._question = question
         self._mistakes = mistakes
         self._function = ""
         self._units: Counter[Unit] = Counter()
-        self._factors: dict[Unit, tuple[float, float]] = {}  # The smallest and the largest.
+        self._factors: _Factors = {}
         self._values: Counter[float] = Counter()
 
-    def step(self, function: str, cell: Value, value: Value) -> None:
+    def step(self, place: int, function: str, cell: Value, value: Value) -> None:
         """Add a value that was made of a cell, and end the question at the second unit."""
         self._function = function
-        self._count(cell, value, 1)
-        units = [unit for unit, count in self._units.items() if count]
+        unit = self._count(cell, value, 1)
+        self._compare([unit for unit, count in self._units.items() if count], self._factors)
+        groups = self._question.groups[place]
+        if groups is not None and unit in self._factors:
+            least, most = groups.get(unit, self._factors[unit])
+            own = self._factors[unit]
+            groups[unit] = min(least, own[0]), max(most, own[1])
+            self._compare([each for each in groups if are_of_one_kind((each, unit))], groups)
+
+    def _compare(self, units: Sequence[Unit], factors: Mapping[Unit, tuple[float, float]]) -> None:
         mix = self._reader.find_mix(units[0]) if len(units) > 1 else None
-        if mix and not self._is_converted(units):
+        if mix and not self._is_converted(units, factors):
             self._mistakes.append(describe_mix(*mix, self._sign))
             raise ValueError
 
-    def inverse(self, _function: str, cell: Value, value: Value) -> None:
+    def inverse(self, _place: int, _function: str, cell: Value, value: Value) -> None:
         """Take a value away that is no longer in the window."""
         self._count(cell, value, -1)
 
-    def _count(self, cell: Value, value: Value, times: int) -> None:
+    def _count(self, cell: Value, value: Value, times: int) -> Unit | None:
         if not isinstance(value, (int, float)):
-            return  # CASE leaves out what isn't meant here.
+            return None  # CASE leaves out what isn't meant here.
         self._values[value] += times
         unit = (
             self._reader.find_unit_of(cell) if isinstance(cell, str) and is_amount(cell) else None
@@ -145,18 +183,21 @@ class _Sum:
                 factor = value / number
                 least, most = self._factors.get(unit, (factor, factor))
                 self._factors[unit] = min(least, factor), max(most, factor)
+        return unit
 
-    def _is_converted(self, units: Sequence[Unit]) -> bool:
+    def _is_converted(
+        self, units: Sequence[Unit], factors: Mapping[Unit, tuple[float, float]]
+    ) -> bool:
         """Return whether the question gives each unit its own factor, such as 1.1 for ``€``."""
-        texts = _QUOTED.findall(self._conversion)
+        texts = _QUOTED.findall(self._question.conversion)
         asked = [text.strip("%* ") for text in texts]
         # In small letters, sek are seconds. LIKE finds Swedish crowns with them, too.
         names_one = any(
             find_unit(each) in units or find_unit(each.upper()) in units for each in asked
         )
-        if not names_one and "unit_of" not in self._conversion.lower():
+        if not names_one and "unit_of" not in self._question.conversion.lower():
             return False
-        spans = sorted(self._factors.get(unit, (0.0, 0.0)) for unit in units)
+        spans = sorted(factors.get(unit, (0.0, 0.0)) for unit in units)
         is_constant = all(0 < most <= least * _MOST_ROUNDED for least, most in spans)
         return is_constant and all(one[1] < other[0] for one, other in pairwise(spans))
 

@@ -10735,3 +10735,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: What a check adds to these notes is taken out again.
 - Avoid: A check must leave no trace in the answer, so look at the whole answer in its tests, and not only at the rows.
 - Locked by: `test_a_note_names_only_what_the_file_has` in `tests/unit/tools/test_versions_or_measures.py`.
+
+### BB-1013: One run took 1.25 minutes, because its sum was in hours
+
+- Symptom: In a list of exercises with `25 min` and `1 h 15 min`, `SUM(to_number(Duration))` for each exercise gave 1.25 for the run and 53 for the squats.
+- Root cause: The check for sums over two units looks at each group alone, and here each one had a single unit.
+  Another check had refused such questions by accident, until BB-1000 repaired it.
+- Fix: The sums of all groups are compared, unless the question also reads the cells themselves, as with `unit_of(Duration)`.
+- Avoid: If a check is repaired, look at what it refused for the wrong reason, and at who refuses it now.
+- Locked by: `tests/unit/tools/test_groups_in_two_units.py`.
