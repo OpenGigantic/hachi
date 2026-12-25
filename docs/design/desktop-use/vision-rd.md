@@ -113,8 +113,15 @@ The verified vision protocol, approval scope, and ADR-0011 action-receipt pipeli
 
 All three modules pass strict mypy (`mypy-strict-gate.ini`), stay under the 600-line limit with zero ruff complexity findings, and are exported lazily through `hachi.core.devices`.
 
+## Phase 5: full-display capture and opt-in agent tools
+
+- `VisionCapture.swift`, `VisionSession.swift`, and `VisionPeer.swift` now support full-display `ScreenCaptureKit` capture (`SCContentFilter(display:excludingApplications:exceptingWindows:)` excluding our helper overlay PID) via `list_displays`, `observe_display`, and `--pipe --desktop`, sharing the same `WarmWindowStream`, `DisplayFrameFence`, `SecureInputFocus`, and `PhysicalInputMonitor` guardrails.
+  `--native-checks` now verifies 14 deterministic checks including full-display `warm_stream` capture.
+- `src/hachi/core/devices/_desktop_vision_transport.py` separates `DesktopVisionPipeTransport` from `_desktop_vision_protocol.py` so every core device module stays well below the 600-line limit with zero complexity findings.
+- `DesktopApprovalScope.allow_full_display` defaults to `False`, requiring explicit opt-in before `DesktopVisionSession.observe_display` can capture the whole screen.
+- `src/hachi/tools/desktop_tools.py` exposes four opt-in `ToolRegistry` tools (`desktop_list_windows`, `desktop_observe`, `desktop_act`, `desktop_stop`), blocked in `sandbox` tier and returning structured JSON with ADR-0011 receipt ids.
+
 ## Next R&D priorities
 
-- Add full-display capture (`SCContentFilter(display:...)` and multi-display composition) so Hachi can operate the macOS menu bar, Dock, Spotlight, and cross-window popups like a full desktop user.
-- Register opt-in desktop vision tools behind `PermissionGate` in `src/hachi/tools/` and connect Hachi's push-to-talk speech interface (`DU-02`).
-- Record native Swift helper packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006).
+- Record native Swift helper packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006) and connect Hachi's push-to-talk speech interface (`DU-02`).
+- Evaluate optional `IOHIDPostEvent` relative mouse injection if 3D pointer-locked apps are added to scope.
