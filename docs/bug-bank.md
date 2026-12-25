@@ -9701,3 +9701,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: If the question takes all columns or joins by name, the advice names each column of dates.
 - Avoid: Don't let the same value mean "no fault" and "a fault that I can't explain".
 - Locked by: `tests/unit/tools/test_dates_without_a_name.py`.
+
+### BB-922: The days with the most payments couldn't be asked for
+
+- Symptom: `SELECT date, COUNT(date) AS n FROM data GROUP BY date ORDER BY n DESC` was refused as an order letter by letter.
+- Root cause: `COUNT(date)` names the column, so the answer counted as sorted by the dates.
+  Two days with as many payments came in another order in the second answer, and that looked like a wrong one.
+- Fix: What is only counted in an `ORDER BY` is no order by the column.
+- Avoid: A name inside of a function says nothing about what the function gives.
+- Locked by: `test_days_with_as_many_payments_can_be_in_any_order` in `tests/unit/tools/test_dates_in_files.py`.

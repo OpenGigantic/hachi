@@ -148,6 +148,8 @@ class _Reader:
         names = [read_column_name(word, before, after)] if after != "(" else []
         if self._is_in_order[-1] and place in self._ordered:
             words = WORD.findall(self._sql[slice(*self._ordered[place])].lower())
+            if words[:2] == ["count", "("] and words.index(")") == len(words) - 1:
+                return frozenset()  # The order goes by a number, and not by what is counted.
             around = ["", *words, ""]
             names = [
                 read_column_name(each, around[place], around[place + 2])
@@ -185,10 +187,11 @@ class _Reader:
             not is_unequal and not _SIGNS_OF_SIZE.isdisjoint((before, after))
         )
         is_passed_on = not _PASSES_ON.isdisjoint(self._functions) or before in ("then", "else")
-        is_ranked = self._is_in_order[-1] and self._takes_the_first
+        is_counted = "count" in self._functions
+        is_ranked = self._is_in_order[-1] and self._takes_the_first and not is_counted
         if is_by_size or is_ranked or (is_passed_on and self._asks_for_sizes):
             self._uses.by_size |= columns
-        self._uses.is_sorted_by_them |= self._is_in_order[0]
+        self._uses.is_sorted_by_them |= self._is_in_order[0] and not is_counted
 
     def _is_text(self, before: str, after: str, behind: str) -> bool:
         """Return whether the question looks at the text of a value, by the words around it."""

@@ -262,3 +262,17 @@ def test_a_text_without_a_whole_date_is_named(ask: Ask, cell: str) -> None:
     """A day that doesn't exist, and half a date, have no value."""
     answer = ask("id\n1\n", f"SELECT to_date('{cell}') FROM data")
     assert answer == f" / to_date found no date in '{cell}'."
+
+
+@pytest.mark.parametrize(
+    "order",
+    ["COUNT(date)", "n", "2", "COUNT(DISTINCT date)", "COUNT(date) DESC LIMIT 5 --"],
+)
+def test_days_with_as_many_payments_can_be_in_any_order(ask: Ask, order: str) -> None:
+    """BB-922: ``COUNT(date)`` counted as an order by the date, so a right answer was refused."""
+    payments = "invoice,date\n1,2.3.2026\n2,10.2.2026\n3,28.1.2026\n4,28.1.2026\n5,2.3.2026\n"
+
+    per_day = "SELECT date, COUNT(date) AS n FROM data GROUP BY date ORDER BY"
+
+    assert "28.1.2026 | 2" in ask(payments, f"{per_day} {order} DESC")
+    assert _LETTERS in ask(payments, f"{per_day} n DESC, date")
