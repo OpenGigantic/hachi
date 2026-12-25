@@ -31,6 +31,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from hachi.core.agent import _safety_guards, _schema_validation
+from hachi.core.agent._model_response import ModelResponseAction, choose_model_response_action
 from hachi.core.agent._tool_results import ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.events import (
@@ -1156,28 +1157,30 @@ class ExecutionLoop:
                 for tc in response.tool_calls:
                     assistant_content.append(tool_use_history_block(tc))
 
-                if not assistant_content:
+                action = choose_model_response_action(
+                    has_text=bool(response.content),
+                    has_tool_calls=bool(response.tool_calls),
+                    stop_reason=response.stop_reason,
+                )
+                if action is ModelResponseAction.FINISH_EMPTY:
                     # Empty response with no tool calls means the LLM stopped
-                    # cleanly (e.g. max_tokens reached mid-token). Treat it as a
-                    # graceful finish rather than falling through to the misleading
-                    # "exceeded maximum iterations" error.
+                    # cleanly, even if it reached its output limit before returning text.
                     self.memory.complete_task(user_input_for_turn, "")
-                    return response.content or ""
+                    return ""
 
                 self.memory.add_message(Message(role="assistant", content=assistant_content))
 
-                # 2. If no tools were called, the agent has finished its task
-                if not response.tool_calls:
+                if action is not ModelResponseAction.DISPATCH_TOOLS:
                     # Sync facts and log the completed task via the memory seam.
-                    self.memory.complete_task(user_input_for_turn, response.content or "")
+                    self.memory.complete_task(user_input_for_turn, response.content)
                     # BB-114: flag an answer cut off by the output-token limit in the
                     # returned reply; the loop's own history keeps the model's raw text.
-                    if response.stop_reason in {"max_tokens", "length"}:
+                    if action is ModelResponseAction.FINISH_TRUNCATED:
                         logger.warning(
                             "Final answer truncated by output-token limit (stop_reason=%s)",
                             response.stop_reason,
                         )
-                        return (response.content or "") + _TRUNCATED_ANSWER_MARKER
+                        return response.content + _TRUNCATED_ANSWER_MARKER
                     return response.content
 
                 # 3. Execute requested tools and detect skill switches

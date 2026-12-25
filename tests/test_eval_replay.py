@@ -170,7 +170,14 @@ def test_turn_fn_cost_is_zero() -> None:
 
 @pytest.mark.parametrize(
     ("content", "stop_reason", "suffix"),
-    [("ready", "end_turn", "ready"), ("", "end_turn", ""), ("partial", "max_tokens", "truncated")],
+    [
+        ("ready", "end_turn", "ready"),
+        ("", "end_turn", ""),
+        ("", "max_tokens", ""),
+        ("", "length", ""),
+        ("partial", "max_tokens", "truncated"),
+        ("partial", "length", "truncated"),
+    ],
 )
 def test_trace_captures_terminal_reply_and_request(
     content: str, stop_reason: str, suffix: str
@@ -203,11 +210,16 @@ def _record_value(value: str) -> str:
     return f"Recorded: {value}"
 
 
-def _tool_trace_case(value: str = "blue") -> ReplayCase:
+def _tool_trace_case(
+    value: str = "blue", *, content: str = "", stop_reason: str | None = None
+) -> ReplayCase:
     call = ToolCall(id="call-1", name="record_value", input={"value": value})
     return _simple_replay_case(
         "record",
-        [LLMResponse(tool_calls=[call]), LLMResponse(content="done")],
+        [
+            LLMResponse(content=content, stop_reason=stop_reason, tool_calls=[call]),
+            LLMResponse(content="done"),
+        ],
         [],
         [ToolSpec(name="record_value", callable=_record_value)],
     )
@@ -235,6 +247,26 @@ def test_trace_records_tool_result_paired_to_the_original_call() -> None:
     assert user == {"role": "user", "content": "test input"}
     assert assistant["content"] == [
         {"type": "tool_use", "id": "call-1", "name": "record_value", "input": {"value": "blue"}}
+    ]
+    assert result["content"] == [
+        {"type": "tool_result", "tool_use_id": "call-1", "content": "Recorded: blue"}
+    ]
+
+
+@pytest.mark.parametrize("stop_reason", ["max_tokens", "length"])
+def test_trace_continues_with_a_complete_tool_call_at_the_output_limit(stop_reason: str) -> None:
+    replay = _tool_trace_case(content="Recording", stop_reason=stop_reason)
+
+    trace = capture_replay_trace(replay)
+
+    assert trace.error is None
+    assert trace.output == "done"
+    requests = [step for step in trace.steps if isinstance(step, ReplayModelRequest)]
+    assert len(requests) == 2
+    assistant, result = [json.loads(message) for message in requests[1].messages[-2:]]
+    assert assistant["content"] == [
+        {"type": "text", "text": "Recording"},
+        {"type": "tool_use", "id": "call-1", "name": "record_value", "input": {"value": "blue"}},
     ]
     assert result["content"] == [
         {"type": "tool_result", "tool_use_id": "call-1", "content": "Recorded: blue"}
