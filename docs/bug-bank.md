@@ -10919,3 +10919,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A quote in a text or in a comment doesn't count.
 - Avoid: Whatever counts signs in a question leaves out its texts first.
 - Locked by: `tests/unit/tools/test_inch_signs.py`.
+
+
+### BB-1042: The advice for a calculated weight was 1,000 times too high
+
+- Symptom: `WHERE to_number(Net) / 1000.0 > '1 kg'` over grams was refused with the advice to write 1000, which finds no rows.
+- Root cause: BB-1028 converts the text to the unit of the column.
+  It didn't see that the question converts the column itself.
+- Fix: The number is only converted if nothing is calculated beside `to_number`.
+- Avoid: The unit of a column says nothing about a number that was calculated from it.
+- Locked by: `tests/unit/tools/test_units_in_quotes.py`.

@@ -49,3 +49,25 @@ def test_a_long_number_is_converted_in_the_question(ask: Ask) -> None:
 
     assert "Write to_number('300 g', 'lb') there" in ask(_BOTH, question.format("'300 g'"))
     assert ask(_BOTH, question.format("to_number('300 g', 'lb')")) == "Saffron / Pepper"
+
+
+@pytest.mark.parametrize(
+    ("condition", "number"),
+    [
+        ("ROUND(to_number(Net) / 1000.0, 1) > '1 kg'", 1),
+        ("'1 kg' < to_number(Net) / 1000", 1),
+        ("0.001 * to_number(Net) > '1 kg'", 1),
+        ("to_number(Net) > '1 kg'", 1000),
+    ],
+)
+def test_a_calculated_number_can_have_the_unit_already(
+    ask: Ask, condition: str, number: int
+) -> None:
+    table = "Item,Net\nTea,500 g\nRice,900 g\nSalt,2500 g\nOats,1200 g\n"
+    text = "'1 kg'"
+
+    assert f"which is {number} for {text}." in ask(
+        table, f"SELECT Item FROM data WHERE {condition}"
+    )
+    better = condition.replace(text, str(number))
+    assert ask(table, f"SELECT Item FROM data WHERE {better}") == "Salt / Oats"

@@ -57,6 +57,8 @@ _BESIDE_A_NUMBER = re.compile(
 _READS_A_COLUMN = re.compile(
     r"\bto_number\s*\(\s*([^(),]*[^(),\s])\s*(?:,\s*'(?P<unit>[^']*)')?", re.IGNORECASE
 )
+_CALCULATES = re.compile(r"[-+*/%]")
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"|`[^`]*`|\[[^\]]*\]")
 _LONGEST_NUMBER = 15
 # Behind it, each name in quotes is whole, so it isn't in one itself. The " in '5"' is no quote.
 _IS_OUTSIDE = (
@@ -128,7 +130,8 @@ def find_number_in_quotes(sql: str, columns: Sequence[Column], reader: AmountRea
         number = convert_clock(text, way[1]) if way else None
         form = f", '{way[1]}'" if way else ""
         if number is None:
-            wanted, own = _find_unit_of_a_call(found[0], columns), reader.find_unit_of(text)
+            wanted = None if _is_calculated(sql, found) else _find_unit_of_a_call(found[0], columns)
+            own = reader.find_unit_of(text)
             number = reader.find_number(text)
             is_other = wanted and own and own != wanted and are_of_one_kind((wanted, own))
             if number is not None and wanted and own and is_other:
@@ -142,6 +145,12 @@ def find_number_in_quotes(sql: str, columns: Sequence[Column], reader: AmountRea
             better = f"to_number('{text}'{form})"  # 9.66666666666667 isn't what 9:40 gives.
             return _IS_LONG_IN_QUOTES.format(function=function, better=better, number=shown)
     return ""
+
+
+def _is_calculated(sql: str, found: re.Match[str]) -> bool:
+    """Return whether a sign changes the number in a comparison, as in ``to_number(x) / 1000``."""
+    beside = sql[: found.start()].rstrip()[-1:] + sql[found.end() :].lstrip()[:1]
+    return bool(_CALCULATES.search(beside + _QUOTED.sub("", found[0])))
 
 
 def _find_unit_of_a_call(call: str, columns: Sequence[Column]) -> Unit | None:
