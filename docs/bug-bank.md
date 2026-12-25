@@ -10842,6 +10842,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: `to_number(Beginn)` gave 8.14 for `08.14`, and `MIN(to_number(Start))` gave 7.45 for a quarter to eight in a column where `8:15` is 8.25.
 - Root cause: The check for times takes a time that is only shown for the same in both answers.
   That is right for the cell itself, but `to_number` without a form gives a number that looks like hours.
-- Fix: If the cell is a text and its number isn't the time in hours, showing it counts as a difference, too, and the question has to say which one it means.
+- Fix: If this number isn't the time in hours, showing it counts as a difference, too, and the question has to say which one it means.
 - Avoid: A value is harmless in an answer only if it looks as it does in the file.
 - Locked by: `tests/unit/tools/test_shown_times_with_a_point.py`.

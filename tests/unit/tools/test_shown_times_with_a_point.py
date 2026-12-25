@@ -16,6 +16,8 @@ _AMONG_COLONS = "Name,Start\nAnna,8:15\nBen,7:50\nCem,7.45\nDora,9:00\nEli,8:45\
 _HOURS = "7.30 h", "6.45 h", "8.00 h", "9.15 h"
 _WITH_H = "Name,Beginn\n" + "".join(f"P{n},{cell}\n" for n, cell in enumerate(_HOURS))
 
+_NUMBERS = "Name,Beginn,Ende\nA,8.45,11.30\nB,6.30,9.45\nC,11.45,21.00\nD,8.15,14.00\n"
+
 
 @pytest.mark.parametrize(
     ("table", "sql", "rows"),
@@ -38,6 +40,7 @@ _WITH_H = "Name,Beginn\n" + "".join(f"P{n},{cell}\n" for n, cell in enumerate(_H
             "first | 7.75 / last | 9.25",
         ),
         (_WITH_H, "SELECT MIN(to_number(Beginn)) FROM data", "6.75"),
+        (_NUMBERS, "SELECT MIN(to_number(Beginn)) FROM data", "6.5"),
     ],
 )
 def test_a_time_with_a_point_isnt_shown_as_a_number(
@@ -58,6 +61,7 @@ def test_a_time_with_a_point_isnt_shown_as_a_number(
         (_PADDED, "SELECT Trip FROM data ORDER BY to_number(Beginn) LIMIT 1", "T0"),
         (_PADDED, "SELECT MIN(to_number(Beginn, '.')) FROM data", "8.14"),
         (_AMONG_COLONS, "SELECT MAX(to_number(Start)) FROM data", "9.25"),
+        (_NUMBERS, "SELECT MIN(Beginn), MAX(Beginn) FROM data", "6.3 | 11.45"),
         ("Item,From\nTea,7.30\nRice,8.45\n", 'SELECT MIN(to_number("From")) FROM data', "7.3"),
         ("Item,Price\nTea,07.30\nRice,08.45\n", "SELECT MIN(to_number(Price)) FROM data", "7.3"),
     ],
