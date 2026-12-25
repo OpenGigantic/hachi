@@ -189,6 +189,9 @@ _MONEY = {
 }
 
 
+_CODE_LENGTH = 3  # USD
+
+
 @lru_cache(maxsize=1_000)
 def find_currency(text: str) -> Unit | None:
     """Return the currency that a text names, such as ``€``, ``EUR``, and ``Rs``."""
@@ -198,8 +201,24 @@ def find_currency(text: str) -> Unit | None:
         return _MONEY[text.upper()]
     if text in _CODES:
         return Unit(text, text, is_money=True)
-    is_sign = len(text) == 1 and unicodedata.category(text) == "Sc"
-    return Unit(text, text, is_money=True) if is_sign else None
+    if _is_sign(text):
+        return Unit(text, text, is_money=True)
+    return _find_twice(text)
+
+
+def _is_sign(text: str) -> bool:
+    return len(text) == 1 and unicodedata.category(text) == "Sc"
+
+
+def _find_twice(text: str) -> Unit | None:
+    """Return the currency of ``$1,200.50 USD``, which has a sign and a code that go together."""
+    sign, code = (text[:1], text[1:]) if _is_sign(text[:1]) else (text[-1:], text[:-1])
+    if len(code) != _CODE_LENGTH or not _is_sign(sign):
+        return None
+    money, other = find_currency(code), find_currency(sign)
+    # The dollar, the yen, and the pound are signs of several currencies, so the code decides.
+    is_of_several = sign in "$\u00a5\u00a3" and money is not None and not _is_sign(money.name)
+    return money if money == other or is_of_several else None
 
 
 def are_of_one_kind(units: Collection[Unit]) -> bool:
@@ -221,25 +240,33 @@ def find_unit(text: str) -> Unit | None:
     return folded or find_currency(text) or _find_rate(text)
 
 
-def describe_mix(name: str, units: Collection[Unit]) -> str:
-    """Return why the amounts of a column can't be used as numbers, and what to change."""
+def describe_mix(name: str, units: Collection[Unit], sign: str | None = None) -> str:
+    """Return why the amounts of a column can't be used as numbers, and what to change.
+
+    Args:
+        name: The column, as a question has to write it.
+        units: Its units.
+        sign: What the question gives as the sign before the decimals.
+    """
     names = " and ".join(sorted(unit.name for unit in units))
-    use = describe_conversion(name, list(units))
+    use = describe_conversion(name, list(units), sign)
     if are_of_one_kind(units):
         return f"{name} has amounts in {names}. Use {use}."
     return f"{name} has amounts in {names}, which can't be added up or compared. Use {use}."
 
 
-def describe_conversion(name: str, units: Sequence[Unit]) -> str:
+def describe_conversion(name: str, units: Sequence[Unit], sign: str | None = None) -> str:
     """Return how a question gets numbers from amounts with different units.
 
     Args:
         name: The column, as a question has to write it.
         units: Its units, the most frequent one first.
+        sign: What the question gives as the sign before the decimals.
     """
+    end = f", {sign!r})" if sign else ")"
     if are_of_one_kind(units):
-        return f"to_number({name}, {units[0].name!r}), which converts all of them"
+        return f"to_number({name}, {units[0].name!r}{end}, which converts all of them"
     return (
-        f"SELECT unit_of({name}), SUM(to_number({name})) ... GROUP BY unit_of({name}), "
-        f"or to_number({name}) with WHERE unit_of({name}) = {units[0].name!r}"
+        f"SELECT unit_of({name}), SUM(to_number({name}{end}) ... GROUP BY unit_of({name}), "
+        f"or to_number({name}{end} with WHERE unit_of({name}) = {units[0].name!r}"
     )

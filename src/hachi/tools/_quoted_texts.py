@@ -56,7 +56,9 @@ def read_quoted_texts(sql: str) -> Iterator[QuotedText]:
     words = [found for found in WORD.finditer(sql) if not found[0].startswith(("--", "/*"))]
     open_ones, closed = [_Bracket()], _Bracket()
     last, before = "", ""
-    cases: list[str] = []  # What each open CASE compares with the texts behind WHEN.
+    cases: list[
+        tuple[str, _Bracket]
+    ] = []  # What each open CASE compares with the texts behind WHEN.
     for place, found in enumerate(words):
         word = found[0].lower()
         if word[0] == "'":
@@ -75,11 +77,12 @@ def read_quoted_texts(sql: str) -> Iterator[QuotedText]:
         elif word == ")" and len(open_ones) > 1:
             closed = open_ones.pop()
         elif before == "case":
-            cases.append("" if word == "when" else unquote(word))
+            value = None if word == "when" else _find_next(words[place:])
+            cases.append(value or ("", _Bracket()))
         elif word == "end" and cases:
             cases.pop()
         elif word == "when" and cases:
-            last, closed = cases[-1], _Bracket()
+            last, closed = cases[-1]
         elif (word[0].isalpha() or word[0] in '"`[_') and word not in _BETWEEN_VALUES:
             last, closed = unquote(word), _Bracket()
         before = word

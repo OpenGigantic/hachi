@@ -50,9 +50,11 @@ _MOST_DIGITS = 15  # Of more, a number loses the last ones, so two ids would be 
 _THREE_DIGITS = re.compile(r"[.,][0-9]{3}(?![0-9])")
 _NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
 _WORD = re.compile(r"\s*[^\W\d_]+\.?$")  # A unit that only its column knows.
+_SIGNS = (".", ",")
 _WRONG_SIGN = (
     "The second value of to_number is the sign before the decimals, '.' or ',', or a unit "
-    "such as 'kg'. Without it, to_number(price) is mostly enough."
+    "such as 'kg'. For both, write to_number(price, 'kg', '.'). Without them, to_number(price) is "
+    "mostly enough."
 )
 _DIGITS_KEPT = 6  # Behind the point. 1.1 * 1000 is 1100.0000000000002.
 _MOST_KEPT = 100_000
@@ -314,32 +316,32 @@ class AmountReader:
         asked = (self.find_unit_of(text) for text in self.quoted)
         return any(other and other.kind == unit.kind and other != unit for other in asked)
 
-    def to_number(self, value: Value, decimal: Value = None) -> Value:
+    def to_number(self, value: Value, way: Value = None, second_way: Value = None) -> Value:
         """Return the number in an amount, or None if it has none.
 
         Args:
             value: The amount.
-            decimal: The sign before the decimals, or the unit that the number should have.
+            way: The sign before the decimals, or the unit that the number should have.
+            second_way: The other one of the two.
 
         Raises:
             ValueError: If it can be read in two ways, if amounts with different units would
-                count as equal, or if *decimal* is neither.
+                count as equal, or if *way* is neither a sign nor a unit.
         """
         if not isinstance(value, str):
             return None if isinstance(value, bytes) else value
         text = value.strip()
         if is_missing(text):
             return None
-        if decimal is None:
-            number = self._read(text, is_from_question=False)
-            self._note_unit(text)
-        elif decimal in (".", ","):
-            number = read_amount(text, cast("Sign", decimal))
-            self._note_unit(text)
-        elif decimal in (HOURS_FIRST, MINUTES_FIRST):
-            number = convert_clock(text, decimal)
-        elif wanted := find_unit(str(decimal)):
-            number = self._read_as(text, wanted)
+        sign = next((cast("Sign", each) for each in (way, second_way) if each in _SIGNS), None)
+        others = [each for each in (way, second_way) if each is not None and each not in _SIGNS]
+        if not others and (sign is None or second_way is None):
+            number = self._read_by(text, sign)
+            self._note_unit(text, sign)
+        elif others in ([HOURS_FIRST], [MINUTES_FIRST]):
+            number = convert_clock(text, str(others[0]))
+        elif len(others) == 1 and (wanted := find_unit(str(others[0]))):
+            number = self._read_as(text, wanted, sign)
         else:
             number, self.mistake = None, _WRONG_SIGN
         if number is None and self.mistake:
@@ -354,7 +356,21 @@ class AmountReader:
         unit = self.find_unit_of(text) if is_amount(text) else None
         return unit.name if unit else None
 
-    def _note_unit(self, text: str) -> None:
+    def find_name(self, text: str) -> str:
+        """Return what ``unit_of`` gives for amounts in a unit, or nothing if there are none.
+
+        Args:
+            text: The unit as a question writes it, such as ``USD`` for amounts with ``$``.
+        """
+        known = [unit for _, units in self._units.values() for unit in units]
+        unit = find_unit(text)
+        unit = self._meant.get(unit, unit) if unit else None
+        if unit is None or unit in known:
+            return unit.name if unit else ""
+        signs = (each.name for each in known if each.is_money)
+        return next((sign for sign in signs if find_currency(sign + text) == unit), "")
+
+    def _note_unit(self, text: str, sign: Sign | None) -> None:
         """Note the unit of an amount that becomes a number, and whether another one did before."""
         unit = self.find_unit_of(text)
         if self.keeps_units_apart or unit is None or unit in self._seen or not is_amount(text):
@@ -362,10 +378,10 @@ class AmountReader:
         self._seen.add(unit)
         for name, units in self._units.values():
             if len(self._seen.intersection(units)) > 1:
-                self.mistake = describe_mix(name, units)
+                self.mistake = describe_mix(name, units, sign)
                 raise ValueError(self.mistake)
 
-    def _read_as(self, text: str, wanted: Unit) -> float | None:
+    def _read_as(self, text: str, wanted: Unit, sign: Sign | None) -> float | None:
         """Return the number that an amount has in another unit."""
         whole = read_whole(text)
         if whole and whole.is_open and not self.find_mix(wanted):
@@ -373,7 +389,7 @@ class AmountReader:
             return None
         is_hours = whole and not (whole.unit or whole.is_open)
         unit = find_unit("h") if is_hours else self.find_unit_of(text)
-        number = self._read(text, is_from_question=False)
+        number = self._read_by(text, sign, wanted.name)
         if number is None or unit == wanted:
             return number
         if unit is None:  # The other amounts say what it is, if they agree.
@@ -383,22 +399,40 @@ class AmountReader:
             return None
         return round(number * unit.size / wanted.size, _DIGITS_KEPT)
 
-    def _read(self, text: str, *, is_from_question: bool) -> float | None:
+    def _drop_own_word(self, text: str) -> str:
+        """Return an amount without a unit that only its column knows."""
+        if not self._words or not text.lower().endswith(self._words):
+            return text
+        word = next(word for word in self._words if text.lower().endswith(word))
+        return text[: -len(word)].rstrip()
+
+    def _read_by(self, text: str, sign: Sign | None, wanted: str = "") -> float | None:
+        """Return the number in *text*, by the sign that the question gives, if it does."""
+        if sign:
+            return read_amount(self._drop_own_word(text), sign)
+        return self._read(text, wanted=wanted)
+
+    def _read(
+        self,
+        text: str,
+        *,
+        is_from_question: bool = False,
+        wanted: str = "",
+    ) -> float | None:
         """Return the number in *text*, and note it as unclear if there could be two.
 
         Args:
             text: The text.
             is_from_question: Whether it can be a number that SQLite made a text to compare it.
+            wanted: The unit that the question asks for, if it does.
         """
-        if self._words and text.lower().endswith(self._words):
-            word = next(word for word in self._words if text.lower().endswith(word))
-            text = text[: -len(word)].rstrip()
+        text = self._drop_own_word(text)
         decimal = next(iter(self._decimals)) if len(self._decimals) == 1 else None
         is_undecided = text in self._undecided and not _divides_thousands(text, decimal)
         if text in self._known or is_undecided:
             value = self._known.get(text)
             if value is None:
-                self._note_unclear(text)
+                self._note_unclear(text, wanted)
             return value
         is_written = decimal == "," and (not is_from_question or text in self.quoted)
         if NUMBER.fullmatch(text) and not is_written:
@@ -409,12 +443,13 @@ class AmountReader:
         if as_point is None or as_comma is None:
             return as_comma if as_point is None else as_point
         if as_point != as_comma and not has_comma(as_point, as_comma):
-            self._note_unclear(text)
+            self._note_unclear(text, wanted)
             return None
         return as_point
 
-    def _note_unclear(self, text: str) -> None:
-        advice = describe_reading("...", text, None, is_unclear=True)
+    def _note_unclear(self, text: str, wanted: str) -> None:
+        name = f"..., {wanted!r}" if wanted and not read_whole(text) else "..."
+        advice = describe_reading(name, text, None, is_unclear=True)
         self.mistake = (
             f"The files don't tell how to read {text[:_MOST_CHARS_SHOWN]!r}. Use {advice}."
         )

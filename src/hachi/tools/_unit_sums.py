@@ -16,6 +16,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from hachi.tools._amounts import is_amount
+from hachi.tools._misread_amounts import tells_units_apart
 from hachi.tools._select_items import WORD
 from hachi.tools._units import describe_mix
 
@@ -27,6 +28,8 @@ if TYPE_CHECKING:
 
 _SUMS = frozenset({"sum", "avg", "total", "min", "max"})
 _DECIMAL_SIGNS = frozenset({"'.'", "','"})
+_GIVES_A_FACTOR = re.compile(r"\b(?:case|iif|join)\b", re.IGNORECASE)
+_MOST_ROUNDED = 1.01  # ROUND(price * 1.1, 2) isn't exactly 1.1 times as much.
 _ASKS_IF_MISSING = re.compile(r"(?:is (?:not )?null|isnull|notnull|not null)\b")
 
 
@@ -37,6 +40,7 @@ class _Read:
     start: int
     column: str  # Empty if it reads something else than a column.
     is_only_looked_for: bool  # Whether the question asks only if there is a number.
+    sign: str | None  # What it says about the sign before the decimals.
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +88,8 @@ def find_mixed_sum(db: sqlite3.Connection, sql: str, reader: AmountReader) -> st
     if not parts:
         return ""
     mistakes: list[str] = []
-    make = partial(_Sum, reader, mistakes)
+    sign = next((read.sign for read in reads if read.sign), None)
+    make = partial(_Sum, reader, mistakes, sign, sql if _GIVES_A_FACTOR.search(sql) else "")
     db.create_window_function("sum_of_one_unit", 3, make)  # type: ignore[arg-type]
     try:
         for _row in db.execute("".join([*parts, sql[done:]])):
@@ -97,11 +102,16 @@ def find_mixed_sum(db: sqlite3.Connection, sql: str, reader: AmountReader) -> st
 class _Sum:
     """The sum of one group or window, for SQLite."""
 
-    def __init__(self, reader: AmountReader, mistakes: list[str]) -> None:
+    def __init__(
+        self, reader: AmountReader, mistakes: list[str], sign: str | None, conversion: str
+    ) -> None:
         self._reader = reader
+        self._sign = sign
+        self._conversion = conversion  # The question, if it can give each unit a factor.
         self._mistakes = mistakes
         self._function = ""
         self._units: Counter[Unit] = Counter()
+        self._factors: dict[Unit, tuple[float, float]] = {}  # The smallest and the largest.
         self._values: Counter[float] = Counter()
 
     def step(self, function: str, cell: Value, value: Value) -> None:
@@ -110,8 +120,8 @@ class _Sum:
         self._count(cell, value, 1)
         units = [unit for unit, count in self._units.items() if count]
         mix = self._reader.find_mix(units[0]) if len(units) > 1 else None
-        if mix:
-            self._mistakes.append(describe_mix(*mix))
+        if mix and not self._is_converted(units):
+            self._mistakes.append(describe_mix(*mix, self._sign))
             raise ValueError
 
     def inverse(self, _function: str, cell: Value, value: Value) -> None:
@@ -127,6 +137,18 @@ class _Sum:
         )
         if unit:
             self._units[unit] += times
+            if number := self._reader.find_number(str(cell)):
+                factor = value / number
+                least, most = self._factors.get(unit, (factor, factor))
+                self._factors[unit] = min(least, factor), max(most, factor)
+
+    def _is_converted(self, units: Sequence[Unit]) -> bool:
+        """Return whether the question gives each unit its own factor, such as 1.1 for ``€``."""
+        if "unit_of" not in self._conversion and not tells_units_apart(self._conversion, units):
+            return False
+        spans = sorted(self._factors.get(unit, (0.0, 0.0)) for unit in units)
+        is_constant = all(0 < most <= least * _MOST_ROUNDED for least, most in spans)
+        return is_constant and all(one[1] < other[0] for one, other in pairwise(spans))
 
     def value(self) -> Value:
         """Return the result for the values so far."""
@@ -175,13 +197,16 @@ def _find_reads(words: Sequence[re.Match[str]]) -> list[_Read]:
             last += 2
         column = "".join(word[0] for word in words[number + 2 : last + 1])
         end = last + 1
-        if texts[end] == "," and texts[end + 2 : end + 3] == [")"]:
-            if texts[end + 1] not in _DECIMAL_SIGNS:
-                continue
+        ways = []
+        while texts[end] == "," and texts[end + 2 : end + 3] in ([")"], [","]):
+            ways.append(texts[end + 1])
             end += 2
+        if not _DECIMAL_SIGNS.issuperset(ways):
+            continue
         is_only_looked_for = _is_only_looked_for(texts, number, end)
         column = column if texts[end] == ")" else ""
-        reads.append(_Read(words[number].start(), column, is_only_looked_for))
+        sign = ways[0].strip("'") if ways else None
+        reads.append(_Read(words[number].start(), column, is_only_looked_for, sign))
     return reads
 
 

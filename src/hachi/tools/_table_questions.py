@@ -315,8 +315,8 @@ class _Desk:
     def __post_init__(self) -> None:
         self.dates.add_to(self.db)
         self.db.create_collation("amount", self.amounts.compare)
-        self.db.create_function("to_number", 1, self.amounts.to_number)
-        self.db.create_function("to_number", 2, self.amounts.to_number)
+        for count in (1, 2, 3):
+            self.db.create_function("to_number", count, self.amounts.to_number)
         self.db.create_function("unit_of", 1, self.amounts.unit_of)
 
     def add_first(self, source: Source, *, needs_lines: bool) -> None:

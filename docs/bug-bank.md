@@ -10003,3 +10003,39 @@ The agent pays far more attention to a comment beside the function than to a doc
   If that changes the answer, it's sent back with a way for each meaning.
 - Avoid: Test times near midnight, on both sides of a clock change.
 - Locked by: `test_an_order_at_night_stays_in_its_month` and `test_zones_that_change_nothing_are_no_reason_to_refuse` in `tests/unit/tools/test_dates_for_sqlite.py`.
+
+### BB-948: Two refused questions sent each other's way
+
+- Symptom: For weights such as `1.250 kg` and `800 g`, `to_number(weight, 'kg')` was refused with the advice to write `to_number(weight, '.')`.
+  That one was refused with the advice to write the first.
+- Root cause: The second value was either the sign before the decimals or the unit, and such a column needs both.
+- Fix: `to_number` takes both, in any order, and the advice of each message has what the question already said.
+- Avoid: Put the advice of a message through the same check.
+- Locked by: `test_the_advice_about_an_unclear_weight_leads_to_the_answer`, `test_the_sign_and_the_unit_can_have_any_order`, and `test_two_values_of_one_kind_are_refused` in `tests/unit/tools/test_units_in_questions.py`.
+
+### BB-949: There seemed to be no fare in dollars
+
+- Symptom: `WHERE unit_of(fare) = 'USD'` found nothing in a file full of `100 USD`.
+- Root cause: `unit_of` gives one name for each unit, here `$`, and only the answer to another question showed that.
+- Fix: If a question compares `unit_of` with another name of a unit that the amounts have, it's sent back with the right one.
+  A unit that no amount has is still answered with nothing.
+- Avoid: Where a function gives one of several names, accept or correct the others.
+- Locked by: `test_another_name_of_a_unit_is_corrected`, `test_the_name_is_corrected_before_the_sum`, and `test_a_unit_that_no_amount_has_is_answered` in `tests/unit/tools/test_units_in_questions.py`.
+
+### BB-950: Prices with a sign and a code weren't amounts
+
+- Symptom: `$950.00 USD` came before `$1,200.50 USD` in a list by price, and a sum left out both.
+- Root cause: The text beside a number was looked up as a whole, and no currency is called `$USD`.
+- Fix: A sign and a code are read as one currency if they go together.
+  The code decides which dollar it is, and `$5 EUR` stays a text.
+- Avoid: Try each form of an amount that shops and banks export, not only the short ones.
+- Locked by: `test_a_price_can_have_a_sign_and_a_code` and `test_the_code_says_which_dollar_it_is` in `tests/unit/tools/test_units_in_questions.py`.
+
+### BB-951: A total with a given exchange rate was refused
+
+- Symptom: With a rate from the user, `SUM(to_number(fare) * CASE WHEN unit_of(fare) = '€' THEN 1.1 ELSE 1 END)` was refused, because euros and dollars can't be added up.
+- Root cause: The check looked at the units of the amounts in a sum, and not at what the question did with them.
+- Fix: It compares each value with its amount.
+  If the question names a unit and each unit has its own constant factor, the sum is a conversion.
+- Avoid: For each refusal, write down a question that is right and looks almost the same.
+- Locked by: `test_a_sum_with_a_given_rate_is_answered`, `test_a_table_of_rates_is_a_conversion`, and `test_a_sum_without_a_rate_for_each_currency_is_refused` in `tests/unit/tools/test_units_in_questions.py`.

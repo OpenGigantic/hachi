@@ -35,6 +35,10 @@ _NO_MODIFIER = (
     "{text!r} isn't a modifier that {function}(...) knows, so it gives no value for any date. "
     "Leave it out. For another form of the date, use strftime('%d.%m.%Y', ...)."
 )
+_OTHER_NAME = (
+    "unit_of(...) gives {name!r} for these amounts, so {text!r} is none of its values. Write "
+    "{name!r} there."
+)
 _TAKES_MODIFIERS = frozenset({"date", "time", "datetime", "julianday", "unixepoch"})
 _IN_PLACE_OF_A_CAST = {"DATE": "date(to_date(...))", "TIME": "time(to_date(...))"}
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
@@ -64,6 +68,7 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     columns = [column for table in finding.used_tables for column in table.columns]
     reads_lines = LINES in finding.used_line_tables and finding.tables
     mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
+    mistake = mistake or _find_other_unit(finding)
     mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
     mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
     mistake = mistake or find_cut_clock(finding.sql, columns)
@@ -86,6 +91,15 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
                 conversion += " for numbers and amounts, or CAST(... AS TEXT) for codes,"
             message = _MIXED_KINDS.replace("{conversion}", conversion)
             return message.replace("{column}", quote(mixed.column))
+    return ""
+
+
+def _find_other_unit(finding: Finding) -> str:
+    """Return what to change if a unit is compared with a name that ``unit_of`` doesn't give."""
+    for each in read_quoted_texts(finding.sql):
+        name = finding.amounts.find_name(each.text) if each.function == "unit_of" else ""
+        if name and name != each.text:
+            return _OTHER_NAME.format(name=name, text=each.text)
     return ""
 
 
