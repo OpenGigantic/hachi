@@ -57,7 +57,9 @@ MIXED_COLUMNS = (
 )
 
 _IN_QUOTES = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\""
-_SORTS_UP = re.compile(r"\border\s+by\s+to_number\([^()]*\)(?!\s*(?:desc|nulls)\b)", re.IGNORECASE)
+_SORTS_UP = re.compile(
+    r"\border\s+by\s+to_(?:number|date)\([^()]*\)(?!\s*(?:desc|nulls)\b)", re.IGNORECASE
+)
 _KEEPS_WORDS = re.compile(
     r"\b(?:coalesce|ifnull)\s*\(\s*to_number\s*\(([^(),]+)\)\s*,\s*\1\s*\)", re.IGNORECASE
 )

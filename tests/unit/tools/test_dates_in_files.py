@@ -163,6 +163,22 @@ def test_a_date_in_another_form_beside_to_date_is_refused(ask: Ask) -> None:
     assert "so write '2026-02-15' instead of '2/15/2026'." in answer
 
 
+def test_a_date_beside_to_date_is_checked_if_most_cells_have_none(ask: Ask) -> None:
+    """All dates were after 13.12.2025, because 2 is above 1."""
+    text = "v,due\n1,TBD\n2,TBD\n4,15.11.2025\n8,19.12.2025\n16,TBD\n"
+    answer = ask(text, "SELECT SUM(v) FROM data WHERE to_date(due) >= '13.12.2025'")
+    assert "write '2025-12-13' instead of '13.12.2025'." in answer
+
+
+def test_the_texts_without_a_date_come_first_with_a_remark(ask: Ask) -> None:
+    """The oldest bill isn't the one whose date is still open."""
+    text = "id,due\n1,28.02.2026\n2,TBD\n3,01.02.2026\n"
+    answer = ask(text, "SELECT id FROM data ORDER BY to_date(due) LIMIT 1")
+    assert answer.endswith("ORDER BY puts them first. Write NULLS LAST behind it.")
+    last = ask(text, "SELECT id FROM data ORDER BY to_date(due) NULLS LAST LIMIT 1")
+    assert last == "3 / to_date found no date in 'TBD'."
+
+
 def test_a_function_of_another_database_is_told_apart(ask: Ask) -> None:
     """A chat ran out of tokens after ``no such function: strptime``."""
     sql = "SELECT strftime('%Y-%m-%d', strptime(date, '%d %b %Y')) FROM data"

@@ -40,6 +40,7 @@ _NO_DATE_FIRST = (
 )
 _READS_DATES = frozenset({"to_date", "strftime", "date", "time", "datetime", "julianday"})
 _TAKES_THE_LAST = re.compile(r"\border\s+by\b.*\bdesc\b.*\blimit\b", re.IGNORECASE | re.DOTALL)
+_CALLS_TO_DATE = re.compile(r"\bto_date\s*\(", re.IGNORECASE)
 _IS_RANDOM = re.compile(r"\brandom(?:blob)?\s*\(", re.IGNORECASE)
 _READ_BY_FORM = re.compile(r"\bto_date\s*\(\s*(?:[^(),]|\"[^\"]*\")+,\s*'([^']*)'", re.IGNORECASE)
 
@@ -91,7 +92,14 @@ def _find_date_columns(finding: Finding, *, is_open: bool) -> tuple[list[Column]
     """
     compares_all = bool(COMPARES_ALL.search(finding.sql))
     tables = finding.tables if compares_all else finding.used_tables
-    dated = [column for table in tables for column in table.columns if column.is_date]
+    # A question that calls to_date says itself that there are dates, even if most cells have none.
+    says_so = is_open and bool(_CALLS_TO_DATE.search(finding.sql))
+    dated = [
+        column
+        for table in tables
+        for column in table.columns
+        if column.is_date or (says_so and not column.dates.is_empty)
+    ]
     is_open = is_open or bool(_TAKES_THE_LAST.search(finding.sql))
     dated = [column for column in dated if column.dates.example or is_open]
     uses = find_uses(finding.sql, find_meanings(finding, dated), _READS_DATES)
