@@ -10,7 +10,7 @@ import re
 from typing import TYPE_CHECKING
 
 from hachi.tools._file_table import show_name
-from hachi.tools._parts_of_amounts import convert_clock
+from hachi.tools._parts_of_amounts import convert_clock, seems_a_clock
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -119,7 +119,8 @@ def find_number_in_quotes(sql: str, reader: AmountReader) -> str:
         number = reader.find_number(text) if number is None else number
         if number is not None:
             function = found["first"] or found["last"]
-            if len(shown := f"{number:.15g}") < _LONGEST_NUMBER:
+            shown = f"{number:.15g}"
+            if len(shown) < _LONGEST_NUMBER and not (":" in text and seems_a_clock(shown)):
                 return _IN_QUOTES.format(function=function, number=shown, text=text)
             form = f", '{way[1]}'" if way else ""
             better = f"to_number('{text}'{form})"  # 9.66666666666667 isn't what 9:40 gives.

@@ -10744,3 +10744,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The sums of all groups are compared, unless the question also reads the cells themselves, as with `unit_of(Duration)`.
 - Avoid: If a check is repaired, look at what it refused for the wrong reason, and at who refuses it now.
 - Locked by: `tests/unit/tools/test_groups_in_two_units.py`.
+
+### BB-1014: The advice for nine past ten was a quarter past ten
+
+- Symptom: For `"From" <= 10.09`, the tool said to write 10.15, which is this time in hours.
+  Then it took 10.15 for a time as well, and said to write 10.25.
+- Root cause: A number beside times counts as one of them if its last two digits can be minutes.
+  The hours in the advice can look like that too, for example 10.15, 11.05, and 9.45.
+- Fix: For such a time, the advice is `to_number('10:09', 'h:mm')`, which can't be read in two ways.
+- Avoid: Ask the question again with the advice in it, for every value that the advice can have.
+- Locked by: `tests/unit/tools/test_advice_for_times.py`.

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from hachi.tools._amount_conditions import write_pattern
 from hachi.tools._column_uses import find_meanings
 from hachi.tools._file_table import show_name
-from hachi.tools._parts_of_amounts import HOURS_FIRST, convert_clock
+from hachi.tools._parts_of_amounts import HOURS_FIRST, convert_clock, seems_a_clock
 from hachi.tools._quoted_texts import read_quoted_texts
 from hachi.tools._second_answer import IS_RANDOM, are_same, copy_table, copy_the_rest
 
@@ -50,7 +50,6 @@ _IS_NO_NUMBER = (
 )
 _LIKE, _TEXT, _TEXT_ONLY = "_like_the_cells", "_as_in_the_file", "_as_a_text_in_the_file"
 _WITH_COLON = "_with_a_colon"
-_PARTS_OF_AN_HOUR = frozenset(("00", "25", "50", "75"))  # 7.50 can be meant in hours.
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _KEYWORDS = (
     "all and as between by case distinct else except exists from glob group having in "  # noqa: SIM905
@@ -389,7 +388,7 @@ class _Times:
             if isinstance(mark.cell, str):
                 self._note(_HAS_ITS_FORM, column, time=written, better=like_the_cells)
             return clock
-        if minutes in _PARTS_OF_AN_HOUR:
+        if not seems_a_clock(written):
             return number
         other = f", or {like_the_cells} beside the column" if mark else ""
         self._note(_IS_IN_HOURS, column, time=written, other=other, **_write_hours(clock))
@@ -442,7 +441,8 @@ def _write_hours(clock: float) -> dict[str, str]:
     """Return a time as hours, and what a question has to write for exactly these."""
     hours, minutes = f"{clock:.6g}", round(clock * 60)
     exact = f"to_number('{minutes // 60}:{minutes % 60:02}', 'h:mm')"
-    return {"hours": hours, "number": hours if float(hours) == clock else exact}
+    is_exact = float(hours) == clock and not seems_a_clock(hours)  # 10:09 is 10.15 hours.
+    return {"hours": hours, "number": hours if is_exact else exact}
 
 
 def _write_question(sql: str) -> str:

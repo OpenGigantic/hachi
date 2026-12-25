@@ -32,6 +32,7 @@ _PART = re.compile(r"([0-9]{1,9}(?:\.[0-9]{1,6})?)\s?([^\W\d_]+)")
 _PARTS = re.compile(rf"(?P<minus>[-\u2212]?)(?P<parts>{_PART.pattern}(?:,?\s?{_PART.pattern})+)")
 _RATIO = re.compile(r"[0-9]+:[0-9]+")
 _HOURS_OF_HALF_A_DAY = 12
+_PARTS_OF_AN_HOUR = frozenset({"00", "25", "50", "75"})
 HOURS_FIRST = "h:mm"
 MINUTES_FIRST = "m:ss"
 _TAKES_PARTS = re.compile(r"\bsplit_part\s*\(\s*([^(),]+?)\s*,\s*':'", re.IGNORECASE)
@@ -80,6 +81,16 @@ def convert_clock(cell: str, form: str) -> float | None:
     if whole is None or whole.unit:
         return None
     return whole.number * (1 if whole.is_open or form == HOURS_FIRST else 60)
+
+
+def seems_a_clock(number: str) -> bool:
+    """Return whether a number beside times, such as ``10.15``, is more likely one of them.
+
+    With 7.5 or 7.50, hours can be meant.
+    """
+    minutes = number.partition(".")[2]
+    is_minutes = len(minutes) == len("30") and minutes < "60"
+    return is_minutes and minutes not in _PARTS_OF_AN_HOUR
 
 
 def describe_clock(name: str, cell: str) -> str:
