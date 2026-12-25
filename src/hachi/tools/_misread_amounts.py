@@ -26,8 +26,12 @@ _TELLS_APART = re.compile(
 _TEXTS_TO_LOOK_FOR = re.compile(
     r"(?:\b(?:like|glob)\b|[=<>]|\bin\s*\(|\binstr\s*\([^()]*,)\s*'([^']*)'", re.IGNORECASE
 )
-_UNIT_IN_A_CONDITION = re.compile(
-    r"(?:\b(?:where|and|or|on|when|case|having)|\biif\s*\()\s*\(?\s*unit_of\s*\(", re.IGNORECASE
+_SORTS_OUT_UNITS = re.compile(
+    r"(?:\bwhen|\bcase|\biif\s*\(|\bfilter\s*\(\s*where)\s*\(?\s*unit_of\s*\(", re.IGNORECASE
+)
+_UNITS_ASKED_FOR = re.compile(
+    r"\bunit_of\s*\([^()]*\)\s*(?:==?|\bis\b|\blike\b|\bin\s*\()\s*((?:'[^']*'[\s,]*)+)",
+    re.IGNORECASE,
 )
 _NEW_NAME_OF_A_UNIT = re.compile(
     r"\bunit_of\s*\([^()]*\)\s*(?:as\s+)?(?!from\b)(\w+)", re.IGNORECASE
@@ -86,12 +90,14 @@ def tells_units_apart(sql: str, units: Collection[Unit]) -> bool:
 def keeps_units_apart(sql: str) -> bool:
     """Return whether a question sees itself to the units of the amounts, with ``unit_of``.
 
-    It names the unit in a condition, groups or sorts by it, or only shows it in each row.
+    It asks for one of them, groups or sorts by it, or only shows it in each row. A sum over
+    several is found by :func:`~hachi.tools._unit_sums.find_mixed_sum`.
     """
     if "unit_of" not in sql.lower():
         return False
     names = ["unit_of", *_NEW_NAME_OF_A_UNIT.findall(sql)]
     is_named = re.compile(rf"\b(?:{'|'.join(names)})\b", re.IGNORECASE)
-    if _UNIT_IN_A_CONDITION.search(sql) or not _SUMS_UP.search(sql):
+    if _SORTS_OUT_UNITS.search(sql) or not _SUMS_UP.search(sql):
         return True
-    return any(is_named.search(part) for part in _GROUPS_OR_SORTS.findall(sql))
+    asked = {text for part in _UNITS_ASKED_FOR.findall(sql) for text in re.findall("'[^']*'", part)}
+    return len(asked) == 1 or any(is_named.search(part) for part in _GROUPS_OR_SORTS.findall(sql))

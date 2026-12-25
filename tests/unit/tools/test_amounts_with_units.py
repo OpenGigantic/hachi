@@ -59,7 +59,6 @@ def test_units_of_the_same_kind_are_converted(ask: Ask, table: str) -> None:
         "SELECT SUM(to_number(weight)) FROM data",
         "SELECT item FROM data ORDER BY to_number(weight) DESC LIMIT 1",
         "SELECT SUM(to_number(weight)) FROM data WHERE weight LIKE '%g'",
-        "SELECT split_part(weight, ' ', 2) AS u, SUM(to_number(weight)) FROM data GROUP BY u",
         "SELECT COUNT(*) FROM data WHERE weight > 100",
     ],
 )
@@ -68,6 +67,77 @@ def test_different_units_are_not_added_up(ask: Ask, table: str, sql: str) -> Non
 
     assert refused.startswith("Error: weight has amounts in g and kg.")
     assert "Use to_number(weight, 'kg'), which converts all of them" in refused
+
+
+_THREE_CURRENCIES = "region,amount\nN,€1200.00\nN,$500.00\nS,£300.00\nS,€2480.00\nS,$90.00\n"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(to_number(amount)) AS total_dollar_euro FROM data"
+        " WHERE unit_of(amount) = '$' OR unit_of(amount) = '€'",
+        "SELECT SUM(to_number(amount)) FROM data WHERE unit_of(amount) IN ('$', '€')",
+        "SELECT SUM(to_number(amount)) FROM data WHERE unit_of(amount) <> '$'",
+        "SELECT MAX(to_number(amount)) FROM data WHERE unit_of(amount) IS NOT NULL",
+        "SELECT region, SUM(to_number(amount)) AS total, unit_of(amount) AS unit FROM data"
+        " GROUP BY region ORDER BY unit, total DESC",
+        "SELECT region, SUM(CASE WHEN unit_of(amount) <> '$' THEN to_number(amount) END)"
+        " FROM data GROUP BY region",
+        "SELECT SUM(to_number(amount)) OVER (PARTITION BY region), unit_of(amount) FROM data"
+        " ORDER BY unit_of(amount)",
+        "SELECT SUM(n) FROM (SELECT to_number(amount) AS n FROM data"
+        " WHERE unit_of(amount) IN ('$', '€'))",
+    ],
+)
+def test_unit_of_does_not_allow_adding_up_two_currencies(ask: Ask, sql: str) -> None:
+    """BB-900: a question with unit_of anywhere was trusted, and dollars and euros added up."""
+    refused = ask(_THREE_CURRENCIES, sql)
+
+    assert refused.startswith("Error: amount has amounts in $ and £ and €")
+
+
+@pytest.mark.parametrize(
+    ("sql", "answer"),
+    [
+        (
+            "SELECT unit_of(amount), AVG(to_number(amount)) FROM data GROUP BY 1 ORDER BY 2",
+            "$ | 295 / £ | 300 / € | 1840",
+        ),
+        (
+            "SELECT SUM(CASE WHEN amount LIKE '€%' THEN to_number(amount) END),"
+            " SUM(CASE WHEN amount LIKE '$%' THEN to_number(amount) END) FROM data",
+            "3680 | 590",
+        ),
+        (
+            "SELECT SUM(to_number(amount)) FILTER (WHERE unit_of(amount) = '$') FROM data",
+            "590",
+        ),
+        (
+            "SELECT region, unit_of(amount) AS u, SUM(to_number(amount)) AS total FROM data"
+            " WHERE unit_of(amount) <> '£' GROUP BY region, u ORDER BY total",
+            "S | $ | 90 / N | $ | 500 / N | € | 1200 / S | € | 2480",
+        ),
+        (
+            "SELECT DISTINCT unit_of(amount) AS u, SUM(to_number(amount))"
+            " OVER (PARTITION BY unit_of(amount)) AS total FROM data ORDER BY total",
+            "£ | 300 / $ | 590 / € | 3680",
+        ),
+        (
+            "SELECT SUM(to_number(amount)) FROM data WHERE unit_of(amount) = '€' AND region = 'S'",
+            "2480",
+        ),
+    ],
+)
+def test_sums_of_one_currency_each_are_answered(ask: Ask, sql: str, answer: str) -> None:
+    assert ask(_THREE_CURRENCIES, sql) == answer
+
+
+def test_units_can_be_kept_apart_by_a_part_of_the_text(ask: Ask) -> None:
+    by_part = "SELECT split_part(weight, ' ', 2) AS u, SUM(to_number(weight)) FROM data GROUP BY u"
+
+    assert ask(_MIXED, by_part) == "g | 500 / kg | 3.5"
+    assert ask(_TIGHT, by_part).startswith("Error: weight has amounts in g and kg.")
 
 
 def test_units_that_a_question_removes_itself_are_not_added_up(ask: Ask) -> None:

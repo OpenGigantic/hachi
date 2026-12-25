@@ -26,6 +26,7 @@ from hachi.tools._file_table import (
 from hachi.tools._line_questions import find_split_table, find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
 from hachi.tools._second_answer import find_lost_values
+from hachi.tools._unit_sums import find_mixed_sum, only_adds_up
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
@@ -253,6 +254,7 @@ def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     reads_lines = _LINES in finding.used_line_tables and finding.tables
     mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
     mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
+    mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
     if mistake := mistake or find_wrong_amounts(db, finding.sql, columns, finding.amounts):
         return mistake
     code = _NOT_NAMES.sub("''", finding.sql)
@@ -421,7 +423,7 @@ class _Desk:
         Returns:
             The rows, the question with the names of files in quotes, and the tables that it reads.
         """
-        self.amounts.keeps_units_apart = keeps_units_apart(sql)
+        self.amounts.keeps_units_apart = keeps_units_apart(sql) or only_adds_up(sql)
         self.amounts.quoted = frozenset(_QUOTED.findall(sql))
         tried: set[str] = set()
         while True:

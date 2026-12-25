@@ -9448,3 +9448,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   Of 66 pairs about different things, 4 count as copies (37 before), and these do say the same.
 - Avoid: A rule that deletes and one that only shows need different limits.
 - Locked by: `test_a_fact_about_something_else_is_no_copy`, `test_the_same_words_in_another_order_are_noticed`, and `test_the_same_words_from_another_message_are_named_in_any_order`.
+
+### BB-900: A question that named the unit anywhere could add up two currencies
+
+- Symptom: `SELECT SUM(to_number(amount)) ... WHERE unit_of(amount) = '$' OR unit_of(amount) = '€'` gave one sum of dollars and euros.
+  So did `<> '$'` with three currencies, and a total by region that was only sorted by the unit.
+- Root cause: Whether a question keeps units apart was guessed from its words, and any condition with `unit_of` counted.
+- Fix: `_unit_sums.py` runs the question once more, and each sum notes the units of the amounts that it gets.
+  Two units in one sum are refused, and sums of one unit each are answered, also with `CASE WHEN amount LIKE '€%'` and `GROUP BY 1`.
+- Avoid: What a question adds up depends on its rows, so look at the rows and not at the words.
+- Locked by: `test_unit_of_does_not_allow_adding_up_two_currencies`, `test_sums_of_one_currency_each_are_answered`, and `test_units_can_be_kept_apart_by_a_part_of_the_text`.
