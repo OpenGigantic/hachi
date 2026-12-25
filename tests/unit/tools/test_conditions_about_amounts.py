@@ -139,7 +139,7 @@ _CUT = "CAST(REPLACE(SUBSTR(amount, 1, LENGTH(amount) - {}), ',', '') AS REAL)"
 
 def test_an_amount_does_not_lose_a_digit_with_its_unit(ask: Ask) -> None:
     """BB-889: a model cut " CR" off with four characters, so 695.28 became 695.2."""
-    table = 'text,amount\nSalary,695.28 CR\nRent,"1,200.50 DR"\n'
+    table = 'text,amount\nSalary,"1,200.50 CR"\nGift,695.28 CR\n'
 
     refused = ask(table, f"SELECT SUM({_CUT.format(4)}) FROM data")
 
