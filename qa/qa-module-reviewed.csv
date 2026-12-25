@@ -669,3 +669,4 @@ tests/unit/tools/test_words_among_numbers.py,Files & Workspace
 tests/unit/tools/test_questions_about_lines.py,Files & Workspace
 tests/unit/tools/test_refused_file_commands.py,Files & Workspace
 tests/unit/tools/test_forgetting_messages.py,Files & Workspace
+tests/unit/core/storage/test_word_forms.py,Memory & Context

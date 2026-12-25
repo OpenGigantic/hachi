@@ -58,8 +58,6 @@ if TYPE_CHECKING:
     from hachi.core.storage._full_text import (
         FTS_TOKENIZER,
         find_excerpt,
-        find_words,
-        holds_most,
         match_any_word,
         read_words,
         split_unspaced,
@@ -67,6 +65,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.storage._live_marks import LiveMarks
     from hachi.core.storage._migrations import apply_migrations
+    from hachi.core.storage._word_forms import find_words, holds_most
 
 _EXPORTS = {
     "ChecksumError": "_atomic_io",
@@ -106,8 +105,8 @@ _EXPORTS = {
     "find_extractor": "_files",
     "FTS_TOKENIZER": "_full_text",
     "find_excerpt": "_full_text",
-    "find_words": "_full_text",
-    "holds_most": "_full_text",
+    "find_words": "_word_forms",
+    "holds_most": "_word_forms",
     "match_any_word": "_full_text",
     "read_words": "_full_text",
     "split_unspaced": "_full_text",

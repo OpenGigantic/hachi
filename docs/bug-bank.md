@@ -9424,3 +9424,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   An ID that is gone or mistyped changes nothing, and words get a list of the facts and messages that have them.
 - Avoid: Find loosely and delete strictly: what a rule finds has to be shown before it goes.
 - Locked by: `test_a_fact_that_is_gone_already_takes_no_other_message_with_it`, `test_a_fact_under_a_wrong_file_is_named`, `test_words_change_nothing_and_list_what_they_could_mean`, `test_a_reminder_is_not_looked_for_in_the_messages_about_it`, `test_the_text_of_other_people_is_marked`, and `test_words_find_the_messages_that_have_most_of_them`.
+
+### BB-898: Words were compared by their letters anywhere in a text
+
+- Symptom: After "User's door code is 7781" was forgotten, "是7781です" was still recalled, and so was "Mein Türcode ist 7781".
+  An order number with the same first four digits as a locker code counted as the locker code.
+- Root cause: `find_words` searched the text for the start of each word.
+  The fix of BB-875 then asked for a gap before short words, which scripts without spaces, the Arabic article, and German compounds don't have.
+- Fix: `_word_forms.py` splits both texts into words, compares numbers as a whole, and knows the common English endings.
+  The last part of a compound counts only in a text that looks German, Dutch, or Scandinavian.
+  Of 71 pairs that should match, 59 do (23 before), and of 91 that shouldn't, 33 are kept apart (16 before).
+- Avoid: Test a rule about words with other scripts and with long numbers, and measure both kinds of errors.
+- Locked by: `test_a_word_is_found_in_every_script_and_form`, `test_a_word_that_only_looks_alike_is_not_found`, and `test_a_number_in_groups_is_found_written_as_one`.

@@ -12,7 +12,7 @@ from collections import Counter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Iterator
+    from collections.abc import Iterator
 
 # Words in any script, with English word endings removed. The `unicode61` default leaves
 # out combining marks, which breaks a word at each vowel sign in Hindi, Tamil, and others.
@@ -39,9 +39,7 @@ _LETTERS_IN_PIECE = 3
 _MAX_TERMS = 64
 
 _LEAST_LETTERS = 4  # What is left of a word when its other forms are looked for.
-_LEAST_LETTERS_INSIDE = 6  # Those of a word that is also looked for inside other words.
 
-_LEAST_SHARE = 0.6  # Of the words of a query, for a text that is about the same.
 
 # Words too common to tell texts apart. A query made only of these finds nothing.
 _STOPWORDS = frozenset(
@@ -160,40 +158,17 @@ def read_words(text: str) -> list[str]:
 
     Text without spaces becomes the pieces that :func:`split_unspaced` stores.
     """
-    terms = dict.fromkeys(term for word in _words(text) for term in _split_word(word))
-    return [term for term in terms if term not in _STOPWORDS]
+    return [term for term in dict.fromkeys(split_words(text)) if term not in _STOPWORDS]
 
 
-def find_words(text: str, words: Iterable[str]) -> list[str]:
-    """Return those of *words* that *text* holds, also in another form.
-
-    Args:
-        text: The text to look in.
-        words: Lowercase words, as :func:`read_words` returns them.
-    """
-    lowered = text.lower()
-    return [word for word in words if _holds(lowered, word)]
+def split_words(text: str) -> list[str]:
+    """Return the lowercase words of *text* in order, those without spaces as pieces."""
+    return [part for word in _words(text) for part in _split_word(word)]
 
 
-def holds_most(text: str, words: Collection[str]) -> bool:
-    """Return whether *text* has at least three of five of *words*, also in another form."""
-    return bool(words) and len(find_words(text, words)) >= _LEAST_SHARE * len(words)
-
-
-def _holds(text: str, word: str) -> bool:
-    """Return whether a lowercase text has a form of *word*.
-
-    A long word also counts inside another one, such as "allergy" in the German "Nussallergie".
-    A short one doesn't, because "cat" is in "vacation" (BB-875).
-    """
-    if _UNSPACED.search(word):
-        return word in text
-    if len(word) >= _LEAST_LETTERS_INSIDE and word[: max(5, len(word) - 3)] in text:
-        return True
-    is_whole = len(word) < _LEAST_LETTERS or word.isdigit()
-    ending = r"(?:e?s)?(?![^\W_])" if is_whole else ""
-    start = re.escape(word if is_whole else _stem(word))
-    return bool(re.search(rf"(?<![^\W_]){start}{ending}", text))
+def is_unspaced(word: str) -> bool:
+    """Return whether a word is in a script that has no spaces between words."""
+    return bool(_UNSPACED.search(word))
 
 
 def _stem(word: str) -> str:
