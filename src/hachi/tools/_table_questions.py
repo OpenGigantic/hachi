@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 import sys
@@ -44,6 +45,8 @@ if TYPE_CHECKING:
     FindOther = Callable[[str], "Source | None"]
     Limit = Callable[[], object]
     Check = Callable[[sqlite3.Connection, sqlite3.Connection, "Finding", Limit], str]
+
+logger = logging.getLogger(__name__)
 
 MOST_SECONDS = 20.0
 _SECONDS_FOR_A_CHECK = 3.0
@@ -422,7 +425,10 @@ class _Desk:
         return next(filter(None, (self._compare(finding, find) for find in CHECKS)), "")
 
     def _compare(self, finding: Finding, find: Check) -> str:
-        """Return what one of the checks finds, or nothing if it takes too long."""
+        """Return what one of the checks finds, or nothing if it takes too long.
+
+        A check can change the question, so SQLite may not run it, although it runs the question.
+        """
         with closing(sqlite3.connect(":memory:", isolation_level=None)) as other:
             desk = _Desk(other, amounts=self.amounts, dates=self.dates)
 
@@ -434,7 +440,7 @@ class _Desk:
                 return find(self.db, other, finding, _begin)
             except sqlite3.OperationalError as exc:
                 if "interrupted" not in str(exc):
-                    raise
+                    logger.warning("%s couldn't check a question: %s", find.__name__, exc)
                 return ""  # Too much work for a check. The question itself can be a quick one.
             finally:
                 _stop_after(MOST_SECONDS, self.db)

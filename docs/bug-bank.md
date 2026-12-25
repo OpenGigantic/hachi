@@ -10419,3 +10419,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: If a test only fails in a long run, measure what grows during the run before you explain it.
   Two explanations of this one were wrong, and a fix for the second one would have changed nothing.
 - Locked by: `test_a_warning_does_not_keep_a_database_open` in `tests/test_unclosed_databases.py`.
+
+### BB-986: The best sale of each region was an SQL error
+
+- Symptom: `SELECT t.region, t.seller FROM (SELECT *, ROW_NUMBER() OVER (...) AS rn FROM data) t WHERE t.rn = 1` gave `near "ee_truth": syntax error`, although SQLite runs it.
+  Of 4,480 ordinary questions about clean files, 194 failed like this.
+- Root cause: The check for texts such as `TRUE` (BB-976) puts a function around each name that is compared with 1.
+  It found `t.rn`, and `rn` in it once more, and wrote one function into the other.
+  An SQL error of a check reached the user as if it were one of the question.
+- Fix: `_find_uses` returns a name only once, with that of its table.
+  A check that SQLite can't run finds nothing, and Hachi logs a warning.
+- Avoid: A question that has run is never at fault for what a check makes of it.
+  Try a new check on many questions that are right, on files without any mistake.
+- Locked by: `tests/unit/tools/test_answers_despite_checks.py`.

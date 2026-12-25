@@ -97,7 +97,7 @@ def find_hidden_truth_value(
 
 
 def _find_uses(name: str, code: str) -> list[tuple[int, int]]:
-    """Return where a name stands for a truth value."""
+    """Return where a name stands for a truth value, with the name of its table before it."""
     pattern = write_pattern(name)
     uses = f"(?=({'|'.join((_IS_TRUE, _IS_ONE, _IS_BARE)).replace('{name}', pattern)}))"
     found = {
@@ -105,7 +105,9 @@ def _find_uses(name: str, code: str) -> list[tuple[int, int]]:
         for use in re.finditer(uses, code, re.IGNORECASE)
         for each in re.compile(pattern).finditer(code, *use.span(1))
     }
-    return sorted(found)
+    # ``t.paid`` is found from its beginning, and ``paid`` in it once more.
+    ends = {end: min(start for start, last in found if last == end) for _, end in found}
+    return sorted((start, end) for end, start in ends.items())
 
 
 def _see_texts(
