@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 from hachi.cli.first_run import _apply_quick_setup_if_needed
 from hachi.cli.frontend_build import _checkout_root
 from hachi.cli.main import app
-from hachi.core.config import MemorySettings
+from hachi.core.config import MemorySettings, RuntimeSettings
 from hachi.core.memory import describe_backend
 
 runner = CliRunner()
@@ -788,6 +788,67 @@ def test_doctor_json_is_parseable(monkeypatch, tmp_path: Path) -> None:
     # sqlite is the default; a Python that can't load SQLite extensions falls back to
     # keyword-only memory, and doctor names the backend in use either way.
     assert payload["memory_backend"] == describe_backend(MemorySettings())
+    assert payload["turn_decision_backend"] == "python"
+
+
+def test_doctor_json_reports_unavailable_native_turn_decision_backend(
+    monkeypatch, tmp_path: Path
+) -> None:
+    config_dir = tmp_path / "config"
+    data_dir = tmp_path / "data"
+    for directory in (config_dir, data_dir):
+        directory.mkdir()
+    settings_toml = config_dir / "settings.toml"
+    settings_toml.write_text(
+        '[provider]\nkind="anthropic"\n\n[runtime]\nturn_decision_backend="native"\n',
+        encoding="utf-8",
+    )
+
+    fake_paths = SimpleNamespace(
+        config_dir=config_dir,
+        data_dir=data_dir,
+        state_dir=tmp_path / "state",
+        global_config_toml=settings_toml,
+        skills_dir=data_dir / "skills",
+    )
+    fake_config = SimpleNamespace(
+        provider=SimpleNamespace(kind="anthropic", model="claude-haiku-4-5", api_key_env=None),
+        permissions=SimpleNamespace(tier="guided"),
+        memory=MemorySettings(),
+        runtime=RuntimeSettings(turn_decision_backend="native"),
+    )
+
+    class FakeOnboardingService:
+        def __init__(self, paths) -> None:
+            self.paths = paths
+
+        def needs_setup(self) -> bool:
+            return False
+
+        def validate_provider(self, *, kind, api_key_env=None):
+            return (True, "ok")
+
+        def detect_environment(self) -> dict[str, bool]:
+            return {"anthropic_env": True}
+
+    class FakeSecretStore:
+        def healthcheck(self) -> dict[str, str]:
+            return {"backend": "memory", "status": "ok"}
+
+    monkeypatch.setattr("hachi.cli.commands.diagnostics.get_hachi_paths", lambda: fake_paths)
+    monkeypatch.setattr("hachi.cli.commands.diagnostics.load_effective_config", lambda: fake_config)
+    monkeypatch.setattr("hachi.cli.commands.diagnostics.OnboardingService", FakeOnboardingService)
+    monkeypatch.setattr(
+        "hachi.cli.commands.diagnostics.create_default_secret_store",
+        lambda paths=None: FakeSecretStore(),
+    )
+    monkeypatch.setitem(sys.modules, "hachi_native", None)
+
+    result = runner.invoke(app, ["doctor", "--json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["turn_decision_backend"].startswith("native")
+    assert "unavailable" in payload["turn_decision_backend"]
 
 
 def test_security_audit_json_reports_findings_and_exit_code(monkeypatch, tmp_path: Path) -> None:

@@ -369,6 +369,18 @@ endpoint = null
 metrics_enabled = false
 
 # ---------------------------------------------------------------------------
+# [runtime]: turn-decision backend selection
+# ---------------------------------------------------------------------------
+# [runtime]
+# type: str, default: "python"
+# effect: selects the turn-decision backend after each model response.
+# choices: "python" | "native"
+# "python" is the default pure-Python implementation.
+# "native" requires the optional hachi-og-native wheel.
+# env: HACHI_TURN_DECISION_BACKEND overrides this value.
+# turn_decision_backend = "python"
+
+# ---------------------------------------------------------------------------
 # [channels]: inbound messaging channels
 # ---------------------------------------------------------------------------
 [channels.telegram]

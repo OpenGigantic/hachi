@@ -16,6 +16,7 @@ ProviderKind = Literal[
     "ollama",
 ]
 PermissionTier = Literal["sandbox", "guided", "unrestricted"]
+TurnDecisionBackend = Literal["python", "native"]
 
 
 class ConfigMeta(BaseModel):
@@ -461,6 +462,20 @@ class LocaleSettings(BaseModel):
     timezone: str | None = None
 
 
+class RuntimeSettings(BaseModel):
+    """Optional ``[runtime]`` config section for engine backend selection."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    turn_decision_backend: str = "python"
+
+    @field_validator("turn_decision_backend", mode="before")
+    @classmethod
+    def _normalize_turn_decision_backend(cls, value: object) -> object:
+        """Normalize case and surrounding whitespace before resolution."""
+        return value.strip().lower() if isinstance(value, str) else value
+
+
 class ResolvedConfig(BaseModel):
     """The whole configuration after files, defaults, and environment are combined."""
 
@@ -495,6 +510,8 @@ class ResolvedConfig(BaseModel):
     files: FileSettings = Field(default_factory=FileSettings)
     # Optional [retention] section; absent = conservative defaults (see RetentionSettings).
     retention: RetentionSettings = Field(default_factory=RetentionSettings)
+    # Optional [runtime] section; absent = pure-Python turn-decision backend.
+    runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
     # [mcp_servers.<name>] sections: Model Context Protocol servers registered via the
     # UI/CLI. Kept as raw dicts (parsed by MCPServerConfig.from_toml_entry at boot) so the
     # section survives model_dump(). Without this field the section would be silently

@@ -43,7 +43,7 @@ import logging
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 
-from hachi.core.agent import ExecutionLoop, SubAgentMemory, ToolRegistry
+from hachi.core.agent import ExecutionLoop, SubAgentMemory, ToolRegistry, TurnDecisionRuntime
 from hachi.core.eval.runner import EvalCase, EvalCaseResult, TurnTrajectory, run_case
 from hachi.core.llm import BaseLLMClient, LLMResponse, Message
 
@@ -216,7 +216,11 @@ class ReplayCase:
 # ---------------------------------------------------------------------------
 
 
-def make_replay_turn_fn(rc: ReplayCase) -> Callable[[str], TurnTrajectory]:
+def make_replay_turn_fn(
+    rc: ReplayCase,
+    *,
+    decision_runtime: TurnDecisionRuntime | None = None,
+) -> Callable[[str], TurnTrajectory]:
     """Build a turn_fn that drives a REAL ``ExecutionLoop`` with a scripted LLM.
 
     This is the anti-fake proof: ``ExecutionLoop`` is the production class.
@@ -229,12 +233,15 @@ def make_replay_turn_fn(rc: ReplayCase) -> Callable[[str], TurnTrajectory]:
 
     Args:
         rc: The :class:`ReplayCase` to build a turn_fn for.
+        decision_runtime: Optional turn decision runtime to configure on the loop.
 
     Returns:
         A callable ``(user_input: str) -> TurnTrajectory`` suitable for passing
         to :func:`~hachi.core.eval.runner.run_case`.
     """
-    loop = _build_replay_loop(rc, ScriptedLLMClient(rc.llm_script))
+    loop = _build_replay_loop(
+        rc, ScriptedLLMClient(rc.llm_script), decision_runtime=decision_runtime
+    )
 
     def turn_fn(user_input: str) -> TurnTrajectory:
         return _run_replay_turn(loop, user_input)
@@ -246,17 +253,22 @@ def _build_replay_loop(
     replay: ReplayCase,
     client: ScriptedLLMClient,
     on_event: Callable[[str, Mapping[str, object]], None] | None = None,
+    *,
+    decision_runtime: TurnDecisionRuntime | None = None,
 ) -> ExecutionLoop:
     registry = ToolRegistry()
     for tool in replay.tools:
         registry.register(_tool_schema(tool.name, tool.description), tool.callable)
-    return ExecutionLoop(
+    loop = ExecutionLoop(
         llm_client=client,
         registry=registry,
         memory=SubAgentMemory(),
         base_system_prompt="eval-replay",
         on_event=on_event,
     )
+    if decision_runtime is not None:
+        loop.configure_turn_decision(decision_runtime)
+    return loop
 
 
 def _run_replay_turn(loop: ExecutionLoop, user_input: str) -> TurnTrajectory:
@@ -269,12 +281,17 @@ def _run_replay_turn(loop: ExecutionLoop, user_input: str) -> TurnTrajectory:
         return TurnTrajectory(error=str(exc))
 
 
-def capture_replay_trace(replay: ReplayCase) -> ReplayTrace:
+def capture_replay_trace(
+    replay: ReplayCase,
+    *,
+    decision_runtime: TurnDecisionRuntime | None = None,
+) -> ReplayTrace:
     """Run a fresh scripted turn and capture its observed behavior.
 
     Args:
         replay: Synthetic input, responses, and deterministic local tools.
             Use fixed tool call IDs and keep secrets and live data out of fixtures.
+        decision_runtime: Optional turn decision runtime to configure on the loop.
 
     Returns:
         The ordered model requests and loop events, with the returned output or error.
@@ -285,7 +302,7 @@ def capture_replay_trace(replay: ReplayCase) -> ReplayTrace:
         steps.append(ReplayEvent(name, _canonical_json(dict(payload))))
 
     client = ScriptedLLMClient(replay.llm_script, on_request=steps.append)
-    loop = _build_replay_loop(replay, client, record_event)
+    loop = _build_replay_loop(replay, client, record_event, decision_runtime=decision_runtime)
     try:
         trajectory = _run_replay_turn(loop, replay.case.user_input)
     finally:
@@ -323,7 +340,11 @@ def compare_replay_traces(reference: ReplayTrace, candidate: ReplayTrace) -> tup
 # ---------------------------------------------------------------------------
 
 
-def run_replay_suite(suite: list[ReplayCase]) -> list[EvalCaseResult]:
+def run_replay_suite(
+    suite: list[ReplayCase],
+    *,
+    decision_runtime: TurnDecisionRuntime | None = None,
+) -> list[EvalCaseResult]:
     """Execute every :class:`ReplayCase` in the suite and return results.
 
     This function NEVER reimplements pass/fail logic.  It delegates each case
@@ -333,6 +354,7 @@ def run_replay_suite(suite: list[ReplayCase]) -> list[EvalCaseResult]:
 
     Args:
         suite: Ordered list of :class:`ReplayCase` objects to run.
+        decision_runtime: Optional turn decision runtime to configure on each loop.
 
     Returns:
         A list of :class:`~hachi.core.eval.runner.EvalCaseResult` objects in the
@@ -340,7 +362,7 @@ def run_replay_suite(suite: list[ReplayCase]) -> list[EvalCaseResult]:
     """
     results: list[EvalCaseResult] = []
     for rc in suite:
-        turn_fn = make_replay_turn_fn(rc)
+        turn_fn = make_replay_turn_fn(rc, decision_runtime=decision_runtime)
         result = run_case(rc.case, turn_fn=turn_fn)
         results.append(result)
     return results

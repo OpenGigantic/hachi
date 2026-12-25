@@ -29,8 +29,9 @@ from hachi.core.agent import (
     ToolRegistry,
     TurnContext,
     build_stable_base,
+    resolve_turn_decision_runtime,
 )
-from hachi.core.config import get_hachi_paths, read_env
+from hachi.core.config import get_hachi_paths, load_effective_config, read_env
 from hachi.core.events import (
     BOOT_COMPLETE,
     BOOT_PROGRESS,
@@ -480,6 +481,11 @@ class AgentSession(TurnRewindMixin):
     def resumed_transcript(self) -> list[tuple[str, str]]:
         """User/assistant turns carried over from a resumed session (oldest first)."""
         return list(self._resumed_transcript)
+
+    @property
+    def turn_decision_backend(self) -> str:
+        """Active turn decision backend name for this session."""
+        return self.loop.turn_decision_backend
 
     def _emit_event(self, event_name: str, payload: dict[str, Any] | None = None) -> None:
         self._event_emitter(event_name, payload or {})
@@ -2389,6 +2395,10 @@ def boot_agent(
     Returns:
         An active AgentSession ready to receive user input.
     """
+    _turn_decision_runtime = resolve_turn_decision_runtime(
+        load_effective_config().runtime.turn_decision_backend
+    )
+
     # Enable OpenTelemetry tracing when HACHI_TRACING is set (no-op otherwise).
     configure_from_env()
 
@@ -2992,6 +3002,7 @@ def boot_agent(
         routing_store=getattr(_shared, "routing_store", None),
     )
     loop.configure_ask_before(_ask_before_policy, action_approver)
+    loop.configure_turn_decision(_turn_decision_runtime)
 
     # BB-32: if live MCP servers were present at boot, persist "mcp" as an
     # always-on group so MCP tools are visible to the LLM every turn without

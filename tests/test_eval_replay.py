@@ -25,10 +25,19 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from types import ModuleType
 from typing import Any  # noqa: UP035 (needed for the Any annotation in test helpers)
 
 import pytest
 
+from hachi.core.agent import (
+    ModelResponseAction,
+    TurnDecisionRuntime,
+    choose_model_response_action,
+    default_turn_decision_runtime,
+    resolve_turn_decision_runtime,
+)
+from hachi.core.errors import TurnDecisionError
 from hachi.core.eval import (
     ReplayEvent,
     ReplayModelRequest,
@@ -368,6 +377,83 @@ def test_default_replay_suite_output_contains_paris() -> None:
     results = run_replay_suite(DEFAULT_REPLAY_SUITE)
     paris = next(r for r in results if r.name == "output_contains_smoke")
     assert "Paris" in paris.trajectory.output
+
+
+def test_default_replay_suite_traces_match_between_python_and_native_adapter() -> None:
+    """Every corpus case produces an identical replay trace through the native adapter."""
+    fake_module = ModuleType("hachi_native")
+
+    def _fake_choose(
+        *,
+        has_text: bool,
+        has_tool_calls: bool,
+        stop_reason: str | None,
+    ) -> str:
+        return choose_model_response_action(
+            has_text=has_text,
+            has_tool_calls=has_tool_calls,
+            stop_reason=stop_reason,
+        ).value
+
+    fake_module.__dict__["choose_model_response_action"] = _fake_choose
+
+    python_runtime = default_turn_decision_runtime()
+    native_runtime = resolve_turn_decision_runtime(
+        "native",
+        import_module=lambda _name: fake_module,
+    )
+    assert native_runtime.backend == "native"
+
+    matched = 0
+    for replay_case in DEFAULT_REPLAY_SUITE:
+        reference = capture_replay_trace(replay_case, decision_runtime=python_runtime)
+        candidate = capture_replay_trace(replay_case, decision_runtime=native_runtime)
+        assert compare_replay_traces(reference, candidate) == (), replay_case.case.name
+        matched += 1
+
+    assert matched >= 14
+
+
+def test_native_mid_turn_failure_records_error_without_replaying_model_or_running_tools() -> None:
+    """A mid-turn TurnDecisionError stops the turn before tool dispatch or a second model call."""
+    tool_invoked = False
+
+    def tracked_tool(**_kwargs: Any) -> str:
+        nonlocal tool_invoked
+        tool_invoked = True
+        return "should not run"
+
+    def _failing_chooser(
+        *,
+        has_text: bool,
+        has_tool_calls: bool,
+        stop_reason: str | None,
+    ) -> ModelResponseAction:
+        raise TurnDecisionError("native chooser failed mid-turn")
+
+    replay = _simple_replay_case(
+        "native_failure",
+        [
+            LLMResponse(
+                content="calling tool",
+                stop_reason="tool_use",
+                tool_calls=[ToolCall(id="call-fail-1", name="tracked_tool", input={})],
+            )
+        ],
+        [],
+        [ToolSpec(name="tracked_tool", callable=tracked_tool)],
+    )
+    failing_runtime = TurnDecisionRuntime(backend="native", choose_action=_failing_chooser)
+
+    trace = capture_replay_trace(replay, decision_runtime=failing_runtime)
+
+    assert trace.error is not None
+    assert "native chooser failed mid-turn" in trace.error
+    requests = [step for step in trace.steps if isinstance(step, ReplayModelRequest)]
+    assert len(requests) == 1
+    events = [step for step in trace.steps if isinstance(step, ReplayEvent)]
+    assert all(event.name not in {"text_chunk", "tool_call", "tool_result"} for event in events)
+    assert tool_invoked is False
 
 
 # ---------------------------------------------------------------------------

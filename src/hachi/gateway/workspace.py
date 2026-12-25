@@ -15,6 +15,7 @@ from hachi.core.config import (
     ensure_directories,
     get_hachi_paths,
     load_effective_config,
+    read_env,
     write_global_config,
 )
 from hachi.core.security import generate_permissions_og, permissions_hint
@@ -145,7 +146,10 @@ def ensure_workspace() -> None:
 
     # Create canonical TOML config if it doesn't exist
     if not paths.global_config_toml.exists():
-        write_global_config(load_effective_config(paths=paths), paths=paths)
+        seed = load_effective_config(paths=paths)
+        if read_env("HACHI_TURN_DECISION_BACKEND") is not None:
+            seed.runtime.turn_decision_backend = "python"
+        write_global_config(seed, paths=paths)
 
 
 # ==========================================
