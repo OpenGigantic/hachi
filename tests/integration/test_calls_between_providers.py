@@ -69,3 +69,31 @@ def test_the_log_says_why_a_provider_failed_when_another_one_answers(
     [line] = [r.getMessage() for r in caplog.records if "answered with status" in r.getMessage()]
     assert line.startswith(f"{first.url} answered with status 502: xxx")
     assert secret[:12] not in line
+
+
+def test_claude_accepts_the_tool_calls_of_another_provider(
+    start_server: Callable[[], ModelServer],
+) -> None:
+    """Claude refuses a request with a field that it doesn't know, or with such an ID."""
+    first, second = start_server(), start_server()
+    call = {
+        "index": 0,
+        "id": "functions.look:0",
+        "function": {"name": "look", "arguments": "{}"},
+        "extra_content": {"google": {"thought_signature": "s"}},
+    }
+    part = {"choices": [{"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]}
+    stream = {"Content-Type": "text/event-stream"}
+    replies = [(200, stream, f"data: {json.dumps(part)}\n\ndata: [DONE]\n\n")]
+    first.scripted = lambda _request: replies.pop() if replies else (503, {}, "{}")
+    loop = ExecutionLoop(_with_fallback(first, second), ToolRegistry(), SubAgentMemory())
+    loop.add_user_message("Look")
+
+    assert loop.run() == second.answer
+
+    messages = json.loads(second.requests[-1]["body"])["messages"]
+    blocks = [b for m in messages if isinstance(m["content"], list) for b in m["content"]]
+    [used] = [block for block in blocks if block["type"] == "tool_use"]
+    [result] = [block for block in blocks if block["type"] == "tool_result"]
+    assert "extra_content" not in used
+    assert used["id"] == result["tool_use_id"] == "functions_look_0"

@@ -11292,3 +11292,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   The fix comes from pull request #820.
 - Avoid: Before you show or log an error of a provider, look at what else its body says, and remove secrets before you cut a text.
 - Locked by: `test_the_chat_and_the_log_name_the_cause_behind_a_router` and `test_the_log_says_why_a_provider_failed_when_another_one_answers` in `tests/integration/test_calls_between_providers.py`.
+
+### BB-1062: Claude refused the tool calls of another provider
+
+- Symptom: After Gemini or another provider had called a tool and then failed, the step to a Claude model failed too, with the status 400.
+- Root cause: The request to Claude had the tool call as the first provider wrote it.
+  Claude refuses a field that it doesn't know, such as `extra_content`, and an ID with characters such as `.` or `:`.
+- Fix: `to_claude_tool_calls` leaves out the field and writes `_` for these characters, in the call and in its result.
+  The history keeps the original for the first provider.
+  The idea comes from pull request #856.
+- Avoid: What one provider wrote goes to another one only in a form that both accept.
+- Locked by: `test_claude_accepts_the_tool_calls_of_another_provider` in `tests/integration/test_calls_between_providers.py`.
