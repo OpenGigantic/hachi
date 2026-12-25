@@ -155,6 +155,109 @@ def parity_replay_cases() -> list[ReplayCase]:
     ]
 
 
+def compare_turn_boundaries(
+    python_runtime: TurnDecisionRuntime, native_runtime: TurnDecisionRuntime
+) -> int:
+    """Compare Python and native per-turn boundary states across edge cases.
+
+    Returns:
+        Number of boundary checks compared.
+
+    Raises:
+        RuntimeError: If Python and native disagree on any boundary decision.
+    """
+    from hachi.core.agent import TurnBoundaryLimits
+
+    checks = 0
+    for max_iterations in (-1, 0, 1, 3):
+        limits = TurnBoundaryLimits(max_iterations=max_iterations)
+        py_state = python_runtime.create_turn_boundaries(limits)
+        na_state = native_runtime.create_turn_boundaries(limits)
+        for _ in range(max(max_iterations, 0) + 2):
+            py_act = py_state.begin_iteration()
+            na_act = na_state.begin_iteration()
+            if py_act is not na_act or py_state.iterations != na_state.iterations:
+                raise RuntimeError(
+                    f"Iteration boundary mismatch (max_iterations={max_iterations}): "
+                    f"Python=({py_act}, {py_state.iterations}), "
+                    f"native=({na_act}, {na_state.iterations})."
+                )
+            checks += 1
+
+    budget_limits = TurnBoundaryLimits(
+        max_iterations=5,
+        max_tokens=1_000,
+        max_cost_usd=1.0,
+        token_safety_ceiling=500,
+        max_tokens_per_turn=300,
+        max_cost_per_turn=0.25,
+        turn_tokens_start=100,
+        turn_cost_start=0.125,
+    )
+    py_budget = python_runtime.create_turn_boundaries(budget_limits)
+    na_budget = native_runtime.create_turn_boundaries(budget_limits)
+
+    pre_cases = (
+        (False, 999_999, 0, 999.0, 999_999),
+        (True, 0, 0, 0.0, 0),
+        (True, 1_000, 0, 5.0, 0),
+        (True, 999, 0, 1.0, 0),
+        (True, 900, 600, 0.2, 100),
+        (True, 900, 600, 0.2, 200),
+        (True, 400, 0, float("nan"), 99),
+        (True, 400, 0, float("nan"), 100),
+    )
+    for has_tracker, total_tok, cache_read, cost_usd, next_max in pre_cases:
+        py_pre = py_budget.check_pre_model_budget(
+            has_cost_tracker=has_tracker,
+            total_tokens=total_tok,
+            cache_read_tokens=cache_read,
+            estimated_cost_usd=cost_usd,
+            next_call_max_tokens=next_max,
+        )
+        na_pre = na_budget.check_pre_model_budget(
+            has_cost_tracker=has_tracker,
+            total_tokens=total_tok,
+            cache_read_tokens=cache_read,
+            estimated_cost_usd=cost_usd,
+            next_call_max_tokens=next_max,
+        )
+        if py_pre is not na_pre:
+            case = (has_tracker, total_tok, cache_read, cost_usd, next_max)
+            raise RuntimeError(
+                f"Pre-model budget mismatch for {case!r}: Python={py_pre}, native={na_pre}."
+            )
+        checks += 1
+
+    post_cases = (
+        (False, 999_999, 999.0),
+        (True, 100, 0.125),
+        (True, 399, 0.365),
+        (True, 400, 1.0),
+        (True, 399, 0.375),
+        (True, 399, float("nan")),
+    )
+    for has_tracker, total_tok, cost_usd in post_cases:
+        py_post = py_budget.check_post_model_budget(
+            has_cost_tracker=has_tracker,
+            total_tokens=total_tok,
+            estimated_cost_usd=cost_usd,
+        )
+        na_post = na_budget.check_post_model_budget(
+            has_cost_tracker=has_tracker,
+            total_tokens=total_tok,
+            estimated_cost_usd=cost_usd,
+        )
+        if py_post is not na_post:
+            raise RuntimeError(
+                f"Post-model budget mismatch for {(has_tracker, total_tok, cost_usd)!r}: "
+                f"Python={py_post}, native={na_post}."
+            )
+        checks += 1
+
+    return checks
+
+
 def compare_replay_suite(
     python_runtime: TurnDecisionRuntime, native_runtime: TurnDecisionRuntime
 ) -> int:
@@ -262,12 +365,11 @@ def _require_native_absent() -> None:
     raise RuntimeError(_HOST_ONLY_ERROR)
 
 
-def _verify_native_callable(func: object, expected_binding: ModuleType) -> None:
-    module_name = getattr(func, "__module__", None)
-    if module_name != expected_binding.__name__:
+def _verify_native_export(name: str, obj: object, expected_binding: ModuleType) -> None:
+    if getattr(expected_binding, name, None) is not obj:
         raise RuntimeError(
-            f"Native callable {func!r} resolved to {module_name!r}, "
-            f"expected {expected_binding.__name__!r}."
+            f"Native export {name!r} ({obj!r}) did not come from compiled extension "
+            f"{expected_binding.__name__!r}."
         )
 
 
@@ -279,12 +381,14 @@ def _verify_native() -> tuple[int, int, int, int, ParserBenchmark]:
             "Install the hachi-og-native wheel for this interpreter, or run without --native."
         ) from exc
     choose_native = native.choose_model_response_action
+    boundaries_native = native.TurnBoundaryState
     parse_og_native = native.parse_og_str
     binding = import_module(choose_native.__module__)
     spec = binding.__spec__
     if spec is None or not isinstance(spec.loader, machinery.ExtensionFileLoader):
         raise RuntimeError(f"{binding.__name__} did not load as a compiled extension.")
-    _verify_native_callable(parse_og_native, binding)
+    _verify_native_export("TurnBoundaryState", boundaries_native, binding)
+    _verify_native_export("parse_og_str", parse_og_native, binding)
     _verify_module_origin(binding, _NATIVE_DIST)
     distribution = metadata.distribution(_NATIVE_DIST)
     missing = missing_license_files(distribution.files or ())
@@ -302,10 +406,11 @@ def _verify_native() -> tuple[int, int, int, int, ParserBenchmark]:
     decision_count = compare_decisions(choose_model_response_action, choose_native)
     python_runtime = default_turn_decision_runtime()
     native_runtime = resolve_turn_decision_runtime("native")
+    boundary_count = compare_turn_boundaries(python_runtime, native_runtime)
     trace_count = compare_replay_suite(python_runtime, native_runtime)
     og_valid, og_failures = compare_og_parsers(parse_og_native)
     og_bench = measure_og_parser_binding(parse_og_native, repetitions=3)
-    return decision_count, trace_count, og_valid, og_failures, og_bench
+    return decision_count + boundary_count, trace_count, og_valid, og_failures, og_bench
 
 
 def _check_command(

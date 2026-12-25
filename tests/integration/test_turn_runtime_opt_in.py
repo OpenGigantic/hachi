@@ -17,8 +17,10 @@ import hachi.gateway.workspace
 from hachi.core.agent import (
     ExecutionLoop,
     ModelResponseAction,
+    PythonTurnBoundaries,
     SubAgentMemory,
     ToolRegistry,
+    TurnBoundaryLimits,
     TurnDecisionRuntime,
 )
 from hachi.core.config import HachiPaths
@@ -254,9 +256,7 @@ def test_boot_agent_accepts_compatible_native_backend(
     monkeypatch.setenv("HACHI_TURN_DECISION_BACKEND", "native")
     fake = ModuleType("hachi_native")
 
-    def native_choose(
-        *, has_text: bool, has_tool_calls: bool, stop_reason: str | None
-    ) -> str:
+    def native_choose(*, has_text: bool, has_tool_calls: bool, stop_reason: str | None) -> str:
         if has_tool_calls:
             return "dispatch_tools"
         if not has_text:
@@ -265,7 +265,25 @@ def test_boot_agent_accepts_compatible_native_backend(
             return "finish_truncated"
         return "finish"
 
+    class _FakeBoundaryState:
+        def __init__(self, **kwargs: object) -> None:
+            self._inner = PythonTurnBoundaries(TurnBoundaryLimits(**kwargs))  # type: ignore[arg-type]
+
+        @property
+        def iterations(self) -> int:
+            return self._inner.iterations
+
+        def begin_iteration(self) -> str:
+            return self._inner.begin_iteration().value
+
+        def check_pre_model_budget(self, **kwargs: object) -> str:
+            return self._inner.check_pre_model_budget(**kwargs).value  # type: ignore[arg-type]
+
+        def check_post_model_budget(self, **kwargs: object) -> str:
+            return self._inner.check_post_model_budget(**kwargs).value  # type: ignore[arg-type]
+
     fake.choose_model_response_action = native_choose  # type: ignore[attr-defined]
+    fake.TurnBoundaryState = _FakeBoundaryState  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "hachi_native", fake)
 
     session = boot_agent(session_id="sess-native-compatible")
@@ -302,9 +320,7 @@ def test_boot_agent_environment_native_does_not_persist_to_fresh_settings(
     monkeypatch.setenv("HACHI_TURN_DECISION_BACKEND", "native")
     fake = ModuleType("hachi_native")
 
-    def native_choose(
-        *, has_text: bool, has_tool_calls: bool, stop_reason: str | None
-    ) -> str:
+    def native_choose(*, has_text: bool, has_tool_calls: bool, stop_reason: str | None) -> str:
         if has_tool_calls:
             return "dispatch_tools"
         if not has_text:
@@ -313,7 +329,25 @@ def test_boot_agent_environment_native_does_not_persist_to_fresh_settings(
             return "finish_truncated"
         return "finish"
 
+    class _FakeBoundaryState:
+        def __init__(self, **kwargs: object) -> None:
+            self._inner = PythonTurnBoundaries(TurnBoundaryLimits(**kwargs))  # type: ignore[arg-type]
+
+        @property
+        def iterations(self) -> int:
+            return self._inner.iterations
+
+        def begin_iteration(self) -> str:
+            return self._inner.begin_iteration().value
+
+        def check_pre_model_budget(self, **kwargs: object) -> str:
+            return self._inner.check_pre_model_budget(**kwargs).value  # type: ignore[arg-type]
+
+        def check_post_model_budget(self, **kwargs: object) -> str:
+            return self._inner.check_post_model_budget(**kwargs).value  # type: ignore[arg-type]
+
     fake.choose_model_response_action = native_choose  # type: ignore[attr-defined]
+    fake.TurnBoundaryState = _FakeBoundaryState  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "hachi_native", fake)
 
     session = boot_agent(session_id="sess-native-env-not-persisted")

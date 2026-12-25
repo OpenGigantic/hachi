@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from hachi.core.agent import _safety_guards, _schema_validation
+from hachi.core.agent import _safety_guards, _schema_validation, _turn_boundaries
 from hachi.core.agent._decision_backend import TurnDecisionRuntime, default_turn_decision_runtime
 from hachi.core.agent._model_response import ModelResponseAction
 from hachi.core.agent._tool_results import ToolResultBlocks
@@ -940,12 +940,14 @@ class ExecutionLoop:
             if tc_max is not None:
                 max_iterations = tc_max
 
+        _limits = _turn_boundaries.limits_for_loop(self, max_iterations)
+        _boundaries = self._decision_runtime.create_turn_boundaries(_limits)
+
         try:
-            iterations = 0
             _tool_guard = _safety_guards.TurnToolGuard.for_loop(self)
 
-            while iterations < max_iterations:
-                iterations += 1
+            while _boundaries.begin_iteration() is _turn_boundaries.IterationAction.CONTINUE:
+                iterations = _boundaries.iterations
 
                 # Cooperative cancel: check before each LLM call so a cancel()
                 # call from another thread stops the loop at the iteration boundary
@@ -982,22 +984,22 @@ class ExecutionLoop:
                         f"{self.max_wall_seconds:.0f}s wall-clock limit.{partial_suffix}"
                     )
 
-                # Stop before spending more if a per-session budget cap was hit.
-                budget_reason = self._budget_exceeded()
-                if budget_reason:
-                    self.on_event(BUDGET_EXCEEDED, {"reason": budget_reason})
-                    self.memory.complete_task(user_input_for_turn, f"Stopped: {budget_reason}")
-                    return f"[BUDGET LIMIT REACHED] {budget_reason}"
-
-                # Always-on token safety ceiling (independent of opt-in budgets).
-                ceiling_reason = self._safety_ceiling_exceeded()
-                if ceiling_reason:
-                    self.on_event(
-                        BUDGET_EXCEEDED,
-                        {"reason": ceiling_reason, "status": "safety_ceiling"},
-                    )
-                    self.memory.complete_task(user_input_for_turn, f"Stopped: {ceiling_reason}")
-                    return f"[BUDGET LIMIT REACHED] {ceiling_reason}"
+                # Session budget caps and always-on safety ceiling (BB-116).
+                pre_budget = _turn_boundaries.evaluate_pre_model_budget(
+                    _boundaries,
+                    limits=_limits,
+                    cost_tracker=self.cost_tracker,
+                    turn_client=self._turn_client,
+                )
+                if pre_budget is not None:
+                    stop_reason, is_safety = pre_budget
+                    payload = {
+                        "reason": stop_reason,
+                        **({"status": "safety_ceiling"} if is_safety else {}),
+                    }
+                    self.on_event(BUDGET_EXCEEDED, payload)
+                    self.memory.complete_task(user_input_for_turn, f"Stopped: {stop_reason}")
+                    return f"[BUDGET LIMIT REACHED] {stop_reason}"
 
                 # Apply compaction, clearing, and repair, all behind the memory seam.
                 iter_state = self.memory.prepare_for_turn()
@@ -1144,7 +1146,12 @@ class ExecutionLoop:
                         pass
 
                 # Stop this turn if a per-turn budget cap is now exceeded.
-                turn_budget_reason = self._turn_budget_exceeded()
+                turn_budget_reason = _turn_boundaries.evaluate_post_model_budget(
+                    _boundaries,
+                    limits=_limits,
+                    cost_tracker=self.cost_tracker,
+                    ask_before_guard=self._ask_before_guard,
+                )
                 if turn_budget_reason:
                     self.on_event(BUDGET_EXCEEDED, {"reason": turn_budget_reason})
                     self.memory.complete_task(user_input_for_turn, f"Stopped: {turn_budget_reason}")

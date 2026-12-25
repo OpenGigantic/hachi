@@ -8,6 +8,15 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol
 
 from hachi.core.agent._model_response import ModelResponseAction, choose_model_response_action
+from hachi.core.agent._turn_boundaries import (
+    IterationAction,
+    PostModelBudgetAction,
+    PreModelBudgetAction,
+    TurnBoundaries,
+    TurnBoundariesFactory,
+    TurnBoundaryLimits,
+    create_python_turn_boundaries,
+)
 from hachi.core.errors import ConfigError, TurnDecisionError
 
 if TYPE_CHECKING:
@@ -23,6 +32,15 @@ _OPT_OFF_GUIDANCE = (
 
 _ACTIONS_BY_VALUE: Mapping[str, ModelResponseAction] = MappingProxyType(
     {action.value: action for action in ModelResponseAction}
+)
+_ITERATION_ACTIONS_BY_VALUE: Mapping[str, IterationAction] = MappingProxyType(
+    {action.value: action for action in IterationAction}
+)
+_PRE_BUDGET_ACTIONS_BY_VALUE: Mapping[str, PreModelBudgetAction] = MappingProxyType(
+    {action.value: action for action in PreModelBudgetAction}
+)
+_POST_BUDGET_ACTIONS_BY_VALUE: Mapping[str, PostModelBudgetAction] = MappingProxyType(
+    {action.value: action for action in PostModelBudgetAction}
 )
 
 _COMPATIBILITY_PROBES: tuple[tuple[bool, bool, str | None, str], ...] = (
@@ -52,10 +70,11 @@ class ModelResponseChooser(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class TurnDecisionRuntime:
-    """Resolved turn-decision backend and its action chooser callable."""
+    """Resolved turn-decision backend, response chooser, and turn-boundary factory."""
 
     backend: TurnDecisionBackend
     choose_action: ModelResponseChooser
+    create_turn_boundaries: TurnBoundariesFactory = create_python_turn_boundaries
 
 
 def default_turn_decision_runtime() -> TurnDecisionRuntime:
@@ -63,6 +82,7 @@ def default_turn_decision_runtime() -> TurnDecisionRuntime:
     return TurnDecisionRuntime(
         backend="python",
         choose_action=choose_model_response_action,
+        create_turn_boundaries=create_python_turn_boundaries,
     )
 
 
@@ -125,6 +145,293 @@ def _wrap_native_chooser(native_choose: Callable[..., object]) -> ModelResponseC
         return action
 
     return _choose_action
+
+
+def _incompatible_native_error(
+    detail: str, context: dict[str, object] | None = None
+) -> ConfigError:
+    payload: dict[str, object] = {"backend": "native"}
+    if context:
+        payload.update(context)
+    return ConfigError(
+        f"{detail} {_OPT_OFF_GUIDANCE}",
+        code="config.native_backend_incompatible",
+        http_status=500,
+        context=payload,
+    )
+
+
+class _NativeBoundaryObject(Protocol):
+    @property
+    def iterations(self) -> object: ...
+
+    def begin_iteration(self) -> object: ...
+
+    def check_pre_model_budget(
+        self,
+        *,
+        has_cost_tracker: bool,
+        total_tokens: int,
+        cache_read_tokens: int,
+        estimated_cost_usd: float,
+        next_call_max_tokens: int,
+    ) -> object: ...
+
+    def check_post_model_budget(
+        self,
+        *,
+        has_cost_tracker: bool,
+        total_tokens: int,
+        estimated_cost_usd: float,
+    ) -> object: ...
+
+
+def _probe_native_boundaries(native_cls: Callable[..., _NativeBoundaryObject]) -> None:
+    """Verify the native TurnBoundaryState matches Python across all boundary actions."""
+    try:
+        state = native_cls(
+            max_iterations=2,
+            max_tokens=1_000,
+            max_cost_usd=1.0,
+            token_safety_ceiling=500,
+            max_tokens_per_turn=500,
+            max_cost_per_turn=0.25,
+            turn_tokens_start=100,
+            turn_cost_start=0.125,
+        )
+        checks: list[tuple[object, object, str]] = [
+            (state.iterations, 0, "initial iterations"),
+            (state.begin_iteration(), IterationAction.CONTINUE.value, "iteration 1"),
+            (state.iterations, 1, "iterations after 1"),
+            (state.begin_iteration(), IterationAction.CONTINUE.value, "iteration 2"),
+            (state.iterations, 2, "iterations after 2"),
+            (
+                state.begin_iteration(),
+                IterationAction.STOP_ITERATION_LIMIT.value,
+                "iteration limit",
+            ),
+            (
+                state.check_pre_model_budget(
+                    has_cost_tracker=False,
+                    total_tokens=9_999,
+                    cache_read_tokens=0,
+                    estimated_cost_usd=99.0,
+                    next_call_max_tokens=9_999,
+                ),
+                PreModelBudgetAction.CONTINUE.value,
+                "pre-model no tracker",
+            ),
+            (
+                state.check_pre_model_budget(
+                    has_cost_tracker=True,
+                    total_tokens=1_000,
+                    cache_read_tokens=0,
+                    estimated_cost_usd=5.0,
+                    next_call_max_tokens=0,
+                ),
+                PreModelBudgetAction.STOP_SESSION_TOKENS.value,
+                "session token cap",
+            ),
+            (
+                state.check_pre_model_budget(
+                    has_cost_tracker=True,
+                    total_tokens=999,
+                    cache_read_tokens=0,
+                    estimated_cost_usd=1.0,
+                    next_call_max_tokens=0,
+                ),
+                PreModelBudgetAction.STOP_SESSION_COST.value,
+                "session cost cap",
+            ),
+            (
+                state.check_pre_model_budget(
+                    has_cost_tracker=True,
+                    total_tokens=900,
+                    cache_read_tokens=600,
+                    estimated_cost_usd=0.2,
+                    next_call_max_tokens=100,
+                ),
+                PreModelBudgetAction.CONTINUE.value,
+                "cache-read exclusion",
+            ),
+            (
+                state.check_pre_model_budget(
+                    has_cost_tracker=True,
+                    total_tokens=900,
+                    cache_read_tokens=600,
+                    estimated_cost_usd=0.2,
+                    next_call_max_tokens=200,
+                ),
+                PreModelBudgetAction.STOP_SAFETY_CEILING.value,
+                "safety ceiling",
+            ),
+            (
+                state.check_post_model_budget(
+                    has_cost_tracker=True,
+                    total_tokens=599,
+                    estimated_cost_usd=0.365,
+                ),
+                PostModelBudgetAction.CONTINUE.value,
+                "post-model under limit",
+            ),
+            (
+                state.check_post_model_budget(
+                    has_cost_tracker=True,
+                    total_tokens=600,
+                    estimated_cost_usd=1.0,
+                ),
+                PostModelBudgetAction.STOP_TURN_TOKENS.value,
+                "turn token cap",
+            ),
+            (
+                state.check_post_model_budget(
+                    has_cost_tracker=True,
+                    total_tokens=599,
+                    estimated_cost_usd=0.375,
+                ),
+                PostModelBudgetAction.CONFIRM_TURN_COST.value,
+                "turn cost confirmation",
+            ),
+        ]
+    except Exception as exc:
+        raise _incompatible_native_error(
+            "Native TurnBoundaryState failed its compatibility probe "
+            f"({type(exc).__name__}: {exc})."
+        ) from exc
+
+    for actual, expected, label in checks:
+        if type(actual) is not type(expected) or actual != expected:
+            raise _incompatible_native_error(
+                f"Native TurnBoundaryState returned an incompatible probe result for {label}: "
+                f"expected {expected!r}, got {actual!r}.",
+                context={"probe": label, "expected": repr(expected), "actual": repr(actual)},
+            )
+
+
+class _NativeTurnBoundaries:
+    """Wrap one owned native TurnBoundaryState so errors raise TurnDecisionError."""
+
+    def __init__(self, inner: _NativeBoundaryObject) -> None:
+        self._inner = inner
+
+    @property
+    def iterations(self) -> int:
+        try:
+            raw = self._inner.iterations
+        except Exception as exc:
+            raise TurnDecisionError(
+                f"Native TurnBoundaryState.iterations raised {type(exc).__name__}: {exc}",
+                context={"backend": "native"},
+            ) from exc
+        if type(raw) is not int:
+            raise TurnDecisionError(
+                f"Native TurnBoundaryState.iterations returned a non-integer: {raw!r}",
+                context={"backend": "native", "returned": repr(raw)},
+            )
+        return raw
+
+    def begin_iteration(self) -> IterationAction:
+        try:
+            raw = self._inner.begin_iteration()
+        except Exception as exc:
+            raise TurnDecisionError(
+                f"Native TurnBoundaryState.begin_iteration raised {type(exc).__name__}: {exc}",
+                context={"backend": "native"},
+            ) from exc
+        action = _ITERATION_ACTIONS_BY_VALUE.get(raw) if isinstance(raw, str) else None
+        if action is None:
+            raise TurnDecisionError(
+                f"Native TurnBoundaryState.begin_iteration returned an unknown action: {raw!r}",
+                context={"backend": "native", "returned": repr(raw)},
+            )
+        return action
+
+    def check_pre_model_budget(
+        self,
+        *,
+        has_cost_tracker: bool,
+        total_tokens: int,
+        cache_read_tokens: int,
+        estimated_cost_usd: float,
+        next_call_max_tokens: int,
+    ) -> PreModelBudgetAction:
+        try:
+            raw = self._inner.check_pre_model_budget(
+                has_cost_tracker=has_cost_tracker,
+                total_tokens=total_tokens,
+                cache_read_tokens=cache_read_tokens,
+                estimated_cost_usd=estimated_cost_usd,
+                next_call_max_tokens=next_call_max_tokens,
+            )
+        except Exception as exc:
+            raise TurnDecisionError(
+                "Native TurnBoundaryState.check_pre_model_budget raised "
+                f"{type(exc).__name__}: {exc}",
+                context={"backend": "native"},
+            ) from exc
+        action = _PRE_BUDGET_ACTIONS_BY_VALUE.get(raw) if isinstance(raw, str) else None
+        if action is None:
+            raise TurnDecisionError(
+                "Native TurnBoundaryState.check_pre_model_budget returned an unknown action: "
+                f"{raw!r}",
+                context={"backend": "native", "returned": repr(raw)},
+            )
+        return action
+
+    def check_post_model_budget(
+        self,
+        *,
+        has_cost_tracker: bool,
+        total_tokens: int,
+        estimated_cost_usd: float,
+    ) -> PostModelBudgetAction:
+        try:
+            raw = self._inner.check_post_model_budget(
+                has_cost_tracker=has_cost_tracker,
+                total_tokens=total_tokens,
+                estimated_cost_usd=estimated_cost_usd,
+            )
+        except Exception as exc:
+            raise TurnDecisionError(
+                "Native TurnBoundaryState.check_post_model_budget raised "
+                f"{type(exc).__name__}: {exc}",
+                context={"backend": "native"},
+            ) from exc
+        action = _POST_BUDGET_ACTIONS_BY_VALUE.get(raw) if isinstance(raw, str) else None
+        if action is None:
+            raise TurnDecisionError(
+                "Native TurnBoundaryState.check_post_model_budget returned an unknown action: "
+                f"{raw!r}",
+                context={"backend": "native", "returned": repr(raw)},
+            )
+        return action
+
+
+def _wrap_native_boundaries_factory(
+    native_cls: Callable[..., _NativeBoundaryObject],
+) -> TurnBoundariesFactory:
+    """Wrap the validated native TurnBoundaryState constructor for per-turn ownership."""
+
+    def _create(limits: TurnBoundaryLimits) -> TurnBoundaries:
+        try:
+            inner = native_cls(
+                max_iterations=limits.max_iterations,
+                max_tokens=limits.max_tokens,
+                max_cost_usd=limits.max_cost_usd,
+                token_safety_ceiling=limits.token_safety_ceiling,
+                max_tokens_per_turn=limits.max_tokens_per_turn,
+                max_cost_per_turn=limits.max_cost_per_turn,
+                turn_tokens_start=limits.turn_tokens_start,
+                turn_cost_start=limits.turn_cost_start,
+            )
+        except Exception as exc:
+            raise TurnDecisionError(
+                f"Native TurnBoundaryState constructor raised {type(exc).__name__}: {exc}",
+                context={"backend": "native"},
+            ) from exc
+        return _NativeTurnBoundaries(inner)
+
+    return _create
 
 
 def _load_native_module(
@@ -201,10 +508,19 @@ def resolve_turn_decision_runtime(
             context={"backend": "native"},
         )
 
+    native_boundaries = getattr(native_module, "TurnBoundaryState", None)
+    if not callable(native_boundaries):
+        raise _incompatible_native_error(
+            "Native turn-decision module hachi_native does not expose a callable "
+            "TurnBoundaryState attribute."
+        )
+
     _probe_native_chooser(native_choose)
+    _probe_native_boundaries(native_boundaries)
     return TurnDecisionRuntime(
         backend="native",
         choose_action=_wrap_native_chooser(native_choose),
+        create_turn_boundaries=_wrap_native_boundaries_factory(native_boundaries),
     )
 
 

@@ -32,6 +32,8 @@ import pytest
 
 from hachi.core.agent import (
     ModelResponseAction,
+    PythonTurnBoundaries,
+    TurnBoundaryLimits,
     TurnDecisionRuntime,
     choose_model_response_action,
     default_turn_decision_runtime,
@@ -395,7 +397,25 @@ def test_default_replay_suite_traces_match_between_python_and_native_adapter() -
             stop_reason=stop_reason,
         ).value
 
+    class _FakeBoundaryState:
+        def __init__(self, **kwargs: Any) -> None:
+            self._inner = PythonTurnBoundaries(TurnBoundaryLimits(**kwargs))
+
+        @property
+        def iterations(self) -> int:
+            return self._inner.iterations
+
+        def begin_iteration(self) -> str:
+            return self._inner.begin_iteration().value
+
+        def check_pre_model_budget(self, **kwargs: Any) -> str:
+            return self._inner.check_pre_model_budget(**kwargs).value
+
+        def check_post_model_budget(self, **kwargs: Any) -> str:
+            return self._inner.check_post_model_budget(**kwargs).value
+
     fake_module.__dict__["choose_model_response_action"] = _fake_choose
+    fake_module.__dict__["TurnBoundaryState"] = _FakeBoundaryState
 
     python_runtime = default_turn_decision_runtime()
     native_runtime = resolve_turn_decision_runtime(
