@@ -9778,3 +9778,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Whatever stands before the conversation must not change during it.
   Measure the share from the cache with real answers, turn by turn, because a simulation only knows the changes that you thought of.
 - Locked by: `test_a_fact_that_is_saved_during_a_chat_leaves_the_cached_prompt_alone` in `tests/test_memory_tools_queue.py`, and `test_a_new_fact_leaves_the_block_of_a_chat_as_it_was`, `test_a_fact_that_newer_ones_push_out_still_counts_as_saved`, and `test_a_fact_that_is_forgotten_or_changed_leaves_the_block` in `tests/unit/core/test_memory_snapshot.py`.
+
+### BB-927: A corrected address stayed in the chat, because it was on a second line
+
+- Symptom: A fact had several lines, and one without a dash was corrected during a chat.
+  The model still got the old address, and a new fact of this kind was shown up to its first line.
+- Root cause: `continue_snapshot` compared the lines of the memory block that began with a dash, and took each one for a fact.
+- Fix: The further lines of a fact are indented in the block, and a fact is compared with all of its lines.
+- Avoid: If a text is taken apart again later, write it so that its parts can be told apart.
+- Locked by: `test_a_fact_with_several_lines_that_changed_leaves_the_block` and `test_a_new_fact_with_several_lines_is_shown_whole` in `tests/unit/core/test_memory_snapshot.py`.

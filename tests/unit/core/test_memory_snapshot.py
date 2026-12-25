@@ -120,3 +120,44 @@ def test_a_new_chat_starts_with_all_facts_in_the_block(tmp_path: Path) -> None:
     """Without a block to keep, nothing is new."""
     index = _index(tmp_path, {"core_memory.og": _facts("Fact one.")})
     assert continue_snapshot(index, "") == (file_snapshot(index), "")
+
+
+_ADDRESS = "The user's address:\n{}\n\n## Bell\n- second from the top"
+
+
+@pytest.mark.parametrize("after", [_ADDRESS.format("9 Oak Road"), "The user's address:", ""])
+def test_a_fact_with_several_lines_that_changed_leaves_the_block(
+    tmp_path: Path, after: str
+) -> None:
+    """BB-927: only lines with a dash were compared, so the old address stayed in the chat."""
+    before = _facts(_ADDRESS.format("4 Mill Lane"))
+
+    kept, (block, added) = _continue(tmp_path, before, _facts(after) if after else "")
+
+    assert "4 Mill Lane" in kept
+    assert "4 Mill Lane" not in block
+    assert not added
+
+
+def test_a_new_fact_with_several_lines_is_shown_whole(tmp_path: Path) -> None:
+    kept, (block, added) = _continue(
+        tmp_path, _facts("Fact one."), _facts("Fact one.", _ADDRESS.format("4 Mill Lane"))
+    )
+
+    assert block == kept
+    assert added.split("\n") == [
+        "- The user's address:",
+        "  4 Mill Lane",
+        "  ",
+        "  ## Bell",
+        "  - second from the top (2026-12-01)",
+    ]
+
+
+def test_a_fact_with_several_lines_that_stays_changes_nothing(tmp_path: Path) -> None:
+    address = _ADDRESS.format("4 Mill Lane")
+
+    kept, (block, added) = _continue(tmp_path, _facts(address), _facts(address, "Fact two."))
+
+    assert block == kept
+    assert added == "- Fact two. (2026-12-01)"

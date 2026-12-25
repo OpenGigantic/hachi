@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 _RECENT_FACTS = 8
 # How many facts of each profile are in every prompt. Recall finds the others.
 _PROFILE_FACTS = 25
+_INDENT = "  "
 _ALL_FACTS = (-1, -1)  # For SQLite, a negative limit is none.
 
 _USER_HEADING = "## User Profile"
@@ -58,7 +59,7 @@ def continue_snapshot(index: MemoryIndex, kept: str) -> tuple[str, str]:
         kept: The block of the previous turn, or an empty text in a new chat.
 
     Returns:
-        The block, and a line for each new fact.
+        The block, and each new fact, written as in the block.
     """
     current = file_snapshot(index)
     before = set(_list_facts(kept))
@@ -69,8 +70,20 @@ def continue_snapshot(index: MemoryIndex, kept: str) -> tuple[str, str]:
     return kept, "\n".join(line for line in _list_facts(current) if line not in before)
 
 
+def _write_fact(text: str) -> str:
+    """Write a fact as an item of a list, whose further lines are indented."""
+    return "- " + text.replace("\n", "\n" + _INDENT)
+
+
 def _list_facts(block: str) -> list[str]:
-    return [line for line in block.splitlines() if line.startswith("- ")]
+    """Return the facts in a block, each with all of its lines."""
+    facts: list[str] = []
+    for line in block.split("\n"):
+        if line.startswith("- "):
+            facts.append(line)
+        elif line.startswith(_INDENT) and facts:
+            facts[-1] += "\n" + line
+    return facts
 
 
 def file_snapshot(index: MemoryIndex) -> str:
@@ -96,14 +109,15 @@ def _build(index: MemoryIndex, of_profile: int, recent: int) -> str:
     parts = []
     profile = _safe(index.read_user_facts(of_profile))
     if profile:
-        lines = [f"- [{row['category']}] {_with_date(row)}" for row in profile]
+        lines = [_write_fact(f"[{row['category']}] {_with_date(row)}") for row in profile]
         parts.append(_USER_HEADING + "\n" + "\n".join(lines))
     directives = _safe(index.read_file_nodes("agent", of_profile, requested_first=True))
     if directives:
-        lines = [f"- [{row['id']}] {row['content']}" for row in directives]
+        lines = [_write_fact(f"[{row['id']}] {row['content']}") for row in directives]
         parts.append(_AGENT_HEADING + "\n" + "\n".join(lines))
     shown = {row["id"] for row in profile}
     facts = [r for r in _safe(index.read_recent_facts(recent)) if r["id"] not in shown]
     if facts:
-        parts.append(_FACTS_HEADING + "\n" + "\n".join(f"- {_with_date(row)}" for row in facts))
+        lines = [_write_fact(_with_date(row)) for row in facts]
+        parts.append(_FACTS_HEADING + "\n" + "\n".join(lines))
     return "\n\n".join(parts)
